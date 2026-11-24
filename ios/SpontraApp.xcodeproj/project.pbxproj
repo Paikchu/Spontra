@@ -18,6 +18,7 @@
 		B408979251569FBCF2D94E57 /* CompanyStatementsStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1628B503420ABFE36240CD04 /* CompanyStatementsStageView.swift */; };
 		C77264A2AE4F2369ADE5470D /* CompanyStreamStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ACB2E7A62EDF4063EF792A9 /* CompanyStreamStageView.swift */; };
 		CDE121E888F0755058D1C9F0 /* SpontraIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 777E0A51DDB9F055F75CE3AD /* SpontraIOSApp.swift */; };
+		BA1EC96F0AE2208E29656904 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B00EDCB3754DF9D33E2E605E /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -33,6 +34,7 @@
 		99B50FA4F246960FB621ABB3 /* SpontraAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraAPIClient.swift; sourceTree = "<group>"; };
 		9D0C464AB354064E70429216 /* Spontra.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Spontra.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F385F66A6081C2C578184ECE /* FullScreenMenuOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FullScreenMenuOverlay.swift; sourceTree = "<group>"; };
+		B00EDCB3754DF9D33E2E605E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -40,6 +42,7 @@
 			isa = PBXGroup;
 			children = (
 				B22ED93D7DB6BD8E6F6878DE /* App */,
+				B00EDCB3754DF9D33E2E605E /* Assets.xcassets */,
 				F3D4F8DAE3A9ECCE7F2CB393 /* DesignSystem */,
 				8D71ED70318FF7EB0968D1C2 /* Models */,
 				960EF1C28FD2C789AE4BCBFD /* Services */,
@@ -118,6 +121,7 @@
 			buildConfigurationList = 6B24627ABA4B35585B0B5620 /* Build configuration list for PBXNativeTarget "SpontraApp" */;
 			buildPhases = (
 				3C61CA50DCCE9F7E8696CE6A /* Sources */,
+				490DBAFDB12BAFBA531D596B /* Resources */,
 			);
 			buildRules = (
 			);
@@ -158,6 +162,17 @@
 		};
 /* End PBXProject section */
 
+/* Begin PBXResourcesBuildPhase section */
+		490DBAFDB12BAFBA531D596B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BA1EC96F0AE2208E29656904 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		3C61CA50DCCE9F7E8696CE6A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -189,6 +204,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Spontra;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -347,6 +363,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Spontra;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
