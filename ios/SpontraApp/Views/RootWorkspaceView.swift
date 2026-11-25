@@ -168,23 +168,14 @@ struct RootWorkspaceView: View {
             Button {
                 toggleSidebar(docked: docked)
             } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: docked ? "sidebar.left" : "line.3.horizontal")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .frame(
-                            width: DesignTokens.Layout.floatingButtonSize,
-                            height: DesignTokens.Layout.floatingButtonSize
-                        )
-                        .liquidGlass(Circle())
-
-                    if !docked {
-                        Circle()
-                            .fill(DesignTokens.Colors.techCyan)
-                            .frame(width: 7, height: 7)
-                            .offset(x: -10, y: 11)
-                    }
-                }
+                Image(systemName: docked ? "sidebar.left" : "line.3.horizontal")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .frame(
+                        width: DesignTokens.Layout.floatingButtonSize,
+                        height: DesignTokens.Layout.floatingButtonSize
+                    )
+                    .liquidGlass(Circle())
             }
             .buttonStyle(LiquidGlassPressStyle())
             .accessibilityLabel(docked && isDockedSidebarOpen ? "收起侧边栏" : "打开侧边栏")
