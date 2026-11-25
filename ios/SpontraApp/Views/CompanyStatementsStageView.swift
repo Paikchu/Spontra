@@ -2,18 +2,65 @@ import SwiftUI
 import WebKit
 
 struct CompanyStatementsStageView: View {
+    @Environment(SpontraStore.self) private var store
+    @State private var activeComparison: StatementComparison?
     let ticker: String
-    let statement: CompanyStatement
 
     var body: some View {
         VStack(spacing: 0) {
-            CompanyInlineModeBar()
-                .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-                .padding(.top, DesignTokens.Layout.topSafeClearance)
+            HStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    ForEach(CompanyStatement.allCases, id: \.self) { statement in
+                        control(statement.label, selected: store.companyStatement == statement) {
+                            store.companyStatement = statement
+                        }
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("报表类型")
 
-            CompanyStatementsPage(ticker: ticker, statement: statement)
-                .id(ticker)
+                Spacer(minLength: 8)
+
+                HStack(spacing: 0) {
+                    ForEach(StatementComparison.allCases, id: \.self) { comparison in
+                        control(comparison.label, selected: activeComparison == comparison) {
+                            store.statementComparison = comparison
+                        }
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(activeComparison == nil)
+                .opacity(activeComparison == nil ? 0.5 : 1)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("比较基准")
+            }
+            .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+
+            CompanyStatementsPage(
+                ticker: ticker,
+                statement: store.companyStatement,
+                comparison: store.statementComparison,
+                onComparisonChange: { activeComparison = $0 }
+            )
         }
+        .padding(.top, DesignTokens.Layout.topSafeClearance)
+    }
+
+    private func control(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.footnote.weight(.medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(selected ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 6)
+                .background(selected ? DesignTokens.Colors.elevated : .clear, in: Capsule())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -23,6 +70,8 @@ private struct CompanyStatementsPage: View {
     @State private var attempt = 0
     let ticker: String
     let statement: CompanyStatement
+    let comparison: StatementComparison?
+    let onComparisonChange: (StatementComparison?) -> Void
 
     enum LoadPhase {
         case loading, visible, failed
@@ -46,9 +95,16 @@ private struct CompanyStatementsPage: View {
 
     var body: some View {
         ZStack {
-            StatementsWebView(url: url, statement: statement, colorScheme: colorScheme, onPhase: { phase = $0 })
-                .id(attempt)
-                .opacity(phase == .visible ? 1 : 0)
+            StatementsWebView(
+                url: url,
+                statement: statement,
+                comparison: comparison,
+                colorScheme: colorScheme,
+                onPhase: { phase = $0 },
+                onComparisonChange: onComparisonChange
+            )
+            .id(attempt)
+            .opacity(phase == .visible ? 1 : 0)
 
             switch phase {
             case .loading:
@@ -75,56 +131,135 @@ private struct CompanyStatementsPage: View {
 private struct StatementsWebView: UIViewRepresentable {
     let url: URL
     let statement: CompanyStatement
+    let comparison: StatementComparison?
     let colorScheme: ColorScheme
     let onPhase: (CompanyStatementsPage.LoadPhase) -> Void
+    let onComparisonChange: (StatementComparison?) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(url: url, statement: statement, onPhase: onPhase)
+        Coordinator(
+            url: url,
+            statement: statement,
+            comparison: comparison,
+            onPhase: onPhase,
+            onComparisonChange: onComparisonChange
+        )
     }
 
     func makeUIView(context: Context) -> WKWebView {
-        let webView = WKWebView()
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "statementComparison")
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: Self.comparisonBridge,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true,
+            in: .defaultClient
+        ))
+        let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
         webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.contentInset.bottom = DesignTokens.Layout.companyDockClearance
+        webView.scrollView.verticalScrollIndicatorInsets.bottom = DesignTokens.Layout.companyDockClearance
         webView.load(URLRequest(url: url))
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         webView.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
-        context.coordinator.select(statement, in: webView)
+        context.coordinator.select(statement, comparison: comparison, in: webView)
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    // Keep the embedded chart's comparison rules and reflect its available selection in the native row.
+    private static let comparisonBridge = """
+        (() => {
+            const selector = '.statement-chart-figure > figcaption > [role="radiogroup"]';
+            const style = document.createElement('style');
+            style.textContent = `${selector} { display: none; }`;
+            document.head.append(style);
+
+            let requested = 0;
+            let reported;
+            let clicked;
+            const comparisons = new Map([
+                ['\(StatementComparison.yearOverYear.label)', \(StatementComparison.yearOverYear.rawValue)],
+                ['\(StatementComparison.quarterOverQuarter.label)', \(StatementComparison.quarterOverQuarter.rawValue)]
+            ]);
+            const basisOf = (radio) => comparisons.get(radio?.textContent.trim());
+            const sync = () => {
+                const group = document.querySelector(selector);
+                const radios = group ? Array.from(group.querySelectorAll('[role="radio"]')) : [];
+                const target = radios.find(radio => basisOf(radio) === requested);
+                if (target && target !== clicked && target.getAttribute('aria-checked') !== 'true') {
+                    clicked = target;
+                    target.click();
+                    return;
+                }
+                const checked = radios.find(radio => radio.getAttribute('aria-checked') === 'true');
+                const active = basisOf(checked) ?? 0;
+                if (active === reported) return;
+                reported = active;
+                window.webkit.messageHandlers.statementComparison.postMessage(active);
+            };
+
+            window.setStatementComparison = (value) => {
+                if (value !== requested) clicked = null;
+                requested = value;
+                sync();
+            };
+            new MutationObserver(sync).observe(document.getElementById('root'), {
+                subtree: true, childList: true, attributes: true, attributeFilter: ['aria-checked']
+            });
+            sync();
+        })();
+        """
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let url: URL
         let onPhase: (CompanyStatementsPage.LoadPhase) -> Void
+        let onComparisonChange: (StatementComparison?) -> Void
         private var statement: CompanyStatement
+        private var comparison: StatementComparison?
         private var loaded = false
 
-        init(url: URL, statement: CompanyStatement, onPhase: @escaping (CompanyStatementsPage.LoadPhase) -> Void) {
+        init(
+            url: URL,
+            statement: CompanyStatement,
+            comparison: StatementComparison?,
+            onPhase: @escaping (CompanyStatementsPage.LoadPhase) -> Void,
+            onComparisonChange: @escaping (StatementComparison?) -> Void
+        ) {
             self.url = url
             self.statement = statement
+            self.comparison = comparison
             self.onPhase = onPhase
+            self.onComparisonChange = onComparisonChange
         }
 
-        func select(_ next: CompanyStatement, in webView: WKWebView) {
-            guard next != statement else { return }
+        func select(_ next: CompanyStatement, comparison: StatementComparison?, in webView: WKWebView) {
+            guard next != statement || comparison != self.comparison else { return }
             statement = next
-            if loaded { showStatement(in: webView) }
+            self.comparison = comparison
+            if loaded { showSelection(in: webView) }
         }
 
-        private func showStatement(in webView: WKWebView) {
+        private func showSelection(in webView: WKWebView) {
             webView.evaluateJavaScript("""
                 (() => {
                     const address = new URL(location.href);
-                    if (address.searchParams.get("view") === "\(statement.rawValue)") return;
-                    address.searchParams.set("view", "\(statement.rawValue)");
-                    history.replaceState(history.state, "", address);
-                    window.scrollTo(0, 0);
-                    window.dispatchEvent(new PopStateEvent("popstate"));
+                    if (address.searchParams.get("view") !== "\(statement.rawValue)") {
+                        address.searchParams.set("view", "\(statement.rawValue)");
+                        history.replaceState(history.state, "", address);
+                        window.scrollTo(0, 0);
+                        window.dispatchEvent(new PopStateEvent("popstate"));
+                    }
+                    window.setStatementComparison(\(comparison?.rawValue ?? 0));
                 })()
-                """, completionHandler: nil)
+                """, in: nil, in: .defaultClient, completionHandler: nil)
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            onComparisonChange((message.body as? Int).flatMap(StatementComparison.init(rawValue:)))
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
@@ -146,14 +281,16 @@ private struct StatementsWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             loaded = true
-            showStatement(in: webView)
+            showSelection(in: webView)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            onComparisonChange(nil)
             onPhase(.failed)
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            onComparisonChange(nil)
             onPhase(.failed)
         }
     }

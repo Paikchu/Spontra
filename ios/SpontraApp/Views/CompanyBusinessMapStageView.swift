@@ -11,11 +11,7 @@ struct CompanyBusinessMapStageView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            CompanyInlineModeBar()
-                .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-                .padding(.top, DesignTokens.Layout.topSafeClearance)
-
+        Group {
             switch phase {
             case .loading:
                 ProgressView("正在加载业务地图")
@@ -36,6 +32,7 @@ struct CompanyBusinessMapStageView: View {
                 }
             }
         }
+        .padding(.top, DesignTokens.Layout.topSafeClearance)
         .task(id: attempt) {
             phase = .loading
             do {
@@ -301,7 +298,7 @@ private struct BusinessMapPage<Content: View>: View {
             .frame(maxWidth: 680, alignment: .leading)
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
             .padding(.top, 12)
-            .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
+            .padding(.bottom, DesignTokens.Layout.companyDockClearance)
             .frame(maxWidth: .infinity)
         }
         .background(DesignTokens.Colors.canvas)

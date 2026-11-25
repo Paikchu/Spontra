@@ -14,9 +14,21 @@ enum CompanyStatement: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .profit: "利润"
+        case .profit: "利润表"
         case .cash: "现金流"
         case .balance: "资产负债表"
+        }
+    }
+}
+
+enum StatementComparison: Int, CaseIterable {
+    case yearOverYear = 4
+    case quarterOverQuarter = 1
+
+    var label: String {
+        switch self {
+        case .yearOverYear: "同比"
+        case .quarterOverQuarter: "环比"
         }
     }
 }
@@ -24,17 +36,16 @@ enum CompanyStatement: String, CaseIterable {
 enum CompanySubView: CaseIterable, Identifiable, Hashable {
     case stream     // 公司动态（财报 + 管理层动态）
     case businessMap
-    case statement(CompanyStatement)
+    case statements
     case valuation  // 公司估值
 
-    static var allCases: [Self] { [.stream, .businessMap] + CompanyStatement.allCases.map(Self.statement) + [.valuation] }
     var id: Self { self }
 
     var label: String {
         switch self {
         case .stream: "动态"
         case .businessMap: "业务地图"
-        case .statement(let statement): statement.label
+        case .statements: "财务报表"
         case .valuation: "估值"
         }
     }
@@ -58,6 +69,8 @@ final class SpontraStore {
     // MARK: 导航与菜单浮层状态
     var activeDestination: WorkspaceDestination = .company
     var companySubView: CompanySubView = .stream
+    var companyStatement: CompanyStatement = .profit
+    var statementComparison: StatementComparison?
     var isMenuOpen: Bool = false
     var isSearchSheetPresented: Bool = false
     var colorSchemePreference: ColorSchemePreference = .dark
@@ -82,6 +95,7 @@ final class SpontraStore {
     var isBootstrapping: Bool = false
     var isLoadingCompanyData: Bool = false
     var isLoadingResearch: Bool = false
+    private(set) var refreshingCompanyTickers: Set<String> = []
     var globalError: String?
     var companyError: String?
 
@@ -250,6 +264,19 @@ final class SpontraStore {
         }
         if let res {
             researchReports = res.reports
+        }
+    }
+
+    func refreshCompany(ticker: String) {
+        guard refreshingCompanyTickers.insert(ticker).inserted else { return }
+        let refreshMarketDaily = companySubView == .valuation
+        let clock = ContinuousClock()
+        let hideAfter = clock.now + .milliseconds(600)
+        Task {
+            await loadCompanyBundle(ticker: ticker, force: true)
+            if refreshMarketDaily { await loadMarketDaily(ticker: ticker, force: true) }
+            try? await clock.sleep(until: hideAfter)
+            refreshingCompanyTickers.remove(ticker)
         }
     }
 

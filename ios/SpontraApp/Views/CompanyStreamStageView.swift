@@ -11,8 +11,6 @@ struct CompanyStreamStageView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 14) {
-                CompanyInlineModeBar()
-
                 // 1. 公司核心数据条（去卡片化，直接平铺于画布，用细分隔线界定层次）
                 if let company = store.selectedCompany {
                     companyOverviewSection(company)
@@ -87,11 +85,9 @@ struct CompanyStreamStageView: View {
             }
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
             .padding(.top, DesignTokens.Layout.topSafeClearance)
-            .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
+            .padding(.bottom, DesignTokens.Layout.companyDockClearance)
         }
-        .refreshable {
-            await store.loadCompanyBundle(ticker: store.selectedTicker, force: true)
-        }
+        .modifier(CompanyStageRefresh())
         .overlay(alignment: .bottom) {
             // iOS 26/27 悬浮 Sheet 底部有微弱圆角间隙，弹窗开启时遮蔽最底缘避免底层文字漏出
             DesignTokens.Colors.canvas

@@ -83,6 +83,9 @@ enum DesignTokens {
         static let glassBorderWidth: CGFloat = 0.5
         static let cardSpacing: CGFloat = 14
         static let bottomSafeClearance: CGFloat = 24
+        static let companyDockHeight: CGFloat = 44
+        static let companyDockFadeHeight: CGFloat = 60
+        static let companyDockClearance = companyDockHeight + companyDockFadeHeight + bottomSafeClearance
         static let menuBottomClearance: CGFloat = 96
         static let topSafeClearance: CGFloat = 52
     }

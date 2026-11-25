@@ -20,9 +20,6 @@ struct ValuationStageView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 0) {
-                CompanyInlineModeBar()
-                    .padding(.bottom, 10)
-
                 if (store.isBootstrapping || store.isLoadingCompanyData) && store.currentValuation == nil {
                     loadingState
                 } else if let val = store.currentValuation {
@@ -33,12 +30,9 @@ struct ValuationStageView: View {
             }
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
             .padding(.top, DesignTokens.Layout.topSafeClearance)
-            .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
+            .padding(.bottom, DesignTokens.Layout.companyDockClearance)
         }
-        .refreshable {
-            await store.loadCompanyBundle(ticker: store.selectedTicker, force: true)
-            await store.loadMarketDaily(ticker: store.selectedTicker, force: true)
-        }
+        .modifier(CompanyStageRefresh())
         .onChange(of: store.selectedTicker) { _, _ in
             selectedDimKey = "businessQuality"
             autoPlayRadar = true

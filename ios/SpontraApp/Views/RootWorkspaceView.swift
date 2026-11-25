@@ -129,8 +129,9 @@ struct RootWorkspaceView: View {
                     case .businessMap:
                         CompanyBusinessMapStageView(ticker: store.selectedTicker)
                             .id(store.selectedTicker)
-                    case .statement(let statement):
-                        CompanyStatementsStageView(ticker: store.selectedTicker, statement: statement)
+                    case .statements:
+                        CompanyStatementsStageView(ticker: store.selectedTicker)
+                            .id(store.selectedTicker)
                     case .valuation:
                         ValuationStageView()
                     }
@@ -152,11 +153,17 @@ struct RootWorkspaceView: View {
 
             topFloatingHeader(docked: docked)
         }
+        .overlay(alignment: .bottom) {
+            if store.activeDestination == .company {
+                CompanyModeDock()
+            }
+        }
     }
 
     private func topFloatingHeader(docked: Bool) -> some View {
         let isCompany = store.activeDestination == .company
         let currentTicker = store.selectedTicker
+        let canRefreshCompany = isCompany && (store.companySubView == .stream || store.companySubView == .valuation)
         let portraitTopPadding: CGFloat = isCompany ? 2 : -6
         let headerTitle: String = switch store.activeDestination {
         case .macro: "宏观"
@@ -221,6 +228,11 @@ struct RootWorkspaceView: View {
             }
             .buttonStyle(LiquidGlassPressStyle())
             .accessibilityLabel("当前页面：\(headerTitle)")
+            .accessibilityActions {
+                if canRefreshCompany {
+                    Button("刷新") { store.refreshCompany(ticker: currentTicker) }
+                }
+            }
 
             Spacer()
 
@@ -313,6 +325,36 @@ private struct DrawerPanGesture: UIGestureRecognizerRepresentable {
     }
 }
 
+struct CompanyStageRefresh: ViewModifier {
+    @Environment(SpontraStore.self) private var store
+    private static let pullThreshold: CGFloat = 64
+
+    func body(content: Content) -> some View {
+        let ticker = store.selectedTicker
+        content
+            .scrollBounceBehavior(.always, axes: .vertical)
+            .onScrollPhaseChange { previous, next, context in
+                let geometry = context.geometry
+                let pull = -(geometry.contentOffset.y + geometry.contentInsets.top)
+                if previous == .interacting,
+                   next == .decelerating || next == .idle,
+                   pull >= Self.pullThreshold {
+                    store.refreshCompany(ticker: ticker)
+                }
+            }
+            .overlay(alignment: .top) {
+                if store.refreshingCompanyTickers.contains(ticker) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(DesignTokens.Colors.textPrimary)
+                        .padding(.top, DesignTokens.Layout.topSafeClearance - 14)
+                        .accessibilityLabel("正在刷新公司数据")
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
 // MARK: - 真实公司 Logo 图标组件（复用网页端 CompanyMark.tsx 同源官方 Logo，圆角方形）
 
 struct CompanyLogoView: View {
@@ -371,50 +413,62 @@ struct CompanyLogoView: View {
     }
 }
 
-// MARK: - 公司页内切换栏
+// MARK: - 公司页底部导航
 
-struct CompanyInlineModeBar: View {
+private struct CompanyModeDock: View {
     @Environment(SpontraStore.self) private var store
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                Menu {
-                    Picker("公司页面", selection: Binding(get: { store.companySubView }, set: select)) {
-                        ForEach(CompanySubView.allCases) { tab in
-                            Text(tab.label).tag(tab)
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(store.companySubView.label)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        Image(systemName: "chevron.down")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .accessibilityHidden(true)
-                    }
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .menuIndicator(.hidden)
-                .accessibilityHint("切换公司页面")
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    tabs(spacing: 10).fixedSize(horizontal: true, vertical: false)
-                    tabs(spacing: 4).fixedSize(horizontal: true, vertical: false)
-                    ScrollViewReader { proxy in
-                        ScrollView(.horizontal, showsIndicators: false) { tabs(spacing: 10) }
-                            .onChange(of: store.companySubView, initial: true) { _, tab in
-                                proxy.scrollTo(tab)
-                            }
-                    }
-                }
+        let canvas = DesignTokens.Colors.canvas
+        let fadeHeight = DesignTokens.Layout.companyDockFadeHeight
+
+        HStack(spacing: 0) {
+            ForEach(CompanySubView.allCases) { tab in
+                dockButton(tab)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+        .frame(maxWidth: 520)
+        .frame(maxWidth: .infinity)
+        .background { canvas.ignoresSafeArea(edges: .bottom) }
+        .overlay(alignment: .top) {
+            LinearGradient(
+                stops: [
+                    .init(color: canvas.opacity(0), location: 0),
+                    .init(color: canvas.opacity(0.12), location: 0.22),
+                    .init(color: canvas.opacity(0.56), location: 0.52),
+                    .init(color: canvas.opacity(0.94), location: 0.82),
+                    .init(color: canvas, location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: fadeHeight)
+            .offset(y: -fadeHeight)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func dockButton(_ tab: CompanySubView) -> some View {
+        let isSelected = store.companySubView == tab
+
+        return Button {
+            select(tab)
+        } label: {
+            Image(systemName: tab.dockSymbol(selected: isSelected))
+                .font(.system(size: 18, weight: .medium))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(isSelected ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                .frame(width: 44, height: 30)
+                .background(isSelected ? DesignTokens.Colors.elevated : .clear, in: Capsule())
+                .frame(maxWidth: .infinity)
+                .frame(height: DesignTokens.Layout.companyDockHeight, alignment: .bottom)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tab.label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func select(_ tab: CompanySubView) {
@@ -424,33 +478,15 @@ struct CompanyInlineModeBar: View {
             store.companySubView = tab
         }
     }
+}
 
-    private func tabs(spacing: CGFloat) -> some View {
-        HStack(spacing: spacing) {
-            ForEach(CompanySubView.allCases) { tab in
-                let isSelected = store.companySubView == tab
-                Button {
-                    select(tab)
-                } label: {
-                    VStack(spacing: 5) {
-                        Text(tab.label)
-                            .font(.footnote.weight(isSelected ? .bold : .medium))
-                            .foregroundStyle(
-                                isSelected
-                                    ? DesignTokens.Colors.textPrimary
-                                    : DesignTokens.Colors.textSecondary
-                            )
-                        Capsule()
-                            .fill(isSelected ? DesignTokens.Colors.techCyan : Color.clear)
-                            .frame(width: 22, height: 2)
-                    }
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                .id(tab)
-            }
+private extension CompanySubView {
+    func dockSymbol(selected: Bool) -> String {
+        switch self {
+        case .stream: selected ? "waveform.path.ecg.rectangle.fill" : "waveform.path.ecg"
+        case .businessMap: selected ? "point.3.filled.connected.trianglepath.dotted" : "point.3.connected.trianglepath.dotted"
+        case .statements: selected ? "tablecells.fill" : "tablecells"
+        case .valuation: selected ? "tag.fill" : "tag"
         }
     }
 }
