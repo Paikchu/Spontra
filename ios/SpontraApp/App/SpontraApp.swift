@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct SpontraIOSApp: App {
+struct SpontraApp: App {
     @State private var store = SpontraStore()
 
     var body: some Scene {

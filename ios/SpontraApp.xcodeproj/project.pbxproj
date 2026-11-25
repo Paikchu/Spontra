@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		26AC7FD4E505D7F2B0A317EA /* FullScreenMenuOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = F385F66A6081C2C578184ECE /* FullScreenMenuOverlay.swift */; };
+		26AC7FD4E505D7F2B0A317EA /* WorkspaceSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = F385F66A6081C2C578184ECE /* WorkspaceSidebar.swift */; };
 		2E1C0D197FC8787BE6E1C121 /* SpontraAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99B50FA4F246960FB621ABB3 /* SpontraAPIClient.swift */; };
 		4802210CB7D0C34419A7A997 /* SpontraAPIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 392F7D28A6776D9CFE763EF0 /* SpontraAPIModels.swift */; };
 		5464FE5FAB279B34228B87A7 /* SpontraStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3226861E7DABC5334C91CD21 /* SpontraStore.swift */; };
@@ -17,7 +17,7 @@
 		BF87785BCF7249105FE64B02 /* ResearchStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13DC5013B0938A37381ABE7F /* ResearchStageView.swift */; };
 		B408979251569FBCF2D94E57 /* CompanyStatementsStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1628B503420ABFE36240CD04 /* CompanyStatementsStageView.swift */; };
 		C77264A2AE4F2369ADE5470D /* CompanyStreamStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ACB2E7A62EDF4063EF792A9 /* CompanyStreamStageView.swift */; };
-		CDE121E888F0755058D1C9F0 /* SpontraIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 777E0A51DDB9F055F75CE3AD /* SpontraIOSApp.swift */; };
+		CDE121E888F0755058D1C9F0 /* SpontraApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 777E0A51DDB9F055F75CE3AD /* SpontraApp.swift */; };
 		BA1EC96F0AE2208E29656904 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B00EDCB3754DF9D33E2E605E /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -30,10 +30,10 @@
 		392F7D28A6776D9CFE763EF0 /* SpontraAPIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraAPIModels.swift; sourceTree = "<group>"; };
 		5C80F4CE6AAE574B80C2C3C0 /* RootWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootWorkspaceView.swift; sourceTree = "<group>"; };
 		6585AC2FCDFCB82BA6F4B6BB /* DesignTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignTokens.swift; sourceTree = "<group>"; };
-		777E0A51DDB9F055F75CE3AD /* SpontraIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraIOSApp.swift; sourceTree = "<group>"; };
+		777E0A51DDB9F055F75CE3AD /* SpontraApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraApp.swift; sourceTree = "<group>"; };
 		99B50FA4F246960FB621ABB3 /* SpontraAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraAPIClient.swift; sourceTree = "<group>"; };
 		9D0C464AB354064E70429216 /* Spontra.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Spontra.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		F385F66A6081C2C578184ECE /* FullScreenMenuOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FullScreenMenuOverlay.swift; sourceTree = "<group>"; };
+		F385F66A6081C2C578184ECE /* WorkspaceSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceSidebar.swift; sourceTree = "<group>"; };
 		B00EDCB3754DF9D33E2E605E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -57,7 +57,7 @@
 			children = (
 				1628B503420ABFE36240CD04 /* CompanyStatementsStageView.swift */,
 				1ACB2E7A62EDF4063EF792A9 /* CompanyStreamStageView.swift */,
-				F385F66A6081C2C578184ECE /* FullScreenMenuOverlay.swift */,
+				F385F66A6081C2C578184ECE /* WorkspaceSidebar.swift */,
 				13DC5013B0938A37381ABE7F /* ResearchStageView.swift */,
 				5C80F4CE6AAE574B80C2C3C0 /* RootWorkspaceView.swift */,
 				311C8664F3107E15E28573B1 /* ValuationStageView.swift */,
@@ -84,7 +84,7 @@
 		B22ED93D7DB6BD8E6F6878DE /* App */ = {
 			isa = PBXGroup;
 			children = (
-				777E0A51DDB9F055F75CE3AD /* SpontraIOSApp.swift */,
+				777E0A51DDB9F055F75CE3AD /* SpontraApp.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -181,12 +181,12 @@
 				B408979251569FBCF2D94E57 /* CompanyStatementsStageView.swift in Sources */,
 				C77264A2AE4F2369ADE5470D /* CompanyStreamStageView.swift in Sources */,
 				89E5113C7B2F9352B2B7250A /* DesignTokens.swift in Sources */,
-				26AC7FD4E505D7F2B0A317EA /* FullScreenMenuOverlay.swift in Sources */,
+				26AC7FD4E505D7F2B0A317EA /* WorkspaceSidebar.swift in Sources */,
 				BF87785BCF7249105FE64B02 /* ResearchStageView.swift in Sources */,
 				71D3F55462DBA3BBF3AEF788 /* RootWorkspaceView.swift in Sources */,
 				2E1C0D197FC8787BE6E1C121 /* SpontraAPIClient.swift in Sources */,
 				4802210CB7D0C34419A7A997 /* SpontraAPIModels.swift in Sources */,
-				CDE121E888F0755058D1C9F0 /* SpontraIOSApp.swift in Sources */,
+				CDE121E888F0755058D1C9F0 /* SpontraApp.swift in Sources */,
 				5464FE5FAB279B34228B87A7 /* SpontraStore.swift in Sources */,
 				65699F79F6195353AD488F50 /* ValuationStageView.swift in Sources */,
 			);
@@ -205,6 +205,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Spontra;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.business";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -364,6 +365,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Spontra;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.business";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

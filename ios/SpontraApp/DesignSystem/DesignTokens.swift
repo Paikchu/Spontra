@@ -78,8 +78,6 @@ enum DesignTokens {
     enum Motion {
         /// 底层主视图退场高斯模糊半径（0 → 45）
         static let mainBlurRadius: CGFloat = 45
-        /// 底层主视图退场向后缩放（1.0 → 0.96）
-        static let mainRecedeScale: CGFloat = 0.96
         /// 底层主视图暗化遮罩透明度（0 → 0.55）
         static let mainDimOpacity: CGFloat = 0.55
 
@@ -233,78 +231,6 @@ struct ProgressiveEdgeBlurView: View {
         }
         .frame(height: height)
         .allowsHitTesting(false)
-    }
-}
-
-// MARK: - 侧边栏烟熏磨砂羽化遮罩（深浅双模式均保持一致的左侧 72% 磨砂透视 → 右侧柔和羽化过渡）
-
-struct HorizontalSidebarVeilView: View {
-    let isDark: Bool
-
-    var body: some View {
-        ZStack {
-            if isDark {
-                // 深色模式：左侧 72% 烟熏毛玻璃灰雾，向右侧平滑羽化融进纯黑
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .overlay(Color.white.opacity(0.055))
-                    .mask(
-                        LinearGradient(
-                            stops: [
-                                .init(color: .black, location: 0.0),
-                                .init(color: .black.opacity(0.95), location: 0.62),
-                                .init(color: .black.opacity(0.45), location: 0.75),
-                                .init(color: .clear, location: 0.86)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.black.opacity(0.34), location: 0.0),
-                        .init(color: Color.black.opacity(0.30), location: 0.58),
-                        .init(color: Color.black.opacity(0.58), location: 0.72),
-                        .init(color: Color.black.opacity(0.94), location: 0.84),
-                        .init(color: Color.black, location: 0.92),
-                        .init(color: Color.black, location: 1.0)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            } else {
-                // 浅色模式：镜像深色透视逻辑——左侧 72% 柔和冷灰磨砂光雾透出底层模糊字影，向右侧平滑羽化沉入深雾纸面
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .overlay(Color.white.opacity(0.52))
-                    .mask(
-                        LinearGradient(
-                            stops: [
-                                .init(color: .black, location: 0.0),
-                                .init(color: .black.opacity(0.95), location: 0.62),
-                                .init(color: .black.opacity(0.45), location: 0.76),
-                                .init(color: .clear, location: 0.88)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-
-                LinearGradient(
-                    stops: [
-                        .init(color: Color(red: 0.95, green: 0.96, blue: 0.95).opacity(0.30), location: 0.0),
-                        .init(color: Color(red: 0.92, green: 0.94, blue: 0.92).opacity(0.28), location: 0.58),
-                        .init(color: Color(red: 0.76, green: 0.80, blue: 0.78).opacity(0.52), location: 0.74),
-                        .init(color: Color(red: 0.64, green: 0.69, blue: 0.67).opacity(0.76), location: 0.86),
-                        .init(color: Color(red: 0.58, green: 0.63, blue: 0.61).opacity(0.84), location: 1.0)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            }
-        }
-        .ignoresSafeArea()
     }
 }
 

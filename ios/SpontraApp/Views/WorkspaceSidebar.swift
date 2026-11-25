@@ -88,7 +88,7 @@ struct WorkspaceSidebar: View {
                 // 中部列表区：仅保留「自选公司」纯文本列表
                 VStack(alignment: .leading, spacing: isDocked ? 4 : 18) {
                     Text("自选公司")
-                        .font(isDocked ? .footnote.weight(.semibold) : .caption.weight(.semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
 
                     if store.watchlistCompanies.isEmpty {
@@ -98,7 +98,7 @@ struct WorkspaceSidebar: View {
                                     .scaleEffect(0.85)
                                     .tint(DesignTokens.Colors.techCyan)
                                 Text("加载自选...")
-                                    .font(isDocked ? .subheadline : .footnote)
+                                    .font(.subheadline)
                                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                             }
                         } else {
@@ -106,7 +106,7 @@ struct WorkspaceSidebar: View {
                                 store.isSearchSheetPresented = true
                             } label: {
                                 Text("点击下方添加自选公司")
-                                    .font(isDocked ? .subheadline : .footnote)
+                                    .font(.subheadline)
                                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                             }
                             .buttonStyle(.plain)
@@ -117,11 +117,6 @@ struct WorkspaceSidebar: View {
                                 let isSelected = store.activeDestination == .company
                                     && company.ticker == store.selectedTicker
 
-                                let tickerWeight: Font.Weight = isSelected ? .bold : .semibold
-                                let tickerFont: Font = isDocked
-                                    ? .system(size: companyTitleSize, weight: tickerWeight)
-                                    : .subheadline.weight(tickerWeight)
-
                                 Button {
                                     store.selectCompany(company.ticker)
                                 } label: {
@@ -130,12 +125,12 @@ struct WorkspaceSidebar: View {
 
                                         companyLabelLayout {
                                             Text(company.ticker)
-                                                .font(tickerFont.monospacedDigit())
+                                                .font(.system(size: companyTitleSize, weight: isSelected ? .bold : .semibold).monospacedDigit())
                                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                                                 .fixedSize(horizontal: true, vertical: false)
 
                                             Text(company.displayName)
-                                                .font(isDocked ? .caption : .subheadline)
+                                                .font(isDocked ? .caption : .system(size: companyTitleSize))
                                                 .foregroundStyle(
                                                     isSelected
                                                         ? DesignTokens.Colors.textPrimary
@@ -186,12 +181,12 @@ struct WorkspaceSidebar: View {
         Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
-                    .font(.system(size: isDocked ? 19 : 18, weight: .regular))
+                    .font(.system(size: 19, weight: .regular))
                     .foregroundStyle(isActive ? DesignTokens.Colors.techCyan : DesignTokens.Colors.textPrimary)
                     .frame(width: 24, alignment: .center)
 
                 Text(title)
-                    .font(isDocked ? .system(size: primaryTitleSize, weight: .bold) : .headline.weight(.bold))
+                    .font(.system(size: primaryTitleSize, weight: .bold))
                     .foregroundStyle(isActive ? DesignTokens.Colors.techCyan : DesignTokens.Colors.textPrimary)
 
                 if isActive {
@@ -225,7 +220,7 @@ struct MenuBottomFloatingBar: View {
                     Image(systemName: "plus")
                         .font(.system(size: 13, weight: .bold))
                     Text("自选")
-                        .font(.footnote.weight(.semibold))
+                        .font(.subheadline.weight(.semibold))
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 18)

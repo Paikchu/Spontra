@@ -1,9 +1,9 @@
 import SwiftUI
+import UIKit
 
 struct RootWorkspaceView: View {
     @Environment(SpontraStore.self) private var store
     @State private var dragTranslation: CGFloat = 0
-    @State private var isDraggingDrawer: Bool = false
     @State private var isDockedSidebarOpen = true
     @ScaledMetric(relativeTo: .headline) private var headerTitleSize: CGFloat = 18
 
@@ -35,18 +35,18 @@ struct RootWorkspaceView: View {
                 }
 
                 mainContentLayer(docked: usesSplitLayout)
-                    .scaleEffect(1.0 - (1.0 - DesignTokens.Motion.mainRecedeScale) * progress)
                     .blur(radius: (store.colorSchemePreference == .dark ? 42 : 30) * progress)
                     .allowsHitTesting(!isDrawerOpen)
                     .accessibilityHidden(isDrawerOpen)
             }
             .overlay(alignment: .leading) {
                 if !usesSplitLayout {
-                    ZStack {
-                        HorizontalSidebarVeilView(isDark: store.colorSchemePreference == .dark)
-                            .opacity(progress)
-                            .allowsHitTesting(isDrawerOpen)
+                    ZStack(alignment: .leading) {
+                        Color.clear
+                            .ignoresSafeArea()
+                            .contentShape(Rectangle())
                             .onTapGesture { toggleMenu(open: false) }
+                            .allowsHitTesting(isDrawerOpen)
 
                         WorkspaceSidebar(
                             sidebarWidth: drawerWidth,
@@ -61,14 +61,10 @@ struct RootWorkspaceView: View {
                 }
             }
             .background(DesignTokens.Colors.canvas.ignoresSafeArea())
-            .simultaneousGesture(drawerGesture(width: drawerWidth), isEnabled: !usesSplitLayout)
-            .animation(
-                isDraggingDrawer ? nil : DesignTokens.Motion.transitionSpring,
-                value: store.isMenuOpen
-            )
-            .animation(
-                isDraggingDrawer ? nil : DesignTokens.Motion.transitionSpring,
-                value: dragTranslation
+            .gesture(
+                DrawerPanGesture(isMenuOpen: store.isMenuOpen, isEnabled: !usesSplitLayout) { pan in
+                    updateDrawer(with: pan, width: drawerWidth)
+                }
             )
         }
         .task {
@@ -89,40 +85,26 @@ struct RootWorkspaceView: View {
         return min(max(base + delta, 0.0), 1.0)
     }
 
-    private func drawerGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 18, coordinateSpace: .local)
-            .onChanged { value in
-                // 页面任意位置水平滑动均可呼出/收起侧边栏，同时避免误触垂直滚动
-                guard abs(value.translation.width) > abs(value.translation.height) * 1.15 else { return }
-                if !store.isMenuOpen {
-                    guard value.translation.width > 0 else { return }
-                    isDraggingDrawer = true
-                    dragTranslation = value.translation.width
-                } else {
-                    guard value.translation.width < 0 else { return }
-                    isDraggingDrawer = true
-                    dragTranslation = value.translation.width
+    private func updateDrawer(with pan: UIPanGestureRecognizer, width: CGFloat) {
+        let translation = pan.translation(in: pan.view).x
+        switch pan.state {
+        case .began, .changed:
+            dragTranslation = translation
+        case .ended, .cancelled:
+            let direction: CGFloat = store.isMenuOpen ? -1 : 1
+            let deceleration = UIScrollView.DecelerationRate.normal.rawValue
+            let projected = translation + pan.velocity(in: pan.view).x * deceleration / (1 - deceleration) / 1_000
+            withAnimation(DesignTokens.Motion.transitionSpring) {
+                if pan.state == .ended,
+                   translation * direction > width * 0.22 || projected * direction > width * 0.40 {
+                    store.isMenuOpen.toggle()
+                    DesignTokens.lightImpact()
                 }
+                dragTranslation = 0
             }
-            .onEnded { value in
-                guard isDraggingDrawer else { return }
-                let predicted = value.predictedEndTranslation.width
-                isDraggingDrawer = false
-                withAnimation(DesignTokens.Motion.transitionSpring) {
-                    if !store.isMenuOpen {
-                        if value.translation.width > width * 0.22 || predicted > width * 0.40 {
-                            store.isMenuOpen = true
-                            DesignTokens.lightImpact()
-                        }
-                    } else {
-                        if value.translation.width < -width * 0.22 || predicted < -width * 0.40 {
-                            store.isMenuOpen = false
-                            DesignTokens.lightImpact()
-                        }
-                    }
-                    dragTranslation = 0
-                }
-            }
+        default:
+            break
+        }
     }
 
     // MARK: - 主视图容器（移除底部 Dock，保留上下渐进模糊消失与顶部悬浮栏）
@@ -183,7 +165,7 @@ struct RootWorkspaceView: View {
             } label: {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: docked ? "sidebar.left" : "line.3.horizontal")
-                        .font(.system(size: docked ? 17 : 16, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .frame(
                             width: DesignTokens.Layout.floatingButtonSize,
@@ -227,13 +209,13 @@ struct RootWorkspaceView: View {
                                 .frame(width: 28, height: 28)
 
                             Image(systemName: store.activeDestination == .macro ? "globe.asia.australia.fill" : "square.grid.2x2.fill")
-                                .font(.system(size: docked ? 15 : 14, weight: .semibold))
+                                .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(.white)
                         }
                     }
 
                     Text(headerTitle)
-                        .font(docked ? .system(size: headerTitleSize, weight: .bold).monospacedDigit() : .headline.weight(.bold).monospacedDigit())
+                        .font(.system(size: headerTitleSize, weight: .bold).monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .lineLimit(1)
                 }
@@ -256,7 +238,7 @@ struct RootWorkspaceView: View {
             } label: {
                 let starred = store.isWatched(currentTicker)
                 Image(systemName: isCompany ? (starred ? "star.fill" : "star") : "magnifyingglass")
-                    .font(.system(size: docked ? 17 : 16, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(
                         isCompany && starred
                             ? DesignTokens.Colors.techCyan
@@ -288,6 +270,49 @@ struct RootWorkspaceView: View {
     private func toggleMenu(open: Bool) {
         withAnimation(DesignTokens.Motion.transitionSpring) {
             store.isMenuOpen = open
+        }
+    }
+}
+
+private struct DrawerPanGesture: UIGestureRecognizerRepresentable {
+    let isMenuOpen: Bool
+    let isEnabled: Bool
+    let onPan: (UIPanGestureRecognizer) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator(isMenuOpen: isMenuOpen)
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        pan.isEnabled = isEnabled
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = true
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.isMenuOpen = isMenuOpen
+        recognizer.isEnabled = isEnabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        onPan(recognizer)
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var isMenuOpen: Bool
+
+        init(isMenuOpen: Bool) {
+            self.isMenuOpen = isMenuOpen
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            let pan = gestureRecognizer as! UIPanGestureRecognizer
+            let velocity = pan.velocity(in: pan.view)
+            let direction: CGFloat = isMenuOpen ? -1 : 1
+            return velocity.x * direction > abs(velocity.y) * 1.15
         }
     }
 }
