@@ -8,6 +8,8 @@ struct WorkspaceSidebar: View {
     var isDocked = false
     let onClose: () -> Void
 
+    private var rowInset: CGFloat { isDocked ? 10 : 12 }
+
     var body: some View {
         if isDocked {
             VStack(spacing: 0) {
@@ -67,11 +69,11 @@ struct WorkspaceSidebar: View {
         return ScrollView(showsIndicators: isDocked) {
             VStack(alignment: .leading, spacing: isDocked ? 12 : 28) {
                 // 顶部固定一级入口：宏观 / 行业（线性图标 + 粗体文字，垂直左对齐）
-                VStack(alignment: .leading, spacing: isDocked ? 0 : 20) {
+                VStack(alignment: .leading, spacing: isDocked ? 0 : 6) {
                     primaryEntryRow(
                         icon: "globe.asia.australia",
                         title: "宏观",
-                        isActive: store.activeDestination == .macro
+                        isSelected: store.activeDestination == .macro
                     ) {
                         store.selectDestination(.macro)
                     }
@@ -79,17 +81,17 @@ struct WorkspaceSidebar: View {
                     primaryEntryRow(
                         icon: "square.grid.2x2",
                         title: "行业",
-                        isActive: store.activeDestination == .industry
+                        isSelected: store.activeDestination == .industry
                     ) {
                         store.selectDestination(.industry)
                     }
                 }
 
-                // 中部列表区：仅保留「自选公司」纯文本列表
-                VStack(alignment: .leading, spacing: isDocked ? 4 : 18) {
+                VStack(alignment: .leading, spacing: isDocked ? 4 : 10) {
                     Text("自选公司")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .padding(.leading, rowInset)
 
                     if store.watchlistCompanies.isEmpty {
                         if store.isBootstrapping {
@@ -101,6 +103,7 @@ struct WorkspaceSidebar: View {
                                     .font(.subheadline)
                                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                             }
+                            .padding(.leading, rowInset)
                         } else {
                             Button {
                                 store.isSearchSheetPresented = true
@@ -110,14 +113,15 @@ struct WorkspaceSidebar: View {
                                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                             }
                             .buttonStyle(.plain)
+                            .padding(.leading, rowInset)
                         }
                     } else {
-                        VStack(alignment: .leading, spacing: isDocked ? 0 : 18) {
+                        VStack(alignment: .leading, spacing: isDocked ? 0 : 4) {
                             ForEach(store.watchlistCompanies) { company in
                                 let isSelected = store.activeDestination == .company
                                     && company.ticker == store.selectedTicker
 
-                                Button {
+                                sidebarRow(isSelected: isSelected) {
                                     store.selectCompany(company.ticker)
                                 } label: {
                                     HStack(spacing: 10) {
@@ -125,34 +129,18 @@ struct WorkspaceSidebar: View {
 
                                         companyLabelLayout {
                                             Text(company.ticker)
-                                                .font(.system(size: companyTitleSize, weight: isSelected ? .bold : .semibold).monospacedDigit())
+                                                .font(.system(size: companyTitleSize, weight: .semibold).monospacedDigit())
                                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                                                 .fixedSize(horizontal: true, vertical: false)
 
                                             Text(company.displayName)
                                                 .font(isDocked ? .caption : .system(size: companyTitleSize))
-                                                .foregroundStyle(
-                                                    isSelected
-                                                        ? DesignTokens.Colors.textPrimary
-                                                        : DesignTokens.Colors.textSecondary
-                                                )
+                                                .foregroundStyle(DesignTokens.Colors.textSecondary)
                                                 .lineLimit(isDocked ? 2 : 1)
                                         }
                                         .layoutPriority(1)
-
-                                        if isSelected {
-                                            Circle()
-                                                .fill(DesignTokens.Colors.techBlue)
-                                                .frame(width: 6, height: 6)
-                                        }
-
-                                        Spacer(minLength: 0)
                                     }
-                                    .frame(minHeight: isDocked ? 44 : nil)
-                                    .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(isSelected ? .isSelected : [])
                                 .contextMenu {
                                     Button(role: .destructive) {
                                         store.toggleWatchlist(company.ticker)
@@ -165,9 +153,9 @@ struct WorkspaceSidebar: View {
                     }
                 }
             }
-            .padding(.leading, isDocked ? 14 : 26)
+            .padding(.leading, isDocked ? 4 : 14)
             .padding(.trailing, 14)
-            .padding(.top, isDocked ? 8 : 26)
+            .padding(.top, isDocked ? 8 : 19)
             .padding(.bottom, isDocked ? 8 : DesignTokens.Layout.menuBottomClearance + 20)
         }
     }
@@ -175,33 +163,48 @@ struct WorkspaceSidebar: View {
     private func primaryEntryRow(
         icon: String,
         title: String,
-        isActive: Bool,
+        isSelected: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        sidebarRow(isSelected: isSelected, action: action) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
                     .font(.system(size: 19, weight: .regular))
-                    .foregroundStyle(isActive ? DesignTokens.Colors.techCyan : DesignTokens.Colors.textPrimary)
                     .frame(width: 24, alignment: .center)
 
                 Text(title)
                     .font(.system(size: primaryTitleSize, weight: .bold))
-                    .foregroundStyle(isActive ? DesignTokens.Colors.techCyan : DesignTokens.Colors.textPrimary)
-
-                if isActive {
-                    Circle()
-                        .fill(DesignTokens.Colors.techBlue)
-                        .frame(width: 6, height: 6)
-                }
-
-                Spacer()
             }
-            .frame(minHeight: isDocked ? 44 : nil)
-            .contentShape(Rectangle())
+            .foregroundStyle(DesignTokens.Colors.textPrimary)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+
+    private func sidebarRow<Label: View>(
+        isSelected: Bool,
+        action: @escaping () -> Void,
+        @ViewBuilder label: () -> Label
+    ) -> some View {
+        Button(action: action) {
+            label()
+                .padding(.horizontal, rowInset)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: isDocked ? 44 : 36, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(SidebarRowPressStyle())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct SidebarRowPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                if configuration.isPressed {
+                    RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius)
+                        .fill(Color(uiColor: .quaternarySystemFill))
+                }
+            }
     }
 }
 
