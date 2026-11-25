@@ -42,8 +42,9 @@ struct RootWorkspaceView: View {
             .overlay(alignment: .leading) {
                 if !usesSplitLayout {
                     ZStack(alignment: .leading) {
-                        Color.clear
+                        DesignTokens.Colors.menuBackdropMask
                             .ignoresSafeArea()
+                            .opacity(progress)
                             .contentShape(Rectangle())
                             .onTapGesture { toggleMenu(open: false) }
                             .allowsHitTesting(isDrawerOpen)

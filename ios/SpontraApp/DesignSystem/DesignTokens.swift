@@ -53,7 +53,7 @@ enum DesignTokens {
         static let ambientShadow = adaptive(light: 0x0B1F1A, dark: 0x000000, lightAlpha: 0.10, darkAlpha: 0.45)
 
         /// 菜单打开时底层主视图的暗化遮罩
-        static let menuBackdropMask = adaptive(light: 0xF3F5F2, dark: 0x000000, lightAlpha: 0.62, darkAlpha: 0.55)
+        static let menuBackdropMask = adaptive(light: 0xF3F5F2, dark: 0x000000, lightAlpha: 0.57, darkAlpha: 0.50)
     }
 
     // MARK: 几何与圆角
