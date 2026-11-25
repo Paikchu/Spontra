@@ -46,6 +46,19 @@ enum DesignTokens {
         static let financialDown = adaptive(light: 0xA33D34, dark: 0xF08E83)
         static let financialShift = adaptive(light: 0xB96A26, dark: 0xE8B777)
 
+        /// 对齐网页 tokens.css 的估值与图表语义色
+        static let brand = adaptive(light: 0x5E6510, dark: 0xEFF457)
+        static let surface = adaptive(light: 0xFFFFFF, dark: 0x0D0D0D)
+        static let surfaceRaised = adaptive(light: 0xFFFFFF, dark: 0x161616)
+        static let border = adaptive(light: 0xDBE3DD, dark: 0x2A2A2A)
+        static let fill = adaptive(light: 0xE9EFEA, dark: 0x141414)
+        static let grid = adaptive(light: 0x74827C, dark: 0x666666)
+        static let chart1 = adaptive(light: 0x637F9E, dark: 0x93B799)
+        static let chart2 = adaptive(light: 0x0E8B7C, dark: 0x79D9CD)
+        static let chart3 = adaptive(light: 0xB96A26, dark: 0xE8B777)
+        static let bandFill = adaptive(light: 0x22C55E, dark: 0x4ADE80, lightAlpha: 0.13, darkAlpha: 0.12)
+        static let chartGrid = adaptive(light: 0x0B1F1A, dark: 0xFFFFFF, lightAlpha: 0.06, darkAlpha: 0.06)
+
         /// 毛玻璃叠加遮罩与 0.5pt 内描边
         static let glassTint = adaptive(light: 0xFFFFFF, dark: 0x141416, lightAlpha: 0.45, darkAlpha: 0.36)
         static let glassBorder = adaptive(light: 0x0B1F1A, dark: 0xFFFFFF, lightAlpha: 0.10, darkAlpha: 0.12)

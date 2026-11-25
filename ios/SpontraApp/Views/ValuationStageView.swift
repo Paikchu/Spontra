@@ -2,23 +2,33 @@ import SwiftUI
 
 struct ValuationStageView: View {
     @Environment(SpontraStore.self) private var store
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    @State private var expandedScenario: ValuationScenarioImpactDTO?
-    @State private var sheetDetent: PresentationDetent = .medium
+    @State private var selectedDimKey: String = "businessQuality"
+    @State private var autoPlayRadar: Bool = true
+    @State private var pickedCaseKey: String = "base"
+    @State private var openEvidence: ValuationEvidenceDTO?
+
+    private static let orderedDimensionKeys = [
+        "businessQuality",
+        "growthExecution",
+        "valuationSafety",
+        "mispricingCatalysts",
+        "financialResilience"
+    ]
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            LazyVStack(alignment: .leading, spacing: 18) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 CompanyInlineModeBar()
+                    .padding(.bottom, 10)
 
                 if (store.isBootstrapping || store.isLoadingCompanyData) && store.currentValuation == nil {
-                    loadingRow("正在加载 \(store.selectedTicker) 实时估值模型...")
+                    loadingState
                 } else if let val = store.currentValuation {
-                    valuationContent(val)
+                    valuationDocument(val)
                 } else {
-                    emptyRow("暂未获取到 \(store.selectedTicker) 的估值报告，下拉可重试。")
+                    emptyState(failed: false)
                 }
             }
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
@@ -27,430 +37,788 @@ struct ValuationStageView: View {
         }
         .refreshable {
             await store.loadCompanyBundle(ticker: store.selectedTicker, force: true)
+            await store.loadMarketDaily(ticker: store.selectedTicker, force: true)
         }
-        .sheet(item: $expandedScenario) { scenario in
-            ScenarioDetailSheet(
-                ticker: store.selectedTicker,
-                currency: store.currentValuation?.report?.currency ?? "USD",
-                scenario: scenario,
-                isExpanded: verticalSizeClass == .compact || sheetDetent == .large
+        .onChange(of: store.selectedTicker) { _, _ in
+            selectedDimKey = "businessQuality"
+            autoPlayRadar = true
+            pickedCaseKey = "base"
+            openEvidence = nil
+        }
+        .sheet(item: $openEvidence) { evidence in
+            ValuationSourceSheet(evidence: evidence)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(DesignTokens.Colors.surfaceRaised)
+        }
+    }
+
+    // MARK: - 文档主壳（对齐 ValuationPanel.tsx ValuationDocument）
+
+    @ViewBuilder
+    private func valuationDocument(_ val: ValuationAPIResponse) -> some View {
+        if let report = val.report {
+            let guide = resolvedGuide(for: val, report: report)
+            let activeModel = resolvedModel(for: val, report: report)
+            let footnotes = buildCitationOrder(report: report, model: activeModel)
+            let evidenceMap = Dictionary(uniqueKeysWithValues: (report.evidence ?? []).map { ($0.evidenceId, $0) })
+
+            VStack(alignment: .leading, spacing: 0) {
+                statusBanner(val)
+
+                // Section 1: 五维研究评分
+                scoresSection(
+                    report: report,
+                    citationOrder: footnotes,
+                    onCite: { id in openEvidence = evidenceMap[id] }
+                )
+
+                Divider()
+                    .overlay(DesignTokens.Colors.border)
+                    .padding(.vertical, 22)
+
+                // Section 2: 核心估值与价格区间
+                valuationRangeSection(
+                    report: report,
+                    model: activeModel,
+                    guide: guide,
+                    versions: val.versions ?? []
+                )
+
+                // Section 3: 情景与经营路径检视
+                if let model = activeModel {
+                    let cases = buildInspectorCases(model: model)
+                    if !cases.isEmpty {
+                        Divider()
+                            .overlay(DesignTokens.Colors.border)
+                            .padding(.vertical, 22)
+
+                        scenarioInspectorSection(
+                            report: report,
+                            model: model,
+                            cases: cases,
+                            citationOrder: footnotes,
+                            onCite: { id in openEvidence = evidenceMap[id] }
+                        )
+                    }
+                }
+            }
+            .task(id: "\(report.ticker):\(report.versionId ?? ""):\(autoPlayRadar)") {
+                guard autoPlayRadar,
+                      hasCompleteScores(report),
+                      let dims = report.dimensions,
+                      dims.count >= 2 else { return }
+                let keys = dims.map(\.key)
+                while !Task.isCancelled && autoPlayRadar {
+                    try? await Task.sleep(for: .milliseconds(3800))
+                    guard !Task.isCancelled && autoPlayRadar else { break }
+                    if let idx = keys.firstIndex(of: selectedDimKey) {
+                        selectedDimKey = keys[(idx + 1) % keys.count]
+                    } else if let first = keys.first {
+                        selectedDimKey = first
+                    }
+                }
+            }
+        } else {
+            emptyState(failed: val.availability == "failed")
+        }
+    }
+
+    // MARK: - 量化有效性门控与模型解析（对齐 ValuationPanel.tsx lines 503-510）
+
+    private func resolvedGuide(for val: ValuationAPIResponse, report: ValuationReportDTO) -> ValuationPriceGuideDTO {
+        if let pg = val.priceGuide, pg.reportVersionId == report.versionId {
+            return pg
+        }
+        let reason = report.model?.fairValueRange?.status == "available" ? "no_quote" : "no_range"
+        return ValuationPriceGuideDTO(
+            status: "unavailable",
+            reportVersionId: report.versionId,
+            quote: nil,
+            position: nil,
+            gapToLow: nil,
+            gapToBase: nil,
+            gapToHigh: nil,
+            discountToBase: nil,
+            reason: reason
+        )
+    }
+
+    private func resolvedModel(for val: ValuationAPIResponse, report: ValuationReportDTO) -> ValuationModelDTO? {
+        if val.outdated == true { return nil }
+        if let rs = val.researchStatus, rs != "valid" { return nil }
+        if val.priceImpact?.quantificationStatus == "unavailable" { return nil }
+        if report.reportStatus != "ready" { return nil }
+        return report.model
+    }
+
+    private func hasCompleteScores(_ report: ValuationReportDTO) -> Bool {
+        guard report.reportStatus == "ready",
+              let ws = report.weightedScore, ws.isFinite,
+              let dims = report.dimensions else { return false }
+        return Self.orderedDimensionKeys.allSatisfy { key in
+            dims.contains { $0.key == key && ($0.score?.isFinite == true) }
+        }
+    }
+
+    // MARK: - 状态横幅（对齐 ValuationPanel.tsx Status）
+
+    @ViewBuilder
+    private func statusBanner(_ val: ValuationAPIResponse) -> some View {
+        if val.report != nil, val.outdated == true {
+            bannerBox(tone: .info) {
+                Text("新的评估正在进行")
+            }
+        } else if let report = val.report,
+                  let attempt = val.latestAttempt,
+                  let genAt = report.generatedAt,
+                  attempt.updatedAt > genAt,
+                  ["failed", "empty", "superseded", "cancelled"].contains(attempt.status) {
+            let codes = Set((attempt.gaps ?? []).map(\.code))
+            let reason: String = {
+                if attempt.status == "failed" { return "本次评估未能完成。" }
+                if codes.contains("unresolved_counter_evidence") { return "复核发现决定性的反方证据未被回应，假设需要重新审视。" }
+                if codes.contains("research_budget_exhausted") { return "本次评估尚未完成。" }
+                if codes.contains("review_incomplete") { return "复核未完成。" }
+                return "结论不足以替换当前报告。"
+            }()
+            let attemptDay = ValuationFormat.day(attempt.updatedAt)
+            let asOfDay = ValuationFormat.day(report.researchAsOf ?? "")
+            bannerBox(tone: .warn) {
+                Text("\(attemptDay) 的评估未发布。").fontWeight(.semibold).foregroundStyle(DesignTokens.Colors.textPrimary)
+                + Text(" \(reason) 沿用 \(asOfDay) 研究的报告。").foregroundStyle(DesignTokens.Colors.textSecondary)
+            }
+        } else if val.report?.reportStatus == "insufficient" {
+            bannerBox(tone: .warn) {
+                Text("评估尚未完成").fontWeight(.semibold).foregroundStyle(DesignTokens.Colors.textPrimary)
+                + Text(" 下方保留已有研究信息；评估完成前不展示评分。").foregroundStyle(DesignTokens.Colors.textSecondary)
+            }
+        }
+    }
+
+    private enum BannerTone { case info, warn }
+
+    private func bannerBox<Content: View>(tone: BannerTone, @ViewBuilder content: () -> Content) -> some View {
+        let tint = tone == .info ? DesignTokens.Colors.financialUp : DesignTokens.Colors.chart3
+        return content()
+            .font(.footnote)
+            .foregroundStyle(DesignTokens.Colors.textPrimary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(tint.opacity(tone == .info ? 0.08 : 0.10))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(tint.opacity(tone == .info ? 0.25 : 0.30), lineWidth: 1)
+                    )
             )
-            .presentationDetents([.medium, .large], selection: $sheetDetent)
-            .presentationDragIndicator(.visible)
-            .presentationBackground(DesignTokens.Colors.canvas)
-            .presentationBackgroundInteraction(.disabled)
+            .padding(.bottom, 16)
+    }
+
+    // MARK: - Section 1: 五维研究评分（对齐 ValuationPanel.tsx Scores）
+
+    @ViewBuilder
+    private func scoresSection(
+        report: ValuationReportDTO,
+        citationOrder: [String: Int],
+        onCite: @escaping (String) -> Void
+    ) -> some View {
+        let complete = hasCompleteScores(report)
+        let dims = report.dimensions ?? []
+        let activeDim = dims.first(where: { $0.key == selectedDimKey }) ?? dims.first
+
+        VStack(alignment: .leading, spacing: 16) {
+            sectionTitle(complete ? "五维研究评分" : "已获取的研究信息")
+
+            if complete {
+                ValuationRadarView(
+                    dimensions: dims,
+                    selectedKey: activeDim?.key ?? "businessQuality",
+                    onSelect: { key in
+                        autoPlayRadar = false
+                        selectedDimKey = key
+                    }
+                )
+            } else if !dims.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(dims) { d in
+                            let active = activeDim?.key == d.key
+                            Button {
+                                autoPlayRadar = false
+                                selectedDimKey = d.key
+                            } label: {
+                                Text(d.titleZh)
+                                    .font(.caption.weight(active ? .semibold : .regular))
+                                    .foregroundStyle(active ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(active ? DesignTokens.Colors.chart2.opacity(0.14) : Color.clear)
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                    .strokeBorder(
+                                                        active ? DesignTokens.Colors.chart2.opacity(0.6) : DesignTokens.Colors.hairline,
+                                                        lineWidth: 1
+                                                    )
+                                            )
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            if let dim = activeDim {
+                VStack(alignment: .leading, spacing: 10) {
+                    Divider().overlay(DesignTokens.Colors.hairline)
+
+                    HStack(alignment: .firstTextBaseline) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(dim.titleZh)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            if complete {
+                                Text(ValuationFormat.pct(dim.weight, digits: 0))
+                                    .font(.caption)
+                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            }
+                            if let conf = dim.confidence, conf != "medium" {
+                                Text("置信度 \(ValuationFormat.confidenceLabel(conf))")
+                                    .font(.caption)
+                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            }
+                        }
+                        Spacer()
+                        if complete, let score = dim.score {
+                            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                                Text(String(format: "%.1f", score))
+                                    .font(.callout.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                Text("/10")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+
+                    if let rationale = dim.rationale, !rationale.isEmpty {
+                        ValuationCitationText(
+                            text: rationale,
+                            citationOrder: citationOrder,
+                            font: .subheadline,
+                            color: DesignTokens.Colors.textSecondary,
+                            onCite: onCite
+                        )
+                    }
+
+                    if let gaps = dim.gaps, !gaps.isEmpty {
+                        (Text("缺口 ").fontWeight(.semibold).foregroundStyle(DesignTokens.Colors.textPrimary)
+                         + Text(gaps.map(ValuationProse.readerText).joined(separator: "；")).foregroundStyle(DesignTokens.Colors.textSecondary))
+                            .font(.footnote)
+                            .lineSpacing(3)
+                    }
+
+                    if let nextCheck = dim.nextCheck, !nextCheck.isEmpty {
+                        (Text("下一验证点 ").fontWeight(.semibold).foregroundStyle(DesignTokens.Colors.textPrimary)
+                         + Text(ValuationProse.readerText(nextCheck)).foregroundStyle(DesignTokens.Colors.textSecondary))
+                            .font(.footnote)
+                            .lineSpacing(3)
+                    }
+
+                    Divider().overlay(DesignTokens.Colors.hairline)
+                        .padding(.top, 4)
+                }
+            }
         }
-        .onChange(of: expandedScenario?.id) { _, newValue in
-            if newValue != nil { sheetDetent = .medium }
+    }
+
+    // MARK: - Section 2: 核心估值与价格区间（对齐 ValuationPanel.tsx KeyMetricsStrip + DualSpectrum）
+
+    @ViewBuilder
+    private func valuationRangeSection(
+        report: ValuationReportDTO,
+        model: ValuationModelDTO?,
+        guide: ValuationPriceGuideDTO,
+        versions: [ValuationVersionSummaryDTO]
+    ) -> some View {
+        let currency = report.currency ?? "USD"
+        let fair = model?.fairValueRange
+        let normalOk: Bool = {
+            guard fair?.status == "available", fair?.low != nil, fair?.high != nil else { return false }
+            if guide.status == "available" { return true }
+            return ["no_quote", "unusable_quote", "stale_quote", "currency_mismatch"].contains(guide.reason ?? "")
+        }()
+        let range = model?.range
+        let methods = baseMethods(model: model)
+        let priceGap = guide.status == "available" ? guide.discountToBase : range?.marginOfSafety
+        let priceUpside = guide.status == "available" ? guide.gapToBase : range?.baseUpside
+
+        VStack(alignment: .leading, spacing: 16) {
+            sectionTitle("核心估值与价格区间")
+
+            // 4-KPI 网格（窄屏 2x2，宽屏 4x1）
+            let cols = horizontalSizeClass == .regular
+                ? Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: 4)
+                : Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: 2)
+
+            LazyVGrid(columns: cols, alignment: .leading, spacing: 16) {
+                // KPI 1: 12 个月合理价值区间
+                kpiCell(
+                    label: "12 个月合理价值区间",
+                    value: normalOk
+                        ? ValuationFormat.range(
+                            ValuationFormat.perShare(fair?.low, currency: currency),
+                            ValuationFormat.perShare(fair?.high, currency: currency)
+                        )
+                        : "—",
+                    sub: normalOk
+                        ? "正常经营区间 · 未来 \(model?.forward?.months ?? 12) 个月"
+                        : (guide.status == "unavailable" ? ValuationFormat.guideReason(guide.reason) : ""),
+                    isDisplay: true
+                )
+
+                // KPI 2: 基准价值
+                kpiCell(
+                    label: "基准价值",
+                    value: normalOk
+                        ? ValuationFormat.perShare(fair?.base, currency: currency)
+                        : (range?.base != nil ? ValuationFormat.perShare(range?.base, currency: currency) : "—"),
+                    sub: methods.map { "\(ValuationFormat.methodLabel($0.key)) \(ValuationFormat.pct($0.weight, digits: 0))" }.joined(separator: " + ")
+                )
+
+                // KPI 3: 相对基准折价 / 安全边际
+                kpiCell(
+                    label: guide.status == "available" ? "相对基准折价" : "安全边际",
+                    value: ValuationFormat.pct(priceGap),
+                    sub: priceUpside != nil
+                        ? "至基准价值 \(ValuationFormat.signedPct(priceUpside))"
+                        : (range?.expected != nil ? "情景加权值 \(ValuationFormat.perShare(range?.expected, currency: currency))" : ""),
+                    valueColor: priceGap.map { $0 > 0 ? DesignTokens.Colors.financialUp : ($0 < 0 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textPrimary) } ?? DesignTokens.Colors.textPrimary
+                )
+
+                // KPI 4: 现价隐含营收增长
+                kpiCell(
+                    label: "现价隐含营收增长",
+                    value: model?.implied?.converged == true ? ValuationFormat.pct(model?.implied?.implied) : "—",
+                    sub: model?.implied?.converged == true
+                        ? "基准均值 \(ValuationFormat.pct(model?.implied?.baseAverage))"
+                        : (model?.implied != nil ? "参考收盘价超出模型增长区间能复现的范围。" : "")
+                )
+            }
+            .padding(.bottom, 12)
+            .overlay(alignment: .bottom) {
+                Divider().overlay(DesignTokens.Colors.hairline)
+            }
+
+            if let model {
+                if normalOk, let lo = fair?.low, let b = fair?.base, let hi = fair?.high {
+                    ValuationNormalSpectrumView(
+                        low: lo,
+                        base: b,
+                        high: hi,
+                        latestQuote: guide.quote,
+                        currency: model.currency ?? currency
+                    )
+                }
+
+                LivePriceValuationChartView(
+                    report: report,
+                    model: model,
+                    guide: guide,
+                    versions: versions
+                )
+            }
         }
+    }
+
+    private func kpiCell(
+        label: String,
+        value: String,
+        sub: String,
+        isDisplay: Bool = false,
+        valueColor: Color = DesignTokens.Colors.textPrimary
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+            Text(value)
+                .font(isDisplay ? .title3.weight(.medium).monospacedDigit() : .headline.weight(.semibold).monospacedDigit())
+                .fontDesign(isDisplay ? .serif : .default)
+                .foregroundStyle(valueColor)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+            if !sub.isEmpty {
+                Text(sub)
+                    .font(.caption2)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineSpacing(2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func baseMethods(model: ValuationModelDTO?) -> [(key: String, value: Double, weight: Double)] {
+        guard let v = model?.scenarios?.base.valuation,
+              let methods = v.methods, let weights = v.weights else { return [] }
+        let pairs: [(String, Double?, Double?)] = [
+            ("dcf", methods.dcf, weights.dcf),
+            ("ev_ebitda_forward", methods.evEbitdaForward, weights.evEbitdaForward),
+            ("pe_forward", methods.peForward, weights.peForward)
+        ]
+        return pairs.compactMap { key, val, wt in
+            guard let val, let wt, val.isFinite, wt > 0 else { return nil }
+            return (key, val, wt)
+        }
+    }
+
+    // MARK: - Section 3: 情景与经营路径检视（对齐 ValuationPanel.tsx WorkbenchView inspector）
+
+    private struct InspectorCase: Identifiable {
+        let key: String
+        let label: String
+        let value: Double
+        let entry: ValuationScenarioEntryDTO
+        var id: String { key }
+    }
+
+    private func buildInspectorCases(model: ValuationModelDTO) -> [InspectorCase] {
+        guard let sc = model.scenarios else { return [] }
+        var list: [InspectorCase] = [
+            InspectorCase(key: "bear", label: "悲观", value: sc.bear.valuation?.perShare ?? sc.bear.result.perShare, entry: sc.bear)
+        ]
+        if let fair = model.fairValueRange, fair.status == "available", let lo = fair.low, let lower = fair.lower {
+            list.append(InspectorCase(key: "lower", label: "正常下限", value: lo, entry: lower))
+        }
+        list.append(InspectorCase(key: "base", label: "基准", value: sc.base.valuation?.perShare ?? sc.base.result.perShare, entry: sc.base))
+        if let fair = model.fairValueRange, fair.status == "available", let hi = fair.high, let upper = fair.upper {
+            list.append(InspectorCase(key: "upper", label: "正常上限", value: hi, entry: upper))
+        }
+        list.append(InspectorCase(key: "bull", label: "乐观", value: sc.bull.valuation?.perShare ?? sc.bull.result.perShare, entry: sc.bull))
+        if let mgmt = model.managementScenario {
+            list.append(InspectorCase(key: "management", label: "管理层", value: mgmt.valuation?.perShare ?? mgmt.result.perShare, entry: mgmt))
+        }
+        return list
     }
 
     @ViewBuilder
-    private func valuationContent(_ val: ValuationAPIResponse) -> some View {
-        let report = val.report
-        let currency = report?.currency ?? val.priceImpact?.currency ?? "USD"
-        let quote = val.priceGuide?.quote ?? val.priceImpact?.latestQuote ?? report?.quote
-        let currentPrice = quote?.price
-        let scenarios = val.priceImpact?.scenarios ?? []
-        let bear = scenarios.first(where: { $0.key == "bear" })?.perShare ?? report?.model?.range?.low
-        let base = scenarios.first(where: { $0.key == "base" })?.perShare ?? report?.model?.range?.base
-        let bull = scenarios.first(where: { $0.key == "bull" })?.perShare ?? report?.model?.range?.high
+    private func scenarioInspectorSection(
+        report: ValuationReportDTO,
+        model: ValuationModelDTO,
+        cases: [InspectorCase],
+        citationOrder: [String: Int],
+        onCite: @escaping (String) -> Void
+    ) -> some View {
+        let currency = model.currency ?? report.currency ?? "USD"
+        let activeCase = cases.first(where: { $0.key == pickedCaseKey })
+            ?? cases.first(where: { $0.key == "base" })
+            ?? cases[0]
 
-        // 1. 核心报价与情景估值（去卡片化，直接排版在画布上）
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("参考报价（\(currency)）")
-                        .font(.caption2)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    Text(FinanceFormat.price(currentPrice, currency: currency))
-                        .font(.title2.weight(.bold).monospacedDigit())
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                }
+            sectionTitle("情景与经营路径检视")
 
-                Spacer()
-
-                VStack(alignment: .trailing, spacing: 2) {
-                    if let score = report?.weightedScore {
-                        HStack(spacing: 4) {
-                            Text("综合评分")
-                                .font(.caption2)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            Text(String(format: "%.1f / 10", score))
-                                .font(.caption2.weight(.bold).monospacedDigit())
-                                .foregroundStyle(DesignTokens.Colors.techCyan)
-                        }
-                    }
-                    if let qDate = quote?.priceDate {
-                        Text("报价日 \(qDate)")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(DesignTokens.Colors.textTertiary)
-                    }
-                    if let asOf = report?.researchAsOf {
-                        Text("研究时点 \(String(asOf.prefix(10)))")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(DesignTokens.Colors.textTertiary)
-                    }
-                }
-            }
-
-            if let bear, let base, let bull, let currentPrice {
-                ValuationRangeMeter(bear: bear, base: base, bull: bull, current: currentPrice)
-            }
-
-            // 熊 / 基准 / 牛三列排版（去背景卡片，点击仍可查看触发与证伪条件）
-            if !scenarios.isEmpty {
-                let layout = dynamicTypeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-                    : AnyLayout(HStackLayout(spacing: 12))
-
-                layout {
-                    ForEach(scenarios) { scenario in
+            // 情景切换标签（横向滚动）
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(cases) { c in
+                        let selected = activeCase.key == c.key
                         Button {
-                            expandedScenario = scenario
+                            DesignTokens.selectionTick()
+                            pickedCaseKey = c.key
                         } label: {
-                            scenarioColumn(scenario: scenario, currentPrice: currentPrice, currency: currency)
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                Text(c.label)
+                                    .font(.caption.weight(.medium))
+                                Text(ValuationFormat.perShare(c.value, currency: currency))
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                            }
+                            .foregroundStyle(selected ? DesignTokens.Colors.canvas : DesignTokens.Colors.textSecondary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(selected ? DesignTokens.Colors.textPrimary : Color.clear)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(
+                                                selected ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.hairline,
+                                                lineWidth: 1
+                                            )
+                                    )
+                            )
                         }
-                        .buttonStyle(LiquidGlassPressStyle())
+                        .buttonStyle(.plain)
                     }
                 }
-                .padding(.top, 2)
             }
 
-            if let fv = report?.model?.fairValueRange, fv.status == "available", let low = fv.low, let high = fv.high {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("正常经营公允区间")
-                        .font(.caption2)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    Spacer()
-                    Text("\(FinanceFormat.price(low, currency: currency)) – \(FinanceFormat.price(high, currency: currency))")
-                        .font(.footnote.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(DesignTokens.Colors.financialUp)
+            // 情景核心指标行（对齐网页 flex-wrap，窄屏自动换行不截断）
+            LazyVGrid(
+                columns: [
+                    GridItem(.adaptive(minimum: 105), alignment: .leading)
+                ],
+                alignment: .leading,
+                spacing: 12
+            ) {
+                caseMetricItem("加权价值", ValuationFormat.perShare(activeCase.value, currency: currency))
+                caseMetricItem("现金流折现值", ValuationFormat.perShare(activeCase.entry.result.perShare, currency: currency))
+                caseMetricItem("终值占比", ValuationFormat.pct(activeCase.entry.result.terminalShare, digits: 0))
+                if let prob = activeCase.entry.probability {
+                    caseMetricItem("概率", ValuationFormat.pct(prob, digits: 0))
                 }
-                .padding(.top, 2)
+            }
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .top) { Divider().overlay(DesignTokens.Colors.hairline) }
+            .overlay(alignment: .bottom) { Divider().overlay(DesignTokens.Colors.hairline) }
+
+            // 情景叙述
+            if !activeCase.entry.narrative.isEmpty {
+                ValuationCitationText(
+                    text: activeCase.entry.narrative,
+                    citationOrder: citationOrder,
+                    font: .subheadline,
+                    color: DesignTokens.Colors.textPrimary,
+                    onCite: onCite
+                )
             }
 
-            Text("注：熊 / 基准 / 牛为独立假设情景点，不代表概率分布；轻点任一情景查看触发与证伪条件。")
+            // 营收 / 利润率 / 资本开支路径
+            if let assumptions = activeCase.entry.assumptions {
+                VStack(alignment: .leading, spacing: 10) {
+                    Divider().overlay(DesignTokens.Colors.hairline)
+                    pathRow(title: "营收路径", judgement: assumptions.revenue, citationOrder: citationOrder, onCite: onCite)
+                    pathRow(title: "利润率路径", judgement: assumptions.margin, citationOrder: citationOrder, onCite: onCite)
+                    pathRow(title: "资本开支路径", judgement: assumptions.capex, citationOrder: citationOrder, onCite: onCite)
+                }
+            }
+
+            // 触发信号 & 失效条件
+            let triggers = activeCase.entry.triggers ?? []
+            let invalidations = activeCase.entry.invalidation ?? []
+            if !triggers.isEmpty || !invalidations.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    if !triggers.isEmpty {
+                        conditionList(title: "触发信号", items: triggers)
+                    }
+                    if !invalidations.isEmpty {
+                        conditionList(title: "失效条件", items: invalidations)
+                    }
+                }
+            }
+
+            // FCFF 逐年现金流路径图与明细表
+            if activeCase.entry.drivers?.modelType == "fcff",
+               let yearly = activeCase.entry.result.yearly,
+               !yearly.isEmpty {
+                YearlyTrajectoryView(
+                    yearly: yearly,
+                    currency: report.currency ?? currency,
+                    explicitCapital: activeCase.entry.drivers?.path?.capitalPlan != nil,
+                    normalization: activeCase.entry.drivers?.path?.normalization
+                )
+                .padding(.top, 4)
+            }
+        }
+    }
+
+    private func caseMetricItem(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
                 .font(.caption2)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
+            Text(value)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
         }
+    }
 
-        // 2. 估值核心结论摘要（纯排版 + 细分隔线）
-        if let summary = report?.sections?.summary, !summary.isEmpty {
-            Divider().overlay(DesignTokens.Colors.hairline)
+    private func pathRow(
+        title: String,
+        judgement: ValuationJudgementDTO,
+        citationOrder: [String: Int],
+        onCite: @escaping (String) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+            ValuationCitationText(
+                text: judgement.rationale,
+                trailingEvidenceIds: judgement.evidenceIds ?? [],
+                citationOrder: citationOrder,
+                font: .footnote,
+                color: DesignTokens.Colors.textSecondary,
+                onCite: onCite
+            )
+        }
+    }
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("估值判断与价格位置")
-                        .font(.footnote.weight(.semibold))
+    private func conditionList(title: String, items: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+            ForEach(Array(items.enumerated()), id: \.offset) { _, line in
+                HStack(alignment: .top, spacing: 6) {
+                    Text("•")
+                        .font(.footnote)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    Text(line)
+                        .font(.footnote)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        .lineSpacing(3)
+                }
+            }
+        }
+    }
+
+    // MARK: - 章节标题（左侧 --brand 竖条 + 粗体标题）
+
+    private func sectionTitle(_ title: String) -> some View {
+        HStack(spacing: 10) {
+            Capsule()
+                .fill(DesignTokens.Colors.brand)
+                .frame(width: 4, height: 18)
+            Text(title)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+        }
+    }
+
+    // MARK: - 引用编号计算（对齐 ValuationPanel.tsx footnotesOf）
+
+    private func buildCitationOrder(report: ValuationReportDTO, model: ValuationModelDTO?) -> [String: Int] {
+        var texts: [String] = []
+        if let fair = model?.fairValueRange, fair.status == "unavailable", let r = fair.reason {
+            texts.append(r)
+        }
+        for d in report.dimensions ?? [] {
+            if let r = d.rationale { texts.append(r) }
+            texts.append(contentsOf: d.supportingEvidenceIds ?? [])
+            texts.append(contentsOf: d.counterEvidenceIds ?? [])
+        }
+        if let model, let sc = model.scenarios {
+            var entries: [ValuationScenarioEntryDTO] = [sc.bear, sc.base, sc.bull]
+            if let mgmt = model.managementScenario { entries.append(mgmt) }
+            if let fair = model.fairValueRange, fair.status == "available" {
+                if let lo = fair.lower { entries.append(lo) }
+                if let hi = fair.upper { entries.append(hi) }
+            }
+            for e in entries {
+                texts.append(e.narrative)
+                if let a = e.assumptions {
+                    for j in [a.revenue, a.margin, a.capex] {
+                        let ids = (j.evidenceIds ?? []).filter(ValuationProse.isEvidenceId).map { "[\($0)]" }.joined()
+                        texts.append("\(j.rationale) \(ids)")
+                    }
+                }
+            }
+        }
+        return ValuationProse.citationOrder(
+            texts: texts,
+            evidenceIds: (report.evidence ?? []).map(\.evidenceId)
+        )
+    }
+
+    // MARK: - 加载与空状态（对齐 ValuationPanel.tsx empty states）
+
+    private var loadingState: some View {
+        HStack(spacing: 10) {
+            ProgressView().tint(DesignTokens.Colors.brand)
+            Text("正在加载 \(store.selectedTicker) 估值评估...")
+                .font(.footnote)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+        }
+        .padding(.vertical, 32)
+    }
+
+    private func emptyState(failed: Bool) -> some View {
+        VStack(spacing: 8) {
+            Text(failed ? "上一次评估未完成" : "评估正在准备")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+            Text(failed
+                 ? "公司材料更新或再次请求评估时会开始新的尝试。"
+                 : "研究基于已归档的申报、财务数据与电话会；报告写成并核验后会显示在这里。")
+                .font(.footnote)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 48)
+    }
+}
+
+// MARK: - 引用来源快照弹窗（对齐 ValuationPanel.tsx Sources）
+
+private struct ValuationSourceSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let evidence: ValuationEvidenceDTO
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
+                    Text(evidence.title)
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                     Spacer()
-                    if let pos = val.priceGuide?.position {
-                        Text(positionLabel(pos))
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(positionColor(pos))
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .frame(width: 30, height: 30)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭")
                 }
 
-                Text(summary)
+                HStack(spacing: 10) {
+                    if let path = evidence.path, !path.isEmpty {
+                        Text(path)
+                    }
+                    if let pub = evidence.publishedAt, !pub.isEmpty {
+                        Text(ValuationFormat.day(pub))
+                    }
+                    Text("报告写成时读取的快照")
+                }
+                .font(.caption)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+
+                Text(evidence.excerpt)
                     .font(.footnote)
-                    .fontDesign(.serif)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .lineSpacing(4)
-            }
-        }
-
-        // 3. 五维度研究评分（平铺列表 + 极细进度条）
-        if let dims = report?.dimensions, !dims.isEmpty {
-            Divider().overlay(DesignTokens.Colors.hairline)
-
-            VStack(alignment: .leading, spacing: 12) {
-                Text("五维度研究评估")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-
-                VStack(spacing: 12) {
-                    ForEach(dims) { dim in
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Text(dim.titleZh)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                Spacer()
-                                Text(String(format: "%.1f", dim.score))
-                                    .font(.caption.weight(.bold).monospacedDigit())
-                                    .foregroundStyle(DesignTokens.Colors.techCyan)
-                            }
-
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(DesignTokens.Colors.elevated)
-                                    Capsule()
-                                        .fill(
-                                            LinearGradient(
-                                                colors: [DesignTokens.Colors.techBlue, DesignTokens.Colors.techCyan],
-                                                startPoint: .leading,
-                                                endPoint: .trailing
-                                            )
-                                        )
-                                        .frame(width: max(4, geo.size.width * CGFloat(min(max(dim.score / 10.0, 0), 1))))
-                                }
-                            }
-                            .frame(height: 3.5)
-
-                            if let rationale = dim.rationale, !rationale.isEmpty {
-                                Text(rationale)
-                                    .font(.caption2)
-                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                    .lineLimit(2)
-                                    .lineSpacing(2)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4. 反证与下一步核验条件（平铺排版）
-        let nextChecks = val.priceImpact?.nextChecks ?? []
-        let counters = val.priceImpact?.counterEvidence ?? []
-        if !nextChecks.isEmpty || !counters.isEmpty {
-            Divider().overlay(DesignTokens.Colors.hairline)
-
-            VStack(alignment: .leading, spacing: 14) {
-                if !counters.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("核心反证与脆弱点")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(DesignTokens.Colors.financialDown)
-                        ForEach(Array(counters.prefix(3).enumerated()), id: \.offset) { _, line in
-                            Text("• \(line)")
-                                .font(.caption2)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                .lineSpacing(3)
-                        }
-                    }
-                }
-
-                if !nextChecks.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("关键观察条件")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        ForEach(Array(nextChecks.prefix(3).enumerated()), id: \.offset) { _, line in
-                            Text("• \(line)")
-                                .font(.caption2)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                .lineSpacing(3)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func scenarioColumn(
-        scenario: ValuationScenarioImpactDTO,
-        currentPrice: Double?,
-        currency: String
-    ) -> some View {
-        let tint: Color = switch scenario.key {
-        case "bear": DesignTokens.Colors.financialDown
-        case "bull": DesignTokens.Colors.financialUp
-        default: DesignTokens.Colors.textPrimary
-        }
-
-        let gapPct: Double? = {
-            if let ps = scenario.perShare, let cp = currentPrice, cp > 0 {
-                return ((ps - cp) / cp) * 100
-            }
-            if let gap = scenario.gapToReference { return gap * 100 }
-            return nil
-        }()
-
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 3) {
-                Text(scenario.labelZh)
-                    .font(.caption2)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-            }
-            Text(FinanceFormat.price(scenario.perShare, currency: currency))
-                .font(.subheadline.weight(.bold).monospacedDigit())
-                .foregroundStyle(tint)
-                .minimumScaleFactor(0.8)
-                .lineLimit(1)
-            if let gapPct {
-                Text(FinanceFormat.signedPercent(gapPct))
-                    .font(.caption2.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(gapPct >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
-            }
-        }
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-
-    private func positionLabel(_ pos: String) -> String {
-        switch pos {
-        case "below": "低于正常区间"
-        case "inside": "位于正常区间"
-        case "above": "高于正常区间"
-        default: pos
-        }
-    }
-
-    private func positionColor(_ pos: String) -> Color {
-        switch pos {
-        case "below": DesignTokens.Colors.financialUp
-        case "above": DesignTokens.Colors.financialDown
-        default: DesignTokens.Colors.techCyan
-        }
-    }
-
-    private func loadingRow(_ text: String) -> some View {
-        HStack(spacing: 10) {
-            ProgressView().tint(DesignTokens.Colors.techCyan)
-            Text(text).font(.footnote).foregroundStyle(DesignTokens.Colors.textSecondary)
-        }
-        .padding(.vertical, 16)
-    }
-
-    private func emptyRow(_ text: String) -> some View {
-        Text(text)
-            .font(.footnote)
-            .foregroundStyle(DesignTokens.Colors.textSecondary)
-            .padding(.vertical, 16)
-    }
-}
-
-struct ValuationRangeMeter: View {
-    let bear: Double
-    let base: Double
-    let bull: Double
-    let current: Double
-
-    var body: some View {
-        GeometryReader { geo in
-            let lo = min(bear, current) * 0.94
-            let hi = max(bull, current) * 1.04
-            let span = max(hi - lo, 1)
-            let xOf: (Double) -> CGFloat = { val in
-                max(5, min(geo.size.width - 5, CGFloat((val - lo) / span) * geo.size.width))
-            }
-
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(DesignTokens.Colors.elevated)
-                    .frame(height: 5)
-
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                DesignTokens.Colors.financialDown.opacity(0.85),
-                                DesignTokens.Colors.techBlue.opacity(0.85),
-                                DesignTokens.Colors.financialUp.opacity(0.9)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(DesignTokens.Colors.chart2.opacity(0.06))
                     )
-                    .frame(width: max(8, xOf(bull) - xOf(bear)), height: 5)
-                    .offset(x: xOf(bear))
-
-                Circle()
-                    .fill(DesignTokens.Colors.techCyan)
-                    .frame(width: 11, height: 11)
-                    .overlay(Circle().stroke(DesignTokens.Colors.canvas, lineWidth: 2))
-                    .shadow(color: DesignTokens.Colors.techCyan.opacity(0.6), radius: 5)
-                    .offset(x: xOf(current) - 5.5)
-            }
-            .frame(height: 14)
-        }
-        .frame(height: 14)
-    }
-}
-
-struct ScenarioDetailSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let ticker: String
-    let currency: String
-    let scenario: ValuationScenarioImpactDTO
-    let isExpanded: Bool
-
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            DesignTokens.Colors.canvas.ignoresSafeArea()
-
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(scenario.labelZh)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        Spacer()
-                        Text(FinanceFormat.price(scenario.perShare, currency: currency))
-                            .font(.title3.weight(.bold).monospacedDigit())
-                            .foregroundStyle(DesignTokens.Colors.techCyan)
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(DesignTokens.Colors.chart2.opacity(0.55))
+                            .frame(width: 2)
                     }
 
-                    if let narrative = scenario.narrative, !narrative.isEmpty {
-                        Text(narrative)
-                            .font(.footnote)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .lineSpacing(4)
-                    }
-
-                    if let triggers = scenario.triggers, !triggers.isEmpty {
-                        Divider().overlay(DesignTokens.Colors.hairline)
-                        bulletSection(title: "情景触发条件", items: triggers, tint: DesignTokens.Colors.financialUp)
-                    }
-
-                    if let invalidations = scenario.invalidation, !invalidations.isEmpty {
-                        Divider().overlay(DesignTokens.Colors.hairline)
-                        bulletSection(title: "情景证伪条件", items: invalidations, tint: DesignTokens.Colors.financialDown)
-                    }
+                if let urlStr = evidence.url, let url = URL(string: urlStr) {
+                    Link("打开申报原文", destination: url)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(DesignTokens.Colors.brand)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, isExpanded ? 64 : 22)
-                .padding(.bottom, 32)
             }
-
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .frame(width: 38, height: 38)
-                    .liquidGlass(Circle())
-            }
-            .buttonStyle(LiquidGlassPressStyle())
-            .accessibilityLabel("返回")
-            .padding(.leading, 16)
-            .padding(.top, 14)
-            .opacity(isExpanded ? 1 : 0)
-            .scaleEffect(isExpanded ? 1.0 : 0.84)
-            .blur(radius: isExpanded ? 0 : 6)
-            .allowsHitTesting(isExpanded)
-        }
-        .animation(DesignTokens.Motion.transitionSpring, value: isExpanded)
-    }
-
-    private func bulletSection(title: String, items: [String], tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.caption.weight(.bold))
-                .foregroundStyle(tint)
-            ForEach(Array(items.enumerated()), id: \.offset) { _, line in
-                Text("• \(line)")
-                    .font(.footnote)
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .lineSpacing(3)
-            }
+            .padding(20)
         }
     }
 }

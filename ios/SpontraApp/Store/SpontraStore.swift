@@ -71,6 +71,8 @@ final class SpontraStore {
 
     // MARK: 当前公司的估值与动态流缓存
     var valuationsByTicker: [String: ValuationAPIResponse] = [:]
+    var marketDailyByTicker: [String: LiveMarketDailyDTO] = [:]
+    var marketDailyStatusByTicker: [String: String] = [:]
     var streamBlocksByTicker: [String: [CompanyStreamBlock]] = [:]
     var filingDetailsByKey: [String: FilingDetailAPIResponse] = [:]
 
@@ -302,6 +304,30 @@ final class SpontraStore {
             return detail
         }
         return nil
+    }
+
+    func loadMarketDaily(ticker: String, force: Bool = false) async {
+        let key = ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !key.isEmpty else { return }
+        if !force, marketDailyByTicker[key] != nil {
+            return
+        }
+        if marketDailyByTicker[key] == nil {
+            marketDailyStatusByTicker[key] = "loading"
+        }
+        do {
+            let body = try await api.fetchMarketDaily(ticker: key)
+            if body.schemaVersion == "market-daily.v1", !body.bars.isEmpty {
+                marketDailyByTicker[key] = body
+                marketDailyStatusByTicker[key] = "ready"
+            } else if marketDailyByTicker[key] == nil {
+                marketDailyStatusByTicker[key] = "unavailable"
+            }
+        } catch {
+            if marketDailyByTicker[key] == nil {
+                marketDailyStatusByTicker[key] = "unavailable"
+            }
+        }
     }
 
     // MARK: 将 /filings 与 /events 合并为网页同款时间线（仅财报与业绩 8-K 归入财季框，其余按时间倒序独立排列）

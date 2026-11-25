@@ -175,7 +175,7 @@ struct PublicReportDetailDTO: Codable, Sendable {
     let bodyMarkdown: String?
 }
 
-// MARK: - 3. /api/business/v1/companies/:ticker/valuation
+// MARK: - 3. /api/business/v1/companies/:ticker/valuation & /market-daily
 
 struct ValuationAPIResponse: Codable, Sendable {
     let schemaVersion: String?
@@ -184,7 +184,45 @@ struct ValuationAPIResponse: Codable, Sendable {
     let report: ValuationReportDTO?
     let priceGuide: ValuationPriceGuideDTO?
     let priceImpact: ValuationPriceImpactDTO?
+    let researchStatus: String?
+    let latestAttempt: ValuationAttemptDTO?
     let outdated: Bool?
+    let versions: [ValuationVersionSummaryDTO]?
+}
+
+struct ValuationGapDTO: Codable, Sendable {
+    let code: String
+    let field: String?
+    let period: String?
+    let message: String?
+    let evidenceIds: [String]?
+}
+
+struct ValuationAttemptDTO: Codable, Sendable {
+    let runId: String?
+    let status: String
+    let stage: String?
+    let updatedAt: String
+    let reportStatus: String?
+    let gaps: [ValuationGapDTO]?
+    let errorCode: String?
+}
+
+struct ValuationVersionRangeDTO: Codable, Sendable {
+    let low: Double
+    let base: Double
+    let high: Double
+}
+
+struct ValuationVersionSummaryDTO: Codable, Sendable {
+    let versionId: String
+    let generatedAt: String
+    let researchAsOf: String
+    let reportStatus: String
+    let weightedScore: Double?
+    let verdict: String?
+    let normalRange: ValuationVersionRangeDTO?
+    let stressRange: ValuationVersionRangeDTO?
 }
 
 struct ValuationQuoteDTO: Codable, Sendable {
@@ -197,6 +235,7 @@ struct ValuationQuoteDTO: Codable, Sendable {
 
 struct ValuationPriceGuideDTO: Codable, Sendable {
     let status: String?
+    let reportVersionId: String?
     let quote: ValuationQuoteDTO?
     let position: String?
     let gapToLow: Double?
@@ -210,6 +249,7 @@ struct ValuationPriceImpactDTO: Codable, Sendable {
     let currency: String?
     let modelType: String?
     let valuationAsOf: String?
+    let quantificationStatus: String?
     let referenceQuote: ValuationQuoteDTO?
     let latestQuote: ValuationQuoteDTO?
     let scenarios: [ValuationScenarioImpactDTO]?
@@ -229,12 +269,24 @@ struct ValuationScenarioImpactDTO: Codable, Identifiable, Sendable {
 
     var labelZh: String {
         switch key {
-        case "bear": "熊市情景"
-        case "base": "基准情景"
-        case "bull": "牛市情景"
+        case "bear": "悲观"
+        case "base": "基准"
+        case "bull": "乐观"
         default: key.uppercased()
         }
     }
+}
+
+struct ValuationEvidenceDTO: Codable, Identifiable, Sendable {
+    var id: String { evidenceId }
+    let evidenceId: String
+    let kind: String?
+    let title: String
+    let url: String?
+    let form: String?
+    let publishedAt: String?
+    let excerpt: String
+    let path: String?
 }
 
 struct ValuationReportDTO: Codable, Sendable {
@@ -243,30 +295,50 @@ struct ValuationReportDTO: Codable, Sendable {
     let currency: String?
     let researchAsOf: String?
     let financialPeriodEnd: String?
+    let generatedAt: String?
+    let reportStatus: String?
     let verdict: String?
     let weightedScore: Double?
     let confidence: String?
+    let versionId: String?
     let quote: ValuationQuoteDTO?
     let dimensions: [ValuationDimensionDTO]?
     let sections: ValuationSectionsDTO?
     let model: ValuationModelDTO?
+    let evidence: [ValuationEvidenceDTO]?
+    let gaps: [ValuationGapDTO]?
 }
 
 struct ValuationDimensionDTO: Codable, Identifiable, Sendable {
     var id: String { key }
     let key: String
-    let score: Double
+    let score: Double?
     let confidence: String?
     let rationale: String?
+    let supportingEvidenceIds: [String]?
+    let counterEvidenceIds: [String]?
+    let gaps: [String]?
+    let nextCheck: String?
 
     var titleZh: String {
         switch key {
-        case "businessQuality": "商业模式质量"
-        case "growthExecution": "增长与兑现"
-        case "valuationSafety": "估值安全边际"
-        case "mispricingCatalysts": "预期差与催化"
+        case "businessQuality": "生意质量"
+        case "growthExecution": "增长兑现"
+        case "valuationSafety": "估值安全"
+        case "mispricingCatalysts": "错杀与催化"
         case "financialResilience": "财务韧性"
         default: key
+        }
+    }
+
+    var weight: Double {
+        switch key {
+        case "businessQuality": 0.2
+        case "growthExecution": 0.2
+        case "valuationSafety": 0.3
+        case "mispricingCatalysts": 0.2
+        case "financialResilience": 0.1
+        default: 0
         }
     }
 }
@@ -276,10 +348,122 @@ struct ValuationSectionsDTO: Codable, Sendable {
     let thesis: String?
 }
 
+struct ValuationForwardRollDTO: Codable, Sendable {
+    let months: Int?
+    let factor: Double?
+    let basis: String?
+}
+
+struct ValuationImpliedPathDTO: Codable, Sendable {
+    let factor: String?
+    let implied: Double?
+    let baseAverage: Double?
+    let gap: Double?
+    let converged: Bool?
+}
+
+struct ValuationMethodValuesDTO: Codable, Sendable {
+    let dcf: Double?
+    let evEbitdaForward: Double?
+    let peForward: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case dcf
+        case evEbitdaForward = "ev_ebitda_forward"
+        case peForward = "pe_forward"
+    }
+}
+
+struct ValuationMethodWeightsDTO: Codable, Sendable {
+    let dcf: Double?
+    let evEbitdaForward: Double?
+    let peForward: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case dcf
+        case evEbitdaForward = "ev_ebitda_forward"
+        case peForward = "pe_forward"
+    }
+}
+
+struct ValuationScenarioValuationDTO: Codable, Sendable {
+    let methods: ValuationMethodValuesDTO?
+    let weights: ValuationMethodWeightsDTO?
+    let perShare: Double?
+}
+
+struct ValuationYearRowDTO: Codable, Identifiable, Sendable {
+    var id: Int { year }
+    let year: Int
+    let revenue: Double?
+    let nopat: Double?
+    let reinvestment: Double?
+    let cashFlow: Double
+    let capex: Double?
+    let depreciation: Double?
+    let workingCapitalChange: Double?
+}
+
+struct ValuationScenarioResultDTO: Codable, Sendable {
+    let perShare: Double
+    let terminalShare: Double?
+    let yearly: [ValuationYearRowDTO]?
+}
+
+struct ValuationCapitalPlanDTO: Codable, Sendable {
+    let capex: [Double]?
+    let depreciation: [Double]?
+    let workingCapitalChange: [Double]?
+}
+
+struct ValuationDriverPathDTO: Codable, Sendable {
+    let normalization: [Double]?
+    let capitalPlan: ValuationCapitalPlanDTO?
+}
+
+struct ValuationDriversDTO: Codable, Sendable {
+    let modelType: String?
+    let path: ValuationDriverPathDTO?
+}
+
+struct ValuationJudgementDTO: Codable, Sendable {
+    let rationale: String
+    let evidenceIds: [String]?
+}
+
+struct ValuationPathAssumptionsDTO: Codable, Sendable {
+    let revenue: ValuationJudgementDTO
+    let margin: ValuationJudgementDTO
+    let capex: ValuationJudgementDTO
+}
+
+struct ValuationScenarioEntryDTO: Codable, Sendable {
+    let narrative: String
+    let probability: Double?
+    let triggers: [String]?
+    let invalidation: [String]?
+    let evidenceIds: [String]?
+    let drivers: ValuationDriversDTO?
+    let assumptions: ValuationPathAssumptionsDTO?
+    let result: ValuationScenarioResultDTO
+    let valuation: ValuationScenarioValuationDTO?
+}
+
+struct ValuationScenariosDTO: Codable, Sendable {
+    let bear: ValuationScenarioEntryDTO
+    let base: ValuationScenarioEntryDTO
+    let bull: ValuationScenarioEntryDTO
+}
+
 struct ValuationModelDTO: Codable, Sendable {
+    let calculatorVersion: String?
     let modelType: String?
     let currency: String?
+    let forward: ValuationForwardRollDTO?
     let range: ValuationRangeDTO?
+    let implied: ValuationImpliedPathDTO?
+    let scenarios: ValuationScenariosDTO?
+    let managementScenario: ValuationScenarioEntryDTO?
     let fairValueRange: ValuationFairValueRangeDTO?
 }
 
@@ -289,6 +473,8 @@ struct ValuationRangeDTO: Codable, Sendable {
     let high: Double?
     let expected: Double?
     let price: Double?
+    let marginOfSafety: Double?
+    let baseUpside: Double?
 }
 
 struct ValuationFairValueRangeDTO: Codable, Sendable {
@@ -297,7 +483,30 @@ struct ValuationFairValueRangeDTO: Codable, Sendable {
     let low: Double?
     let base: Double?
     let high: Double?
+    let lower: ValuationScenarioEntryDTO?
+    let upper: ValuationScenarioEntryDTO?
     let rationale: String?
+    let reason: String?
+}
+
+struct DailyPriceBarDTO: Codable, Identifiable, Sendable {
+    var id: String { time }
+    let time: String
+    let open: Double
+    let high: Double
+    let low: Double
+    let close: Double
+}
+
+struct LiveMarketDailyDTO: Codable, Sendable {
+    let schemaVersion: String?
+    let ticker: String?
+    let currency: String?
+    let livePrice: Double?
+    let liveDate: String?
+    let previousClose: Double?
+    let marketState: String?
+    let bars: [DailyPriceBarDTO]
 }
 
 // MARK: - 4. /api/business/v1/companies/:ticker/filings & /events

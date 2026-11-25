@@ -54,6 +54,11 @@ actor SpontraAPIClient {
         try await request(companyPath(ticker, resource: "/valuation"))
     }
 
+    func fetchMarketDaily(ticker: String) async throws -> LiveMarketDailyDTO {
+        let encoded = ticker.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ticker
+        return try await request("/api/business/v1/companies/\(encoded)/market-daily")
+    }
+
     func fetchFilings(ticker: String) async throws -> FilingDigestsResponse {
         try await request(companyPath(ticker, resource: "/filings"))
     }
