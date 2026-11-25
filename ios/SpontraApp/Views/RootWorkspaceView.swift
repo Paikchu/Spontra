@@ -6,6 +6,7 @@ struct RootWorkspaceView: View {
     @State private var dragTranslation: CGFloat = 0
     @State private var isDockedSidebarOpen = true
     @ScaledMetric(relativeTo: .headline) private var headerTitleSize: CGFloat = 18
+    @ScaledMetric(relativeTo: .headline) private var companyHeaderTitleSize: CGFloat = 19
 
     var body: some View {
         @Bindable var bindableStore = store
@@ -193,7 +194,7 @@ struct RootWorkspaceView: View {
             } label: {
                 HStack(spacing: 8) {
                     if isCompany {
-                        CompanyLogoView(ticker: currentTicker, size: 28, cornerRadius: 8)
+                        CompanyLogoView(ticker: currentTicker, size: 34, cornerRadius: 10)
                     } else {
                         ZStack {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -216,7 +217,7 @@ struct RootWorkspaceView: View {
                     }
 
                     Text(headerTitle)
-                        .font(.system(size: headerTitleSize, weight: .bold).monospacedDigit())
+                        .font(.system(size: isCompany ? companyHeaderTitleSize : headerTitleSize, weight: .bold).monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .lineLimit(1)
                 }
