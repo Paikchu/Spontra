@@ -150,7 +150,6 @@ struct RootWorkspaceView: View {
             }
             .ignoresSafeArea(edges: .top)
 
-            // 顶部悬浮栏（已移除蓝色光晕，整体上移更贴近灵动岛）
             topFloatingHeader(docked: docked)
         }
     }
@@ -158,6 +157,7 @@ struct RootWorkspaceView: View {
     private func topFloatingHeader(docked: Bool) -> some View {
         let isCompany = store.activeDestination == .company
         let currentTicker = store.selectedTicker
+        let portraitTopPadding: CGFloat = isCompany ? 2 : -6
         let headerTitle: String = switch store.activeDestination {
         case .macro: "宏观"
         case .industry: "行业"
@@ -259,7 +259,7 @@ struct RootWorkspaceView: View {
             .accessibilityLabel(isCompany ? "收藏或取消自选" : "搜索公司")
         }
         .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-        .padding(.top, docked ? 4 : -6)
+        .padding(.top, docked ? 4 : portraitTopPadding)
     }
 
     private func toggleSidebar(docked: Bool) {
