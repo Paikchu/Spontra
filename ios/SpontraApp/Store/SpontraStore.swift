@@ -23,15 +23,17 @@ enum CompanyStatement: String, CaseIterable {
 
 enum CompanySubView: CaseIterable, Identifiable, Hashable {
     case stream     // 公司动态（财报 + 管理层动态）
+    case businessMap
     case statement(CompanyStatement)
     case valuation  // 公司估值
 
-    static var allCases: [Self] { [.stream] + CompanyStatement.allCases.map(Self.statement) + [.valuation] }
+    static var allCases: [Self] { [.stream, .businessMap] + CompanyStatement.allCases.map(Self.statement) + [.valuation] }
     var id: Self { self }
 
     var label: String {
         switch self {
         case .stream: "动态"
+        case .businessMap: "业务地图"
         case .statement(let statement): statement.label
         case .valuation: "估值"
         }

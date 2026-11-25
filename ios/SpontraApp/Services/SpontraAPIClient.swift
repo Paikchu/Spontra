@@ -59,6 +59,11 @@ actor SpontraAPIClient {
         return try await request("/api/business/v1/companies/\(encoded)/market-daily")
     }
 
+    func fetchBusinessMap(ticker: String) async throws -> CompanyBusinessMap? {
+        let publication: BusinessMapPublication = try await request(companyPath(ticker, resource: ""))
+        return publication.businessMap
+    }
+
     func fetchFilings(ticker: String) async throws -> FilingDigestsResponse {
         try await request(companyPath(ticker, resource: "/filings"))
     }

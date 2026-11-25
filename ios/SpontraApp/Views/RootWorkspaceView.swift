@@ -126,6 +126,9 @@ struct RootWorkspaceView: View {
                     switch store.companySubView {
                     case .stream:
                         CompanyStreamStageView()
+                    case .businessMap:
+                        CompanyBusinessMapStageView(ticker: store.selectedTicker)
+                            .id(store.selectedTicker)
                     case .statement(let statement):
                         CompanyStatementsStageView(ticker: store.selectedTicker, statement: statement)
                     case .valuation:
@@ -381,25 +384,62 @@ struct CompanyLogoView: View {
 
 struct CompanyInlineModeBar: View {
     @Environment(SpontraStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            tabs.fixedSize(horizontal: true, vertical: false)
-            ScrollView(.horizontal, showsIndicators: false) { tabs }
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                Menu {
+                    Picker("公司页面", selection: Binding(get: { store.companySubView }, set: select)) {
+                        ForEach(CompanySubView.allCases) { tab in
+                            Text(tab.label).tag(tab)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(store.companySubView.label)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .menuIndicator(.hidden)
+                .accessibilityHint("切换公司页面")
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    tabs(spacing: 10).fixedSize(horizontal: true, vertical: false)
+                    tabs(spacing: 4).fixedSize(horizontal: true, vertical: false)
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal, showsIndicators: false) { tabs(spacing: 10) }
+                            .onChange(of: store.companySubView, initial: true) { _, tab in
+                                proxy.scrollTo(tab)
+                            }
+                    }
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var tabs: some View {
-        HStack(spacing: 10) {
+    private func select(_ tab: CompanySubView) {
+        guard store.companySubView != tab else { return }
+        DesignTokens.selectionTick()
+        withAnimation(DesignTokens.Motion.transitionSpring) {
+            store.companySubView = tab
+        }
+    }
+
+    private func tabs(spacing: CGFloat) -> some View {
+        HStack(spacing: spacing) {
             ForEach(CompanySubView.allCases) { tab in
                 let isSelected = store.companySubView == tab
                 Button {
-                    guard store.companySubView != tab else { return }
-                    DesignTokens.selectionTick()
-                    withAnimation(DesignTokens.Motion.transitionSpring) {
-                        store.companySubView = tab
-                    }
+                    select(tab)
                 } label: {
                     VStack(spacing: 5) {
                         Text(tab.label)
@@ -418,6 +458,7 @@ struct CompanyInlineModeBar: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .id(tab)
             }
         }
     }
