@@ -7,7 +7,6 @@ struct ValuationStageView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     private enum Tab: String, CaseIterable {
         case core = "核心估值"
-        case range = "价值区间"
         case scores = "五维图"
         case scenarios = "情景经营路径检视"
     }
@@ -100,12 +99,11 @@ struct ValuationStageView: View {
 
                 switch tab {
                 case .core:
-                    coreMetrics(report: report, model: activeModel, guide: guide)
-                case .range:
-                    if let model = activeModel {
-                        rangeCharts(report: report, model: model, guide: guide, versions: val.versions ?? [])
-                    } else {
-                        Text("暂无可用价值区间").foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 16) {
+                        coreMetrics(report: report, model: activeModel, guide: guide)
+                        if let model = activeModel {
+                            rangeCharts(report: report, model: model, guide: guide, versions: val.versions ?? [])
+                        }
                     }
                 case .scores:
                     scoresSection(report: report, citationOrder: footnotes, onCite: { id in openEvidence = evidenceMap[id] })
