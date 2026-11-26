@@ -77,6 +77,14 @@ actor SpontraAPIClient {
         try await request(companyPath(ticker, resource: "/events"))
     }
 
+    func fetchCompanyFlow(ticker: String) async throws -> CompanyFlowAPIResponse {
+        try await request(companyPath(ticker, resource: ""))
+    }
+
+    func fetchCapitalStructure(ticker: String) async throws -> CapitalAPIResponse {
+        try await request(companyPath(ticker, resource: "/capital"))
+    }
+
     private func companyPath(_ ticker: String, resource: String) -> String {
         let encoded = ticker.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ticker
         return "/api/business/v1/companies/\(encoded)\(resource)?schema=\(readSchema)&lang=\(locale)"

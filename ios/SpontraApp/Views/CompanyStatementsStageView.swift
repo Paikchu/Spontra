@@ -1,5 +1,4 @@
 import SwiftUI
-import WebKit
 
 struct CompanyStatementsStageView: View {
     @Environment(SpontraStore.self) private var store
@@ -12,6 +11,7 @@ struct CompanyStatementsStageView: View {
                 HStack(spacing: 0) {
                     ForEach(CompanyStatement.allCases, id: \.self) { statement in
                         control(statement.label, selected: store.companyStatement == statement) {
+                            DesignTokens.selectionTick()
                             store.companyStatement = statement
                         }
                     }
@@ -24,6 +24,7 @@ struct CompanyStatementsStageView: View {
                 HStack(spacing: 0) {
                     ForEach(StatementComparison.allCases, id: \.self) { comparison in
                         control(comparison.label, selected: activeComparison == comparison) {
+                            DesignTokens.selectionTick()
                             store.statementComparison = comparison
                         }
                     }
@@ -36,12 +37,13 @@ struct CompanyStatementsStageView: View {
             }
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
 
-            CompanyStatementsPage(
+            NativeStatementsPage(
                 ticker: ticker,
                 statement: store.companyStatement,
                 comparison: store.statementComparison,
                 onComparisonChange: { activeComparison = $0 }
             )
+            .id(ticker)
         }
         .padding(.top, DesignTokens.Layout.topSafeClearance)
     }
@@ -64,234 +66,265 @@ struct CompanyStatementsStageView: View {
     }
 }
 
-private struct CompanyStatementsPage: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var phase: LoadPhase = .loading
-    @State private var attempt = 0
+private struct NativeStatementsPage: View {
     let ticker: String
     let statement: CompanyStatement
     let comparison: StatementComparison?
     let onComparisonChange: (StatementComparison?) -> Void
 
-    enum LoadPhase {
-        case loading, visible, failed
-    }
-
-    private var url: URL {
-        var origin = URL(string: "https://businessview.info")!
-        #if DEBUG
-        if let address = ProcessInfo.processInfo.environment["SPONTRA_STATEMENTS_ORIGIN"],
-           let localOrigin = URL(string: address) {
-            origin = localOrigin
-        }
-        #endif
-        let company = origin.appending(path: "companies").appending(component: ticker)
-        return company.appending(queryItems: [
-            URLQueryItem(name: "lang", value: "zh-CN"),
-            URLQueryItem(name: "embed", value: "statement-chart"),
-            URLQueryItem(name: "view", value: statement.rawValue)
-        ])
-    }
+    @State private var flowQuarters: [BusinessFlowQuarterDTO] = []
+    @State private var revenueHistory: RevenueHistoryDTO?
+    @State private var capitalQuarters: [CapitalQuarterDTO] = []
+    @State private var selectedPeriodEnd: String?
+    @State private var isLoading = true
+    @State private var errorMessage: String?
+    @State private var attempt = 0
 
     var body: some View {
-        ZStack {
-            StatementsWebView(
-                url: url,
-                statement: statement,
-                comparison: comparison,
-                colorScheme: colorScheme,
-                onPhase: { phase = $0 },
-                onComparisonChange: onComparisonChange
-            )
-            .id(attempt)
-            .opacity(phase == .visible ? 1 : 0)
+        VStack(alignment: .leading, spacing: 8) {
+            if let dateLabel = periodLabel, !isLoading {
+                Text(dateLabel)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+            }
 
-            switch phase {
-            case .loading:
-                ProgressView()
-                    .accessibilityLabel("正在加载\(statement.label)")
-            case .visible:
-                EmptyView()
-            case .failed:
-                VStack(spacing: 10) {
-                    Text("\(statement.label)加载失败")
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    Button("重试") {
-                        phase = .loading
-                        attempt += 1
+            Group {
+                if isLoading {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityLabel("正在加载\(statement.label)")
+                } else if let errorMessage {
+                    VStack(spacing: 10) {
+                        Text(errorMessage)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        Button("重试") {
+                            attempt += 1
+                        }
+                        .tint(DesignTokens.Colors.techCyan)
                     }
-                    .tint(DesignTokens.Colors.techCyan)
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    chartContent
                 }
-                .font(.footnote)
             }
         }
-    }
-}
-
-private struct StatementsWebView: UIViewRepresentable {
-    let url: URL
-    let statement: CompanyStatement
-    let comparison: StatementComparison?
-    let colorScheme: ColorScheme
-    let onPhase: (CompanyStatementsPage.LoadPhase) -> Void
-    let onComparisonChange: (StatementComparison?) -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(
-            url: url,
-            statement: statement,
-            comparison: comparison,
-            onPhase: onPhase,
-            onComparisonChange: onComparisonChange
-        )
-    }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "statementComparison")
-        configuration.userContentController.addUserScript(WKUserScript(
-            source: Self.comparisonBridge,
-            injectionTime: .atDocumentEnd,
-            forMainFrameOnly: true,
-            in: .defaultClient
-        ))
-        let webView = WKWebView(frame: .zero, configuration: configuration)
-        webView.navigationDelegate = context.coordinator
-        webView.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
-        webView.scrollView.contentInsetAdjustmentBehavior = .never
-        webView.scrollView.contentInset.bottom = DesignTokens.Layout.companyDockClearance
-        webView.scrollView.verticalScrollIndicatorInsets.bottom = DesignTokens.Layout.companyDockClearance
-        webView.load(URLRequest(url: url))
-        return webView
-    }
-
-    func updateUIView(_ webView: WKWebView, context: Context) {
-        webView.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
-        context.coordinator.select(statement, comparison: comparison, in: webView)
-    }
-
-    // Keep the embedded chart's comparison rules and reflect its available selection in the native row.
-    private static let comparisonBridge = """
-        (() => {
-            const selector = '.statement-chart-figure > figcaption > [role="radiogroup"]';
-            const style = document.createElement('style');
-            style.textContent = `${selector} { display: none; }`;
-            document.head.append(style);
-
-            let requested = 0;
-            let reported;
-            let clicked;
-            const comparisons = new Map([
-                ['\(StatementComparison.yearOverYear.label)', \(StatementComparison.yearOverYear.rawValue)],
-                ['\(StatementComparison.quarterOverQuarter.label)', \(StatementComparison.quarterOverQuarter.rawValue)]
-            ]);
-            const basisOf = (radio) => comparisons.get(radio?.textContent.trim());
-            const sync = () => {
-                const group = document.querySelector(selector);
-                const radios = group ? Array.from(group.querySelectorAll('[role="radio"]')) : [];
-                const target = radios.find(radio => basisOf(radio) === requested);
-                if (target && target !== clicked && target.getAttribute('aria-checked') !== 'true') {
-                    clicked = target;
-                    target.click();
-                    return;
-                }
-                const checked = radios.find(radio => radio.getAttribute('aria-checked') === 'true');
-                const active = basisOf(checked) ?? 0;
-                if (active === reported) return;
-                reported = active;
-                window.webkit.messageHandlers.statementComparison.postMessage(active);
-            };
-
-            window.setStatementComparison = (value) => {
-                if (value !== requested) clicked = null;
-                requested = value;
-                sync();
-            };
-            new MutationObserver(sync).observe(document.getElementById('root'), {
-                subtree: true, childList: true, attributes: true, attributeFilter: ['aria-checked']
-            });
-            sync();
-        })();
-        """
-
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-        let url: URL
-        let onPhase: (CompanyStatementsPage.LoadPhase) -> Void
-        let onComparisonChange: (StatementComparison?) -> Void
-        private var statement: CompanyStatement
-        private var comparison: StatementComparison?
-        private var loaded = false
-
-        init(
-            url: URL,
-            statement: CompanyStatement,
-            comparison: StatementComparison?,
-            onPhase: @escaping (CompanyStatementsPage.LoadPhase) -> Void,
-            onComparisonChange: @escaping (StatementComparison?) -> Void
-        ) {
-            self.url = url
-            self.statement = statement
-            self.comparison = comparison
-            self.onPhase = onPhase
-            self.onComparisonChange = onComparisonChange
+        .task(id: "\(ticker)-\(attempt)") {
+            await loadData()
         }
-
-        func select(_ next: CompanyStatement, comparison: StatementComparison?, in webView: WKWebView) {
-            guard next != statement || comparison != self.comparison else { return }
-            statement = next
-            self.comparison = comparison
-            if loaded { showSelection(in: webView) }
+        .onChange(of: statement) { _, _ in
+            syncActiveComparison()
         }
+        .onChange(of: comparison) { _, _ in
+            syncActiveComparison()
+        }
+    }
 
-        private func showSelection(in webView: WKWebView) {
-            webView.evaluateJavaScript("""
-                (() => {
-                    const address = new URL(location.href);
-                    if (address.searchParams.get("view") !== "\(statement.rawValue)") {
-                        address.searchParams.set("view", "\(statement.rawValue)");
-                        history.replaceState(history.state, "", address);
-                        window.scrollTo(0, 0);
-                        window.dispatchEvent(new PopStateEvent("popstate"));
+    private var activeFlowQuarter: BusinessFlowQuarterDTO? {
+        if let selected = selectedPeriodEnd,
+           let matched = flowQuarters.first(where: { $0.periodEnd == selected }) {
+            return matched
+        }
+        return flowQuarters.max(by: { $0.periodEnd < $1.periodEnd })
+    }
+
+    private var activeCashQuarter: CapitalQuarterDTO? {
+        let valid = capitalQuarters
+            .filter { $0.cashFlow != nil || $0.yearToDate != nil }
+            .sorted { $0.periodEnd > $1.periodEnd }
+        if let selected = selectedPeriodEnd,
+           let matched = valid.first(where: { $0.periodEnd == selected }) {
+            return matched
+        }
+        return valid.first
+    }
+
+    private var activeBalanceQuarter: CapitalQuarterDTO? {
+        let valid = capitalQuarters
+            .filter { $0.balanceSheet != nil }
+            .sorted { $0.periodEnd > $1.periodEnd }
+        if let selected = selectedPeriodEnd,
+           let matched = valid.first(where: { $0.periodEnd == selected }) {
+            return matched
+        }
+        return valid.first
+    }
+
+    private var periodLabel: String? {
+        switch statement {
+        case .profit:
+            guard let q = activeFlowQuarter else { return nil }
+            return "\(StatementFormatter.formatDate(q.periodEnd)) · 单季"
+        case .cash:
+            guard let q = activeCashQuarter, let cash = q.cashFlow ?? q.yearToDate else { return nil }
+            let kind = q.cashFlow != nil ? "单季" : "累计"
+            return "\(StatementFormatter.formatDate(cash.periodStart))–\(StatementFormatter.formatDate(cash.periodEnd)) · \(kind)"
+        case .balance:
+            guard let b = activeBalanceQuarter?.balanceSheet else { return nil }
+            return "截至 \(StatementFormatter.formatDate(b.asOf))"
+        }
+    }
+
+    private var resolvedComparison: StatementComparison? {
+        guard statement == .profit, let history = revenueHistory, history.quarters.count >= 2 else {
+            return nil
+        }
+        let requested = comparison ?? .yearOverYear
+        if requested == .yearOverYear && history.quarters.count < 5 {
+            return .quarterOverQuarter
+        }
+        return requested
+    }
+
+    private func syncActiveComparison() {
+        onComparisonChange(resolvedComparison)
+    }
+
+    private var cashTrendSeries: [CapitalTrendSeries] {
+        let sorted = capitalQuarters
+            .filter { $0.cashFlow != nil || $0.yearToDate != nil }
+            .sorted { $0.periodEnd < $1.periodEnd }
+            .suffix(5)
+        guard !sorted.isEmpty else { return [] }
+
+        let opPoints = sorted.compactMap { q -> CapitalTrendPoint? in
+            guard let c = q.cashFlow ?? q.yearToDate else { return nil }
+            return CapitalTrendPoint(periodEnd: q.periodEnd, periodLabel: shortQuarter(q.periodEnd), value: c.operating.numericTotal)
+        }
+        let invPoints = sorted.compactMap { q -> CapitalTrendPoint? in
+            guard let c = q.cashFlow ?? q.yearToDate else { return nil }
+            return CapitalTrendPoint(periodEnd: q.periodEnd, periodLabel: shortQuarter(q.periodEnd), value: c.investing.numericTotal)
+        }
+        let finPoints = sorted.compactMap { q -> CapitalTrendPoint? in
+            guard let c = q.cashFlow ?? q.yearToDate else { return nil }
+            return CapitalTrendPoint(periodEnd: q.periodEnd, periodLabel: shortQuarter(q.periodEnd), value: c.financing.numericTotal)
+        }
+        return [
+            CapitalTrendSeries(id: "operating", title: "经营现金流", accent: StatementChartColors.flowProfit, points: opPoints),
+            CapitalTrendSeries(id: "investing", title: "投资现金流", accent: StatementChartColors.biz4, points: invPoints),
+            CapitalTrendSeries(id: "financing", title: "筹资现金流", accent: StatementChartColors.biz3, points: finPoints),
+        ]
+    }
+
+    private var balanceTrendSeries: [CapitalTrendSeries] {
+        let sorted = capitalQuarters
+            .filter { $0.balanceSheet != nil }
+            .sorted { $0.periodEnd < $1.periodEnd }
+            .suffix(5)
+        guard !sorted.isEmpty else { return [] }
+
+        let assetPoints = sorted.compactMap { q -> CapitalTrendPoint? in
+            guard let b = q.balanceSheet else { return nil }
+            return CapitalTrendPoint(periodEnd: q.periodEnd, periodLabel: shortQuarter(q.periodEnd), value: Double(b.totals.assets) ?? 0)
+        }
+        let debtPoints = sorted.compactMap { q -> CapitalTrendPoint? in
+            guard let b = q.balanceSheet else { return nil }
+            let debt = b.liabilities.filter { $0.group == "debt" || $0.group == "leases" }.reduce(0) { $0 + $1.numericValue }
+            return CapitalTrendPoint(periodEnd: q.periodEnd, periodLabel: shortQuarter(q.periodEnd), value: debt)
+        }
+        let cashPoints = sorted.compactMap { q -> CapitalTrendPoint? in
+            guard let b = q.balanceSheet else { return nil }
+            let cash = b.assets.filter { $0.group == "cash" }.reduce(0) { $0 + $1.numericValue }
+            return CapitalTrendPoint(periodEnd: q.periodEnd, periodLabel: shortQuarter(q.periodEnd), value: cash)
+        }
+        return [
+            CapitalTrendSeries(id: "assets", title: "总资产", accent: StatementChartColors.biz4, points: assetPoints),
+            CapitalTrendSeries(id: "debt", title: "债务及租赁", accent: StatementChartColors.flowExpense, points: debtPoints),
+            CapitalTrendSeries(id: "cash", title: "现金储备", accent: StatementChartColors.chart1, points: cashPoints),
+        ]
+    }
+
+    private func shortQuarter(_ iso: String) -> String {
+        let parts = iso.split(separator: "-")
+        guard parts.count >= 2, let y = parts.first, let m = Int(parts[1]) else { return iso }
+        return "\(String(y.suffix(2)))Q\((m - 1) / 3 + 1)"
+    }
+
+    @ViewBuilder
+    private var chartContent: some View {
+        switch statement {
+        case .profit:
+            if let q = activeFlowQuarter {
+                NativeFlowChartView(
+                    quarter: q,
+                    availablePeriods: Set(flowQuarters.map(\.periodEnd)),
+                    revenueHistory: revenueHistory,
+                    comparison: resolvedComparison,
+                    onSelectPeriod: { period in
+                        withAnimation(DesignTokens.Motion.transitionSpring) {
+                            selectedPeriodEnd = period
+                        }
                     }
-                    window.setStatementComparison(\(comparison?.rawValue ?? 0));
-                })()
-                """, in: nil, in: .defaultClient, completionHandler: nil)
-        }
-
-        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            onComparisonChange((message.body as? Int).flatMap(StatementComparison.init(rawValue:)))
-        }
-
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-            if action.targetFrame?.isMainFrame == false { return .allow }
-            guard let destination = action.request.url else { return .cancel }
-            if action.targetFrame != nil, destination.scheme == url.scheme, destination.host == url.host,
-               destination.port == url.port, destination.path == url.path {
-                return .allow
+                )
+            } else {
+                Text("暂无可用利润表数据")
+                    .font(.footnote)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if action.navigationType == .linkActivated, destination.scheme == "https" {
-                _ = await UIApplication.shared.open(destination)
+        case .cash:
+            if let q = activeCashQuarter, let cash = q.cashFlow ?? q.yearToDate {
+                NativePoolChartView(
+                    pool: PoolModelBuilder.buildCashPool(from: cash),
+                    leftHeader: "现金来源",
+                    rightHeader: "现金去向",
+                    trendSeries: cashTrendSeries,
+                    currentPeriodEnd: q.periodEnd,
+                    onSelectPeriod: { period in
+                        withAnimation(DesignTokens.Motion.transitionSpring) {
+                            selectedPeriodEnd = period
+                        }
+                    }
+                )
+            } else {
+                Text("暂无可用现金流数据")
+                    .font(.footnote)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            return .cancel
+        case .balance:
+            if let q = activeBalanceQuarter, let b = q.balanceSheet {
+                NativePoolChartView(
+                    pool: PoolModelBuilder.buildBalancePool(from: b),
+                    leftHeader: "资金来源（负债与权益）",
+                    rightHeader: "资金去向（资产与亏损）",
+                    trendSeries: balanceTrendSeries,
+                    currentPeriodEnd: q.periodEnd,
+                    onSelectPeriod: { period in
+                        withAnimation(DesignTokens.Motion.transitionSpring) {
+                            selectedPeriodEnd = period
+                        }
+                    }
+                )
+            } else {
+                Text("暂无可用资产负债表数据")
+                    .font(.footnote)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func loadData() async {
+        isLoading = true
+        errorMessage = nil
+        selectedPeriodEnd = nil
+        defer {
+            isLoading = false
+            syncActiveComparison()
         }
 
-        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-            onPhase(.visible)
-        }
+        async let flowTask = try? SpontraAPIClient.shared.fetchCompanyFlow(ticker: ticker)
+        async let capitalTask = try? SpontraAPIClient.shared.fetchCapitalStructure(ticker: ticker)
 
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            loaded = true
-            showSelection(in: webView)
-        }
+        let (flowRes, capRes) = await (flowTask, capitalTask)
+        flowQuarters = flowRes?.flow?.quarters ?? []
+        revenueHistory = flowRes?.history
+        capitalQuarters = capRes?.capital?.quarters ?? []
 
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            onComparisonChange(nil)
-            onPhase(.failed)
-        }
-
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            onComparisonChange(nil)
-            onPhase(.failed)
+        if flowQuarters.isEmpty && capitalQuarters.isEmpty {
+            errorMessage = "\(statement.label)数据加载失败"
         }
     }
 }
