@@ -140,6 +140,7 @@ struct ValuationNormalSpectrumView: View {
     let high: Double
     let latestQuote: ValuationQuoteDTO?
     let currency: String
+    let axisBounds: ClosedRange<Double>?
 
     private struct Mark: Identifiable {
         let id: String
@@ -161,17 +162,6 @@ struct ValuationNormalSpectrumView: View {
     }
 
     var body: some View {
-        let values = marks.map(\.value)
-        let rawMin = values.min() ?? 0
-        let rawMax = values.max() ?? 1
-        let pad = max((rawMax - rawMin) * 0.09, 1)
-        let lo = rawMin < 0 ? rawMin - pad : max(0, rawMin - pad)
-        let hi = rawMax + pad
-        let span = max(hi - lo, 1)
-        let frac: (Double) -> CGFloat = { v in
-            CGFloat(min(max((v - lo) / span, 0), 1))
-        }
-
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Text("12 个月正常经营区间")
@@ -183,61 +173,70 @@ struct ValuationNormalSpectrumView: View {
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
             }
 
-            GeometryReader { geo in
-                let w = geo.size.width
-                let bandStart = frac(min(low, high)) * w
-                let bandEnd = frac(max(low, high)) * w
+            if let axisBounds {
+                let span = axisBounds.upperBound - axisBounds.lowerBound
+                let frac: (Double) -> CGFloat = { value in
+                    CGFloat(min(max((value - axisBounds.lowerBound) / span, 0), 1))
+                }
+                GeometryReader { geo in
+                    let w = max(0, geo.size.width - 14)
+                    let bandStart = frac(min(low, high)) * w
+                    let bandEnd = frac(max(low, high)) * w
 
-                ZStack(alignment: .leading) {
-                    // 轨道底色
-                    Capsule()
-                        .fill(DesignTokens.Colors.fill)
-                        .frame(height: 8)
+                    ZStack(alignment: .leading) {
+                        // 轨道底色
+                        Capsule()
+                            .fill(DesignTokens.Colors.fill)
+                            .frame(height: 8)
 
-                    // 零轴刻度
-                    if lo < 0 && hi > 0 {
-                        Rectangle()
-                            .fill(DesignTokens.Colors.grid)
-                            .frame(width: 1, height: 16)
-                            .offset(x: frac(0) * w)
-                    }
-
-                    // 正常经营区段
-                    Capsule()
-                        .fill(DesignTokens.Colors.chart2.opacity(0.32))
-                        .overlay(
+                        // 正常经营区段
+                        if bandEnd > bandStart {
                             Capsule()
-                                .strokeBorder(DesignTokens.Colors.chart2.opacity(0.60), lineWidth: 1)
-                        )
-                        .frame(width: max(6, bandEnd - bandStart), height: 8)
-                        .offset(x: bandStart)
+                                .fill(DesignTokens.Colors.chart2.opacity(0.32))
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(DesignTokens.Colors.chart2.opacity(0.60), lineWidth: 1)
+                                )
+                                .frame(width: bandEnd - bandStart, height: 8)
+                                .offset(x: bandStart)
+                        }
 
-                    // 标记点
-                    ForEach(marks) { mark in
-                        let x = frac(mark.value) * w
-                        if mark.kind == "price" {
-                            RoundedRectangle(cornerRadius: 1.5)
-                                .fill(DesignTokens.Colors.textPrimary)
-                                .frame(width: 3, height: 20)
-                                .offset(x: x - 1.5)
-                        } else if mark.kind == "base" {
-                            Circle()
-                                .fill(DesignTokens.Colors.brand)
-                                .frame(width: 13, height: 13)
-                                .overlay(Circle().stroke(DesignTokens.Colors.canvas, lineWidth: 2))
-                                .offset(x: x - 6.5)
-                        } else {
-                            Circle()
-                                .fill(DesignTokens.Colors.chart2)
-                                .frame(width: 10, height: 10)
-                                .overlay(Circle().stroke(DesignTokens.Colors.canvas, lineWidth: 2))
-                                .offset(x: x - 5)
+                        // 标记点
+                        ForEach(marks.filter { axisBounds.contains($0.value) }) { mark in
+                            let x = frac(mark.value) * w
+                            if mark.kind == "price" {
+                                RoundedRectangle(cornerRadius: 1.5)
+                                    .fill(DesignTokens.Colors.textPrimary)
+                                    .frame(width: 3, height: 20)
+                                    .offset(x: x - 1.5)
+                            } else if mark.kind == "base" {
+                                Circle()
+                                    .fill(DesignTokens.Colors.brand)
+                                    .frame(width: 13, height: 13)
+                                    .overlay(Circle().stroke(DesignTokens.Colors.canvas, lineWidth: 2))
+                                    .offset(x: x - 6.5)
+                            } else {
+                                Circle()
+                                    .fill(DesignTokens.Colors.chart2)
+                                    .frame(width: 10, height: 10)
+                                    .overlay(Circle().stroke(DesignTokens.Colors.canvas, lineWidth: 2))
+                                    .offset(x: x - 5)
+                            }
                         }
                     }
+                    .frame(width: w, height: 22)
+                    .padding(.horizontal, 7)
                 }
                 .frame(height: 22)
+                HStack {
+                    Text("52 周低点 \(ValuationFormat.perShare(axisBounds.lowerBound, currency: currency))")
+                    Spacer(minLength: 8)
+                    Text("52 周高点 \(ValuationFormat.perShare(axisBounds.upperBound, currency: currency))")
+                        .multilineTextAlignment(.trailing)
+                }
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
-            .frame(height: 22)
 
             // 紧凑两列图例（对齐网页移动端 .val-spec-legend）
             LazyVGrid(
@@ -482,15 +481,6 @@ struct LivePriceValuationChartView: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(DesignTokens.Colors.border, lineWidth: 1)
                 )
-            }
-            .task(id: "\(symbol):\(report.versionId ?? "")") {
-                basis = hasNormal ? "normal" : "stress"
-                await store.loadMarketDaily(ticker: symbol)
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(60))
-                    guard !Task.isCancelled else { break }
-                    await store.loadMarketDaily(ticker: symbol, force: true)
-                }
             }
         }
     }

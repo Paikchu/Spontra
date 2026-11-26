@@ -509,6 +509,18 @@ struct LiveMarketDailyDTO: Codable, Sendable {
     let bars: [DailyPriceBarDTO]
 }
 
+struct MarketYearRangeDTO: Decodable, Sendable {
+    let currency: String?
+    let fiftyTwoWeekLow: Double?
+    let fiftyTwoWeekHigh: Double?
+
+    var bounds: ClosedRange<Double>? {
+        guard let low = fiftyTwoWeekLow, let high = fiftyTwoWeekHigh,
+              low.isFinite, high.isFinite, low > 0, high > low else { return nil }
+        return low...high
+    }
+}
+
 // MARK: - 4. /api/business/v1/companies/:ticker/filings & /events
 
 struct FilingDigestsResponse: Codable, Sendable {

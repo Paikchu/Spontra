@@ -129,6 +129,7 @@ final class SpontraStore {
 
     // MARK: 当前公司的估值与动态流缓存
     var valuationsByTicker: [String: ValuationAPIResponse] = [:]
+    private(set) var marketYearRangeByTicker: [String: MarketYearRangeDTO] = [:]
     var marketDailyByTicker: [String: LiveMarketDailyDTO] = [:]
     var marketDailyStatusByTicker: [String: String] = [:]
     var streamBlocksByTicker: [String: [CompanyStreamBlock]] = [:]
@@ -331,7 +332,7 @@ final class SpontraStore {
         let hideAfter = clock.now + .milliseconds(600)
         Task {
             await loadCompanyBundle(ticker: ticker, force: true)
-            if refreshMarketDaily { await loadMarketDaily(ticker: ticker, force: true) }
+            if refreshMarketDaily { await loadValuationMarket(ticker: ticker, force: true) }
             try? await clock.sleep(until: hideAfter)
             refreshingCompanyTickers.remove(ticker)
         }
@@ -407,6 +408,18 @@ final class SpontraStore {
             return detail
         }
         return nil
+    }
+
+    func loadValuationMarket(ticker: String, force: Bool = false) async {
+        async let daily: Void = loadMarketDaily(ticker: ticker, force: force)
+        async let yearRange: Void = loadMarketYearRange(ticker: ticker)
+        _ = await (daily, yearRange)
+    }
+
+    private func loadMarketYearRange(ticker: String) async {
+        if let range = await api.fetchMarketYearRange(ticker: ticker) {
+            marketYearRangeByTicker[ticker] = range
+        }
     }
 
     func loadMarketDaily(ticker: String, force: Bool = false) async {

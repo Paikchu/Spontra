@@ -63,6 +63,34 @@ actor SpontraAPIClient {
         return try await request("/api/business/v1/companies/\(encoded)/market-daily")
     }
 
+    func fetchMarketYearRange(ticker: String) async -> MarketYearRangeDTO? {
+        let symbol = ticker.replacingOccurrences(of: ".", with: "-")
+        for host in ["query2.finance.yahoo.com", "query1.finance.yahoo.com"] {
+            let url = URL(string: "https://\(host)/v8/finance/chart")!
+                .appending(component: symbol)
+                .appending(queryItems: [
+                    URLQueryItem(name: "range", value: "5d"),
+                    URLQueryItem(name: "interval", value: "1d")
+                ])
+            let response: MarketYearRangeResponse? = try? await request(
+                url, userAgent: "Mozilla/5.0 (compatible; Spontra/1.0)"
+            )
+            if let range = response?.chart.result?.first?.meta, range.bounds != nil {
+                return range
+            }
+            if Task.isCancelled { break }
+        }
+        return nil
+    }
+
+    private struct MarketYearRangeResponse: Decodable {
+        struct Chart: Decodable {
+            struct Result: Decodable { let meta: MarketYearRangeDTO }
+            let result: [Result]?
+        }
+        let chart: Chart
+    }
+
     func fetchBusinessMap(ticker: String) async throws -> CompanyBusinessMap? {
         let publication: BusinessMapPublication = try await request(companyPath(ticker, resource: ""))
         return publication.businessMap
@@ -98,9 +126,13 @@ actor SpontraAPIClient {
         guard let url = URL(string: baseURL + path) else {
             throw SpontraAPIError.invalidURL
         }
+        return try await request(url, userAgent: "SpontraIOS/1.0")
+    }
+
+    private func request<T: Decodable>(_ url: URL, userAgent: String) async throws -> T {
         var req = URLRequest(url: url)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue("SpontraIOS/1.0", forHTTPHeaderField: "User-Agent")
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
 
         let (data, response) = try await session.data(for: req)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {

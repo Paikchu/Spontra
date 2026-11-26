@@ -5,6 +5,7 @@ struct ValuationStageView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .largeTitle) private var priceSize: CGFloat = 42
     private enum Tab: String, CaseIterable {
         case core = "核心估值"
         case scores = "五维图"
@@ -47,9 +48,8 @@ struct ValuationStageView: View {
             Divider()
             ScrollView(showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if tab == .core, let company = store.selectedCompany {
-                        companyOverviewSection(company)
-                        Divider().padding(.vertical, 12)
+                    if tab == .core {
+                        sharePriceHeader.padding(.bottom, 20)
                     }
                     if store.phase(.valuation) == .failed {
                         CompanyFeedFailure(feed: .valuation)
@@ -70,6 +70,15 @@ struct ValuationStageView: View {
             .id(tab)
         }
         .padding(.top, DesignTokens.Layout.topSafeClearance)
+        .task(id: tab == .core ? store.selectedTicker : nil) {
+            guard tab == .core else { return }
+            let ticker = store.selectedTicker
+            await store.loadValuationMarket(ticker: ticker)
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { break }
+                await store.loadValuationMarket(ticker: ticker, force: true)
+            }
+        }
         .onChange(of: store.selectedTicker) { _, _ in
             tab = .core
             selectedDimKey = "businessQuality"
@@ -352,11 +361,8 @@ struct ValuationStageView: View {
         let priceUpside = guide.status == "available" ? guide.gapToBase : range?.baseUpside
 
         VStack(alignment: .leading, spacing: 16) {
-            let quote = guide.quote ?? report.quote
-            VStack(alignment: .leading, spacing: 4) {
-                Text("参考价 " + ValuationFormat.perShare(quote?.price, currency: quote?.currency ?? currency))
-                    .font(.headline.monospacedDigit())
-                Text("报价日 \(quote?.priceDate ?? "—") · 研究时点 \(ValuationFormat.day(report.researchAsOf ?? ""))")
+            if let researchDay = report.researchAsOf {
+                Text("研究时点 \(ValuationFormat.day(researchDay))")
                     .font(.subheadline)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
@@ -429,8 +435,10 @@ struct ValuationStageView: View {
         VStack(alignment: .leading, spacing: 16) {
             if showsNormalRange(model: model, guide: guide), let fair = model.fairValueRange,
                let lo = fair.low, let base = fair.base, let hi = fair.high {
+                let currency = model.currency ?? report.currency ?? "USD"
+                let yearRange = store.marketYearRangeByTicker[store.selectedTicker]
                 ValuationNormalSpectrumView(low: lo, base: base, high: hi, latestQuote: guide.quote,
-                                            currency: model.currency ?? report.currency ?? "USD")
+                                            currency: currency, axisBounds: yearRange?.currency == currency ? yearRange?.bounds : nil)
             }
             LivePriceValuationChartView(report: report, model: model, guide: guide, versions: versions)
         }
@@ -443,75 +451,38 @@ struct ValuationStageView: View {
         return layout { content() }
     }
 
-    private func companyOverviewSection(_ company: HomeCompanyDTO) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            adaptiveRow(spacing: 4) {
-                Text(company.name)
-                    .font(.caption2.weight(.medium))
+    private var sharePriceHeader: some View {
+        let val = store.currentValuation
+        let market = store.marketDailyByTicker[store.selectedTicker]
+        let guide = val.flatMap { response in response.report.flatMap { resolvedGuide(for: response, report: $0).quote } }
+        let quote = guide ?? val?.report?.quote
+        let marketPrice = market?.livePrice ?? market?.bars.last?.close
+        let currency = marketPrice == nil ? quote?.currency : market?.currency
+        let price = marketPrice ?? quote?.price
+        let date = marketPrice == nil ? quote?.priceDate : market?.liveDate ?? market?.bars.last?.time
+        let change = marketPrice.flatMap { close in
+            market?.previousClose.flatMap { $0 > 0 ? (close - $0) / $0 : nil }
+        }
+
+        return VStack(alignment: .leading, spacing: 5) {
+            adaptiveRow(spacing: 12) {
+                Text(ValuationFormat.perShare(price, currency: currency))
+                    .font(.system(size: priceSize, weight: .semibold).monospacedDigit())
+                    .accessibilityLabel("股价 \(ValuationFormat.perShare(price, currency: currency))")
+                if let change {
+                    Text(ValuationFormat.signedPct(change))
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(change > 0 ? DesignTokens.Colors.financialUp :
+                                         change < 0 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary)
+                        .accessibilityLabel("当日涨跌幅 \(ValuationFormat.signedPct(change))")
+                }
+            }
+            if let date {
+                Text(date)
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                if !typeSize.isAccessibilitySize { Spacer() }
-                Text(company.formattedFiscalLabel)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-            }
-
-            adaptiveRow(spacing: 16) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("单季营收")
-                        .font(.caption2)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    adaptiveRow(spacing: 4) {
-                        Text(FinanceFormat.compactMoney(company.revenue?.value, currency: company.revenue?.currency ?? "USD"))
-                            .font(.headline.weight(.bold).monospacedDigit())
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        if let yoy = company.revenue?.yoyPct {
-                            Text(FinanceFormat.signedPercent(yoy))
-                                .font(.caption2.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(yoy >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                if let om = company.operatingMargin {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("营业利润率")
-                            .font(.caption2)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        adaptiveRow(spacing: 4) {
-                            Text(String(format: "%.1f%%", om.pct))
-                                .font(.headline.weight(.bold).monospacedDigit())
-                                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            if let ago = om.yearAgoPct {
-                                let diff = om.pct - ago
-                                Text("\(diff >= 0 ? "+" : "−")\(String(format: "%.1f", abs(diff))) pts")
-                                    .font(.caption2.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(diff >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-
-            if let topFinding = company.topFindings?.first {
-                HStack(alignment: .top, spacing: 7) {
-                    Circle()
-                        .fill(topFinding.kind == "risk" ? DesignTokens.Colors.financialDown : DesignTokens.Colors.techCyan)
-                        .frame(width: 5, height: 5)
-                        .padding(.top, 5)
-                    Text(topFinding.title)
-                        .font(.footnote)
-                        .fontDesign(.serif)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                        .lineSpacing(2)
-                }
-                .padding(.top, 2)
             }
         }
-        .padding(.vertical, 4)
     }
 
     private func kpiCell(
