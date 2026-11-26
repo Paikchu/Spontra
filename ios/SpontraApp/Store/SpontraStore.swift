@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftUI
+import UIKit
 
 enum WorkspaceDestination: String, CaseIterable, Identifiable {
     case macro      // 侧边栏固定项：宏观
@@ -51,15 +52,41 @@ enum CompanySubView: CaseIterable, Identifiable, Hashable {
     }
 }
 
-enum ColorSchemePreference: String, CaseIterable {
-    case dark, light
+enum ColorSchemePreference: String, CaseIterable, Identifiable {
+    case system, light, dark
 
-    var colorScheme: ColorScheme {
-        self == .dark ? .dark : .light
+    var id: Self { self }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
     }
 
-    var toggleIcon: String {
-        self == .dark ? "sun.max" : "moon.stars"
+    var interfaceStyle: UIUserInterfaceStyle {
+        switch self {
+        case .system: .unspecified
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .system: "跟随系统"
+        case .light: "浅色"
+        case .dark: "深色"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .system: "circle.lefthalf.filled"
+        case .light: "sun.max"
+        case .dark: "moon.stars"
+        }
     }
 }
 
@@ -73,7 +100,7 @@ final class SpontraStore {
     var statementComparison: StatementComparison?
     var isMenuOpen: Bool = false
     var isSearchSheetPresented: Bool = false
-    var colorSchemePreference: ColorSchemePreference = .dark
+    var colorSchemePreference: ColorSchemePreference = .system
 
     // MARK: 公司目录 & 本地自选（UserDefaults）
     var companies: [HomeCompanyDTO] = []
@@ -189,10 +216,22 @@ final class SpontraStore {
         DesignTokens.lightImpact()
     }
 
-    func toggleColorScheme() {
-        colorSchemePreference = (colorSchemePreference == .dark) ? .light : .dark
-        UserDefaults.standard.set(colorSchemePreference.rawValue, forKey: themeKey)
+    func setColorSchemePreference(_ preference: ColorSchemePreference) {
+        guard colorSchemePreference != preference else { return }
+        colorSchemePreference = preference
+        UserDefaults.standard.set(preference.rawValue, forKey: themeKey)
+        applyInterfaceStyle()
         DesignTokens.lightImpact()
+    }
+
+    func applyInterfaceStyle() {
+        let style = colorSchemePreference.interfaceStyle
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                window.overrideUserInterfaceStyle = style
+            }
+        }
     }
 
     func selectDestination(_ destination: WorkspaceDestination) {

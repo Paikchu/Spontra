@@ -3,6 +3,7 @@ import UIKit
 
 struct RootWorkspaceView: View {
     @Environment(SpontraStore.self) private var store
+    @Environment(\.colorScheme) private var colorScheme
     @State private var dragTranslation: CGFloat = 0
     @State private var isDockedSidebarOpen = true
     @ScaledMetric(relativeTo: .headline) private var headerTitleSize: CGFloat = 18
@@ -36,7 +37,7 @@ struct RootWorkspaceView: View {
                 }
 
                 mainContentLayer(docked: usesSplitLayout)
-                    .blur(radius: (store.colorSchemePreference == .dark ? 42 : 30) * progress)
+                    .blur(radius: (colorScheme == .dark ? 42 : 30) * progress)
                     .allowsHitTesting(!isDrawerOpen)
                     .accessibilityHidden(isDrawerOpen)
             }

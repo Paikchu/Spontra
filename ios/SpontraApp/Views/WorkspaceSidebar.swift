@@ -56,8 +56,7 @@ struct WorkspaceSidebar: View {
 
     private var bottomBar: some View {
         MenuBottomFloatingBar(
-            onAddWatchlist: { store.isSearchSheetPresented = true },
-            onToggleTheme: { store.toggleColorScheme() }
+            onAddWatchlist: { store.isSearchSheetPresented = true }
         )
     }
 
@@ -213,7 +212,6 @@ private struct SidebarRowPressStyle: ButtonStyle {
 struct MenuBottomFloatingBar: View {
     @Environment(SpontraStore.self) private var store
     let onAddWatchlist: () -> Void
-    let onToggleTheme: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -234,9 +232,19 @@ struct MenuBottomFloatingBar: View {
 
             Spacer(minLength: 4)
 
-            // 右下角：独立圆形毛玻璃外观切换按钮
-            Button(action: onToggleTheme) {
-                Image(systemName: store.colorSchemePreference.toggleIcon)
+            // 右下角：独立圆形毛玻璃外观模式菜单（跟随系统 / 浅色 / 深色）
+            Menu {
+                Picker("外观模式", selection: Binding(
+                    get: { store.colorSchemePreference },
+                    set: { store.setColorSchemePreference($0) }
+                )) {
+                    ForEach(ColorSchemePreference.allCases) { option in
+                        Label(option.label, systemImage: option.icon)
+                            .tag(option)
+                    }
+                }
+            } label: {
+                Image(systemName: store.colorSchemePreference.icon)
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(
@@ -245,8 +253,7 @@ struct MenuBottomFloatingBar: View {
                     )
                     .liquidGlass(Circle())
             }
-            .buttonStyle(LiquidGlassPressStyle())
-            .accessibilityLabel("切换深浅外观")
+            .accessibilityLabel("外观模式：\(store.colorSchemePreference.label)")
         }
     }
 }

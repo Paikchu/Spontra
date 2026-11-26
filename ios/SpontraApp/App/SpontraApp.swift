@@ -9,6 +9,12 @@ struct SpontraApp: App {
             RootWorkspaceView()
                 .environment(store)
                 .preferredColorScheme(store.colorSchemePreference.colorScheme)
+                .onAppear {
+                    store.applyInterfaceStyle()
+                }
+                .onChange(of: store.colorSchemePreference) { _, _ in
+                    store.applyInterfaceStyle()
+                }
         }
     }
 }
