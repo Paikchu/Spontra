@@ -489,8 +489,8 @@ private struct CompanyModeDock: View {
                 dockButton(tab)
             }
         }
-        .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-        .frame(maxWidth: 520)
+        .padding(.horizontal, 32)
+        .frame(maxWidth: 440)
         .frame(maxWidth: .infinity)
         .background { canvas.ignoresSafeArea(edges: .bottom) }
         .overlay(alignment: .top) {
@@ -522,8 +522,7 @@ private struct CompanyModeDock: View {
                 .font(.system(size: 18, weight: .medium))
                 .symbolRenderingMode(.monochrome)
                 .foregroundStyle(isSelected ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
-                .frame(width: 60, height: 36)
-                .background(isSelected ? DesignTokens.Colors.elevated : .clear, in: Ellipse())
+                .offset(y: 7)
                 .frame(maxWidth: .infinity)
                 .frame(height: DesignTokens.Layout.companyDockHeight)
                 .contentShape(Rectangle())
