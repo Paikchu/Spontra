@@ -2,160 +2,159 @@ import SwiftUI
 
 struct WorkspaceSidebar: View {
     @Environment(SpontraStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .headline) private var primaryTitleSize: CGFloat = 19
     @ScaledMetric(relativeTo: .subheadline) private var companyTitleSize: CGFloat = 16
-    let sidebarWidth: CGFloat
     var isDocked = false
-    let onClose: () -> Void
 
     private var rowInset: CGFloat { isDocked ? 10 : 12 }
 
     var body: some View {
         if isDocked {
             VStack(spacing: 0) {
-                sidebarList
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        primaryNavigation
+                        watchlistTitle
+                        watchlistRows
+                    }
+                    .padding(.leading, 4)
+                    .padding(.trailing, 14)
+                    .padding(.vertical, 8)
+                }
 
                 Divider().overlay(DesignTokens.Colors.hairline)
 
-                bottomBar
+                MenuBottomFloatingBar(isCompact: true)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
             }
-            .frame(width: sidebarWidth)
             .background(DesignTokens.Colors.canvas)
         } else {
-            ZStack(alignment: .bottom) {
-                HStack(spacing: 0) {
-                    sidebarList
-                        .frame(width: sidebarWidth)
-                        .mask(
-                            VStack(spacing: 0) {
-                                Color.black
-                                LinearGradient(
-                                    colors: [Color.black, Color.clear],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                                .frame(height: 96)
-                            }
-                            .ignoresSafeArea(edges: .bottom)
-                        )
-
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture(perform: onClose)
-                }
-
-                bottomBar
-                    .padding(.horizontal, 26)
+            VStack(alignment: .leading, spacing: 8) {
+                primaryNavigation
+                    .padding(.horizontal, 14)
                     .padding(.bottom, 16)
+
+                watchlistTitle
+                    .padding(.horizontal, 14)
+
+                ScrollView {
+                    watchlistRows
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, DesignTokens.Layout.menuBottomClearance)
+                }
+                .mask {
+                    VStack(spacing: 0) {
+                        LinearGradient(
+                            colors: [.clear, .black],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 8)
+
+                        Color.black
+                        LinearGradient(
+                            colors: [.black, .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                            .frame(height: 72)
+                    }
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.top, 19)
         }
     }
 
-    private var bottomBar: some View {
-        MenuBottomFloatingBar(
-            onAddWatchlist: { store.isSearchSheetPresented = true }
-        )
+    private var primaryNavigation: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            primaryEntryRow(
+                icon: "globe.asia.australia",
+                title: "宏观",
+                isSelected: store.activeDestination == .macro
+            ) {
+                store.selectDestination(.macro)
+            }
+
+            primaryEntryRow(
+                icon: "square.grid.2x2",
+                title: "行业",
+                isSelected: store.activeDestination == .industry
+            ) {
+                store.selectDestination(.industry)
+            }
+        }
     }
 
-    private var sidebarList: some View {
-        let companyLabelLayout = isDocked
+    private var watchlistTitle: some View {
+        Text("自选公司")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
+            .padding(.leading, rowInset)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder
+    private var watchlistRows: some View {
+        let companies = store.watchlistCompanies
+        if !companies.isEmpty {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(companies) { company in
+                    companyRow(company)
+                }
+            }
+        } else if store.isBootstrapping {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .tint(DesignTokens.Colors.techCyan)
+                Text("加载自选...")
+                    .font(.subheadline)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            }
+            .padding(.leading, rowInset)
+        } else {
+            sidebarRow(isSelected: false) {
+                store.companyLookupSheet = .manage
+            } label: {
+                Text("添加自选公司")
+                    .font(.subheadline)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            }
+        }
+    }
+
+    private func companyRow(_ company: HomeCompanyDTO) -> some View {
+        let isSelected = store.activeDestination == .company && company.ticker == store.selectedTicker
+        let labelLayout = isDocked || dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
             : AnyLayout(HStackLayout(spacing: 10))
 
-        return ScrollView(showsIndicators: isDocked) {
-            VStack(alignment: .leading, spacing: isDocked ? 12 : 28) {
-                // 顶部固定一级入口：宏观 / 行业（线性图标 + 粗体文字，垂直左对齐）
-                VStack(alignment: .leading, spacing: isDocked ? 0 : 6) {
-                    primaryEntryRow(
-                        icon: "globe.asia.australia",
-                        title: "宏观",
-                        isSelected: store.activeDestination == .macro
-                    ) {
-                        store.selectDestination(.macro)
-                    }
+        return sidebarRow(isSelected: isSelected) {
+            store.selectCompany(company.ticker)
+        } label: {
+            HStack(spacing: 10) {
+                CompanyLogoView(ticker: company.ticker, size: 22, cornerRadius: 6)
 
-                    primaryEntryRow(
-                        icon: "square.grid.2x2",
-                        title: "行业",
-                        isSelected: store.activeDestination == .industry
-                    ) {
-                        store.selectDestination(.industry)
-                    }
-                }
+                labelLayout {
+                    Text(company.ticker)
+                        .font(.system(size: companyTitleSize, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        .fixedSize(horizontal: true, vertical: false)
 
-                VStack(alignment: .leading, spacing: isDocked ? 4 : 10) {
-                    Text("自选公司")
-                        .font(.footnote.weight(.semibold))
+                    Text(company.displayName)
+                        .font(isDocked ? .caption : .subheadline)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .padding(.leading, rowInset)
-
-                    if store.watchlistCompanies.isEmpty {
-                        if store.isBootstrapping {
-                            HStack(spacing: 8) {
-                                ProgressView()
-                                    .scaleEffect(0.85)
-                                    .tint(DesignTokens.Colors.techCyan)
-                                Text("加载自选...")
-                                    .font(.subheadline)
-                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            }
-                            .padding(.leading, rowInset)
-                        } else {
-                            Button {
-                                store.isSearchSheetPresented = true
-                            } label: {
-                                Text("点击下方添加自选公司")
-                                    .font(.subheadline)
-                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.leading, rowInset)
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: isDocked ? 0 : 4) {
-                            ForEach(store.watchlistCompanies) { company in
-                                let isSelected = store.activeDestination == .company
-                                    && company.ticker == store.selectedTicker
-
-                                sidebarRow(isSelected: isSelected) {
-                                    store.selectCompany(company.ticker)
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        CompanyLogoView(ticker: company.ticker, size: 22, cornerRadius: 6)
-
-                                        companyLabelLayout {
-                                            Text(company.ticker)
-                                                .font(.system(size: companyTitleSize, weight: .semibold).monospacedDigit())
-                                                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                                .fixedSize(horizontal: true, vertical: false)
-
-                                            Text(company.displayName)
-                                                .font(isDocked ? .caption : .system(size: companyTitleSize))
-                                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                                .lineLimit(isDocked ? 2 : 1)
-                                        }
-                                        .layoutPriority(1)
-                                    }
-                                }
-                                .contextMenu {
-                                    Button(role: .destructive) {
-                                        store.toggleWatchlist(company.ticker)
-                                    } label: {
-                                        Label("移出自选", systemImage: "star.slash")
-                                    }
-                                }
-                            }
-                        }
-                    }
+                        .lineLimit(2)
                 }
             }
-            .padding(.leading, isDocked ? 4 : 14)
-            .padding(.trailing, 14)
-            .padding(.top, isDocked ? 8 : 19)
-            .padding(.bottom, isDocked ? 8 : DesignTokens.Layout.menuBottomClearance + 20)
+        }
+        .contextMenu {
+            Button(role: .destructive) {
+                store.toggleWatchlist(company.ticker)
+            } label: {
+                Label("移出自选", systemImage: "star.slash")
+            }
         }
     }
 
@@ -187,7 +186,7 @@ struct WorkspaceSidebar: View {
             label()
                 .padding(.horizontal, rowInset)
                 .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, minHeight: isDocked ? 44 : 36, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
         }
         .buttonStyle(SidebarRowPressStyle())
@@ -211,28 +210,42 @@ private struct SidebarRowPressStyle: ButtonStyle {
 
 struct MenuBottomFloatingBar: View {
     @Environment(SpontraStore.self) private var store
-    let onAddWatchlist: () -> Void
+    var isCompact = false
 
     var body: some View {
-        HStack(spacing: 10) {
-            // 左下角：原生液态玻璃科技蓝主按钮
-            Button(action: onAddWatchlist) {
+        HStack(spacing: isCompact ? 6 : 10) {
+            Button {
+                store.companyLookupSheet = .manage
+            } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "plus")
                         .font(.system(size: 13, weight: .bold))
-                    Text("自选")
-                        .font(.subheadline.weight(.semibold))
+                    if !isCompact {
+                        Text("自选")
+                            .font(.subheadline.weight(.semibold))
+                    }
                 }
                 .foregroundStyle(.white)
-                .padding(.horizontal, 18)
-                .frame(height: DesignTokens.Layout.bottomPillHeight)
+                .padding(.horizontal, isCompact ? 0 : 18)
+                .frame(
+                    width: isCompact ? DesignTokens.Layout.bottomPillHeight : nil,
+                    height: DesignTokens.Layout.bottomPillHeight
+                )
                 .liquidGlass(Capsule(), tint: DesignTokens.Colors.techBlue.opacity(0.85))
             }
             .buttonStyle(LiquidGlassPressStyle())
+            .accessibilityLabel("管理自选公司")
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
 
-            // 右下角：独立圆形毛玻璃外观模式菜单（跟随系统 / 浅色 / 深色）
+            Button {
+                store.companyLookupSheet = .search
+            } label: {
+                toolIcon("magnifyingglass")
+            }
+            .buttonStyle(LiquidGlassPressStyle())
+            .accessibilityLabel("搜索公司")
+
             Menu {
                 Picker("外观模式", selection: Binding(
                     get: { store.colorSchemePreference },
@@ -244,17 +257,21 @@ struct MenuBottomFloatingBar: View {
                     }
                 }
             } label: {
-                Image(systemName: store.colorSchemePreference.icon)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .frame(
-                        width: DesignTokens.Layout.bottomPillHeight,
-                        height: DesignTokens.Layout.bottomPillHeight
-                    )
-                    .liquidGlass(Circle())
+                toolIcon(store.colorSchemePreference.icon)
             }
             .accessibilityLabel("外观模式：\(store.colorSchemePreference.label)")
         }
+    }
+
+    private func toolIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(DesignTokens.Colors.textPrimary)
+            .frame(
+                width: DesignTokens.Layout.bottomPillHeight,
+                height: DesignTokens.Layout.bottomPillHeight
+            )
+            .liquidGlass(Circle())
     }
 }
 
@@ -264,6 +281,13 @@ struct TickerWatchlistManagerSheet: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var isSearchActive: Bool
+    let mode: CompanyLookupSheet
+
+    init(mode: CompanyLookupSheet) {
+        self.mode = mode
+        _isSearchActive = State(initialValue: mode == .search)
+    }
 
     private var filteredCompanies: [HomeCompanyDTO] {
         store.companies.filter { $0.matches(query) }
@@ -323,9 +347,14 @@ struct TickerWatchlistManagerSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(DesignTokens.Colors.canvas.ignoresSafeArea())
-            .navigationTitle("搜索与管理自选")
+            .navigationTitle(mode == .search ? "搜索公司" : "搜索与管理自选")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: "输入 Ticker 或公司名（如 CRWV / NVDA）")
+            .searchable(
+                text: $query,
+                isPresented: $isSearchActive,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "输入 Ticker 或公司名"
+            )
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭") { dismiss() }

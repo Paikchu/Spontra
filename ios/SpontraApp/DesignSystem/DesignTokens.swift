@@ -65,8 +65,8 @@ enum DesignTokens {
         static let hairline = adaptive(light: 0x0B1F1A, dark: 0xFFFFFF, lightAlpha: 0.08, darkAlpha: 0.09)
         static let ambientShadow = adaptive(light: 0x0B1F1A, dark: 0x000000, lightAlpha: 0.10, darkAlpha: 0.45)
 
-        /// 菜单打开时底层主视图的暗化遮罩
-        static let menuBackdropMask = adaptive(light: 0xF3F5F2, dark: 0x000000, lightAlpha: 0.57, darkAlpha: 0.50)
+        static let menuBackdropMask = adaptive(light: 0xF3F5F2, dark: 0x000000, lightAlpha: 0.18, darkAlpha: 0.20)
+        static let sidebarReadingTint = adaptive(light: 0xF3F5F2, dark: 0x000000, lightAlpha: 0.42, darkAlpha: 0.42)
     }
 
     // MARK: 几何与圆角
@@ -76,17 +76,16 @@ enum DesignTokens {
         static let subCardRadius: CGFloat = 14
         static let floatingButtonSize: CGFloat = 46
         static let bottomPillHeight: CGFloat = 46
-        /// 左侧无边界侧边栏占比（70% 屏宽，参考设计图）
-        static let sidebarWidthRatio: CGFloat = 0.70
+        static let sidebarWidthRatio: CGFloat = 0.86
         /// 顶部渐进模糊消失区高度
         static let topProgressiveBlurHeight: CGFloat = 94
         static let glassBorderWidth: CGFloat = 0.5
         static let cardSpacing: CGFloat = 14
         static let bottomSafeClearance: CGFloat = 24
-        static let companyDockHeight: CGFloat = 44
+        static let companyDockHeight = bottomPillHeight
         static let companyDockFadeHeight: CGFloat = 60
         static let companyDockClearance = companyDockHeight + companyDockFadeHeight + bottomSafeClearance
-        static let menuBottomClearance: CGFloat = 96
+        static let menuBottomClearance: CGFloat = 88
         static let topSafeClearance: CGFloat = 52
     }
 

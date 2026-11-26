@@ -90,6 +90,12 @@ enum ColorSchemePreference: String, CaseIterable, Identifiable {
     }
 }
 
+enum CompanyLookupSheet: Identifiable {
+    case manage, search
+
+    var id: Self { self }
+}
+
 @Observable
 @MainActor
 final class SpontraStore {
@@ -99,7 +105,7 @@ final class SpontraStore {
     var companyStatement: CompanyStatement = .profit
     var statementComparison: StatementComparison?
     var isMenuOpen: Bool = false
-    var isSearchSheetPresented: Bool = false
+    var companyLookupSheet: CompanyLookupSheet?
     var colorSchemePreference: ColorSchemePreference = .system
 
     // MARK: 公司目录 & 本地自选（UserDefaults）

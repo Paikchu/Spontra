@@ -4,6 +4,7 @@ import UIKit
 struct RootWorkspaceView: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var dragTranslation: CGFloat = 0
     @State private var isDockedSidebarOpen = true
     @ScaledMetric(relativeTo: .headline) private var headerTitleSize: CGFloat = 18
@@ -22,45 +23,47 @@ struct RootWorkspaceView: View {
 
             HStack(spacing: 0) {
                 if usesSplitLayout && isDockedSidebarOpen {
-                    WorkspaceSidebar(
-                        sidebarWidth: dockedWidth,
-                        isDocked: true,
-                        onClose: { toggleSidebar(docked: true) }
-                    )
-                    .overlay(alignment: .trailing) {
-                        Rectangle()
-                            .fill(DesignTokens.Colors.hairline)
-                            .frame(width: 1)
-                            .allowsHitTesting(false)
-                    }
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    WorkspaceSidebar(isDocked: true)
+                        .frame(width: dockedWidth)
+                        .overlay(alignment: .trailing) {
+                            Rectangle()
+                                .fill(DesignTokens.Colors.hairline)
+                                .frame(width: 1)
+                                .allowsHitTesting(false)
+                        }
+                        .transition(.move(edge: .leading).combined(with: .opacity))
                 }
 
                 mainContentLayer(docked: usesSplitLayout)
-                    .blur(radius: (colorScheme == .dark ? 42 : 30) * progress)
+                    .blur(radius: (colorScheme == .dark ? 18 : 14) * progress)
+                    .saturation(1 - 0.55 * progress)
                     .allowsHitTesting(!isDrawerOpen)
                     .accessibilityHidden(isDrawerOpen)
             }
             .overlay(alignment: .leading) {
                 if !usesSplitLayout {
                     ZStack(alignment: .leading) {
-                        DesignTokens.Colors.menuBackdropMask
-                            .ignoresSafeArea()
+                        drawerBackdrop(width: drawerWidth)
                             .opacity(progress)
                             .contentShape(Rectangle())
                             .onTapGesture { toggleMenu(open: false) }
                             .allowsHitTesting(isDrawerOpen)
+                            .accessibilityHidden(true)
 
-                        WorkspaceSidebar(
-                            sidebarWidth: drawerWidth,
-                            onClose: { toggleMenu(open: false) }
-                        )
-                        .offset(x: -drawerWidth * (1.0 - progress))
-                        .blur(radius: DesignTokens.Motion.menuEntryBlurRadius * (1.0 - progress))
-                        .opacity(progress)
-                        .allowsHitTesting(isDrawerOpen)
-                        .accessibilityHidden(!isDrawerOpen)
+                        WorkspaceSidebar()
+                            .frame(width: drawerWidth)
+                            .offset(x: -drawerWidth * (1 - progress))
+                            .blur(radius: DesignTokens.Motion.menuEntryBlurRadius * (1 - progress))
+                            .opacity(progress)
+                            .allowsHitTesting(isDrawerOpen)
+                            .accessibilityHidden(!isDrawerOpen)
+                            .accessibilityAction(.escape) { toggleMenu(open: false) }
                     }
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if !usesSplitLayout {
+                    WorkspaceBottomBar(progress: progress, isDrawerOpen: isDrawerOpen)
                 }
             }
             .background(DesignTokens.Colors.canvas.ignoresSafeArea())
@@ -73,12 +76,33 @@ struct RootWorkspaceView: View {
         .task {
             await store.bootstrap()
         }
-        .sheet(isPresented: $bindableStore.isSearchSheetPresented) {
-            TickerWatchlistManagerSheet()
+        .sheet(item: $bindableStore.companyLookupSheet) { mode in
+            TickerWatchlistManagerSheet(mode: mode)
                 .environment(store)
-                .presentationDetents([.medium, .large])
+                .presentationDetents(mode == .search ? [.large] : [.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+    }
+
+    private func drawerBackdrop(width: CGFloat) -> some View {
+        ZStack(alignment: .leading) {
+            if reduceTransparency {
+                DesignTokens.Colors.canvas
+            } else {
+                DesignTokens.Colors.menuBackdropMask
+                LinearGradient(
+                    stops: [
+                        .init(color: DesignTokens.Colors.sidebarReadingTint, location: 0),
+                        .init(color: DesignTokens.Colors.sidebarReadingTint.opacity(0.8), location: 0.65),
+                        .init(color: .clear, location: 1)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: width)
+            }
+        }
+        .ignoresSafeArea()
     }
 
     private func drawerProgress(width: CGFloat) -> CGFloat {
@@ -110,7 +134,7 @@ struct RootWorkspaceView: View {
         }
     }
 
-    // MARK: - 主视图容器（移除底部 Dock，保留上下渐进模糊消失与顶部悬浮栏）
+    // MARK: - 主视图容器
 
     private func mainContentLayer(docked: Bool) -> some View {
         ZStack(alignment: .top) {
@@ -155,7 +179,7 @@ struct RootWorkspaceView: View {
             topFloatingHeader(docked: docked)
         }
         .overlay(alignment: .bottom) {
-            if store.activeDestination == .company {
+            if docked && store.activeDestination == .company {
                 CompanyModeDock()
             }
         }
@@ -242,7 +266,7 @@ struct RootWorkspaceView: View {
                 if isCompany {
                     store.toggleWatchlist(currentTicker)
                 } else {
-                    store.isSearchSheetPresented = true
+                    store.companyLookupSheet = .search
                 }
             } label: {
                 let starred = store.isWatched(currentTicker)
@@ -416,6 +440,35 @@ struct CompanyLogoView: View {
 
 // MARK: - 公司页底部导航
 
+private struct WorkspaceBottomBar: View, @MainActor Animatable {
+    @Environment(SpontraStore.self) private var store
+    var progress: CGFloat
+    let isDrawerOpen: Bool
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let progress = min(max(progress, 0), 1)
+        ZStack {
+            if store.activeDestination == .company {
+                CompanyModeDock()
+                    .opacity(max(0, 1 - progress / 0.55))
+                    .allowsHitTesting(!isDrawerOpen)
+                    .accessibilityHidden(isDrawerOpen)
+            }
+
+            MenuBottomFloatingBar()
+                .padding(.horizontal, 26)
+                .opacity(min(1, progress / 0.68))
+                .allowsHitTesting(isDrawerOpen)
+                .accessibilityHidden(!isDrawerOpen)
+        }
+    }
+}
+
 private struct CompanyModeDock: View {
     @Environment(SpontraStore.self) private var store
 
@@ -464,7 +517,7 @@ private struct CompanyModeDock: View {
                 .frame(width: 44, height: 30)
                 .background(isSelected ? DesignTokens.Colors.elevated : .clear, in: Capsule())
                 .frame(maxWidth: .infinity)
-                .frame(height: DesignTokens.Layout.companyDockHeight, alignment: .bottom)
+                .frame(height: DesignTokens.Layout.companyDockHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
