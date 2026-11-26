@@ -4,6 +4,14 @@ struct ValuationStageView: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private enum Tab: String, CaseIterable {
+        case core = "核心估值"
+        case range = "价值区间"
+        case scores = "五维图"
+        case scenarios = "情景经营路径检视"
+    }
+    @State private var tab: Tab = .core
     @State private var selectedDimKey: String = "businessQuality"
     @State private var pickedCaseKey: String = "base"
     @State private var openEvidence: ValuationEvidenceDTO?
@@ -17,25 +25,54 @@ struct ValuationStageView: View {
     ]
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if store.phase(.valuation) == .failed {
-                    CompanyFeedFailure(feed: .valuation)
+        VStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    ForEach(Tab.allCases, id: \.self) { item in
+                        Button { tab = item } label: {
+                            Text(item.rawValue)
+                                .font(.subheadline.weight(item == tab ? .semibold : .regular))
+                                .foregroundStyle(item == tab ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                                .fixedSize()
+                                .frame(minHeight: 44)
+                                .overlay(alignment: .bottom) {
+                                    if item == tab { Capsule().fill(DesignTokens.Colors.techCyan).frame(height: 2) }
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(item == tab ? .isSelected : [])
+                    }
                 }
-                if (store.phase(.valuation) == nil || store.phase(.valuation) == .loading) && store.currentValuation == nil {
-                    loadingState
-                } else if let val = store.currentValuation {
-                    valuationDocument(val)
-                } else if store.phase(.valuation) != .failed {
-                    emptyState(failed: false)
-                }
+                .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
             }
-            .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-            .padding(.top, DesignTokens.Layout.topSafeClearance)
-            .padding(.bottom, DesignTokens.Layout.companyDockClearance)
+            Divider()
+            ScrollView(showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if tab == .core, let company = store.selectedCompany {
+                        companyOverviewSection(company)
+                        Divider().padding(.vertical, 12)
+                    }
+                    if store.phase(.valuation) == .failed {
+                        CompanyFeedFailure(feed: .valuation)
+                    }
+                    if (store.phase(.valuation) == nil || store.phase(.valuation) == .loading) && store.currentValuation == nil {
+                        loadingState
+                    } else if let val = store.currentValuation {
+                        valuationDocument(val)
+                    } else if store.phase(.valuation) != .failed {
+                        emptyState(failed: false)
+                    }
+                }
+                .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+                .padding(.top, 12)
+                .padding(.bottom, DesignTokens.Layout.companyDockClearance)
+            }
+            .modifier(CompanyStageRefresh())
+            .id(tab)
         }
-        .modifier(CompanyStageRefresh())
+        .padding(.top, DesignTokens.Layout.topSafeClearance)
         .onChange(of: store.selectedTicker) { _, _ in
+            tab = .core
             selectedDimKey = "businessQuality"
             pickedCaseKey = "base"
             openEvidence = nil
@@ -61,35 +98,24 @@ struct ValuationStageView: View {
             VStack(alignment: .leading, spacing: 0) {
                 statusBanner(val)
 
-                valuationRangeSection(
-                    report: report,
-                    model: activeModel,
-                    guide: guide,
-                    versions: val.versions ?? []
-                )
-
-                Divider().padding(.vertical, 22)
-                scoresSection(
-                    report: report,
-                    citationOrder: footnotes,
-                    onCite: { id in openEvidence = evidenceMap[id] }
-                )
-
-                // Section 3: 情景与经营路径检视
-                if let model = activeModel {
-                    let cases = buildInspectorCases(model: model)
-                    if !cases.isEmpty {
-                        Divider()
-                            .overlay(DesignTokens.Colors.border)
-                            .padding(.vertical, 22)
-
-                        scenarioInspectorSection(
-                            report: report,
-                            model: model,
-                            cases: cases,
-                            citationOrder: footnotes,
-                            onCite: { id in openEvidence = evidenceMap[id] }
-                        )
+                switch tab {
+                case .core:
+                    coreMetrics(report: report, model: activeModel, guide: guide)
+                case .range:
+                    if let model = activeModel {
+                        rangeCharts(report: report, model: model, guide: guide, versions: val.versions ?? [])
+                    } else {
+                        Text("暂无可用价值区间").foregroundStyle(.secondary)
+                    }
+                case .scores:
+                    scoresSection(report: report, citationOrder: footnotes, onCite: { id in openEvidence = evidenceMap[id] })
+                case .scenarios:
+                    let cases = activeModel.map(buildInspectorCases) ?? []
+                    if let model = activeModel, !cases.isEmpty {
+                        scenarioInspectorSection(report: report, model: model, cases: cases, citationOrder: footnotes,
+                                                 onCite: { id in openEvidence = evidenceMap[id] })
+                    } else {
+                        Text("暂无可用经营情景").foregroundStyle(.secondary)
                     }
                 }
             }
@@ -314,27 +340,20 @@ struct ValuationStageView: View {
     // MARK: - Section 2: 核心估值与价格区间（对齐 ValuationPanel.tsx KeyMetricsStrip + DualSpectrum）
 
     @ViewBuilder
-    private func valuationRangeSection(
+    private func coreMetrics(
         report: ValuationReportDTO,
         model: ValuationModelDTO?,
-        guide: ValuationPriceGuideDTO,
-        versions: [ValuationVersionSummaryDTO]
+        guide: ValuationPriceGuideDTO
     ) -> some View {
         let currency = report.currency ?? "USD"
         let fair = model?.fairValueRange
-        let normalOk: Bool = {
-            guard fair?.status == "available", fair?.low != nil, fair?.high != nil else { return false }
-            if guide.status == "available" { return true }
-            return ["no_quote", "unusable_quote", "stale_quote", "currency_mismatch"].contains(guide.reason ?? "")
-        }()
+        let normalOk = showsNormalRange(model: model, guide: guide)
         let range = model?.range
         let methods = baseMethods(model: model)
         let priceGap = guide.status == "available" ? guide.discountToBase : range?.marginOfSafety
         let priceUpside = guide.status == "available" ? guide.gapToBase : range?.baseUpside
 
         VStack(alignment: .leading, spacing: 16) {
-            sectionTitle("核心估值与价格区间")
-
             let quote = guide.quote ?? report.quote
             VStack(alignment: .leading, spacing: 4) {
                 Text("参考价 " + ValuationFormat.perShare(quote?.price, currency: quote?.currency ?? currency))
@@ -398,25 +417,103 @@ struct ValuationStageView: View {
                 Divider().overlay(DesignTokens.Colors.hairline)
             }
 
-            if let model {
-                if normalOk, let lo = fair?.low, let b = fair?.base, let hi = fair?.high {
-                    ValuationNormalSpectrumView(
-                        low: lo,
-                        base: b,
-                        high: hi,
-                        latestQuote: guide.quote,
-                        currency: model.currency ?? currency
-                    )
-                }
+        }
+    }
 
-                LivePriceValuationChartView(
-                    report: report,
-                    model: model,
-                    guide: guide,
-                    versions: versions
-                )
+    private func showsNormalRange(model: ValuationModelDTO?, guide: ValuationPriceGuideDTO) -> Bool {
+        let fair = model?.fairValueRange
+        guard fair?.status == "available", fair?.low != nil, fair?.high != nil else { return false }
+        return guide.status == "available" || ["no_quote", "unusable_quote", "stale_quote", "currency_mismatch"].contains(guide.reason ?? "")
+    }
+
+    private func rangeCharts(report: ValuationReportDTO, model: ValuationModelDTO, guide: ValuationPriceGuideDTO,
+                             versions: [ValuationVersionSummaryDTO]) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if showsNormalRange(model: model, guide: guide), let fair = model.fairValueRange,
+               let lo = fair.low, let base = fair.base, let hi = fair.high {
+                ValuationNormalSpectrumView(low: lo, base: base, high: hi, latestQuote: guide.quote,
+                                            currency: model.currency ?? report.currency ?? "USD")
+            }
+            LivePriceValuationChartView(report: report, model: model, guide: guide, versions: versions)
+        }
+    }
+
+    private func adaptiveRow<Content: View>(spacing: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: spacing))
+        return layout { content() }
+    }
+
+    private func companyOverviewSection(_ company: HomeCompanyDTO) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            adaptiveRow(spacing: 4) {
+                Text(company.name)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                if !typeSize.isAccessibilitySize { Spacer() }
+                Text(company.formattedFiscalLabel)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+            }
+
+            adaptiveRow(spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("单季营收")
+                        .font(.caption2)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    adaptiveRow(spacing: 4) {
+                        Text(FinanceFormat.compactMoney(company.revenue?.value, currency: company.revenue?.currency ?? "USD"))
+                            .font(.headline.weight(.bold).monospacedDigit())
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        if let yoy = company.revenue?.yoyPct {
+                            Text(FinanceFormat.signedPercent(yoy))
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(yoy >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let om = company.operatingMargin {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("营业利润率")
+                            .font(.caption2)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        adaptiveRow(spacing: 4) {
+                            Text(String(format: "%.1f%%", om.pct))
+                                .font(.headline.weight(.bold).monospacedDigit())
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            if let ago = om.yearAgoPct {
+                                let diff = om.pct - ago
+                                Text("\(diff >= 0 ? "+" : "−")\(String(format: "%.1f", abs(diff))) pts")
+                                    .font(.caption2.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(diff >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+
+            if let topFinding = company.topFindings?.first {
+                HStack(alignment: .top, spacing: 7) {
+                    Circle()
+                        .fill(topFinding.kind == "risk" ? DesignTokens.Colors.financialDown : DesignTokens.Colors.techCyan)
+                        .frame(width: 5, height: 5)
+                        .padding(.top, 5)
+                    Text(topFinding.title)
+                        .font(.footnote)
+                        .fontDesign(.serif)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                        .lineSpacing(2)
+                }
+                .padding(.top, 2)
             }
         }
+        .padding(.vertical, 4)
     }
 
     private func kpiCell(

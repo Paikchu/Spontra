@@ -174,12 +174,6 @@ final class SpontraStore {
         streamBlocksByTicker[selectedTicker] ?? []
     }
 
-    var latestPeriodicReport: CompanyStreamItem? {
-        currentStreamBlocks.lazy.flatMap(\.items)
-            .filter { $0.kind == .periodicReport }
-            .max { ($0.periodEndLabel, $0.sortDate) < ($1.periodEndLabel, $1.sortDate) }
-    }
-
     func watchlistActionLabel(ticker: String, name: String) -> String {
         isWatched(ticker) ? "将\(name)移出自选" : "将\(name)加入自选"
     }
@@ -546,7 +540,7 @@ final class SpontraStore {
 
                 let item = CompanyStreamItem(
                     id: "event-\(e.id)",
-                    kind: .insiderTransaction,
+                    kind: soldShares == 0 ? .insiderPurchase : .other,
                     accessionNumber: nil,
                     category: .management,
                     iconName: isSell ? "arrow.down.right.circle" : "arrow.up.right.circle",
@@ -667,13 +661,13 @@ final class SpontraStore {
         var blocks: [CompanyStreamBlock] = []
         var quarterIndices: [(periodEnd: String, blockIndex: Int)] = []
 
-        let tradesByDay = Dictionary(grouping: sorted.map(\.item).filter { $0.kind == .insiderTransaction }) {
+        let purchasesByDay = Dictionary(grouping: sorted.map(\.item).filter { $0.kind == .insiderPurchase }) {
             String($0.sortDate.prefix(10))
         }
         for entry in sorted {
-            if entry.item.kind == .insiderTransaction {
+            if entry.item.kind == .insiderPurchase {
                 let day = String(entry.item.sortDate.prefix(10))
-                if let trades = tradesByDay[day], trades.count > 1 {
+                if let trades = purchasesByDay[day], trades.count > 1 {
                     if trades.first?.id == entry.item.id {
                         blocks.append(.insiderDay(day, trades))
                     }

@@ -640,7 +640,7 @@ enum StreamFilterCategory: String, CaseIterable, Identifiable {
 
 struct CompanyStreamItem: Identifiable, Hashable, Sendable {
     let id: String
-    enum Kind: Sendable { case periodicReport, insiderTransaction, other }
+    enum Kind: Sendable { case periodicReport, insiderPurchase, other }
     var kind: Kind = .other
     let accessionNumber: String?
     let category: StreamFilterCategory
