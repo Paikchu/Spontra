@@ -509,6 +509,18 @@ struct LiveMarketDailyDTO: Codable, Sendable {
     let bars: [DailyPriceBarDTO]
 }
 
+struct MarketYearRangeDTO: Decodable, Sendable {
+    let currency: String?
+    let fiftyTwoWeekLow: Double?
+    let fiftyTwoWeekHigh: Double?
+
+    var bounds: ClosedRange<Double>? {
+        guard let low = fiftyTwoWeekLow, let high = fiftyTwoWeekHigh,
+              low.isFinite, high.isFinite, low > 0, high > low else { return nil }
+        return low...high
+    }
+}
+
 // MARK: - 4. /api/business/v1/companies/:ticker/filings & /events
 
 struct FilingDigestsResponse: Codable, Sendable {
@@ -640,6 +652,8 @@ enum StreamFilterCategory: String, CaseIterable, Identifiable {
 
 struct CompanyStreamItem: Identifiable, Hashable, Sendable {
     let id: String
+    enum Kind: Sendable { case periodicReport, insiderPurchase, other }
+    var kind: Kind = .other
     let accessionNumber: String?
     let category: StreamFilterCategory
     let iconName: String
@@ -657,10 +671,12 @@ struct CompanyStreamItem: Identifiable, Hashable, Sendable {
 enum CompanyStreamBlock: Identifiable, Hashable, Sendable {
     case quarter(id: String, quarterHeading: String, periodEndLabel: String, items: [CompanyStreamItem])
     case standalone(CompanyStreamItem)
+    case insiderDay(String, [CompanyStreamItem])
 
     var id: String {
         switch self {
         case .quarter(let id, _, _, _): id
+        case .insiderDay(let day, _): "insiders-\(day)"
         case .standalone(let item): item.id
         }
     }
@@ -668,6 +684,7 @@ enum CompanyStreamBlock: Identifiable, Hashable, Sendable {
     var items: [CompanyStreamItem] {
         switch self {
         case .quarter(_, _, _, let items): items
+        case .insiderDay(_, let items): items
         case .standalone(let item): [item]
         }
     }

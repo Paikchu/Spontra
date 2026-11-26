@@ -96,6 +96,16 @@ enum CompanyLookupSheet: Identifiable {
     var id: Self { self }
 }
 
+enum CompanyFeed: String, CaseIterable {
+    case valuation = "估值"
+    case filings = "财报"
+    case events = "事件"
+}
+
+enum FeedPhase {
+    case loading, ready, failed
+}
+
 @Observable
 @MainActor
 final class SpontraStore {
@@ -119,6 +129,7 @@ final class SpontraStore {
 
     // MARK: 当前公司的估值与动态流缓存
     var valuationsByTicker: [String: ValuationAPIResponse] = [:]
+    private(set) var marketYearRangeByTicker: [String: MarketYearRangeDTO] = [:]
     var marketDailyByTicker: [String: LiveMarketDailyDTO] = [:]
     var marketDailyStatusByTicker: [String: String] = [:]
     var streamBlocksByTicker: [String: [CompanyStreamBlock]] = [:]
@@ -126,11 +137,12 @@ final class SpontraStore {
 
     // MARK: 加载与错误状态
     var isBootstrapping: Bool = false
-    var isLoadingCompanyData: Bool = false
+    private var phases: [String: [CompanyFeed: FeedPhase]] = [:]
+    private var filingsByTicker: [String: [PublicFilingDigestDTO]] = [:]
+    private var eventsByTicker: [String: [CompanyEventDTO]] = [:]
     var isLoadingResearch: Bool = false
     private(set) var refreshingCompanyTickers: Set<String> = []
     var globalError: String?
-    var companyError: String?
 
     private let watchlistKey = "spontra.ios.watchlist.v1"
     private let themeKey = "spontra.ios.theme.v1"
@@ -161,6 +173,10 @@ final class SpontraStore {
 
     var currentStreamBlocks: [CompanyStreamBlock] {
         streamBlocksByTicker[selectedTicker] ?? []
+    }
+
+    func watchlistActionLabel(ticker: String, name: String) -> String {
+        isWatched(ticker) ? "将\(name)移出自选" : "将\(name)加入自选"
     }
 
     func isWatched(_ ticker: String) -> Bool {
@@ -316,40 +332,57 @@ final class SpontraStore {
         let hideAfter = clock.now + .milliseconds(600)
         Task {
             await loadCompanyBundle(ticker: ticker, force: true)
-            if refreshMarketDaily { await loadMarketDaily(ticker: ticker, force: true) }
+            if refreshMarketDaily { await loadValuationMarket(ticker: ticker, force: true) }
             try? await clock.sleep(until: hideAfter)
             refreshingCompanyTickers.remove(ticker)
         }
     }
 
     func loadCompanyBundle(ticker: String, force: Bool) async {
-        if !force,
-           valuationsByTicker[ticker] != nil,
-           streamBlocksByTicker[ticker] != nil {
-            return
+        async let valuation: Void = loadFeed(.valuation, ticker: ticker, force: force)
+        async let filings: Void = loadFeed(.filings, ticker: ticker, force: force)
+        async let events: Void = loadFeed(.events, ticker: ticker, force: force)
+        _ = await (valuation, filings, events)
+    }
+
+    func phase(_ feed: CompanyFeed) -> FeedPhase? {
+        phases[selectedTicker]?[feed]
+    }
+
+    func hasCachedData(_ feed: CompanyFeed) -> Bool {
+        switch feed {
+        case .valuation: currentValuation != nil
+        case .filings: filingsByTicker[selectedTicker]?.isEmpty == false
+        case .events: eventsByTicker[selectedTicker]?.isEmpty == false
         }
+    }
 
-        isLoadingCompanyData = true
-        companyError = nil
-        defer { isLoadingCompanyData = false }
-
-        async let valResult: ValuationAPIResponse? = try? api.fetchValuation(ticker: ticker)
-        async let filingsResult: FilingDigestsResponse? = try? api.fetchFilings(ticker: ticker)
-        async let eventsResult: EventsAPIResponse? = try? api.fetchEvents(ticker: ticker)
-
-        let (val, filingsResp, eventsResp) = await (valResult, filingsResult, eventsResult)
-
-        if let val {
-            valuationsByTicker[ticker] = val
-        }
-
-        let filings = filingsResp?.filings?.filings ?? []
-        let events = eventsResp?.events?.events ?? []
-        let assembled = Self.buildStreamBlocks(filings: filings, events: events)
-        if !assembled.isEmpty {
-            streamBlocksByTicker[ticker] = assembled
-        } else if val == nil {
-            companyError = "无法读取 \(ticker) 的最新公开数据，请下拉重试。"
+    func loadFeed(_ feed: CompanyFeed, ticker: String, force: Bool = true) async {
+        let phase = phases[ticker]?[feed]
+        guard phase != .loading, force || phase != .ready else { return }
+        phases[ticker, default: [:]][feed] = .loading
+        do {
+            switch feed {
+            case .valuation:
+                let result = try await api.fetchValuation(ticker: ticker)
+                valuationsByTicker[ticker] = result
+            case .filings:
+                let result = try await api.fetchFilings(ticker: ticker)
+                guard result.status != "failed" else { throw URLError(.badServerResponse) }
+                filingsByTicker[ticker] = result.filings?.filings ?? []
+            case .events:
+                let result = try await api.fetchEvents(ticker: ticker)
+                guard result.status != "failed" else { throw URLError(.badServerResponse) }
+                eventsByTicker[ticker] = result.events?.events ?? []
+            }
+            if feed != .valuation {
+                streamBlocksByTicker[ticker] = Self.buildStreamBlocks(
+                    filings: filingsByTicker[ticker] ?? [], events: eventsByTicker[ticker] ?? []
+                )
+            }
+            phases[ticker, default: [:]][feed] = .ready
+        } catch {
+            phases[ticker, default: [:]][feed] = .failed
         }
     }
 
@@ -375,6 +408,18 @@ final class SpontraStore {
             return detail
         }
         return nil
+    }
+
+    func loadValuationMarket(ticker: String, force: Bool = false) async {
+        async let daily: Void = loadMarketDaily(ticker: ticker, force: force)
+        async let yearRange: Void = loadMarketYearRange(ticker: ticker)
+        _ = await (daily, yearRange)
+    }
+
+    private func loadMarketYearRange(ticker: String) async {
+        if let range = await api.fetchMarketYearRange(ticker: ticker) {
+            marketYearRangeByTicker[ticker] = range
+        }
     }
 
     func loadMarketDaily(ticker: String, force: Bool = false) async {
@@ -405,7 +450,7 @@ final class SpontraStore {
 
     private struct RawStreamEntry {
         let item: CompanyStreamItem
-        let isPeriodicReport: Bool
+        var isPeriodicReport: Bool { item.kind == .periodicReport }
         let periodEnd: String?
         let explicitQuarterHeading: String?
     }
@@ -445,6 +490,7 @@ final class SpontraStore {
 
             let item = CompanyStreamItem(
                 id: "filing-\(f.accessionNumber)",
+                kind: .periodicReport,
                 accessionNumber: f.accessionNumber,
                 category: .reports,
                 iconName: "doc.text",
@@ -460,7 +506,6 @@ final class SpontraStore {
             )
             entries.append(RawStreamEntry(
                 item: item,
-                isPeriodicReport: true,
                 periodEnd: periodEnd,
                 explicitQuarterHeading: quarter
             ))
@@ -508,6 +553,7 @@ final class SpontraStore {
 
                 let item = CompanyStreamItem(
                     id: "event-\(e.id)",
+                    kind: soldShares == 0 ? .insiderPurchase : .other,
                     accessionNumber: nil,
                     category: .management,
                     iconName: isSell ? "arrow.down.right.circle" : "arrow.up.right.circle",
@@ -523,7 +569,6 @@ final class SpontraStore {
                 )
                 entries.append(RawStreamEntry(
                     item: item,
-                    isPeriodicReport: false,
                     periodEnd: nil,
                     explicitQuarterHeading: nil
                 ))
@@ -580,7 +625,6 @@ final class SpontraStore {
                 )
                 entries.append(RawStreamEntry(
                     item: item,
-                    isPeriodicReport: false,
                     periodEnd: matchedPeriod,
                     explicitQuarterHeading: nil
                 ))
@@ -610,7 +654,6 @@ final class SpontraStore {
             )
             entries.append(RawStreamEntry(
                 item: item,
-                isPeriodicReport: false,
                 periodEnd: nil,
                 explicitQuarterHeading: nil
             ))
@@ -631,7 +674,19 @@ final class SpontraStore {
         var blocks: [CompanyStreamBlock] = []
         var quarterIndices: [(periodEnd: String, blockIndex: Int)] = []
 
+        let purchasesByDay = Dictionary(grouping: sorted.map(\.item).filter { $0.kind == .insiderPurchase }) {
+            String($0.sortDate.prefix(10))
+        }
         for entry in sorted {
+            if entry.item.kind == .insiderPurchase {
+                let day = String(entry.item.sortDate.prefix(10))
+                if let trades = purchasesByDay[day], trades.count > 1 {
+                    if trades.first?.id == entry.item.id {
+                        blocks.append(.insiderDay(day, trades))
+                    }
+                    continue
+                }
+            }
             guard let periodEnd = entry.periodEnd else {
                 blocks.append(.standalone(entry.item))
                 continue

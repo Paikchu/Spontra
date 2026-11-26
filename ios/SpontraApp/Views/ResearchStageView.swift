@@ -6,10 +6,8 @@ enum ResearchStageKind {
 
 struct ResearchStageView: View {
     @Environment(SpontraStore.self) private var store
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     let kind: ResearchStageKind
     @State private var selectedSummary: PublicReportSummaryDTO?
-    @State private var sheetDetent: PresentationDetent = .medium
 
     private var filteredReports: [PublicReportSummaryDTO] {
         switch kind {
@@ -42,35 +40,18 @@ struct ResearchStageView: View {
                     }
                 }
             }
+            .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+            .frame(maxWidth: .infinity)
             .padding(.top, DesignTokens.Layout.topSafeClearance)
             .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
         }
         .refreshable {
             await store.refreshAll()
         }
-        .overlay(alignment: .bottom) {
-            DesignTokens.Colors.canvas
-                .frame(height: 44)
-                .ignoresSafeArea(edges: .bottom)
-                .opacity(selectedSummary != nil ? 1 : 0)
-                .animation(.easeOut(duration: 0.18), value: selectedSummary != nil)
-                .allowsHitTesting(false)
-        }
-        .sheet(item: $selectedSummary) { summary in
-            ResearchArticleSheet(
-                summary: summary,
-                isExpanded: verticalSizeClass == .compact || sheetDetent == .large
-            )
+        .fullScreenCover(item: $selectedSummary) { summary in
+            ResearchReader(summary: summary)
                 .environment(store)
-                .presentationDetents([.medium, .large], selection: $sheetDetent)
-                .presentationDragIndicator(.visible)
-                .presentationBackground(DesignTokens.Colors.canvas)
-                .presentationBackgroundInteraction(.disabled)
-                .presentationContentInteraction(.scrolls)
-        }
-        .onChange(of: selectedSummary?.id) { _, newValue in
-            if newValue != nil { sheetDetent = .medium }
         }
     }
 
@@ -152,115 +133,109 @@ struct ResearchStageView: View {
 
 // MARK: - 宏观 / 行业研报全文阅读 Sheet
 
-struct ResearchArticleSheet: View {
+private struct ResearchReader: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let summary: PublicReportSummaryDTO
-    let isExpanded: Bool
 
-    @State private var detail: PublicReportDetailDTO?
+    @State private var position = ScrollPosition(idType: Int.self)
+    @State private var blocks: [Paragraph] = []
     @State private var isLoading = true
+    @State private var failed = false
+    @State private var attempt = 0
+
+    private struct Paragraph: Identifiable {
+        let id: Int
+        let level: Int
+        let text: String
+    }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            DesignTokens.Colors.canvas.ignoresSafeArea()
-
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 6) {
-                        Text(summary.isMacro ? "宏观报告" : "行业报告")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(DesignTokens.Colors.techCyan)
-                        Text("· 截至 \(summary.shortDate)")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    }
-
-                    Text(summary.title)
-                        .font(.headline.weight(.bold))
-                        .fontDesign(.serif)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-
-                    Text(summary.summary)
-                        .font(.footnote)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .lineSpacing(4)
-
-                    Divider().overlay(DesignTokens.Colors.hairline)
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    Text("截至 \(summary.shortDate)").font(.subheadline).foregroundStyle(.secondary)
+                    Text(summary.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Text(summary.summary).font(.body)
+                    Divider()
 
                     if isLoading {
-                        HStack(spacing: 10) {
-                            ProgressView().tint(DesignTokens.Colors.techCyan)
-                            Text("正在加载完整研究正文...")
-                                .font(.footnote)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        ProgressView("正在加载正文")
+                    } else if failed {
+                        Button("正文加载失败，重试") { attempt += 1 }
+                    } else if blocks.isEmpty {
+                        Text("暂无已发布正文")
+                    }
+                    ForEach(blocks) { block in
+                        if block.level > 0 {
+                            Text(block.text)
+                                .font(block.level <= 2 ? .title3.bold() : .headline)
+                                .accessibilityAddTraits(.isHeader)
+                                .padding(.top, 6)
+                        } else {
+                            Text((try? AttributedString(markdown: block.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(block.text))
+                                .font(.body)
+                                .lineSpacing(4)
                         }
-                        .padding(.top, 4)
-                    } else if let bodyText = detail?.bodyMarkdown, !bodyText.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            ForEach(Array(parsedParagraphs(bodyText).enumerated()), id: \.offset) { _, block in
-                                if block.isHeading {
-                                    Text(block.text)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                        .padding(.top, 6)
-                                } else {
-                                    Text(block.text)
-                                        .font(.footnote)
-                                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                        .lineSpacing(4)
-                                }
+                    }
+                }
+                .scrollTargetLayout()
+                .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollPosition($position)
+            .background(DesignTokens.Colors.canvas)
+            .navigationTitle(summary.isMacro ? "宏观报告" : "行业报告")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+                if !blocks.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu("目录", systemImage: "list.bullet") {
+                            Button("文末") { position.scrollTo(edge: .bottom) }
+                            ForEach(blocks.filter { (1...2).contains($0.level) }) { heading in
+                                Button(heading.text) { position.scrollTo(id: heading.id, anchor: .top) }
                             }
                         }
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, isExpanded ? 64 : 22)
-                .padding(.bottom, 32)
             }
-
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .frame(width: 38, height: 38)
-                    .liquidGlass(Circle())
-            }
-            .buttonStyle(LiquidGlassPressStyle())
-            .accessibilityLabel("返回")
-            .padding(.leading, 16)
-            .padding(.top, 14)
-            .opacity(isExpanded ? 1 : 0)
-            .scaleEffect(isExpanded ? 1.0 : 0.84)
-            .blur(radius: isExpanded ? 0 : 6)
-            .allowsHitTesting(isExpanded)
         }
-        .animation(DesignTokens.Motion.transitionSpring, value: isExpanded)
-        .task {
+        .task(id: attempt) {
             isLoading = true
-            detail = await store.loadResearchDetail(for: summary)
+            let detail = await store.loadResearchDetail(for: summary)
+            failed = detail == nil
+            blocks = paragraphs(detail?.bodyMarkdown ?? "")
             isLoading = false
         }
     }
 
-    private func parsedParagraphs(_ markdown: String) -> [(isHeading: Bool, text: String)] {
-        let rawBlocks = markdown
-            .components(separatedBy: "\n\n")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .prefix(40)
-
-        return rawBlocks.map { block in
-            if block.hasPrefix("#") {
-                let cleaned = block.drop(while: { $0 == "#" || $0 == " " })
-                return (true, String(cleaned))
+    private func paragraphs(_ markdown: String) -> [Paragraph] {
+        var result: [Paragraph] = []
+        var lines: [String] = []
+        func flush() {
+            if !lines.isEmpty {
+                result.append(Paragraph(id: result.count, level: 0, text: lines.joined(separator: "\n")))
+                lines.removeAll(keepingCapacity: true)
             }
-            let cleaned = block
-                .replacingOccurrences(of: "**", with: "")
-                .replacingOccurrences(of: "  ", with: " ")
-            return (false, cleaned)
         }
+        for raw in markdown.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            let level = line.prefix(while: { $0 == "#" }).count
+            if line.isEmpty {
+                flush()
+            } else if (1...6).contains(level), line.dropFirst(level).first == " " {
+                flush()
+                result.append(Paragraph(id: result.count, level: level, text: String(line.dropFirst(level + 1))))
+            } else {
+                lines.append(raw)
+            }
+        }
+        flush()
+        return result
     }
 }

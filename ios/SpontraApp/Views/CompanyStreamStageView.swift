@@ -4,21 +4,22 @@ import WebKit
 struct CompanyStreamStageView: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var enabledCategories: Set<StreamFilterCategory> = [.reports, .management]
     @State private var selectedItem: CompanyStreamItem?
     @State private var sheetDetent: PresentationDetent = .medium
 
+    private func adaptiveRow<Content: View>(spacing: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: spacing))
+        return layout { content() }
+    }
+
     var body: some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 14) {
-                // 1. 公司核心数据条（去卡片化，直接平铺于画布，用细分隔线界定层次）
-                if let company = store.selectedCompany {
-                    companyOverviewSection(company)
-                    Divider().overlay(DesignTokens.Colors.hairline)
-                }
-
-                // 2. 多选过滤胶囊：✓ 财报 | ✓ 管理层动态（紧凑尺寸）
-                HStack(spacing: 8) {
+                adaptiveRow(spacing: 8) {
                     ForEach(StreamFilterCategory.allCases) { category in
                         let isOn = enabledCategories.contains(category)
                         Button {
@@ -38,24 +39,31 @@ struct CompanyStreamStageView: View {
                                     : DesignTokens.Colors.textSecondary
                             )
                             .padding(.horizontal, 12)
-                            .frame(height: 30)
+                            .padding(.vertical, 5)
+                            .frame(minHeight: 30)
                             .liquidGlass(
                                 Capsule(),
                                 tint: isOn ? DesignTokens.Colors.techBlue.opacity(0.32) : nil
                             )
                         }
+                        .accessibilityAddTraits(isOn ? .isSelected : [])
                         .buttonStyle(LiquidGlassPressStyle())
                     }
-                    Spacer()
                 }
                 .padding(.top, 2)
 
                 // 3. 按网页同款时间线渲染：同财季定期财报与业绩 8-K 成组，其余事件按披露日倒序排列
-                if (store.isBootstrapping || store.isLoadingCompanyData) && store.currentStreamBlocks.isEmpty {
-                    loadingRow("正在同步 \(store.selectedTicker) 财报与管理层动态...")
-                } else if store.currentStreamBlocks.isEmpty {
-                    emptyRow(store.companyError ?? "暂无 \(store.selectedTicker) 的最新申报记录，下拉重试。")
-                } else {
+                ForEach([CompanyFeed.filings, .events], id: \.self) { feed in
+                    switch store.phase(feed) {
+                    case .failed:
+                        CompanyFeedFailure(feed: feed)
+                    case .loading, nil:
+                        if !store.hasCachedData(feed) { loadingRow("正在加载\(feed.rawValue)…") }
+                    case .ready:
+                        if !store.hasCachedData(feed) { emptyRow("暂无已发布的\(feed.rawValue)") }
+                    }
+                }
+                if !store.currentStreamBlocks.isEmpty {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(store.currentStreamBlocks) { block in
                             switch block {
@@ -67,9 +75,21 @@ struct CompanyStreamStageView: View {
                                         periodEndLabel: periodEnd,
                                         items: visible
                                     )
+
+                                }
+                            case .insiderDay(let day, let trades):
+                                if enabledCategories.contains(.management) {
+                                    DisclosureGroup {
+                                        ForEach(trades) { trade in
+                                            streamItemRow(trade)
+                                        }
+                                    } label: {
+                                        Text("\(FinanceFormat.dotDate(day)) · \(trades.count) 条内部人买入")
+                                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                            .font(.subheadline.weight(.semibold))
+                                            .frame(minHeight: 44, alignment: .leading)
+                                    }
                                     Divider()
-                                        .overlay(DesignTokens.Colors.hairline)
-                                        .padding(.top, 4)
                                 }
                             case .standalone(let item):
                                 if enabledCategories.contains(item.category) {
@@ -83,7 +103,9 @@ struct CompanyStreamStageView: View {
                     }
                 }
             }
+            .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+            .frame(maxWidth: .infinity)
             .padding(.top, DesignTokens.Layout.topSafeClearance)
             .padding(.bottom, DesignTokens.Layout.companyDockClearance)
         }
@@ -140,93 +162,22 @@ struct CompanyStreamStageView: View {
         }
     }
 
-    private func companyOverviewSection(_ company: HomeCompanyDTO) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(company.name)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineLimit(1)
-                Spacer()
-                Text(company.formattedFiscalLabel)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-            }
-
-            HStack(spacing: 20) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("单季营收")
-                        .font(.caption2)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(FinanceFormat.compactMoney(company.revenue?.value, currency: company.revenue?.currency ?? "USD"))
-                            .font(.headline.weight(.bold).monospacedDigit())
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        if let yoy = company.revenue?.yoyPct {
-                            Text(FinanceFormat.signedPercent(yoy))
-                                .font(.caption2.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(yoy >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                if let om = company.operatingMargin {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("营业利润率")
-                            .font(.caption2)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(String(format: "%.1f%%", om.pct))
-                                .font(.headline.weight(.bold).monospacedDigit())
-                                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            if let ago = om.yearAgoPct {
-                                let diff = om.pct - ago
-                                Text("\(diff >= 0 ? "+" : "−")\(String(format: "%.1f", abs(diff))) pts")
-                                    .font(.caption2.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(diff >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-
-            if let topFinding = company.topFindings?.first {
-                HStack(alignment: .top, spacing: 7) {
-                    Circle()
-                        .fill(topFinding.kind == "risk" ? DesignTokens.Colors.financialDown : DesignTokens.Colors.techCyan)
-                        .frame(width: 5, height: 5)
-                        .padding(.top, 5)
-                    Text(topFinding.title)
-                        .font(.footnote)
-                        .fontDesign(.serif)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .lineLimit(2)
-                        .lineSpacing(2)
-                }
-                .padding(.top, 2)
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
     private func quarterSectionView(
         quarterHeading: String,
         periodEndLabel: String,
         items: [CompanyStreamItem]
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(quarterHeading)
-                    .font(.footnote.weight(.bold))
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+            adaptiveRow(spacing: 6) {
+                Label("\(quarterHeading) 财报", systemImage: "doc.on.doc")
+                    .font(.subheadline.weight(.semibold))
+                if !typeSize.isAccessibilitySize { Spacer() }
                 Text("截至 \(periodEndLabel)")
-                    .font(.caption2.monospacedDigit())
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
-            .padding(.top, 10)
-            .padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
+            Divider()
 
             VStack(spacing: 0) {
                 ForEach(items) { item in
@@ -240,6 +191,9 @@ struct CompanyStreamStageView: View {
                 }
             }
         }
+        .padding(12)
+        .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.vertical, 8)
     }
 
     private func streamItemRow(_ item: CompanyStreamItem) -> some View {
@@ -925,5 +879,24 @@ private struct ArtifactWebView: UIViewRepresentable {
           }
         })();
         """
+    }
+}
+
+struct CompanyFeedFailure: View {
+    @Environment(SpontraStore.self) private var store
+    let feed: CompanyFeed
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(store.hasCachedData(feed)
+                 ? "\(feed.rawValue)更新失败，正在显示上次数据。"
+                 : "\(feed.rawValue)加载失败。")
+            Button("重试\(feed.rawValue)") {
+                let ticker = store.selectedTicker
+                Task { await store.loadFeed(feed, ticker: ticker) }
+            }
+        }
+        .font(.subheadline)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

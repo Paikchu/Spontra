@@ -2,10 +2,16 @@ import SwiftUI
 
 struct ValuationStageView: View {
     @Environment(SpontraStore.self) private var store
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .largeTitle) private var priceSize: CGFloat = 36
+    private enum Tab: String, CaseIterable {
+        case core = "核心估值"
+        case scores = "五维图"
+        case scenarios = "情景经营路径检视"
+    }
+    @State private var tab: Tab = .core
     @State private var selectedDimKey: String = "businessQuality"
-    @State private var autoPlayRadar: Bool = true
     @State private var pickedCaseKey: String = "base"
     @State private var openEvidence: ValuationEvidenceDTO?
 
@@ -18,24 +24,63 @@ struct ValuationStageView: View {
     ]
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if (store.isBootstrapping || store.isLoadingCompanyData) && store.currentValuation == nil {
-                    loadingState
-                } else if let val = store.currentValuation {
-                    valuationDocument(val)
-                } else {
-                    emptyState(failed: false)
+        VStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(Tab.allCases, id: \.self) { item in
+                        Button { tab = item } label: {
+                            Text(item.rawValue)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(item == tab ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                                .fixedSize()
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 6)
+                                .background(item == tab ? DesignTokens.Colors.elevated : .clear, in: Capsule())
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(item == tab ? .isSelected : [])
+                    }
                 }
+                .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
             }
-            .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-            .padding(.top, DesignTokens.Layout.topSafeClearance)
-            .padding(.bottom, DesignTokens.Layout.companyDockClearance)
+            ScrollView(showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if tab == .core {
+                        sharePriceHeader.padding(.bottom, 20)
+                    }
+                    if store.phase(.valuation) == .failed {
+                        CompanyFeedFailure(feed: .valuation)
+                    }
+                    if (store.phase(.valuation) == nil || store.phase(.valuation) == .loading) && store.currentValuation == nil {
+                        loadingState
+                    } else if let val = store.currentValuation {
+                        valuationDocument(val)
+                    } else if store.phase(.valuation) != .failed {
+                        emptyState(failed: false)
+                    }
+                }
+                .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+                .padding(.top, 12)
+                .padding(.bottom, DesignTokens.Layout.companyDockClearance)
+            }
+            .modifier(CompanyStageRefresh())
+            .id(tab)
         }
-        .modifier(CompanyStageRefresh())
+        .padding(.top, DesignTokens.Layout.topSafeClearance)
+        .task(id: tab == .core ? store.selectedTicker : nil) {
+            guard tab == .core else { return }
+            let ticker = store.selectedTicker
+            await store.loadValuationMarket(ticker: ticker)
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { break }
+                await store.loadValuationMarket(ticker: ticker, force: true)
+            }
+        }
         .onChange(of: store.selectedTicker) { _, _ in
+            tab = .core
             selectedDimKey = "businessQuality"
-            autoPlayRadar = true
             pickedCaseKey = "base"
             openEvidence = nil
         }
@@ -60,59 +105,29 @@ struct ValuationStageView: View {
             VStack(alignment: .leading, spacing: 0) {
                 statusBanner(val)
 
-                // Section 1: 五维研究评分
-                scoresSection(
-                    report: report,
-                    citationOrder: footnotes,
-                    onCite: { id in openEvidence = evidenceMap[id] }
-                )
-
-                Divider()
-                    .overlay(DesignTokens.Colors.border)
-                    .padding(.vertical, 22)
-
-                // Section 2: 核心估值与价格区间
-                valuationRangeSection(
-                    report: report,
-                    model: activeModel,
-                    guide: guide,
-                    versions: val.versions ?? []
-                )
-
-                // Section 3: 情景与经营路径检视
-                if let model = activeModel {
-                    let cases = buildInspectorCases(model: model)
-                    if !cases.isEmpty {
-                        Divider()
-                            .overlay(DesignTokens.Colors.border)
-                            .padding(.vertical, 22)
-
-                        scenarioInspectorSection(
-                            report: report,
-                            model: model,
-                            cases: cases,
-                            citationOrder: footnotes,
-                            onCite: { id in openEvidence = evidenceMap[id] }
-                        )
+                switch tab {
+                case .core:
+                    VStack(alignment: .leading, spacing: 16) {
+                        if !showsNormalRange(model: activeModel, guide: guide) {
+                            coreMetrics(report: report, model: activeModel, guide: guide)
+                        }
+                        if let model = activeModel {
+                            rangeCharts(report: report, model: model, guide: guide, versions: val.versions ?? [])
+                        }
+                    }
+                case .scores:
+                    scoresSection(report: report, citationOrder: footnotes, onCite: { id in openEvidence = evidenceMap[id] })
+                case .scenarios:
+                    let cases = activeModel.map(buildInspectorCases) ?? []
+                    if let model = activeModel, !cases.isEmpty {
+                        scenarioInspectorSection(report: report, model: model, cases: cases, citationOrder: footnotes,
+                                                 onCite: { id in openEvidence = evidenceMap[id] })
+                    } else {
+                        Text("暂无可用经营情景").foregroundStyle(.secondary)
                     }
                 }
             }
-            .task(id: "\(report.ticker):\(report.versionId ?? ""):\(autoPlayRadar)") {
-                guard autoPlayRadar,
-                      hasCompleteScores(report),
-                      let dims = report.dimensions,
-                      dims.count >= 2 else { return }
-                let keys = dims.map(\.key)
-                while !Task.isCancelled && autoPlayRadar {
-                    try? await Task.sleep(for: .milliseconds(3800))
-                    guard !Task.isCancelled && autoPlayRadar else { break }
-                    if let idx = keys.firstIndex(of: selectedDimKey) {
-                        selectedDimKey = keys[(idx + 1) % keys.count]
-                    } else if let first = keys.first {
-                        selectedDimKey = first
-                    }
-                }
-            }
+
         } else {
             emptyState(failed: val.availability == "failed")
         }
@@ -231,7 +246,6 @@ struct ValuationStageView: View {
                     dimensions: dims,
                     selectedKey: activeDim?.key ?? "businessQuality",
                     onSelect: { key in
-                        autoPlayRadar = false
                         selectedDimKey = key
                     }
                 )
@@ -241,7 +255,6 @@ struct ValuationStageView: View {
                         ForEach(dims) { d in
                             let active = activeDim?.key == d.key
                             Button {
-                                autoPlayRadar = false
                                 selectedDimKey = d.key
                             } label: {
                                 Text(d.titleZh)
@@ -335,141 +348,102 @@ struct ValuationStageView: View {
     // MARK: - Section 2: 核心估值与价格区间（对齐 ValuationPanel.tsx KeyMetricsStrip + DualSpectrum）
 
     @ViewBuilder
-    private func valuationRangeSection(
+    private func coreMetrics(
         report: ValuationReportDTO,
         model: ValuationModelDTO?,
-        guide: ValuationPriceGuideDTO,
-        versions: [ValuationVersionSummaryDTO]
+        guide: ValuationPriceGuideDTO
     ) -> some View {
         let currency = report.currency ?? "USD"
-        let fair = model?.fairValueRange
-        let normalOk: Bool = {
-            guard fair?.status == "available", fair?.low != nil, fair?.high != nil else { return false }
-            if guide.status == "available" { return true }
-            return ["no_quote", "unusable_quote", "stale_quote", "currency_mismatch"].contains(guide.reason ?? "")
-        }()
-        let range = model?.range
-        let methods = baseMethods(model: model)
-        let priceGap = guide.status == "available" ? guide.discountToBase : range?.marginOfSafety
-        let priceUpside = guide.status == "available" ? guide.gapToBase : range?.baseUpside
+        let columnCount = typeSize.isAccessibilitySize ? 1 : 2
+        let columns = Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: columnCount)
 
-        VStack(alignment: .leading, spacing: 16) {
-            sectionTitle("核心估值与价格区间")
-
-            // 4-KPI 网格（窄屏 2x2，宽屏 4x1）
-            let cols = horizontalSizeClass == .regular
-                ? Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: 4)
-                : Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: 2)
-
-            LazyVGrid(columns: cols, alignment: .leading, spacing: 16) {
-                // KPI 1: 12 个月合理价值区间
+        VStack(alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
                 kpiCell(
                     label: "12 个月合理价值区间",
-                    value: normalOk
-                        ? ValuationFormat.range(
-                            ValuationFormat.perShare(fair?.low, currency: currency),
-                            ValuationFormat.perShare(fair?.high, currency: currency)
-                        )
-                        : "—",
-                    sub: normalOk
-                        ? "正常经营区间 · 未来 \(model?.forward?.months ?? 12) 个月"
-                        : (guide.status == "unavailable" ? ValuationFormat.guideReason(guide.reason) : ""),
-                    isDisplay: true
+                    value: "—"
                 )
 
-                // KPI 2: 基准价值
                 kpiCell(
                     label: "基准价值",
-                    value: normalOk
-                        ? ValuationFormat.perShare(fair?.base, currency: currency)
-                        : (range?.base != nil ? ValuationFormat.perShare(range?.base, currency: currency) : "—"),
-                    sub: methods.map { "\(ValuationFormat.methodLabel($0.key)) \(ValuationFormat.pct($0.weight, digits: 0))" }.joined(separator: " + ")
-                )
-
-                // KPI 3: 相对基准折价 / 安全边际
-                kpiCell(
-                    label: guide.status == "available" ? "相对基准折价" : "安全边际",
-                    value: ValuationFormat.pct(priceGap),
-                    sub: priceUpside != nil
-                        ? "至基准价值 \(ValuationFormat.signedPct(priceUpside))"
-                        : (range?.expected != nil ? "情景加权值 \(ValuationFormat.perShare(range?.expected, currency: currency))" : ""),
-                    valueColor: priceGap.map { $0 > 0 ? DesignTokens.Colors.financialUp : ($0 < 0 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textPrimary) } ?? DesignTokens.Colors.textPrimary
-                )
-
-                // KPI 4: 现价隐含营收增长
-                kpiCell(
-                    label: "现价隐含营收增长",
-                    value: model?.implied?.converged == true ? ValuationFormat.pct(model?.implied?.implied) : "—",
-                    sub: model?.implied?.converged == true
-                        ? "基准均值 \(ValuationFormat.pct(model?.implied?.baseAverage))"
-                        : (model?.implied != nil ? "参考收盘价超出模型增长区间能复现的范围。" : "")
+                    value: ValuationFormat.perShare(model?.range?.base, currency: currency)
                 )
             }
-            .padding(.bottom, 12)
-            .overlay(alignment: .bottom) {
-                Divider().overlay(DesignTokens.Colors.hairline)
-            }
 
-            if let model {
-                if normalOk, let lo = fair?.low, let b = fair?.base, let hi = fair?.high {
-                    ValuationNormalSpectrumView(
-                        low: lo,
-                        base: b,
-                        high: hi,
-                        latestQuote: guide.quote,
-                        currency: model.currency ?? currency
-                    )
+            if guide.status == "unavailable" {
+                let reason = ValuationFormat.guideReason(guide.reason)
+                if !reason.isEmpty {
+                    Text(reason)
+                        .font(.caption2)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
-
-                LivePriceValuationChartView(
-                    report: report,
-                    model: model,
-                    guide: guide,
-                    versions: versions
-                )
             }
         }
     }
 
-    private func kpiCell(
-        label: String,
-        value: String,
-        sub: String,
-        isDisplay: Bool = false,
-        valueColor: Color = DesignTokens.Colors.textPrimary
-    ) -> some View {
+    private func showsNormalRange(model: ValuationModelDTO?, guide: ValuationPriceGuideDTO) -> Bool {
+        let fair = model?.fairValueRange
+        guard fair?.status == "available", fair?.low != nil, fair?.base != nil, fair?.high != nil else { return false }
+        return guide.status == "available" || ["no_quote", "unusable_quote", "stale_quote", "currency_mismatch"].contains(guide.reason ?? "")
+    }
+
+    private func rangeCharts(report: ValuationReportDTO, model: ValuationModelDTO, guide: ValuationPriceGuideDTO,
+                             versions: [ValuationVersionSummaryDTO]) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if showsNormalRange(model: model, guide: guide), let fair = model.fairValueRange,
+               let lo = fair.low, let base = fair.base, let hi = fair.high {
+                let currency = model.currency ?? report.currency ?? "USD"
+                let yearRange = store.marketYearRangeByTicker[store.selectedTicker]
+                ValuationNormalSpectrumView(low: lo, base: base, high: hi, latestQuote: guide.quote,
+                                            currency: currency, axisBounds: yearRange?.currency == currency ? yearRange?.bounds : nil)
+            }
+            LivePriceValuationChartView(report: report, model: model, guide: guide, versions: versions)
+        }
+    }
+
+    private func adaptiveRow<Content: View>(spacing: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: spacing))
+        return layout { content() }
+    }
+
+    private var sharePriceHeader: some View {
+        let val = store.currentValuation
+        let market = store.marketDailyByTicker[store.selectedTicker]
+        let guide = val.flatMap { response in response.report.flatMap { resolvedGuide(for: response, report: $0).quote } }
+        let quote = guide ?? val?.report?.quote
+        let marketPrice = market?.livePrice ?? market?.bars.last?.close
+        let currency = marketPrice == nil ? quote?.currency : market?.currency
+        let price = marketPrice ?? quote?.price
+        let change = marketPrice.flatMap { close in
+            market?.previousClose.flatMap { $0 > 0 ? (close - $0) / $0 : nil }
+        }
+
+        return adaptiveRow(spacing: 12) {
+            Text(ValuationFormat.perShare(price, currency: currency))
+                .font(.system(size: priceSize, weight: .semibold).monospacedDigit())
+                .accessibilityLabel("股价 \(ValuationFormat.perShare(price, currency: currency))")
+            if let change {
+                Text(ValuationFormat.signedPct(change))
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(change > 0 ? DesignTokens.Colors.financialUp :
+                                     change < 0 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary)
+                    .accessibilityLabel("当日涨跌幅 \(ValuationFormat.signedPct(change))")
+            }
+        }
+    }
+
+    private func kpiCell(label: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label)
                 .font(.caption)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
             Text(value)
-                .font(isDisplay ? .title3.weight(.medium).monospacedDigit() : .headline.weight(.semibold).monospacedDigit())
-                .fontDesign(isDisplay ? .serif : .default)
-                .foregroundStyle(valueColor)
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
-            if !sub.isEmpty {
-                Text(sub)
-                    .font(.caption2)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineSpacing(2)
-            }
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func baseMethods(model: ValuationModelDTO?) -> [(key: String, value: Double, weight: Double)] {
-        guard let v = model?.scenarios?.base.valuation,
-              let methods = v.methods, let weights = v.weights else { return [] }
-        let pairs: [(String, Double?, Double?)] = [
-            ("dcf", methods.dcf, weights.dcf),
-            ("ev_ebitda_forward", methods.evEbitdaForward, weights.evEbitdaForward),
-            ("pe_forward", methods.peForward, weights.peForward)
-        ]
-        return pairs.compactMap { key, val, wt in
-            guard let val, let wt, val.isFinite, wt > 0 else { return nil }
-            return (key, val, wt)
-        }
     }
 
     // MARK: - Section 3: 情景与经营路径检视（对齐 ValuationPanel.tsx WorkbenchView inspector）
