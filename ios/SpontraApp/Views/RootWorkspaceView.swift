@@ -380,40 +380,56 @@ struct CompanyStageRefresh: ViewModifier {
     }
 }
 
-// MARK: - 真实公司 Logo 图标组件（复用网页端 CompanyMark.tsx 同源官方 Logo，圆角方形）
+// MARK: - 公司 Logo 图标组件（优先加载本地同名 PNG，新公司回退远端与首字母徽章）
 
 struct CompanyLogoView: View {
     let ticker: String
     var size: CGFloat = 28
     var cornerRadius: CGFloat = 8
 
+    private var normalizedTicker: String {
+        ticker.uppercased()
+    }
+
+    private var bundledImage: UIImage? {
+        UIImage(named: normalizedTicker)
+    }
+
     private var logoURL: URL? {
-        let encoded = ticker.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ticker
+        let encoded = normalizedTicker.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? normalizedTicker
         return URL(string: "https://images.financialmodelingprep.com/symbol/\(encoded).png")
     }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         ZStack {
-            shape
-                .fill(Color.white)
-                .frame(width: size, height: size)
+            if let bundledImage {
+                Image(uiImage: bundledImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(shape)
+            } else {
+                shape
+                    .fill(Color.white)
+                    .frame(width: size, height: size)
 
-            AsyncImage(url: logoURL) { phase in
-                switch phase {
-                case .success(let image):
-                    image
-                        .resizable()
-                        .scaledToFit()
-                        .padding(size * 0.14)
-                case .failure, .empty:
-                    monogramFallback(shape: shape)
-                @unknown default:
-                    monogramFallback(shape: shape)
+                AsyncImage(url: logoURL) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image
+                            .resizable()
+                            .scaledToFit()
+                            .padding(size * 0.14)
+                    case .failure, .empty:
+                        monogramFallback(shape: shape)
+                    @unknown default:
+                        monogramFallback(shape: shape)
+                    }
                 }
+                .frame(width: size, height: size)
+                .clipShape(shape)
             }
-            .frame(width: size, height: size)
-            .clipShape(shape)
         }
         .overlay(
             shape
