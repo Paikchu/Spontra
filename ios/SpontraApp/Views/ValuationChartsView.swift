@@ -151,16 +151,21 @@ private struct SpectrumEndpointLabels: Layout {
     }
 
     private func frames(width: CGFloat, subviews: Subviews) -> [CGRect] {
-        var frames: [CGRect] = []
-        for (view, fraction) in zip(subviews, fractions) {
-            let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        let gap: CGFloat = 12
+        let labelWidth = max(0, (width - gap) / 2)
+        var frames = zip(subviews, fractions).map { view, fraction in
+            let size = view.sizeThatFits(ProposedViewSize(width: labelWidth, height: nil))
             let anchor = 7 + max(0, width - 14) * fraction
             let x = max(0, min(width - size.width, anchor - size.width / 2))
-            var frame = CGRect(origin: CGPoint(x: x, y: 0), size: size)
-            if let previous = frames.last, previous.insetBy(dx: -8, dy: 0).intersects(frame) {
-                frame.origin.y = previous.maxY + 4
+            return CGRect(origin: CGPoint(x: x, y: 0), size: size)
+        }
+        if frames.count == 2 {
+            let overlap = frames[0].maxX + gap - frames[1].minX
+            if overlap > 0 {
+                let left = max(0, min(frames[0].minX - overlap / 2, width - frames[0].width - gap - frames[1].width))
+                frames[0].origin.x = left
+                frames[1].origin.x = left + frames[0].width + gap
             }
-            frames.append(frame)
         }
         return frames
     }
@@ -195,9 +200,16 @@ struct ValuationNormalSpectrumView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("12 个月正常经营区间（\(ValuationFormat.currencyName(currency))）")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
+            HStack(spacing: 8) {
+                Capsule()
+                    .fill(DesignTokens.Colors.brand)
+                    .frame(width: 3, height: 15)
+                    .accessibilityHidden(true)
+                Text("12 个月正常经营区间（\(ValuationFormat.currencyName(currency))）")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+            }
 
             if let axisBounds {
                 let span = axisBounds.upperBound - axisBounds.lowerBound
@@ -312,9 +324,12 @@ struct ValuationNormalSpectrumView: View {
     }
     private func endpoint(_ label: String, value: Double, axisBounds: ClosedRange<Double>?) -> some View {
         let offScale = axisBounds.map { !$0.contains(value) } ?? false
-        return Text(label + " " + ValuationFormat.perShare(value, currency: currency) + (offScale ? "（轴外）" : ""))
+        return Text(value, format: .number.precision(.fractionLength(2)))
             .font(.caption2.weight(.semibold).monospacedDigit())
             .foregroundStyle(DesignTokens.Colors.chart2)
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .accessibilityLabel(label + " " + ValuationFormat.perShare(value, currency: currency) + (offScale ? "（轴外）" : ""))
     }
 
 }

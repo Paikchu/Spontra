@@ -4,7 +4,7 @@ struct ValuationStageView: View {
     @Environment(SpontraStore.self) private var store
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .largeTitle) private var priceSize: CGFloat = 42
+    @ScaledMetric(relativeTo: .largeTitle) private var priceSize: CGFloat = 36
     private enum Tab: String, CaseIterable {
         case core = "核心估值"
         case scores = "五维图"
