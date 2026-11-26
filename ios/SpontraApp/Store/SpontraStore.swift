@@ -35,19 +35,19 @@ enum StatementComparison: Int, CaseIterable {
 }
 
 enum CompanySubView: CaseIterable, Identifiable, Hashable {
+    case valuation  // 公司估值
     case stream     // 公司动态（财报 + 管理层动态）
     case businessMap
     case statements
-    case valuation  // 公司估值
 
     var id: Self { self }
 
     var label: String {
         switch self {
+        case .valuation: "估值"
         case .stream: "动态"
         case .businessMap: "业务地图"
         case .statements: "财务报表"
-        case .valuation: "估值"
         }
     }
 }
@@ -101,7 +101,7 @@ enum CompanyLookupSheet: Identifiable {
 final class SpontraStore {
     // MARK: 导航与菜单浮层状态
     var activeDestination: WorkspaceDestination = .company
-    var companySubView: CompanySubView = .stream
+    var companySubView: CompanySubView = .valuation
     var companyStatement: CompanyStatement = .profit
     var statementComparison: StatementComparison?
     var isMenuOpen: Bool = false
@@ -190,12 +190,8 @@ final class SpontraStore {
                 activeDestination = .macro
             case "industry":
                 activeDestination = .industry
-            case "valuation":
+            case "company", "valuation":
                 activeDestination = .company
-                companySubView = .valuation
-            case "company":
-                activeDestination = .company
-                companySubView = .stream
             default:
                 break
             }
@@ -249,6 +245,7 @@ final class SpontraStore {
 
     func selectCompany(_ ticker: String) {
         selectedTicker = ticker
+        companySubView = .valuation
         activeDestination = .company
         withAnimation(DesignTokens.Motion.transitionSpring) {
             isMenuOpen = false
