@@ -134,6 +134,38 @@ struct ValuationRadarView: View {
 
 // MARK: - 2. 12 个月正常经营区间光谱条（对齐 ValuationCharts.tsx DualSpectrum）
 
+private struct SpectrumEndpointLabels: Layout {
+    let fractions: [CGFloat]
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? subviews.reduce(0) { $0 + $1.sizeThatFits(.unspecified).width }
+        let frames = frames(width: width, subviews: subviews)
+        return CGSize(width: width, height: frames.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, frames(width: bounds.width, subviews: subviews)) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func frames(width: CGFloat, subviews: Subviews) -> [CGRect] {
+        var frames: [CGRect] = []
+        for (view, fraction) in zip(subviews, fractions) {
+            let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            let anchor = 7 + max(0, width - 14) * fraction
+            let x = max(0, min(width - size.width, anchor - size.width / 2))
+            var frame = CGRect(origin: CGPoint(x: x, y: 0), size: size)
+            if let previous = frames.last, previous.insetBy(dx: -8, dy: 0).intersects(frame) {
+                frame.origin.y = previous.maxY + 4
+            }
+            frames.append(frame)
+        }
+        return frames
+    }
+}
+
 struct ValuationNormalSpectrumView: View {
     let low: Double
     let base: Double
@@ -163,15 +195,9 @@ struct ValuationNormalSpectrumView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("12 个月正常经营区间")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                Spacer()
-                Text("\(ValuationFormat.perShare(low, currency: currency)) – \(ValuationFormat.perShare(high, currency: currency))")
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-            }
+            Text("12 个月正常经营区间（\(ValuationFormat.currencyName(currency))）")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
 
             if let axisBounds {
                 let span = axisBounds.upperBound - axisBounds.lowerBound
@@ -228,6 +254,10 @@ struct ValuationNormalSpectrumView: View {
                     .padding(.horizontal, 7)
                 }
                 .frame(height: 22)
+                SpectrumEndpointLabels(fractions: [frac(low), frac(high)]) {
+                    endpoint("下限", value: low, axisBounds: axisBounds)
+                    endpoint("上限", value: high, axisBounds: axisBounds)
+                }
                 HStack {
                     Text("52 周低点 \(ValuationFormat.perShare(axisBounds.lowerBound, currency: currency))")
                     Spacer(minLength: 8)
@@ -236,6 +266,12 @@ struct ValuationNormalSpectrumView: View {
                 }
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
+            } else {
+                HStack {
+                    endpoint("下限", value: low, axisBounds: nil)
+                    Spacer(minLength: 8)
+                    endpoint("上限", value: high, axisBounds: nil)
+                }
             }
 
             // 紧凑两列图例（对齐网页移动端 .val-spec-legend）
@@ -247,7 +283,7 @@ struct ValuationNormalSpectrumView: View {
                 alignment: .leading,
                 spacing: 6
             ) {
-                ForEach(marks) { mark in
+                ForEach(marks.filter { $0.kind == "price" || $0.kind == "base" }) { mark in
                     HStack(spacing: 5) {
                         if mark.kind == "price" {
                             RoundedRectangle(cornerRadius: 1)
@@ -274,6 +310,13 @@ struct ValuationNormalSpectrumView: View {
             }
         }
     }
+    private func endpoint(_ label: String, value: Double, axisBounds: ClosedRange<Double>?) -> some View {
+        let offScale = axisBounds.map { !$0.contains(value) } ?? false
+        return Text(label + " " + ValuationFormat.perShare(value, currency: currency) + (offScale ? "（轴外）" : ""))
+            .font(.caption2.weight(.semibold).monospacedDigit())
+            .foregroundStyle(DesignTokens.Colors.chart2)
+    }
+
 }
 
 // MARK: - 3. 实时股价合理范围评估日线 K 线 + 动态估值上下限图（对齐 ValuationCharts.tsx LivePriceValuationTool）
@@ -285,7 +328,6 @@ struct LivePriceValuationChartView: View {
     let guide: ValuationPriceGuideDTO?
     let versions: [ValuationVersionSummaryDTO]
 
-    @State private var basis: String = "normal"
     @State private var hoveredIndex: Int? = nil
 
     private struct Checkpoint {
@@ -315,41 +357,11 @@ struct LivePriceValuationChartView: View {
         store.marketDailyStatusByTicker[symbol] ?? "loading"
     }
 
-    private var hasNormal: Bool {
-        guard let fair = model.fairValueRange, fair.status == "available",
-              let lo = fair.low, let b = fair.base, let hi = fair.high else { return false }
-        return lo.isFinite && b.isFinite && hi.isFinite
-    }
-
-    private var hasStress: Bool {
-        guard let r = model.range,
-              let lo = r.low, let b = r.base, let hi = r.high else { return false }
-        return lo.isFinite && b.isFinite && hi.isFinite
-    }
-
-    private var rangesDiffer: Bool {
-        guard hasNormal, hasStress,
-              let fair = model.fairValueRange, let r = model.range,
-              let flo = fair.low, let fhi = fair.high,
-              let rlo = r.low, let rhi = r.high else { return false }
-        return abs(flo - rlo) > 0.01 || abs(fhi - rhi) > 0.01
-    }
-
-    private var activeBasis: String {
-        if basis == "normal", hasNormal { return "normal" }
-        return hasStress ? "stress" : "normal"
-    }
-
     private var currentBounds: (low: Double, mid: Double, high: Double)? {
-        if activeBasis == "normal", hasNormal, let fair = model.fairValueRange,
-           let lo = fair.low, let b = fair.base, let hi = fair.high {
-            return (lo, b, hi)
-        }
-        if let r = model.range, let lo = r.low, let b = r.base, let hi = r.high {
-            let mid = (model.fairValueRange?.status == "available" ? model.fairValueRange?.base : nil) ?? b
-            return (lo, mid, hi)
-        }
-        return nil
+        guard let fair = model.fairValueRange, fair.status == "available",
+              let low = fair.low, let base = fair.base, let high = fair.high,
+              low.isFinite, base.isFinite, high.isFinite else { return nil }
+        return (low, base, high)
     }
 
     private func buildTimeline(bars: [DailyPriceBarDTO], bounds: (low: Double, mid: Double, high: Double)) -> [TimelinePoint] {
@@ -364,8 +376,7 @@ struct LivePriceValuationChartView: View {
         for v in versions {
             if v.reportStatus != "ready" { continue }
             if !reportGen.isEmpty, v.generatedAt > reportGen { continue }
-            let range = activeBasis == "normal" ? v.normalRange : v.stressRange
-            guard let range, range.low.isFinite, range.base.isFinite, range.high.isFinite else { continue }
+            guard let range = v.normalRange, range.low.isFinite, range.base.isFinite, range.high.isFinite else { continue }
             let date = String((v.researchAsOf.isEmpty ? v.generatedAt : v.researchAsOf).prefix(10))
             if date.count == 10 {
                 put(Checkpoint(date: date, generatedAt: v.generatedAt, low: range.low, mid: range.base, high: range.high))
@@ -423,85 +434,40 @@ struct LivePriceValuationChartView: View {
                 return (s - p) / p
             }()
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 8) {
-                    Text("实时股价合理范围评估")
-                        .font(.caption.weight(.semibold))
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(DesignTokens.Colors.surface)
+
+                if !bars.isEmpty, !timeline.isEmpty {
+                    candlestickCanvas(bars: bars, timeline: timeline)
+                        .padding(.top, activeBar != nil ? 48 : 8)
+                        .padding(.bottom, 4)
+                } else if marketStatus == "loading" {
+                    Text("正在读取实时日线行情…")
+                        .font(.caption)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
-
-                    if rangesDiffer {
-                        HStack(spacing: 2) {
-                            basisButton(title: "正常经营区间", value: "normal")
-                            basisButton(title: "悲观至乐观", value: "stress")
-                        }
-                        .padding(2)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(DesignTokens.Colors.fill)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
-                                )
-                        )
-                    }
-                    Spacer()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Text("暂无法读取实时日线行情")
+                        .font(.caption)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
-                // 图表舞台（带悬浮 HUD + 日线 K 线 + 动态合理区间走廊）
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(DesignTokens.Colors.surface)
-
-                    if !bars.isEmpty, !timeline.isEmpty {
-                        candlestickCanvas(bars: bars, timeline: timeline)
-                            .padding(.top, activeBar != nil ? 48 : 8)
-                            .padding(.bottom, 4)
-                    } else if marketStatus == "loading" {
-                        Text("正在读取实时日线行情…")
-                            .font(.caption)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        Text("暂无法读取实时日线行情")
-                            .font(.caption)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-
-                    if let bar = activeBar {
-                        hudOverlay(bar: bar, dayChange: dayChange, point: activePoint)
-                            .padding(.top, 8)
-                            .padding(.leading, 10)
-                            .padding(.trailing, 10)
-                    }
+                if let bar = activeBar {
+                    hudOverlay(bar: bar, dayChange: dayChange, point: activePoint)
+                        .padding(.top, 8)
+                        .padding(.leading, 10)
+                        .padding(.trailing, 10)
                 }
-                .frame(height: 310)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(DesignTokens.Colors.border, lineWidth: 1)
-                )
             }
+            .frame(height: 310)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(DesignTokens.Colors.border, lineWidth: 1)
+            )
         }
-    }
-
-    private func basisButton(title: String, value: String) -> some View {
-        let selected = activeBasis == value
-        return Button {
-            DesignTokens.selectionTick()
-            basis = value
-        } label: {
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(selected ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(selected ? DesignTokens.Colors.surface : Color.clear)
-                )
-        }
-        .buttonStyle(.plain)
     }
 
     private func hudOverlay(bar: DailyPriceBarDTO, dayChange: Double?, point: TimelinePoint?) -> some View {

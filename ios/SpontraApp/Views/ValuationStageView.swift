@@ -2,7 +2,6 @@ import SwiftUI
 
 struct ValuationStageView: View {
     @Environment(SpontraStore.self) private var store
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .largeTitle) private var priceSize: CGFloat = 42
@@ -27,17 +26,18 @@ struct ValuationStageView: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
+                HStack(spacing: 0) {
                     ForEach(Tab.allCases, id: \.self) { item in
                         Button { tab = item } label: {
                             Text(item.rawValue)
-                                .font(.subheadline.weight(item == tab ? .semibold : .regular))
+                                .font(.footnote.weight(.medium))
                                 .foregroundStyle(item == tab ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
                                 .fixedSize()
-                                .frame(minHeight: 44)
-                                .overlay(alignment: .bottom) {
-                                    if item == tab { Capsule().fill(DesignTokens.Colors.techCyan).frame(height: 2) }
-                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 6)
+                                .background(item == tab ? DesignTokens.Colors.elevated : .clear, in: Capsule())
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(item == tab ? .isSelected : [])
@@ -45,7 +45,6 @@ struct ValuationStageView: View {
                 }
                 .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
             }
-            Divider()
             ScrollView(showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if tab == .core {
@@ -109,7 +108,9 @@ struct ValuationStageView: View {
                 switch tab {
                 case .core:
                     VStack(alignment: .leading, spacing: 16) {
-                        coreMetrics(report: report, model: activeModel, guide: guide)
+                        if !showsNormalRange(model: activeModel, guide: guide) {
+                            coreMetrics(report: report, model: activeModel, guide: guide)
+                        }
                         if let model = activeModel {
                             rangeCharts(report: report, model: model, guide: guide, versions: val.versions ?? [])
                         }
@@ -353,80 +354,36 @@ struct ValuationStageView: View {
         guide: ValuationPriceGuideDTO
     ) -> some View {
         let currency = report.currency ?? "USD"
-        let fair = model?.fairValueRange
-        let normalOk = showsNormalRange(model: model, guide: guide)
-        let range = model?.range
-        let methods = baseMethods(model: model)
-        let priceGap = guide.status == "available" ? guide.discountToBase : range?.marginOfSafety
-        let priceUpside = guide.status == "available" ? guide.gapToBase : range?.baseUpside
+        let columnCount = typeSize.isAccessibilitySize ? 1 : 2
+        let columns = Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: columnCount)
 
-        VStack(alignment: .leading, spacing: 16) {
-            if let researchDay = report.researchAsOf {
-                Text("研究时点 \(ValuationFormat.day(researchDay))")
-                    .font(.subheadline)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-            }
-
-            // 4-KPI 网格（窄屏 2x2，宽屏 4x1）
-            let cols = horizontalSizeClass == .regular
-                ? Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: 4)
-                : Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: 2)
-
-            LazyVGrid(columns: cols, alignment: .leading, spacing: 16) {
-                // KPI 1: 12 个月合理价值区间
+        VStack(alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
                 kpiCell(
                     label: "12 个月合理价值区间",
-                    value: normalOk
-                        ? ValuationFormat.range(
-                            ValuationFormat.perShare(fair?.low, currency: currency),
-                            ValuationFormat.perShare(fair?.high, currency: currency)
-                        )
-                        : "—",
-                    sub: normalOk
-                        ? "正常经营区间 · 未来 \(model?.forward?.months ?? 12) 个月"
-                        : (guide.status == "unavailable" ? ValuationFormat.guideReason(guide.reason) : ""),
-                    isDisplay: true
+                    value: "—"
                 )
 
-                // KPI 2: 基准价值
                 kpiCell(
                     label: "基准价值",
-                    value: normalOk
-                        ? ValuationFormat.perShare(fair?.base, currency: currency)
-                        : (range?.base != nil ? ValuationFormat.perShare(range?.base, currency: currency) : "—"),
-                    sub: methods.map { "\(ValuationFormat.methodLabel($0.key)) \(ValuationFormat.pct($0.weight, digits: 0))" }.joined(separator: " + ")
-                )
-
-                // KPI 3: 相对基准折价 / 安全边际
-                kpiCell(
-                    label: guide.status == "available" ? "相对基准折价" : "安全边际",
-                    value: ValuationFormat.pct(priceGap),
-                    sub: priceUpside != nil
-                        ? "至基准价值 \(ValuationFormat.signedPct(priceUpside))"
-                        : (range?.expected != nil ? "情景加权值 \(ValuationFormat.perShare(range?.expected, currency: currency))" : ""),
-                    valueColor: priceGap.map { $0 > 0 ? DesignTokens.Colors.financialUp : ($0 < 0 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textPrimary) } ?? DesignTokens.Colors.textPrimary
-                )
-
-                // KPI 4: 现价隐含营收增长
-                kpiCell(
-                    label: "现价隐含营收增长",
-                    value: model?.implied?.converged == true ? ValuationFormat.pct(model?.implied?.implied) : "—",
-                    sub: model?.implied?.converged == true
-                        ? "基准均值 \(ValuationFormat.pct(model?.implied?.baseAverage))"
-                        : (model?.implied != nil ? "参考收盘价超出模型增长区间能复现的范围。" : "")
+                    value: ValuationFormat.perShare(model?.range?.base, currency: currency)
                 )
             }
-            .padding(.bottom, 12)
-            .overlay(alignment: .bottom) {
-                Divider().overlay(DesignTokens.Colors.hairline)
-            }
 
+            if guide.status == "unavailable" {
+                let reason = ValuationFormat.guideReason(guide.reason)
+                if !reason.isEmpty {
+                    Text(reason)
+                        .font(.caption2)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+            }
         }
     }
 
     private func showsNormalRange(model: ValuationModelDTO?, guide: ValuationPriceGuideDTO) -> Bool {
         let fair = model?.fairValueRange
-        guard fair?.status == "available", fair?.low != nil, fair?.high != nil else { return false }
+        guard fair?.status == "available", fair?.low != nil, fair?.base != nil, fair?.high != nil else { return false }
         return guide.status == "available" || ["no_quote", "unusable_quote", "stale_quote", "currency_mismatch"].contains(guide.reason ?? "")
     }
 
@@ -459,71 +416,34 @@ struct ValuationStageView: View {
         let marketPrice = market?.livePrice ?? market?.bars.last?.close
         let currency = marketPrice == nil ? quote?.currency : market?.currency
         let price = marketPrice ?? quote?.price
-        let date = marketPrice == nil ? quote?.priceDate : market?.liveDate ?? market?.bars.last?.time
         let change = marketPrice.flatMap { close in
             market?.previousClose.flatMap { $0 > 0 ? (close - $0) / $0 : nil }
         }
 
-        return VStack(alignment: .leading, spacing: 5) {
-            adaptiveRow(spacing: 12) {
-                Text(ValuationFormat.perShare(price, currency: currency))
-                    .font(.system(size: priceSize, weight: .semibold).monospacedDigit())
-                    .accessibilityLabel("股价 \(ValuationFormat.perShare(price, currency: currency))")
-                if let change {
-                    Text(ValuationFormat.signedPct(change))
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(change > 0 ? DesignTokens.Colors.financialUp :
-                                         change < 0 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary)
-                        .accessibilityLabel("当日涨跌幅 \(ValuationFormat.signedPct(change))")
-                }
-            }
-            if let date {
-                Text(date)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+        return adaptiveRow(spacing: 12) {
+            Text(ValuationFormat.perShare(price, currency: currency))
+                .font(.system(size: priceSize, weight: .semibold).monospacedDigit())
+                .accessibilityLabel("股价 \(ValuationFormat.perShare(price, currency: currency))")
+            if let change {
+                Text(ValuationFormat.signedPct(change))
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(change > 0 ? DesignTokens.Colors.financialUp :
+                                     change < 0 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary)
+                    .accessibilityLabel("当日涨跌幅 \(ValuationFormat.signedPct(change))")
             }
         }
     }
 
-    private func kpiCell(
-        label: String,
-        value: String,
-        sub: String,
-        isDisplay: Bool = false,
-        valueColor: Color = DesignTokens.Colors.textPrimary
-    ) -> some View {
+    private func kpiCell(label: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label)
                 .font(.caption)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
             Text(value)
-                .font(isDisplay ? .title3.weight(.medium).monospacedDigit() : .headline.weight(.semibold).monospacedDigit())
-                .fontDesign(isDisplay ? .serif : .default)
-                .foregroundStyle(valueColor)
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
-            if !sub.isEmpty {
-                Text(sub)
-                    .font(.caption2)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineSpacing(2)
-            }
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func baseMethods(model: ValuationModelDTO?) -> [(key: String, value: Double, weight: Double)] {
-        guard let v = model?.scenarios?.base.valuation,
-              let methods = v.methods, let weights = v.weights else { return [] }
-        let pairs: [(String, Double?, Double?)] = [
-            ("dcf", methods.dcf, weights.dcf),
-            ("ev_ebitda_forward", methods.evEbitdaForward, weights.evEbitdaForward),
-            ("pe_forward", methods.peForward, weights.peForward)
-        ]
-        return pairs.compactMap { key, val, wt in
-            guard let val, let wt, val.isFinite, wt > 0 else { return nil }
-            return (key, val, wt)
-        }
     }
 
     // MARK: - Section 3: 情景与经营路径检视（对齐 ValuationPanel.tsx WorkbenchView inspector）
