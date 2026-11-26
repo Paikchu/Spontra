@@ -40,7 +40,9 @@ struct ResearchStageView: View {
                     }
                 }
             }
+            .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+            .frame(maxWidth: .infinity)
             .padding(.top, DesignTokens.Layout.topSafeClearance)
             .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
         }
@@ -178,7 +180,7 @@ private struct ResearchReader: View {
                     }
                 }
                 .scrollTargetLayout()
-                .frame(maxWidth: 680, alignment: .leading)
+                .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 16)
                 .frame(maxWidth: .infinity)

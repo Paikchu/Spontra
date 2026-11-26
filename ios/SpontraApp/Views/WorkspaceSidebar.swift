@@ -353,9 +353,11 @@ struct TickerWatchlistManagerSheet: View {
                                             ? DesignTokens.Colors.techCyan
                                             : DesignTokens.Colors.textSecondary
                                     )
-                                    .frame(width: 34, height: 34)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(store.watchlistActionLabel(ticker: company.ticker, name: company.displayName))
                         }
                         .listRowBackground(DesignTokens.Colors.card)
                     }

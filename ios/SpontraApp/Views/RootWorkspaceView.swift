@@ -15,9 +15,9 @@ struct RootWorkspaceView: View {
 
         GeometryReader { geo in
             let width = geo.size.width
-            let usesSplitLayout = width > geo.size.height && width >= 620
-            let drawerWidth = width * DesignTokens.Layout.sidebarWidthRatio
             let dockedWidth = min(max(width * 0.28, 188), 280)
+            let usesSplitLayout = width - dockedWidth - 1 >= DesignTokens.Layout.minimumStageWidth
+            let drawerWidth = width * DesignTokens.Layout.sidebarWidthRatio
             let progress = usesSplitLayout ? 0 : drawerProgress(width: drawerWidth)
             let isDrawerOpen = !usesSplitLayout && store.isMenuOpen
 
@@ -66,7 +66,13 @@ struct RootWorkspaceView: View {
                     WorkspaceBottomBar(progress: progress, isDrawerOpen: isDrawerOpen)
                 }
             }
+            // Leave the first row to iPadOS window controls in a compact window.
+            .padding(.top, UIDevice.current.userInterfaceIdiom == .pad && !usesSplitLayout ? 32 : 0)
             .background(DesignTokens.Colors.canvas.ignoresSafeArea())
+            .onChange(of: usesSplitLayout) { _, _ in
+                store.isMenuOpen = false
+                dragTranslation = 0
+            }
             .gesture(
                 DrawerPanGesture(isMenuOpen: store.isMenuOpen, isEnabled: !usesSplitLayout) { pan in
                     updateDrawer(with: pan, width: drawerWidth)
@@ -284,7 +290,7 @@ struct RootWorkspaceView: View {
                     .liquidGlass(Circle())
             }
             .buttonStyle(LiquidGlassPressStyle())
-            .accessibilityLabel(isCompany ? "收藏或取消自选" : "搜索公司")
+            .accessibilityLabel(isCompany ? store.watchlistActionLabel(ticker: currentTicker, name: store.selectedCompany?.displayName ?? currentTicker) : "搜索公司")
         }
         .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
         .padding(.top, docked ? 4 : portraitTopPadding)

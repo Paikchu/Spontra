@@ -31,20 +31,20 @@ enum DesignTokens {
         /// 主文字：深色纯白 #FFFFFF / 浅色深墨绿灰 #13231F
         static let textPrimary = adaptive(light: 0x13231F, dark: 0xFFFFFF)
 
-        /// 次级文字与分类标题：深色中性灰 #8E8E93 / 浅色 #55685F
-        static let textSecondary = adaptive(light: 0x55685F, dark: 0x8E8E93)
+        /// 次级文字与分类标题：深色中性灰 #A1A1A6 / 浅色 #55685F
+        static let textSecondary = adaptive(light: 0x55685F, dark: 0xA1A1A6)
 
         /// 弱化辅助文字
-        static let textTertiary = adaptive(light: 0x6F7E77, dark: 0x636366)
+        static let textTertiary = adaptive(light: 0x596D63, dark: 0x959599)
 
         /// 核心高亮色：高饱和度科技蓝 / 青蓝色
         static let techBlue = adaptive(light: 0x0071E3, dark: 0x0A84FF)
-        static let techCyan = adaptive(light: 0x0099CC, dark: 0x29C7FF)
+        static let techCyan = adaptive(light: 0x006F91, dark: 0x29C7FF)
 
         /// 财务涨跌语义色（克制、高对比度）
         static let financialUp = adaptive(light: 0x096B5F, dark: 0x79D9CD)
         static let financialDown = adaptive(light: 0xA33D34, dark: 0xF08E83)
-        static let financialShift = adaptive(light: 0xB96A26, dark: 0xE8B777)
+        static let financialShift = adaptive(light: 0x91501B, dark: 0xE8B777)
 
         /// 对齐网页 tokens.css 的估值与图表语义色
         static let brand = adaptive(light: 0x5E6510, dark: 0xEFF457)
@@ -82,6 +82,8 @@ enum DesignTokens {
         static let glassBorderWidth: CGFloat = 0.5
         static let cardSpacing: CGFloat = 14
         static let bottomSafeClearance: CGFloat = 24
+        static let readingWidth: CGFloat = 680
+        static let minimumStageWidth: CGFloat = 430
         static let companyDockHeight = bottomPillHeight
         static let companyDockFadeHeight: CGFloat = 60
         static let statementDockFadeHeight: CGFloat = 16

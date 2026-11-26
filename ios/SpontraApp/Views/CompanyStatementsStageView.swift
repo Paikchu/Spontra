@@ -11,7 +11,6 @@ struct CompanyStatementsStageView: View {
     @State private var selectedPeriodEnd: String?
     @State private var isLoading = true
     @State private var attempt = 0
-    @State private var showingDetails = false
 
     private var statement: CompanyStatement { store.companyStatement }
     private var flowQuarters: [BusinessFlowQuarterDTO] { flowResponse?.flow?.quarters ?? [] }
@@ -27,9 +26,6 @@ struct CompanyStatementsStageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             statementHeader
-                .sheet(isPresented: $showingDetails) {
-                    StatementDetailList(title: statement.label, period: periodLabel, sections: detailSections)
-                }
 
             Group {
                 if isLoading {
@@ -74,72 +70,20 @@ struct CompanyStatementsStageView: View {
                     Spacer(minLength: 0)
                     comparisonTabs
                 }
-                periodAndDetails
+                period
             }
 
             VStack(alignment: .leading, spacing: 0) {
                 statementTabs
 
                 HStack(spacing: 8) {
-                    periodAndDetails
+                    period
                     Spacer(minLength: 0)
                     comparisonTabs
                 }
             }
         }
         .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-    }
-
-    private var periodAndDetails: some View {
-        HStack {
-            period
-            if periodLabel != nil && !isLoading {
-                Spacer(minLength: 4)
-                Button("查看明细") { showingDetails = true }
-                    .font(.subheadline)
-                    .frame(minHeight: 44)
-            }
-        }
-    }
-
-    private var detailSections: [StatementDetailSection] {
-        switch statement {
-        case .profit:
-            guard let q = activeFlowQuarter else { return [] }
-            let nodes = StatementGraphBuilder.buildFlowGraph(from: q, segments: revenueSegments[q.periodEnd] ?? []).nodes
-            let revenue = nodes.first { $0.id == "revenue" }?.value
-            let ordered = nodes.sorted { ($0.depth, $0.id) < ($1.depth, $1.id) }
-            let rows = ordered.map { node in
-                let format = { (value: Double) in StatementFormatter.compactFlowValue(value, currency: q.currency, scale: q.scale) }
-                return StatementDetailRow(id: node.id, label: node.label, amount: format(node.value),
-                                          share: Self.share(node.value, of: revenue, label: "营收占比"),
-                                          lines: node.details.map { ($0.0, format($0.1)) })
-            }
-            return [StatementDetailSection(title: "利润流向", rows: rows)]
-        case .cash:
-            guard let cash = activeCashQuarter?.cashFlow ?? activeCashQuarter?.yearToDate else { return [] }
-            return poolSections(PoolModelBuilder.buildCashPool(from: cash), source: "现金来源", use: "现金去向")
-        case .balance:
-            guard let balance = activeBalanceQuarter?.balanceSheet else { return [] }
-            return poolSections(PoolModelBuilder.buildBalancePool(from: balance), source: "资金来源", use: "资金去向")
-        }
-    }
-
-    private static func share(_ value: Double, of total: Double?, label: String) -> String? {
-        guard let total, total > 0 else { return nil }
-        return "\(label) " + String(format: "%.1f%%", value / total * 100)
-    }
-
-    private func poolSections(_ pool: PoolModel, source: String, use: String) -> [StatementDetailSection] {
-        [(source, pool.sources), (use, pool.uses)].map { title, items in
-            let rows = items.map { item in
-                StatementDetailRow(id: item.id, label: item.label,
-                                   amount: StatementFormatter.compactMoney(item.value, currency: pool.currency),
-                                   share: Self.share(item.value, of: pool.total, label: "资金占比"),
-                                   lines: item.lines.map { ($0.label, StatementFormatter.compactMoney($0.value, currency: pool.currency)) })
-            }
-            return StatementDetailSection(title: title, rows: rows)
-        }
     }
 
     private var statementTabs: some View {
@@ -431,62 +375,5 @@ struct CompanyStatementsStageView: View {
             }
         }
         isLoading = false
-    }
-}
-
-private struct StatementDetailSection {
-    let title: String
-    let rows: [StatementDetailRow]
-}
-
-private struct StatementDetailRow: Identifiable {
-    let id: String
-    let label: String
-    let amount: String
-    let share: String?
-    let lines: [(String, String)]
-}
-
-private struct StatementDetailList: View {
-    @Environment(\.dismiss) private var dismiss
-    let title: String
-    let period: String?
-    let sections: [StatementDetailSection]
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if let period { Text(period).font(.subheadline) }
-                ForEach(sections, id: \.title) { section in
-                    Section(section.title) {
-                        ForEach(section.rows) { row in
-                            NavigationLink {
-                                List {
-                                    Text(row.amount).font(.title2.monospacedDigit())
-                                    if let share = row.share { Text(share) }
-                                    ForEach(row.lines.indices, id: \.self) { i in
-                                        LabeledContent(row.lines[i].0, value: row.lines[i].1)
-                                    }
-                                }
-                                .navigationTitle(row.label)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(row.label)
-                                    Text([row.amount, row.share].compactMap { $0 }.joined(separator: " · "))
-                                        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-                                }
-                                .accessibilityElement(children: .combine)
-                            }
-                        }
-                    }
-                }
-            }
-            .overlay {
-                if sections.allSatisfy({ $0.rows.isEmpty }) { ContentUnavailableView("暂无项目明细", systemImage: "list.bullet") }
-            }
-            .navigationTitle("\(title)明细")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
-        }
-        .presentationDetents([.large])
     }
 }

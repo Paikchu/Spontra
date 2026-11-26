@@ -174,6 +174,16 @@ final class SpontraStore {
         streamBlocksByTicker[selectedTicker] ?? []
     }
 
+    var latestPeriodicReport: CompanyStreamItem? {
+        currentStreamBlocks.lazy.flatMap(\.items)
+            .filter { $0.kind == .periodicReport }
+            .max { ($0.periodEndLabel, $0.sortDate) < ($1.periodEndLabel, $1.sortDate) }
+    }
+
+    func watchlistActionLabel(ticker: String, name: String) -> String {
+        isWatched(ticker) ? "将\(name)移出自选" : "将\(name)加入自选"
+    }
+
     func isWatched(_ ticker: String) -> Bool {
         watchlistTickers.contains(ticker)
     }
@@ -433,7 +443,7 @@ final class SpontraStore {
 
     private struct RawStreamEntry {
         let item: CompanyStreamItem
-        let isPeriodicReport: Bool
+        var isPeriodicReport: Bool { item.kind == .periodicReport }
         let periodEnd: String?
         let explicitQuarterHeading: String?
     }
@@ -473,6 +483,7 @@ final class SpontraStore {
 
             let item = CompanyStreamItem(
                 id: "filing-\(f.accessionNumber)",
+                kind: .periodicReport,
                 accessionNumber: f.accessionNumber,
                 category: .reports,
                 iconName: "doc.text",
@@ -488,7 +499,6 @@ final class SpontraStore {
             )
             entries.append(RawStreamEntry(
                 item: item,
-                isPeriodicReport: true,
                 periodEnd: periodEnd,
                 explicitQuarterHeading: quarter
             ))
@@ -536,6 +546,7 @@ final class SpontraStore {
 
                 let item = CompanyStreamItem(
                     id: "event-\(e.id)",
+                    kind: .insiderTransaction,
                     accessionNumber: nil,
                     category: .management,
                     iconName: isSell ? "arrow.down.right.circle" : "arrow.up.right.circle",
@@ -551,7 +562,6 @@ final class SpontraStore {
                 )
                 entries.append(RawStreamEntry(
                     item: item,
-                    isPeriodicReport: false,
                     periodEnd: nil,
                     explicitQuarterHeading: nil
                 ))
@@ -608,7 +618,6 @@ final class SpontraStore {
                 )
                 entries.append(RawStreamEntry(
                     item: item,
-                    isPeriodicReport: false,
                     periodEnd: matchedPeriod,
                     explicitQuarterHeading: nil
                 ))
@@ -638,7 +647,6 @@ final class SpontraStore {
             )
             entries.append(RawStreamEntry(
                 item: item,
-                isPeriodicReport: false,
                 periodEnd: nil,
                 explicitQuarterHeading: nil
             ))
@@ -659,7 +667,19 @@ final class SpontraStore {
         var blocks: [CompanyStreamBlock] = []
         var quarterIndices: [(periodEnd: String, blockIndex: Int)] = []
 
+        let tradesByDay = Dictionary(grouping: sorted.map(\.item).filter { $0.kind == .insiderTransaction }) {
+            String($0.sortDate.prefix(10))
+        }
         for entry in sorted {
+            if entry.item.kind == .insiderTransaction {
+                let day = String(entry.item.sortDate.prefix(10))
+                if let trades = tradesByDay[day], trades.count > 1 {
+                    if trades.first?.id == entry.item.id {
+                        blocks.append(.insiderDay(day, trades))
+                    }
+                    continue
+                }
+            }
             guard let periodEnd = entry.periodEnd else {
                 blocks.append(.standalone(entry.item))
                 continue

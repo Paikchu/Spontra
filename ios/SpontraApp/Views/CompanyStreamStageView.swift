@@ -25,6 +25,17 @@ struct CompanyStreamStageView: View {
                     Divider().overlay(DesignTokens.Colors.hairline)
                 }
 
+                if let report = store.latestPeriodicReport {
+                    Button {
+                        selectedItem = report
+                    } label: {
+                        Label("最新财报 · \(report.quarterHeading)", systemImage: "doc.text")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minHeight: 44)
+                    }
+                    .tint(DesignTokens.Colors.techCyan)
+                }
+
                 // 2. 多选过滤胶囊：✓ 财报 | ✓ 管理层动态（紧凑尺寸）
                 adaptiveRow(spacing: 8) {
                     ForEach(StreamFilterCategory.allCases) { category in
@@ -86,6 +97,20 @@ struct CompanyStreamStageView: View {
                                         .overlay(DesignTokens.Colors.hairline)
                                         .padding(.top, 4)
                                 }
+                            case .insiderDay(let day, let trades):
+                                if enabledCategories.contains(.management) {
+                                    DisclosureGroup {
+                                        ForEach(trades) { trade in
+                                            streamItemRow(trade)
+                                        }
+                                    } label: {
+                                        Text("\(FinanceFormat.dotDate(day)) · \(trades.count) 条内部人交易")
+                                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                            .font(.subheadline.weight(.semibold))
+                                            .frame(minHeight: 44, alignment: .leading)
+                                    }
+                                    Divider()
+                                }
                             case .standalone(let item):
                                 if enabledCategories.contains(item.category) {
                                     streamItemRow(item)
@@ -98,7 +123,9 @@ struct CompanyStreamStageView: View {
                     }
                 }
             }
+            .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+            .frame(maxWidth: .infinity)
             .padding(.top, DesignTokens.Layout.topSafeClearance)
             .padding(.bottom, DesignTokens.Layout.companyDockClearance)
         }
