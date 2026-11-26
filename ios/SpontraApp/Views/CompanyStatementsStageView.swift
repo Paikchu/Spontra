@@ -2,98 +2,28 @@ import SwiftUI
 
 struct CompanyStatementsStageView: View {
     @Environment(SpontraStore.self) private var store
-    @State private var activeComparison: StatementComparison?
     let ticker: String
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    ForEach(CompanyStatement.allCases, id: \.self) { statement in
-                        control(statement.label, selected: store.companyStatement == statement) {
-                            DesignTokens.selectionTick()
-                            store.companyStatement = statement
-                        }
-                    }
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("报表类型")
-
-                Spacer(minLength: 8)
-
-                HStack(spacing: 0) {
-                    ForEach(StatementComparison.allCases, id: \.self) { comparison in
-                        control(comparison.label, selected: activeComparison == comparison) {
-                            DesignTokens.selectionTick()
-                            store.statementComparison = comparison
-                        }
-                    }
-                }
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(activeComparison == nil)
-                .opacity(activeComparison == nil ? 0.5 : 1)
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("比较基准")
-            }
-            .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-
-            NativeStatementsPage(
-                ticker: ticker,
-                statement: store.companyStatement,
-                comparison: store.statementComparison,
-                onComparisonChange: { activeComparison = $0 }
-            )
-            .id(ticker)
-        }
-        .padding(.top, DesignTokens.Layout.topSafeClearance)
-    }
-
-    private func control(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(.footnote.weight(.medium))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .foregroundStyle(selected ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 6)
-                .background(selected ? DesignTokens.Colors.elevated : .clear, in: Capsule())
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-private struct NativeStatementsPage: View {
-    let ticker: String
-    let statement: CompanyStatement
-    let comparison: StatementComparison?
-    let onComparisonChange: (StatementComparison?) -> Void
 
     @State private var flowQuarters: [BusinessFlowQuarterDTO] = []
     @State private var revenueHistory: RevenueHistoryDTO?
+    @State private var revenueSegments: [String: [StatementRevenueSegment]] = [:]
     @State private var capitalQuarters: [CapitalQuarterDTO] = []
     @State private var selectedPeriodEnd: String?
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var attempt = 0
 
+    private var statement: CompanyStatement { store.companyStatement }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let dateLabel = periodLabel, !isLoading {
-                Text(dateLabel)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-            }
+        VStack(alignment: .leading, spacing: 4) {
+            statementHeader
 
             Group {
                 if isLoading {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .accessibilityLabel("正在加载\(statement.label)")
+                        .accessibilityLabel("\(statement.label)加载中")
                 } else if let errorMessage {
                     VStack(spacing: 10) {
                         Text(errorMessage)
@@ -106,19 +36,104 @@ private struct NativeStatementsPage: View {
                     .font(.footnote)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    chartContent
+                    GeometryReader { geometry in
+                        charts(in: geometry.size)
+                            .transaction(value: statement) { transaction in
+                                transaction.animation = nil
+                                transaction.disablesAnimations = true
+                            }
+                    }
+                    .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
                 }
             }
         }
+        .padding(.top, DesignTokens.Layout.topSafeClearance)
+        .padding(.bottom, DesignTokens.Layout.companyDockHeight + DesignTokens.Layout.statementDockFadeHeight + 6)
         .task(id: "\(ticker)-\(attempt)") {
             await loadData()
         }
-        .onChange(of: statement) { _, _ in
-            syncActiveComparison()
+    }
+
+    private var statementHeader: some View {
+        ViewThatFits(in: .horizontal) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    statementTabs.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    comparisonTabs
+                }
+                period
+            }
+
+            VStack(alignment: .leading, spacing: 0) {
+                statementTabs
+
+                HStack(spacing: 8) {
+                    period
+                    Spacer(minLength: 0)
+                    comparisonTabs
+                }
+            }
         }
-        .onChange(of: comparison) { _, _ in
-            syncActiveComparison()
+        .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+    }
+
+    private var statementTabs: some View {
+        HStack(spacing: 0) {
+            ForEach(CompanyStatement.allCases, id: \.self) { statement in
+                control(statement.label, selected: self.statement == statement) {
+                    DesignTokens.selectionTick()
+                    store.companyStatement = statement
+                }
+            }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("报表类型")
+    }
+
+    private var comparisonTabs: some View {
+        HStack(spacing: 0) {
+            ForEach(StatementComparison.allCases, id: \.self) { comparison in
+                let available = comparisonIsAvailable(comparison)
+                control(comparison.label, selected: resolvedComparison == comparison) {
+                    DesignTokens.selectionTick()
+                    store.statementComparison = comparison
+                }
+                .disabled(!available)
+                .opacity(available ? 1 : 0.5)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("比较基准")
+    }
+
+    @ViewBuilder
+    private var period: some View {
+        if let dateLabel = periodLabel, !isLoading {
+            Text(dateLabel)
+                .font(.caption.monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+        }
+    }
+
+    private func control(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.footnote.weight(.medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.68)
+                .foregroundStyle(selected ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 6)
+                .background(selected ? DesignTokens.Colors.elevated : .clear, in: Capsule())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var activeFlowQuarter: BusinessFlowQuarterDTO? {
@@ -155,7 +170,7 @@ private struct NativeStatementsPage: View {
         switch statement {
         case .profit:
             guard let q = activeFlowQuarter else { return nil }
-            return "\(StatementFormatter.formatDate(q.periodEnd)) · 单季"
+            return "\(StatementFormatter.formatDate(q.periodEnd)) · 单季 · \(q.currency)"
         case .cash:
             guard let q = activeCashQuarter, let cash = q.cashFlow ?? q.yearToDate else { return nil }
             let kind = q.cashFlow != nil ? "单季" : "累计"
@@ -167,18 +182,13 @@ private struct NativeStatementsPage: View {
     }
 
     private var resolvedComparison: StatementComparison? {
-        guard statement == .profit, let history = revenueHistory, history.quarters.count >= 2 else {
-            return nil
-        }
-        let requested = comparison ?? .yearOverYear
-        if requested == .yearOverYear && history.quarters.count < 5 {
-            return .quarterOverQuarter
-        }
-        return requested
+        guard comparisonIsAvailable(.quarterOverQuarter) else { return nil }
+        let requested = store.statementComparison ?? .yearOverYear
+        return comparisonIsAvailable(requested) ? requested : .quarterOverQuarter
     }
 
-    private func syncActiveComparison() {
-        onComparisonChange(resolvedComparison)
+    private func comparisonIsAvailable(_ comparison: StatementComparison) -> Bool {
+        statement == .profit && (revenueHistory?.quarters.count ?? 0) > comparison.rawValue
     }
 
     private var cashTrendSeries: [CapitalTrendSeries] {
@@ -242,7 +252,9 @@ private struct NativeStatementsPage: View {
     }
 
     @ViewBuilder
-    private var chartContent: some View {
+    private func charts(in size: CGSize) -> some View {
+        let plotHeight = min(168, max(64, size.height * 0.29))
+        let compact = size.height < 420
         switch statement {
         case .profit:
             if let q = activeFlowQuarter {
@@ -250,15 +262,13 @@ private struct NativeStatementsPage: View {
                     quarter: q,
                     availablePeriods: Set(flowQuarters.map(\.periodEnd)),
                     revenueHistory: revenueHistory,
+                    revenueSegments: revenueSegments,
                     comparison: resolvedComparison,
-                    onSelectPeriod: { period in
-                        withAnimation(DesignTokens.Motion.transitionSpring) {
-                            selectedPeriodEnd = period
-                        }
-                    }
+                    availableSize: size,
+                    onSelectPeriod: { selectedPeriodEnd = $0 }
                 )
             } else {
-                Text("暂无可用利润表数据")
+                Text("暂无利润表")
                     .font(.footnote)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -271,14 +281,12 @@ private struct NativeStatementsPage: View {
                     rightHeader: "现金去向",
                     trendSeries: cashTrendSeries,
                     currentPeriodEnd: q.periodEnd,
-                    onSelectPeriod: { period in
-                        withAnimation(DesignTokens.Motion.transitionSpring) {
-                            selectedPeriodEnd = period
-                        }
-                    }
+                    plotHeight: plotHeight,
+                    compact: compact,
+                    onSelectPeriod: { selectedPeriodEnd = $0 }
                 )
             } else {
-                Text("暂无可用现金流数据")
+                Text("暂无现金流")
                     .font(.footnote)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -287,18 +295,16 @@ private struct NativeStatementsPage: View {
             if let q = activeBalanceQuarter, let b = q.balanceSheet {
                 NativePoolChartView(
                     pool: PoolModelBuilder.buildBalancePool(from: b),
-                    leftHeader: "资金来源（负债与权益）",
-                    rightHeader: "资金去向（资产与亏损）",
+                    leftHeader: "资金来源",
+                    rightHeader: "资金去向",
                     trendSeries: balanceTrendSeries,
                     currentPeriodEnd: q.periodEnd,
-                    onSelectPeriod: { period in
-                        withAnimation(DesignTokens.Motion.transitionSpring) {
-                            selectedPeriodEnd = period
-                        }
-                    }
+                    plotHeight: plotHeight,
+                    compact: compact,
+                    onSelectPeriod: { selectedPeriodEnd = $0 }
                 )
             } else {
-                Text("暂无可用资产负债表数据")
+                Text("暂无资产负债表")
                     .font(.footnote)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -310,10 +316,7 @@ private struct NativeStatementsPage: View {
         isLoading = true
         errorMessage = nil
         selectedPeriodEnd = nil
-        defer {
-            isLoading = false
-            syncActiveComparison()
-        }
+        defer { isLoading = false }
 
         async let flowTask = try? SpontraAPIClient.shared.fetchCompanyFlow(ticker: ticker)
         async let capitalTask = try? SpontraAPIClient.shared.fetchCapitalStructure(ticker: ticker)
@@ -321,6 +324,7 @@ private struct NativeStatementsPage: View {
         let (flowRes, capRes) = await (flowTask, capitalTask)
         flowQuarters = flowRes?.flow?.quarters ?? []
         revenueHistory = flowRes?.history
+        revenueSegments = StatementRevenueSegments.byPeriod(flow: flowQuarters, history: revenueHistory?.quarters ?? [])
         capitalQuarters = capRes?.capital?.quarters ?? []
 
         if flowQuarters.isEmpty && capitalQuarters.isEmpty {

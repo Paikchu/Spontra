@@ -84,6 +84,7 @@ enum DesignTokens {
         static let bottomSafeClearance: CGFloat = 24
         static let companyDockHeight = bottomPillHeight
         static let companyDockFadeHeight: CGFloat = 60
+        static let statementDockFadeHeight: CGFloat = 16
         static let companyDockClearance = companyDockHeight + companyDockFadeHeight + bottomSafeClearance
         static let menuBottomClearance: CGFloat = 88
         static let topSafeClearance: CGFloat = 52

@@ -474,7 +474,9 @@ private struct CompanyModeDock: View {
 
     var body: some View {
         let canvas = DesignTokens.Colors.canvas
-        let fadeHeight = DesignTokens.Layout.companyDockFadeHeight
+        let fadeHeight = store.companySubView == .statements
+            ? DesignTokens.Layout.statementDockFadeHeight
+            : DesignTokens.Layout.companyDockFadeHeight
 
         HStack(spacing: 0) {
             ForEach(CompanySubView.allCases) { tab in
@@ -514,8 +516,8 @@ private struct CompanyModeDock: View {
                 .font(.system(size: 18, weight: .medium))
                 .symbolRenderingMode(.monochrome)
                 .foregroundStyle(isSelected ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
-                .frame(width: 44, height: 30)
-                .background(isSelected ? DesignTokens.Colors.elevated : .clear, in: Capsule())
+                .frame(width: 60, height: 36)
+                .background(isSelected ? DesignTokens.Colors.elevated : .clear, in: Ellipse())
                 .frame(maxWidth: .infinity)
                 .frame(height: DesignTokens.Layout.companyDockHeight)
                 .contentShape(Rectangle())

@@ -18,14 +18,17 @@ enum StatementChartColors {
     static let chart1 = DesignTokens.Colors.adaptive(light: 0x637F9E, dark: 0x93B799)
     static let chart4 = DesignTokens.Colors.adaptive(light: 0x68875D, dark: 0x96AECA)
 
+    private static let segmentPalette = [
+        biz1, biz2, biz3, biz4,
+        DesignTokens.Colors.adaptive(light: 0x588039, dark: 0x95BD6C),
+        DesignTokens.Colors.adaptive(light: 0xAD6019, dark: 0xE4B260),
+        DesignTokens.Colors.adaptive(light: 0x455E98, dark: 0x91A7DE),
+        DesignTokens.Colors.adaptive(light: 0x8D4C42, dark: 0xE68F82),
+    ]
+
     static func bizColor(slot: Int) -> Color {
-        switch slot {
-        case 1: biz1
-        case 2: biz2
-        case 3: biz3
-        case 4: biz4
-        default: biz0
-        }
+        guard slot > 0 else { return biz0 }
+        return segmentPalette[(slot - 1) % segmentPalette.count]
     }
 
     static func flowColor(tone: FlowTone, segmentSlot: Int?) -> Color {
@@ -75,67 +78,79 @@ struct NativeFlowChartView: View {
     let quarter: BusinessFlowQuarterDTO
     let availablePeriods: Set<String>
     let revenueHistory: RevenueHistoryDTO?
+    let revenueSegments: [String: [StatementRevenueSegment]]
     let comparison: StatementComparison?
+    let availableSize: CGSize
     let onSelectPeriod: (String) -> Void
-    @State private var selectedNodeId: String?
+    @State private var selectedNode: PlacedFlowNode?
+    @ScaledMetric(relativeTo: .caption) private var labelScale: CGFloat = 1
 
-    private var graph: FinancialGraphModel {
-        StatementGraphBuilder.buildFlowGraph(from: quarter)
-    }
+    private var selectedNodeId: String? { selectedNode?.id }
 
     var body: some View {
-        GeometryReader { geo in
-            let chartWidth = max(320, geo.size.width - DesignTokens.Layout.horizontalPadding * 2)
-            if let layout = StatementGraphBuilder.layoutFlow(
-                graph: graph,
-                containerWidth: chartWidth,
-                currency: quarter.currency,
-                scale: quarter.scale
-            ) {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        headerSummary(layout: layout)
+        let graph = StatementGraphBuilder.buildFlowGraph(from: quarter, segments: revenueSegments[quarter.periodEnd] ?? [])
+        let hasTrend = revenueHistory?.quarters.isEmpty == false
+        let sideBySide = hasTrend && availableSize.height < 290 && availableSize.width >= 430
+        let trendWidth = sideBySide ? min(260, max(154, availableSize.width * 0.29)) : availableSize.width
+        let plotHeight = sideBySide
+            ? min(150, max(56, availableSize.height - 34))
+            : min(152, max(56, availableSize.height * 0.24))
+        let layout = sideBySide
+            ? AnyLayout(HStackLayout(spacing: 12))
+            : AnyLayout(VStackLayout(spacing: 4))
 
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            ZStack(alignment: .topLeading) {
-                                Canvas { context, _ in
-                                    drawLinks(in: &context, layout: layout)
-                                    drawNodes(in: &context, layout: layout)
-                                    drawLabels(in: &context, layout: layout)
-                                }
-                                .frame(width: layout.width, height: layout.height)
-                                .contentShape(Rectangle())
-                                .onTapGesture { location in
-                                    handleTap(at: location, layout: layout)
-                                }
-                            }
-                        }
-
-                        if let selectedId = selectedNodeId,
-                           let node = layout.nodes.first(where: { $0.id == selectedId }) {
-                            nodeDetailCard(node: node, layout: layout)
-                                .transition(.opacity.combined(with: .move(edge: .bottom)))
-                        } else {
-                            hintBar(layout.width > chartWidth ? "左右滑动查看完整流向 · 点按色块高亮明细" : "点按任意色块或流向可高亮查看明细")
-                        }
-
-                        if let history = revenueHistory, !history.quarters.isEmpty {
-                            NativeRevenueTrendCard(
-                                history: history,
-                                currentPeriodEnd: quarter.periodEnd,
-                                availablePeriods: availablePeriods,
-                                externalComparison: comparison,
-                                onSelectPeriod: onSelectPeriod
-                            )
-                            .padding(.top, 4)
-                        }
+        layout {
+            GeometryReader { geometry in
+                if let layout = StatementGraphBuilder.layoutFlow(
+                    graph: graph,
+                    containerWidth: geometry.size.width,
+                    containerHeight: geometry.size.height,
+                    preferredLabelScale: labelScale,
+                    currency: quarter.currency,
+                    scale: quarter.scale
+                ) {
+                    let verticalScale = min(1, geometry.size.height / layout.height)
+                    Canvas { context, _ in
+                        context.scaleBy(x: 1, y: verticalScale)
+                        drawLinks(in: &context, layout: layout)
+                        drawNodes(in: &context, layout: layout)
+                        drawLabels(in: &context, layout: layout)
                     }
-                    .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-                    .padding(.bottom, DesignTokens.Layout.companyDockClearance)
+                    .frame(height: layout.height * verticalScale)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture { point in
+                        let chartTop = (geometry.size.height - layout.height * verticalScale) / 2
+                        handleTap(at: CGPoint(x: point.x, y: (point.y - chartTop) / verticalScale), layout: layout)
+                    }
+                    .popover(item: $selectedNode) { node in
+                        nodeDetailCard(node: node, layout: layout)
+                            .frame(minWidth: 240)
+                            .presentationCompactAdaptation(.popover)
+                    }
+                    .accessibilityLabel("利润流向")
+                } else {
+                    emptyState("暂无利润流向")
                 }
-            } else {
-                emptyState("暂无可绘制的利润流向数据")
             }
+
+            if let history = revenueHistory, !history.quarters.isEmpty {
+                NativeRevenueTrendChart(
+                    history: history,
+                    revenueSegments: revenueSegments,
+                    currentPeriodEnd: quarter.periodEnd,
+                    availablePeriods: availablePeriods,
+                    comparison: comparison,
+                    plotHeight: plotHeight,
+                    compact: availableSize.height < 420,
+                    narrow: trendWidth < 210,
+                    onSelectPeriod: onSelectPeriod
+                )
+                .frame(width: sideBySide ? trendWidth : nil)
+            }
+        }
+        .onChange(of: quarter.periodEnd) { _, _ in
+            selectedNode = nil
         }
     }
 
@@ -144,7 +159,7 @@ struct NativeFlowChartView: View {
         for link in layout.links {
             let color = StatementChartColors.flowColor(tone: link.tone, segmentSlot: link.segmentSlot)
             let isLit = selectedNodeId == nil || (activeSet.contains(link.source) && activeSet.contains(link.target))
-            let opacity: Double = selectedNodeId == nil ? 0.34 : (isLit ? 0.62 : 0.08)
+            let opacity = selectedNodeId == nil ? (link.segmentSlot == nil ? 0.34 : 0.56) : (isLit ? 0.72 : 0.08)
             let path = cubicBandPath(x0: link.x0, y0: link.sy, x1: link.x1, y1: link.ty, h0: link.h, h1: link.h)
             context.fill(path, with: .color(color.opacity(opacity)))
         }
@@ -157,7 +172,7 @@ struct NativeFlowChartView: View {
             let isLit = selectedNodeId == nil || activeSet.contains(node.id)
             let rect = CGRect(x: node.x, y: node.y, width: layout.nodeWidth, height: node.h)
             let rounded = Path(roundedRect: rect, cornerRadius: 3)
-            context.fill(rounded, with: .color(color.opacity(isLit ? 0.96 : 0.22)))
+            context.fill(rounded, with: .color(color.opacity(isLit ? 1 : 0.22)))
             if selectedNodeId == node.id {
                 context.stroke(rounded, with: .color(DesignTokens.Colors.textPrimary.opacity(0.9)), lineWidth: 1.5)
             }
@@ -169,10 +184,10 @@ struct NativeFlowChartView: View {
         for node in layout.nodes {
             let isLit = selectedNodeId == nil || activeSet.contains(node.id)
             let alpha: Double = isLit ? 1.0 : 0.28
-            let totalH = node.stackedLines.reduce(CGFloat(0)) { $0 + $1.advance }
-            var cursorY: CGFloat = node.side == .top ? (node.y - 6 - totalH) : (node.y + node.h + 6)
+            var cursorY = node.side == .top
+                ? node.y - layout.labelGap - node.labelHeight
+                : node.y + node.h + layout.labelGap
             let centerX = node.x + layout.nodeWidth / 2
-            let clampedX = min(max(centerX, 44), layout.width - 44)
 
             for line in node.stackedLines {
                 let textColor: Color
@@ -189,25 +204,25 @@ struct NativeFlowChartView: View {
                     font = .system(size: line.size, weight: .regular).monospacedDigit()
                 }
                 let resolved = context.resolve(Text(line.content).font(font).foregroundStyle(textColor))
-                context.draw(resolved, at: CGPoint(x: clampedX, y: cursorY + line.advance / 2), anchor: .center)
+                context.draw(resolved, at: CGPoint(x: centerX, y: cursorY + line.advance / 2), anchor: .center)
                 cursorY += line.advance
             }
         }
     }
 
     private func handleTap(at point: CGPoint, layout: FlowInfographicLayout) {
-        let hit = layout.nodes.first { n in
-            let rect = CGRect(x: n.x - 28, y: n.y - 44, width: layout.nodeWidth + 56, height: n.h + 88)
-            return rect.contains(point)
-        }
-        withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
-            if let hit {
-                selectedNodeId = (selectedNodeId == hit.id) ? nil : hit.id
-                DesignTokens.selectionTick()
-            } else {
-                selectedNodeId = nil
-            }
-        }
+        let target = layout.nodes.compactMap { node -> (node: PlacedFlowNode, distance: CGFloat)? in
+            let xDistance = abs(point.x - node.x - layout.nodeWidth / 2)
+            let textHeight = node.labelHeight + layout.labelGap
+            let top = node.side == .top ? node.y - textHeight : node.y
+            let bottom = node.y + node.h + (node.side == .bottom ? textHeight : 0)
+            guard xDistance <= 24, point.y >= top - 6, point.y <= bottom + 6 else { return nil }
+            let yDistance = max(top - point.y, point.y - bottom, 0)
+            return (node, xDistance + yDistance)
+        }.min { $0.distance < $1.distance }
+        guard let target else { return }
+        DesignTokens.selectionTick()
+        selectedNode = target.node
     }
 
     private func relatedNodes(for id: String?, links: [PlacedFlowLink]) -> Set<String> {
@@ -218,28 +233,6 @@ struct NativeFlowChartView: View {
             set.insert(l.target)
         }
         return set
-    }
-
-    private func headerSummary(layout: FlowInfographicLayout) -> some View {
-        let rev = quarter.figure("revenue")
-        let gross = quarter.figure("gross")
-        let net = quarter.figure("net")
-        return HStack(spacing: 10) {
-            if let rev {
-                kpiPill(title: "总营收", value: StatementFormatter.compactFlowValue(rev, currency: quarter.currency, scale: quarter.scale), accent: StatementChartColors.flowRevenue)
-            }
-            if let gross, let rev, rev > 0 {
-                kpiPill(title: "毛利率", value: String(format: "%.1f%%", gross / rev * 100), accent: StatementChartColors.flowProfit)
-            }
-            if let net {
-                let isLoss = net < 0
-                kpiPill(
-                    title: isLoss ? "净亏损" : "净利润",
-                    value: StatementFormatter.compactFlowValue(abs(net), currency: quarter.currency, scale: quarter.scale),
-                    accent: isLoss ? StatementChartColors.loss : StatementChartColors.flowProfit
-                )
-            }
-        }
     }
 
     private func nodeDetailCard(node: PlacedFlowNode, layout: FlowInfographicLayout) -> some View {
@@ -257,7 +250,7 @@ struct NativeFlowChartView: View {
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
             }
             HStack {
-                Text("占营收比例")
+                Text("营收占比")
                     .font(.caption)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                 Spacer()
@@ -301,74 +294,65 @@ struct NativePoolChartView: View {
     let rightHeader: String
     let trendSeries: [CapitalTrendSeries]
     let currentPeriodEnd: String
+    let plotHeight: CGFloat
+    let compact: Bool
     let onSelectPeriod: (String) -> Void
-    @State private var selectedKey: String?
+    @State private var selectedNode: PlacedPoolNode?
+
+    private var selectedKey: String? { selectedNode?.id }
 
     var body: some View {
-        GeometryReader { geo in
-            let width = max(320, geo.size.width - DesignTokens.Layout.horizontalPadding * 2)
-            let layout = PoolModelBuilder.layoutPool(pool, width: width)
-
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
-                    poolHeader
-
-                    Canvas { context, _ in
-                        drawColumnHeaders(in: &context, layout: layout)
-                        drawPoolBands(in: &context, layout: layout)
-                        drawPoolBars(in: &context, layout: layout)
-                        drawPoolLabels(in: &context, layout: layout)
-                    }
-                    .frame(width: layout.width, height: layout.height)
-                    .contentShape(Rectangle())
-                    .onTapGesture { point in
-                        handleTap(at: point, layout: layout)
-                    }
-
-                    if let key = selectedKey,
-                       let node = layout.nodes.first(where: { $0.item.key == key }) {
-                        poolDetailCard(node: node)
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    } else {
-                        hintBar("点按左侧来源或右侧去向可查看构成明细")
-                    }
-
-                    if !trendSeries.isEmpty {
-                        NativeCapitalTrendCard(
-                            seriesList: trendSeries,
-                            currency: pool.currency,
-                            currentPeriodEnd: currentPeriodEnd,
-                            onSelectPeriod: onSelectPeriod
-                        )
-                        .padding(.top, 4)
-                    }
-                }
-                .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-                .padding(.bottom, DesignTokens.Layout.companyDockClearance)
+        VStack(spacing: compact ? 4 : 8) {
+            if !compact {
+                poolHeader
             }
+            GeometryReader { geometry in
+                let layout = PoolModelBuilder.layoutPool(pool, width: geometry.size.width, height: geometry.size.height)
+                let verticalScale = min(1, geometry.size.height / layout.height)
+                Canvas { context, _ in
+                    context.scaleBy(x: 1, y: verticalScale)
+                    drawColumnHeaders(in: &context, layout: layout)
+                    drawPoolBands(in: &context, layout: layout)
+                    drawPoolBars(in: &context, layout: layout)
+                    drawPoolLabels(in: &context, layout: layout)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { point in
+                    handleTap(at: CGPoint(x: point.x, y: point.y / verticalScale), layout: layout)
+                }
+                .popover(item: $selectedNode) { node in
+                    poolDetailCard(node: node)
+                        .frame(minWidth: 240)
+                        .presentationCompactAdaptation(.popover)
+                }
+                .accessibilityLabel("资金流向")
+            }
+            if !trendSeries.isEmpty {
+                NativeCapitalTrendCard(
+                    seriesList: trendSeries,
+                    currency: pool.currency,
+                    currentPeriodEnd: currentPeriodEnd,
+                    plotHeight: plotHeight,
+                    compact: compact,
+                    onSelectPeriod: onSelectPeriod
+                )
+            }
+        }
+        .onChange(of: currentPeriodEnd) { _, _ in
+            selectedNode = nil
         }
     }
 
     private var poolHeader: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(pool.title)
-                    .font(.caption)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                Text(StatementFormatter.compactMoney(pool.total, currency: pool.currency))
-                    .font(.headline.weight(.bold).monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-            }
-            Spacer()
-            HStack(spacing: 12) {
-                Label("\(pool.sources.count) 项来源", systemImage: "arrow.right.circle.fill")
-                    .font(.caption2)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                Label("\(pool.uses.count) 项去向", systemImage: "arrow.left.circle.fill")
-                    .font(.caption2)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-            }
+        VStack(alignment: .leading, spacing: 2) {
+            Text(pool.title)
+                .font(.caption)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+            Text(StatementFormatter.compactMoney(pool.total, currency: pool.currency))
+                .font(.headline.weight(.bold).monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func drawColumnHeaders(in context: inout GraphicsContext, layout: PoolLayout) {
@@ -416,6 +400,17 @@ struct NativePoolChartView: View {
             let midY = n.y + n.h / 2
             let money = StatementFormatter.compactMoney(n.item.value, currency: pool.currency)
             let pct = pool.total > 0 ? "\(Int((n.item.value / pool.total * 100).rounded()))%" : ""
+            let isSource = n.side == .source
+            let x = isSource ? n.x - 8 : n.x + layout.bar + 8
+            let anchor: UnitPoint = isSource ? .trailing : .leading
+
+            if layout.inlineLabels {
+                let label = Text("\(n.item.label)  \(money)")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textPrimary.opacity(alpha))
+                context.draw(context.resolve(label), at: CGPoint(x: x, y: midY), anchor: anchor)
+                continue
+            }
 
             let nameResolved = context.resolve(
                 Text(n.item.label)
@@ -428,33 +423,19 @@ struct NativePoolChartView: View {
                     .foregroundStyle(DesignTokens.Colors.textPrimary.opacity(alpha))
             )
 
-            if n.side == .source {
-                let x = n.x - 8
-                context.draw(nameResolved, at: CGPoint(x: x, y: midY - 8), anchor: .trailing)
-                context.draw(valResolved, at: CGPoint(x: x, y: midY + 9), anchor: .trailing)
-            } else {
-                let x = n.x + layout.bar + 8
-                context.draw(nameResolved, at: CGPoint(x: x, y: midY - 8), anchor: .leading)
-                context.draw(valResolved, at: CGPoint(x: x, y: midY + 9), anchor: .leading)
-            }
+            context.draw(nameResolved, at: CGPoint(x: x, y: midY - 7), anchor: anchor)
+            context.draw(valResolved, at: CGPoint(x: x, y: midY + 7), anchor: anchor)
         }
     }
 
     private func handleTap(at point: CGPoint, layout: PoolLayout) {
-        let hit = layout.nodes.first { n in
-            let rect: CGRect = n.side == .source
-                ? CGRect(x: 0, y: n.y - 20, width: layout.center, height: n.h + 40)
-                : CGRect(x: layout.center + layout.bar, y: n.y - 20, width: layout.width - layout.center, height: n.h + 40)
-            return rect.contains(point)
-        }
-        withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
-            if let hit {
-                selectedKey = (selectedKey == hit.item.key) ? nil : hit.item.key
-                DesignTokens.selectionTick()
-            } else {
-                selectedKey = nil
-            }
-        }
+        let side: PlacedPoolNode.Side = point.x < layout.center + layout.bar / 2 ? .source : .use
+        let hit = layout.nodes
+            .filter { $0.side == side && point.y >= $0.y - 16 && point.y <= $0.y + $0.h + 16 }
+            .min { abs(point.y - $0.y - $0.h / 2) < abs(point.y - $1.y - $1.h / 2) }
+        guard let hit else { return }
+        DesignTokens.selectionTick()
+        selectedNode = hit
     }
 
     private func poolDetailCard(node: PlacedPoolNode) -> some View {
@@ -472,7 +453,7 @@ struct NativePoolChartView: View {
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
             }
             HStack {
-                Text("占\(pool.title)比例")
+                Text("资金占比")
                     .font(.caption)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                 Spacer()
@@ -510,45 +491,6 @@ struct NativePoolChartView: View {
 
 // MARK: - 通用辅助组件
 
-private func kpiPill(title: String, value: String, accent: Color) -> some View {
-    VStack(alignment: .leading, spacing: 3) {
-        HStack(spacing: 5) {
-            Circle().fill(accent).frame(width: 6, height: 6)
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-        }
-        Text(value)
-            .font(.footnote.weight(.semibold).monospacedDigit())
-            .foregroundStyle(DesignTokens.Colors.textPrimary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, 10)
-    .padding(.vertical, 8)
-    .background(
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(DesignTokens.Colors.card)
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.5)
-            )
-    )
-}
-
-private func hintBar(_ text: String) -> some View {
-    HStack(spacing: 6) {
-        Image(systemName: "hand.tap")
-            .font(.caption2)
-        Text(text)
-            .font(.caption2)
-    }
-    .foregroundStyle(DesignTokens.Colors.textTertiary)
-    .frame(maxWidth: .infinity, alignment: .center)
-    .padding(.vertical, 6)
-}
-
 private func emptyState(_ message: String) -> some View {
     Text(message)
         .font(.footnote)
@@ -558,17 +500,10 @@ private func emptyState(_ message: String) -> some View {
 
 // MARK: - 3. 利润表下方：原生 Swift Charts 季度营收堆叠柱状图 + 同比/环比折线
 
-private struct NativeRevenueTrendCard: View {
-    enum GrowthBasis: String, CaseIterable {
-        case yoy = "同比"
-        case qoq = "环比"
-        var lag: Int { self == .yoy ? 4 : 1 }
-    }
-
+private struct NativeRevenueTrendChart: View {
     struct BarSlice: Identifiable {
         let id: String
         let periodEnd: String
-        let periodLabel: String
         let segmentName: String
         let slot: Int
         let value: Double
@@ -583,12 +518,14 @@ private struct NativeRevenueTrendCard: View {
     }
 
     let history: RevenueHistoryDTO
+    let revenueSegments: [String: [StatementRevenueSegment]]
     let currentPeriodEnd: String
     let availablePeriods: Set<String>
-    let externalComparison: StatementComparison?
+    let comparison: StatementComparison?
+    let plotHeight: CGFloat
+    let compact: Bool
+    let narrow: Bool
     let onSelectPeriod: (String) -> Void
-
-    @State private var basis: GrowthBasis = .yoy
 
     private var sortedAll: [RevenueHistoryQuarterDTO] {
         history.quarters.sorted { $0.periodEnd < $1.periodEnd }
@@ -598,95 +535,30 @@ private struct NativeRevenueTrendCard: View {
         Array(sortedAll.suffix(5))
     }
 
-    private var currency: String {
-        visibleQuarters.last?.currency ?? "USD"
-    }
-
-    private var scale: Double {
-        visibleQuarters.last?.scale ?? 1
-    }
-
-    private var segmentOrder: [(name: String, slot: Int)] {
-        // 按最新季度的分部降序分配颜色槽位（1:1 对齐上方桑基图 --biz-1..4）
-        let latestSegs = (visibleQuarters.last?.segments ?? [])
-            .filter { $0.numericValue > 0 }
-            .sorted { $0.numericValue > $1.numericValue }
-        if latestSegs.count >= 2 {
-            var list: [(String, Int)] = latestSegs.prefix(4).enumerated().map { ($0.element.name, $0.offset + 1) }
-            if latestSegs.count > 4 { list.append(("其他业务", 0)) }
-            return list
-        }
-        return [("总营收", 0)]
-    }
-
     private var barSlices: [BarSlice] {
-        let order = segmentOrder
-        let keptNames = Set(order.map(\.name))
-        let slotMap = Dictionary(uniqueKeysWithValues: order.map { ($0.name, $0.slot) })
-        var out: [BarSlice] = []
-
-        for q in visibleQuarters {
-            let pLabel = shortQuarterLabel(q.periodEnd)
-            let segs = (q.segments ?? []).filter { $0.numericValue > 0 }
-            if order.count > 1 && segs.count >= 2 {
-                var matchedSum = 0.0
-                var otherSum = 0.0
-                for s in segs {
-                    if keptNames.contains(s.name) {
-                        out.append(BarSlice(
-                            id: "\(q.periodEnd)-\(s.name)",
-                            periodEnd: q.periodEnd,
-                            periodLabel: pLabel,
-                            segmentName: s.name,
-                            slot: slotMap[s.name] ?? 0,
-                            value: s.numericValue * q.scale
-                        ))
-                        matchedSum += s.numericValue
-                    } else {
-                        otherSum += s.numericValue
-                    }
-                }
-                if otherSum > 0 {
-                    out.append(BarSlice(
-                        id: "\(q.periodEnd)-other",
-                        periodEnd: q.periodEnd,
-                        periodLabel: pLabel,
-                        segmentName: "其他业务",
-                        slot: 0,
-                        value: otherSum * q.scale
-                    ))
-                } else if matchedSum == 0 {
-                    out.append(BarSlice(
-                        id: "\(q.periodEnd)-total",
-                        periodEnd: q.periodEnd,
-                        periodLabel: pLabel,
-                        segmentName: "总营收",
-                        slot: 0,
-                        value: q.numericRevenue * q.scale
-                    ))
-                }
-            } else {
-                out.append(BarSlice(
-                    id: "\(q.periodEnd)-total",
-                    periodEnd: q.periodEnd,
-                    periodLabel: pLabel,
-                    segmentName: "总营收",
-                    slot: 0,
-                    value: q.numericRevenue * q.scale
-                ))
+        visibleQuarters.flatMap { quarter -> [BarSlice] in
+            let period = quarter.periodEnd
+            let segments = revenueSegments[period] ?? []
+            if segments.isEmpty {
+                return [
+                    BarSlice(id: period, periodEnd: period, segmentName: "总营收", slot: 0,
+                             value: quarter.numericRevenue * quarter.scale)
+                ]
+            }
+            return segments.sorted { $0.colorSlot < $1.colorSlot }.map { segment in
+                BarSlice(id: "\(period):\(segment.id)", periodEnd: period, segmentName: segment.name,
+                         slot: segment.colorSlot, value: segment.value)
             }
         }
-        return out
     }
 
     private var summaries: [QuarterSummary] {
         let all = sortedAll
-        let lag = effectiveBasis.lag
         let offset = max(0, all.count - visibleQuarters.count)
         return visibleQuarters.enumerated().map { idx, q in
             let globalIdx = offset + idx
             var pct: Double? = nil
-            if globalIdx >= lag {
+            if let lag = comparison?.rawValue, globalIdx >= lag {
                 let prev = all[globalIdx - lag].numericRevenue * all[globalIdx - lag].scale
                 let curr = q.numericRevenue * q.scale
                 if prev > 0 {
@@ -702,105 +574,37 @@ private struct NativeRevenueTrendCard: View {
         }
     }
 
-    private var effectiveBasis: GrowthBasis {
-        let preferred: GrowthBasis = externalComparison == .quarterOverQuarter ? .qoq : (externalComparison == .yearOverYear ? .yoy : basis)
-        if preferred == .yoy && sortedAll.count < 5 { return .qoq }
-        return preferred
-    }
-
     private var maxRevenue: Double {
         max(1, summaries.map(\.total).max() ?? 1)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("季度营收趋势")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    if let latest = summaries.last, let g = latest.growthPct {
-                        HStack(spacing: 6) {
-                            Text("最新\(effectiveBasis.rawValue)")
-                                .font(.caption2)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            Text(String(format: "%@%.1f%%", g >= 0 ? "+" : "", g))
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(g >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
-                        }
-                    }
-                }
-                Spacer()
-                if sortedAll.count >= 5 {
-                    HStack(spacing: 2) {
-                        ForEach(GrowthBasis.allCases, id: \.self) { opt in
-                            Button {
-                                DesignTokens.selectionTick()
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                                    basis = opt
-                                }
-                            } label: {
-                                Text(opt.rawValue)
-                                    .font(.caption2.weight(basis == opt ? .semibold : .regular))
-                                    .foregroundStyle(basis == opt ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        Capsule(style: .continuous)
-                                            .fill(basis == opt ? DesignTokens.Colors.elevated : .clear)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(2)
-                    .background(Capsule(style: .continuous).fill(DesignTokens.Colors.canvas.opacity(0.6)))
-                }
-            }
-
-            // 图例
-            if segmentOrder.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(segmentOrder, id: \.name) { item in
-                            HStack(spacing: 4) {
-                                RoundedRectangle(cornerRadius: 2)
-                                    .fill(StatementChartColors.bizColor(slot: item.slot))
-                                    .frame(width: 8, height: 8)
-                                Text(item.name)
-                                    .font(.caption2)
-                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Swift Charts 堆叠柱状图 + 顶部数值/增速标注
+        let axisLabelWidth: CGFloat = narrow ? 30 : 42
+        let quarters = summaries
+        VStack(alignment: .leading, spacing: 3) {
             Chart {
                 ForEach(barSlices) { slice in
-                    let isCurrent = slice.periodEnd == currentPeriodEnd
                     BarMark(
-                        x: .value("季度", slice.periodLabel),
+                        x: .value("季度", slice.periodEnd),
                         y: .value("营收", slice.value),
                         width: .ratio(0.54)
                     )
-                    .foregroundStyle(StatementChartColors.bizColor(slot: slice.slot).opacity(isCurrent ? 0.96 : 0.62))
-                    .cornerRadius(3)
+                    .foregroundStyle(StatementChartColors.bizColor(slot: slice.slot))
+                    .accessibilityLabel(Text(slice.segmentName))
                 }
 
                 // 增长率折线（映射到柱状图上半区视觉轨道，清晰对比趋势）
-                let validGrowths = summaries.compactMap(\.growthPct)
+                let validGrowths = quarters.compactMap(\.growthPct)
                 if validGrowths.count >= 2 {
                     let minG = min(validGrowths.min() ?? 0, 0)
                     let maxG = max(validGrowths.max() ?? 10, 10)
                     let spanG = max(1, maxG - minG)
-                    ForEach(summaries) { item in
+                    ForEach(Array(quarters.enumerated()), id: \.element.id) { index, item in
                         if let g = item.growthPct {
                             let mappedY = maxRevenue * (0.28 + 0.64 * ((g - minG) / spanG))
+                            let growthLabel = String(format: "%@%.0f%%", g >= 0 ? "+" : "", g)
                             LineMark(
-                                x: .value("季度", item.periodLabel),
+                                x: .value("季度", item.periodEnd),
                                 y: .value("增速", mappedY)
                             )
                             .foregroundStyle(DesignTokens.Colors.textPrimary.opacity(0.9))
@@ -808,20 +612,33 @@ private struct NativeRevenueTrendCard: View {
                             .interpolationMethod(.monotone)
 
                             PointMark(
-                                x: .value("季度", item.periodLabel),
+                                x: .value("季度", item.periodEnd),
                                 y: .value("增速", mappedY)
                             )
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                             .symbolSize(24)
-                            .annotation(position: .top, spacing: 3) {
-                                Text(String(format: "%@%.0f%%", g >= 0 ? "+" : "", g))
-                                    .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
-                                    .foregroundStyle(g >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
+                            .accessibilityLabel(Text("营收增速"))
+                            .accessibilityValue(Text(growthLabel))
+
+                            if !narrow || (quarters.count - 1 - index).isMultiple(of: 2) {
+                                PointMark(
+                                    x: .value("季度", item.periodEnd),
+                                    y: .value("标签位置", max(mappedY, item.total))
+                                )
+                                .foregroundStyle(.clear)
+                                .symbolSize(0)
+                                .accessibilityHidden(true)
+                                .annotation(position: .top, spacing: 3) {
+                                    Text(growthLabel)
+                                        .font(.system(size: narrow ? 8 : 9.5, weight: .semibold).monospacedDigit())
+                                        .foregroundStyle(g >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
+                                }
                             }
                         }
                     }
                 }
             }
+            .chartXScale(domain: quarters.map(\.periodEnd))
             .chartYScale(domain: 0...(maxRevenue * 1.24))
             .chartYAxis {
                 AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
@@ -830,44 +647,34 @@ private struct NativeRevenueTrendCard: View {
                     if let num = value.as(Double.self) {
                         AxisValueLabel {
                             Text(shortAxisMoney(num))
-                                .font(.system(size: 10).monospacedDigit())
+                                .font(.system(size: narrow ? 8 : 10).monospacedDigit())
                                 .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(width: axisLabelWidth, alignment: .trailing)
                         }
                     }
                 }
             }
-            .chartXAxis {
-                AxisMarks { value in
-                    if let label = value.as(String.self) {
-                        let isCurrent = summaries.first(where: { $0.periodLabel == label })?.periodEnd == currentPeriodEnd
-                        AxisValueLabel {
-                            Text(label)
-                                .font(.system(size: 10.5, weight: isCurrent ? .semibold : .regular).monospacedDigit())
-                                .foregroundStyle(isCurrent ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
-                        }
-                    }
-                }
-            }
-            .frame(height: 196)
+            .chartXAxis(.hidden)
+            .frame(height: plotHeight)
             .chartOverlay { proxy in
                 GeometryReader { geo in
                     Rectangle().fill(.clear).contentShape(Rectangle())
                         .onTapGesture { location in
                             guard let plotFrame = proxy.plotFrame else { return }
                             let x = location.x - geo[plotFrame].origin.x
-                            if let label: String = proxy.value(atX: x),
-                               let matched = summaries.first(where: { $0.periodLabel == label }),
-                               availablePeriods.contains(matched.periodEnd) {
+                            if let period: String = proxy.value(atX: x), availablePeriods.contains(period) {
                                 DesignTokens.selectionTick()
-                                onSelectPeriod(matched.periodEnd)
+                                onSelectPeriod(period)
                             }
                         }
                 }
             }
 
             // 底部季度金额摘要行
-            HStack(spacing: 4) {
-                ForEach(summaries) { item in
+            HStack(spacing: narrow ? 2 : 4) {
+                ForEach(quarters) { item in
                     let isCurrent = item.periodEnd == currentPeriodEnd
                     let canPick = availablePeriods.contains(item.periodEnd)
                     Button {
@@ -878,16 +685,18 @@ private struct NativeRevenueTrendCard: View {
                     } label: {
                         VStack(spacing: 2) {
                             Text(item.periodLabel)
-                                .font(.system(size: 9.5).monospacedDigit())
+                                .font(.system(size: narrow ? 8.5 : 9.5).monospacedDigit())
                                 .foregroundStyle(isCurrent ? DesignTokens.Colors.techCyan : DesignTokens.Colors.textTertiary)
-                            Text(StatementFormatter.compactMoney(item.total, currency: currency).replacingOccurrences(of: "美元", with: ""))
-                                .font(.system(size: 10.5, weight: isCurrent ? .bold : .medium).monospacedDigit())
-                                .foregroundStyle(isCurrent ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
+                            Text(StatementFormatter.compactMoney(item.total, showsCurrency: false))
+                                .font(.system(size: narrow ? 8 : 10.5, weight: isCurrent ? .bold : .medium).monospacedDigit())
+                                .foregroundStyle(isCurrent ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.65)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
+                        .padding(.vertical, compact ? 2 : 5)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(isCurrent ? DesignTokens.Colors.elevated : .clear)
@@ -897,16 +706,8 @@ private struct NativeRevenueTrendCard: View {
                     .disabled(!canPick)
                 }
             }
+            .padding(.leading, axisLabelWidth + 3)
         }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
-                .fill(DesignTokens.Colors.card)
-                .overlay(
-                    RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
-                        .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.5)
-                )
-        )
     }
 }
 
@@ -930,6 +731,8 @@ private struct NativeCapitalTrendCard: View {
     let seriesList: [CapitalTrendSeries]
     let currency: String
     let currentPeriodEnd: String
+    let plotHeight: CGFloat
+    let compact: Bool
     let onSelectPeriod: (String) -> Void
 
     @State private var selectedSeriesId: String = ""
@@ -945,38 +748,35 @@ private struct NativeCapitalTrendCard: View {
             let maxVal = max(0, values.max() ?? 1)
             let pad = max(abs(maxVal), abs(minVal)) * 0.22
 
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
+            VStack(alignment: .leading, spacing: compact ? 3 : 8) {
+                if seriesList.count > 1 {
+                    HStack(spacing: 2) {
+                        ForEach(seriesList) { s in
+                            let active = s.id == series.id
+                            Button {
+                                DesignTokens.selectionTick()
+                                selectedSeriesId = s.id
+                            } label: {
+                                Text(s.title)
+                                    .font(.caption2.weight(active ? .semibold : .regular))
+                                    .foregroundStyle(active ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(active ? DesignTokens.Colors.elevated : .clear)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(active ? .isSelected : [])
+                        }
+                    }
+                    .padding(2)
+                    .background(Capsule(style: .continuous).fill(DesignTokens.Colors.canvas.opacity(0.6)))
+                } else {
                     Text(series.title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    Spacer()
-                    if seriesList.count > 1 {
-                        HStack(spacing: 2) {
-                            ForEach(seriesList) { s in
-                                let active = s.id == series.id
-                                Button {
-                                    DesignTokens.selectionTick()
-                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
-                                        selectedSeriesId = s.id
-                                    }
-                                } label: {
-                                    Text(s.title)
-                                        .font(.caption2.weight(active ? .semibold : .regular))
-                                        .foregroundStyle(active ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(
-                                            Capsule(style: .continuous)
-                                                .fill(active ? DesignTokens.Colors.elevated : .clear)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(2)
-                        .background(Capsule(style: .continuous).fill(DesignTokens.Colors.canvas.opacity(0.6)))
-                    }
                 }
 
                 Chart {
@@ -1028,7 +828,7 @@ private struct NativeCapitalTrendCard: View {
                         }
                     }
                 }
-                .frame(height: 176)
+                .frame(height: plotHeight)
                 .chartOverlay { proxy in
                     GeometryReader { geo in
                         Rectangle().fill(.clear).contentShape(Rectangle())
@@ -1043,8 +843,9 @@ private struct NativeCapitalTrendCard: View {
                             }
                     }
                 }
+                .id(series.id)
             }
-            .padding(14)
+            .padding(compact ? 6 : 12)
             .background(
                 RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
                     .fill(DesignTokens.Colors.card)
@@ -1053,11 +854,6 @@ private struct NativeCapitalTrendCard: View {
                             .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.5)
                     )
             )
-            .onAppear {
-                if selectedSeriesId.isEmpty, let first = seriesList.first {
-                    selectedSeriesId = first.id
-                }
-            }
         }
     }
 }

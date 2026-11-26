@@ -102,6 +102,96 @@ struct BusinessFlowQuarterDTO: Decodable {
     }
 }
 
+struct StatementRevenueSegment {
+    let id: String
+    let name: String
+    let value: Double
+    var colorSlot = 0
+    var details: [(String, Double)] = []
+}
+
+enum StatementRevenueSegments {
+    static func byPeriod(
+        flow: [BusinessFlowQuarterDTO],
+        history: [RevenueHistoryQuarterDTO]
+    ) -> [String: [StatementRevenueSegment]] {
+        let historyByPeriod = Dictionary(uniqueKeysWithValues: history.map { ($0.periodEnd, $0) })
+        var splits = historyByPeriod.mapValues { quarter in
+            let segments = (quarter.segments ?? []).map {
+                StatementRevenueSegment(id: $0.id, name: $0.name, value: $0.numericValue * quarter.scale)
+            }
+            return grouped(segments, total: quarter.numericRevenue * quarter.scale)
+        }
+
+        for quarter in flow {
+            guard let total = quarter.figure("revenue").map({ $0 * quarter.scale }) else { continue }
+            let disclosed = flowSegments(quarter, total: total)
+            if !disclosed.isEmpty {
+                splits[quarter.periodEnd] = disclosed
+            } else if let published = historyByPeriod[quarter.periodEnd],
+                      published.currency != quarter.currency || !reconciles(published.numericRevenue * published.scale, total: total) {
+                splits.removeValue(forKey: quarter.periodEnd)
+            }
+        }
+
+        var slots: [String: Int] = [:]
+        return splits.sorted { $0.key > $1.key }.reduce(into: [:]) { result, entry in
+            result[entry.key] = entry.value.map { segment in
+                guard segment.details.isEmpty else { return segment }
+                let name = segment.name.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+                let nextSlot = slots.count + 1
+                let slot = slots[name, default: nextSlot]
+                slots[name] = slot
+                var colored = segment
+                colored.colorSlot = slot
+                return colored
+            }
+        }
+    }
+
+    private static func flowSegments(_ quarter: BusinessFlowQuarterDTO, total: Double) -> [StatementRevenueSegment] {
+        if let breakdown = quarter.revenueBreakdowns?.first(where: \.complete) {
+            let roots = breakdown.nodes.filter { $0.parentId == nil }.compactMap { node in
+                node.revenue?.numericValue.map {
+                    StatementRevenueSegment(id: node.id, name: node.name, value: $0 * quarter.scale)
+                }
+            }
+            let segments = grouped(roots, total: total)
+            if !segments.isEmpty { return segments }
+        }
+        guard quarter.segmentsComplete == true else { return [] }
+        let segments = (quarter.segments ?? []).compactMap { segment in
+            segment.revenue?.numericValue.map {
+                StatementRevenueSegment(id: segment.id, name: segment.name, value: $0 * quarter.scale)
+            }
+        }
+        return grouped(segments, total: total)
+    }
+
+    private static func grouped(_ segments: [StatementRevenueSegment], total: Double) -> [StatementRevenueSegment] {
+        let sorted = segments.filter { $0.value > 0 }.sorted {
+            if $0.value == $1.value { return $0.id < $1.id }
+            return $0.value > $1.value
+        }
+        guard sorted.count >= 2, reconciles(sorted.reduce(0) { $0 + $1.value }, total: total) else { return [] }
+        let rest = sorted.dropFirst(4)
+        let leading = Array(sorted.prefix(4))
+        guard !rest.isEmpty else { return leading }
+        return leading + [
+            StatementRevenueSegment(
+                id: "grouped-other",
+                name: "其他业务",
+                value: rest.reduce(0) { $0 + $1.value },
+                details: rest.map { ($0.name, $0.value) }
+            )
+        ]
+    }
+
+    private static func reconciles(_ amount: Double, total: Double) -> Bool {
+        abs(amount - total) <= max(1, abs(total) * 1e-9)
+    }
+}
+
 // MARK: - 2. 资金结构 Capital API DTO (/api/business/v1/companies/:ticker/capital)
 
 struct CapitalAPIResponse: Decodable {
@@ -187,11 +277,11 @@ enum StatementFormatter {
         }
     }
 
-    static func compactMoney(_ baseAmount: Double, currency: String = "USD") -> String {
+    static func compactMoney(_ baseAmount: Double, currency: String = "USD", showsCurrency: Bool = true) -> String {
         guard baseAmount.isFinite else { return "—" }
         let sign = baseAmount < 0 ? "−" : ""
         let absVal = abs(baseAmount)
-        let unit = currencyWord(currency)
+        let unit = showsCurrency ? currencyWord(currency) : ""
         if absVal >= 1e12 {
             return "\(sign)\(formatDecimal(absVal / 1e12))万亿\(unit)"
         }
@@ -359,8 +449,10 @@ struct PlacedFlowNode: Identifiable {
     let side: FlowLabelSide
     var x: CGFloat
     var y: CGFloat
-    let h: CGFloat
-    let stackedLines: [StackedLabelLine]
+    var h: CGFloat
+    var stackedLines: [StackedLabelLine]
+
+    var labelHeight: CGFloat { stackedLines.reduce(0) { $0 + $1.advance } }
 }
 
 struct PlacedFlowLink: Identifiable {
@@ -381,6 +473,7 @@ struct FlowInfographicLayout {
     let width: CGFloat
     let height: CGFloat
     let nodeWidth: CGFloat
+    let labelGap: CGFloat
     let nodes: [PlacedFlowNode]
     let links: [PlacedFlowLink]
     let revenueValue: Double
@@ -404,69 +497,33 @@ enum StatementGraphBuilder {
         "net": "净利润",
     ]
 
-    static func buildFlowGraph(from quarter: BusinessFlowQuarterDTO) -> FinancialGraphModel {
+    static func buildFlowGraph(from quarter: BusinessFlowQuarterDTO, segments: [StatementRevenueSegment]) -> FinancialGraphModel {
         let net = quarter.figure("net") ?? 0
-        if net < 0, let deficit = buildDeficitGraph(from: quarter) {
+        if net < 0, let deficit = buildDeficitGraph(from: quarter, segments: segments) {
             return deficit
         }
-        return buildPositiveGraph(from: quarter)
+        return buildPositiveGraph(from: quarter, segments: segments)
     }
 
-    private static func appendTopSegments(
-        quarter: BusinessFlowQuarterDTO,
-        revenue: Double,
-        revenueDepth: Int,
+    private static func appendSegments(
+        _ segments: [StatementRevenueSegment],
+        scale: Double,
         nodes: inout [SankeyNodeModel],
         links: inout [SankeyLinkModel]
     ) {
-        // 优先取完整的 revenueBreakdowns 顶级分部，否则回退到 segments
-        var segItems: [(id: String, name: String, value: Double)] = []
-        if let breakdown = quarter.revenueBreakdowns?.first(where: { $0.complete }) {
-            let roots = breakdown.nodes.filter { $0.parentId == nil }
-            for r in roots {
-                if let val = r.revenue?.numericValue, val > 0 {
-                    segItems.append((r.id, r.name, val))
-                }
-            }
-        } else if quarter.segmentsComplete == true, let segments = quarter.segments {
-            for s in segments {
-                if let val = s.revenue?.numericValue, val > 0 {
-                    segItems.append((s.id, s.name, val))
-                }
-            }
-        }
-
-        guard segItems.count >= 2 else { return }
-        let sumSeg = segItems.reduce(0) { $0 + $1.value }
-        let tolerance = max(1e-3, revenue * 0.02)
-        guard abs(sumSeg - revenue) <= tolerance else { return }
-
-        // 按金额降序，最多展示前 4 个分部，其余归入“其他业务”保持手机端可读性
-        let sorted = segItems.sorted { $0.value > $1.value }
-        let kept = Array(sorted.prefix(4))
-        let rest = Array(sorted.dropFirst(4))
-        for (idx, item) in kept.enumerated() {
-            let nodeId = "segment:\(item.id)"
+        for segment in segments {
+            let nodeId = "segment:\(segment.id)"
+            let value = segment.value / scale
             nodes.append(SankeyNodeModel(
-                id: nodeId, label: item.name, metric: nil, segmentSlot: idx + 1,
-                depth: revenueDepth - 1, expense: false, loss: false, credit: false,
-                value: item.value, details: []
+                id: nodeId, label: segment.name, metric: nil, segmentSlot: segment.colorSlot,
+                depth: -1, expense: false, loss: false, credit: false,
+                value: value, details: segment.details.map { ($0.0, $0.1 / scale) }
             ))
-            links.append(SankeyLinkModel(source: nodeId, target: "revenue", value: item.value))
-        }
-        if !rest.isEmpty {
-            let otherVal = rest.reduce(0) { $0 + $1.value }
-            let nodeId = "segment:other"
-            nodes.append(SankeyNodeModel(
-                id: nodeId, label: "其他业务", metric: nil, segmentSlot: 0,
-                depth: revenueDepth - 1, expense: false, loss: false, credit: false,
-                value: otherVal, details: rest.map { ($0.name, $0.value) }
-            ))
-            links.append(SankeyLinkModel(source: nodeId, target: "revenue", value: otherVal))
+            links.append(SankeyLinkModel(source: nodeId, target: "revenue", value: value))
         }
     }
 
-    private static func buildPositiveGraph(from q: BusinessFlowQuarterDTO) -> FinancialGraphModel {
+    private static func buildPositiveGraph(from q: BusinessFlowQuarterDTO, segments: [StatementRevenueSegment]) -> FinancialGraphModel {
         guard let revenue = q.figure("revenue"), revenue > 0 else {
             return FinancialGraphModel(nodes: [], links: [], isDeficit: false)
         }
@@ -481,7 +538,7 @@ enum StatementGraphBuilder {
         }
 
         addNode("revenue", label: "营收", metric: "revenue", depth: 0, value: revenue)
-        appendTopSegments(quarter: q, revenue: revenue, revenueDepth: 0, nodes: &nodes, links: &links)
+        appendSegments(segments, scale: q.scale, nodes: &nodes, links: &links)
 
         // 金融/保险模型
         if q.incomeModel == "financial" || q.incomeModel == "insurance" {
@@ -614,7 +671,7 @@ enum StatementGraphBuilder {
     }
 
     /// 亏损季度流向图（1:1 对应 Web 端 deficitFinancialGraph：营收 + 净亏损共同支付各项成本与费用）
-    private static func buildDeficitGraph(from q: BusinessFlowQuarterDTO) -> FinancialGraphModel? {
+    private static func buildDeficitGraph(from q: BusinessFlowQuarterDTO, segments: [StatementRevenueSegment]) -> FinancialGraphModel? {
         guard let revenue = q.figure("revenue"), revenue > 0,
               let net = q.figure("net"), net < 0 else { return nil }
         let tol = max(1e-3, revenue * 0.005)
@@ -782,20 +839,22 @@ enum StatementGraphBuilder {
             copy.depth = placed[n.id] ?? 0
             return copy
         }
-        appendTopSegments(quarter: q, revenue: revenue, revenueDepth: 0, nodes: &nodes, links: &links)
+        appendSegments(segments, scale: q.scale, nodes: &nodes, links: &links)
         let connected = nodes.filter { n in links.contains { $0.source == n.id || $0.target == n.id } }
         return FinancialGraphModel(nodes: connected, links: links, isDeficit: true)
     }
 
-    // MARK: 手机端窄屏自适应布局（1:1 对应 FlowChart.tsx inlineLayout + layoutInfographic）
+    // MARK: 按视口和标签尺寸拟合利润流向图
 
     static func layoutFlow(
         graph: FinancialGraphModel,
         containerWidth: CGFloat,
+        containerHeight: CGFloat,
+        preferredLabelScale: CGFloat,
         currency: String,
         scale: Double
     ) -> FlowInfographicLayout? {
-        guard !graph.nodes.isEmpty, !graph.links.isEmpty, containerWidth > 100 else { return nil }
+        guard !graph.nodes.isEmpty, !graph.links.isEmpty, containerWidth > 100, containerHeight > 0 else { return nil }
 
         let depths = Array(Set(graph.nodes.map(\.depth))).sorted()
         let colCount = max(1, depths.count)
@@ -804,185 +863,243 @@ enum StatementGraphBuilder {
         let revenueValue = revenueNode?.value ?? graph.nodes.map(\.value).max() ?? 1
         let revenueCol = revenueNode.flatMap { colOf[$0.depth] } ?? 0
 
-        let nodeWidth: CGFloat = 10
-        let minStep: CGFloat = colCount >= 5 ? 86 : 78
-        let margin: CGFloat = 48
-        let usableWidth = max(containerWidth - margin * 2 - nodeWidth, CGFloat(max(1, colCount - 1)) * minStep)
-        let step = colCount > 1 ? usableWidth / CGFloat(colCount - 1) : usableWidth
-        let labelGap: CGFloat = 8
-        let stackWidth = max(62, min(step - labelGap, 108))
-        let revenueHeight: CGFloat = 176
-        let maxVal = max(revenueValue, graph.nodes.map(\.value).max() ?? 1, 1e-9)
-        let pxPerUnit = revenueHeight / CGFloat(maxVal)
+        let nodeWidth = min(12, max(7, containerWidth / 52))
+        let edge = min(74, containerWidth / CGFloat(colCount) / 2)
+        let step = (containerWidth - edge * 2) / CGFloat(max(1, colCount - 1))
+        let stackWidth = min(edge * 2 - 4, step - 4)
+        let labelScale = min(1.3, preferredLabelScale * (containerWidth >= 560 ? 1.1 : 1), max(0.76, stackWidth / 55))
+        var labelGap: CGFloat = containerHeight < 200 ? 3 : 5
+        var columnGap = min(14, max(6, containerHeight * 0.025))
+        let showsShare = containerWidth >= 560 && containerHeight >= 350
+        let maxValue = max(revenueValue, graph.nodes.map(\.value).max() ?? 1, 1e-9)
+        let incoming = Dictionary(grouping: graph.links, by: \.target)
+        let outgoing = Dictionary(grouping: graph.links, by: \.source)
 
-        func makeStackedLines(for node: SankeyNodeModel) -> [StackedLabelLine] {
-            let valText = StatementFormatter.compactFlowValue(node.value, currency: currency, scale: scale)
-            let pct = revenueValue > 0 && node.id != "revenue" ? String(format: "%.0f%%", node.value / revenueValue * 100) : nil
-            let nameLines = StatementFormatter.wrapText(node.label, maxWidth: stackWidth, size: 11.5, bold: false)
-            var out: [StackedLabelLine] = nameLines.map {
-                StackedLabelLine(content: $0, kind: .name, size: 11.5, advance: 14.5)
+        func fittedSize(_ text: String, preferred: CGFloat, bold: Bool = false) -> CGFloat {
+            let width = StatementFormatter.estimateTextWidth(text, size: preferred, bold: bold)
+            return preferred * min(1, stackWidth / max(1, width))
+        }
+
+        func makeStackedLines(for node: SankeyNodeModel, compact: Bool = false) -> [StackedLabelLine] {
+            let valText = StatementFormatter.compactMoney(node.value * scale, currency: currency, showsCurrency: false)
+            let textScale = compact ? min(0.86, labelScale) : labelScale
+            let spacing: CGFloat = compact ? 1 : 2
+            let nameSize = 11.5 * textScale
+            let nameLines = StatementFormatter.wrapText(node.label, maxWidth: stackWidth, size: nameSize, bold: false)
+            let withShare = showsShare && !compact
+            let nameLineLimit = withShare ? nameLines.count : (compact ? 1 : 2)
+            var out: [StackedLabelLine] = nameLines.prefix(nameLineLimit).enumerated().map { index, line in
+                let truncated = index == nameLineLimit - 1 && nameLines.count > nameLineLimit
+                let label = truncated ? line + "…" : line
+                let size = fittedSize(label, preferred: nameSize)
+                return StackedLabelLine(content: label, kind: .name, size: size, advance: nameSize + spacing)
             }
-            let valSize: CGFloat = node.id == "net" ? 13.5 : 12.5
-            out.append(StackedLabelLine(content: valText, kind: .value, size: valSize, advance: valSize + 3.5))
-            if let pct {
-                out.append(StackedLabelLine(content: pct, kind: .share, size: 10.5, advance: 13.5))
+            let valSize = (node.id == "net" ? 13.5 : 12.5) * textScale
+            out.append(StackedLabelLine(content: valText, kind: .value, size: fittedSize(valText, preferred: valSize, bold: true), advance: valSize + spacing))
+            if withShare && revenueValue > 0 && node.id != "revenue" {
+                let pct = String(format: "%.0f%%", node.value / revenueValue * 100)
+                let shareSize = 10.5 * labelScale
+                out.append(StackedLabelLine(content: pct, kind: .share, size: shareSize, advance: shareSize + 2))
             }
             return out
         }
 
-        func labelBlockHeight(_ lines: [StackedLabelLine]) -> CGFloat {
-            6 + lines.reduce(0) { $0 + $1.advance }
-        }
-
-        var placedNodes: [PlacedFlowNode] = graph.nodes.map { n in
+        var templates: [PlacedFlowNode] = graph.nodes.map { n in
             let col = colOf[n.depth] ?? 0
             let tone: FlowTone = n.loss ? .loss : n.credit ? .source : n.expense ? .expense : (n.segmentSlot != nil || n.id == "revenue" || col < revenueCol) ? .source : .profit
-            let deficitSource = tone == .loss && !graph.links.contains(where: { $0.target == n.id })
+            let deficitSource = tone == .loss && incoming[n.id] == nil
             let side: FlowLabelSide = (tone == .expense || deficitSource) ? .bottom : .top
             let lines = makeStackedLines(for: n)
             return PlacedFlowNode(
                 id: n.id, node: n, column: col, tone: tone, side: side,
-                x: margin + CGFloat(col) * step,
+                x: edge + CGFloat(col) * step - nodeWidth / 2,
                 y: 0,
-                h: max(4, CGFloat(n.value) * pxPerUnit),
+                h: 0,
                 stackedLines: lines
             )
         }
 
-        var idxById = Dictionary(uniqueKeysWithValues: placedNodes.enumerated().map { ($0.element.id, $0.offset) })
+        let idxById = Dictionary(uniqueKeysWithValues: templates.enumerated().map { ($0.element.id, $0.offset) })
+        let columns = Dictionary(grouping: templates, by: \.column)
+        let outgoingByTone = outgoing.mapValues { links in
+            links.sorted { a, b in
+                let aExpense = templates[idxById[a.target]!].tone == .expense
+                let bExpense = templates[idxById[b.target]!].tone == .expense
+                return !aExpense && bExpense
+            }
+        }
+
         func gapBetween(_ a: PlacedFlowNode, _ b: PlacedFlowNode) -> CGFloat {
-            let base: CGFloat = 18
-            return base
-                + (a.side == .bottom ? labelBlockHeight(a.stackedLines) : 0)
-                + (b.side == .top ? labelBlockHeight(b.stackedLines) : 0)
+            columnGap
+                + (a.side == .bottom ? labelGap + a.labelHeight : 0)
+                + (b.side == .top ? labelGap + b.labelHeight : 0)
         }
 
-        func resolveColumn(_ ids: [String], ideal: [String: CGFloat], recentre: Bool) {
-            var cursor: CGFloat = -.greatestFiniteMagnitude
-            for (i, id) in ids.enumerated() {
-                guard let idx = idxById[id] else { continue }
-                let want = ideal[id] ?? -.greatestFiniteMagnitude
-                let y = i == 0 ? (want.isFinite ? want : 0) : max(want.isFinite ? want : -.greatestFiniteMagnitude, cursor)
-                placedNodes[idx].y = y
-                if i + 1 < ids.count, let nextIdx = idxById[ids[i + 1]] {
-                    cursor = y + placedNodes[idx].h + gapBetween(placedNodes[idx], placedNodes[nextIdx])
+        func placeNodes(at ribbonHeight: CGFloat) -> (nodes: [PlacedFlowNode], top: CGFloat, height: CGFloat) {
+            let pxPerUnit = ribbonHeight / CGFloat(maxValue)
+            var placedNodes = templates
+            for index in placedNodes.indices {
+                placedNodes[index].h = max(4, CGFloat(placedNodes[index].node.value) * pxPerUnit)
+            }
+
+            func resolveColumn(_ ids: [String], ideal: [String: CGFloat], recentre: Bool) {
+                var cursor: CGFloat = -.greatestFiniteMagnitude
+                for (i, id) in ids.enumerated() {
+                    guard let idx = idxById[id] else { continue }
+                    let want = ideal[id] ?? -.greatestFiniteMagnitude
+                    let y = i == 0 ? (want.isFinite ? want : 0) : max(want.isFinite ? want : -.greatestFiniteMagnitude, cursor)
+                    placedNodes[idx].y = y
+                    if i + 1 < ids.count, let nextIdx = idxById[ids[i + 1]] {
+                        cursor = y + placedNodes[idx].h + gapBetween(placedNodes[idx], placedNodes[nextIdx])
+                    }
+                }
+                guard recentre else { return }
+                let finiteIds = ids.filter { (ideal[$0] ?? .nan).isFinite }
+                guard !finiteIds.isEmpty else { return }
+                let weight = finiteIds.reduce(CGFloat(0)) { $0 + placedNodes[idxById[$1]!].h }
+                guard weight > 0 else { return }
+                let shift = finiteIds.reduce(CGFloat(0)) { sum, id in
+                    let node = placedNodes[idxById[id]!]
+                    return sum + ((ideal[id] ?? node.y) - node.y) * node.h
+                } / weight
+                for id in ids { placedNodes[idxById[id]!].y += shift }
+            }
+
+            // 1. 营收列定位
+            if let revIdx = idxById["revenue"] {
+                placedNodes[revIdx].y = 0
+                var below = placedNodes[revIdx]
+                let peers = (columns[revenueCol] ?? []).filter { $0.id != "revenue" }.map(\.id)
+                for pid in peers {
+                    guard let pIdx = idxById[pid] else { continue }
+                    placedNodes[pIdx].y = below.y + below.h + gapBetween(below, placedNodes[pIdx])
+                    below = placedNodes[pIdx]
                 }
             }
-            guard recentre else { return }
-            let finiteIds = ids.filter { (ideal[$0] ?? .nan).isFinite }
-            guard !finiteIds.isEmpty else { return }
-            let weight = finiteIds.reduce(CGFloat(0)) { $0 + placedNodes[idxById[$1]!].h }
-            guard weight > 0 else { return }
-            let shift = finiteIds.reduce(CGFloat(0)) { sum, id in
-                let node = placedNodes[idxById[id]!]
-                return sum + ((ideal[id] ?? node.y) - node.y) * node.h
-            } / weight
-            for id in ids { placedNodes[idxById[id]!].y += shift }
-        }
 
-        // 1. 营收列定位
-        if let revIdx = idxById["revenue"] {
-            placedNodes[revIdx].y = 0
-            var below = placedNodes[revIdx]
-            let peers = placedNodes.filter { $0.column == revenueCol && $0.id != "revenue" }.map(\.id)
-            for pid in peers {
-                guard let pIdx = idxById[pid] else { continue }
-                placedNodes[pIdx].y = below.y + below.h + gapBetween(below, placedNodes[pIdx])
-                below = placedNodes[pIdx]
-            }
-        }
-
-        // 2. 营收左侧分部列定位
-        if revenueCol > 0 {
-            for c in stride(from: revenueCol - 1, through: 0, by: -1) {
-                var ideal: [String: CGFloat] = [:]
-                let colIds = placedNodes.filter { $0.column == c }.map(\.id)
-                for id in colIds {
-                    let leaving = graph.links.filter { $0.source == id }
-                    guard let widest = leaving.max(by: { $0.value < $1.value }),
-                          let tIdx = idxById[widest.target] else { continue }
-                    let target = placedNodes[tIdx]
-                    let targetIns = graph.links.filter { $0.target == target.id }
-                    let before = targetIns.prefix(while: { $0.source != id }).reduce(CGFloat(0)) { $0 + CGFloat($1.value) * pxPerUnit }
-                    ideal[id] = target.y + before
+            // 2. 营收左侧分部列定位
+            if revenueCol > 0 {
+                for c in stride(from: revenueCol - 1, through: 0, by: -1) {
+                    var ideal: [String: CGFloat] = [:]
+                    let colIds = (columns[c] ?? []).map(\.id)
+                    for id in colIds {
+                        let leaving = outgoing[id] ?? []
+                        guard let widest = leaving.max(by: { $0.value < $1.value }),
+                              let tIdx = idxById[widest.target] else { continue }
+                        let target = placedNodes[tIdx]
+                        let targetIns = incoming[target.id] ?? []
+                        let before = targetIns.prefix(while: { $0.source != id }).reduce(CGFloat(0)) { $0 + CGFloat($1.value) * pxPerUnit }
+                        ideal[id] = target.y + before
+                    }
+                    let sorted = colIds.sorted { (ideal[$0] ?? 0) < (ideal[$1] ?? 0) }
+                    resolveColumn(sorted, ideal: ideal, recentre: true)
                 }
-                let sorted = colIds.sorted { (ideal[$0] ?? 0) < (ideal[$1] ?? 0) }
-                resolveColumn(sorted, ideal: ideal, recentre: true)
             }
-        }
 
-        // 3. 营收右侧各列（利润上扬、成本下沉）
-        let lift: CGFloat = 20
-        let drop: CGFloat = 22
-        if revenueCol + 1 < colCount {
-            for c in (revenueCol + 1)..<colCount {
-                let colNodes = placedNodes.filter { $0.column == c }
-                var ideal: [String: CGFloat] = [:]
-                for pn in colNodes {
-                    let ins = graph.links.filter { $0.target == pn.id }
-                    if ins.isEmpty { continue }
-                    var slots: [CGFloat] = []
-                    for l in ins {
-                        guard let sIdx = idxById[l.source] else { continue }
-                        let src = placedNodes[sIdx]
-                        if src.column >= c { continue }
-                        let srcOuts = graph.links.filter { $0.source == src.id }.sorted { a, b in
-                            let ta = placedNodes[idxById[a.target]!].tone == .expense ? 1 : 0
-                            let tb = placedNodes[idxById[b.target]!].tone == .expense ? 1 : 0
-                            return ta < tb
+            // 3. 营收右侧各列（利润上扬、成本下沉）
+            let lift = columnGap
+            let drop = columnGap
+            if revenueCol + 1 < colCount {
+                for c in (revenueCol + 1)..<colCount {
+                    let colNodes = columns[c] ?? []
+                    var ideal: [String: CGFloat] = [:]
+                    for pn in colNodes {
+                        let ins = incoming[pn.id] ?? []
+                        if ins.isEmpty { continue }
+                        var slots: [CGFloat] = []
+                        for l in ins {
+                            guard let sIdx = idxById[l.source] else { continue }
+                            let src = placedNodes[sIdx]
+                            if src.column >= c { continue }
+                            let srcOuts = outgoingByTone[src.id] ?? []
+                            let offset = srcOuts.prefix(while: { $0.target != pn.id }).reduce(CGFloat(0)) { $0 + CGFloat($1.value) * pxPerUnit }
+                            slots.append(src.y + offset)
                         }
-                        let offset = srcOuts.prefix(while: { $0.target != pn.id }).reduce(CGFloat(0)) { $0 + CGFloat($1.value) * pxPerUnit }
-                        slots.append(src.y + offset)
+                        if let minSlot = slots.min() {
+                            ideal[pn.id] = minSlot + (pn.tone == .expense ? drop : -lift)
+                        }
                     }
-                    if let minSlot = slots.min() {
-                        ideal[pn.id] = minSlot + (pn.tone == .expense ? drop : -lift)
+                    let floating = colNodes.filter { $0.tone != .expense && $0.tone != .loss && incoming[$0.id] == nil }
+                    let deficits = colNodes.filter { $0.tone == .loss && incoming[$0.id] == nil }
+                    let floatingSet = Set(floating.map(\.id))
+                    let deficitSet = Set(deficits.map(\.id))
+                    let anchored = colNodes
+                        .filter { !floatingSet.contains($0.id) && !deficitSet.contains($0.id) }
+                        .sorted { a, b in
+                            let ra = a.tone == .expense ? 1 : 0
+                            let rb = b.tone == .expense ? 1 : 0
+                            if ra != rb { return ra < rb }
+                            return (ideal[a.id] ?? 0) < (ideal[b.id] ?? 0)
+                        }
+                    if anchored.isEmpty {
+                        resolveColumn(colNodes.map(\.id), ideal: ideal, recentre: false)
+                        continue
                     }
-                }
-                let floating = colNodes.filter { $0.tone != .expense && $0.tone != .loss && !graph.links.contains(where: { $0.target == $0.id }) }
-                let deficits = colNodes.filter { $0.tone == .loss && !graph.links.contains(where: { $0.target == $0.id }) }
-                let floatingSet = Set(floating.map(\.id))
-                let deficitSet = Set(deficits.map(\.id))
-                let anchored = colNodes
-                    .filter { !floatingSet.contains($0.id) && !deficitSet.contains($0.id) }
-                    .sorted { a, b in
-                        let ra = a.tone == .expense ? 1 : 0
-                        let rb = b.tone == .expense ? 1 : 0
-                        if ra != rb { return ra < rb }
-                        return (ideal[a.id] ?? 0) < (ideal[b.id] ?? 0)
+                    resolveColumn(anchored.map(\.id), ideal: ideal, recentre: false)
+                    if let firstAnchored = anchored.first {
+                        var below = placedNodes[idxById[firstAnchored.id]!]
+                        for f in floating.reversed() {
+                            let fIdx = idxById[f.id]!
+                            placedNodes[fIdx].y = below.y - gapBetween(placedNodes[fIdx], below) - placedNodes[fIdx].h
+                            below = placedNodes[fIdx]
+                        }
                     }
-                resolveColumn(anchored.map(\.id), ideal: ideal, recentre: false)
-                if let firstAnchored = anchored.first {
-                    var below = placedNodes[idxById[firstAnchored.id]!]
-                    for f in floating.reversed() {
-                        let fIdx = idxById[f.id]!
-                        placedNodes[fIdx].y = below.y - gapBetween(placedNodes[fIdx], below) - placedNodes[fIdx].h
-                        below = placedNodes[fIdx]
-                    }
-                }
-                if let lastAnchored = anchored.last {
-                    var above = placedNodes[idxById[lastAnchored.id]!]
-                    for d in deficits {
-                        let dIdx = idxById[d.id]!
-                        placedNodes[dIdx].y = above.y + above.h + gapBetween(above, placedNodes[dIdx])
-                        above = placedNodes[dIdx]
+                    if let lastAnchored = anchored.last {
+                        var above = placedNodes[idxById[lastAnchored.id]!]
+                        for d in deficits {
+                            let dIdx = idxById[d.id]!
+                            placedNodes[dIdx].y = above.y + above.h + gapBetween(above, placedNodes[dIdx])
+                            above = placedNodes[dIdx]
+                        }
                     }
                 }
             }
+
+            // 4. 计算节点及标签占用的垂直边界
+            func verticalExtent(_ n: PlacedFlowNode) -> (CGFloat, CGFloat) {
+                if n.side == .top { return (n.y - labelGap - n.labelHeight, n.y + n.h) }
+                return (n.y, n.y + n.h + labelGap + n.labelHeight)
+            }
+            let minTop = placedNodes.map { verticalExtent($0).0 }.min() ?? 0
+            let maxBottom = placedNodes.map { verticalExtent($0).1 }.max() ?? 0
+            return (placedNodes, minTop, maxBottom - minTop)
         }
 
-        // 4. 计算垂直边界并平移到画布内
-        func verticalExtent(_ n: PlacedFlowNode) -> (CGFloat, CGFloat) {
-            if n.side == .top { return (n.y - labelBlockHeight(n.stackedLines), n.y + n.h) }
-            return (n.y, n.y + n.h + labelBlockHeight(n.stackedLines))
+        let padding: CGFloat = 5
+        let availableHeight = containerHeight - 2 * padding
+        var low = containerHeight * 0.16
+        var high = containerHeight
+        var fitted = placeNodes(at: low)
+        if fitted.height > availableHeight {
+            labelGap = 2
+            columnGap = 4
+            for index in templates.indices {
+                let node = templates[index].node
+                templates[index].stackedLines = makeStackedLines(for: node, compact: true)
+            }
+            fitted = placeNodes(at: low)
         }
-        let minTop = placedNodes.map { verticalExtent($0).0 }.min() ?? 0
-        let shiftY = 14 - minTop
-        for i in placedNodes.indices { placedNodes[i].y += shiftY }
-        let maxBottom = placedNodes.map { verticalExtent($0).1 }.max() ?? 260
-        let totalHeight = max(280, ceil(maxBottom + 16))
+        // Increase proportional ribbons until the outermost labels reach the viewport.
+        for _ in 0..<9 {
+            let height = (low + high) / 2
+            let candidate = placeNodes(at: height)
+            if candidate.height <= availableHeight {
+                low = height
+                fitted = candidate
+            } else {
+                high = height
+            }
+        }
+
+        let pxPerUnit = low / CGFloat(maxValue)
+        let totalHeight = ceil(fitted.height + 2 * padding)
+        let shift = padding - fitted.top
+        var placedNodes = fitted.nodes
+        for index in placedNodes.indices {
+            placedNodes[index].y += shift
+        }
 
         // 5. 计算连线端口（按对端 y 排序防止交叉）
-        idxById = Dictionary(uniqueKeysWithValues: placedNodes.enumerated().map { ($0.element.id, $0.offset) })
         var outCursor: [String: CGFloat] = [:]
         var inCursor: [String: CGFloat] = [:]
         let byTargetY = graph.links.sorted { placedNodes[idxById[$0.target]!].y < placedNodes[idxById[$1.target]!].y }
@@ -1012,9 +1129,8 @@ enum StatementGraphBuilder {
             ))
         }
 
-        let totalWidth = max(containerWidth, margin * 2 + CGFloat(colCount - 1) * step + nodeWidth)
         return FlowInfographicLayout(
-            width: totalWidth, height: totalHeight, nodeWidth: nodeWidth,
+            width: containerWidth, height: totalHeight, nodeWidth: nodeWidth, labelGap: labelGap,
             nodes: placedNodes, links: placedLinks,
             revenueValue: revenueValue, currency: currency, scale: scale
         )
@@ -1064,6 +1180,7 @@ struct PoolLayout {
     let center: CGFloat
     let bar: CGFloat
     let sideWidth: CGFloat
+    let inlineLabels: Bool
     let nodes: [PlacedPoolNode]
 }
 
@@ -1185,15 +1302,19 @@ enum PoolModelBuilder {
         return PoolModel(title: "本期资金来源", currency: c.currency, total: total, sources: sources, uses: uses)
     }
 
-    static func layoutPool(_ pool: PoolModel, width: CGFloat) -> PoolLayout {
-        let top: CGFloat = 46
-        let bottom: CGFloat = 18
-        let gap: CGFloat = 12
-        let minSlot: CGFloat = 56
+    static func layoutPool(_ pool: PoolModel, width: CGFloat, height targetHeight: CGFloat) -> PoolLayout {
+        let top: CGFloat = 28
+        let bottom: CGFloat = 6
         let bar: CGFloat = 9
         let maxCount = max(pool.sources.count, pool.uses.count, 1)
-        let height = max(320, top + bottom + CGFloat(maxCount) * (minSlot + gap))
-        let avail = max(160, height - top - bottom)
+        let inlineLabels = targetHeight < 215 && width >= 430
+        let minimumLabelHeight: CGFloat = inlineLabels ? 13 : 23
+        let gap: CGFloat = inlineLabels ? 2 : 5
+        let gapHeight = CGFloat(maxCount - 1) * gap
+        let averageSlot = (targetHeight - top - bottom - gapHeight) / CGFloat(maxCount)
+        let minSlot = min(44, max(minimumLabelHeight, averageSlot * 0.68))
+        let height = max(targetHeight, top + bottom + CGFloat(maxCount + 1) * minSlot + gapHeight)
+        let avail = height - top - bottom
         let sideWidth = width * 0.34
 
         func need(_ items: [PoolItemModel], _ scale: CGFloat) -> CGFloat {
@@ -1231,6 +1352,6 @@ enum PoolModelBuilder {
         }
 
         let nodes = stack(pool.sources, side: .source, x: leftX) + stack(pool.uses, side: .use, x: rightX)
-        return PoolLayout(width: width, height: height, scale: scale, poolH: poolH, poolY: poolY, center: centerX, bar: bar, sideWidth: sideWidth, nodes: nodes)
+        return PoolLayout(width: width, height: height, scale: scale, poolH: poolH, poolY: poolY, center: centerX, bar: bar, sideWidth: sideWidth, inlineLabels: inlineLabels, nodes: nodes)
     }
 }
