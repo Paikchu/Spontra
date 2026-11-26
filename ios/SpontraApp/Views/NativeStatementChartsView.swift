@@ -79,7 +79,7 @@ struct NativeFlowChartView: View {
     let availablePeriods: Set<String>
     let revenueHistory: RevenueHistoryDTO?
     let revenueSegments: [String: [StatementRevenueSegment]]
-    let comparison: StatementComparison?
+    let revenueGrowth: [String: Double]
     let availableSize: CGSize
     let onSelectPeriod: (String) -> Void
     @State private var selectedNode: PlacedFlowNode?
@@ -140,7 +140,7 @@ struct NativeFlowChartView: View {
                     revenueSegments: revenueSegments,
                     currentPeriodEnd: quarter.periodEnd,
                     availablePeriods: availablePeriods,
-                    comparison: comparison,
+                    revenueGrowth: revenueGrowth,
                     plotHeight: plotHeight,
                     compact: availableSize.height < 420,
                     narrow: trendWidth < 210,
@@ -515,24 +515,21 @@ private struct NativeRevenueTrendChart: View {
         let periodLabel: String
         let total: Double
         let growthPct: Double?
+        let growthRun: Int
     }
 
     let history: RevenueHistoryDTO
     let revenueSegments: [String: [StatementRevenueSegment]]
     let currentPeriodEnd: String
     let availablePeriods: Set<String>
-    let comparison: StatementComparison?
+    let revenueGrowth: [String: Double]
     let plotHeight: CGFloat
     let compact: Bool
     let narrow: Bool
     let onSelectPeriod: (String) -> Void
 
-    private var sortedAll: [RevenueHistoryQuarterDTO] {
-        history.quarters.sorted { $0.periodEnd < $1.periodEnd }
-    }
-
-    private var visibleQuarters: [RevenueHistoryQuarterDTO] {
-        Array(sortedAll.suffix(5))
+    private var visibleQuarters: ArraySlice<RevenueHistoryQuarterDTO> {
+        history.quarters.sorted { $0.periodEnd < $1.periodEnd }.suffix(5)
     }
 
     private var barSlices: [BarSlice] {
@@ -553,23 +550,19 @@ private struct NativeRevenueTrendChart: View {
     }
 
     private var summaries: [QuarterSummary] {
-        let all = sortedAll
-        let offset = max(0, all.count - visibleQuarters.count)
-        return visibleQuarters.enumerated().map { idx, q in
-            let globalIdx = offset + idx
-            var pct: Double? = nil
-            if let lag = comparison?.rawValue, globalIdx >= lag {
-                let prev = all[globalIdx - lag].numericRevenue * all[globalIdx - lag].scale
-                let curr = q.numericRevenue * q.scale
-                if prev > 0 {
-                    pct = (curr - prev) / prev * 100
-                }
-            }
+        var previousGrowthIndex: Int?
+        var growthRun = 0
+        return visibleQuarters.map { q in
+            let pct = revenueGrowth[q.periodEnd]
+            let index = q.fiscalPeriod?.index
+            if previousGrowthIndex.map({ $0 + 1 }) != index { growthRun += 1 }
+            previousGrowthIndex = pct == nil ? nil : index
             return QuarterSummary(
                 periodEnd: q.periodEnd,
-                periodLabel: shortQuarterLabel(q.periodEnd),
+                periodLabel: q.fiscalPeriod?.shortLabel ?? StatementFormatter.compactPeriodEnd(q.periodEnd),
                 total: q.numericRevenue * q.scale,
-                growthPct: pct
+                growthPct: pct,
+                growthRun: growthRun
             )
         }
     }
@@ -595,7 +588,7 @@ private struct NativeRevenueTrendChart: View {
 
                 // 增长率折线（映射到柱状图上半区视觉轨道，清晰对比趋势）
                 let validGrowths = quarters.compactMap(\.growthPct)
-                if validGrowths.count >= 2 {
+                if !validGrowths.isEmpty {
                     let minG = min(validGrowths.min() ?? 0, 0)
                     let maxG = max(validGrowths.max() ?? 10, 10)
                     let spanG = max(1, maxG - minG)
@@ -605,7 +598,8 @@ private struct NativeRevenueTrendChart: View {
                             let growthLabel = String(format: "%@%.0f%%", g >= 0 ? "+" : "", g)
                             LineMark(
                                 x: .value("季度", item.periodEnd),
-                                y: .value("增速", mappedY)
+                                y: .value("增速", mappedY),
+                                series: .value("连续财季", item.growthRun)
                             )
                             .foregroundStyle(DesignTokens.Colors.textPrimary.opacity(0.9))
                             .lineStyle(StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
@@ -789,7 +783,7 @@ private struct NativeCapitalTrendCard: View {
                         let isCurrent = pt.periodEnd == currentPeriodEnd
                         let barColor = pt.value < 0 ? StatementChartColors.loss : series.accent
                         BarMark(
-                            x: .value("季度", pt.periodLabel),
+                            x: .value("期末", pt.periodEnd),
                             y: .value("金额", pt.value),
                             width: .ratio(0.52)
                         )
@@ -818,10 +812,11 @@ private struct NativeCapitalTrendCard: View {
                 }
                 .chartXAxis {
                     AxisMarks { value in
-                        if let label = value.as(String.self) {
-                            let isCurrent = series.points.first(where: { $0.periodLabel == label })?.periodEnd == currentPeriodEnd
+                        if let period = value.as(String.self),
+                           let point = series.points.first(where: { $0.periodEnd == period }) {
+                            let isCurrent = point.periodEnd == currentPeriodEnd
                             AxisValueLabel {
-                                Text(label)
+                                Text(point.periodLabel)
                                     .font(.system(size: 10.5, weight: isCurrent ? .semibold : .regular).monospacedDigit())
                                     .foregroundStyle(isCurrent ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
                             }
@@ -835,10 +830,10 @@ private struct NativeCapitalTrendCard: View {
                             .onTapGesture { location in
                                 guard let plotFrame = proxy.plotFrame else { return }
                                 let x = location.x - geo[plotFrame].origin.x
-                                if let label: String = proxy.value(atX: x),
-                                   let matched = series.points.first(where: { $0.periodLabel == label }) {
+                                if let period: String = proxy.value(atX: x),
+                                   series.points.contains(where: { $0.periodEnd == period }) {
                                     DesignTokens.selectionTick()
-                                    onSelectPeriod(matched.periodEnd)
+                                    onSelectPeriod(period)
                                 }
                             }
                     }
@@ -856,14 +851,6 @@ private struct NativeCapitalTrendCard: View {
             )
         }
     }
-}
-
-private func shortQuarterLabel(_ iso: String) -> String {
-    let parts = iso.split(separator: "-")
-    guard parts.count >= 2, let y = parts.first, let m = Int(parts[1]) else { return iso }
-    let shortY = String(y.suffix(2))
-    let q = (m - 1) / 3 + 1
-    return "\(shortY)Q\(q)"
 }
 
 private func shortAxisMoney(_ value: Double) -> String {

@@ -17,6 +17,7 @@ struct WorkspaceSidebar: View {
                         primaryNavigation
                         watchlistTitle
                         watchlistRows
+                        privacyAndSupport
                     }
                     .padding(.leading, 4)
                     .padding(.trailing, 14)
@@ -40,9 +41,12 @@ struct WorkspaceSidebar: View {
                     .padding(.horizontal, 14)
 
                 ScrollView {
-                    watchlistRows
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, DesignTokens.Layout.menuBottomClearance)
+                    VStack(alignment: .leading, spacing: 8) {
+                        watchlistRows
+                        privacyAndSupport
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, DesignTokens.Layout.menuBottomClearance)
                 }
                 .mask {
                     VStack(spacing: 0) {
@@ -65,6 +69,18 @@ struct WorkspaceSidebar: View {
             }
             .padding(.top, 19)
         }
+    }
+
+    private var privacyAndSupport: some View {
+        Link(destination: URL(string: "https://businessview.info/spontra-ios/")!) {
+            Label("隐私政策与支持", systemImage: "info.circle")
+                .font(.footnote)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.leading, rowInset)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var primaryNavigation: some View {

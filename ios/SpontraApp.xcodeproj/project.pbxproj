@@ -10,6 +10,7 @@
 		064680B55C68590F6760173C /* SpontraApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F24B8423BE05BC47D504C86 /* SpontraApp.swift */; };
 		11EE8271207EE9FB334A9014 /* BusinessMapPublication.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5BFDDA28DCF1F675505CF8D /* BusinessMapPublication.swift */; };
 		249794A912E1A50051FD0E7C /* WorkspaceSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27BFBC2DF6066E658CE65189 /* WorkspaceSidebar.swift */; };
+		2BBB95ED77C24965A52D09A1 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 913DCE4AB8C64794894A1B6D /* PrivacyInfo.xcprivacy */; };
 		3F3A8EAEBB4B068DD4313473 /* SpontraStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B324D465E9B5D038AA4C9AF9 /* SpontraStore.swift */; };
 		571CEFC3A4BFA0D54FB1392B /* NativeStatementChartsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72F2EDAEEFC16C149F23916F /* NativeStatementChartsView.swift */; };
 		57D2C8C7EBA4C5F6B03AB007 /* CompanyStreamStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A754458B114953833B10775 /* CompanyStreamStageView.swift */; };
@@ -38,6 +39,7 @@
 		72F2EDAEEFC16C149F23916F /* NativeStatementChartsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeStatementChartsView.swift; sourceTree = "<group>"; };
 		8311163A8B0EE1F2B1B60F45 /* ResearchStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResearchStageView.swift; sourceTree = "<group>"; };
 		91C4CD563B134691393EF2D1 /* ValuationChartsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ValuationChartsView.swift; sourceTree = "<group>"; };
+		913DCE4AB8C64794894A1B6D /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A86B75E9E8C56407AED02EF4 /* SpontraAPIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraAPIModels.swift; sourceTree = "<group>"; };
 		B00EDCB3754DF9D33E2E605E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B324D465E9B5D038AA4C9AF9 /* SpontraStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraStore.swift; sourceTree = "<group>"; };
@@ -132,6 +134,7 @@
 				70480DE84B40C1A5B0F783CD /* App */,
 				8B0835F6BBA13C221F76346C /* DesignSystem */,
 				288C277597FEA379EFA06421 /* Models */,
+				913DCE4AB8C64794894A1B6D /* PrivacyInfo.xcprivacy */,
 				93B7D9CE3F3A668FEA395CCD /* Services */,
 				5A57F83EF499D512107A6834 /* Store */,
 				5129205BE137C20E24CDE4B0 /* Views */,
@@ -200,6 +203,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BA1EC96F0AE2208E29656904 /* Assets.xcassets in Resources */,
+				2BBB95ED77C24965A52D09A1 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

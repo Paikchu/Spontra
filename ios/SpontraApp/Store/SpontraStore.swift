@@ -170,7 +170,7 @@ final class SpontraStore {
     // MARK: 本地自选读写
 
     private func loadLocalPreferences() {
-        if let saved = UserDefaults.standard.stringArray(forKey: watchlistKey), !saved.isEmpty {
+        if let saved = UserDefaults.standard.stringArray(forKey: watchlistKey) {
             watchlistTickers = saved
         } else {
             watchlistTickers = ["CRWV", "NVDA", "MSFT", "GOOGL"]

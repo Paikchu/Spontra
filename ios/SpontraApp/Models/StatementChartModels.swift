@@ -12,6 +12,40 @@ struct CompanyFlowAPIResponse: Decodable {
 struct RevenueHistoryDTO: Decodable {
     let ticker: String?
     let quarters: [RevenueHistoryQuarterDTO]
+
+    func growthRates(for comparison: StatementComparison) -> [String: Double] {
+        var quartersByFiscalIndex: [Int: RevenueHistoryQuarterDTO] = [:]
+        for quarter in quarters.sorted(by: { $0.periodEnd < $1.periodEnd }) {
+            if let index = quarter.fiscalPeriod?.index {
+                quartersByFiscalIndex[index] = quarter
+            }
+        }
+        return quarters.reduce(into: [:]) { rates, quarter in
+            guard let index = quarter.fiscalPeriod?.index,
+                  let prior = quartersByFiscalIndex[index - comparison.rawValue],
+                  prior.currency == quarter.currency,
+                  let revenue = Double(quarter.revenue),
+                  let priorRevenue = Double(prior.revenue) else { return }
+            let current = revenue * quarter.scale
+            let previous = priorRevenue * prior.scale
+            guard previous > 0, previous.isFinite, current.isFinite else { return }
+            rates[quarter.periodEnd] = (current / previous - 1) * 100
+        }
+    }
+}
+
+struct StatementFiscalPeriod {
+    let year: Int
+    let quarter: Int
+
+    init?(year: Int?, quarter: Int?) {
+        guard let year, let quarter, (1...4).contains(quarter) else { return nil }
+        self.year = year
+        self.quarter = quarter
+    }
+
+    var index: Int { year * 4 + quarter - 1 }
+    var shortLabel: String { "\(String(String(year).suffix(2)))Q\(quarter)" }
 }
 
 struct RevenueHistoryNodeDTO: Decodable {
@@ -25,12 +59,17 @@ struct RevenueHistoryNodeDTO: Decodable {
 struct RevenueHistoryQuarterDTO: Decodable {
     let periodStart: String?
     let periodEnd: String
+    let fiscalYear: Int?
+    let fiscalQuarter: Int?
     let currency: String
     let scale: Double
     let revenue: String
     let segments: [RevenueHistoryNodeDTO]?
 
     var numericRevenue: Double { Double(revenue) ?? 0 }
+    var fiscalPeriod: StatementFiscalPeriod? {
+        StatementFiscalPeriod(year: fiscalYear, quarter: fiscalQuarter)
+    }
 }
 
 struct PublicBusinessFlowDTO: Decodable {
@@ -86,6 +125,8 @@ struct BusinessFlowQuarterDTO: Decodable {
     let label: String?
     let periodStart: String?
     let periodEnd: String
+    let fiscalYear: Int?
+    let fiscalQuarter: Int?
     let currency: String
     let scale: Double
     let figures: [String: FlowAmountDTO]
@@ -96,6 +137,10 @@ struct BusinessFlowQuarterDTO: Decodable {
     let expenseComponents: [StatementComponentDTO]?
     let otherComponents: [StatementComponentDTO]?
     let afterTaxComponents: [StatementComponentDTO]?
+
+    var fiscalPeriod: StatementFiscalPeriod? {
+        StatementFiscalPeriod(year: fiscalYear, quarter: fiscalQuarter)
+    }
 
     func figure(_ key: String) -> Double? {
         figures[key]?.numericValue
@@ -256,14 +301,24 @@ struct CashFlowStatementDTO: Decodable {
 
 struct CapitalQuarterDTO: Decodable {
     let periodEnd: String
+    let fiscalYear: Int?
+    let fiscalQuarter: Int?
     let balanceSheet: BalanceSheetDTO?
     let cashFlow: CashFlowStatementDTO?
     let yearToDate: CashFlowStatementDTO?
+
+    var fiscalPeriod: StatementFiscalPeriod? {
+        StatementFiscalPeriod(year: fiscalYear, quarter: fiscalQuarter)
+    }
 }
 
 // MARK: - 3. 中文金额格式化（对齐 Web 端 compactFlowValue / compactMoney）
 
 enum StatementFormatter {
+    static func compactPeriodEnd(_ iso: String) -> String {
+        String(iso.dropFirst(2).prefix(8))
+    }
+
     static func currencyWord(_ currency: String) -> String {
         switch currency.uppercased() {
         case "USD": "美元"
