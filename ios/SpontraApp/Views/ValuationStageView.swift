@@ -5,7 +5,6 @@ struct ValuationStageView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var selectedDimKey: String = "businessQuality"
-    @State private var autoPlayRadar: Bool = true
     @State private var pickedCaseKey: String = "base"
     @State private var openEvidence: ValuationEvidenceDTO?
 
@@ -20,11 +19,14 @@ struct ValuationStageView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if (store.isBootstrapping || store.isLoadingCompanyData) && store.currentValuation == nil {
+                if store.phase(.valuation) == .failed {
+                    CompanyFeedFailure(feed: .valuation)
+                }
+                if (store.phase(.valuation) == nil || store.phase(.valuation) == .loading) && store.currentValuation == nil {
                     loadingState
                 } else if let val = store.currentValuation {
                     valuationDocument(val)
-                } else {
+                } else if store.phase(.valuation) != .failed {
                     emptyState(failed: false)
                 }
             }
@@ -35,7 +37,6 @@ struct ValuationStageView: View {
         .modifier(CompanyStageRefresh())
         .onChange(of: store.selectedTicker) { _, _ in
             selectedDimKey = "businessQuality"
-            autoPlayRadar = true
             pickedCaseKey = "base"
             openEvidence = nil
         }
@@ -60,23 +61,18 @@ struct ValuationStageView: View {
             VStack(alignment: .leading, spacing: 0) {
                 statusBanner(val)
 
-                // Section 1: 五维研究评分
-                scoresSection(
-                    report: report,
-                    citationOrder: footnotes,
-                    onCite: { id in openEvidence = evidenceMap[id] }
-                )
-
-                Divider()
-                    .overlay(DesignTokens.Colors.border)
-                    .padding(.vertical, 22)
-
-                // Section 2: 核心估值与价格区间
                 valuationRangeSection(
                     report: report,
                     model: activeModel,
                     guide: guide,
                     versions: val.versions ?? []
+                )
+
+                Divider().padding(.vertical, 22)
+                scoresSection(
+                    report: report,
+                    citationOrder: footnotes,
+                    onCite: { id in openEvidence = evidenceMap[id] }
                 )
 
                 // Section 3: 情景与经营路径检视
@@ -97,22 +93,7 @@ struct ValuationStageView: View {
                     }
                 }
             }
-            .task(id: "\(report.ticker):\(report.versionId ?? ""):\(autoPlayRadar)") {
-                guard autoPlayRadar,
-                      hasCompleteScores(report),
-                      let dims = report.dimensions,
-                      dims.count >= 2 else { return }
-                let keys = dims.map(\.key)
-                while !Task.isCancelled && autoPlayRadar {
-                    try? await Task.sleep(for: .milliseconds(3800))
-                    guard !Task.isCancelled && autoPlayRadar else { break }
-                    if let idx = keys.firstIndex(of: selectedDimKey) {
-                        selectedDimKey = keys[(idx + 1) % keys.count]
-                    } else if let first = keys.first {
-                        selectedDimKey = first
-                    }
-                }
-            }
+
         } else {
             emptyState(failed: val.availability == "failed")
         }
@@ -231,7 +212,6 @@ struct ValuationStageView: View {
                     dimensions: dims,
                     selectedKey: activeDim?.key ?? "businessQuality",
                     onSelect: { key in
-                        autoPlayRadar = false
                         selectedDimKey = key
                     }
                 )
@@ -241,7 +221,6 @@ struct ValuationStageView: View {
                         ForEach(dims) { d in
                             let active = activeDim?.key == d.key
                             Button {
-                                autoPlayRadar = false
                                 selectedDimKey = d.key
                             } label: {
                                 Text(d.titleZh)
@@ -355,6 +334,15 @@ struct ValuationStageView: View {
 
         VStack(alignment: .leading, spacing: 16) {
             sectionTitle("核心估值与价格区间")
+
+            let quote = guide.quote ?? report.quote
+            VStack(alignment: .leading, spacing: 4) {
+                Text("参考价 " + ValuationFormat.perShare(quote?.price, currency: quote?.currency ?? currency))
+                    .font(.headline.monospacedDigit())
+                Text("报价日 \(quote?.priceDate ?? "—") · 研究时点 \(ValuationFormat.day(report.researchAsOf ?? ""))")
+                    .font(.subheadline)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            }
 
             // 4-KPI 网格（窄屏 2x2，宽屏 4x1）
             let cols = horizontalSizeClass == .regular

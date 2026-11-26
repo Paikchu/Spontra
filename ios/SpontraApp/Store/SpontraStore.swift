@@ -96,6 +96,16 @@ enum CompanyLookupSheet: Identifiable {
     var id: Self { self }
 }
 
+enum CompanyFeed: String, CaseIterable {
+    case valuation = "估值"
+    case filings = "财报"
+    case events = "事件"
+}
+
+enum FeedPhase {
+    case loading, ready, failed
+}
+
 @Observable
 @MainActor
 final class SpontraStore {
@@ -126,11 +136,12 @@ final class SpontraStore {
 
     // MARK: 加载与错误状态
     var isBootstrapping: Bool = false
-    var isLoadingCompanyData: Bool = false
+    private var phases: [String: [CompanyFeed: FeedPhase]] = [:]
+    private var filingsByTicker: [String: [PublicFilingDigestDTO]] = [:]
+    private var eventsByTicker: [String: [CompanyEventDTO]] = [:]
     var isLoadingResearch: Bool = false
     private(set) var refreshingCompanyTickers: Set<String> = []
     var globalError: String?
-    var companyError: String?
 
     private let watchlistKey = "spontra.ios.watchlist.v1"
     private let themeKey = "spontra.ios.theme.v1"
@@ -323,33 +334,50 @@ final class SpontraStore {
     }
 
     func loadCompanyBundle(ticker: String, force: Bool) async {
-        if !force,
-           valuationsByTicker[ticker] != nil,
-           streamBlocksByTicker[ticker] != nil {
-            return
+        async let valuation: Void = loadFeed(.valuation, ticker: ticker, force: force)
+        async let filings: Void = loadFeed(.filings, ticker: ticker, force: force)
+        async let events: Void = loadFeed(.events, ticker: ticker, force: force)
+        _ = await (valuation, filings, events)
+    }
+
+    func phase(_ feed: CompanyFeed) -> FeedPhase? {
+        phases[selectedTicker]?[feed]
+    }
+
+    func hasCachedData(_ feed: CompanyFeed) -> Bool {
+        switch feed {
+        case .valuation: currentValuation != nil
+        case .filings: filingsByTicker[selectedTicker]?.isEmpty == false
+        case .events: eventsByTicker[selectedTicker]?.isEmpty == false
         }
+    }
 
-        isLoadingCompanyData = true
-        companyError = nil
-        defer { isLoadingCompanyData = false }
-
-        async let valResult: ValuationAPIResponse? = try? api.fetchValuation(ticker: ticker)
-        async let filingsResult: FilingDigestsResponse? = try? api.fetchFilings(ticker: ticker)
-        async let eventsResult: EventsAPIResponse? = try? api.fetchEvents(ticker: ticker)
-
-        let (val, filingsResp, eventsResp) = await (valResult, filingsResult, eventsResult)
-
-        if let val {
-            valuationsByTicker[ticker] = val
-        }
-
-        let filings = filingsResp?.filings?.filings ?? []
-        let events = eventsResp?.events?.events ?? []
-        let assembled = Self.buildStreamBlocks(filings: filings, events: events)
-        if !assembled.isEmpty {
-            streamBlocksByTicker[ticker] = assembled
-        } else if val == nil {
-            companyError = "无法读取 \(ticker) 的最新公开数据，请下拉重试。"
+    func loadFeed(_ feed: CompanyFeed, ticker: String, force: Bool = true) async {
+        let phase = phases[ticker]?[feed]
+        guard phase != .loading, force || phase != .ready else { return }
+        phases[ticker, default: [:]][feed] = .loading
+        do {
+            switch feed {
+            case .valuation:
+                let result = try await api.fetchValuation(ticker: ticker)
+                valuationsByTicker[ticker] = result
+            case .filings:
+                let result = try await api.fetchFilings(ticker: ticker)
+                guard result.status != "failed" else { throw URLError(.badServerResponse) }
+                filingsByTicker[ticker] = result.filings?.filings ?? []
+            case .events:
+                let result = try await api.fetchEvents(ticker: ticker)
+                guard result.status != "failed" else { throw URLError(.badServerResponse) }
+                eventsByTicker[ticker] = result.events?.events ?? []
+            }
+            if feed != .valuation {
+                streamBlocksByTicker[ticker] = Self.buildStreamBlocks(
+                    filings: filingsByTicker[ticker] ?? [], events: eventsByTicker[ticker] ?? []
+                )
+            }
+            phases[ticker, default: [:]][feed] = .ready
+        } catch {
+            phases[ticker, default: [:]][feed] = .failed
         }
     }
 

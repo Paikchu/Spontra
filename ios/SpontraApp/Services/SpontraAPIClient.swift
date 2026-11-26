@@ -17,7 +17,11 @@ enum SpontraAPIError: LocalizedError {
 actor SpontraAPIClient {
     static let shared = SpontraAPIClient()
 
+    #if DEBUG
+    private let baseURL = ProcessInfo.processInfo.environment["SPONTRA_API_ORIGIN"] ?? "https://businessview.info"
+    #else
     private let baseURL = "https://businessview.info"
+    #endif
     private let readSchema = "artifact-i18n-v2-layers"
     private let locale = "zh-CN"
 
