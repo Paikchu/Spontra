@@ -1,0 +1,112 @@
+import Foundation
+
+struct DiskCacheMeta: Codable, Sendable {
+    var savedAt: Date
+    var etag: String?
+    var revision: String?
+    var config: String?
+}
+
+/// Lightweight persistent JSON + ETag/revision cache under Library/Caches/com.spontra.ios/api-cache.
+/// Stores raw response payloads alongside small metadata files so cold starts render immediately
+/// and subsequent refreshes only download changed resources.
+final class LocalDiskCache: @unchecked Sendable {
+    static let shared = LocalDiskCache()
+
+    private let directory: URL
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+    private let queue = DispatchQueue(label: "com.spontra.ios.disk-cache", qos: .userInitiated)
+
+    private init() {
+        let cachesBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = cachesBase
+            .appendingPathComponent("com.spontra.ios", isDirectory: true)
+            .appendingPathComponent("api-cache", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        self.directory = dir
+    }
+
+    func load<T: Decodable>(_ type: T.Type, forKey key: String) -> (value: T, meta: DiskCacheMeta)? {
+        queue.sync {
+            let (dataURL, metaURL) = fileURLs(forKey: key)
+            guard let data = try? Data(contentsOf: dataURL),
+                  let decoded = try? decoder.decode(T.self, from: data) else {
+                return nil
+            }
+            let meta: DiskCacheMeta
+            if let metaData = try? Data(contentsOf: metaURL),
+               let parsedMeta = try? decoder.decode(DiskCacheMeta.self, from: metaData) {
+                meta = parsedMeta
+            } else {
+                meta = DiskCacheMeta(savedAt: .distantPast, etag: nil, revision: nil, config: nil)
+            }
+            return (decoded, meta)
+        }
+    }
+
+    func meta(forKey key: String) -> DiskCacheMeta? {
+        queue.sync {
+            let (_, metaURL) = fileURLs(forKey: key)
+            guard let metaData = try? Data(contentsOf: metaURL) else { return nil }
+            return try? decoder.decode(DiskCacheMeta.self, from: metaData)
+        }
+    }
+
+    func saveRaw(
+        _ data: Data,
+        forKey key: String,
+        etag: String? = nil,
+        revision: String? = nil,
+        config: String? = nil
+    ) {
+        let meta = DiskCacheMeta(
+            savedAt: Date(),
+            etag: etag,
+            revision: revision,
+            config: config
+        )
+        queue.async {
+            let (dataURL, metaURL) = self.fileURLs(forKey: key)
+            try? data.write(to: dataURL, options: .atomic)
+            if let metaData = try? self.encoder.encode(meta) {
+                try? metaData.write(to: metaURL, options: .atomic)
+            }
+        }
+    }
+
+    func touch(
+        forKey key: String,
+        etag: String? = nil,
+        revision: String? = nil,
+        config: String? = nil
+    ) {
+        queue.async {
+            let (_, metaURL) = self.fileURLs(forKey: key)
+            var current: DiskCacheMeta
+            if let metaData = try? Data(contentsOf: metaURL),
+               let parsed = try? self.decoder.decode(DiskCacheMeta.self, from: metaData) {
+                current = parsed
+            } else {
+                current = DiskCacheMeta(savedAt: Date(), etag: nil, revision: nil, config: nil)
+            }
+            current.savedAt = Date()
+            if let etag { current.etag = etag }
+            if let revision { current.revision = revision }
+            if let config { current.config = config }
+            if let metaData = try? self.encoder.encode(current) {
+                try? metaData.write(to: metaURL, options: .atomic)
+            }
+        }
+    }
+
+    private func fileURLs(forKey key: String) -> (data: URL, meta: URL) {
+        let safe = key.map { ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == ".") ? $0 : "_" }
+        let base = String(safe)
+        return (
+            directory.appendingPathComponent("\(base).json"),
+            directory.appendingPathComponent("\(base).meta.json")
+        )
+    }
+}

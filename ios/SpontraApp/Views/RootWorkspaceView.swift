@@ -393,6 +393,9 @@ struct CompanyLogoView: View {
     var size: CGFloat = 28
     var cornerRadius: CGFloat = 8
 
+    @State private var loadedRemoteImage: UIImage?
+    @State private var loadedTicker: String?
+
     private var normalizedTicker: String {
         ticker.uppercased()
     }
@@ -401,13 +404,22 @@ struct CompanyLogoView: View {
         UIImage(named: normalizedTicker)
     }
 
-    private var logoURL: URL? {
-        let encoded = normalizedTicker.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? normalizedTicker
-        return URL(string: "https://images.financialmodelingprep.com/symbol/\(encoded).png")
+    init(ticker: String, size: CGFloat = 28, cornerRadius: CGFloat = 8) {
+        self.ticker = ticker
+        self.size = size
+        self.cornerRadius = cornerRadius
+        let key = ticker.uppercased()
+        if UIImage(named: key) == nil, let cached = TickerIconCache.shared.cachedImage(for: key) {
+            self._loadedRemoteImage = State(initialValue: cached)
+            self._loadedTicker = State(initialValue: key)
+        }
     }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let remoteImage: UIImage? = (loadedTicker == normalizedTicker ? loadedRemoteImage : nil)
+            ?? (bundledImage == nil ? TickerIconCache.shared.cachedImage(for: normalizedTicker) : nil)
+
         ZStack {
             if let bundledImage {
                 Image(uiImage: bundledImage)
@@ -420,27 +432,35 @@ struct CompanyLogoView: View {
                     .fill(Color.white)
                     .frame(width: size, height: size)
 
-                AsyncImage(url: logoURL) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFit()
-                            .padding(size * 0.14)
-                    case .failure, .empty:
-                        monogramFallback(shape: shape)
-                    @unknown default:
-                        monogramFallback(shape: shape)
-                    }
+                if let remoteImage {
+                    Image(uiImage: remoteImage)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(size * 0.14)
+                } else {
+                    monogramFallback(shape: shape)
                 }
-                .frame(width: size, height: size)
-                .clipShape(shape)
             }
         }
+        .frame(width: size, height: size)
+        .clipShape(shape)
         .overlay(
             shape
                 .strokeBorder(DesignTokens.Colors.glassBorder, lineWidth: 0.75)
         )
+        .task(id: normalizedTicker) {
+            guard bundledImage == nil else { return }
+            if let cached = TickerIconCache.shared.cachedImage(for: normalizedTicker) {
+                loadedRemoteImage = cached
+                loadedTicker = normalizedTicker
+                return
+            }
+            let fetched = await TickerIconCache.shared.image(for: normalizedTicker)
+            if !Task.isCancelled {
+                loadedRemoteImage = fetched
+                loadedTicker = normalizedTicker
+            }
+        }
     }
 
     private func monogramFallback(shape: RoundedRectangle) -> some View {

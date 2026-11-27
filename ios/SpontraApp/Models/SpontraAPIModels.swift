@@ -175,7 +175,14 @@ struct PublicReportDetailDTO: Codable, Sendable {
     let bodyMarkdown: String?
 }
 
-// MARK: - 3. /api/business/v1/companies/:ticker/valuation & /market-daily
+// MARK: - 3. /api/business/v1/companies/:ticker/revision, /valuation & /market-daily
+
+struct CompanyRevisionsResponse: Codable, Sendable {
+    let schemaVersion: String?
+    let ticker: String?
+    let revisions: [String: String]?
+    let config: String?
+}
 
 struct ValuationAPIResponse: Codable, Sendable {
     let schemaVersion: String?

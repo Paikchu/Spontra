@@ -146,11 +146,21 @@ final class SpontraStore {
 
     private let watchlistKey = "spontra.ios.watchlist.v1"
     private let themeKey = "spontra.ios.theme.v1"
+    private let homeCacheKey = "home_zh-CN"
+    private let researchListCacheKey = "research_list"
+    private let catalogRefreshTTL: TimeInterval = 5 * 60
+    private let marketDailyTTL: TimeInterval = 5 * 60
+    private let revisionCheckCooldown: TimeInterval = 60
+    private var lastRevisionCheckByTicker: [String: Date] = [:]
+
     private let api = SpontraAPIClient.shared
+    private let diskCache = LocalDiskCache.shared
 
     init() {
         loadLocalPreferences()
         applyLaunchArgumentsIfPresent()
+        hydrateFromDisk()
+        TickerIconCache.shared.prefetch(tickers: watchlistTickers + [selectedTicker])
     }
 
     var selectedCompany: HomeCompanyDTO? {
@@ -229,6 +239,7 @@ final class SpontraStore {
             watchlistTickers.remove(at: idx)
         } else {
             watchlistTickers.insert(ticker, at: 0)
+            TickerIconCache.shared.prefetch(tickers: [ticker])
         }
         UserDefaults.standard.set(watchlistTickers, forKey: watchlistKey)
         DesignTokens.lightImpact()
@@ -271,7 +282,81 @@ final class SpontraStore {
         }
     }
 
-    // MARK: 后台 API 加载
+    // MARK: 本地磁盘缓存读写
+
+    private func valuationCacheKey(_ ticker: String) -> String { "company_\(ticker)_valuation" }
+    private func filingsCacheKey(_ ticker: String) -> String { "company_\(ticker)_filings" }
+    private func eventsCacheKey(_ ticker: String) -> String { "company_\(ticker)_events" }
+    private func marketDailyCacheKey(_ ticker: String) -> String { "company_\(ticker)_market_daily" }
+    private func researchDetailCacheKey(_ id: String) -> String { "research_detail_\(id)" }
+    private func filingDetailCacheKey(_ ticker: String, _ accession: String) -> String { "filing_detail_\(ticker)_\(accession)" }
+
+    private func sortedCompanies(_ raw: [HomeCompanyDTO]) -> [HomeCompanyDTO] {
+        raw.sorted { lhs, rhs in
+            let lWatched = watchlistTickers.contains(lhs.ticker)
+            let rWatched = watchlistTickers.contains(rhs.ticker)
+            if lWatched != rWatched { return lWatched }
+            return lhs.ticker < rhs.ticker
+        }
+    }
+
+    private func hydrateFromDisk() {
+        if let cachedHome = diskCache.load(HomeDigestResponse.self, forKey: homeCacheKey) {
+            companies = sortedCompanies(cachedHome.value.companies)
+            if !companies.contains(where: { $0.ticker == selectedTicker }),
+               let fallback = companies.first?.ticker {
+                selectedTicker = fallback
+            }
+        }
+        if let cachedResearch = diskCache.load(PublicResearchListResponse.self, forKey: researchListCacheKey) {
+            researchReports = cachedResearch.value.reports
+        }
+        hydrateCompanyFromDisk(ticker: selectedTicker)
+    }
+
+    private func hydrateCompanyFromDisk(ticker: String) {
+        if valuationsByTicker[ticker] == nil,
+           let cachedVal = diskCache.load(ValuationAPIResponse.self, forKey: valuationCacheKey(ticker)) {
+            valuationsByTicker[ticker] = cachedVal.value
+            if phases[ticker]?[.valuation] == nil {
+                phases[ticker, default: [:]][.valuation] = .ready
+            }
+        }
+        var streamHydrated = false
+        if filingsByTicker[ticker] == nil,
+           let cachedFilings = diskCache.load(FilingDigestsResponse.self, forKey: filingsCacheKey(ticker)) {
+            filingsByTicker[ticker] = cachedFilings.value.filings?.filings ?? []
+            if phases[ticker]?[.filings] == nil {
+                phases[ticker, default: [:]][.filings] = .ready
+            }
+            streamHydrated = true
+        }
+        if eventsByTicker[ticker] == nil,
+           let cachedEvents = diskCache.load(EventsAPIResponse.self, forKey: eventsCacheKey(ticker)) {
+            eventsByTicker[ticker] = cachedEvents.value.events?.events ?? []
+            if phases[ticker]?[.events] == nil {
+                phases[ticker, default: [:]][.events] = .ready
+            }
+            streamHydrated = true
+        }
+        if streamHydrated || streamBlocksByTicker[ticker] == nil {
+            let filings = filingsByTicker[ticker] ?? []
+            let events = eventsByTicker[ticker] ?? []
+            if !filings.isEmpty || !events.isEmpty {
+                streamBlocksByTicker[ticker] = Self.buildStreamBlocks(filings: filings, events: events)
+            }
+        }
+        let upper = ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if marketDailyByTicker[upper] == nil,
+           let cachedDaily = diskCache.load(LiveMarketDailyDTO.self, forKey: marketDailyCacheKey(upper)),
+           cachedDaily.value.schemaVersion == "market-daily.v1",
+           !cachedDaily.value.bars.isEmpty {
+            marketDailyByTicker[upper] = cachedDaily.value
+            marketDailyStatusByTicker[upper] = "ready"
+        }
+    }
+
+    // MARK: 后台 API 加载（带 ETag 条件请求 + Revision 增量检查）
 
     func bootstrap() async {
         guard !isBootstrapping else { return }
@@ -279,32 +364,59 @@ final class SpontraStore {
         globalError = nil
         defer { isBootstrapping = false }
 
-        async let homeTask = api.fetchHomeDigest()
-        async let researchTask = api.fetchResearchList()
+        let now = Date()
+        let homeMeta = diskCache.meta(forKey: homeCacheKey)
+        let researchMeta = diskCache.meta(forKey: researchListCacheKey)
+
+        let shouldFetchHome = companies.isEmpty
+            || homeMeta == nil
+            || now.timeIntervalSince(homeMeta!.savedAt) >= catalogRefreshTTL
+        let shouldFetchResearch = researchReports.isEmpty
+            || researchMeta == nil
+            || now.timeIntervalSince(researchMeta!.savedAt) >= catalogRefreshTTL
+
+        async let homeTask: ConditionalFetchResult<HomeDigestResponse>? = shouldFetchHome
+            ? (try await api.fetchHomeDigest(ifNoneMatch: homeMeta?.etag))
+            : nil
+        async let researchTask: ConditionalFetchResult<PublicResearchListResponse>? = shouldFetchResearch
+            ? (try await api.fetchResearchList(ifNoneMatch: researchMeta?.etag))
+            : nil
 
         do {
-            let home = try await homeTask
-            companies = home.companies.sorted { lhs, rhs in
-                let lWatched = watchlistTickers.contains(lhs.ticker)
-                let rWatched = watchlistTickers.contains(rhs.ticker)
-                if lWatched != rWatched { return lWatched }
-                return lhs.ticker < rhs.ticker
-            }
-            if !companies.contains(where: { $0.ticker == selectedTicker }),
-               let fallback = companies.first?.ticker {
-                selectedTicker = fallback
+            if let result = try await homeTask {
+                switch result {
+                case .modified(let home, let data, let etag):
+                    companies = sortedCompanies(home.companies)
+                    diskCache.saveRaw(data, forKey: homeCacheKey, etag: etag)
+                    if !companies.contains(where: { $0.ticker == selectedTicker }),
+                       let fallback = companies.first?.ticker {
+                        selectedTicker = fallback
+                    }
+                case .notModified(let etag):
+                    diskCache.touch(forKey: homeCacheKey, etag: etag)
+                }
             }
         } catch {
-            globalError = "加载公司列表失败：\(error.localizedDescription)"
+            if companies.isEmpty {
+                globalError = "加载公司列表失败：\(error.localizedDescription)"
+            }
         }
 
         do {
-            let research = try await researchTask
-            researchReports = research.reports
+            if let result = try await researchTask {
+                switch result {
+                case .modified(let research, let data, let etag):
+                    researchReports = research.reports
+                    diskCache.saveRaw(data, forKey: researchListCacheKey, etag: etag)
+                case .notModified(let etag):
+                    diskCache.touch(forKey: researchListCacheKey, etag: etag)
+                }
+            }
         } catch {
             // 宏观/行业失败不阻断公司研究主链路
         }
 
+        TickerIconCache.shared.prefetch(tickers: watchlistTickers + [selectedTicker])
         await loadCompanyBundle(ticker: selectedTicker, force: false)
     }
 
@@ -312,16 +424,31 @@ final class SpontraStore {
         isLoadingResearch = true
         defer { isLoadingResearch = false }
 
-        async let homeTask = try? api.fetchHomeDigest()
-        async let researchTask = try? api.fetchResearchList()
+        let homeETag = diskCache.meta(forKey: homeCacheKey)?.etag
+        let researchETag = diskCache.meta(forKey: researchListCacheKey)?.etag
+
+        async let homeTask = try? api.fetchHomeDigest(ifNoneMatch: homeETag)
+        async let researchTask = try? api.fetchResearchList(ifNoneMatch: researchETag)
         async let companyTask: Void = loadCompanyBundle(ticker: selectedTicker, force: true)
 
-        let (home, res, _) = await (homeTask, researchTask, companyTask)
-        if let home {
-            companies = home.companies
+        let (homeRes, researchRes, _) = await (homeTask, researchTask, companyTask)
+        if let homeRes {
+            switch homeRes {
+            case .modified(let home, let data, let etag):
+                companies = sortedCompanies(home.companies)
+                diskCache.saveRaw(data, forKey: homeCacheKey, etag: etag)
+            case .notModified(let etag):
+                diskCache.touch(forKey: homeCacheKey, etag: etag)
+            }
         }
-        if let res {
-            researchReports = res.reports
+        if let researchRes {
+            switch researchRes {
+            case .modified(let res, let data, let etag):
+                researchReports = res.reports
+                diskCache.saveRaw(data, forKey: researchListCacheKey, etag: etag)
+            case .notModified(let etag):
+                diskCache.touch(forKey: researchListCacheKey, etag: etag)
+            }
         }
     }
 
@@ -339,9 +466,50 @@ final class SpontraStore {
     }
 
     func loadCompanyBundle(ticker: String, force: Bool) async {
-        async let valuation: Void = loadFeed(.valuation, ticker: ticker, force: force)
-        async let filings: Void = loadFeed(.filings, ticker: ticker, force: force)
-        async let events: Void = loadFeed(.events, ticker: ticker, force: force)
+        hydrateCompanyFromDisk(ticker: ticker)
+
+        if !force,
+           valuationsByTicker[ticker] != nil,
+           filingsByTicker[ticker] != nil,
+           eventsByTicker[ticker] != nil,
+           let lastCheck = lastRevisionCheckByTicker[ticker],
+           Date().timeIntervalSince(lastCheck) < revisionCheckCooldown {
+            return
+        }
+
+        // 先请求轻量级 /revision（~200 字节），仅对版本号或配置发生变化的资源发起网络拉取
+        let revResp = try? await api.fetchRevisions(ticker: ticker)
+        if revResp != nil {
+            lastRevisionCheckByTicker[ticker] = Date()
+        }
+
+        let remoteValRev = revResp?.revisions?["valuation"]
+        let remoteFilingsRev = revResp?.revisions?["filings"]
+        let remoteEventsRev = revResp?.revisions?["events"]
+        let remoteCfg = revResp?.config
+
+        func shouldRefresh(hasLocal: Bool, cacheKey: String, remoteRev: String?) -> Bool {
+            if force || !hasLocal { return true }
+            guard revResp != nil else { return false }
+            let meta = diskCache.meta(forKey: cacheKey)
+            if let remoteCfg, meta?.config != remoteCfg { return true }
+            if let remoteRev, meta?.revision != remoteRev { return true }
+            return false
+        }
+
+        let fetchVal = shouldRefresh(hasLocal: valuationsByTicker[ticker] != nil, cacheKey: valuationCacheKey(ticker), remoteRev: remoteValRev)
+        let fetchFilings = shouldRefresh(hasLocal: filingsByTicker[ticker] != nil, cacheKey: filingsCacheKey(ticker), remoteRev: remoteFilingsRev)
+        let fetchEvents = shouldRefresh(hasLocal: eventsByTicker[ticker] != nil, cacheKey: eventsCacheKey(ticker), remoteRev: remoteEventsRev)
+
+        async let valuation: Void = fetchVal
+            ? loadFeed(.valuation, ticker: ticker, force: true, rev: remoteValRev, cfg: remoteCfg)
+            : ()
+        async let filings: Void = fetchFilings
+            ? loadFeed(.filings, ticker: ticker, force: true, rev: remoteFilingsRev, cfg: remoteCfg)
+            : ()
+        async let events: Void = fetchEvents
+            ? loadFeed(.events, ticker: ticker, force: true, rev: remoteEventsRev, cfg: remoteCfg)
+            : ()
         _ = await (valuation, filings, events)
     }
 
@@ -357,23 +525,50 @@ final class SpontraStore {
         }
     }
 
-    func loadFeed(_ feed: CompanyFeed, ticker: String, force: Bool = true) async {
+    func loadFeed(
+        _ feed: CompanyFeed,
+        ticker: String,
+        force: Bool = true,
+        rev: String? = nil,
+        cfg: String? = nil
+    ) async {
         let phase = phases[ticker]?[feed]
         guard phase != .loading, force || phase != .ready else { return }
         phases[ticker, default: [:]][feed] = .loading
         do {
             switch feed {
             case .valuation:
-                let result = try await api.fetchValuation(ticker: ticker)
-                valuationsByTicker[ticker] = result
+                let key = valuationCacheKey(ticker)
+                let etag = diskCache.meta(forKey: key)?.etag
+                switch try await api.fetchValuation(ticker: ticker, rev: rev, cfg: cfg, ifNoneMatch: etag) {
+                case .modified(let result, let data, let newETag):
+                    valuationsByTicker[ticker] = result
+                    diskCache.saveRaw(data, forKey: key, etag: newETag, revision: rev, config: cfg)
+                case .notModified(let newETag):
+                    diskCache.touch(forKey: key, etag: newETag, revision: rev, config: cfg)
+                }
             case .filings:
-                let result = try await api.fetchFilings(ticker: ticker)
-                guard result.status != "failed" else { throw URLError(.badServerResponse) }
-                filingsByTicker[ticker] = result.filings?.filings ?? []
+                let key = filingsCacheKey(ticker)
+                let etag = diskCache.meta(forKey: key)?.etag
+                switch try await api.fetchFilings(ticker: ticker, rev: rev, cfg: cfg, ifNoneMatch: etag) {
+                case .modified(let result, let data, let newETag):
+                    guard result.status != "failed" else { throw URLError(.badServerResponse) }
+                    filingsByTicker[ticker] = result.filings?.filings ?? []
+                    diskCache.saveRaw(data, forKey: key, etag: newETag, revision: rev, config: cfg)
+                case .notModified(let newETag):
+                    diskCache.touch(forKey: key, etag: newETag, revision: rev, config: cfg)
+                }
             case .events:
-                let result = try await api.fetchEvents(ticker: ticker)
-                guard result.status != "failed" else { throw URLError(.badServerResponse) }
-                eventsByTicker[ticker] = result.events?.events ?? []
+                let key = eventsCacheKey(ticker)
+                let etag = diskCache.meta(forKey: key)?.etag
+                switch try await api.fetchEvents(ticker: ticker, rev: rev, cfg: cfg, ifNoneMatch: etag) {
+                case .modified(let result, let data, let newETag):
+                    guard result.status != "failed" else { throw URLError(.badServerResponse) }
+                    eventsByTicker[ticker] = result.events?.events ?? []
+                    diskCache.saveRaw(data, forKey: key, etag: newETag, revision: rev, config: cfg)
+                case .notModified(let newETag):
+                    diskCache.touch(forKey: key, etag: newETag, revision: rev, config: cfg)
+                }
             }
             if feed != .valuation {
                 streamBlocksByTicker[ticker] = Self.buildStreamBlocks(
@@ -390,22 +585,81 @@ final class SpontraStore {
         if let cached = researchDetails[summary.id] {
             return cached
         }
-        if let resp = try? await api.fetchResearchDetail(reportId: summary.reportId, version: summary.version),
-           let detail = resp.report {
+        let cacheKey = researchDetailCacheKey(summary.id)
+        if let diskEntry = diskCache.load(PublicResearchDetailResponse.self, forKey: cacheKey),
+           let detail = diskEntry.value.report {
             researchDetails[summary.id] = detail
             return detail
+        }
+        if let result = try? await api.fetchResearchDetail(
+            reportId: summary.reportId,
+            version: summary.version,
+            ifNoneMatch: nil
+        ) {
+            if case .modified(let resp, let data, let etag) = result,
+               let detail = resp.report {
+                researchDetails[summary.id] = detail
+                diskCache.saveRaw(data, forKey: cacheKey, etag: etag)
+                return detail
+            }
         }
         return nil
     }
 
     func loadFilingDetail(ticker: String, accession: String) async -> FilingDetailAPIResponse? {
-        let key = "\(ticker):\(accession)"
-        if let cached = filingDetailsByKey[key] {
+        let memKey = "\(ticker):\(accession)"
+        if let cached = filingDetailsByKey[memKey] {
             return cached
         }
-        if let detail = try? await api.fetchFilingDetail(ticker: ticker, accession: accession) {
-            filingDetailsByKey[key] = detail
-            return detail
+
+        let cacheKey = filingDetailCacheKey(ticker, accession)
+        let currentFilingsMeta = diskCache.meta(forKey: filingsCacheKey(ticker))
+        let currentFilingsRev = currentFilingsMeta?.revision
+        let currentCfg = currentFilingsMeta?.config
+
+        if let diskEntry = diskCache.load(FilingDetailAPIResponse.self, forKey: cacheKey) {
+            let revMatches = currentFilingsRev == nil || diskEntry.meta.revision == currentFilingsRev
+            let cfgMatches = currentCfg == nil || diskEntry.meta.config == currentCfg
+            if revMatches && cfgMatches {
+                filingDetailsByKey[memKey] = diskEntry.value
+                return diskEntry.value
+            }
+
+            if let result = try? await api.fetchFilingDetail(
+                ticker: ticker,
+                accession: accession,
+                rev: currentFilingsRev,
+                cfg: currentCfg,
+                ifNoneMatch: diskEntry.meta.etag
+            ) {
+                switch result {
+                case .modified(let detail, let data, let etag):
+                    filingDetailsByKey[memKey] = detail
+                    diskCache.saveRaw(data, forKey: cacheKey, etag: etag, revision: currentFilingsRev, config: currentCfg)
+                    return detail
+                case .notModified(let etag):
+                    diskCache.touch(forKey: cacheKey, etag: etag, revision: currentFilingsRev, config: currentCfg)
+                    filingDetailsByKey[memKey] = diskEntry.value
+                    return diskEntry.value
+                }
+            }
+
+            filingDetailsByKey[memKey] = diskEntry.value
+            return diskEntry.value
+        }
+
+        if let result = try? await api.fetchFilingDetail(
+            ticker: ticker,
+            accession: accession,
+            rev: currentFilingsRev,
+            cfg: currentCfg,
+            ifNoneMatch: nil
+        ) {
+            if case .modified(let detail, let data, let etag) = result {
+                filingDetailsByKey[memKey] = detail
+                diskCache.saveRaw(data, forKey: cacheKey, etag: etag, revision: currentFilingsRev, config: currentCfg)
+                return detail
+            }
         }
         return nil
     }
@@ -425,19 +679,42 @@ final class SpontraStore {
     func loadMarketDaily(ticker: String, force: Bool = false) async {
         let key = ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard !key.isEmpty else { return }
-        if !force, marketDailyByTicker[key] != nil {
+
+        let cacheKey = marketDailyCacheKey(key)
+        if marketDailyByTicker[key] == nil,
+           let cached = diskCache.load(LiveMarketDailyDTO.self, forKey: cacheKey),
+           cached.value.schemaVersion == "market-daily.v1",
+           !cached.value.bars.isEmpty {
+            marketDailyByTicker[key] = cached.value
+            marketDailyStatusByTicker[key] = "ready"
+        }
+
+        let cachedMeta = diskCache.meta(forKey: cacheKey)
+        if !force,
+           marketDailyByTicker[key] != nil,
+           let cachedMeta,
+           Date().timeIntervalSince(cachedMeta.savedAt) < marketDailyTTL {
             return
         }
+
         if marketDailyByTicker[key] == nil {
             marketDailyStatusByTicker[key] = "loading"
         }
         do {
-            let body = try await api.fetchMarketDaily(ticker: key)
-            if body.schemaVersion == "market-daily.v1", !body.bars.isEmpty {
-                marketDailyByTicker[key] = body
-                marketDailyStatusByTicker[key] = "ready"
-            } else if marketDailyByTicker[key] == nil {
-                marketDailyStatusByTicker[key] = "unavailable"
+            switch try await api.fetchMarketDaily(ticker: key, ifNoneMatch: cachedMeta?.etag) {
+            case .modified(let body, let data, let etag):
+                if body.schemaVersion == "market-daily.v1", !body.bars.isEmpty {
+                    marketDailyByTicker[key] = body
+                    marketDailyStatusByTicker[key] = "ready"
+                    diskCache.saveRaw(data, forKey: cacheKey, etag: etag)
+                } else if marketDailyByTicker[key] == nil {
+                    marketDailyStatusByTicker[key] = "unavailable"
+                }
+            case .notModified(let etag):
+                diskCache.touch(forKey: cacheKey, etag: etag)
+                if marketDailyByTicker[key] != nil {
+                    marketDailyStatusByTicker[key] = "ready"
+                }
             }
         } catch {
             if marketDailyByTicker[key] == nil {
