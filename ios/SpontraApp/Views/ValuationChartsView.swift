@@ -209,7 +209,7 @@ struct ValuationNormalSpectrumView: View {
     let high: Double
     let latestQuote: ValuationQuoteDTO?
     let currency: String
-    let axisBounds: ClosedRange<Double>?
+    let fiftyTwoWeekBounds: ClosedRange<Double>?
 
     private struct Mark: Identifiable {
         let id: String
@@ -217,6 +217,12 @@ struct ValuationNormalSpectrumView: View {
         let value: Double
         let kind: String // "lower" | "base" | "upper" | "price"
         let date: String?
+    }
+
+    private struct AxisSpec {
+        let bounds: ClosedRange<Double>
+        let lowerLabel: String?
+        let upperLabel: String?
     }
 
     private var marks: [Mark] {
@@ -230,7 +236,64 @@ struct ValuationNormalSpectrumView: View {
         return list.sorted { $0.value < $1.value }
     }
 
+    private var resolvedAxis: AxisSpec {
+        let valLow = min(low, min(base, high))
+        let valHigh = max(low, max(base, high))
+        let quotePrice = latestQuote?.price.flatMap { $0.isFinite ? $0 : nil }
+
+        let rawLower: Double
+        let rawUpper: Double
+        let lowerLabel: String?
+        let upperLabel: String?
+
+        if let fiftyTwoWeekBounds {
+            let wLow = fiftyTwoWeekBounds.lowerBound
+            let wHigh = fiftyTwoWeekBounds.upperBound
+
+            if valLow < wLow && (quotePrice == nil || valLow <= quotePrice!) {
+                rawLower = valLow
+                lowerLabel = "估值下限 \(ValuationFormat.perShare(valLow, currency: currency))"
+            } else if let p = quotePrice, p < wLow {
+                rawLower = p
+                lowerLabel = "52 周低点 \(ValuationFormat.perShare(p, currency: currency))"
+            } else {
+                rawLower = wLow
+                lowerLabel = "52 周低点 \(ValuationFormat.perShare(wLow, currency: currency))"
+            }
+
+            if valHigh > wHigh && (quotePrice == nil || valHigh >= quotePrice!) {
+                rawUpper = valHigh
+                upperLabel = "估值上限 \(ValuationFormat.perShare(valHigh, currency: currency))"
+            } else if let p = quotePrice, p > wHigh {
+                rawUpper = p
+                upperLabel = "52 周高点 \(ValuationFormat.perShare(p, currency: currency))"
+            } else {
+                rawUpper = wHigh
+                upperLabel = "52 周高点 \(ValuationFormat.perShare(wHigh, currency: currency))"
+            }
+        } else {
+            rawLower = min(valLow, quotePrice ?? valLow)
+            rawUpper = max(valHigh, quotePrice ?? valHigh)
+            lowerLabel = nil
+            upperLabel = nil
+        }
+
+        if rawUpper > rawLower {
+            return AxisSpec(bounds: rawLower...rawUpper, lowerLabel: lowerLabel, upperLabel: upperLabel)
+        } else {
+            let pad = max(abs(rawLower) * 0.05, 1)
+            return AxisSpec(bounds: (rawLower - pad)...(rawUpper + pad), lowerLabel: lowerLabel, upperLabel: upperLabel)
+        }
+    }
+
     var body: some View {
+        let axis = resolvedAxis
+        let bounds = axis.bounds
+        let span = bounds.upperBound - bounds.lowerBound
+        let frac: (Double) -> CGFloat = { value in
+            CGFloat(min(max((value - bounds.lowerBound) / span, 0), 1))
+        }
+
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Capsule()
@@ -243,79 +306,73 @@ struct ValuationNormalSpectrumView: View {
                     .accessibilityAddTraits(.isHeader)
             }
 
-            if let axisBounds {
-                let span = axisBounds.upperBound - axisBounds.lowerBound
-                let frac: (Double) -> CGFloat = { value in
-                    CGFloat(min(max((value - axisBounds.lowerBound) / span, 0), 1))
-                }
-                GeometryReader { geo in
-                    let w = max(0, geo.size.width - 14)
-                    let bandStart = frac(min(low, high)) * w
-                    let bandEnd = frac(max(low, high)) * w
+            GeometryReader { geo in
+                let w = max(0, geo.size.width - 14)
+                let bandStart = frac(min(low, high)) * w
+                let bandEnd = frac(max(low, high)) * w
 
-                    ZStack(alignment: .leading) {
-                        // 轨道底色
+                ZStack(alignment: .leading) {
+                    // 轨道底色
+                    Capsule()
+                        .fill(DesignTokens.Colors.fill)
+                        .frame(height: 8)
+
+                    // 正常经营区段
+                    if bandEnd > bandStart {
+                        let bandWidth = min(w, max(6, bandEnd - bandStart))
+                        let bandX = min(bandStart, max(0, w - bandWidth))
                         Capsule()
-                            .fill(DesignTokens.Colors.fill)
-                            .frame(height: 8)
+                            .fill(DesignTokens.Colors.chart2.opacity(0.32))
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(DesignTokens.Colors.chart2.opacity(0.60), lineWidth: 1)
+                            )
+                            .frame(width: bandWidth, height: 8)
+                            .offset(x: bandX)
+                    }
 
-                        // 正常经营区段
-                        if bandEnd > bandStart {
-                            Capsule()
-                                .fill(DesignTokens.Colors.chart2.opacity(0.32))
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(DesignTokens.Colors.chart2.opacity(0.60), lineWidth: 1)
-                                )
-                                .frame(width: bandEnd - bandStart, height: 8)
-                                .offset(x: bandStart)
-                        }
-
-                        // 标记点
-                        ForEach(marks.filter { axisBounds.contains($0.value) }) { mark in
-                            let x = frac(mark.value) * w
-                            if mark.kind == "price" {
-                                RoundedRectangle(cornerRadius: 1.5)
-                                    .fill(DesignTokens.Colors.textPrimary)
-                                    .frame(width: 3, height: 20)
-                                    .offset(x: x - 1.5)
-                            } else if mark.kind == "base" {
-                                Circle()
-                                    .fill(DesignTokens.Colors.brand)
-                                    .frame(width: 13, height: 13)
-                                    .overlay(Circle().stroke(DesignTokens.Colors.canvas, lineWidth: 2))
-                                    .offset(x: x - 6.5)
-                            } else {
-                                Circle()
-                                    .fill(DesignTokens.Colors.chart2)
-                                    .frame(width: 10, height: 10)
-                                    .overlay(Circle().stroke(DesignTokens.Colors.canvas, lineWidth: 2))
-                                    .offset(x: x - 5)
-                            }
+                    // 标记点
+                    ForEach(marks.filter { bounds.contains($0.value) }) { mark in
+                        let x = frac(mark.value) * w
+                        if mark.kind == "price" {
+                            RoundedRectangle(cornerRadius: 1.5)
+                                .fill(DesignTokens.Colors.textPrimary)
+                                .frame(width: 3, height: 20)
+                                .offset(x: x - 1.5)
+                        } else if mark.kind == "base" {
+                            Circle()
+                                .fill(DesignTokens.Colors.brand)
+                                .frame(width: 13, height: 13)
+                                .overlay(Circle().stroke(DesignTokens.Colors.canvas, lineWidth: 2))
+                                .offset(x: x - 6.5)
+                        } else {
+                            Circle()
+                                .fill(DesignTokens.Colors.chart2)
+                                .frame(width: 10, height: 10)
+                                .overlay(Circle().stroke(DesignTokens.Colors.canvas, lineWidth: 2))
+                                .offset(x: x - 5)
                         }
                     }
-                    .frame(width: w, height: 22)
-                    .padding(.horizontal, 7)
                 }
-                .frame(height: 22)
-                SpectrumEndpointLabels(fractions: [frac(low), frac(high)]) {
-                    endpoint("下限", value: low, axisBounds: axisBounds)
-                    endpoint("上限", value: high, axisBounds: axisBounds)
-                }
+                .frame(width: w, height: 22)
+                .padding(.horizontal, 7)
+            }
+            .frame(height: 22)
+
+            SpectrumEndpointLabels(fractions: [frac(low), frac(high)]) {
+                endpoint("下限", value: low)
+                endpoint("上限", value: high)
+            }
+
+            if let lowerLabel = axis.lowerLabel, let upperLabel = axis.upperLabel {
                 HStack {
-                    Text("52 周低点 \(ValuationFormat.perShare(axisBounds.lowerBound, currency: currency))")
+                    Text(lowerLabel)
                     Spacer(minLength: 8)
-                    Text("52 周高点 \(ValuationFormat.perShare(axisBounds.upperBound, currency: currency))")
+                    Text(upperLabel)
                         .multilineTextAlignment(.trailing)
                 }
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
-            } else {
-                HStack {
-                    endpoint("下限", value: low, axisBounds: nil)
-                    Spacer(minLength: 8)
-                    endpoint("上限", value: high, axisBounds: nil)
-                }
             }
 
             // 紧凑两列图例（对齐网页移动端 .val-spec-legend）
@@ -354,14 +411,14 @@ struct ValuationNormalSpectrumView: View {
             }
         }
     }
-    private func endpoint(_ label: String, value: Double, axisBounds: ClosedRange<Double>?) -> some View {
-        let offScale = axisBounds.map { !$0.contains(value) } ?? false
-        return Text(value, format: .number.precision(.fractionLength(2)))
+
+    private func endpoint(_ label: String, value: Double) -> some View {
+        Text(value, format: .number.precision(.fractionLength(2)))
             .font(.caption2.weight(.semibold).monospacedDigit())
             .foregroundStyle(DesignTokens.Colors.chart2)
             .lineLimit(1)
             .minimumScaleFactor(0.65)
-            .accessibilityLabel(label + " " + ValuationFormat.perShare(value, currency: currency) + (offScale ? "（轴外）" : ""))
+            .accessibilityLabel(label + " " + ValuationFormat.perShare(value, currency: currency))
     }
 
 }

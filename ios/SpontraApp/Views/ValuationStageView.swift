@@ -73,10 +73,10 @@ struct ValuationStageView: View {
         .task(id: tab == .core ? store.selectedTicker : nil) {
             guard tab == .core else { return }
             let ticker = store.selectedTicker
-            await store.loadValuationMarket(ticker: ticker)
+            await store.loadMarketDaily(ticker: ticker)
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(60)) } catch { break }
-                await store.loadValuationMarket(ticker: ticker, force: true)
+                await store.loadMarketDaily(ticker: ticker, force: true)
             }
         }
         .onChange(of: store.selectedTicker) { _, _ in
@@ -397,9 +397,10 @@ struct ValuationStageView: View {
             if showsNormalRange(model: model, guide: guide), let fair = model.fairValueRange,
                let lo = fair.low, let base = fair.base, let hi = fair.high {
                 let currency = model.currency ?? report.currency ?? "USD"
-                let yearRange = store.marketYearRangeByTicker[store.selectedTicker]
+                let marketKey = store.selectedTicker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                let market = store.marketDailyByTicker[marketKey]
                 ValuationNormalSpectrumView(low: lo, base: base, high: hi, latestQuote: guide.quote,
-                                            currency: currency, axisBounds: yearRange?.currency == currency ? yearRange?.bounds : nil)
+                                            currency: currency, fiftyTwoWeekBounds: market?.currency == currency ? market?.fiftyTwoWeekBounds : nil)
             }
             LivePriceValuationChartView(report: report, model: model, guide: guide, versions: versions)
         }
