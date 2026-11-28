@@ -5,9 +5,17 @@ struct CompanyStreamStageView: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
+    private static let longReportDetent: PresentationDetent = .fraction(0.8)
+
     @State private var enabledCategories: Set<StreamFilterCategory> = [.reports, .management]
     @State private var selectedItem: CompanyStreamItem?
+    @State private var initialSheetDetail: FilingDetailAPIResponse?
+    @State private var isLongReportSheet = false
     @State private var sheetDetent: PresentationDetent = .medium
+
+    private var sheetDetents: Set<PresentationDetent> {
+        isLongReportSheet ? [Self.longReportDetent, .large] : [.medium, .large]
+    }
 
     private func adaptiveRow<Content: View>(spacing: CGFloat, @ViewBuilder content: () -> Content) -> some View {
         let layout = typeSize.isAccessibilitySize
@@ -121,29 +129,70 @@ struct CompanyStreamStageView: View {
                 .animation(.easeOut(duration: 0.18), value: selectedItem != nil)
                 .allowsHitTesting(false)
         }
-        .sheet(item: $selectedItem) { item in
+        .sheet(item: $selectedItem, onDismiss: {
+            initialSheetDetail = nil
+        }) { item in
             CompanyStreamDetailSheet(
                 ticker: store.selectedTicker,
                 item: item,
-                isExpanded: verticalSizeClass == .compact || sheetDetent == .large
+                isExpanded: verticalSizeClass == .compact || sheetDetent == .large,
+                initialDetail: initialSheetDetail,
+                onLongReportResolved: { isLong in
+                    applyResolvedLongReport(isLong, for: item.id)
+                }
             )
             .environment(store)
-            .presentationDetents([.medium, .large], selection: $sheetDetent)
+            .presentationDetents(sheetDetents, selection: $sheetDetent)
             .presentationDragIndicator(.visible)
             .presentationBackground(DesignTokens.Colors.canvas)
             .presentationBackgroundInteraction(.disabled)
             .presentationContentInteraction(.scrolls)
-        }
-        .onChange(of: selectedItem?.id) { _, newValue in
-            if newValue != nil {
-                sheetDetent = ProcessInfo.processInfo.arguments.contains("-expandArticle") ? .large : .medium
-            }
         }
         .onChange(of: store.currentStreamBlocks.count) { _, _ in
             openArticleIfRequested()
         }
         .onAppear {
             openArticleIfRequested()
+        }
+    }
+
+    private func selectItem(_ item: CompanyStreamItem) {
+        let cachedDetail = item.accessionNumber.flatMap {
+            store.cachedFilingDetail(ticker: store.selectedTicker, accession: $0)
+        }
+        let isLong = cachedDetail?.isLongReport ?? item.expectsLongReport
+        initialSheetDetail = cachedDetail
+        isLongReportSheet = isLong
+        if ProcessInfo.processInfo.arguments.contains("-expandArticle") {
+            sheetDetent = .large
+        } else {
+            sheetDetent = isLong ? Self.longReportDetent : .medium
+        }
+        selectedItem = item
+    }
+
+    private func applyResolvedLongReport(_ isLong: Bool, for itemID: String) {
+        guard selectedItem?.id == itemID else { return }
+        guard !ProcessInfo.processInfo.arguments.contains("-expandArticle") else {
+            isLongReportSheet = isLong
+            return
+        }
+        if isLong {
+            let shouldExpand = sheetDetent == .medium
+            withAnimation(DesignTokens.Motion.transitionSpring) {
+                isLongReportSheet = true
+                if shouldExpand {
+                    sheetDetent = Self.longReportDetent
+                }
+            }
+        } else if isLongReportSheet {
+            let shouldShrink = sheetDetent == Self.longReportDetent
+            withAnimation(DesignTokens.Motion.transitionSpring) {
+                isLongReportSheet = false
+                if shouldShrink {
+                    sheetDetent = .medium
+                }
+            }
         }
     }
 
@@ -154,13 +203,13 @@ struct CompanyStreamStageView: View {
         if let idx = args.firstIndex(of: "-openAccession"), idx + 1 < args.count {
             let target = args[idx + 1]
             if let match = allItems.first(where: { $0.accessionNumber == target }) {
-                selectedItem = match
+                selectItem(match)
             }
             return
         }
         if args.contains("-openFirstArticle"),
            let first = allItems.first(where: { $0.accessionNumber != nil }) {
-            selectedItem = first
+            selectItem(first)
         }
     }
 
@@ -200,7 +249,7 @@ struct CompanyStreamStageView: View {
 
     private func streamItemRow(_ item: CompanyStreamItem) -> some View {
         Button {
-            selectedItem = item
+            selectItem(item)
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: item.iconName)
@@ -270,9 +319,26 @@ struct CompanyStreamDetailSheet: View {
     let ticker: String
     let item: CompanyStreamItem
     let isExpanded: Bool
+    let initialDetail: FilingDetailAPIResponse?
+    let onLongReportResolved: (Bool) -> Void
 
     @State private var detail: FilingDetailAPIResponse?
     @State private var isLoadingArticle = false
+
+    init(
+        ticker: String,
+        item: CompanyStreamItem,
+        isExpanded: Bool,
+        initialDetail: FilingDetailAPIResponse? = nil,
+        onLongReportResolved: @escaping (Bool) -> Void = { _ in }
+    ) {
+        self.ticker = ticker
+        self.item = item
+        self.isExpanded = isExpanded
+        self.initialDetail = initialDetail
+        self.onLongReportResolved = onLongReportResolved
+        _detail = State(initialValue: initialDetail)
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -324,9 +390,20 @@ struct CompanyStreamDetailSheet: View {
         }
         .animation(reduceMotion ? .easeOut(duration: 0.15) : DesignTokens.Motion.transitionSpring, value: isExpanded)
         .task(id: item.id) {
-            guard let accession = item.accessionNumber else { return }
-            isLoadingArticle = true
-            detail = await store.loadFilingDetail(ticker: ticker, accession: accession)
+            detail = initialDetail
+            guard let accession = item.accessionNumber else {
+                isLoadingArticle = false
+                return
+            }
+            if detail == nil {
+                isLoadingArticle = true
+            }
+            let loaded = await store.loadFilingDetail(ticker: ticker, accession: accession)
+            guard !Task.isCancelled else { return }
+            if let loaded {
+                detail = loaded
+                onLongReportResolved(loaded.isLongReport)
+            }
             isLoadingArticle = false
         }
     }

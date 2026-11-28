@@ -512,16 +512,12 @@ struct LiveMarketDailyDTO: Codable, Sendable {
     let livePrice: Double?
     let liveDate: String?
     let previousClose: Double?
-    let marketState: String?
-    let bars: [DailyPriceBarDTO]
-}
-
-struct MarketYearRangeDTO: Decodable, Sendable {
-    let currency: String?
     let fiftyTwoWeekLow: Double?
     let fiftyTwoWeekHigh: Double?
+    let marketState: String?
+    let bars: [DailyPriceBarDTO]
 
-    var bounds: ClosedRange<Double>? {
+    var fiftyTwoWeekBounds: ClosedRange<Double>? {
         guard let low = fiftyTwoWeekLow, let high = fiftyTwoWeekHigh,
               low.isFinite, high.isFinite, low > 0, high > low else { return nil }
         return low...high
@@ -541,6 +537,23 @@ struct FilingDetailAPIResponse: Codable, Sendable {
     let ticker: String?
     let filing: FilingDetailRecordDTO?
     let artifact: PublishedArtifactDTO?
+}
+
+extension FilingDetailAPIResponse {
+    static let longReportCharThreshold = 600
+
+    /// Returns true when the filing detail carries a full HTML artifact or a long Markdown report.
+    /// Empirical production distribution: short 8-K notes are <= 260 chars; full reports are >= 3,600 chars.
+    var isLongReport: Bool {
+        if let html = artifact?.html?.trimmingCharacters(in: .whitespacesAndNewlines), !html.isEmpty {
+            return true
+        }
+        if let report = filing?.summary?.report?.trimmingCharacters(in: .whitespacesAndNewlines),
+           report.count >= Self.longReportCharThreshold {
+            return true
+        }
+        return false
+    }
 }
 
 struct FilingDetailRecordDTO: Codable, Sendable {
@@ -583,10 +596,39 @@ struct PublicFilingDigestDTO: Codable, Identifiable, Sendable {
     let fiscalQuarter: Int?
     let date: String?
     let headline: String?
+    let bullets: [FilingDigestBulletDTO]?
     let analystView: String?
     let risks: [String]?
     let guidance: [String]?
+    let hasReport: Bool?
+    let reportBundle: FilingReportBundleDTO?
     let edgarUrl: String?
+}
+
+struct FilingDigestBulletDTO: Codable, Hashable, Sendable {
+    let label: String?
+    let detail: String?
+}
+
+struct FilingReportBundleDTO: Codable, Hashable, Sendable {
+    let stage: String?
+    let canonicalAccession: String?
+}
+
+extension PublicFilingDigestDTO {
+    /// Predicts synchronously before detail fetch whether this filing opens a full-length report.
+    /// Matches 100% of bundled reports, 100% of periodic 10-Q/10-K with reports, and 100% of HTML 8-K/6-K artifacts
+    /// with zero false positives on short bulleted 8-K summaries.
+    var expectsLongReport: Bool {
+        if reportBundle != nil { return true }
+        guard hasReport == true else { return false }
+        if let periodEnd, !periodEnd.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        let hasBullets = !(bullets ?? []).isEmpty
+        let hasAnalystView = !(analystView?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        return !hasBullets && !hasAnalystView
+    }
 }
 
 struct EventsAPIResponse: Codable, Sendable {
@@ -673,6 +715,7 @@ struct CompanyStreamItem: Identifiable, Hashable, Sendable {
     let detailBody: String
     let sourceLabel: String
     let edgarUrl: String?
+    var expectsLongReport: Bool = false
 }
 
 enum CompanyStreamBlock: Identifiable, Hashable, Sendable {

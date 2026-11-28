@@ -129,7 +129,6 @@ final class SpontraStore {
 
     // MARK: 当前公司的估值与动态流缓存
     var valuationsByTicker: [String: ValuationAPIResponse] = [:]
-    private(set) var marketYearRangeByTicker: [String: MarketYearRangeDTO] = [:]
     var marketDailyByTicker: [String: LiveMarketDailyDTO] = [:]
     var marketDailyStatusByTicker: [String: String] = [:]
     var streamBlocksByTicker: [String: [CompanyStreamBlock]] = [:]
@@ -218,6 +217,9 @@ final class SpontraStore {
                 activeDestination = .industry
             case "company", "valuation":
                 activeDestination = .company
+            case "stream":
+                activeDestination = .company
+                companySubView = .stream
             default:
                 break
             }
@@ -459,7 +461,7 @@ final class SpontraStore {
         let hideAfter = clock.now + .milliseconds(600)
         Task {
             await loadCompanyBundle(ticker: ticker, force: true)
-            if refreshMarketDaily { await loadValuationMarket(ticker: ticker, force: true) }
+            if refreshMarketDaily { await loadMarketDaily(ticker: ticker, force: true) }
             try? await clock.sleep(until: hideAfter)
             refreshingCompanyTickers.remove(ticker)
         }
@@ -606,6 +608,14 @@ final class SpontraStore {
         return nil
     }
 
+    func cachedFilingDetail(ticker: String, accession: String) -> FilingDetailAPIResponse? {
+        let memKey = "\(ticker):\(accession)"
+        if let cached = filingDetailsByKey[memKey] {
+            return cached
+        }
+        return diskCache.load(FilingDetailAPIResponse.self, forKey: filingDetailCacheKey(ticker, accession))?.value
+    }
+
     func loadFilingDetail(ticker: String, accession: String) async -> FilingDetailAPIResponse? {
         let memKey = "\(ticker):\(accession)"
         if let cached = filingDetailsByKey[memKey] {
@@ -662,18 +672,6 @@ final class SpontraStore {
             }
         }
         return nil
-    }
-
-    func loadValuationMarket(ticker: String, force: Bool = false) async {
-        async let daily: Void = loadMarketDaily(ticker: ticker, force: force)
-        async let yearRange: Void = loadMarketYearRange(ticker: ticker)
-        _ = await (daily, yearRange)
-    }
-
-    private func loadMarketYearRange(ticker: String) async {
-        if let range = await api.fetchMarketYearRange(ticker: ticker) {
-            marketYearRangeByTicker[ticker] = range
-        }
     }
 
     func loadMarketDaily(ticker: String, force: Bool = false) async {
@@ -764,6 +762,7 @@ final class SpontraStore {
             let quarter = trimmedNonEmpty(f.periodLabel) ?? inferQuarterHeading(from: periodEnd)
             let periodEndLabel = FinanceFormat.dotDate(periodEnd)
             let metaParts = [md, "财报", f.periodLabel, f.form].compactMap { $0 }.filter { !$0.isEmpty }
+            let detailBody = buildFilingDetailBody(f)
 
             let item = CompanyStreamItem(
                 id: "filing-\(f.accessionNumber)",
@@ -777,9 +776,10 @@ final class SpontraStore {
                 sortDate: dateStr,
                 quarterHeading: quarter,
                 periodEndLabel: periodEndLabel,
-                detailBody: buildFilingDetailBody(f),
+                detailBody: detailBody,
                 sourceLabel: "SEC \(f.form) · 披露日 \(dateStr)",
-                edgarUrl: f.edgarUrl
+                edgarUrl: f.edgarUrl,
+                expectsLongReport: f.expectsLongReport || detailBody.count >= FilingDetailAPIResponse.longReportCharThreshold
             )
             entries.append(RawStreamEntry(
                 item: item,
@@ -898,7 +898,8 @@ final class SpontraStore {
                     periodEndLabel: periodEndLabel,
                     detailBody: detailBody,
                     sourceLabel: "SEC \(e.form) · 披露日 \(e.filedAt)",
-                    edgarUrl: e.edgarUrl ?? matchingFiling?.edgarUrl
+                    edgarUrl: e.edgarUrl ?? matchingFiling?.edgarUrl,
+                    expectsLongReport: (matchingFiling?.expectsLongReport ?? false) || detailBody.count >= FilingDetailAPIResponse.longReportCharThreshold
                 )
                 entries.append(RawStreamEntry(
                     item: item,
@@ -914,6 +915,7 @@ final class SpontraStore {
             seenAccessions.insert(f.accessionNumber)
             let dateStr = f.date ?? f.filingDate
             let md = FinanceFormat.shortMonthDay(dateStr)
+            let detailBody = buildFilingDetailBody(f)
             let item = CompanyStreamItem(
                 id: "filing-\(f.accessionNumber)",
                 accessionNumber: f.accessionNumber,
@@ -925,9 +927,10 @@ final class SpontraStore {
                 sortDate: dateStr,
                 quarterHeading: inferQuarterHeading(from: dateStr),
                 periodEndLabel: FinanceFormat.dotDate(dateStr),
-                detailBody: buildFilingDetailBody(f),
+                detailBody: detailBody,
                 sourceLabel: "SEC \(f.form) · 披露日 \(dateStr)",
-                edgarUrl: f.edgarUrl
+                edgarUrl: f.edgarUrl,
+                expectsLongReport: f.expectsLongReport || detailBody.count >= FilingDetailAPIResponse.longReportCharThreshold
             )
             entries.append(RawStreamEntry(
                 item: item,
