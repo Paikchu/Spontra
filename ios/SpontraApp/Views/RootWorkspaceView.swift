@@ -35,7 +35,7 @@ struct RootWorkspaceView: View {
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
 
-                mainContentLayer(docked: usesSplitLayout)
+                mainContentLayer(docked: usesSplitLayout, companySubView: $bindableStore.companySubView)
                     .blur(radius: reduceMotion ? 0 : (colorScheme == .dark ? 18 : 14) * progress)
                     .saturation(1 - (reduceMotion ? 0.25 : 0.55) * progress)
                     .allowsHitTesting(!isDrawerOpen)
@@ -143,7 +143,7 @@ struct RootWorkspaceView: View {
 
     // MARK: - 主视图容器
 
-    private func mainContentLayer(docked: Bool) -> some View {
+    private func mainContentLayer(docked: Bool, companySubView: Binding<CompanySubView>) -> some View {
         ZStack(alignment: .top) {
             DesignTokens.Colors.canvas.ignoresSafeArea()
 
@@ -155,18 +155,26 @@ struct RootWorkspaceView: View {
                 case .industry:
                     ResearchStageView(kind: .industry)
                 case .company:
-                    switch store.companySubView {
-                    case .stream:
-                        CompanyStreamStageView()
-                    case .businessMap:
-                        CompanyBusinessMapStageView(ticker: store.selectedTicker)
-                            .id(store.selectedTicker)
-                    case .statements:
-                        CompanyStatementsStageView(ticker: store.selectedTicker)
-                            .id(store.selectedTicker)
-                    case .valuation:
-                        ValuationStageView()
+                    TabView(selection: companySubView) {
+                        Tab("估值", systemImage: "tag", value: CompanySubView.valuation) {
+                            ValuationStageView()
+                        }
+                        Tab("动态", systemImage: "waveform.path.ecg", value: CompanySubView.stream) {
+                            CompanyStreamStageView()
+                        }
+                        Tab("业务", systemImage: "point.3.connected.trianglepath.dotted", value: CompanySubView.businessMap) {
+                            CompanyBusinessMapStageView(ticker: store.selectedTicker)
+                                .id(store.selectedTicker)
+                        }
+                        Tab("财报", systemImage: "tablecells", value: CompanySubView.statements) {
+                            CompanyStatementsStageView(ticker: store.selectedTicker)
+                                .id(store.selectedTicker)
+                        }
                     }
+                    .tabViewStyle(.tabBarOnly)
+                    .modifier(NativeTabBarMinimizeModifier())
+                    .tint(DesignTokens.Colors.textPrimary)
+                    .sensoryFeedback(.selection, trigger: store.companySubView)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -184,11 +192,6 @@ struct RootWorkspaceView: View {
             .ignoresSafeArea(edges: .top)
 
             topFloatingHeader(docked: docked)
-        }
-        .overlay(alignment: .bottom) {
-            if docked && store.activeDestination == .company {
-                CompanyModeDock()
-            }
         }
     }
 
@@ -419,7 +422,8 @@ private struct DrawerPanGesture: UIGestureRecognizerRepresentable {
             guard velocity.x * direction > abs(velocity.y) * 1.15 else { return false }
             if !isMenuOpen, let view = pan.view {
                 let location = pan.location(in: view)
-                guard location.x <= Self.leadingEdgeWidth else { return false }
+                guard location.x <= Self.leadingEdgeWidth,
+                      location.y < view.bounds.height - 100 else { return false }
                 if let hit = view.hitTest(location, with: nil), hasHorizontalScrollAncestor(from: hit) {
                     return false
                 }
@@ -583,11 +587,21 @@ struct CompanyLogoView: View {
     }
 }
 
-// MARK: - 公司页底部导航
+// MARK: - 原生 Tab Bar 滚动自动缩小（iOS 26+）
+
+private struct NativeTabBarMinimizeModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            content
+        }
+    }
+}
+
+// MARK: - 抽屉底部操作栏
 
 private struct WorkspaceBottomBar: View, @MainActor Animatable {
-    @Environment(SpontraStore.self) private var store
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var progress: CGFloat
     let isDrawerOpen: Bool
 
@@ -598,268 +612,11 @@ private struct WorkspaceBottomBar: View, @MainActor Animatable {
 
     var body: some View {
         let progress = min(max(progress, 0), 1)
-        let dockExit = min(1, progress / 0.55)
-        ZStack {
-            if store.activeDestination == .company {
-                CompanyModeDock()
-                    .opacity(max(0, 1 - dockExit))
-                    .scaleEffect(reduceMotion ? 1 : 1 - 0.04 * dockExit)
-                    .blur(radius: reduceMotion ? 0 : DesignTokens.Motion.dockCrossfadeBlurRadius * dockExit)
-                    .allowsHitTesting(!isDrawerOpen)
-                    .accessibilityHidden(isDrawerOpen)
-            }
-
-            MenuBottomFloatingBar()
-                .padding(.horizontal, 26)
-                .opacity(min(1, progress / 0.68))
-                .allowsHitTesting(isDrawerOpen)
-                .accessibilityHidden(!isDrawerOpen)
-        }
-    }
-}
-
-private struct CompanyModeDock: View {
-    @Environment(SpontraStore.self) private var store
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var selectionNamespace
-
-    private let dockMaxWidth: CGFloat = 336
-    private let innerPadding: CGFloat = 5
-
-    var body: some View {
-        let pillHeight = DesignTokens.Layout.companyDockHeight - innerPadding * 2
-
-        dockContainer {
-            HStack(spacing: 4) {
-                ForEach(CompanySubView.allCases) { tab in
-                    dockButton(tab, pillHeight: pillHeight)
-                }
-            }
-            .padding(innerPadding)
-            .frame(maxWidth: dockMaxWidth)
-            .frame(height: DesignTokens.Layout.companyDockHeight)
-            .modifier(DockLiquidGlassSurface(reduceTransparency: reduceTransparency))
-            .overlay { dockRimOverlay }
-            .shadow(
-                color: DesignTokens.Colors.dockShadow,
-                radius: colorScheme == .dark ? 22 : 16,
-                x: 0,
-                y: colorScheme == .dark ? 10 : 8
-            )
-        }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 6)
-        .frame(maxWidth: .infinity)
-        .background(alignment: .bottom) {
-            bottomAmbientScrim
-        }
-    }
-
-    @ViewBuilder
-    private func dockContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        if #available(iOS 26.0, *), !reduceTransparency {
-            GlassEffectContainer(spacing: 8) {
-                content()
-            }
-        } else {
-            content()
-        }
-    }
-
-    private var dockRimOverlay: some View {
-        Capsule()
-            .strokeBorder(
-                LinearGradient(
-                    stops: [
-                        .init(color: DesignTokens.Colors.dockHighlightTop, location: 0),
-                        .init(color: DesignTokens.Colors.glassBorder, location: 0.45),
-                        .init(color: DesignTokens.Colors.dockHighlightBottom, location: 1)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                lineWidth: 0.75
-            )
-            .allowsHitTesting(false)
-    }
-
-    private var bottomAmbientScrim: some View {
-        let canvas = DesignTokens.Colors.canvas
-        let scrimHeight = DesignTokens.Layout.companyDockHeight + DesignTokens.Layout.companyDockFadeHeight
-
-        return LinearGradient(
-            stops: [
-                .init(color: canvas.opacity(0), location: 0),
-                .init(color: canvas.opacity(colorScheme == .dark ? 0.28 : 0.22), location: 0.55),
-                .init(color: canvas.opacity(colorScheme == .dark ? 0.68 : 0.58), location: 1)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .frame(height: scrimHeight)
-        .ignoresSafeArea(edges: .bottom)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    private func dockButton(_ tab: CompanySubView, pillHeight: CGFloat) -> some View {
-        let isSelected = store.companySubView == tab
-
-        return Button {
-            select(tab)
-        } label: {
-            ZStack {
-                if isSelected {
-                    activeSelectionPill
-                        .matchedGeometryEffect(id: "companyDockActivePill", in: selectionNamespace)
-                }
-
-                VStack(spacing: 2) {
-                    Image(systemName: tab.dockSymbol(selected: isSelected))
-                        .font(.system(size: 16, weight: isSelected ? .semibold : .medium))
-                        .symbolRenderingMode(.monochrome)
-                        .scaleEffect(!reduceMotion && isSelected ? 1.04 : 1.0)
-
-                    Text(tab.dockLabel)
-                        .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(
-                    isSelected
-                        ? DesignTokens.Colors.textPrimary
-                        : DesignTokens.Colors.textSecondary.opacity(colorScheme == .dark ? 0.82 : 0.86)
-                )
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: pillHeight)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(DockItemPressStyle())
-        .accessibilityLabel(tab.label)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    private var activeSelectionPill: some View {
-        ZStack {
-            Capsule()
-                .fill(DesignTokens.Colors.dockActivePillFill)
-
-            Capsule()
-                .fill(
-                    LinearGradient(
-                        stops: [
-                            .init(color: DesignTokens.Colors.dockActivePillGlow.opacity(colorScheme == .dark ? 0.55 : 0.70), location: 0),
-                            .init(color: .clear, location: 0.65)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-
-            Capsule()
-                .strokeBorder(
-                    LinearGradient(
-                        stops: [
-                            .init(color: DesignTokens.Colors.dockActivePillBorderTop, location: 0),
-                            .init(color: DesignTokens.Colors.dockActivePillBorderBottom, location: 1)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.75
-                )
-        }
-        .shadow(
-            color: DesignTokens.Colors.dockActivePillShadow,
-            radius: colorScheme == .dark ? 8 : 6,
-            x: 0,
-            y: colorScheme == .dark ? 0 : 2
-        )
-    }
-
-    private func select(_ tab: CompanySubView) {
-        guard store.companySubView != tab else { return }
-        DesignTokens.selectionTick()
-        withAnimation(reduceMotion ? .easeInOut(duration: 0.14) : DesignTokens.Motion.transitionSpring) {
-            store.companySubView = tab
-        }
-    }
-}
-
-private struct DockLiquidGlassSurface: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-    let reduceTransparency: Bool
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if reduceTransparency {
-            content
-                .background(DesignTokens.Colors.card, in: Capsule())
-        } else if #available(iOS 26.0, *) {
-            content
-                .glassEffect(
-                    .regular
-                        .tint(DesignTokens.Colors.dockGlassTint.opacity(colorScheme == .dark ? 0.28 : 0.35))
-                        .interactive(),
-                    in: Capsule()
-                )
-        } else {
-            content
-                .background {
-                    ZStack {
-                        Capsule()
-                            .fill(.ultraThinMaterial)
-
-                        Capsule()
-                            .fill(DesignTokens.Colors.dockGlassTint)
-
-                        Capsule()
-                            .fill(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: DesignTokens.Colors.dockHighlightTop.opacity(colorScheme == .dark ? 0.35 : 0.60), location: 0),
-                                        .init(color: .clear, location: 0.48)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                    }
-                }
-        }
-    }
-}
-
-private struct DockItemPressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.94 : 1.0)
-            .opacity(reduceMotion && configuration.isPressed ? 0.78 : 1.0)
-            .animation(reduceMotion ? .easeOut(duration: 0.12) : DesignTokens.Motion.pressSpring, value: configuration.isPressed)
-    }
-}
-
-private extension CompanySubView {
-    var dockLabel: String {
-        switch self {
-        case .valuation: "估值"
-        case .stream: "动态"
-        case .businessMap: "业务"
-        case .statements: "财报"
-        }
-    }
-
-    func dockSymbol(selected: Bool) -> String {
-        switch self {
-        case .stream: selected ? "waveform.path.ecg.rectangle.fill" : "waveform.path.ecg"
-        case .businessMap: selected ? "point.3.filled.connected.trianglepath.dotted" : "point.3.connected.trianglepath.dotted"
-        case .statements: selected ? "tablecells.fill" : "tablecells"
-        case .valuation: selected ? "tag.fill" : "tag"
-        }
+        MenuBottomFloatingBar()
+            .padding(.horizontal, 26)
+            .opacity(min(1, progress / 0.68))
+            .allowsHitTesting(isDrawerOpen)
+            .accessibilityHidden(!isDrawerOpen)
     }
 }
 

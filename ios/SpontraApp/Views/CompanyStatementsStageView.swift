@@ -56,7 +56,7 @@ struct CompanyStatementsStageView: View {
             }
         }
         .padding(.top, DesignTokens.Layout.topSafeClearance)
-        .padding(.bottom, DesignTokens.Layout.companyDockHeight + DesignTokens.Layout.statementDockFadeHeight + 6)
+        .padding(.bottom, 8)
         .task(id: "\(ticker)-\(attempt)") {
             await loadData()
         }

@@ -64,7 +64,7 @@ struct ValuationStageView: View {
                 }
                 .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
                 .padding(.top, 12)
-                .padding(.bottom, DesignTokens.Layout.companyDockClearance)
+                .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
             }
             .modifier(CompanyStageRefresh())
             .id(tab)
