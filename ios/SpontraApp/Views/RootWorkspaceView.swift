@@ -494,10 +494,13 @@ private struct WorkspaceBottomBar: View, @MainActor Animatable {
 
     var body: some View {
         let progress = min(max(progress, 0), 1)
+        let dockExit = min(1, progress / 0.55)
         ZStack {
             if store.activeDestination == .company {
                 CompanyModeDock()
-                    .opacity(max(0, 1 - progress / 0.55))
+                    .opacity(max(0, 1 - dockExit))
+                    .scaleEffect(1 - 0.04 * dockExit)
+                    .blur(radius: DesignTokens.Motion.dockCrossfadeBlurRadius * dockExit)
                     .allowsHitTesting(!isDrawerOpen)
                     .accessibilityHidden(isDrawerOpen)
             }
@@ -513,59 +516,156 @@ private struct WorkspaceBottomBar: View, @MainActor Animatable {
 
 private struct CompanyModeDock: View {
     @Environment(SpontraStore.self) private var store
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Namespace private var selectionNamespace
+
+    private let dockMaxWidth: CGFloat = 312
+    private let innerPadding: CGFloat = 5
 
     var body: some View {
-        let canvas = DesignTokens.Colors.canvas
-        let fadeHeight = store.companySubView == .statements
-            ? DesignTokens.Layout.statementDockFadeHeight
-            : DesignTokens.Layout.companyDockFadeHeight
+        let pillHeight = DesignTokens.Layout.companyDockHeight - innerPadding * 2
 
-        HStack(spacing: 0) {
-            ForEach(CompanySubView.allCases) { tab in
-                dockButton(tab)
+        dockContainer {
+            HStack(spacing: 4) {
+                ForEach(CompanySubView.allCases) { tab in
+                    dockButton(tab, pillHeight: pillHeight)
+                }
             }
-        }
-        .padding(.horizontal, 32)
-        .frame(maxWidth: 440)
-        .frame(maxWidth: .infinity)
-        .background { canvas.ignoresSafeArea(edges: .bottom) }
-        .overlay(alignment: .top) {
-            LinearGradient(
-                stops: [
-                    .init(color: canvas.opacity(0), location: 0),
-                    .init(color: canvas.opacity(0.12), location: 0.22),
-                    .init(color: canvas.opacity(0.56), location: 0.52),
-                    .init(color: canvas.opacity(0.94), location: 0.82),
-                    .init(color: canvas, location: 1)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
+            .padding(innerPadding)
+            .frame(maxWidth: dockMaxWidth)
+            .frame(height: DesignTokens.Layout.companyDockHeight)
+            .modifier(DockLiquidGlassSurface(reduceTransparency: reduceTransparency))
+            .overlay { dockRimOverlay }
+            .shadow(
+                color: DesignTokens.Colors.dockShadow,
+                radius: colorScheme == .dark ? 22 : 16,
+                x: 0,
+                y: colorScheme == .dark ? 10 : 8
             )
-            .frame(height: fadeHeight)
-            .offset(y: -fadeHeight)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity)
+        .background(alignment: .bottom) {
+            bottomAmbientScrim
         }
     }
 
-    private func dockButton(_ tab: CompanySubView) -> some View {
+    @ViewBuilder
+    private func dockContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if #available(iOS 26.0, *), !reduceTransparency {
+            GlassEffectContainer(spacing: 8) {
+                content()
+            }
+        } else {
+            content()
+        }
+    }
+
+    private var dockRimOverlay: some View {
+        Capsule()
+            .strokeBorder(
+                LinearGradient(
+                    stops: [
+                        .init(color: DesignTokens.Colors.dockHighlightTop, location: 0),
+                        .init(color: DesignTokens.Colors.glassBorder, location: 0.45),
+                        .init(color: DesignTokens.Colors.dockHighlightBottom, location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.75
+            )
+            .allowsHitTesting(false)
+    }
+
+    private var bottomAmbientScrim: some View {
+        let canvas = DesignTokens.Colors.canvas
+        let scrimHeight = DesignTokens.Layout.companyDockHeight + DesignTokens.Layout.companyDockFadeHeight
+
+        return LinearGradient(
+            stops: [
+                .init(color: canvas.opacity(0), location: 0),
+                .init(color: canvas.opacity(colorScheme == .dark ? 0.28 : 0.22), location: 0.55),
+                .init(color: canvas.opacity(colorScheme == .dark ? 0.68 : 0.58), location: 1)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: scrimHeight)
+        .ignoresSafeArea(edges: .bottom)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func dockButton(_ tab: CompanySubView, pillHeight: CGFloat) -> some View {
         let isSelected = store.companySubView == tab
 
         return Button {
             select(tab)
         } label: {
-            Image(systemName: tab.dockSymbol(selected: isSelected))
-                .font(.system(size: 18, weight: .medium))
-                .symbolRenderingMode(.monochrome)
-                .foregroundStyle(isSelected ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
-                .offset(y: 7)
-                .frame(maxWidth: .infinity)
-                .frame(height: DesignTokens.Layout.companyDockHeight)
-                .contentShape(Rectangle())
+            ZStack {
+                if isSelected {
+                    activeSelectionPill
+                        .matchedGeometryEffect(id: "companyDockActivePill", in: selectionNamespace)
+                }
+
+                Image(systemName: tab.dockSymbol(selected: isSelected))
+                    .font(.system(size: 18, weight: isSelected ? .semibold : .medium))
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(
+                        isSelected
+                            ? DesignTokens.Colors.textPrimary
+                            : DesignTokens.Colors.textSecondary.opacity(colorScheme == .dark ? 0.82 : 0.86)
+                    )
+                    .scaleEffect(isSelected ? 1.04 : 1.0)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: pillHeight)
+            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DockItemPressStyle())
         .accessibilityLabel(tab.label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var activeSelectionPill: some View {
+        ZStack {
+            Capsule()
+                .fill(DesignTokens.Colors.dockActivePillFill)
+
+            Capsule()
+                .fill(
+                    LinearGradient(
+                        stops: [
+                            .init(color: DesignTokens.Colors.dockActivePillGlow.opacity(colorScheme == .dark ? 0.55 : 0.70), location: 0),
+                            .init(color: .clear, location: 0.65)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+
+            Capsule()
+                .strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: DesignTokens.Colors.dockActivePillBorderTop, location: 0),
+                            .init(color: DesignTokens.Colors.dockActivePillBorderBottom, location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.75
+                )
+        }
+        .shadow(
+            color: DesignTokens.Colors.dockActivePillShadow,
+            radius: colorScheme == .dark ? 8 : 6,
+            x: 0,
+            y: colorScheme == .dark ? 0 : 2
+        )
     }
 
     private func select(_ tab: CompanySubView) {
@@ -574,6 +674,58 @@ private struct CompanyModeDock: View {
         withAnimation(DesignTokens.Motion.transitionSpring) {
             store.companySubView = tab
         }
+    }
+}
+
+private struct DockLiquidGlassSurface: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    let reduceTransparency: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content
+                .background(DesignTokens.Colors.card, in: Capsule())
+        } else if #available(iOS 26.0, *) {
+            content
+                .glassEffect(
+                    .regular
+                        .tint(DesignTokens.Colors.dockGlassTint.opacity(colorScheme == .dark ? 0.28 : 0.35))
+                        .interactive(),
+                    in: Capsule()
+                )
+        } else {
+            content
+                .background {
+                    ZStack {
+                        Capsule()
+                            .fill(.ultraThinMaterial)
+
+                        Capsule()
+                            .fill(DesignTokens.Colors.dockGlassTint)
+
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: DesignTokens.Colors.dockHighlightTop.opacity(colorScheme == .dark ? 0.35 : 0.60), location: 0),
+                                        .init(color: .clear, location: 0.48)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                    }
+                }
+        }
+    }
+}
+
+private struct DockItemPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
+            .animation(DesignTokens.Motion.pressSpring, value: configuration.isPressed)
     }
 }
 

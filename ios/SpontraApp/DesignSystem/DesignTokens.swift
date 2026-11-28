@@ -65,6 +65,17 @@ enum DesignTokens {
         static let hairline = adaptive(light: 0x0B1F1A, dark: 0xFFFFFF, lightAlpha: 0.08, darkAlpha: 0.09)
         static let ambientShadow = adaptive(light: 0x0B1F1A, dark: 0x000000, lightAlpha: 0.10, darkAlpha: 0.45)
 
+        /// Liquid Glass Dock 单色磨砂层次与柔光高光
+        static let dockGlassTint = adaptive(light: 0xFFFFFF, dark: 0x18181B, lightAlpha: 0.56, darkAlpha: 0.42)
+        static let dockHighlightTop = adaptive(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.78, darkAlpha: 0.24)
+        static let dockHighlightBottom = adaptive(light: 0x0B1F1A, dark: 0xFFFFFF, lightAlpha: 0.10, darkAlpha: 0.05)
+        static let dockActivePillFill = adaptive(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.86, darkAlpha: 0.16)
+        static let dockActivePillGlow = adaptive(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.92, darkAlpha: 0.26)
+        static let dockActivePillBorderTop = adaptive(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.95, darkAlpha: 0.34)
+        static let dockActivePillBorderBottom = adaptive(light: 0x0B1F1A, dark: 0xFFFFFF, lightAlpha: 0.09, darkAlpha: 0.06)
+        static let dockActivePillShadow = adaptive(light: 0x0B1F1A, dark: 0xFFFFFF, lightAlpha: 0.09, darkAlpha: 0.10)
+        static let dockShadow = adaptive(light: 0x0B1F1A, dark: 0x000000, lightAlpha: 0.12, darkAlpha: 0.52)
+
         static let menuBackdropMask = adaptive(light: 0xF3F5F2, dark: 0x000000, lightAlpha: 0.18, darkAlpha: 0.20)
         static let sidebarReadingTint = adaptive(light: 0xF3F5F2, dark: 0x000000, lightAlpha: 0.42, darkAlpha: 0.42)
     }
@@ -84,9 +95,9 @@ enum DesignTokens {
         static let bottomSafeClearance: CGFloat = 24
         static let readingWidth: CGFloat = 680
         static let minimumStageWidth: CGFloat = 430
-        static let companyDockHeight = bottomPillHeight
-        static let companyDockFadeHeight: CGFloat = 60
-        static let statementDockFadeHeight: CGFloat = 16
+        static let companyDockHeight: CGFloat = 54
+        static let companyDockFadeHeight: CGFloat = 32
+        static let statementDockFadeHeight: CGFloat = 18
         static let companyDockClearance = companyDockHeight + companyDockFadeHeight + bottomSafeClearance
         static let menuBottomClearance: CGFloat = 88
         static let topSafeClearance: CGFloat = 52
