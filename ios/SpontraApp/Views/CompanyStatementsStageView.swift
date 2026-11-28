@@ -139,6 +139,8 @@ struct CompanyStatementsStageView: View {
                             .font(.caption2)
                     }
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .accessibilityLabel("现金流期间")
                 .accessibilityValue(dateLabel)

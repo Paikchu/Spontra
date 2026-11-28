@@ -5,6 +5,7 @@ struct RootWorkspaceView: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragTranslation: CGFloat = 0
     @State private var isDockedSidebarOpen = true
     @ScaledMetric(relativeTo: .headline) private var headerTitleSize: CGFloat = 18
@@ -35,8 +36,8 @@ struct RootWorkspaceView: View {
                 }
 
                 mainContentLayer(docked: usesSplitLayout)
-                    .blur(radius: (colorScheme == .dark ? 18 : 14) * progress)
-                    .saturation(1 - 0.55 * progress)
+                    .blur(radius: reduceMotion ? 0 : (colorScheme == .dark ? 18 : 14) * progress)
+                    .saturation(1 - (reduceMotion ? 0.25 : 0.55) * progress)
                     .allowsHitTesting(!isDrawerOpen)
                     .accessibilityHidden(isDrawerOpen)
             }
@@ -52,8 +53,8 @@ struct RootWorkspaceView: View {
 
                         WorkspaceSidebar()
                             .frame(width: drawerWidth)
-                            .offset(x: -drawerWidth * (1 - progress))
-                            .blur(radius: DesignTokens.Motion.menuEntryBlurRadius * (1 - progress))
+                            .offset(x: reduceMotion ? 0 : -drawerWidth * (1 - progress))
+                            .blur(radius: reduceMotion ? 0 : DesignTokens.Motion.menuEntryBlurRadius * (1 - progress))
                             .opacity(progress)
                             .allowsHitTesting(isDrawerOpen)
                             .accessibilityHidden(!isDrawerOpen)
@@ -66,8 +67,8 @@ struct RootWorkspaceView: View {
                     WorkspaceBottomBar(progress: progress, isDrawerOpen: isDrawerOpen)
                 }
             }
-            // Leave the first row to iPadOS window controls in a compact window.
-            .padding(.top, UIDevice.current.userInterfaceIdiom == .pad && !usesSplitLayout ? 32 : 0)
+            // Leave the first row to iPadOS window controls in a compact window without double-padding safe area insets.
+            .padding(.top, UIDevice.current.userInterfaceIdiom == .pad && !usesSplitLayout ? max(0, 32 - geo.safeAreaInsets.top) : 0)
             .background(DesignTokens.Colors.canvas.ignoresSafeArea())
             .onChange(of: usesSplitLayout) { _, _ in
                 store.isMenuOpen = false
@@ -195,7 +196,7 @@ struct RootWorkspaceView: View {
         let isCompany = store.activeDestination == .company
         let currentTicker = store.selectedTicker
         let canRefreshCompany = isCompany && (store.companySubView == .stream || store.companySubView == .valuation)
-        let portraitTopPadding: CGFloat = isCompany ? 2 : -6
+        let portraitTopPadding: CGFloat = 2
         let headerTitle: String = switch store.activeDestination {
         case .macro: "宏观"
         case .industry: "行业"
@@ -206,7 +207,7 @@ struct RootWorkspaceView: View {
             Button {
                 toggleSidebar(docked: docked)
             } label: {
-                Image(systemName: docked ? "sidebar.left" : "line.3.horizontal")
+                Image(systemName: "sidebar.left")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(
@@ -220,48 +221,59 @@ struct RootWorkspaceView: View {
 
             Spacer()
 
-            // 正中：横向「圆角方形公司 Logo + Ticker 名称」（对齐上传参考图）
-            Button {
-                toggleSidebar(docked: docked)
-            } label: {
-                HStack(spacing: 8) {
-                    if isCompany {
-                        CompanyLogoView(ticker: currentTicker, size: 34, cornerRadius: 10)
-                    } else {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [
-                                            DesignTokens.Colors.techBlue,
-                                            DesignTokens.Colors.techCyan.opacity(0.85)
-                                        ],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                                .frame(width: 28, height: 28)
-
-                            Image(systemName: store.activeDestination == .macro ? "globe.asia.australia.fill" : "square.grid.2x2.fill")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(.white)
+            // 正中：公司页支持点击弹出原生自选速切菜单，宏观/行业点击打开侧边栏
+            if isCompany && !store.watchlistCompanies.isEmpty {
+                Menu {
+                    Section("切换自选公司") {
+                        ForEach(store.watchlistCompanies) { company in
+                            Button {
+                                guard company.ticker != currentTicker else { return }
+                                DesignTokens.selectionTick()
+                                store.selectCompany(company.ticker)
+                            } label: {
+                                if company.ticker == currentTicker {
+                                    Label("\(company.ticker) · \(company.displayName)", systemImage: "checkmark")
+                                } else {
+                                    Text("\(company.ticker) · \(company.displayName)")
+                                }
+                            }
                         }
                     }
 
-                    Text(headerTitle)
-                        .font(.system(size: isCompany ? companyHeaderTitleSize : headerTitleSize, weight: .bold).monospacedDigit())
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .lineLimit(1)
+                    Divider()
+
+                    Button {
+                        store.companyLookupSheet = .search
+                    } label: {
+                        Label("搜索更多公司", systemImage: "magnifyingglass")
+                    }
+
+                    if canRefreshCompany {
+                        Button {
+                            DesignTokens.lightImpact()
+                            store.refreshCompany(ticker: currentTicker)
+                        } label: {
+                            Label("刷新当前公司", systemImage: "arrow.clockwise")
+                        }
+                    }
+                } label: {
+                    centerHeaderLabel(isCompany: true, currentTicker: currentTicker, headerTitle: headerTitle, showChevron: true)
                 }
-                .padding(.horizontal, 12)
-                .frame(height: DesignTokens.Layout.floatingButtonSize)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(LiquidGlassPressStyle())
-            .accessibilityLabel("当前页面：\(headerTitle)")
-            .accessibilityActions {
-                if canRefreshCompany {
-                    Button("刷新") { store.refreshCompany(ticker: currentTicker) }
+                .buttonStyle(LiquidGlassPressStyle())
+                .accessibilityLabel("当前公司：\(headerTitle)")
+                .accessibilityHint("轻点快速切换自选公司")
+            } else {
+                Button {
+                    toggleSidebar(docked: docked)
+                } label: {
+                    centerHeaderLabel(isCompany: isCompany, currentTicker: currentTicker, headerTitle: headerTitle, showChevron: false)
+                }
+                .buttonStyle(LiquidGlassPressStyle())
+                .accessibilityLabel("当前页面：\(headerTitle)")
+                .accessibilityActions {
+                    if canRefreshCompany {
+                        Button("刷新") { store.refreshCompany(ticker: currentTicker) }
+                    }
                 }
             }
 
@@ -296,9 +308,60 @@ struct RootWorkspaceView: View {
         .padding(.top, docked ? 4 : portraitTopPadding)
     }
 
+    private func centerHeaderLabel(
+        isCompany: Bool,
+        currentTicker: String,
+        headerTitle: String,
+        showChevron: Bool
+    ) -> some View {
+        HStack(spacing: 8) {
+            if isCompany {
+                CompanyLogoView(ticker: currentTicker, size: 34, cornerRadius: 10)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    DesignTokens.Colors.techBlue,
+                                    DesignTokens.Colors.techCyan.opacity(0.85)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 28, height: 28)
+
+                    Image(systemName: store.activeDestination == .macro ? "globe.asia.australia.fill" : "square.grid.2x2.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+            }
+
+            Text(headerTitle)
+                .font(.system(size: isCompany ? companyHeaderTitleSize : headerTitleSize, weight: .bold).monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .lineLimit(1)
+
+            if showChevron {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: DesignTokens.Layout.floatingButtonSize)
+        .contentShape(Rectangle())
+    }
+
+    private var drawerAnimation: Animation {
+        reduceMotion ? .easeInOut(duration: 0.18) : DesignTokens.Motion.transitionSpring
+    }
+
     private func toggleSidebar(docked: Bool) {
         if docked {
-            withAnimation(DesignTokens.Motion.transitionSpring) {
+            withAnimation(drawerAnimation) {
                 isDockedSidebarOpen.toggle()
             }
         } else {
@@ -307,7 +370,7 @@ struct RootWorkspaceView: View {
     }
 
     private func toggleMenu(open: Bool) {
-        withAnimation(DesignTokens.Motion.transitionSpring) {
+        withAnimation(drawerAnimation) {
             store.isMenuOpen = open
         }
     }
@@ -347,11 +410,50 @@ private struct DrawerPanGesture: UIGestureRecognizerRepresentable {
             self.isMenuOpen = isMenuOpen
         }
 
+        private static let leadingEdgeWidth: CGFloat = 40
+
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            let pan = gestureRecognizer as! UIPanGestureRecognizer
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
             let velocity = pan.velocity(in: pan.view)
             let direction: CGFloat = isMenuOpen ? -1 : 1
-            return velocity.x * direction > abs(velocity.y) * 1.15
+            guard velocity.x * direction > abs(velocity.y) * 1.15 else { return false }
+            if !isMenuOpen, let view = pan.view {
+                let location = pan.location(in: view)
+                guard location.x <= Self.leadingEdgeWidth else { return false }
+                if let hit = view.hitTest(location, with: nil), hasHorizontalScrollAncestor(from: hit) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            guard !isMenuOpen else { return false }
+            if otherGestureRecognizer is UIScreenEdgePanGestureRecognizer {
+                return true
+            }
+            if let scrollView = otherGestureRecognizer.view as? UIScrollView,
+               otherGestureRecognizer === scrollView.panGestureRecognizer,
+               scrollView.contentSize.width > scrollView.bounds.width + 1 {
+                return true
+            }
+            return false
+        }
+
+        private func hasHorizontalScrollAncestor(from view: UIView) -> Bool {
+            var current: UIView? = view
+            while let node = current {
+                if let scrollView = node as? UIScrollView,
+                   scrollView.isScrollEnabled,
+                   scrollView.contentSize.width > scrollView.bounds.width + 1 {
+                    return true
+                }
+                current = node.superview
+            }
+            return false
         }
     }
 }
@@ -370,6 +472,7 @@ struct CompanyStageRefresh: ViewModifier {
                 if previous == .interacting,
                    next == .decelerating || next == .idle,
                    pull >= Self.pullThreshold {
+                    DesignTokens.lightImpact()
                     store.refreshCompany(ticker: ticker)
                 }
             }
@@ -484,6 +587,7 @@ struct CompanyLogoView: View {
 
 private struct WorkspaceBottomBar: View, @MainActor Animatable {
     @Environment(SpontraStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var progress: CGFloat
     let isDrawerOpen: Bool
 
@@ -499,8 +603,8 @@ private struct WorkspaceBottomBar: View, @MainActor Animatable {
             if store.activeDestination == .company {
                 CompanyModeDock()
                     .opacity(max(0, 1 - dockExit))
-                    .scaleEffect(1 - 0.04 * dockExit)
-                    .blur(radius: DesignTokens.Motion.dockCrossfadeBlurRadius * dockExit)
+                    .scaleEffect(reduceMotion ? 1 : 1 - 0.04 * dockExit)
+                    .blur(radius: reduceMotion ? 0 : DesignTokens.Motion.dockCrossfadeBlurRadius * dockExit)
                     .allowsHitTesting(!isDrawerOpen)
                     .accessibilityHidden(isDrawerOpen)
             }
@@ -518,9 +622,10 @@ private struct CompanyModeDock: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var selectionNamespace
 
-    private let dockMaxWidth: CGFloat = 312
+    private let dockMaxWidth: CGFloat = 336
     private let innerPadding: CGFloat = 5
 
     var body: some View {
@@ -611,15 +716,21 @@ private struct CompanyModeDock: View {
                         .matchedGeometryEffect(id: "companyDockActivePill", in: selectionNamespace)
                 }
 
-                Image(systemName: tab.dockSymbol(selected: isSelected))
-                    .font(.system(size: 18, weight: isSelected ? .semibold : .medium))
-                    .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(
-                        isSelected
-                            ? DesignTokens.Colors.textPrimary
-                            : DesignTokens.Colors.textSecondary.opacity(colorScheme == .dark ? 0.82 : 0.86)
-                    )
-                    .scaleEffect(isSelected ? 1.04 : 1.0)
+                VStack(spacing: 2) {
+                    Image(systemName: tab.dockSymbol(selected: isSelected))
+                        .font(.system(size: 16, weight: isSelected ? .semibold : .medium))
+                        .symbolRenderingMode(.monochrome)
+                        .scaleEffect(!reduceMotion && isSelected ? 1.04 : 1.0)
+
+                    Text(tab.dockLabel)
+                        .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(
+                    isSelected
+                        ? DesignTokens.Colors.textPrimary
+                        : DesignTokens.Colors.textSecondary.opacity(colorScheme == .dark ? 0.82 : 0.86)
+                )
             }
             .frame(maxWidth: .infinity)
             .frame(height: pillHeight)
@@ -671,7 +782,7 @@ private struct CompanyModeDock: View {
     private func select(_ tab: CompanySubView) {
         guard store.companySubView != tab else { return }
         DesignTokens.selectionTick()
-        withAnimation(DesignTokens.Motion.transitionSpring) {
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.14) : DesignTokens.Motion.transitionSpring) {
             store.companySubView = tab
         }
     }
@@ -722,14 +833,26 @@ private struct DockLiquidGlassSurface: ViewModifier {
 }
 
 private struct DockItemPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
-            .animation(DesignTokens.Motion.pressSpring, value: configuration.isPressed)
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.94 : 1.0)
+            .opacity(reduceMotion && configuration.isPressed ? 0.78 : 1.0)
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : DesignTokens.Motion.pressSpring, value: configuration.isPressed)
     }
 }
 
 private extension CompanySubView {
+    var dockLabel: String {
+        switch self {
+        case .valuation: "估值"
+        case .stream: "动态"
+        case .businessMap: "业务"
+        case .statements: "财报"
+        }
+    }
+
     func dockSymbol(selected: Bool) -> String {
         switch self {
         case .stream: selected ? "waveform.path.ecg.rectangle.fill" : "waveform.path.ecg"

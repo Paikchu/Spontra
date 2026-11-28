@@ -45,6 +45,8 @@ struct CompanyStreamStageView: View {
                                 Capsule(),
                                 tint: isOn ? DesignTokens.Colors.techBlue.opacity(0.32) : nil
                             )
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .accessibilityAddTraits(isOn ? .isSelected : [])
                         .buttonStyle(LiquidGlassPressStyle())
@@ -227,6 +229,7 @@ struct CompanyStreamStageView: View {
             }
             .padding(.vertical, 10)
             .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
         }
         .buttonStyle(.plain)
     }
@@ -262,6 +265,8 @@ struct CompanyStreamDetailSheet: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .body) private var articleBodySize: CGFloat = 15
     let ticker: String
     let item: CompanyStreamItem
     let isExpanded: Bool
@@ -289,33 +294,35 @@ struct CompanyStreamDetailSheet: View {
                     metaLine: item.metaLine,
                     edgarUrl: item.edgarUrl,
                     isDark: colorScheme == .dark,
-                    topPadding: isExpanded ? 64 : 22
+                    topPadding: isExpanded ? 68 : 22,
+                    bodyFontSize: min(max(articleBodySize, 15), 28)
                 )
                 .ignoresSafeArea(edges: .bottom)
             } else {
                 fallbackScrollContent
             }
 
-            // 全屏详情使用返回按钮，半屏详情使用系统拖动条。
+            // 全屏详情使用关闭按钮，半屏详情使用系统拖动条。
             Button {
                 dismiss()
             } label: {
-                Image(systemName: "chevron.left")
+                Image(systemName: "xmark")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .frame(width: 38, height: 38)
+                    .frame(width: 44, height: 44)
                     .liquidGlass(Circle())
+                    .contentShape(Circle())
             }
             .buttonStyle(LiquidGlassPressStyle())
-            .accessibilityLabel("返回")
+            .accessibilityLabel("关闭")
             .padding(.leading, 16)
             .padding(.top, 14)
             .opacity(isExpanded ? 1 : 0)
-            .scaleEffect(isExpanded ? 1.0 : 0.84)
-            .blur(radius: isExpanded ? 0 : 6)
+            .scaleEffect(reduceMotion ? 1.0 : (isExpanded ? 1.0 : 0.84))
+            .blur(radius: reduceMotion ? 0 : (isExpanded ? 0 : 6))
             .allowsHitTesting(isExpanded)
         }
-        .animation(DesignTokens.Motion.transitionSpring, value: isExpanded)
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : DesignTokens.Motion.transitionSpring, value: isExpanded)
         .task(id: item.id) {
             guard let accession = item.accessionNumber else { return }
             isLoadingArticle = true
@@ -370,14 +377,14 @@ struct CompanyStreamDetailSheet: View {
                         }
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
-                        .frame(height: 42)
+                        .frame(minHeight: 44)
                         .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .padding(.top, 4)
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.top, isExpanded ? 64 : 22)
+            .padding(.top, isExpanded ? 68 : 22)
             .padding(.bottom, 32)
         }
         .background(DesignTokens.Colors.canvas.ignoresSafeArea())
@@ -394,6 +401,7 @@ private struct ArtifactWebView: UIViewRepresentable {
     let edgarUrl: String?
     let isDark: Bool
     let topPadding: CGFloat
+    let bodyFontSize: CGFloat
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -418,7 +426,8 @@ private struct ArtifactWebView: UIViewRepresentable {
             metaLine: metaLine,
             edgarUrl: edgarUrl,
             isDark: isDark,
-            topPadding: topPadding
+            topPadding: topPadding,
+            bodyFontSize: bodyFontSize
         )
         return webView
     }
@@ -433,15 +442,22 @@ private struct ArtifactWebView: UIViewRepresentable {
             metaLine: metaLine,
             edgarUrl: edgarUrl,
             isDark: isDark,
-            topPadding: topPadding
+            topPadding: topPadding,
+            bodyFontSize: bodyFontSize
         )
-        context.coordinator.syncPresentation(webView: webView, isDark: isDark, topPadding: topPadding)
+        context.coordinator.syncPresentation(
+            webView: webView,
+            isDark: isDark,
+            topPadding: topPadding,
+            bodyFontSize: bodyFontSize
+        )
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         private var loadedKey: String?
         private var lastIsDark: Bool?
         private var lastTopPadding: CGFloat?
+        private var lastBodyFontSize: CGFloat?
 
         func loadIfNeeded(
             webView: WKWebView,
@@ -451,13 +467,15 @@ private struct ArtifactWebView: UIViewRepresentable {
             metaLine: String,
             edgarUrl: String?,
             isDark: Bool,
-            topPadding: CGFloat
+            topPadding: CGFloat,
+            bodyFontSize: CGFloat
         ) {
             let key = "\(html.hashValue):\(css.hashValue):\(metaLine)"
             guard loadedKey != key else { return }
             loadedKey = key
             lastIsDark = isDark
             lastTopPadding = topPadding
+            lastBodyFontSize = bodyFontSize
             let doc = Self.buildDocument(
                 html: html,
                 css: css,
@@ -465,20 +483,23 @@ private struct ArtifactWebView: UIViewRepresentable {
                 metaLine: metaLine,
                 edgarUrl: edgarUrl,
                 isDark: isDark,
-                topPadding: topPadding
+                topPadding: topPadding,
+                bodyFontSize: bodyFontSize
             )
             webView.loadHTMLString(doc, baseURL: nil)
         }
 
-        func syncPresentation(webView: WKWebView, isDark: Bool, topPadding: CGFloat) {
-            guard lastIsDark != isDark || lastTopPadding != topPadding else { return }
+        func syncPresentation(webView: WKWebView, isDark: Bool, topPadding: CGFloat, bodyFontSize: CGFloat) {
+            guard lastIsDark != isDark || lastTopPadding != topPadding || lastBodyFontSize != bodyFontSize else { return }
             lastIsDark = isDark
             lastTopPadding = topPadding
+            lastBodyFontSize = bodyFontSize
             let js = """
             (() => {
               document.documentElement.classList.toggle('dark', \(isDark ? "true" : "false"));
               document.documentElement.classList.toggle('light', \(isDark ? "false" : "true"));
               document.documentElement.style.setProperty('--ios-top-pad', '\(Int(topPadding))px');
+              document.documentElement.style.setProperty('--ios-body-size', '\(Int(bodyFontSize.rounded()))px');
             })();
             """
             webView.evaluateJavaScript(js, completionHandler: nil)
@@ -520,7 +541,8 @@ private struct ArtifactWebView: UIViewRepresentable {
             metaLine: String,
             edgarUrl: String?,
             isDark: Bool,
-            topPadding: CGFloat
+            topPadding: CGFloat,
+            bodyFontSize: CGFloat
         ) -> String {
             let safeLang = lang.filter { $0.isLetter || $0 == "-" }
             let themeClass = isDark ? "dark" : "light"
@@ -538,7 +560,7 @@ private struct ArtifactWebView: UIViewRepresentable {
 
             return """
             <!doctype html>
-            <html lang="\(safeLang.isEmpty ? "zh-CN" : safeLang)" class="\(themeClass)" style="--ios-top-pad:\(Int(topPadding))px;">
+            <html lang="\(safeLang.isEmpty ? "zh-CN" : safeLang)" class="\(themeClass)" style="--ios-top-pad:\(Int(topPadding))px; --ios-body-size:\(Int(bodyFontSize.rounded()))px;">
             <head>
               <meta charset="UTF-8">
               <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -657,7 +679,7 @@ private struct ArtifactWebView: UIViewRepresentable {
           padding: 0;
           background: var(--background);
           color: var(--foreground);
-          font: 15px/1.7 var(--sans);
+          font: var(--ios-body-size, 15px)/1.7 var(--sans);
           -webkit-font-smoothing: antialiased;
           -webkit-text-size-adjust: 100%;
           overflow-x: hidden;

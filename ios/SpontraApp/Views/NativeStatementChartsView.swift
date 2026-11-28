@@ -128,7 +128,19 @@ struct NativeFlowChartView: View {
                             .frame(minWidth: 240)
                             .presentationCompactAdaptation(.popover)
                     }
+                    .accessibilityElement(children: .contain)
                     .accessibilityLabel("利润流向")
+                    .accessibilityChildren {
+                        ForEach(layout.nodes) { node in
+                            let money = StatementFormatter.compactFlowValue(node.node.value, currency: layout.currency, scale: layout.scale)
+                            let pct = layout.revenueValue > 0 ? String(format: "，占营收 %.1f%%", node.node.value / layout.revenueValue * 100) : ""
+                            Button("\(node.node.label)，\(money)\(pct)") {
+                                DesignTokens.selectionTick()
+                                selectedNode = node
+                            }
+                            .accessibilityHint("轻点查看明细")
+                        }
+                    }
                 } else {
                     emptyState("暂无利润流向")
                 }
@@ -325,7 +337,20 @@ struct NativePoolChartView: View {
                         .frame(minWidth: 240)
                         .presentationCompactAdaptation(.popover)
                 }
+                .accessibilityElement(children: .contain)
                 .accessibilityLabel("资金流向")
+                .accessibilityChildren {
+                    ForEach(layout.nodes) { node in
+                        let sideText = node.side == .source ? leftHeader : rightHeader
+                        let money = StatementFormatter.compactMoney(node.item.value, currency: pool.currency)
+                        let pct = pool.total > 0 ? String(format: "，占比 %.1f%%", node.item.value / pool.total * 100) : ""
+                        Button("\(sideText)：\(node.item.label)，\(money)\(pct)") {
+                            DesignTokens.selectionTick()
+                            selectedNode = node
+                        }
+                        .accessibilityHint("轻点查看明细")
+                    }
+                }
             }
             if !trendSeries.isEmpty {
                 NativeCapitalTrendCard(
@@ -624,7 +649,9 @@ private struct NativeRevenueTrendChart: View {
                                 .accessibilityHidden(true)
                                 .annotation(position: .top, spacing: 3) {
                                     Text(growthLabel)
-                                        .font(.system(size: narrow ? 8 : 9.5, weight: .semibold).monospacedDigit())
+                                        .font(.caption2.weight(.semibold).monospacedDigit())
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
                                         .foregroundStyle(g >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
                                 }
                             }
@@ -641,10 +668,10 @@ private struct NativeRevenueTrendChart: View {
                     if let num = value.as(Double.self) {
                         AxisValueLabel {
                             Text(shortAxisMoney(num))
-                                .font(.system(size: narrow ? 8 : 10).monospacedDigit())
+                                .font(.caption2.monospacedDigit())
                                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.8)
+                                .minimumScaleFactor(0.75)
                                 .frame(width: axisLabelWidth, alignment: .trailing)
                         }
                     }
@@ -679,12 +706,12 @@ private struct NativeRevenueTrendChart: View {
                     } label: {
                         VStack(spacing: 2) {
                             Text(item.periodLabel)
-                                .font(.system(size: narrow ? 8.5 : 9.5).monospacedDigit())
+                                .font(.caption2.monospacedDigit())
                                 .foregroundStyle(isCurrent ? DesignTokens.Colors.techCyan : DesignTokens.Colors.textTertiary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
                             Text(StatementFormatter.compactMoney(item.total, showsCurrency: false))
-                                .font(.system(size: narrow ? 8 : 10.5, weight: isCurrent ? .bold : .medium).monospacedDigit())
+                                .font(.caption2.weight(isCurrent ? .bold : .medium).monospacedDigit())
                                 .foregroundStyle(isCurrent ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.65)
@@ -695,9 +722,12 @@ private struct NativeRevenueTrendChart: View {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(isCurrent ? DesignTokens.Colors.elevated : .clear)
                         )
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(!canPick)
+                    .accessibilityAddTraits(isCurrent ? .isSelected : [])
                 }
             }
             .padding(.leading, axisLabelWidth + 3)
@@ -760,6 +790,8 @@ private struct NativeCapitalTrendCard: View {
                                         Capsule(style: .continuous)
                                             .fill(active ? DesignTokens.Colors.elevated : .clear)
                                     )
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(active ? .isSelected : [])
@@ -791,7 +823,9 @@ private struct NativeCapitalTrendCard: View {
                         .cornerRadius(4)
                         .annotation(position: pt.value >= 0 ? .top : .bottom, spacing: 3) {
                             Text(shortAxisMoney(pt.value))
-                                .font(.system(size: 9.5, weight: isCurrent ? .bold : .medium).monospacedDigit())
+                                .font(.caption2.weight(isCurrent ? .bold : .medium).monospacedDigit())
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                                 .foregroundStyle(isCurrent ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
                         }
                     }
@@ -804,7 +838,7 @@ private struct NativeCapitalTrendCard: View {
                         if let num = value.as(Double.self) {
                             AxisValueLabel {
                                 Text(shortAxisMoney(num))
-                                    .font(.system(size: 10).monospacedDigit())
+                                    .font(.caption2.monospacedDigit())
                                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                             }
                         }
@@ -817,7 +851,7 @@ private struct NativeCapitalTrendCard: View {
                             let isCurrent = point.periodEnd == currentPeriodEnd
                             AxisValueLabel {
                                 Text(point.periodLabel)
-                                    .font(.system(size: 10.5, weight: isCurrent ? .semibold : .regular).monospacedDigit())
+                                    .font(.caption2.weight(isCurrent ? .semibold : .regular).monospacedDigit())
                                     .foregroundStyle(isCurrent ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
                             }
                         }

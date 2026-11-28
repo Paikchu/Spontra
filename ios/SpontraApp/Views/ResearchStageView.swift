@@ -49,9 +49,10 @@ struct ResearchStageView: View {
         .refreshable {
             await store.refreshAll()
         }
-        .fullScreenCover(item: $selectedSummary) { summary in
+        .sheet(item: $selectedSummary) { summary in
             ResearchReader(summary: summary)
                 .environment(store)
+                .presentationDragIndicator(.visible)
         }
     }
 
@@ -105,7 +106,7 @@ struct ResearchStageView: View {
                     Text("阅读全文")
                         .font(.caption2.weight(.semibold))
                     Image(systemName: "arrow.up.right")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.caption2.weight(.bold))
                 }
                 .foregroundStyle(DesignTokens.Colors.techCyan)
             }
@@ -113,6 +114,7 @@ struct ResearchStageView: View {
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 
     private func loadingRow(_ text: String) -> some View {

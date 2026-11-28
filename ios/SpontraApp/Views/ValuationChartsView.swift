@@ -3,6 +3,7 @@ import SwiftUI
 // MARK: - 1. 五维研究评分交互式五边形雷达图（对齐 ValuationCharts.tsx Radar）
 
 struct ValuationRadarView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let dimensions: [ValuationDimensionDTO]
     let selectedKey: String
     let onSelect: (String) -> Void
@@ -21,114 +22,145 @@ struct ValuationRadarView: View {
     }
 
     var body: some View {
-        let size: CGFloat = 292
-        let cx = size / 2
-        let cy = size / 2 + 4
-        let radius: CGFloat = 78
-        let labelRadius: CGFloat = 118
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: 12) {
+                radarCanvas(size: 200, radius: 78)
+                    .accessibilityHidden(true)
 
-        ZStack {
-            Canvas { ctx, _ in
-                let vertex: (Int, CGFloat) -> CGPoint = { idx, r in
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Self.orderedKeys, id: \.self) { key in
+                        dimensionButton(for: key, fullWidth: true)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+        } else {
+            let size: CGFloat = 292
+            let cx = size / 2
+            let cy = size / 2 + 4
+            let radius: CGFloat = 78
+            let labelRadius: CGFloat = 118
+
+            ZStack {
+                radarCanvas(size: size, radius: radius)
+
+                // 5 个可点击顶点标签胶囊
+                ForEach(Array(Self.orderedKeys.enumerated()), id: \.element) { idx, key in
                     let angle = (Double(idx) * 72.0 - 90.0) * .pi / 180.0
-                    return CGPoint(
-                        x: cx + r * CGFloat(cos(angle)),
-                        y: cy + r * CGFloat(sin(angle))
-                    )
-                }
+                    let lx = cx + labelRadius * CGFloat(cos(angle))
+                    let ly = cy + labelRadius * CGFloat(sin(angle))
 
-                // 5 圈刻度环 (2 / 4 / 6 / 8 / 10)
-                for level in Self.anchorLevels {
-                    var ringPath = Path()
-                    let r = radius * CGFloat(level / 10.0)
-                    for i in 0..<5 {
-                        let p = vertex(i, r)
-                        if i == 0 { ringPath.move(to: p) } else { ringPath.addLine(to: p) }
-                    }
-                    ringPath.closeSubpath()
-                    ctx.stroke(ringPath, with: .color(DesignTokens.Colors.border), lineWidth: 1)
-                }
-
-                // 5 条中心轴线
-                for i in 0..<5 {
-                    var axis = Path()
-                    axis.move(to: CGPoint(x: cx, y: cy))
-                    axis.addLine(to: vertex(i, radius))
-                    ctx.stroke(axis, with: .color(DesignTokens.Colors.border), lineWidth: 1)
-                }
-
-                // 得分多边形
-                var poly = Path()
-                var pts: [(key: String, point: CGPoint, score: Double?)] = []
-                for (i, key) in Self.orderedKeys.enumerated() {
-                    let score = byKey[key]?.score
-                    let clamped = min(max(score ?? 0, 0), 10)
-                    let p = vertex(i, radius * CGFloat(clamped / 10.0))
-                    pts.append((key, p, score))
-                    if i == 0 { poly.move(to: p) } else { poly.addLine(to: p) }
-                }
-                poly.closeSubpath()
-                ctx.fill(poly, with: .color(DesignTokens.Colors.chart2.opacity(0.16)))
-                ctx.stroke(
-                    poly,
-                    with: .color(DesignTokens.Colors.chart2),
-                    style: StrokeStyle(lineWidth: 1.5, lineJoin: .round)
-                )
-
-                // 顶点圆点与选中光晕
-                for item in pts {
-                    let active = item.key == selectedKey
-                    if active {
-                        let haloRect = CGRect(x: item.point.x - 9, y: item.point.y - 9, width: 18, height: 18)
-                        ctx.fill(Path(ellipseIn: haloRect), with: .color(DesignTokens.Colors.chart2.opacity(0.22)))
-                        ctx.stroke(Path(ellipseIn: haloRect), with: .color(DesignTokens.Colors.chart2), lineWidth: 1)
-                    }
-                    let r: CGFloat = active ? 5.5 : 4.2
-                    let dotRect = CGRect(x: item.point.x - r, y: item.point.y - r, width: r * 2, height: r * 2)
-                    let dotFill = active ? DesignTokens.Colors.chart2 : DesignTokens.Colors.textPrimary
-                    ctx.fill(Path(ellipseIn: dotRect), with: .color(dotFill))
-                    ctx.stroke(Path(ellipseIn: dotRect), with: .color(DesignTokens.Colors.canvas), lineWidth: 2)
+                    dimensionButton(for: key, fullWidth: false)
+                        .position(x: lx, y: ly)
                 }
             }
             .frame(width: size, height: size)
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+    }
 
-            // 5 个可点击顶点标签胶囊
-            ForEach(Array(Self.orderedKeys.enumerated()), id: \.element) { idx, key in
-                let dim = byKey[key]
-                let active = selectedKey == key
+    private func radarCanvas(size: CGFloat, radius: CGFloat) -> some View {
+        let cx = size / 2
+        let cy = size / 2 + 4
+
+        return Canvas { ctx, _ in
+            let vertex: (Int, CGFloat) -> CGPoint = { idx, r in
                 let angle = (Double(idx) * 72.0 - 90.0) * .pi / 180.0
-                let lx = cx + labelRadius * CGFloat(cos(angle))
-                let ly = cy + labelRadius * CGFloat(sin(angle))
+                return CGPoint(
+                    x: cx + r * CGFloat(cos(angle)),
+                    y: cy + r * CGFloat(sin(angle))
+                )
+            }
 
-                Button {
-                    DesignTokens.selectionTick()
-                    onSelect(key)
-                } label: {
-                    HStack(spacing: 3) {
-                        Text(dim?.titleZh ?? key)
-                            .font(.caption.weight(active ? .semibold : .medium))
-                        Text(dim?.score.map { String(format: "%.1f", $0) } ?? "—")
-                            .font(.caption2.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    }
-                    .foregroundStyle(active ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        Capsule()
-                            .fill(active ? DesignTokens.Colors.chart2.opacity(0.16) : Color.clear)
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(active ? DesignTokens.Colors.chart2.opacity(0.55) : Color.clear, lineWidth: 1)
-                    )
+            // 5 圈刻度环 (2 / 4 / 6 / 8 / 10)
+            for level in Self.anchorLevels {
+                var ringPath = Path()
+                let r = radius * CGFloat(level / 10.0)
+                for i in 0..<5 {
+                    let p = vertex(i, r)
+                    if i == 0 { ringPath.move(to: p) } else { ringPath.addLine(to: p) }
                 }
-                .buttonStyle(.plain)
-                .position(x: lx, y: ly)
+                ringPath.closeSubpath()
+                ctx.stroke(ringPath, with: .color(DesignTokens.Colors.border), lineWidth: 1)
+            }
+
+            // 5 条中心轴线
+            for i in 0..<5 {
+                var axis = Path()
+                axis.move(to: CGPoint(x: cx, y: cy))
+                axis.addLine(to: vertex(i, radius))
+                ctx.stroke(axis, with: .color(DesignTokens.Colors.border), lineWidth: 1)
+            }
+
+            // 得分多边形
+            var poly = Path()
+            var pts: [(key: String, point: CGPoint, score: Double?)] = []
+            for (i, key) in Self.orderedKeys.enumerated() {
+                let score = byKey[key]?.score
+                let clamped = min(max(score ?? 0, 0), 10)
+                let p = vertex(i, radius * CGFloat(clamped / 10.0))
+                pts.append((key, p, score))
+                if i == 0 { poly.move(to: p) } else { poly.addLine(to: p) }
+            }
+            poly.closeSubpath()
+            ctx.fill(poly, with: .color(DesignTokens.Colors.chart2.opacity(0.16)))
+            ctx.stroke(
+                poly,
+                with: .color(DesignTokens.Colors.chart2),
+                style: StrokeStyle(lineWidth: 1.5, lineJoin: .round)
+            )
+
+            // 顶点圆点与选中光晕
+            for item in pts {
+                let active = item.key == selectedKey
+                if active {
+                    let haloRect = CGRect(x: item.point.x - 9, y: item.point.y - 9, width: 18, height: 18)
+                    ctx.fill(Path(ellipseIn: haloRect), with: .color(DesignTokens.Colors.chart2.opacity(0.22)))
+                    ctx.stroke(Path(ellipseIn: haloRect), with: .color(DesignTokens.Colors.chart2), lineWidth: 1)
+                }
+                let r: CGFloat = active ? 5.5 : 4.2
+                let dotRect = CGRect(x: item.point.x - r, y: item.point.y - r, width: r * 2, height: r * 2)
+                let dotFill = active ? DesignTokens.Colors.chart2 : DesignTokens.Colors.textPrimary
+                ctx.fill(Path(ellipseIn: dotRect), with: .color(dotFill))
+                ctx.stroke(Path(ellipseIn: dotRect), with: .color(DesignTokens.Colors.canvas), lineWidth: 2)
             }
         }
         .frame(width: size, height: size)
-        .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    private func dimensionButton(for key: String, fullWidth: Bool) -> some View {
+        let dim = byKey[key]
+        let active = selectedKey == key
+
+        return Button {
+            DesignTokens.selectionTick()
+            onSelect(key)
+        } label: {
+            HStack(spacing: fullWidth ? 8 : 3) {
+                Text(dim?.titleZh ?? key)
+                    .font(.caption.weight(active ? .semibold : .medium))
+                if fullWidth { Spacer() }
+                Text(dim?.score.map { String(format: "%.1f", $0) } ?? "—")
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+            }
+            .foregroundStyle(active ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+            .padding(.horizontal, fullWidth ? 12 : 8)
+            .padding(.vertical, fullWidth ? 8 : 4)
+            .frame(maxWidth: fullWidth ? .infinity : nil, alignment: .leading)
+            .background(
+                Capsule()
+                    .fill(active ? DesignTokens.Colors.chart2.opacity(0.16) : Color.clear)
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(active ? DesignTokens.Colors.chart2.opacity(0.55) : (fullWidth ? DesignTokens.Colors.hairline : Color.clear), lineWidth: 1)
+            )
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
@@ -314,7 +346,7 @@ struct ValuationNormalSpectrumView: View {
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                         if let date = mark.date {
                             Text(date)
-                                .font(.system(size: 10).monospacedDigit())
+                                .font(.caption2.monospacedDigit())
                                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                         }
                     }
@@ -338,6 +370,7 @@ struct ValuationNormalSpectrumView: View {
 
 struct LivePriceValuationChartView: View {
     @Environment(SpontraStore.self) private var store
+    @Environment(\.colorScheme) private var colorScheme
     let report: ValuationReportDTO
     let model: ValuationModelDTO
     let guide: ValuationPriceGuideDTO?
@@ -517,7 +550,7 @@ struct LivePriceValuationChartView: View {
             .lineLimit(1)
             .minimumScaleFactor(0.85)
         }
-        .font(.system(size: 10.5).monospacedDigit())
+        .font(.caption2.monospacedDigit())
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(
@@ -576,7 +609,7 @@ struct LivePriceValuationChartView: View {
                     ctx.stroke(line, with: .color(DesignTokens.Colors.chartGrid), lineWidth: 1)
 
                     let label = Text(String(format: "%.1f", price))
-                        .font(.system(size: 10).monospacedDigit())
+                        .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                     ctx.draw(label, at: CGPoint(x: plotLeft + plotW + 6, y: y), anchor: .leading)
                 }
@@ -646,7 +679,7 @@ struct LivePriceValuationChartView: View {
                 for idx in tickIndices where idx < bars.count {
                     let x = xOf(idx)
                     let label = Text(String(bars[idx].time.dropFirst(2)))
-                        .font(.system(size: 10).monospacedDigit())
+                        .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
                     let anchor: UnitPoint = idx == 0 ? .topLeading : (idx == bars.count - 1 ? .topTrailing : .top)
                     ctx.draw(label, at: CGPoint(x: x, y: plotTop + plotH + 4), anchor: anchor)
@@ -680,16 +713,44 @@ struct LivePriceValuationChartView: View {
                         hoveredIndex = nil
                     }
             )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("实时股价与合理估值区间日线图")
+            .accessibilityValue(chartAccessibilityValue(bars: bars, timeline: timeline))
+            .accessibilityHint("上下轻扫可切换查看不同交易日的股价与估值区间")
+            .accessibilityAdjustableAction { direction in
+                guard !bars.isEmpty else { return }
+                let current = hoveredIndex ?? (bars.count - 1)
+                switch direction {
+                case .increment:
+                    hoveredIndex = min(bars.count - 1, current + 1)
+                case .decrement:
+                    hoveredIndex = max(0, current - 1)
+                @unknown default:
+                    break
+                }
+            }
         }
     }
 
+    private func chartAccessibilityValue(bars: [DailyPriceBarDTO], timeline: [TimelinePoint]) -> String {
+        guard !bars.isEmpty else { return "暂无行情数据" }
+        let idx = hoveredIndex.flatMap { ($0 >= 0 && $0 < bars.count) ? $0 : nil } ?? (bars.count - 1)
+        let bar = bars[idx]
+        var summary = "\(bar.time)，收盘 \(String(format: "%.2f", bar.close))"
+        if idx < timeline.count {
+            let pt = timeline[idx]
+            summary += "，当日合理范围 \(String(format: "%.2f", pt.low)) 至 \(String(format: "%.2f", pt.high))"
+        }
+        return summary
+    }
+
     private func drawPricePill(ctx: GraphicsContext, text: String, y: CGFloat, x: CGFloat, bg: Color) {
-        let rect = CGRect(x: x, y: y - 7.5, width: 46, height: 15)
+        let rect = CGRect(x: x, y: y - 8.5, width: 48, height: 17)
         ctx.fill(Path(roundedRect: rect, cornerRadius: 3), with: .color(bg))
         let label = Text(text)
-            .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
-            .foregroundStyle(Color.black)
-        ctx.draw(label, at: CGPoint(x: x + 23, y: y), anchor: .center)
+            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+            .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
+        ctx.draw(label, at: CGPoint(x: x + 24, y: y), anchor: .center)
     }
 }
 
@@ -735,6 +796,9 @@ struct YearlyTrajectoryView: View {
                 // 分组柱状图
                 groupedBarChart
                     .frame(height: 185)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("逐年营收、\(explicitCapital ? "资本开支" : "再投资")与自由现金流柱状图")
+                    .accessibilityValue("共 \(yearly.count) 年预测，详细数据见下方表格")
 
                 // 粘性首列横向滚动明细表
                 yearlyTable
@@ -787,7 +851,7 @@ struct YearlyTrajectoryView: View {
                     style: isZero ? StrokeStyle(lineWidth: 1) : StrokeStyle(lineWidth: 1, dash: [3, 3])
                 )
                 let label = Text(ValuationFormat.axisNumber(t))
-                    .font(.system(size: 10).monospacedDigit())
+                    .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                 ctx.draw(label, at: CGPoint(x: ml - 6, y: y), anchor: .trailing)
             }
@@ -812,7 +876,7 @@ struct YearlyTrajectoryView: View {
                     color: row.cashFlow >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown
                 )
                 let xLabel = Text("第\(row.year)年")
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                 ctx.draw(xLabel, at: CGPoint(x: cx, y: size.height - 8), anchor: .center)
             }

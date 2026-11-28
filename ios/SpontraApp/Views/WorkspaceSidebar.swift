@@ -12,17 +12,7 @@ struct WorkspaceSidebar: View {
     var body: some View {
         if isDocked {
             VStack(spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        primaryNavigation
-                        watchlistTitle
-                        watchlistRows
-                        privacyAndSupport
-                    }
-                    .padding(.leading, 4)
-                    .padding(.trailing, 14)
-                    .padding(.vertical, 8)
-                }
+                sidebarList
 
                 Divider().overlay(DesignTokens.Colors.hairline)
 
@@ -32,22 +22,8 @@ struct WorkspaceSidebar: View {
             }
             .background(DesignTokens.Colors.canvas)
         } else {
-            VStack(alignment: .leading, spacing: 8) {
-                primaryNavigation
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 16)
-
-                watchlistTitle
-                    .padding(.horizontal, 14)
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        watchlistRows
-                        privacyAndSupport
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, DesignTokens.Layout.menuBottomClearance)
-                }
+            sidebarList
+                .contentMargins(.bottom, DesignTokens.Layout.menuBottomClearance, for: .scrollContent)
                 .mask {
                     VStack(spacing: 0) {
                         LinearGradient(
@@ -63,12 +39,51 @@ struct WorkspaceSidebar: View {
                             startPoint: .top,
                             endPoint: .bottom
                         )
-                            .frame(height: 72)
+                        .frame(height: 72)
                     }
                 }
-            }
-            .padding(.top, 19)
+                .padding(.top, 12)
         }
+    }
+
+    private var sidebarList: some View {
+        List {
+            Section {
+                primaryEntryRow(
+                    icon: "globe.asia.australia",
+                    title: "宏观",
+                    isSelected: store.activeDestination == .macro
+                ) {
+                    DesignTokens.selectionTick()
+                    store.selectDestination(.macro)
+                }
+
+                primaryEntryRow(
+                    icon: "square.grid.2x2",
+                    title: "行业",
+                    isSelected: store.activeDestination == .industry
+                ) {
+                    DesignTokens.selectionTick()
+                    store.selectDestination(.industry)
+                }
+            }
+
+            Section {
+                watchlistRows
+            } header: {
+                watchlistTitle
+            }
+
+            Section {
+                privacyAndSupport
+                    .listRowInsets(EdgeInsets(top: 2, leading: isDocked ? 6 : 14, bottom: 2, trailing: 14))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .scrollIndicators(.hidden)
     }
 
     private var privacyAndSupport: some View {
@@ -83,30 +98,11 @@ struct WorkspaceSidebar: View {
         .buttonStyle(.plain)
     }
 
-    private var primaryNavigation: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            primaryEntryRow(
-                icon: "globe.asia.australia",
-                title: "宏观",
-                isSelected: store.activeDestination == .macro
-            ) {
-                store.selectDestination(.macro)
-            }
-
-            primaryEntryRow(
-                icon: "square.grid.2x2",
-                title: "行业",
-                isSelected: store.activeDestination == .industry
-            ) {
-                store.selectDestination(.industry)
-            }
-        }
-    }
-
     private var watchlistTitle: some View {
         Text("自选公司")
             .font(.footnote.weight(.semibold))
             .foregroundStyle(DesignTokens.Colors.textSecondary)
+            .textCase(nil)
             .padding(.leading, rowInset)
             .accessibilityAddTraits(.isHeader)
     }
@@ -115,10 +111,8 @@ struct WorkspaceSidebar: View {
     private var watchlistRows: some View {
         let companies = store.watchlistCompanies
         if !companies.isEmpty {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(companies) { company in
-                    companyRow(company)
-                }
+            ForEach(companies) { company in
+                companyRow(company)
             }
         } else if store.isBootstrapping {
             HStack(spacing: 8) {
@@ -129,6 +123,8 @@ struct WorkspaceSidebar: View {
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
             .padding(.leading, rowInset)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         } else {
             sidebarRow(isSelected: false) {
                 store.companyLookupSheet = .manage
@@ -147,6 +143,7 @@ struct WorkspaceSidebar: View {
             : AnyLayout(HStackLayout(spacing: 10))
 
         return sidebarRow(isSelected: isSelected) {
+            DesignTokens.selectionTick()
             store.selectCompany(company.ticker)
         } label: {
             HStack(spacing: 10) {
@@ -163,6 +160,13 @@ struct WorkspaceSidebar: View {
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .lineLimit(2)
                 }
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) {
+                store.toggleWatchlist(company.ticker)
+            } label: {
+                Label("移出自选", systemImage: "star.slash")
             }
         }
         .contextMenu {
@@ -203,10 +207,19 @@ struct WorkspaceSidebar: View {
                 .padding(.horizontal, rowInset)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .background {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
+                            .fill(DesignTokens.Colors.elevated)
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(SidebarRowPressStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .listRowInsets(EdgeInsets(top: 1, leading: isDocked ? 6 : 14, bottom: 1, trailing: 14))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 }
 

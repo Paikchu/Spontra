@@ -45,6 +45,7 @@ struct ValuationStageView: View {
                 }
                 .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
             }
+            .sensoryFeedback(.selection, trigger: tab)
             ScrollView(showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if tab == .core {
@@ -273,8 +274,11 @@ struct ValuationStageView: View {
                                                     )
                                             )
                                     )
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(active ? .isSelected : [])
                         }
                     }
                 }
@@ -444,6 +448,7 @@ struct ValuationStageView: View {
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Section 3: 情景与经营路径检视（对齐 ValuationPanel.tsx WorkbenchView inspector）
@@ -520,8 +525,11 @@ struct ValuationStageView: View {
                                             )
                                     )
                             )
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
             }
@@ -605,6 +613,7 @@ struct ValuationStageView: View {
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
         }
+        .accessibilityElement(children: .combine)
     }
 
     private func pathRow(
@@ -654,10 +663,13 @@ struct ValuationStageView: View {
             Capsule()
                 .fill(DesignTokens.Colors.brand)
                 .frame(width: 4, height: 18)
+                .accessibilityHidden(true)
             Text(title)
                 .font(.headline.weight(.bold))
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     // MARK: - 引用编号计算（对齐 ValuationPanel.tsx footnotesOf）
@@ -745,7 +757,8 @@ private struct ValuationSourceSheet: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .frame(width: 30, height: 30)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("关闭")

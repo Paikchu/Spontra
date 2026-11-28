@@ -4,12 +4,31 @@ import UIKit
 // MARK: - DesignTokens（集中管理视觉、材质、模糊、缩放与弹簧物理参数）
 
 enum DesignTokens {
-    // MARK: 色彩系统（Dark Liquid Glass + Light Paper 双模式）
+    // MARK: 色彩系统（Dark Liquid Glass + Light Paper 双模式，自动响应 Increase Contrast）
     enum Colors {
-        static func adaptive(light: UInt, dark: UInt, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {
+        static func adaptive(
+            light: UInt,
+            dark: UInt,
+            lightAlpha: CGFloat = 1,
+            darkAlpha: CGFloat = 1,
+            highContrastLight: UInt? = nil,
+            highContrastDark: UInt? = nil,
+            highContrastLightAlpha: CGFloat? = nil,
+            highContrastDarkAlpha: CGFloat? = nil
+        ) -> Color {
             Color(UIColor { traits in
-                let hex = traits.userInterfaceStyle == .dark ? dark : light
-                let alpha = traits.userInterfaceStyle == .dark ? darkAlpha : lightAlpha
+                let isDark = traits.userInterfaceStyle == .dark
+                let isHighContrast = traits.accessibilityContrast == .high
+                let hex: UInt = if isDark {
+                    (isHighContrast ? highContrastDark : nil) ?? dark
+                } else {
+                    (isHighContrast ? highContrastLight : nil) ?? light
+                }
+                let alpha: CGFloat = if isDark {
+                    (isHighContrast ? highContrastDarkAlpha : nil) ?? darkAlpha
+                } else {
+                    (isHighContrast ? highContrastLightAlpha : nil) ?? lightAlpha
+                }
                 return UIColor(
                     red: CGFloat((hex >> 16) & 0xFF) / 255,
                     green: CGFloat((hex >> 8) & 0xFF) / 255,
@@ -31,11 +50,21 @@ enum DesignTokens {
         /// 主文字：深色纯白 #FFFFFF / 浅色深墨绿灰 #13231F
         static let textPrimary = adaptive(light: 0x13231F, dark: 0xFFFFFF)
 
-        /// 次级文字与分类标题：深色中性灰 #A1A1A6 / 浅色 #55685F
-        static let textSecondary = adaptive(light: 0x55685F, dark: 0xA1A1A6)
+        /// 次级文字与分类标题：深色中性灰 #A1A1A6 / 浅色 #55685F（增强对比度模式下自动加深/提亮）
+        static let textSecondary = adaptive(
+            light: 0x55685F,
+            dark: 0xA1A1A6,
+            highContrastLight: 0x1D332D,
+            highContrastDark: 0xD1D1D6
+        )
 
         /// 弱化辅助文字
-        static let textTertiary = adaptive(light: 0x596D63, dark: 0x959599)
+        static let textTertiary = adaptive(
+            light: 0x596D63,
+            dark: 0x959599,
+            highContrastLight: 0x2D473F,
+            highContrastDark: 0xBEBEC4
+        )
 
         /// 核心高亮色：高饱和度科技蓝 / 青蓝色
         static let techBlue = adaptive(light: 0x0071E3, dark: 0x0A84FF)
@@ -50,11 +79,16 @@ enum DesignTokens {
         static let brand = adaptive(light: 0x5E6510, dark: 0xEFF457)
         static let surface = adaptive(light: 0xFFFFFF, dark: 0x0D0D0D)
         static let surfaceRaised = adaptive(light: 0xFFFFFF, dark: 0x161616)
-        static let border = adaptive(light: 0xDBE3DD, dark: 0x2A2A2A)
+        static let border = adaptive(
+            light: 0xDBE3DD,
+            dark: 0x2A2A2A,
+            highContrastLight: 0x8CA197,
+            highContrastDark: 0x5A5A5E
+        )
         static let fill = adaptive(light: 0xE9EFEA, dark: 0x141414)
         static let grid = adaptive(light: 0x74827C, dark: 0x666666)
         static let chart1 = adaptive(light: 0x637F9E, dark: 0x93B799)
-        static let chart2 = adaptive(light: 0x0E8B7C, dark: 0x79D9CD)
+        static let chart2 = adaptive(light: 0x096B5F, dark: 0x79D9CD)
         static let chart3 = adaptive(light: 0xB96A26, dark: 0xE8B777)
         static let bandFill = adaptive(light: 0x22C55E, dark: 0x4ADE80, lightAlpha: 0.13, darkAlpha: 0.12)
         static let chartGrid = adaptive(light: 0x0B1F1A, dark: 0xFFFFFF, lightAlpha: 0.06, darkAlpha: 0.06)
@@ -62,7 +96,14 @@ enum DesignTokens {
         /// 毛玻璃叠加遮罩与 0.5pt 内描边
         static let glassTint = adaptive(light: 0xFFFFFF, dark: 0x141416, lightAlpha: 0.45, darkAlpha: 0.36)
         static let glassBorder = adaptive(light: 0x0B1F1A, dark: 0xFFFFFF, lightAlpha: 0.10, darkAlpha: 0.12)
-        static let hairline = adaptive(light: 0x0B1F1A, dark: 0xFFFFFF, lightAlpha: 0.08, darkAlpha: 0.09)
+        static let hairline = adaptive(
+            light: 0x0B1F1A,
+            dark: 0xFFFFFF,
+            lightAlpha: 0.08,
+            darkAlpha: 0.09,
+            highContrastLightAlpha: 0.24,
+            highContrastDarkAlpha: 0.26
+        )
         static let ambientShadow = adaptive(light: 0x0B1F1A, dark: 0x000000, lightAlpha: 0.10, darkAlpha: 0.45)
 
         /// Liquid Glass Dock 单色磨砂层次与柔光高光
@@ -95,7 +136,7 @@ enum DesignTokens {
         static let bottomSafeClearance: CGFloat = 24
         static let readingWidth: CGFloat = 680
         static let minimumStageWidth: CGFloat = 430
-        static let companyDockHeight: CGFloat = 54
+        static let companyDockHeight: CGFloat = 58
         static let companyDockFadeHeight: CGFloat = 32
         static let statementDockFadeHeight: CGFloat = 18
         static let companyDockClearance = companyDockHeight + companyDockFadeHeight + bottomSafeClearance
@@ -136,19 +177,29 @@ enum DesignTokens {
         )
     }
 
-    // MARK: 触觉反馈
-    @MainActor
-    static func lightImpact() {
+    // MARK: 触觉反馈（复用已预热生成器以降低延迟）
+    @MainActor private static let lightImpactGenerator: UIImpactFeedbackGenerator = {
         let generator = UIImpactFeedbackGenerator(style: .light)
         generator.prepare()
-        generator.impactOccurred()
+        return generator
+    }()
+
+    @MainActor private static let selectionGenerator: UISelectionFeedbackGenerator = {
+        let generator = UISelectionFeedbackGenerator()
+        generator.prepare()
+        return generator
+    }()
+
+    @MainActor
+    static func lightImpact() {
+        lightImpactGenerator.impactOccurred()
+        lightImpactGenerator.prepare()
     }
 
     @MainActor
     static func selectionTick() {
-        let generator = UISelectionFeedbackGenerator()
-        generator.prepare()
-        generator.selectionChanged()
+        selectionGenerator.selectionChanged()
+        selectionGenerator.prepare()
     }
 }
 
@@ -266,10 +317,13 @@ struct ProgressiveEdgeBlurView: View {
 // MARK: - 悬浮按钮按压缩放回弹 + 轻触觉反馈
 
 struct LiquidGlassPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? DesignTokens.Motion.buttonPressScale : 1.0)
-            .animation(DesignTokens.Motion.pressSpring, value: configuration.isPressed)
+            .scaleEffect(!reduceMotion && configuration.isPressed ? DesignTokens.Motion.buttonPressScale : 1.0)
+            .opacity(reduceMotion && configuration.isPressed ? 0.78 : 1.0)
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : DesignTokens.Motion.pressSpring, value: configuration.isPressed)
             .onChange(of: configuration.isPressed) { _, pressed in
                 if pressed {
                     DesignTokens.lightImpact()
