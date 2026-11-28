@@ -229,7 +229,6 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     </header>}
     {createPortal(<div className="bm-toasts" aria-live="polite">{notice&&<p className="bm-toast" role="status">{notice}</p>}{(error||loadError)&&<p className="bm-toast" data-tone="error" role="alert">{error||loadError}</p>}</div>,document.body)}
     {!companyTicker&&data&&!data.automaticCollection&&<p className="bm-admin-warning">自动采集已暂停</p>}
-    {!companyTicker&&data&&scheduledNote(data)&&<p className="bm-admin-warning">{scheduledNote(data)}</p>}
     {!companyTicker&&data&&FEATURES.some(f=>!data.generation[f])&&<p className="bm-admin-warning">{FEATURES.filter(f=>!data.generation[f]).map(f=>FEATURE_LABEL[f]).join('、')}生成已全局暂停</p>}
     <p className="bm-admin-sr" id="bm-switch-guide">分析层级为线性阶梯，选择目标层级会自动开启前置层或关闭上层；全局自动生成与运行入口开关位于顶部全局控制菜单。</p>
     {!directory&&!loadError&&<div className="bm-admin-loading" role="status"><span>加载公司</span>{Array.from({length:6},(_,i)=><div key={i} aria-hidden="true"/>)}</div>}
@@ -383,12 +382,6 @@ function TaskProgress({task}:{task:NonNullable<BusinessMapCompany['task']>}) {
 /** Per-document notes from a scan (a filing without a quarter, a fact format the reader skips): not problems with the data. */
 const NOTE=/^(?:\d{10}-\d{2}-\d{6}:)?(?:NO_DIRECT_COMPARABLE_QUARTER|NO_QUARTERLY_PERIOD|RESTATEMENT_REVIEW_REQUIRED)$|^UNSUPPORTED_SOURCE_FACTS:/;
 
-/** Which companies scheduled analysis leaves out, or the only ones it runs for while the project's switch is off. */
-function scheduledNote(d:BusinessMapCompanies):string {
-  const differing=d.companies.filter(c=>c.scheduledAnalysis!==d.scheduledAnalysis).map(c=>c.ticker);
-  if(d.scheduledAnalysis)return differing.length?`定时分析已暂停：${differing.join('、')}`:'';
-  return differing.length?`定时分析仅开启：${differing.join('、')}`:'定时分析已暂停';
-}
 /** The list with one switch moved: a company's layer (closing it closes every layer above) or a global one. */
 function applySwitch(d:BusinessMapCompanies,symbol:string|null,feature:Feature,on:boolean):BusinessMapCompanies {
   if(!symbol)return {...d,generation:{...d.generation,[feature]:on}};

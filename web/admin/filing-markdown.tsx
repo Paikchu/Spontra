@@ -1,8 +1,10 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
-import { createElement, memo } from "react";
-import Markdown, { type Components } from "react-markdown";
+import { memo } from "react";
+import { createPortal } from "react-dom";
+import { toc as rehypeToc } from "@jsdevtools/rehype-toc";
+import rehypeSlug from "rehype-slug";
+import Markdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { ElementContent } from "hast";
 import type { Root } from "mdast";
 import type { Plugin } from "unified";
 
@@ -33,27 +35,12 @@ const readLegacyHeadings: Plugin<[], Root> = function () {
   };
 };
 
-function nodeText(node: ElementContent): string {
-  if (node.type === "text") return node.value;
-  return node.type === "element" ? node.children.map(nodeText).join("") : "";
-}
-
-function heading(tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6"): Components["h1"] {
-  return ({ id, node, children }) => {
-    const slug = node?.children.map(nodeText).join("").toLowerCase()
-      .replace(/[^\p{L}\p{N} -]/gu, "").replace(/ /g, "-");
-    return createElement(tag, { id: id ?? (slug ? anchorPrefix + slug : undefined) }, children);
-  };
-}
-
 function filingUrl(url: string) {
-  if (url.startsWith("#")) return `#${anchorPrefix}${url.slice(1)}`;
+  if (url.startsWith("#")) return url.startsWith(`#${anchorPrefix}`) ? url : `#${anchorPrefix}${url.slice(1)}`;
   return /^https:\/\//i.test(url) ? url : "";
 }
 
 const components: Components = {
-  h1: heading("h1"), h2: heading("h2"), h3: heading("h3"),
-  h4: heading("h4"), h5: heading("h5"), h6: heading("h6"),
   a: ({ href, children }) => href
     ? <a href={href} {...(href.startsWith("#") ? {} : { target: "_blank", rel: "noopener noreferrer" })}>{children}</a>
     : <span>{children}</span>,
@@ -70,6 +57,21 @@ const components: Components = {
   ),
 };
 
-export const FilingMarkdown = memo(function FilingMarkdown({ text }: { text: string }) {
-  return <article className="fm2-report"><Markdown skipHtml remarkPlugins={[remarkGfm, readLegacyHeadings]} components={components} urlTransform={filingUrl}>{text}</Markdown></article>;
+const headingPlugins: NonNullable<Options["rehypePlugins"]> = [[rehypeSlug, { prefix: anchorPrefix }]];
+const outlinePlugins: NonNullable<Options["rehypePlugins"]> = [
+  ...headingPlugins,
+  [rehypeToc, { headings: ["h2", "h3", "h4", "h5", "h6"] }],
+];
+
+export const FilingMarkdown = memo(function FilingMarkdown({ text, outline }: { text: string; outline?: HTMLDivElement | null }) {
+  const renderers: Components = outline ? {
+    ...components,
+    nav: ({ children }) => createPortal(
+      <nav aria-label="已加载章节" className="text-sm wrap-anywhere [&_a]:block [&_a]:rounded-md [&_a]:px-2 [&_a]:py-1 [&_a:hover]:bg-muted [&_ol_ol]:pl-3">
+        {children}
+      </nav>,
+      outline,
+    ),
+  } : components;
+  return <article className="fm2-report"><Markdown skipHtml remarkPlugins={[remarkGfm, readLegacyHeadings]} rehypePlugins={outline ? outlinePlugins : headingPlugins} components={renderers} urlTransform={filingUrl}>{text}</Markdown></article>;
 });

@@ -90,6 +90,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
   const materialRequest = useRef<AbortController | null>(null);
   const mdScrollRef = useRef<HTMLDivElement | null>(null);
   const filingListRef = useRef<HTMLUListElement>(null);
+  const [outline, setOutline] = useState<HTMLDivElement | null>(null);
 
   const [tableQuery, setTableQuery] = useState("");
   const [tablesList, setTablesList] = useState<MaterialTable[]>([]);
@@ -189,7 +190,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
     }
   }, [fail]);
 
-  const loadMarkdown = useCallback(async (material: ReadyMaterial, signal: AbortSignal, cursor?: string, anchor?: string) => {
+  const loadMarkdown = useCallback(async (material: ReadyMaterial, signal: AbortSignal, cursor?: string, anchor?: string, reveal = false) => {
     const { ticker, accession } = material.filing;
     const endpoint = `library/materials/${ticker}/${accession}/markdown`;
     const params = new URLSearchParams({ version: material.ref.version });
@@ -203,6 +204,9 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
         if (!cursor) {
           setActiveAnchor(anchor ?? "");
           mdScrollRef.current?.scrollTo({ top: 0 });
+          if (reveal) requestAnimationFrame(() => {
+            if (!signal.aborted) mdScrollRef.current?.scrollIntoView({ block: "start" });
+          });
         }
       }
     } catch (e) {
@@ -625,7 +629,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
         {layer === "l1" && <Button type="button" variant="outline" disabled={actionBusy} onClick={() => void syncCompany(ticker)}>拉取材料</Button>}
         {error && <p className="basis-full" role="alert">{error}</p>}
       </div>
-      <section className="ra-detail lg:col-start-2" aria-label="L1/L2 财报材料检查区">
+      <section className="ra-detail lg:col-start-2 xl:data-[reader=markdown]:overflow-visible!" data-reader={tab} aria-label="L1/L2 财报材料检查区">
         {!currentMaterial ? (
           <p className="bs-empty">{materials ? "没有符合筛选条件的财报。" : "正在加载财报…"}</p>
         ) : (
@@ -832,7 +836,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
             )}
 
             {tab === "markdown" && (
-              <div className="fm2-panel">
+              <div className="fm2-panel xl:overflow-visible!">
                 {currentMaterial.status !== "ready" ? (
                   renderExtractionTodo(currentMaterial)
                 ) : (
@@ -841,7 +845,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
                       <div className="fm2-bar">
                         <div className="fm2-meta">
                           <span>文档 {currentSnapshot.coverage.archivedDocuments}/{currentSnapshot.coverage.expectedDocuments}</span>
-                          <span>块 {currentSnapshot.coverage.retainedBlocks}/{currentSnapshot.coverage.sourceBlocks}</span>
+                          <span title="同一内容只保留一份。左侧为整理后保留的内容片段，右侧为整理前的片段总数。">内容片段（保留 / 原始） {currentSnapshot.coverage.retainedBlocks}/{currentSnapshot.coverage.sourceBlocks}</span>
                           <span>表格单元格 {currentSnapshot.coverage.checkedCells}/{currentSnapshot.coverage.tableCells}</span>
                           <span>正文总长 {formatChars(currentSnapshot.markdown.chars)}</span>
                           {activeAnchor && <span>当前定位：<code>{activeAnchor}</code></span>}
@@ -850,40 +854,48 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
                           {activeAnchor && (
                             <button type="button" className="fm2-btn" onClick={() => {
                               const signal = materialRequest.current?.signal;
-                              if (signal) void loadMarkdown(currentMaterial, signal);
+                              if (signal) void loadMarkdown(currentMaterial, signal, undefined, undefined, true);
                             }}>回到开头</button>
                           )}
                           <button type="button" className="fm2-btn" disabled={actionBusy} onClick={() => void triggerPrepare(false)}>重新整理 L1</button>
                         </div>
                       </div>
                     )}
-                    <div className="flex min-w-0 flex-col gap-4">
-                      <details className="min-w-0" aria-label="L1 原生目录"><summary>原文目录</summary>
-                        {groupedToc.map(group => (
-                          <div key={group.kind}>
-                            <div className="fm2-toc-group">{TOC_GROUP_LABEL[group.kind]}</div>
-                            {group.items.map(item => (
-                              <button
-                                key={item.anchor}
-                                type="button"
-                                className="fm2-toc-btn"
-                                aria-pressed={activeAnchor === item.anchor}
-                                onClick={() => {
-                                  const signal = materialRequest.current?.signal;
-                                  if (signal) void loadMarkdown(currentMaterial, signal, undefined, item.anchor);
-                                }}
-                              >
-                                <div>{item.title}</div>
-                                <small>{formatChars(item.chars)}</small>
-                              </button>
-                            ))}
+                    <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_12rem]">
+                      <aside aria-label="Markdown 目录" className="min-w-0 xl:sticky xl:top-6 xl:col-start-2 xl:row-start-1">
+                        <details open className="min-w-0">
+                          <summary className="cursor-pointer text-sm font-semibold">原文目录</summary>
+                          <div className="mt-2 flex max-h-56 flex-col gap-2 overflow-y-auto overscroll-contain xl:max-h-[calc(100dvh-7rem)]">
+                            <div ref={setOutline} />
+                            <details open className="min-w-0"><summary className="cursor-pointer px-2 text-sm text-muted-foreground">完整文档索引</summary>
+                              {groupedToc.map(group => (
+                                <div key={group.kind}>
+                                  <div className="fm2-toc-group">{TOC_GROUP_LABEL[group.kind]}</div>
+                                  {group.items.map(item => (
+                                    <button
+                                      key={item.anchor}
+                                      type="button"
+                                      className="fm2-toc-btn"
+                                      aria-pressed={activeAnchor === item.anchor}
+                                      onClick={() => {
+                                        const signal = materialRequest.current?.signal;
+                                        if (signal) void loadMarkdown(currentMaterial, signal, undefined, item.anchor, true);
+                                      }}
+                                    >
+                                      <div>{item.title}</div>
+                                      <small>{formatChars(item.chars)}</small>
+                                    </button>
+                                  ))}
+                                </div>
+                              ))}
+                            </details>
                           </div>
-                        ))}
-                      </details>
-                      <div ref={mdScrollRef} className="fm2-content fm2-report-scroll">
+                        </details>
+                      </aside>
+                      <div ref={mdScrollRef} className="fm2-content fm2-report-scroll min-w-0 xl:col-start-1 xl:row-start-1">
                         {reportPage?.text ? (
                           <Suspense fallback={<p className="bs-empty" role="status">正在加载报告…</p>}>
-                            <FilingMarkdown text={reportPage.text} />
+                            <FilingMarkdown text={reportPage.text} outline={outline} />
                           </Suspense>
                         ) : (
                           <p className="bs-empty" role="status">{mdLoading || !hasSelectedDetail ? "正在加载报告…" : "暂无报告内容"}</p>
