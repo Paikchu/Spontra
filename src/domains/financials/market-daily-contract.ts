@@ -17,6 +17,8 @@ export type LiveMarketDaily = {
   livePrice: number | null;
   liveDate: string | null;
   previousClose: number | null;
+  fiftyTwoWeekLow: number | null;
+  fiftyTwoWeekHigh: number | null;
   marketState: MarketSessionState;
   bars: DailyPriceBar[];
 };

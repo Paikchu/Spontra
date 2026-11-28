@@ -133,6 +133,9 @@ export async function readYahooDailyBars(ticker: string, fetcher: typeof fetch =
   if (!bars.length) return null;
   const last = bars.at(-1)!;
   const prev = bars.length >= 2 ? bars.at(-2)!.close : (positive(meta.chartPreviousClose) ? meta.chartPreviousClose : null);
+  const raw52Low = positive(meta.fiftyTwoWeekLow) ? meta.fiftyTwoWeekLow : null;
+  const raw52High = positive(meta.fiftyTwoWeekHigh) ? meta.fiftyTwoWeekHigh : null;
+  const has52Week = raw52Low != null && raw52High != null && raw52High > raw52Low;
 
   return {
     schemaVersion: "market-daily.v1",
@@ -141,6 +144,8 @@ export async function readYahooDailyBars(ticker: string, fetcher: typeof fetch =
     livePrice: regPrice ?? last.close,
     liveDate: last.time,
     previousClose: prev,
+    fiftyTwoWeekLow: has52Week ? raw52Low : null,
+    fiftyTwoWeekHigh: has52Week ? raw52High : null,
     marketState: sessionStateOf(meta, Math.floor(now.getTime() / 1000)),
     bars,
   };
