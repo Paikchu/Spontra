@@ -89,6 +89,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
   const [activeAnchor, setActiveAnchor] = useState<string>("");
   const materialRequest = useRef<AbortController | null>(null);
   const mdScrollRef = useRef<HTMLDivElement | null>(null);
+  const markdownRequest = useRef(0);
   const filingListRef = useRef<HTMLUListElement>(null);
   const [outline, setOutline] = useState<HTMLDivElement | null>(null);
 
@@ -196,23 +197,26 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
     const params = new URLSearchParams({ version: material.ref.version });
     if (cursor) params.set("cursor", cursor);
     if (anchor && !cursor) params.set("anchor", anchor);
+    // A slower section or next-page read must not replace a newer navigation.
+    const request = ++markdownRequest.current;
+    const isCurrent = () => request === markdownRequest.current && !signal.aborted;
     setMdLoading(true);
     try {
       const page = await adminApi<ReportPage>(`${endpoint}?${params}`, { signal });
-      if (!signal.aborted) {
+      if (isCurrent()) {
         setMdPage(previous => ({ text: (cursor ? previous?.text ?? "" : "") + page.text, nextCursor: page.nextCursor }));
         if (!cursor) {
           setActiveAnchor(anchor ?? "");
           mdScrollRef.current?.scrollTo({ top: 0 });
           if (reveal) requestAnimationFrame(() => {
-            if (!signal.aborted) mdScrollRef.current?.scrollIntoView({ block: "start" });
+            if (isCurrent()) mdScrollRef.current?.scrollIntoView({ block: "start" });
           });
         }
       }
     } catch (e) {
-      if (!signal.aborted) fail(e);
+      if (isCurrent()) fail(e);
     } finally {
-      if (!signal.aborted) setMdLoading(false);
+      if (isCurrent()) setMdLoading(false);
     }
   }, [fail]);
 
