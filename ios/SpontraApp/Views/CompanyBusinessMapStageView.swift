@@ -40,6 +40,7 @@ struct CompanyBusinessMapStageView: View {
             }
         }
         .padding(.top, stageTopPadding)
+        .background(DesignTokens.Colors.canvas.ignoresSafeArea())
         .task(id: attempt) {
             phase = .loading
             do {

@@ -1,8 +1,23 @@
 import Foundation
 
+enum OutlookSignal: String, Decodable, Sendable, Equatable, Hashable {
+    case positive
+    case mixed
+    case cautious
+}
+
 struct BusinessDirectory: Decodable {
-    struct Business: Decodable, Identifiable {
-        struct Bookmark: Decodable, Identifiable {
+    struct CompanyOutlook: Decodable, Sendable, Equatable {
+        let verdict: String
+        let signal: OutlookSignal
+        let signalLabel: String
+        let keyDrivers: [String]
+        let keyRisks: [String]
+        let watchItems: [String]
+    }
+
+    struct Business: Decodable, Identifiable, Equatable, Hashable {
+        struct Bookmark: Decodable, Identifiable, Equatable, Hashable {
             let anchor: String
             let title: String
             var id: String { anchor }
@@ -13,8 +28,16 @@ struct BusinessDirectory: Decodable {
         let revenue: Double?
         let documentId: String
         let bookmarks: [Bookmark]
+        let revenueSharePct: Double?
+        let yoyGrowthPct: Double?
+        let qoqGrowthPct: Double?
+        let investmentRole: String?
+        let outlookSignal: OutlookSignal?
+        let outlookLabel: String?
+        let outlookHeadline: String?
         var id: String { businessId }
     }
+
     let ticker: String
     let publicationVersion: String
     let periodEnd: String
@@ -23,6 +46,7 @@ struct BusinessDirectory: Decodable {
     let totalRevenue: Double?
     let defaultBusinessId: String
     let businesses: [Business]
+    let companyOutlook: CompanyOutlook?
 }
 
 struct BusinessGuideDocument: Decodable {

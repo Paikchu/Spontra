@@ -8,212 +8,513 @@ private struct GuideJump: Equatable {
 
 struct BusinessGuideStage: View {
     let directory: BusinessDirectory
-    @State private var selection: BusinessDirectory.Business
-    @State private var document: BusinessGuideDocument?
-    @State private var loadFailed = false
-    @State private var attempt = 0
-    @State private var overviewHeight: CGFloat = 0
-    @State private var controlsHeight: CGFloat = 0
-    @State private var offset: CGFloat = 0
-    @State private var activeAnchor: String?
-    @State private var jump: GuideJump?
-    @State private var dragOrigin: CGFloat?
-    @State private var headerScroll: CGFloat?
-    @State private var pendingSave: Task<Void, Never>?
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var activeBusiness: BusinessDirectory.Business?
+    @State private var isOutlookExpanded = false
+
+    private static let palette: [Color] = [
+        DesignTokens.Colors.chart2,
+        DesignTokens.Colors.techBlue,
+        DesignTokens.Colors.chart3,
+        DesignTokens.Colors.chart1
+    ]
+
+    private var segmentShares: [Double] {
+        let revenues = directory.businesses.map { max(0, $0.revenue ?? 0) }
+        let base = max(directory.totalRevenue ?? 0, revenues.reduce(0, +))
+        guard base > 0 else { return [] }
+        return revenues.map { $0 / base }
+    }
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 20) {
+                overviewSection
+                Divider().overlay(DesignTokens.Colors.hairline)
+                segmentsSection
+            }
+            .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
+            .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+            .padding(.top, DesignTokens.Layout.topSafeClearance)
+            .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
+            .frame(maxWidth: .infinity)
+        }
+        .background(DesignTokens.Colors.canvas.ignoresSafeArea())
+        .sheet(item: $activeBusiness) { initial in
+            BusinessGuideReaderSheet(directory: directory, initialBusiness: initial)
+        }
+        .onAppear {
+            #if DEBUG
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-expandOutlook"), directory.companyOutlook != nil {
+                isOutlookExpanded = true
+            }
+            if activeBusiness == nil,
+               let idx = args.firstIndex(of: "-openBusiness"),
+               idx + 1 < args.count {
+                let targetId = args[idx + 1]
+                activeBusiness = directory.businesses.first { $0.id == targetId }
+            }
+            #endif
+        }
+    }
+
+    // MARK: - L1 区块一：公司业务投资格局与综合前瞻
+
+    private var overviewSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 8) {
+                Text("截至 \(directory.periodEnd)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+
+                Spacer(minLength: 8)
+
+                if let outlook = directory.companyOutlook {
+                    outlookBadge(signal: outlook.signal, label: outlook.signalLabel)
+                }
+            }
+
+            Text(directory.overview)
+                .font(.body)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let outlook = directory.companyOutlook {
+                Text(outlook.verdict)
+                    .font(.subheadline)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineSpacing(3.5)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                DisclosureGroup(isExpanded: $isOutlookExpanded) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        outlookBulletGroup(
+                            title: "核心驱动",
+                            systemImage: "arrow.up.right.circle.fill",
+                            tint: DesignTokens.Colors.financialUp,
+                            items: outlook.keyDrivers
+                        )
+                        outlookBulletGroup(
+                            title: "主要风险",
+                            systemImage: "exclamationmark.triangle.fill",
+                            tint: DesignTokens.Colors.financialDown,
+                            items: outlook.keyRisks
+                        )
+                        outlookBulletGroup(
+                            title: "下阶段追踪",
+                            systemImage: "scope",
+                            tint: DesignTokens.Colors.techCyan,
+                            items: outlook.watchItems
+                        )
+                    }
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkles.rectangle.stack")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(DesignTokens.Colors.techCyan)
+                        Text("前瞻驱动、风险与追踪")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    }
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .tint(DesignTokens.Colors.textSecondary)
+            }
+        }
+    }
+
+    private func outlookBulletGroup(title: String, systemImage: String, tint: Color, items: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+            ForEach(Array(items.enumerated()), id: \.offset) { _, line in
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: systemImage)
+                        .font(.caption)
+                        .foregroundStyle(tint)
+                        .padding(.top, 3)
+                        .accessibilityHidden(true)
+                    Text(line)
+                        .font(.footnote)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    // MARK: - L1 区块二：分部收入结构与业务研判列表
+
+    private var segmentsSection: some View {
+        let shares = segmentShares
+        let headerLayout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+
+        return VStack(alignment: .leading, spacing: 12) {
+            headerLayout {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("分部收入与业务研判")
+                        .font(.headline)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("点击业务进入深度研报与前瞻判断")
+                        .font(.caption)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let total = directory.totalRevenue {
+                    Text(FinanceFormat.compactMoney(total, currency: directory.currency))
+                        .font(.title2.bold().monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        .accessibilityLabel("总营收 \(FinanceFormat.compactMoney(total, currency: directory.currency))")
+                }
+            }
+
+            if shares.count > 1, shares.contains(where: { $0 > 0 }) {
+                GeometryReader { geometry in
+                    HStack(spacing: 1.5) {
+                        ForEach(shares.indices, id: \.self) { index in
+                            let ratio = shares[index]
+                            if ratio > 0 {
+                                Self.palette[index % Self.palette.count]
+                                    .frame(width: max(3, (geometry.size.width - CGFloat(shares.count - 1) * 1.5) * ratio))
+                            }
+                        }
+                    }
+                    .clipShape(Capsule())
+                }
+                .frame(height: 7)
+                .accessibilityHidden(true)
+            }
+
+            VStack(spacing: 0) {
+                ForEach(Array(directory.businesses.enumerated()), id: \.element.id) { index, business in
+                    if index > 0 {
+                        Divider().overlay(DesignTokens.Colors.hairline)
+                    }
+                    segmentRow(business, index: index, fallbackShare: index < shares.count ? shares[index] * 100 : nil)
+                }
+            }
+
+            if let total = directory.totalRevenue, directory.businesses.allSatisfy({ $0.revenue != nil }) {
+                let difference = total - directory.businesses.compactMap(\.revenue).reduce(0, +)
+                if abs(difference) >= 1 {
+                    Text("合并营收与分部合计相差 \(FinanceFormat.compactMoney(abs(difference), currency: directory.currency))")
+                        .font(.caption)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+            }
+        }
+    }
+
+    private func segmentRow(_ business: BusinessDirectory.Business, index: Int, fallbackShare: Double?) -> some View {
+        let color = Self.palette[index % Self.palette.count]
+        let sharePct = business.revenueSharePct ?? fallbackShare
+        let topLayout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+
+        return Button {
+            DesignTokens.selectionTick()
+            activeBusiness = business
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                topLayout {
+                    HStack(alignment: .center, spacing: 8) {
+                        Circle()
+                            .fill(color)
+                            .frame(width: 8, height: 8)
+                            .accessibilityHidden(true)
+
+                        Text(business.title)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .multilineTextAlignment(.leading)
+
+                        if let role = business.investmentRole {
+                            Text(role)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(DesignTokens.Colors.elevated, in: Capsule())
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if let revenue = business.revenue {
+                        VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
+                            Text(FinanceFormat.compactMoney(revenue, currency: directory.currency))
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+
+                            HStack(spacing: 6) {
+                                if let sharePct, sharePct > 0 {
+                                    Text(String(format: "%.1f%%", sharePct))
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                }
+                                if let yoy = business.yoyGrowthPct {
+                                    Text("\(yoy > 0 ? "+" : "")\(String(format: "%.1f%%", yoy)) 同比")
+                                        .font(.caption.weight(.medium).monospacedDigit())
+                                        .foregroundStyle(yoy >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
+                                }
+                            }
+                        }
+                        .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
+                    }
+                }
+
+                Text(business.outlookHeadline ?? business.summary)
+                    .font(.footnote)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    .lineSpacing(3)
+                    .multilineTextAlignment(.leading)
+
+                HStack(spacing: 8) {
+                    if let signal = business.outlookSignal, let label = business.outlookLabel {
+                        outlookBadge(signal: signal, label: label)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    HStack(spacing: 3) {
+                        Text(business.bookmarks.isEmpty ? "深入研读" : "深入研读 · \(business.bookmarks.count) 节")
+                            .font(.caption.weight(.semibold))
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.bold))
+                    }
+                    .foregroundStyle(DesignTokens.Colors.techCyan)
+                }
+            }
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("guide.business.\(business.id)")
+        .accessibilityElement(children: .combine)
+    }
+
+    private func outlookBadge(signal: OutlookSignal, label: String) -> some View {
+        let (icon, color): (String, Color) = switch signal {
+        case .positive: ("arrow.up.right.circle.fill", DesignTokens.Colors.financialUp)
+        case .mixed: ("circle.lefthalf.filled", DesignTokens.Colors.financialShift)
+        case .cautious: ("exclamationmark.triangle.fill", DesignTokens.Colors.financialDown)
+        }
+        return HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.caption2.weight(.semibold))
+            Text(label)
+                .font(.caption2.weight(.semibold))
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(color.opacity(0.14), in: Capsule())
+    }
+}
+
+// MARK: - L2 单项业务深度研报 Sheet（原生导航栏 + 目录跳转 + 阅读进度恢复）
+
+private struct BusinessGuideReaderSheet: View {
+    let directory: BusinessDirectory
+
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
     @ScaledMetric(relativeTo: .title2) private var titleSize: CGFloat = 22
     @ScaledMetric(relativeTo: .headline) private var headingSize: CGFloat = 17
     @ScaledMetric(relativeTo: .caption) private var captionSize: CGFloat = 12
-    @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 17
+    @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 16
 
-    init(directory: BusinessDirectory) {
+    @State private var selection: BusinessDirectory.Business
+    @State private var document: BusinessGuideDocument?
+    @State private var loadFailed = false
+    @State private var attempt = 0
+    @State private var offset: CGFloat = 0
+    @State private var activeAnchor: String?
+    @State private var jump: GuideJump?
+    @State private var pendingSave: Task<Void, Never>?
+
+    init(directory: BusinessDirectory, initialBusiness: BusinessDirectory.Business) {
         self.directory = directory
-        let key = "guide.selection.\(directory.ticker).\(directory.publicationVersion)"
-        let selected = UserDefaults.standard.string(forKey: key)
-        _selection = State(initialValue: directory.businesses.first { $0.id == selected }
-            ?? directory.businesses.first { $0.id == directory.defaultBusinessId }!)
+        _selection = State(initialValue: initialBusiness)
     }
 
     private var positionKey: String {
-        "guide.offset.\(directory.ticker).\(selection.id).\(selection.documentId)"
+        "guide.sheet.offset.\(directory.ticker).\(selection.id).\(selection.documentId)"
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            stage(top: geometry.safeAreaInsets.top + DesignTokens.Layout.topSafeClearance,
-                  bottom: geometry.safeAreaInsets.bottom)
-                .ignoresSafeArea(.container, edges: .vertical)
-        }
-    }
+        NavigationStack {
+            GeometryReader { geometry in
+                ZStack {
+                    DesignTokens.Colors.canvas.ignoresSafeArea()
 
-    private func stage(top: CGFloat, bottom: CGFloat) -> some View {
-        ZStack(alignment: .top) {
-            if let document, overviewHeight > 0, controlsHeight > 0 {
-                GuideReader(
-                    document: document, dark: scheme == .dark, titleSize: titleSize, headingSize: headingSize, captionSize: captionSize, bodySize: bodySize,
-                    overviewHeight: overviewHeight, bottomClearance: bottom, controlsHeight: controlsHeight + top,
-                    initialOffset: offset, bookmarks: selection.bookmarks.map(\.anchor), jump: jump, headerScroll: headerScroll
-                ) { documentId, position, anchor in
-                    guard documentId == selection.documentId else { return }
-                    offset = position
-                    activeAnchor = anchor
-                    pendingSave?.cancel()
-                    let key = positionKey
-                    pendingSave = Task {
-                        do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
-                        UserDefaults.standard.set(position, forKey: key)
+                    if let document {
+                        GuideReader(
+                            document: document,
+                            dark: scheme == .dark,
+                            titleSize: titleSize,
+                            headingSize: headingSize,
+                            captionSize: captionSize,
+                            bodySize: bodySize,
+                            bottomClearance: geometry.safeAreaInsets.bottom + DesignTokens.Layout.bottomSafeClearance,
+                            initialOffset: offset,
+                            bookmarks: selection.bookmarks.map(\.anchor),
+                            jump: jump
+                        ) { documentId, position, anchor in
+                            guard documentId == selection.documentId else { return }
+                            offset = position
+                            activeAnchor = anchor
+                            pendingSave?.cancel()
+                            let key = positionKey
+                            pendingSave = Task {
+                                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+                                UserDefaults.standard.set(position, forKey: key)
+                            }
+                        }
+                        .id(document.documentId)
+                    } else if loadFailed {
+                        ContentUnavailableView {
+                            Label("正文加载失败", systemImage: "wifi.exclamationmark")
+                        } actions: {
+                            Button("重试") {
+                                loadFailed = false
+                                attempt += 1
+                            }
+                        }
+                    } else {
+                        ProgressView("正在加载深度研报…")
+                            .tint(DesignTokens.Colors.techCyan)
                     }
                 }
-                .id(document.documentId)
-            } else {
-                VStack {
-                    if loadFailed {
-                        Button("重新加载正文") { attempt += 1 }
-                    } else { ProgressView() }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.top, max(0, overviewHeight - offset) + controlsHeight)
-            }
 
-            VStack(spacing: 0) {
-                overview
-                    .background(Color(uiColor: .systemBackground))
-                    .opacity(offset >= overviewHeight && overviewHeight > 0 ? 0 : 1)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { overviewHeight = $0 }
-                    .simultaneousGesture(DragGesture(minimumDistance: 6)
-                        .onChanged { drag in
-                            if dragOrigin == nil { dragOrigin = offset }
-                            headerScroll = max(0, (dragOrigin ?? 0) - drag.translation.height)
+                ToolbarItem(placement: .principal) {
+                    if directory.businesses.count > 1 {
+                        Menu {
+                            ForEach(directory.businesses) { item in
+                                Button {
+                                    select(item)
+                                } label: {
+                                    if item.id == selection.id {
+                                        Label(item.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(item.title)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(selection.title)
+                                    .font(.headline)
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            }
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
                         }
-                        .onEnded { _ in dragOrigin = nil; headerScroll = nil })
-                    .accessibilityHidden(offset >= overviewHeight && overviewHeight > 0)
-                navigation
-                    .background(.regularMaterial)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
+                        .accessibilityLabel("切换业务：\(selection.title)")
+                    } else {
+                        Text(selection.title)
+                            .font(.headline)
+                    }
+                }
+
+                if document != nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu("目录", systemImage: "list.bullet") {
+                            Button("回到顶部") {
+                                jump = GuideJump(anchor: "__top__")
+                            }
+                            ForEach(selection.bookmarks) { bookmark in
+                                Button {
+                                    jump = GuideJump(anchor: bookmark.anchor)
+                                } label: {
+                                    if bookmark.anchor == activeAnchor {
+                                        Label(bookmark.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(bookmark.title)
+                                    }
+                                }
+                            }
+                            Button("参考来源") {
+                                jump = GuideJump(anchor: "sources")
+                            }
+                        }
+                    }
+                }
             }
-            .padding(.top, top)
-            .offset(y: -min(max(0, offset), overviewHeight))
         }
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-        .clipped()
-        .onAppear { offset = UserDefaults.standard.double(forKey: positionKey) }
+        .presentationDragIndicator(.visible)
+        .presentationBackground(DesignTokens.Colors.canvas)
+        .onAppear {
+            offset = UserDefaults.standard.double(forKey: positionKey)
+        }
         .onDisappear { savePosition() }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { savePosition() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { savePosition() }
+        }
         .task(id: "\(selection.documentId).\(attempt)") {
             let target = selection.documentId
+            loadFailed = false
             do {
                 let result = try await SpontraAPIClient.shared.businessDocument(
-                    ticker: directory.ticker, publication: directory.publicationVersion, documentId: target
+                    ticker: directory.ticker,
+                    publication: directory.publicationVersion,
+                    documentId: target
                 )
                 try Task.checkCancellation()
                 guard selection.documentId == target else { return }
                 document = result
             } catch {
-                if !Task.isCancelled && selection.documentId == target { loadFailed = true }
-            }
-        }
-    }
-
-    private var overview: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(directory.overview).font(.body).fixedSize(horizontal: false, vertical: true)
-            Text("分部收入 · \(directory.periodEnd)").font(.caption).foregroundStyle(.secondary)
-            if let total = directory.totalRevenue {
-                Text(FinanceFormat.compactMoney(total, currency: directory.currency))
-                    .font(.title2.bold().monospacedDigit())
-                    .accessibilityLabel("总营收 \(FinanceFormat.compactMoney(total, currency: directory.currency))")
-            }
-            let maximum = directory.businesses.compactMap(\.revenue).max() ?? 0
-            ForEach(directory.businesses) { business in
-                if let revenue = business.revenue, maximum > 0 {
-                    Button { select(business) } label: {
-                        VStack(spacing: 4) {
-                            HStack {
-                                Text(business.title).font(.subheadline.weight(.medium))
-                                Spacer()
-                                Text(FinanceFormat.compactMoney(revenue, currency: directory.currency))
-                                    .font(.caption.monospacedDigit())
-                            }
-                            GeometryReader { geometry in
-                                Capsule().fill(DesignTokens.Colors.fill)
-                                Capsule().fill(DesignTokens.Colors.chart2)
-                                    .frame(width: geometry.size.width * max(0, revenue) / maximum)
-                            }.frame(height: 5)
-                        }
-                        .padding(.vertical, 4).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("guide.revenue.\(business.id)")
-                }
-            }
-            if let total = directory.totalRevenue, directory.businesses.allSatisfy({ $0.revenue != nil }) {
-                let difference = total - directory.businesses.compactMap(\.revenue).reduce(0, +)
-                if abs(difference) >= 1 {
-                    Text("合并营收与分部合计相差 \(FinanceFormat.compactMoney(abs(difference), currency: directory.currency))")
-                        .font(.caption).foregroundStyle(.secondary)
+                if !Task.isCancelled && selection.documentId == target {
+                    loadFailed = true
                 }
             }
         }
-        .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-        .padding(.vertical, 10)
-    }
-
-    private var navigation: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(directory.businesses) { item in
-                            Button(item.title) { select(item) }
-                                .font(.subheadline.weight(item.id == selection.id ? .semibold : .regular))
-                                .padding(.horizontal, 10).padding(.vertical, 7)
-                                .background(item.id == selection.id ? DesignTokens.Colors.elevated : .clear, in: Capsule())
-                                .accessibilityAddTraits(item.id == selection.id ? .isSelected : [])
-                                .accessibilityIdentifier("guide.tab.\(item.id)")
-                                .id(item.id)
-                        }
-                    }.padding(.horizontal, 12)
-                }
-                .onChange(of: selection.id, initial: true) { _, id in proxy.scrollTo(id, anchor: .center) }
-            }
-            if !selection.bookmarks.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 16) {
-                        ForEach(selection.bookmarks) { bookmark in
-                            Button(bookmark.title) { jump = GuideJump(anchor: bookmark.anchor) }
-                                .font(.footnote.weight(bookmark.anchor == activeAnchor ? .semibold : .regular))
-                                .foregroundStyle(bookmark.anchor == activeAnchor ? DesignTokens.Colors.techCyan : .secondary)
-                                .padding(.vertical, 8)
-                                .accessibilityIdentifier("guide.bookmark.\(bookmark.anchor)")
-                        }
-                    }.padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-                }.disabled(document == nil)
-            }
-            Divider()
-        }
-        .buttonStyle(.plain)
-        .padding(.top, 4)
     }
 
     private func savePosition() {
         pendingSave?.cancel()
-        if document?.documentId == selection.documentId { UserDefaults.standard.set(offset, forKey: positionKey) }
+        if document?.documentId == selection.documentId {
+            UserDefaults.standard.set(offset, forKey: positionKey)
+        }
     }
 
     private func select(_ item: BusinessDirectory.Business) {
         guard item.id != selection.id else { return }
         savePosition()
-        let previousOffset = offset
+        DesignTokens.selectionTick()
         selection = item
         document = nil
         loadFailed = false
         activeAnchor = nil
         jump = nil
-        UserDefaults.standard.set(item.id, forKey: "guide.selection.\(directory.ticker).\(directory.publicationVersion)")
-        offset = (UserDefaults.standard.object(forKey: positionKey) as? Double) ?? min(previousOffset, overviewHeight)
+        offset = UserDefaults.standard.double(forKey: positionKey)
     }
 }
+
+// MARK: - L2/L3 WKWebView 阅读器
 
 private struct GuideReader: UIViewRepresentable {
     let document: BusinessGuideDocument
@@ -222,13 +523,10 @@ private struct GuideReader: UIViewRepresentable {
     let headingSize: CGFloat
     let captionSize: CGFloat
     let bodySize: CGFloat
-    let overviewHeight: CGFloat
     let bottomClearance: CGFloat
-    let controlsHeight: CGFloat
     let initialOffset: CGFloat
     let bookmarks: [String]
     let jump: GuideJump?
-    var headerScroll: CGFloat?
     let onScroll: (String, CGFloat, String?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -239,9 +537,8 @@ private struct GuideReader: UIViewRepresentable {
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.isOpaque = false
         web.backgroundColor = .clear
-        web.scrollView.backgroundColor = .systemBackground
-        web.scrollView.bounces = false
-        web.underPageBackgroundColor = .systemBackground
+        web.scrollView.backgroundColor = .clear
+        web.underPageBackgroundColor = UIColor(DesignTokens.Colors.canvas)
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.navigationDelegate = context.coordinator
         web.scrollView.delegate = context.coordinator
@@ -267,7 +564,6 @@ private struct GuideReader: UIViewRepresentable {
         private var anchors = [String: CGFloat]()
         private var contentHeight: CGFloat?
         private var sizeObservation: NSKeyValueObservation?
-        private var inset: CGFloat { view.overviewHeight + view.controlsHeight }
 
         init(_ view: GuideReader) {
             self.view = view
@@ -281,22 +577,29 @@ private struct GuideReader: UIViewRepresentable {
         private func palette(_ style: UIUserInterfaceStyle) -> String {
             let traits = UITraitCollection(userInterfaceStyle: style)
             let colors: [(String, Color)] = [
-                ("canvas", Color(uiColor: .systemBackground)), ("ink", DesignTokens.Colors.textPrimary),
-                ("secondary", DesignTokens.Colors.textSecondary), ("rule", DesignTokens.Colors.hairline),
-                ("track", DesignTokens.Colors.fill), ("bar", DesignTokens.Colors.chart2),
-                ("raised", DesignTokens.Colors.elevated)
+                ("canvas", DesignTokens.Colors.canvas),
+                ("ink", DesignTokens.Colors.textPrimary),
+                ("secondary", DesignTokens.Colors.textSecondary),
+                ("rule", DesignTokens.Colors.hairline),
+                ("track", DesignTokens.Colors.fill),
+                ("bar", DesignTokens.Colors.chart2),
+                ("raised", DesignTokens.Colors.elevated),
+                ("accent", DesignTokens.Colors.techCyan),
+                ("up", DesignTokens.Colors.financialUp),
+                ("down", DesignTokens.Colors.financialDown),
+                ("shift", DesignTokens.Colors.financialShift)
             ]
             return colors.map { name, color in
                 var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
                 UIColor(color).resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
-                return "--guide-\(name):rgba(\(Int((r*255).rounded())),\(Int((g*255).rounded())),\(Int((b*255).rounded())),\(a))"
+                return "--guide-\(name):rgba(\(Int((r * 255).rounded())),\(Int((g * 255).rounded())),\(Int((b * 255).rounded())),\(a))"
             }.joined(separator: ";")
         }
 
         func configure(_ web: WKWebView) {
             web.overrideUserInterfaceStyle = view.dark ? .dark : .light
+            web.scrollView.contentInset.top = 8
             web.scrollView.contentInset.bottom = view.bottomClearance
-            web.scrollView.contentInset.top = inset
             sizeObservation = web.scrollView.observe(\.contentSize, options: [.new]) { [weak self, weak web] _, _ in
                 Task { @MainActor in
                     if let self, let web { self.restoreWhenLaidOut(web) }
@@ -310,29 +613,31 @@ private struct GuideReader: UIViewRepresentable {
             \(view.document.css)
             html.light{\(palette(.light))}html.dark{\(palette(.dark))}
             html,body{background:var(--guide-canvas);color:var(--guide-ink)}
-            body{font:var(--body)/1.5 -apple-system,BlinkMacSystemFont,sans-serif;margin:0;padding:0 \(DesignTokens.Layout.horizontalPadding)px \(DesignTokens.Layout.bottomSafeClearance)px}
+            body{font:var(--body)/1.6 -apple-system,BlinkMacSystemFont,sans-serif;margin:0 auto;max-width:\(Int(DesignTokens.Layout.readingWidth))px;padding:6px \(Int(DesignTokens.Layout.horizontalPadding))px \(Int(DesignTokens.Layout.bottomSafeClearance))px}
             .business-guide{font:inherit}
-            .business-guide h1{font-size:var(--title);font-weight:700;line-height:1.25;margin:8px 0}
-            .business-guide h2{font-size:var(--heading);font-weight:600;line-height:1.3;margin:0 0 6px}
-            .business-guide p{margin:4px 0}
-            .business-guide section,.business-guide footer{border-color:var(--guide-rule);margin-top:20px;padding-top:\(DesignTokens.Layout.cardSpacing)px}
-            .business-guide footer,.business-guide footer small,.business-guide .series div{font-size:var(--caption);color:var(--guide-secondary)}
-            .business-guide details,.business-guide .options input:checked+label{background:var(--guide-raised);color:var(--guide-ink)}
+            .business-guide h2{font-size:var(--heading);font-weight:650;line-height:1.35;margin:0 0 8px}
+            .business-guide p{margin:6px 0}
+            .business-guide section,.business-guide footer{border-color:var(--guide-rule);margin-top:22px;padding-top:16px}
+            .business-guide footer,.business-guide footer small,.business-guide .series-row{font-size:var(--caption);color:var(--guide-secondary)}
+            .business-guide .options input:checked+label{background:var(--guide-raised);border-color:var(--guide-accent);color:var(--guide-ink)}
             .business-guide .options label{border-color:var(--guide-rule)}
-            .business-guide .series div{font-variant-numeric:tabular-nums}
             .business-guide meter{appearance:none;-webkit-appearance:none;height:5px;border-radius:3px;overflow:hidden;background:var(--guide-track);margin:4px 0 12px}
             .business-guide meter::-webkit-meter-inner-element{display:block}
             .business-guide meter::-webkit-meter-bar{height:5px;border:0;border-radius:3px;background:var(--guide-track)}
             .business-guide meter::-webkit-meter-optimum-value{background:var(--guide-bar);border-radius:3px}
             </style><body>\(view.document.html)
             <script>
-            const reportLayout = () => window.webkit.messageHandlers.guideLayout.postMessage(
-              {height: document.documentElement.scrollHeight, anchors:
-                Object.fromEntries(Array.from(document.querySelectorAll('section[id]'), section =>
-                [section.id, section.getBoundingClientRect().top + window.scrollY]))}
-            );
+            const reportLayout = () => {
+              const anchors = Object.fromEntries(
+                Array.from(document.querySelectorAll('section[id], footer[id]'), el => [el.id, el.getBoundingClientRect().top + window.scrollY])
+              );
+              window.webkit.messageHandlers.guideLayout.postMessage({
+                height: document.documentElement.scrollHeight,
+                anchors
+              });
+            };
             new ResizeObserver(reportLayout).observe(document.body);
-            document.addEventListener('toggle', reportLayout, true);
+            document.addEventListener('toggle', () => requestAnimationFrame(reportLayout), true);
             document.addEventListener('change', () => requestAnimationFrame(reportLayout));
             document.fonts.ready.then(reportLayout);
             </script></body></html>
@@ -342,39 +647,40 @@ private struct GuideReader: UIViewRepresentable {
 
         func update(_ next: GuideReader, web: WKWebView) {
             let themeChanged = next.dark != view.dark || next.bodySize != view.bodySize
-            let previousInset = inset
-            let headerDragChanged = next.headerScroll != view.headerScroll
             view = next
-            if web.scrollView.contentInset.bottom != next.bottomClearance { web.scrollView.contentInset.bottom = next.bottomClearance }
-            if previousInset != inset {
-                let oldPosition = web.scrollView.contentOffset.y + previousInset
-                web.scrollView.contentInset.top = inset
-                setPosition(oldPosition, web: web)
+            if web.scrollView.contentInset.bottom != next.bottomClearance {
+                web.scrollView.contentInset.bottom = next.bottomClearance
             }
             if themeChanged {
                 web.overrideUserInterfaceStyle = next.dark ? .dark : .light
                 web.evaluateJavaScript("document.documentElement.className='\(next.dark ? "dark" : "light")';document.documentElement.style.cssText='\(typography)'")
             }
-            if ready, headerDragChanged, let position = next.headerScroll {
-                setPosition(position, web: web)
-            }
             applyJump(web)
         }
 
-        private func setPosition(_ position: CGFloat, web: WKWebView) {
+        private func setPosition(_ position: CGFloat, web: WKWebView, animated: Bool = false) {
             let scroll = web.scrollView
-            let limit = max(-inset, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
-            scroll.setContentOffset(CGPoint(x: 0, y: max(-inset, min(position - inset, limit))), animated: false)
+            let topInset = scroll.adjustedContentInset.top
+            let limit = max(-topInset, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+            let targetY = max(-topInset, min(position - topInset, limit))
+            scroll.setContentOffset(CGPoint(x: 0, y: targetY), animated: animated)
         }
 
         private func applyJump(_ web: WKWebView) {
-            guard ready, let jump = view.jump, jump.id != lastJump, let y = anchors[jump.anchor] else { return }
+            guard ready, let jump = view.jump, jump.id != lastJump else { return }
+            if jump.anchor == "__top__" {
+                lastJump = jump.id
+                setPosition(0, web: web, animated: true)
+                return
+            }
+            guard let y = anchors[jump.anchor] else { return }
             lastJump = jump.id
-            setPosition(view.overviewHeight + y, web: web)
+            setPosition(y, web: web, animated: true)
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let web = message.webView, let layout = message.body as? [String: Any],
+            guard let web = message.webView,
+                  let layout = message.body as? [String: Any],
                   let values = layout["anchors"] as? [String: NSNumber],
                   let height = layout["height"] as? NSNumber else { return }
             anchors = values.mapValues { CGFloat($0.doubleValue) }
@@ -388,17 +694,20 @@ private struct GuideReader: UIViewRepresentable {
             guard !ready, let contentHeight, web.bounds.height > 0,
                   web.scrollView.contentSize.height + 2 >= contentHeight else { return }
             ready = true
-            setPosition(savedOffset, web: web)
+            if savedOffset > 0 {
+                setPosition(savedOffset, web: web)
+            }
             applyJump(web)
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             guard ready else { return }
-            let offset = max(0, scrollView.contentOffset.y + inset)
-            let visibleY = offset - view.overviewHeight + 2
+            let offset = max(0, scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
+            let visibleY = offset + 12
             let atBottom = scrollView.contentOffset.y + scrollView.bounds.height >= scrollView.contentSize.height - 2
-            let active = atBottom ? view.bookmarks.last : view.bookmarks.last { anchor in anchors[anchor].map { $0 <= visibleY } ?? false }
-            // WKWebView also reports scrolling while SwiftUI updates native insets.
+            let active = atBottom ? view.bookmarks.last : view.bookmarks.last { anchor in
+                anchors[anchor].map { $0 <= visibleY } ?? false
+            }
             let report = view.onScroll
             let id = view.document.documentId
             DispatchQueue.main.async { report(id, offset, active) }
