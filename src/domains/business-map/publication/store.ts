@@ -9,7 +9,7 @@ function reject(message: string): never { throw new BusinessMapPublicationError(
 
 // The guide renderer emits passive HTML, native details and radio-based comparisons.
 const guideTags = new Set("article section footer h1 h2 h3 h4 p sup a div details summary input label meter span strong em small ol ul li br hr".split(" "));
-const guideAttributes = new Set("id class lang href aria-label aria-labelledby name type checked open for min max value".split(" "));
+const guideAttributes = new Set("id class lang href aria-label aria-labelledby aria-hidden name type checked open for min max value".split(" "));
 
 function documentAnchors(document: BusinessMapDocument): Set<string> {
   const parsed = parseHtml(document.html);
