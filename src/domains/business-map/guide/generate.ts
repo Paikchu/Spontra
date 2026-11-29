@@ -21,7 +21,7 @@ const conformance = z.object({ approved:z.boolean(), issues:z.array(z.string()) 
 const questions = z.object({ questions:z.array(z.object({ question:z.string().min(1), query:z.string().min(1) })).min(1).max(3) });
 type Model = (stage:string,task:string,payload:unknown)=>Promise<Record<string,unknown>>;
 type DraftRecord = { drawn:DrawnBusiness; checkedAt:number; researchDigest:string };
-const writingTask = `Write concise, readable Chinese. The first screen answers who pays for what and on what basis. Bookmarks answer distinct questions. Choose sections only where evidence justifies them. For technology, explain a concrete customer process step by step and its business implication. Use a claim's sourceIds for all facts, including the opening. Ignore claims without support. Choose payment for payer-to-product relationships, steps for expandable mechanisms, comparison for two or more select-to-compare alternatives, revenue only for disclosed comparable periods, explanation for plain text. Never estimate product revenue. Return {summary:{text,sourceIds:[id]},sections:[{anchor:"unique-ascii-slug",title,kind,lead:{text,sourceIds:[id]},items:[{label,text,sourceIds:[id]}]}], webLocators:[{id,quote}]}. For every external original page cited, supply one short verbatim quote (under 21 words) copied exactly from its passage which enables the reader to locate the support. Use the supplied evidence IDs verbatim. Each comparison option's label is short and specific. Describe billing units, not price lists, promotional offers, device specifications or region-specific prices. Never include numeric amounts as prose; revenue bars bind to the ledger. Focus on the main economic engine of the segment, not a catalogue of peripheral products. Answer reader questions directly; omit research process, data-gap commentary, and private planning questions. Mark hypothetical examples as examples.`;
+const writingTask = `Write concise, readable Chinese. The first screen answers who pays for what and on what basis. Bookmarks answer distinct questions. Choose sections only where evidence justifies them. For technology, explain a concrete customer process step by step and its business implication. Use a claim's sourceIds for all facts, including the opening. Ignore claims without support. Choose payment for payer-to-product relationships, steps for expandable mechanisms, comparison for two or more select-to-compare alternatives, revenue only for disclosed comparable periods, explanation for plain text. Never estimate product revenue. Return {summary:{text,sourceIds:[id]},sections:[{anchor:"unique-ascii-slug",title,kind,lead:{text,sourceIds:[id]},items:[{label,text,sourceIds:[id]}]}], webLocators:[{id,quote}]}. For every external original page cited, supply one short verbatim quote (under 21 words) copied exactly from its passage which enables the reader to locate the support. Use the supplied evidence IDs verbatim. Each comparison option's label is short and specific. Describe billing units, not price lists, promotional offers, device specifications or region-specific prices. Never include numeric amounts as prose; revenue bars bind to the ledger. Write for a customer looking at the finished page. Never mention JSON keys, software bindings, source IDs, budgets or the writing process in text or headings. Revenue figures appear in a chart immediately AFTER its introductory sentence. In that sentence explain what is being compared; do not describe where numbers are bound, or how the renderer works. Focus on the main economic engine of the segment, not a catalogue of peripheral products. Answer reader questions directly; omit research process, data-gap commentary, and private planning questions. Mark hypothetical examples as examples.`;
 
 async function readResearch(env:AnalysisEnv, facts:GuideFacts, business:BusinessFacts, model:Model, now:Date) {
   const search=researchSearch(env);
@@ -43,6 +43,13 @@ async function readResearch(env:AnalysisEnv, facts:GuideFacts, business:Business
   return {questions:plan.questions,evidence:sources};
 }
 
+// A source id is a valid HTML reference. Only check visible prose, not attributes.
+function editorialIssue(drawn: DrawnBusiness): string | null {
+  const prose = drawn.document.html.replace(/<[^>]*>/g, " ");
+  const field = prose.match(/\b(?:revenueSeries|sourceIds|webLocators|documentId|publicationVersion)\b|figure\s*绑定/);
+  return field ? `Reader prose exposes the internal field "${field[0]}". Rewrite the offending section in customer language. The revenue chart follows its lead.` : null;
+}
+
 async function prepareBusiness(env:AnalysisEnv,facts:GuideFacts,business:BusinessFacts,model:Model,now:Date,key:string,prior:DraftRecord|null) {
   const repository=new D1SecRepository(env.DB!);
   type Materials = Awaited<ReturnType<typeof readResearch>>;
@@ -51,12 +58,14 @@ async function prepareBusiness(env:AnalysisEnv,facts:GuideFacts,business:Busines
   const research=reuse ? snapshot.materials : await readResearch(env,facts,business,model,now);
   if(!reuse)await repository.setCache(key+":research",{at:now.getTime(),materials:research},now.toISOString());
   const researchDigest=await sha256(JSON.stringify(research.evidence.map(e=>[e.id,e.url,e.passage])));
-  if(prior?.researchDigest===researchDigest)return {...prior,checkedAt:now.getTime()};
+  const priorIssue=prior ? editorialIssue(prior.drawn) : null;
+  if(!priorIssue && prior?.researchDigest===researchDigest)return {...prior,checkedAt:now.getTime()};
   // Preserve corrections across queue retries. Only an accepted branch becomes reusable.
   const repair=(await repository.getCache<{issues:string[];draft?:Record<string,unknown>;researchDigest:string}>(key+":repair"))?.payload;
+  const acceptedDraft=priorIssue ? (await repository.getCache<{draft:unknown}>(key+":evidence"))?.payload.draft : null;
   let raw:Record<string,unknown>={};
   try{
-    const payload={company:facts.company,periodEnd:facts.periodEnd,business:business.title,revenueSeries:business.history,evidence:research.evidence,...(repair?.researchDigest===researchDigest?{previousIssues:repair.issues,previousDraft:repair.draft,revisionInstruction:"Correct the specified claims in this draft. Keep supported sections, omit claims when no evidence supports a correction."}:{})};
+    const payload={company:facts.company,periodEnd:facts.periodEnd,business:business.title,revenueSeries:business.history,evidence:research.evidence,...(priorIssue?{previousIssues:[priorIssue],previousDraft:acceptedDraft}:{}),...(repair?.researchDigest===researchDigest?{previousIssues:repair.issues,previousDraft:repair.draft,revisionInstruction:"Correct the specified claims in this draft. Keep supported sections, omit claims when no evidence supports a correction."}:{})};
     raw=await model("compose",writingTask,payload);
     const draft=guideDraft.parse(raw);
     const locators=z.array(z.object({id:z.string(),quote:z.string().trim().min(5).max(250)})).parse(raw.webLocators);
@@ -67,9 +76,11 @@ async function prepareBusiness(env:AnalysisEnv,facts:GuideFacts,business:Busines
       if(!quote || !e.passage.includes(quote))throw Error("Missing verbatim evidence locator: "+e.id);
       return {...e,locator:quote};
     });
-    const reviewed=conformance.parse(await model("review","Review ONLY the submitted draft against these evidence passages: cite the exact flawed phrase and supporting evidence ID for each rejection. Assess customer/payment distinction, technical depth, first screen, main business emphasis and financial scope. Reject unsupported claims and general techniques ascribed to the issuer without proof. Market pricing or promotional descriptions must not be generalized across geographies. Return {approved:boolean,issues:string[]}.", {business:business.title,periodEnd:facts.periodEnd,evidence:sourceEvidence,draft}));
-    if(!reviewed.approved)throw Error(reviewed.issues.join("; ")||"Evidence review rejected this business");
     const accepted=await renderBusiness(facts.ticker,facts.currency,business,draft,sourceEvidence);
+    const issue=editorialIssue(accepted);
+    if(issue)throw Error(issue);
+    const reviewed=conformance.parse(await model("review","Review the actual on-screen article and claims against the supplied evidence. The rendering includes the numerical charts, so assess those figures with the ledger. The copy should read like a publication; reject instructions to a renderer or author and confusing implementation commentary. Treat issuer-authored product documentation as evidence about that specific product, not every product in the segment. For every error, cite the exact flawed phrase and supporting evidence ID for each rejection. Assess customer/payment distinction, technical depth, first screen, main business emphasis and financial scope. Reject unsupported claims and general techniques ascribed to the issuer without proof. Market pricing or promotional descriptions must not be generalized across geographies. Return {approved:boolean,issues:string[]}.", {business:business.title,periodEnd:facts.periodEnd,evidence:sourceEvidence,draft,rendered:accepted.document.html}));
+    if(!reviewed.approved)throw Error(reviewed.issues.join("; ")||"Evidence review rejected this business");
     if(!env.BROWSER)throw Error("Business guide requires browser QA before publication");
     await inspectGuide(env.BROWSER,accepted.document);
     await repository.setCache(key+":evidence",{questions:research.questions,materials:sourceEvidence,draft,reviewed},now.toISOString());
@@ -95,7 +106,7 @@ export async function generateBusinessGuide(env:AnalysisEnv,ticker:string,contex
     const fingerprint=await sha256(JSON.stringify([GUIDE_RULE_VERSION,modelFor(env,"explainer"),facts.currency,business]));
     const key=`business-guide:draft:${ticker}:${fingerprint}`;
     const prior=(await repository.getCache<DraftRecord>(key))?.payload??null;
-    if(!prior || context.now.getTime()-prior.checkedAt>=WEEK){
+    if(!prior || editorialIssue(prior.drawn) || context.now.getTime()-prior.checkedAt>=WEEK){
       const accepted=await prepareBusiness(env,facts,business,model,context.now,key,prior);
       await repository.setCache(key,accepted,context.now.toISOString());
       return {status:"later",afterMs:1000,detail:{prepared:business.businessId}};
