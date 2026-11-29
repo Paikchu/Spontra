@@ -19,7 +19,7 @@ export type DrawnBusiness = { entry: BusinessMapDirectory["businesses"][number];
 const escape = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 export const guideCSS = `
 .business-guide{font:inherit;color:inherit;line-height:1.6;overflow-wrap:anywhere}
-.business-guide h1{font-size:1.45em;line-height:1.25;margin:.65em 0}.business-guide h2{font-size:1.12em;margin:0 0 .45em;line-height:1.35}
+.business-guide>h1{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}.business-guide>p:first-of-type{padding-top:8px}.business-guide h1{font-size:1.45em;line-height:1.25;margin:.65em 0}.business-guide h2{font-size:1.12em;margin:0 0 .45em;line-height:1.35}
 .business-guide p{margin:.4em 0}.business-guide section,.business-guide footer{border-top:1px solid color-mix(in srgb,currentColor 17%,transparent);margin:1.3em 0 0;padding:1em 0 0;scroll-margin-top:.6em}
 .business-guide a{color:inherit;text-decoration:underline;text-underline-offset:.14em}.business-guide sup{font-size:.72em;margin-inline-start:.25em}.business-guide .route{font-weight:650}.business-guide .item{margin-top:.8em}
 .business-guide details{margin:.4em 0;padding:.55em .7em;border-radius:.5em;background:color-mix(in srgb,currentColor 6%,transparent)}.business-guide summary{cursor:pointer;font-weight:600}
