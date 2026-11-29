@@ -22,6 +22,13 @@ async function readProfile(db: D1Database, identity: Identity) {
 
 export async function handleProfileRequest(request: Request, env: AnalysisEnv): Promise<Response> {
   const { pathname } = new URL(request.url);
+  if (pathname === "/" && request.method === "GET") {
+    // Access can return to the application origin when it can no longer complete the OAuth request.
+    // This fixed callback only ends the failed browser session. It carries no authorization code or state.
+    return new Response(null, { status: 302, headers: {
+      ...headers, location: "com.spontra.ios:/oauth/callback?error=login_interrupted",
+    } });
+  }
   const item = /^\/api\/profile\/v1\/watchlist\/([A-Z0-9.-]{1,12})$/.exec(pathname);
   if (pathname !== root && !item) return json({ error: "Not found" }, 404);
   const method = request.method;
