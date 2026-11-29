@@ -81,9 +81,10 @@ struct BusinessGuideStage: View {
                 navigation
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
             }
-            .background(DesignTokens.Colors.canvas)
+            .background(Color(uiColor: .systemBackground))
             .offset(y: -min(max(0, offset), overviewHeight))
         }
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .clipped()
         .onAppear { offset = UserDefaults.standard.double(forKey: positionKey) }
         .onDisappear { savePosition() }
@@ -226,7 +227,9 @@ private struct GuideReader: UIViewRepresentable {
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.isOpaque = false
         web.backgroundColor = .clear
-        web.scrollView.backgroundColor = .clear
+        web.scrollView.backgroundColor = .systemBackground
+        web.scrollView.bounces = false
+        web.underPageBackgroundColor = .systemBackground
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.navigationDelegate = context.coordinator
         web.scrollView.delegate = context.coordinator
@@ -266,7 +269,7 @@ private struct GuideReader: UIViewRepresentable {
         private func palette(_ style: UIUserInterfaceStyle) -> String {
             let traits = UITraitCollection(userInterfaceStyle: style)
             let colors: [(String, Color)] = [
-                ("canvas", DesignTokens.Colors.canvas), ("ink", DesignTokens.Colors.textPrimary),
+                ("canvas", Color(uiColor: .systemBackground)), ("ink", DesignTokens.Colors.textPrimary),
                 ("secondary", DesignTokens.Colors.textSecondary), ("rule", DesignTokens.Colors.hairline),
                 ("track", DesignTokens.Colors.fill), ("bar", DesignTokens.Colors.chart2),
                 ("raised", DesignTokens.Colors.elevated)
