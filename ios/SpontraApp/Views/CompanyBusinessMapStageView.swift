@@ -10,6 +10,11 @@ struct CompanyBusinessMapStageView: View {
         case loading, guide(BusinessDirectory), ready(CompanyBusinessMap), unavailable, failed
     }
 
+    private var stageTopPadding: CGFloat {
+        if case .guide = phase { return 0 }
+        return DesignTokens.Layout.topSafeClearance
+    }
+
     var body: some View {
         Group {
             switch phase {
@@ -34,7 +39,7 @@ struct CompanyBusinessMapStageView: View {
                 }
             }
         }
-        .padding(.top, DesignTokens.Layout.topSafeClearance)
+        .padding(.top, stageTopPadding)
         .task(id: attempt) {
             phase = .loading
             do {

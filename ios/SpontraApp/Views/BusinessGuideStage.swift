@@ -40,11 +40,19 @@ struct BusinessGuideStage: View {
     }
 
     var body: some View {
+        GeometryReader { geometry in
+            stage(top: geometry.safeAreaInsets.top + DesignTokens.Layout.topSafeClearance,
+                  bottom: geometry.safeAreaInsets.bottom)
+                .ignoresSafeArea(.container, edges: .vertical)
+        }
+    }
+
+    private func stage(top: CGFloat, bottom: CGFloat) -> some View {
         ZStack(alignment: .top) {
             if let document, overviewHeight > 0, controlsHeight > 0 {
                 GuideReader(
                     document: document, dark: scheme == .dark, titleSize: titleSize, headingSize: headingSize, captionSize: captionSize, bodySize: bodySize,
-                    overviewHeight: overviewHeight, controlsHeight: controlsHeight,
+                    overviewHeight: overviewHeight, bottomClearance: bottom, controlsHeight: controlsHeight + top,
                     initialOffset: offset, bookmarks: selection.bookmarks.map(\.anchor), jump: jump, headerScroll: headerScroll
                 ) { documentId, position, anchor in
                     guard documentId == selection.documentId else { return }
@@ -70,6 +78,8 @@ struct BusinessGuideStage: View {
 
             VStack(spacing: 0) {
                 overview
+                    .background(Color(uiColor: .systemBackground))
+                    .opacity(offset >= overviewHeight && overviewHeight > 0 ? 0 : 1)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { overviewHeight = $0 }
                     .simultaneousGesture(DragGesture(minimumDistance: 6)
                         .onChanged { drag in
@@ -79,9 +89,10 @@ struct BusinessGuideStage: View {
                         .onEnded { _ in dragOrigin = nil; headerScroll = nil })
                     .accessibilityHidden(offset >= overviewHeight && overviewHeight > 0)
                 navigation
+                    .background(.regularMaterial)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
             }
-            .background(Color(uiColor: .systemBackground))
+            .padding(.top, top)
             .offset(y: -min(max(0, offset), overviewHeight))
         }
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
@@ -212,6 +223,7 @@ private struct GuideReader: UIViewRepresentable {
     let captionSize: CGFloat
     let bodySize: CGFloat
     let overviewHeight: CGFloat
+    let bottomClearance: CGFloat
     let controlsHeight: CGFloat
     let initialOffset: CGFloat
     let bookmarks: [String]
@@ -283,6 +295,7 @@ private struct GuideReader: UIViewRepresentable {
 
         func configure(_ web: WKWebView) {
             web.overrideUserInterfaceStyle = view.dark ? .dark : .light
+            web.scrollView.contentInset.bottom = view.bottomClearance
             web.scrollView.contentInset.top = inset
             sizeObservation = web.scrollView.observe(\.contentSize, options: [.new]) { [weak self, weak web] _, _ in
                 Task { @MainActor in
@@ -332,6 +345,7 @@ private struct GuideReader: UIViewRepresentable {
             let previousInset = inset
             let headerDragChanged = next.headerScroll != view.headerScroll
             view = next
+            if web.scrollView.contentInset.bottom != next.bottomClearance { web.scrollView.contentInset.bottom = next.bottomClearance }
             if previousInset != inset {
                 let oldPosition = web.scrollView.contentOffset.y + previousInset
                 web.scrollView.contentInset.top = inset
