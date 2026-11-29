@@ -45,6 +45,7 @@ async function readResearch(env:AnalysisEnv, facts:GuideFacts, business:Business
 
 // A source id is a valid HTML reference. Only check visible prose, not attributes.
 function editorialIssue(drawn: DrawnBusiness): string | null {
+  if (drawn.document.html.includes("<details")) return "Show each short process directly in the article, with context and an externally sourced example.";
   const prose = drawn.document.html.replace(/<[^>]*>/g, " ");
   const field = prose.match(/\b(?:revenueSeries|sourceIds|webLocators|documentId|publicationVersion)\b|figure\s*绑定/);
   return field ? `Reader prose exposes the internal field "${field[0]}". Rewrite the offending section in customer language. The revenue chart follows its lead.` : null;
