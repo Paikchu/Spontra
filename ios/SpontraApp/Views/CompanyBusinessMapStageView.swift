@@ -7,7 +7,7 @@ struct CompanyBusinessMapStageView: View {
     @State private var attempt = 0
 
     private enum Phase {
-        case loading, ready(CompanyBusinessMap), unavailable, failed
+        case loading, guide(BusinessDirectory), ready(CompanyBusinessMap), unavailable, failed
     }
 
     var body: some View {
@@ -16,6 +16,8 @@ struct CompanyBusinessMapStageView: View {
             case .loading:
                 ProgressView("正在加载业务地图")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .guide(let directory):
+                BusinessGuideStage(directory: directory)
             case .ready(let map):
                 NavigationStack {
                     BusinessMapOverview(map: map)
@@ -36,6 +38,12 @@ struct CompanyBusinessMapStageView: View {
         .task(id: attempt) {
             phase = .loading
             do {
+                if let directory = try? await SpontraAPIClient.shared.businessDirectory(ticker: ticker),
+                   directory.businesses.contains(where: { $0.businessId == directory.defaultBusinessId }) {
+                    try Task.checkCancellation()
+                    phase = .guide(directory)
+                    return
+                }
                 let map = try await SpontraAPIClient.shared.fetchBusinessMap(ticker: ticker)
                 try Task.checkCancellation()
                 phase = map.map(Phase.ready) ?? .unavailable

@@ -470,7 +470,7 @@ struct CompanyStreamDetailSheet: View {
 
 // MARK: - 线上 HTML 文章 WebKit 渲染器（完整复用 Web 端 artifact-frame 的 tokens.css + frame.css + artifact.css，还原指标网格、表格与 SVG 图表）
 
-private struct ArtifactWebView: UIViewRepresentable {
+struct ArtifactWebView: UIViewRepresentable {
     let html: String
     let css: String
     let lang: String
@@ -594,6 +594,10 @@ private struct ArtifactWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+            await Self.navigationPolicy(for: action)
+        }
+
+        static func navigationPolicy(for action: WKNavigationAction) async -> WKNavigationActionPolicy {
             if action.navigationType == .linkActivated,
                let url = action.request.url,
                url.scheme == "https" || url.scheme == "http" {
@@ -664,7 +668,7 @@ private struct ArtifactWebView: UIViewRepresentable {
         }
 
         /// 与 Web 端 `apps/business-site/src/tokens.css` + `apps/business-site/src/artifact-frame/frame.css` 同源的样式定义
-        private static let webFrameStyles = """
+        static let webFrameStyles = """
         :root {
           color-scheme: dark;
           --report-measure: 760px;

@@ -101,6 +101,14 @@ final class LocalDiskCache: @unchecked Sendable {
         }
     }
 
+    func remove(forKey key: String) {
+        queue.async {
+            let urls = self.fileURLs(forKey: key)
+            try? FileManager.default.removeItem(at: urls.data)
+            try? FileManager.default.removeItem(at: urls.meta)
+        }
+    }
+
     private func fileURLs(forKey key: String) -> (data: URL, meta: URL) {
         let safe = key.map { ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == ".") ? $0 : "_" }
         let base = String(safe)

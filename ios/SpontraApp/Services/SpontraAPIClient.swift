@@ -100,6 +100,43 @@ actor SpontraAPIClient {
         return try await requestConditional("/api/business/v1/companies/\(encoded)/market-daily", ifNoneMatch: ifNoneMatch)
     }
 
+    func businessDirectory(ticker: String) async throws -> BusinessDirectory {
+        let key = "business_map_directory_\(ticker)"
+        let cached = diskCache.load(BusinessDirectory.self, forKey: key)
+        do {
+            let result: ConditionalFetchResult<BusinessDirectory> = try await requestConditional(
+                companyPath(ticker, resource: "/business-map"), ifNoneMatch: cached?.meta.etag
+            )
+            switch result {
+            case .modified(let directory, let data, let etag):
+                diskCache.saveRaw(data, forKey: key, etag: etag, revision: directory.publicationVersion)
+                return directory
+            case .notModified(let etag):
+                if let cached {
+                    diskCache.touch(forKey: key, etag: etag)
+                    return cached.value
+                }
+                throw SpontraAPIError.httpStatus(304)
+            }
+        } catch SpontraAPIError.httpStatus(404) {
+            diskCache.remove(forKey: key)
+            throw SpontraAPIError.httpStatus(404)
+        } catch {
+            if let cached { return cached.value }
+            throw error
+        }
+    }
+
+    func businessDocument(ticker: String, publication: String, documentId: String) async throws -> BusinessGuideDocument {
+        let key = "business_map_\(ticker)_\(documentId)"
+        if let cached = diskCache.load(BusinessGuideDocument.self, forKey: key) { return cached.value }
+        return try await fetchCachedCompanyResource(
+            ticker: ticker,
+            resource: "/business-map/\(publication)/\(documentId)",
+            cacheKey: key
+        )
+    }
+
     func fetchBusinessMap(ticker: String) async throws -> CompanyBusinessMap? {
         let publication: BusinessMapPublication = try await fetchCachedCompanyResource(
             ticker: ticker,
