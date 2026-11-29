@@ -22,6 +22,9 @@ struct BusinessGuideStage: View {
     @State private var pendingSave: Task<Void, Never>?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
+    @ScaledMetric(relativeTo: .title2) private var titleSize: CGFloat = 22
+    @ScaledMetric(relativeTo: .headline) private var headingSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .caption) private var captionSize: CGFloat = 12
     @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 17
 
     init(directory: BusinessDirectory) {
@@ -40,7 +43,7 @@ struct BusinessGuideStage: View {
         ZStack(alignment: .top) {
             if let document, overviewHeight > 0, controlsHeight > 0 {
                 GuideReader(
-                    document: document, dark: scheme == .dark, bodySize: bodySize,
+                    document: document, dark: scheme == .dark, titleSize: titleSize, headingSize: headingSize, captionSize: captionSize, bodySize: bodySize,
                     overviewHeight: overviewHeight, controlsHeight: controlsHeight,
                     initialOffset: offset, bookmarks: selection.bookmarks.map(\.anchor), jump: jump, headerScroll: headerScroll
                 ) { documentId, position, anchor in
@@ -203,6 +206,9 @@ struct BusinessGuideStage: View {
 private struct GuideReader: UIViewRepresentable {
     let document: BusinessGuideDocument
     let dark: Bool
+    let titleSize: CGFloat
+    let headingSize: CGFloat
+    let captionSize: CGFloat
     let bodySize: CGFloat
     let overviewHeight: CGFloat
     let controlsHeight: CGFloat
@@ -253,6 +259,25 @@ private struct GuideReader: UIViewRepresentable {
             savedOffset = view.initialOffset
         }
 
+        private var typography: String {
+            "--body:\(view.bodySize)px;--title:\(view.titleSize)px;--heading:\(view.headingSize)px;--caption:\(view.captionSize)px"
+        }
+
+        private func palette(_ style: UIUserInterfaceStyle) -> String {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            let colors: [(String, Color)] = [
+                ("canvas", DesignTokens.Colors.canvas), ("ink", DesignTokens.Colors.textPrimary),
+                ("secondary", DesignTokens.Colors.textSecondary), ("rule", DesignTokens.Colors.hairline),
+                ("track", DesignTokens.Colors.fill), ("bar", DesignTokens.Colors.chart2),
+                ("raised", DesignTokens.Colors.elevated)
+            ]
+            return colors.map { name, color in
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                UIColor(color).resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
+                return "--guide-\(name):rgba(\(Int((r*255).rounded())),\(Int((g*255).rounded())),\(Int((b*255).rounded())),\(a))"
+            }.joined(separator: ";")
+        }
+
         func configure(_ web: WKWebView) {
             web.overrideUserInterfaceStyle = view.dark ? .dark : .light
             web.scrollView.contentInset.top = inset
@@ -262,12 +287,27 @@ private struct GuideReader: UIViewRepresentable {
                 }
             }
             let page = """
-            <!doctype html><html lang="zh-CN" class="\(view.dark ? "dark" : "light")" style="--ios-body-size:\(view.bodySize)px">
+            <!doctype html><html lang="zh-CN" class="\(view.dark ? "dark" : "light")" style="\(typography)">
             <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
             <meta name="color-scheme" content="light dark">
             <style>\(ArtifactWebView.Coordinator.webFrameStyles)
             \(view.document.css)
-            body{font-size:var(--ios-body-size);padding:0 18px 32px}
+            html.light{\(palette(.light))}html.dark{\(palette(.dark))}
+            html,body{background:var(--guide-canvas);color:var(--guide-ink)}
+            body{font:var(--body)/1.5 -apple-system,BlinkMacSystemFont,sans-serif;margin:0;padding:0 \(DesignTokens.Layout.horizontalPadding)px \(DesignTokens.Layout.bottomSafeClearance)px}
+            .business-guide{font:inherit}
+            .business-guide h1{font-size:var(--title);font-weight:700;line-height:1.25;margin:8px 0}
+            .business-guide h2{font-size:var(--heading);font-weight:600;line-height:1.3;margin:0 0 6px}
+            .business-guide p{margin:4px 0}
+            .business-guide section,.business-guide footer{border-color:var(--guide-rule);margin-top:20px;padding-top:\(DesignTokens.Layout.cardSpacing)px}
+            .business-guide footer,.business-guide footer small,.business-guide .series div{font-size:var(--caption);color:var(--guide-secondary)}
+            .business-guide details,.business-guide .options input:checked+label{background:var(--guide-raised);color:var(--guide-ink)}
+            .business-guide .options label{border-color:var(--guide-rule)}
+            .business-guide .series div{font-variant-numeric:tabular-nums}
+            .business-guide meter{appearance:none;-webkit-appearance:none;height:5px;border-radius:3px;overflow:hidden;background:var(--guide-track);margin:4px 0 12px}
+            .business-guide meter::-webkit-meter-inner-element{display:block}
+            .business-guide meter::-webkit-meter-bar{height:5px;border:0;border-radius:3px;background:var(--guide-track)}
+            .business-guide meter::-webkit-meter-optimum-value{background:var(--guide-bar);border-radius:3px}
             </style><body>\(view.document.html)
             <script>
             const reportLayout = () => window.webkit.messageHandlers.guideLayout.postMessage(
@@ -296,7 +336,7 @@ private struct GuideReader: UIViewRepresentable {
             }
             if themeChanged {
                 web.overrideUserInterfaceStyle = next.dark ? .dark : .light
-                web.evaluateJavaScript("document.documentElement.className='\(next.dark ? "dark" : "light")';document.documentElement.style.setProperty('--ios-body-size','\(next.bodySize)px')")
+                web.evaluateJavaScript("document.documentElement.className='\(next.dark ? "dark" : "light")';document.documentElement.style.cssText='\(typography)'")
             }
             if ready, headerDragChanged, let position = next.headerScroll {
                 setPosition(position, web: web)
