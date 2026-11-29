@@ -1,3 +1,6 @@
+import { inspectGuides } from "../../domains/business-map/guide/qa.ts";
+import { publishRequest } from "../../domains/business-map/publication/contract.ts";
+import { publishBusinessMap, readBusinessMapDirectory, BusinessMapPublicationError } from "../../domains/business-map/publication/store.ts";
 import { knownCik } from '../../pipeline/identity.ts';
 import { dataTickersFor } from '../../core.ts';
 import type { BusinessMapCharts, BusinessMapCompanies, BusinessMapCompany, BusinessMapDirectory, BusinessMapFlow, FeatureRunProgress } from './types/business-map-admin.ts';
@@ -115,6 +118,25 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
   if (!env.DB) return json({error:'数据服务尚未连接。'},503);
   const db = env.DB, path = new URL(request.url).pathname;
   try {
+    if (path === '/admin/business-map/publications' && request.method === 'POST') {
+      const parsed = publishRequest.safeParse(await request.json().catch(() => null));
+      if (!parsed.success) return json({error:parsed.error.issues.map(x => x.path.join('.') + ': ' + x.message).join('; ')},400);
+      const {candidate, expectedVersion} = parsed.data;
+      if (!featureCompaniesFor(env, 'tree').includes(candidate.directory.ticker)) return json({error:'Company business research is disabled'},409);
+      try {
+        const current = await readBusinessMapDirectory(db, candidate.directory.ticker);
+        const sameVersion = current?.publicationVersion === candidate.directory.publicationVersion;
+        if (!sameVersion && (current?.publicationVersion ?? null) !== expectedVersion) return json({error:'Business map current version changed'},409);
+        const browser = env.BROWSER;
+        if (!sameVersion && !browser) return json({error:'Business guide rendering unavailable'},503);
+        const published = await publishBusinessMap(db,candidate,expectedVersion,
+          !sameVersion && browser ? docs => inspectGuides(browser,docs) : undefined);
+        return json({ticker:published.ticker,publicationVersion:published.publicationVersion});
+      } catch (error) {
+        if (error instanceof BusinessMapPublicationError) return json({error:error.message},error.status);
+        throw error;
+      }
+    }
     if (path === '/admin/business-map/directory' && request.method === 'GET') {
       const params = new URL(request.url).searchParams;
       const rawFilter = params.get('filter');

@@ -1,7 +1,7 @@
 import puppeteer, { type BrowserWorker } from "@cloudflare/puppeteer";
 import type { BusinessMapDocument } from "../publication/contract.ts";
 
-export const guideFrame = (doc: BusinessMapDocument) => `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html{color-scheme:light dark}body{margin:0;padding:12px 18px 32px;font:1rem system-ui}${doc.css}</style><body>${doc.html}</body></html>`;
+export const guideFrame = (doc: BusinessMapDocument) => `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html{color-scheme:light dark}body{margin:0;padding:12px 18px 32px;font:1rem system-ui}${doc.css}</style><body>${doc.html}</body></html>`;
 
 // Also run against the first operator-authored release using a local Chromium browser.
 export const measureGuide = `(async () => {
@@ -30,11 +30,11 @@ export const measureGuide = `(async () => {
   return {height:document.documentElement.scrollHeight,sections:root.querySelectorAll('section[id]').length,links:root.querySelectorAll('a').length};
 })()`;
 
-export async function inspectGuide(binding:BrowserWorker,doc:BusinessMapDocument){
+export async function inspectGuides(binding:BrowserWorker,documents:readonly BusinessMapDocument[]){
   const browser=await puppeteer.launch(binding);
   try{
     const page=await browser.newPage();
-    for(const dark of [false,true]){
+    for(const doc of documents) for(const dark of [false,true]){
       await page.setViewport({width:dark?375:402,height:812});
       await page.emulateMediaFeatures([{name:"prefers-color-scheme",value:dark?"dark":"light"}]);
       await page.setContent(guideFrame(doc));
@@ -42,4 +42,8 @@ export async function inspectGuide(binding:BrowserWorker,doc:BusinessMapDocument
       await page.evaluate(measureGuide);
     }
   }finally{await browser.close();}
+}
+
+export function inspectGuide(binding: BrowserWorker, doc: BusinessMapDocument) {
+  return inspectGuides(binding, [doc]);
 }

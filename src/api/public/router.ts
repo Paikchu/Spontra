@@ -1,3 +1,4 @@
+import { readBusinessMapDirectory, readBusinessMapDocument } from "../../domains/business-map/publication/store.ts";
 import { companyResearchDependencyStatus } from "../../domains/public-research/context.ts";
 import { featureShown, shownLayers, type FeatureDefaultsEnv } from "../admin/feature-settings.ts";
 import { readMapDerived } from '../../domains/financials/data/derived.ts';
@@ -54,6 +55,7 @@ type RouteMatch =
   | { kind: "capital"; ticker: string }
   | { kind: "business-explainer"; ticker: string }
   | { kind: "business-tree"; ticker: string }
+  | { kind: "business-map"; ticker: string; document?: { version: string; id: string } }
   | { kind: "events"; ticker: string }
   | { kind: "revisions"; ticker: string }
   | { kind: "valuation"; ticker: string; versionId?: string; evidenceId?: string; list?: boolean }
@@ -161,6 +163,13 @@ async function handleRoute(request: Request, database: D1Database, env: FeatureD
     locale && value ? localize(resource, value, await readTranslationTable(database, locale, resource, route.ticker.trim().toUpperCase(), scope)) : value;
   switch (route.kind) {
     // What changed since a reader loaded: one indexed read, never cached, carrying the live display-switch fingerprint so caches obey switch changes immediately.
+    case "business-map": {
+      if (!layers?.tree) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+      const payload = route.document
+        ? await readBusinessMapDocument(database, ticker, route.document.version, route.document.id)
+        : await readBusinessMapDirectory(database, ticker);
+      return payload ? dataResponse(request, payload, "no-store") : errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+    }
     case "revisions": {
       const ticker = route.ticker.trim().toUpperCase();
       const [revisions, currentLayers] = await Promise.all([
@@ -280,6 +289,8 @@ function matchRoute(pathname: string): RouteMatch | null {
   if (/^\/api\/v1\/home\/?$/.test(pathname)) return { kind: "home" };
   const preview = /^\/api\/v1\/artifact-preview\/([A-Za-z0-9_.-]{20,1000})\/?$/.exec(pathname);
   if (preview) return { kind: "artifact-preview", token: preview[1]! };
+  const map = /^\/api\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})\/business-map(?:\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,128}))?$/.exec(pathname);
+  if (map) return { kind: "business-map", ticker: map[1]!, document: map[2] ? { version: map[2], id: map[3]! } : undefined };
   const valuation = /^\/api\/v1\/companies\/([^/]+)\/valuation(?:\/(versions)(?:\/([0-9a-f]{8,64})(?:\/evidence\/(e[0-9a-f]{6,20}))?)?)?\/?$/.exec(pathname);
   if (valuation) {
     const ticker = safeDecode(valuation[1]!);

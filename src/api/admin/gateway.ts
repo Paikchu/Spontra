@@ -77,7 +77,7 @@ async function dispatchAdminApi(
   if (path[0] === "business-map") {
     const route = path.slice(1).join("/");
     const read = request.method === "GET" && (/^companies(?:\/[A-Z][A-Z0-9.-]{0,11}\/(?:charts|flow|usage|valuation-inputs))?$/.test(route) || route === "messages" || route === "issuers" || route === "directory");
-    const write = request.method === "POST" && (route === "messages/read" || route === "scheduled-analysis" || companyWrite.test(route) || featureWrite.test(route) || valuationInputs.test(route));
+    const write = request.method === "POST" && ((route === "publications" && accessConfig(env) !== null) || route === "messages/read" || route === "scheduled-analysis" || companyWrite.test(route) || featureWrite.test(route) || valuationInputs.test(route));
     if (!read && !write) return json({ error: "Not found" }, 404);
   }
   if (path[0] === "ai") {
@@ -113,7 +113,7 @@ async function dispatchAdminApi(
   const operatorCompletion = path[0] === "public-research" && /^reports\/[A-Za-z0-9._:-]{1,128}\/operator-complete$/.test(path.slice(1).join("/"));
   const reconciliation=path[0] === "library" && /^materials\/[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}\/reconcile-source$/.test(path.slice(1).join("/"));
   const filingOperator=path[0]==="reports"&&/^[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}\/shadow\/[A-Za-z0-9_-]{1,160}\/operator-complete$/.test(path.slice(1).join("/"));
-  const maxBody = operatorCompletion ? 262144 : revision || reconciliation || filingOperator ? 131072 : path[0] === "public-research" || (path[0] === "business-map" && valuationInputs.test(path.slice(1).join("/"))) ? MAX_VALUATION_INPUTS_BODY : MAX_BODY;
+  const maxBody = path.join("/") === "business-map/publications" ? 1024 * 1024 : operatorCompletion ? 262144 : revision || reconciliation || filingOperator ? 131072 : path[0] === "public-research" || (path[0] === "business-map" && valuationInputs.test(path.slice(1).join("/"))) ? MAX_VALUATION_INPUTS_BODY : MAX_BODY;
   if (request.url.length > 2048 || Number(request.headers.get("content-length") ?? 0) > maxBody) return json({ error: "请求过大" }, 413);
   if (!env.REPORT_ADMIN_PASSWORD) return json({ error: "管理后台尚未配置。" }, 503);
   try {

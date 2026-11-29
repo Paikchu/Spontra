@@ -333,6 +333,18 @@ async function handleRequest(request:Request,env:SiteEnv,ctx:SiteContext,upstrea
    if(cache)ctx.waitUntil(cache.put(key,response.clone()));
    return revalidated(request,response);
   }
+  const businessMap = /^\/api\/business\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})(\/business-map(?:\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128})?)$/.exec(url.pathname);
+  if (businessMap) {
+   if (request.method !== "GET") return json({error:"Method not allowed"},405);
+   if ([...url.searchParams.keys()].some(k => !["lang","schema","rev","cfg"].includes(k))) return json({error:"Not found"},404);
+   try {
+    if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({key:request.headers.get("cf-connecting-ip")??"anonymous"})).success) return json({error:"Too many requests"},429);
+    const headers = new Headers({accept:"application/json"});
+    const etag = request.headers.get("if-none-match");
+    if (etag) headers.set("if-none-match",etag);
+    return await source(ANALYSIS_ORIGIN + "/api/v1/companies/" + canonicalTicker(businessMap[1]!) + businessMap[2], {headers,signal:AbortSignal.timeout(12000)});
+   } catch {return json({error:"Read service unavailable"},503);}
+  }
   const match=url.pathname.match(/^\/api\/business\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})(\/revision|\/capital|\/events|\/filings|\/filings\/\d{10}-\d{2}-\d{6}|\/market-daily|\/valuation|\/valuation\/versions|\/valuation\/versions\/[0-9a-f]{8,64}|\/valuation\/versions\/[0-9a-f]{8,64}\/evidence\/e[0-9a-f]{6,20})?$/);
   const detail=match?.[2]?.startsWith("/filings/")?match[2].slice("/filings/".length):null;
   // The reader pins a report to its published revision; a resource is asked for at its publication revision (`rev`), which

@@ -6,7 +6,7 @@
  */
 export const PRIMARY_MAP_RESOURCES = ["company", "capital", "findings", "fundamentals", "valuation"] as const;
 export const STREAM_MAP_RESOURCES = ["events", "filings"] as const;
-export const MAP_RESOURCES = [...PRIMARY_MAP_RESOURCES, ...STREAM_MAP_RESOURCES] as const;
+export const MAP_RESOURCES = [...PRIMARY_MAP_RESOURCES, ...STREAM_MAP_RESOURCES, "businessMap"] as const;
 export type MapResource = (typeof MAP_RESOURCES)[number];
 export type MapRevisions = Partial<Record<MapResource, string>>;
 
