@@ -165,16 +165,14 @@ enum StatementRevenueSegments {
             let segments = (quarter.segments ?? []).map {
                 StatementRevenueSegment(id: $0.id, name: $0.name, value: $0.numericValue * quarter.scale)
             }
-            return grouped(segments, total: quarter.numericRevenue * quarter.scale)
+            return grouped(segments)
         }
 
         for quarter in flow {
-            guard let total = quarter.figure("revenue").map({ $0 * quarter.scale }) else { continue }
-            let disclosed = flowSegments(quarter, total: total)
+            let disclosed = flowSegments(quarter)
             if !disclosed.isEmpty {
                 splits[quarter.periodEnd] = disclosed
-            } else if let published = historyByPeriod[quarter.periodEnd],
-                      published.currency != quarter.currency || !reconciles(published.numericRevenue * published.scale, total: total) {
+            } else if historyByPeriod[quarter.periodEnd]?.currency != quarter.currency {
                 splits.removeValue(forKey: quarter.periodEnd)
             }
         }
@@ -194,14 +192,14 @@ enum StatementRevenueSegments {
         }
     }
 
-    private static func flowSegments(_ quarter: BusinessFlowQuarterDTO, total: Double) -> [StatementRevenueSegment] {
+    private static func flowSegments(_ quarter: BusinessFlowQuarterDTO) -> [StatementRevenueSegment] {
         if let breakdown = quarter.revenueBreakdowns?.first(where: \.complete) {
             let roots = breakdown.nodes.filter { $0.parentId == nil }.compactMap { node in
                 node.revenue?.numericValue.map {
                     StatementRevenueSegment(id: node.id, name: node.name, value: $0 * quarter.scale)
                 }
             }
-            let segments = grouped(roots, total: total)
+            let segments = grouped(roots)
             if !segments.isEmpty { return segments }
         }
         guard quarter.segmentsComplete == true else { return [] }
@@ -210,15 +208,15 @@ enum StatementRevenueSegments {
                 StatementRevenueSegment(id: segment.id, name: segment.name, value: $0 * quarter.scale)
             }
         }
-        return grouped(segments, total: total)
+        return grouped(segments)
     }
 
-    private static func grouped(_ segments: [StatementRevenueSegment], total: Double) -> [StatementRevenueSegment] {
+    private static func grouped(_ segments: [StatementRevenueSegment]) -> [StatementRevenueSegment] {
         let sorted = segments.filter { $0.value > 0 }.sorted {
             if $0.value == $1.value { return $0.id < $1.id }
             return $0.value > $1.value
         }
-        guard sorted.count >= 2, reconciles(sorted.reduce(0) { $0 + $1.value }, total: total) else { return [] }
+        guard sorted.count >= 2 else { return [] }
         let rest = sorted.dropFirst(4)
         let leading = Array(sorted.prefix(4))
         guard !rest.isEmpty else { return leading }
@@ -232,9 +230,6 @@ enum StatementRevenueSegments {
         ]
     }
 
-    private static func reconciles(_ amount: Double, total: Double) -> Bool {
-        abs(amount - total) <= max(1, abs(total) * 1e-9)
-    }
 }
 
 // MARK: - 2. 资金结构 Capital API DTO (/api/business/v1/companies/:ticker/capital)
