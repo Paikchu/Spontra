@@ -116,6 +116,19 @@ export type SecSummaryImportance = "high" | "medium" | "low";
 
 export type SecEventCategory = "earnings_update" | "guidance" | "m&a" | "executive" | "legal" | "other";
 
+export type FilingOverallSignal = {
+  direction: "up" | "down";
+  strength: 1 | 2 | 3;
+};
+
+export type FilingHighlightSignal = "positive" | "negative" | "risk" | "neutral";
+
+export type FilingCardHighlight = {
+  signal: FilingHighlightSignal;
+  text: string;
+  sourceIds?: string[];
+};
+
 export type SecSummaryBullet = {
   label: string;
   detail: string;
@@ -168,6 +181,8 @@ export type SecFilingSummary = {
   accessionNumber: string;
   headline: string;
   bullets: SecSummaryBullet[];
+  overallSignal?: FilingOverallSignal | null;
+  highlights?: FilingCardHighlight[];
   analystView: string;
   /** Event filings only: what kind of 8-K/6-K this is. */
   eventCategory?: SecEventCategory;

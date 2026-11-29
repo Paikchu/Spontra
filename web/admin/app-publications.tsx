@@ -15,7 +15,7 @@ import type { BusinessTree, TreeNode } from "@/src/domains/business-map/tree-con
 import { ArtifactDocumentFrame } from "@/web/preview/ArtifactFrame";
 import "@/web/preview/article-preview.css";
 
-const locale = "lang=zh-CN&schema=artifact-i18n-v2-layers";
+const locale = "lang=zh-CN&schema=artifact-i18n-v3-merged";
 function usePublication<T>(ticker: string, path: string | null, lang = true) {
   const url = path === null ? "" : `/api/business/v1/companies/${encodeURIComponent(ticker)}${path}${lang ? `?${locale}` : ""}`;
   const [result, setResult] = useState<{ url: string; data?: T; failure?: boolean }>();
@@ -44,9 +44,7 @@ function status(result: { failure?: boolean } | undefined, empty: string) {
 }
 
 type Feed = { status?: string; filings?: { filings: PublicFilingDigest[] } };
-type Story = { id: string; date: string; title: string; form: string; category: "reports" | "management"; period?: string; periodLabel?: string | null; filing?: PublicFilingDigest; event?: CompanyEvent; purchase?: boolean };
-const periodic = /^(10-[KQ]|20-F|40-F)(\/A)?$/;
-const earningsRelease = (e: CompanyEvent) => e.class === "earnings" && (e.items.includes("2.02") || !e.form.startsWith("8-K"));
+type Story = { id: string; date: string; title: string; form: string; category: "reports" | "management"; isEarnings?: boolean; periodLabel?: string | null; filing?: PublicFilingDigest; event?: CompanyEvent; purchase?: boolean };
 function shiftQuarter(period: string, quarters: number) {
   const source = new Date(`${period}T00:00:00Z`);
   const year = source.getUTCFullYear(), month = source.getUTCMonth(), day = source.getUTCDate();
@@ -54,45 +52,36 @@ function shiftQuarter(period: string, quarters: number) {
   const max = new Date(Date.UTC(year, month + quarters * 3 + 1, 0)).getUTCDate();
   return new Date(Date.UTC(year, month + quarters * 3, day === last ? max : Math.min(day, max))).toISOString().slice(0, 10);
 }
-function releasePeriod(filed: string, id: string, reportPeriods: string[], releases: CompanyEvent[]) {
-  const anchor = reportPeriods.at(-1);
-  let synthetic: string | undefined;
-  if (anchor && /^\d{4}-\d{2}-\d{2}$/.test(anchor) && Number.isFinite(Date.parse(anchor))) {
-    let step = 0;
-    while (step > -400 && shiftQuarter(anchor, step) >= filed) step--;
-    while (step < 400 && shiftQuarter(anchor, step + 1) < filed) step++;
-    synthetic = shiftQuarter(anchor, step);
-  }
-  const period = [...reportPeriods, ...(synthetic ? [synthetic] : [])].filter(end => end < filed).sort().at(-1);
-  return period && !releases.some(e => e.id !== id && e.filedAt > period && e.filedAt < filed) ? period : undefined;
-}
 function stories(filings: PublicFilingDigest[], events: CompanyEvent[]): Story[] {
   const result: Story[] = [];
   const indexed = new Map(filings.map(f => [f.accessionNumber, f]));
-  for (const f of filings.filter(f => f.periodEnd && periodic.test(f.form)).slice(0, 40)) {
-    result.push({ id: f.accessionNumber, date: f.date ?? f.filingDate, title: f.headline?.trim() || `${f.form} 申报文件`, category: "reports",
-      period: f.periodEnd ?? f.reportDate, periodLabel: f.periodLabel, form: f.form, filing: f });
+  for (const f of filings.filter(f => f.isEarningsReport || f.periodEnd).slice(0, 40)) {
+    result.push({
+      id: f.accessionNumber,
+      date: f.date ?? f.filingDate,
+      title: f.reportTitle?.trim() || f.headline?.trim() || `${f.periodLabel || ""} 财报研读`.trim(),
+      category: "reports",
+      isEarnings: true,
+      periodLabel: f.periodLabel,
+      form: f.form,
+      filing: f,
+    });
     indexed.delete(f.accessionNumber);
   }
-  const periods = result.flatMap(s => s.period ? [s.period] : []).sort();
-  const releases = events.filter(earningsRelease);
   for (const e of events.slice(0, 120)) {
     if (result.some(s => s.id === e.id)) continue;
     const filing = indexed.get(e.id), insider = e.insider;
     const sold = insider?.sold?.shares ?? 0, bought = insider?.bought?.shares ?? 0;
     if (insider && sold <= 0 && bought <= 0) continue;
-    const earnings = earningsRelease(e);
-    const title = insider ? `${insider.ownerName} ${sold >= bought ? "卖出" : "买入"}` : e.summary?.headline?.trim() || filing?.headline?.trim() || (earnings ? `${e.form} 业绩公告` : null);
+    const title = insider ? `${insider.ownerName} ${sold >= bought ? "卖出" : "买入"}` : e.summary?.headline?.trim() || filing?.headline?.trim() || null;
     if (!title) continue;
-    const period = earnings ? releasePeriod(e.filedAt, e.id, periods, releases) : undefined;
-    result.push({ id: e.id, date: e.filedAt, title, category: insider || e.class === "executive" ? "management" : "reports", period,
-      periodLabel: result.find(s => s.period === period)?.periodLabel, purchase: insider != null && sold === 0, form: e.form, filing, event: e });
+    result.push({ id: e.id, date: e.filedAt, title, category: insider || e.class === "executive" ? "management" : "reports", purchase: insider != null && sold === 0, form: e.form, filing, event: e });
     indexed.delete(e.id);
   }
   for (const f of indexed.values()) if (f.headline?.trim()) result.push({
     id: f.accessionNumber, title: f.headline.trim(), date: f.date ?? f.filingDate, form: f.form, category: "reports", filing: f,
   });
-  return result.sort((a, b) => b.date.localeCompare(a.date) || Number(periodic.test(b.form)) - Number(periodic.test(a.form)) || a.id.localeCompare(b.id));
+  return result.sort((a, b) => b.date.localeCompare(a.date) || Number(Boolean(b.isEarnings)) - Number(Boolean(a.isEarnings)) || a.id.localeCompare(b.id));
 }
 
 type Scoped = { ticker: string; children: ReactNode };
@@ -103,13 +92,15 @@ export function AppStream({ ticker, children }: Scoped) {
   const entries = stories(filings?.data?.filings?.filings ?? [], events?.data?.events?.events ?? []).filter(item => mode === "all" || mode === item.category);
   const blocks = new Map<string, Story[]>();
   for (const item of entries) {
-    const same = item.period && [...blocks.keys()].find(key => key.startsWith("quarter:") && Math.abs(Date.parse(key.slice(8)) - Date.parse(item.period!)) <= 864000000);
-    const key = item.period ? same || `quarter:${item.period}` : item.purchase ? `trade:${item.date}` : item.id;
+    const key = item.purchase ? `trade:${item.date}` : item.id;
     const group = blocks.get(key);
     if (group) group.push(item);
     else blocks.set(key, [item]);
   }
   const artifact = detail?.data?.artifact;
+  const bundle = detail?.data?.filing?.reportBundle;
+  const bundleSources = bundle?.sources ?? [];
+  const bundleVersion = bundle?.version;
   const insider = active?.event?.insider;
   return <div className="flex min-w-0 flex-col gap-6">
     {!active && <Tabs value={mode} onValueChange={setMode}>
@@ -118,10 +109,22 @@ export function AppStream({ ticker, children }: Scoped) {
     {active ? <article className="flex min-w-0 flex-col gap-4">
       <div><Button variant="ghost" onClick={() => setActive(undefined)}>返回动态</Button></div>
       {!artifact && <h2 className="text-lg! font-semibold">{active.title}</h2>}
-      <p className={muted}>{active.date} · {active.form}</p>
-      {artifact ? <ArtifactDocumentFrame key={artifact.hash} artifact={artifact} hostTitle={active.title}/>
+      <p className={muted}>{active.date} · {active.isEarnings ? ["财报研读", active.periodLabel].filter(Boolean).join(" · ") : active.form}</p>
+      {artifact ? <>
+          <ArtifactDocumentFrame key={artifact.hash} artifact={artifact} hostTitle={active.title}/>
+          {bundleSources.length > 0 && <div className="flex flex-col gap-1 border-t pt-3 text-sm">
+            <span className={muted}>数据来源{bundleVersion ? ` · v${bundleVersion}` : ""}</span>
+            {bundleSources.map((src, idx) => {
+              const href = safeLink(src.edgarUrl ?? src.url);
+              const ver = src.incorporatedInVersion ? ` · v${src.incorporatedInVersion}` : "";
+              const label = `${src.form} · ${src.filingDate}${src.title ? ` · ${src.title}` : ""}${ver}`;
+              return href ? <a key={`${src.sourceId ?? src.accessionNumber ?? idx}`} className="underline" href={href} target="_blank" rel="noreferrer">{label}</a> : <span key={`${src.sourceId ?? src.accessionNumber ?? idx}`} className={muted}>{label}</span>;
+            })}
+          </div>}
+        </>
         : <div className="flex flex-col gap-3">
             {(!detail || detail.failure) && !insider && status(detail, "")}
+            {active.filing?.highlights?.map((h, i) => <p key={i} className="text-sm">{h.text}</p>)}
             {active.event?.summary?.analystView && <p className="whitespace-pre-line">{active.event.summary.analystView}</p>}
             {active.filing?.analystView && !active.event?.summary?.analystView && <p className="whitespace-pre-line">{active.filing.analystView}</p>}
             {active.filing?.bullets.map(line => <p key={line.label}><strong>{line.label}</strong> {line.detail}</p>)}
@@ -132,13 +135,15 @@ export function AppStream({ ticker, children }: Scoped) {
               {insider.bought && <p>公开市场买入：{insider.bought.shares.toLocaleString()} 股 · {money(insider.bought.averagePrice)} / 股 · {money(insider.bought.cost)}</p>}
               {insider.rule10b51 && <p>依据 Rule 10b5-1 预设交易计划执行</p>}
             </div>}
-            {safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl) && <a className="underline" href={safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl)} target="_blank" rel="noreferrer">SEC 原始文件</a>}
+            {bundleSources.length > 0 ? bundleSources.map((src, idx) => {
+              const href = safeLink(src.edgarUrl ?? src.url);
+              return href ? <a key={`${src.accessionNumber ?? idx}`} className="underline" href={href} target="_blank" rel="noreferrer">{src.form} · {src.filingDate}</a> : null;
+            }) : safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl) && <a className="underline" href={safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl)} target="_blank" rel="noreferrer">SEC 原始文件</a>}
           </div>}
     </article> : <>
       {(!filings || !events || filings.failure || events.failure) && status(filings?.failure ? filings : events?.failure ? events : undefined, "")}
       {!entries.length && filings?.data && events?.data && <p className={muted}>暂无已发布动态</p>}
       {[...blocks].map(([key, rows]) => <section key={key} className="flex flex-col gap-2">
-        {key.startsWith("quarter:") && <h2 className="text-base font-semibold">{rows.find(row => row.periodLabel)?.periodLabel || rows[0].period}</h2>}
         {key.startsWith("trade:") && rows.length > 1 && <h2 className="text-base font-semibold">{rows[0].date} · {rows.length} 条内部人买入</h2>}
         {rows.map(item => <Button variant="ghost" key={item.id} className="h-auto min-h-12 justify-start gap-4 px-2 py-2 text-left whitespace-normal" onClick={() => setActive(item)}>
           <time className="shrink-0 text-muted-foreground">{item.date}</time><span className="min-w-0">{item.title}</span>

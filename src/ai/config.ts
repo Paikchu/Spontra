@@ -28,6 +28,8 @@ export const AI_TOOLS = {
   valuation: { label: "估值评估", reasoning: "high", model: "reasoning" },
   /** Every SEC filing's analysis on the one path (filing-analysis/). */
   filing: { label: "文件分析", reasoning: "high", model: "reasoning" },
+  /** Classifying incoming disclosures/news/events into living topics (attach_earnings / attach_event / create_event / ignore). */
+  "topic-router": { label: "主题路由", reasoning: "low", model: "analysis" },
   /** The reading pass of a periodic report: every passage read once against the checklist, for notes and leads (filing-analysis/pack.ts). */
   "filing-read": { label: "文件精读", reasoning: "medium", model: "reasoning" },
   /** Which statement line is pretax income and which come after taxes; the harness checks the arithmetic. */

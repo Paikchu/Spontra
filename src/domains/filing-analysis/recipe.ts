@@ -1,5 +1,5 @@
 import {handoffStatement, reviewReleaseQuestions, followupSchema, type EarningsQuestion, type EarningsHandoff} from "./earnings-handoff.ts";
-import { quarterBundleStatements, type QuarterBundleSpec } from "./quarter-bundle.ts";
+import { topicRecordStatements, type QuarterBundleSpec, type TopicSourceInput } from "./quarter-bundle.ts";
 import {openPeriodic} from "./periodic.ts";
 import { isPilotMaterial } from "../filing-material/store.ts";
 import type { AiModel, AiEffort } from "../../api/admin/types/ai-models-admin.ts";
@@ -16,6 +16,7 @@ import { unpackState } from "../../ai/pi/state.ts";
 import { defaultBudgetLine, type Recipe } from "../../lib/recipe.ts";
 import { D1SecRepository } from "./sec/d1.ts";
 import { SEC_SUMMARY_VERSION, type SecFiling, type SecFilingSummary } from "./sec/sec.ts";
+import type { FilingCardHighlight, FilingOverallSignal } from "./report-contract.ts";
 import type { AnyTool } from "../../ai/tools/registry.ts";
 import type { MaterialRef, MaterialSnapshot } from "../filing-material/contract.ts";
 import { readMaterialSnapshot } from "../filing-material";
@@ -27,7 +28,7 @@ import { composerGuide, composerTools, composerHarness, type ComposerSetup } fro
 import { PERIODIC_BLOCKS, periodicTools, type PeriodicState } from "./periodic.ts";
 import { PERIODIC_EVIDENCE, PERIODIC_SYSTEM, EXPECTATIONS_GUIDE } from "./prompts.ts";
 import { blockText, openComposer, registerSource, sentencesOf, type ComposerState } from "../publishing/artifact/document.ts";
-import { readPublishedDocument, readWorkState, saveWorkState } from "../publishing/artifact/store.ts";
+import { readPublishedDocument, readWorkState, recordCheck, saveWorkState } from "../publishing/artifact/store.ts";
 import type { ArtifactDocument } from "../publishing/artifact-contract.ts";
 import type { FilingExpectations } from "./expectations.ts";
 import { filingSemanticAudit } from "./semantic-audit.ts";
@@ -38,14 +39,14 @@ import { saveFilingImpact } from "./impact-publication.ts";
 import type { ShadowContextExtension } from "./shadow-context.ts";
 
 /** What the session is rebuilt from after an eviction. */
-export type FilingMode = { mode?: "revise" | "rewrite" } | { mode: "resume"; checkpoint: string; checkpointHash?: string };
+export type FilingMode = { mode?: "revise" | "rewrite" | "evolve" } | { mode: "resume"; checkpoint: string; checkpointHash?: string };
 export type FilingReviewerCorrectionReview={sourcePhase?:"semantic";semanticReceiptHash:string}|{sourcePhase:`content:${typeof PERIODIC_BLOCKS[number]}`;contentReceiptHash:string};
 export type FilingReviewerCorrection={sourceOperatorRunId:string;failedStateHash:string;correctionsHash:string;reviewCallsInherited:number}&FilingReviewerCorrectionReview;
 export type FilingOperatorAuthor = {sourceRunId:string;checkpointHash:string;planHash:string;author:{model:"gpt-6.1-sol";effort:"max";runId:string;promptVersion:string};authorUsage:{status:"unavailable";tokens:null;cost:null};reviewerCorrection?:FilingReviewerCorrection};
-export type FilingSpec = { copyFlow?:{releasePeriod:string|null;handoff:EarningsHandoff|null;deadline?:number}; quarterBundle?: QuarterBundleSpec; expectations?: FilingExpectations; operatorCompletion?:FilingOperatorAuthor; shadow?: boolean; shadowModel?: AiModel; shadowEffort?: AiEffort; shadowContextExtension?: ShadowContextExtension; publicResearch?: FrozenCompanyResearch; ticker: string; profile: ProfileId; filing: SecFiling; sessionId: string; jobId: string; jobVersion: string; requestedBy: "scheduled" | "manual"; material: MaterialRef } & FilingMode;
+export type FilingSpec = { copyFlow?:{releasePeriod:string|null;handoff:EarningsHandoff|null;deadline?:number}; quarterBundle?: QuarterBundleSpec; artifactSubject?: string; priorArtifactSubject?: string | null; priorVersion?: number | null; incomingSources?: TopicSourceInput[]; expectations?: FilingExpectations; operatorCompletion?:FilingOperatorAuthor; shadow?: boolean; shadowModel?: AiModel; shadowEffort?: AiEffort; shadowContextExtension?: ShadowContextExtension; publicResearch?: FrozenCompanyResearch; ticker: string; profile: ProfileId; filing: SecFiling; sessionId: string; jobId: string; jobVersion: string; requestedBy: "scheduled" | "manual"; material: MaterialRef } & FilingMode;
 /** What a session keeps beside the published document, for the session that revises it and for a recheck. */
 export type FilingWork = { material: MaterialRef; periodic?: PeriodicState; web: Record<string, string>; read: string[] };
-export type FilingState = WebToolState & ResearchContextState & { copy?:{questions:EarningsQuestion[]}; composer: ComposerState; candidates: unknown[]; read?: string[]; web: Record<string, string>; category?: string; periodic?: PeriodicState };
+export type FilingState = WebToolState & ResearchContextState & { copy?:{questions:EarningsQuestion[]}; composer: ComposerState; candidates: unknown[]; read?: string[]; web: Record<string, string>; category?: string; periodic?: PeriodicState; noRevision?: { reason: string; checkedSources: string[]; at: string } };
 
 export async function readFilingCheckpoint(env: Pick<AnalysisEnv, "SEC_FILINGS">, key: string, material: MaterialRef, expectedHash?: string): Promise<FilingState> {
   const object = await env.SEC_FILINGS.get(key);
@@ -66,18 +67,33 @@ function job(spec: FilingSpec, status: "complete" | "failed", at: string, errorD
 }
 
 /** The report as the filings list and the readers before artifacts store it: the summary block's title and the document's text. */
-export function filingSummary(filing: SecFiling, report: { headline: string; text: string; category?: string;operatorCompletion?:FilingOperatorAuthor }, at: string): SecFilingSummary {
-  return { ticker: filing.ticker, form: filing.form, filingDate: filing.filingDate, accessionNumber: filing.accessionNumber, headline: report.headline, bullets: [], analystView: "", report: report.text,
+export function filingSummary(filing: SecFiling, report: { headline: string; text: string; category?: string; overallSignal?: FilingOverallSignal | null; highlights?: FilingCardHighlight[]; operatorCompletion?: FilingOperatorAuthor }, at: string): SecFilingSummary {
+  return { ticker: filing.ticker, form: filing.form, filingDate: filing.filingDate, accessionNumber: filing.accessionNumber, headline: report.headline, bullets: [], ...(report.overallSignal !== undefined ? { overallSignal: report.overallSignal } : {}), ...(report.highlights?.length ? { highlights: report.highlights } : {}), analystView: "", report: report.text,
     ...(report.category ? { eventCategory: report.category as SecFilingSummary["eventCategory"] } : {}), version: SEC_SUMMARY_VERSION, source: report.operatorCompletion?"external":"deepseek", generatedBy: report.operatorCompletion?"operator":"pi", ...(report.operatorCompletion?{generation:report.operatorCompletion}:{}), generatedAt: at };
 }
 
-const openState = (spec: FilingSpec): ComposerState => openComposer({ kind: "filing-report", ticker: spec.ticker, subject: spec.filing.accessionNumber, title: `${spec.ticker} ${spec.filing.form} ${spec.filing.reportDate || spec.filing.filingDate}`, lang: "en" });
+const artifactSubjectOf = (spec: Pick<FilingSpec, "artifactSubject" | "filing">) => spec.artifactSubject ?? spec.filing.accessionNumber;
+
+const openState = (spec: FilingSpec): ComposerState => openComposer({ kind: "filing-report", ticker: spec.ticker, subject: artifactSubjectOf(spec), title: `${spec.ticker} ${spec.filing.form} ${spec.filing.reportDate || spec.filing.filingDate}`, lang: "en" });
 
 function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile, snapshot: MaterialSnapshot, base: { document: ArtifactDocument; work: FilingWork | null } | null, resumed: FilingState | null, priorSnapshots: MaterialSnapshot[],operator?:{onShadow:NonNullable<ComposerSetup<FilingState>["onShadow"]>}): Recipe<FilingSpec, boolean, FilingState> & {operatorStages?:ReturnType<typeof composerHarness<FilingState>>["stages"];operatorContentInput?:ReturnType<typeof composerHarness<FilingState>>["contentInput"]} {
   const db = env.DB!;
   const repository = new D1SecRepository(db);
   const { ticker, filing } = spec;
   const accession = filing.accessionNumber;
+  const subject = artifactSubjectOf(spec);
+  const isEvolution = spec.mode === "evolve" && Boolean(base);
+  const incomingAccessions = new Set([accession, ...(spec.quarterBundle?.incomingSourceIds ?? [])]);
+  const externalSources = [...(spec.quarterBundle?.externalSources ?? []), ...(spec.incomingSources ?? [])]
+    .filter((src, idx, all) => typeof src.text === "string" && all.findIndex(x => x.sourceId === src.sourceId) === idx);
+  const continueWaitingTopicRuns = async () => {
+    if (spec.shadow) return;
+    const waiting = await db.prepare("SELECT 1 FROM filing_analyses WHERE ticker = ? AND status = 'waiting' AND reason LIKE 'waiting for active topic%' LIMIT 1")
+      .bind(ticker).first().catch(() => null);
+    if (!waiting) return;
+    const { startFilingRuns } = await import("./start.ts");
+    await startFilingRuns(env, ticker, { requestedBy: "scheduled", runId: `topic-drain-${ticker}-${Date.now()}` }).catch(() => undefined);
+  };
   const flow = !operator && spec.mode !== "resume" ? spec.copyFlow : undefined;
   const checklistStatement=(state:FilingState,edition:{version:number;hash:string},at:string)=>{
     const questions=state.copy?.questions;
@@ -105,7 +121,7 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
   };
   const publicContext = publicResearchTools<FilingState>(spec.publicResearch, env.SPONTRA_PUBLIC_ORIGIN);
   const companionAccessions = new Set(spec.quarterBundle?.companionMaterials.map(m => m.accession) ?? []);
-  const periodic = periodicTools<FilingState>({ env, ticker, filing, snapshot, priorSnapshots, companionAccessions, expectations: spec.expectations, runId: spec.sessionId });
+  const periodic = periodicTools<FilingState>({ env, ticker, filing, snapshot, priorSnapshots, companionAccessions, isEvolution, incomingAccessions, expectations: spec.expectations, runId: spec.sessionId });
   const summarise = (state: FilingState, status: "published" | "failed") => recordRunSummary(db, {
     runId: spec.sessionId, ticker, accession, profile: profile.id, status, settledBy: state.composer.settledBy ?? null,
     reviewRounds: state.composer.rounds?.content ?? 0, renderRounds: state.composer.rounds?.render ?? 0, sectionsRead: state.read ?? [],
@@ -116,6 +132,69 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
   const own: AnyTool<FilingState>[] = [
     ...(profile.id === "current" ? [handTool<FilingState>({ name: "set_category", description: `What kind of current report this is: ${CATEGORIES.join(", ")}.`, input_schema: { type: "object", properties: { category: { type: "string", enum: [...CATEGORIES] } }, required: ["category"] } },
       (args, state) => { state.category = CATEGORIES.includes(args.category as never) ? String(args.category) : "other"; return ok(`Category: ${state.category}.`); })] : []),
+    ...(externalSources.length ? [handTool<FilingState>({
+      name: "read_topic_source",
+      description: "Read the text of a newly attached external/news/web-research source for this living topic.",
+      input_schema: { type: "object", properties: { sourceId: { type: "string" } }, required: ["sourceId"] },
+    }, (args, state) => {
+      const id = String(args.sourceId ?? "").trim();
+      const text = state.web[id];
+      if (!id || text === undefined) return { observation: `Unknown external topic source: ${id}.`, error: true };
+      (state.periodic ??= openPeriodic()).incomingRead = true;
+      (state.read ??= []).push(id);
+      return ok(`[source ${id}]\n${text}`);
+    })] : []),
+    ...(isEvolution ? [handTool<FilingState>({
+      name: "confirm_no_revision",
+      description: "After inspecting the existing published Artifact and reading the newly arrived source(s), confirm that the new material adds no material change, detail, or refinement needing an Artifact edit. Records the checked sources into the topic ledger while preserving the current published Artifact version.",
+      input_schema: {
+        type: "object",
+        properties: {
+          reason: { type: "string", description: "Grounded explanation of why the newly read source(s) require no revision to the existing Artifact." },
+          checkedSources: { type: "array", items: { type: "string" }, description: "Source ids / accessions verified during this check." },
+        },
+        required: ["reason", "checkedSources"],
+      },
+    }, async (args, state) => {
+      const reason = typeof args.reason === "string" ? args.reason.trim() : "";
+      const checkedSources = Array.isArray(args.checkedSources) ? args.checkedSources.map(v => String(v).trim()).filter(Boolean) : [];
+      const hasReadIncoming = Boolean(state.periodic?.incomingRead || (externalSources.length > 0 && (state.read?.length ?? 0) > 0));
+      if (!hasReadIncoming) return { observation: "Read the newly arrived source material before confirming that no revision is needed.", error: true };
+      if (reason.length < 15) return { observation: "Provide a concise, grounded reason (at least 15 characters).", error: true };
+      if (!checkedSources.length) return { observation: "List at least one source id in checkedSources.", error: true };
+      const now = new Date().toISOString();
+      const keptVersion = spec.priorVersion ?? base!.document.version;
+      if (spec.quarterBundle) {
+        const updatedMeta = {
+          ...spec.quarterBundle.meta,
+          version: keptVersion,
+          artifactSubject: subject,
+          updatedAt: now,
+          sources: spec.quarterBundle.meta.sources.map(src => ({
+            ...src,
+            incorporatedInVersion: src.incorporatedInVersion ?? keptVersion,
+            checkedAt: src.checkedAt ?? now,
+          })),
+        };
+        if (!spec.shadow) {
+          await db.batch(topicRecordStatements(db, ticker, updatedMeta, now));
+        }
+      }
+      if (!spec.shadow) {
+        await recordCheck(env, "filing-report", ticker, subject, keptVersion, "no-revision", 0, {
+          reason,
+          checkedSources,
+          incomingSourceIds: spec.quarterBundle?.incomingSourceIds ?? [accession],
+          runId: spec.sessionId,
+        });
+        await updateFiling(db, ticker, accession, { status: "published", reason: `no_revision_needed: ${reason.slice(0, 800)}`, publishedAt: now }, now);
+        await repository.upsertAnalysisJob(job(spec, "complete", now));
+        await summarise(state, "published");
+      }
+      state.noRevision = { reason, checkedSources, at: now };
+      await continueWaitingTopicRuns();
+      return ok(`Confirmed existing Artifact v${keptVersion} needs no revision; recorded checked sources into topic ledger.`);
+    })] : []),
   ];
   if(flow?.releasePeriod) own.push(handTool<FilingState>({name:"record_earnings_questions",description:"Save source-grounded questions from this earnings release for the same-period statutory report. Supply question, disclosure to check, and original source id.",input_schema:{type:"object",properties:{questions:{type:"array",items:{type:"object",properties:{question:{type:"string"},disclosure:{type:"string"},source:{type:"string"}},required:["question","disclosure","source"]}}},required:["questions"]}},async(args,state)=>{
     const questions=z.array(followupSchema).min(1).parse(args.questions);
@@ -134,10 +213,10 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
       await env.SEC_FILINGS.put(`research-shadow/${spec.sessionId}/validated.json`, JSON.stringify({ spec, ...published, validatedAt: new Date().toISOString(), researchUses: state.researchUses ?? [], work: { material: snapshot.ref, periodic: state.periodic, web: state.web, read: state.read ?? [] } }));
     },
     env, chart: null, ledger: { ticker, runId: spec.sessionId }, budgetTurns: profile.turns, settlement: "agent",
-    research: ["read_filing_brief", "read_filing_markdown", "find_filing_tables", "read_filing_table", "grep", "filing_history", "query_facts", "fact_history", "read_transcript"],
-    previewQuery: `report=${encodeURIComponent(accession)}`,
+    research: ["read_filing_markdown", "find_filing_tables", "read_filing_table", "grep", "filing_history", "query_facts", "fact_history", "read_transcript"],
+    previewQuery: `report=${encodeURIComponent(subject)}`,
     find: terms => find(terms),
-    resolve: periodic.resolve, figure: periodic.figure, ...(profile.id === "periodic" ? { required: () => PERIODIC_BLOCKS, completeInitialSubmission: !operator } : {}), precheck: state => (flow?.releasePeriod && !state.copy ? "Record the outstanding statutory-filing questions first." : periodic.precheck(state)),
+    resolve: periodic.resolve, figure: periodic.figure, ...(profile.id === "periodic" && !isEvolution ? { required: () => PERIODIC_BLOCKS, completeInitialSubmission: !operator } : profile.id === "periodic" ? { required: () => PERIODIC_BLOCKS } : {}), precheck: state => (flow?.releasePeriod && !state.copy ? "Record the outstanding statutory-filing questions first." : periodic.precheck(state)),
     hardPrecheck: state => publicContext.precheck(state) ?? periodic.impactPrecheck(state) ?? (state.periodic?.investmentChains?.length ? null : "Record a supported investment impact chain before publishing."),
     audit: state => filingSemanticAudit({ env, snapshot, runId: spec.sessionId, required: profile.id === "periodic" ? PERIODIC_BLOCKS : ["summary"], publicResearch: spec.publicResearch, expectations: spec.expectations }, state),
     read: async (id, state) => {
@@ -154,12 +233,29 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
       if (!spec.shadow) await saveFilingImpact(env, { spec, version: published.version, hash: published.hash, work: { material: snapshot.ref, periodic: state.periodic, web: state.web, read: state.read ?? [] } });
       const now = new Date().toISOString();
       const headline = state.composer.blocks.find(b => b.id === "summary")?.title || state.composer.artifact.title;
-      const summary = filingSummary(filing, { headline, text: published.text, ...(state.category ? { category: state.category } : {}) }, now);
+      const summary = filingSummary(filing, { headline, text: published.text, overallSignal: state.periodic?.reportCard?.overallSignal ?? null, highlights: state.periodic?.reportCard?.highlights ?? [], ...(state.category ? { category: state.category } : {}) }, now);
       // A periodic report is also the company memory's source: the memory job is published with the report.
       const memory = profile.id === "periodic" ? await filingMemoryStatements(env, { filing, summary, sessionId: spec.sessionId, readSectionIds: state.read ?? [], material: snapshot }) : [];
-      const dependencies = await companyResearchDependencyStatements(env, { ticker, resultId: `filing-report:${ticker}:${accession}:v${published.version}`, dependencies: (state.researchUses ?? []).filter(use => use.decision === "adopted"), mappingVersions: spec.publicResearch?.mappingVersions ?? [] });
+      const dependencies = await companyResearchDependencyStatements(env, { ticker, resultId: `filing-report:${ticker}:${subject}:v${published.version}`, dependencies: (state.researchUses ?? []).filter(use => use.decision === "adopted"), mappingVersions: spec.publicResearch?.mappingVersions ?? [] });
       const checklist=checklistStatement(state,published,now);
-      const bundleStmts = spec.quarterBundle ? quarterBundleStatements(db, ticker, spec.quarterBundle.meta, now) : [];
+      const bundleStmts = spec.quarterBundle
+        ? topicRecordStatements(db, ticker, {
+            ...spec.quarterBundle.meta,
+            version: published.version,
+            artifactSubject: subject,
+            canonicalAccession: accession,
+            updatedAt: now,
+            headline,
+            overallSignal: state.periodic?.reportCard?.overallSignal ?? null,
+            highlights: state.periodic?.reportCard?.highlights ?? [],
+            reportText: published.text,
+            sources: spec.quarterBundle.meta.sources.map(src => ({
+              ...src,
+              incorporatedInVersion: src.incorporatedInVersion ?? published.version,
+              checkedAt: src.checkedAt ?? now,
+            })),
+          }, now)
+        : [];
       return [...(checklist?[checklist]:[]), ...bundleStmts, ...repository.summaryStatements({ ticker, accessionNumber: accession, form: filing.form }, summary, memory) as unknown as D1PreparedStatement[], ...dependencies];
     },
     afterPublish: async (state) => {
@@ -167,9 +263,10 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
       const spent = await db.prepare("SELECT SUM(input_tokens - COALESCE(cached_tokens, 0) + output_tokens) n FROM ai_usage WHERE run_id = ?").bind(spec.sessionId).first<{ n: number | null }>();
       await updateFiling(db, ticker, accession, { status: "published", reason: null, tokens: spent?.n ?? 0, publishedAt: now }, now);
       await repository.upsertAnalysisJob(job(spec, "complete", now));
-      await saveWorkState(env, "filing-report", ticker, accession, { material: snapshot.ref, ...(state.periodic ? { periodic: state.periodic } : {}), web: state.web, read: state.read ?? [] } satisfies FilingWork)
+      await saveWorkState(env, "filing-report", ticker, subject, { material: snapshot.ref, ...(state.periodic ? { periodic: state.periodic } : {}), web: state.web, read: state.read ?? [] } satisfies FilingWork)
         .catch(error => console.error(JSON.stringify({ event: "filing-work-state", ticker, accession, error: error instanceof Error ? error.message : String(error) })));
       await summarise(state, "published");
+      await continueWaitingTopicRuns();
     },
   };
   const harness=operator?composerHarness(setup):null;
@@ -181,7 +278,7 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
     budget: { turns: profile.turns, wallMs: profile.wallMs },
     resultChars: 90_000,
     callsPerTurn: Infinity,
-    concurrent: ["read_filing_brief", "financial_movers", "diff_prior_filing", "read_filing_markdown", "find_filing_tables", "read_filing_table", "grep", "filing_history", "query_facts", "fact_history", "read_transcript", "read_evidence", "list_leads", "read_block", "outline", "view_issue"],
+    concurrent: ["financial_movers", "diff_prior_filing", "read_filing_markdown", "find_filing_tables", "read_filing_table", "grep", "filing_history", "query_facts", "fact_history", "read_transcript", "read_evidence", "list_leads", "read_block", "outline", "view_issue"],
     system: () => (flow ? ["You own the entire report: investigate the filing, write the HTML, build its figures, and repair the rendered layout yourself. For material trends with comparable sourced periods, call chart_facts and insert its figure beside the analytical paragraph. Use the comparison table for precise amounts and the chart for the trend.", flow.releasePeriod?"Use record_earnings_questions before finish.":"",flow.handoff?"Close each inherited question and write its evidence-backed finding or remaining gap in versus-prior.":""].join("\n")+"\n" : "") + (spec.expectations ? EXPECTATIONS_GUIDE + "\n" : "") + (profile.id === "periodic" ? `${PERIODIC_SYSTEM(ticker)}\n\n${composerGuide("agent")}\n${PERIODIC_EVIDENCE}\n${PUBLIC_RESEARCH_GUIDE}` : `${FILING_SYSTEM(ticker)}\n${profile.prompt}\n\n${composerGuide("agent")}\n${PERIODIC_EVIDENCE}\n${PUBLIC_RESEARCH_GUIDE}`),
     open: () => {
       if (resumed) {
@@ -192,7 +289,7 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
         return resumed;
       }
       const state: FilingState = { composer: openState(spec), candidates: [], hits: [], used: { searches: 0, webReads: 0 }, web: {} };
-      if (flow?.handoff || spec.quarterBundle?.companionMaterials.length) {
+      if (flow?.handoff || spec.quarterBundle?.companionMaterials.length || isEvolution) {
         const periodicState = state.periodic = openPeriodic();
         const pinnedMats = [
           ...(flow?.handoff ? [flow.handoff.material] : []),
@@ -203,30 +300,55 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
           periodicState.leads = flow.handoff.questions.map((q, i) => ({ id: "release-" + (i + 1), source: "earnings-release", question: q.question, why: q.disclosure, priority: "high", refs: [q.source] }));
         }
       }
-      if (!base) return state;
-      // The published report is the document the session opens on: its blocks stand as they were reviewed, and only
-      // what the session changes is reviewed again.
-      const c = state.composer;
-      c.blocks = base.document.blocks.map(b => ({ ...b }));
-      c.charts = Object.fromEntries(base.document.charts.map(chart => [chart.id, chart]));
-      c.sources = Object.fromEntries(base.document.sources.map(({ id, ...source }) => [id, source]));
-      c.passed = Object.fromEntries(c.blocks.map(b => [b.id, sentencesOf(blockText(b.html)).map(s => s.key)]));
-      if (base.work) { state.web = base.work.web ?? {}; state.read = base.work.read ?? []; if (base.work.periodic) {
-          const inherited=state.periodic?.leads??[];
-          state.periodic={...base.work.periodic,materials:[...new Map([...base.work.periodic.materials,...(state.periodic?.materials??[])].map(m=>[m.accession+":"+m.version,m])).values()],leads:[...base.work.periodic.leads.filter(lead=>lead.source!=="earnings-release"),...inherited]};
-        } }
+      if (base) {
+        // The published report is the document the session opens on: its blocks stand as they were reviewed, and only
+        // what the session changes is reviewed again.
+        const c = state.composer;
+        c.artifact.subject = subject;
+        c.blocks = base.document.blocks.map(b => ({ ...b }));
+        c.charts = Object.fromEntries(base.document.charts.map(chart => [chart.id, chart]));
+        c.sources = Object.fromEntries(base.document.sources.map(({ id, ...source }) => [id, source]));
+        c.passed = Object.fromEntries(c.blocks.map(b => [b.id, sentencesOf(blockText(b.html)).map(s => s.key)]));
+        if (base.work) {
+          state.web = { ...(base.work.web ?? {}) };
+          state.read = base.work.read ?? [];
+          if (base.work.periodic) {
+            const inherited = state.periodic?.leads ?? [];
+            const mergedMats = [...new Map([...base.work.periodic.materials, ...(state.periodic?.materials ?? []), snapshot.ref].map(m => [m.accession + ":" + m.version, m])).values()];
+            state.periodic = {
+              ...base.work.periodic,
+              ...(isEvolution ? { incomingRead: false, markdownRead: false } : {}),
+              materials: mergedMats,
+              leads: [...base.work.periodic.leads.filter(lead => lead.source !== "earnings-release"), ...inherited],
+            };
+          }
+        }
+      }
+      for (const ext of externalSources) {
+        if (typeof ext.text !== "string") continue;
+        state.web[ext.sourceId] = ext.text.slice(0, 60_000);
+        registerSource(state.composer, ext.sourceId, {
+          title: ext.title ?? ext.form,
+          url: ext.url && /^https:\/\//.test(ext.url) ? ext.url : null,
+          kind: "web",
+        });
+      }
       return state;
     },
     tools: () => list,
     policy: { allow: list.map(t => t.name), post: handPolicy([...periodic.tools, ...own]).post },
     onTurn: (s, turn) => { s.composer.turns = turn; },
-    settled: s => s.composer.phase === "published",
-    settle: s => s.composer.phase === "published",
-    nudge: spec.mode === "resume" ? "Complete only the saved report's targeted repairs, then call finish early. Reuse saved evidence and read an original passage only to resolve a specific gap; independent reviews share the same provider allowance." : profile.id === "periodic" ? "Continue the same research: finish the sources, facts, computations and context, then submit the complete report in one write_blocks call and call finish. If the report exists, make only the needed focused corrections." : "Continue reading and writing blocks, then call finish.",
+    settled: s => s.composer.phase === "published" || Boolean(s.noRevision),
+    settle: s => s.composer.phase === "published" || Boolean(s.noRevision),
+    nudge: spec.mode === "resume" ? "Complete only the saved report's targeted repairs, then call finish early. Reuse saved evidence and read an original passage only to resolve a specific gap; independent reviews share the same provider allowance." : isEvolution ? "Inspect the existing published Artifact with outline/read_block, thoroughly read the newly arrived source(s), and either revise only affected blocks and call finish OR call confirm_no_revision if no material revision is needed." : profile.id === "periodic" ? "Continue the same research: finish the sources, facts, computations and context, then submit the complete report in one write_blocks call and call finish. If the report exists, make only the needed focused corrections." : "Continue reading and writing blocks, then call finish.",
     budgetLine: (s, left) => `${defaultBudgetLine(left)}${spec.mode === "resume" && s.composer.phase !== "published" ? " Independent reviews, retries and compaction also consume the shared provider-request limit; turns left are not provider requests left." : ""}${periodic && s.composer.phase !== "published" ? periodic.standing(s) : ""}${s.composer.phase === "published" ? "" : !s.composer.blocks.length && s.composer.turns >= 45 ? profile.id === "periodic" ? " Submit the complete report in one write_blocks call now, then call finish; leave turns for focused corrections." : " Write the blocks now with write_blocks: the review at finish and its fixes need the turns that are left." : s.composer.blocks.length && s.composer.turns >= (spec.mode === "resume" ? Math.floor(profile.turns / 2) : 70) ? " Complete the remaining targeted edits and call finish now: its independent reviews and any fixes need the allowance that remains." : ""}`,
     afterRun: async (s) => {
       if (spec.shadow) {
-        if (s.composer.phase !== "published") await env.SEC_FILINGS.put(`research-shadow/${spec.sessionId}/failed.json`, JSON.stringify({ status: "failed", reason: "Session ended without a validated shadow", at: new Date().toISOString() }));
+        if (s.composer.phase !== "published" && !s.noRevision) await env.SEC_FILINGS.put(`research-shadow/${spec.sessionId}/failed.json`, JSON.stringify({ status: "failed", reason: "Session ended without a validated shadow", at: new Date().toISOString() }));
+        return;
+      }
+      if (s.noRevision) {
+        if (!s.composer.published) { /* already recorded in confirm_no_revision */ }
         return;
       }
       if (s.composer.phase === "published") { await summarise(s, "published"); return; }
@@ -246,12 +368,23 @@ export async function filingLoader(spec: FilingSpec, env: AnalysisEnv): Promise<
   const baseProfile = profileById(spec.profile);
   const profile = spec.shadow && spec.mode === "resume" ? { ...baseProfile, turns: SHADOW_RESUME_CALLS } : baseProfile;
   const store = env as unknown as Parameters<typeof readPublishedDocument>[0];
-  const document = spec.mode === "revise" && profile.id === "periodic" ? await readPublishedDocument(store, "filing-report", spec.ticker, spec.filing.accessionNumber).catch(() => null) : null;
+  const targetSubject = artifactSubjectOf(spec);
+  const loadSubject = spec.priorArtifactSubject ?? targetSubject;
+  const shouldLoadBase = spec.mode === "evolve" || (spec.mode === "revise" && profile.id === "periodic");
+  const document = shouldLoadBase ? await readPublishedDocument(store, "filing-report", spec.ticker, loadSubject).catch(() => null) : null;
   const snapshot = await readMaterialSnapshot(env, spec.material);
   const resumed = spec.mode === "resume" ? await readFilingCheckpoint(env, spec.checkpoint, snapshot.ref, spec.checkpointHash) : null;
-  const work = document ? await readWorkState<FilingWork>(store, "filing-report", spec.ticker, spec.filing.accessionNumber) : null;
-  const base = document && work?.material?.version === spec.material.version ? { document, work } : null;
-  const priorRefs = [...new Map([...(spec.copyFlow?.handoff ? [spec.copyFlow.handoff.material] : []), ...(spec.quarterBundle?.companionMaterials ?? []), ...(resumed?.periodic?.materials ?? []), ...(base?.work?.periodic?.materials ?? [])].map(ref => [`${ref.accession}:${ref.version}`, ref])).values()];
+  const work = document ? await readWorkState<FilingWork>(store, "filing-report", spec.ticker, loadSubject) : null;
+  const base = document
+    ? (spec.mode === "evolve" ? { document, work } : work?.material?.version === spec.material.version ? { document, work } : null)
+    : null;
+  const priorRefs = [...new Map([
+    ...(spec.copyFlow?.handoff ? [spec.copyFlow.handoff.material] : []),
+    ...(spec.quarterBundle?.companionMaterials ?? []),
+    ...(spec.incomingSources?.flatMap(s => (s.material ? [s.material] : [])) ?? []),
+    ...(resumed?.periodic?.materials ?? []),
+    ...(base?.work?.periodic?.materials ?? []),
+  ].map(ref => [`${ref.accession}:${ref.version}`, ref])).values()];
   const priorSnapshots = await Promise.all(priorRefs.filter(ref => ref.accession !== snapshot.ref.accession || ref.version !== snapshot.ref.version).map(ref => readMaterialSnapshot(env, ref)));
   return {
     recipe: filingRecipe(env, spec, profile, snapshot, base, resumed, priorSnapshots), input: spec, effort: spec.shadow ? spec.shadowEffort ?? profile.reasoning : profile.reasoning, model: spec.shadow ? spec.shadowModel ?? modelFor(env, "filing") : modelFor(env, "filing"), ledger: { kind: "filing", ticker: spec.ticker, runId: spec.sessionId },

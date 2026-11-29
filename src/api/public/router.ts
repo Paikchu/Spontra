@@ -7,7 +7,7 @@ import {readCompletePublicationForTicker} from '../../domains/financials/data/pu
 import { readBusinessExplainerResponse } from "../../domains/business-map/explainer/workflow.ts";
 import { readBusinessTreeResponse } from "../../domains/business-map/tree/workflow.ts";
 import { readEventsResponse } from "../../domains/financials/events/read.ts";
-import { getPublicFiling, getPublicFilingPage } from "../../domains/filing-analysis/sec/public-api.ts";
+import { getMergedEarningsContext, getPublicFiling, getPublicFilingPage } from "../../domains/filing-analysis/sec/public-api.ts";
 import { D1SecRepository } from "../../domains/filing-analysis/sec/d1.ts";
 import { AnalysisRequestError, type AnalysisErrorCode } from "./contract-support/errors.ts";
 import { dataResponse, errorResponse } from "./http.ts";
@@ -198,18 +198,22 @@ async function handleRoute(request: Request, database: D1Database, env: FeatureD
       if (!detail) return errorResponse("FILING_NOT_FOUND", "SEC filing not found.");
       const { fiscalYearEndMonth } = await issuerCalendar(detail.ticker);
       if (await hidden("filings", detail.ticker)) return dataResponse(request, { ...detail, artifact: null, filing: { ...withoutSummary(detail.filing), fiscalYearEndMonth } }, "no-store");
-      const report = await translated("filing", { summary: detail.filing.summary, analysis: detail.filing.analysis }, route.accession);
+      const report = await translated("filing", { summary: detail.filing.summary, analysis: detail.filing.analysis, reportBundle: detail.filing.reportBundle }, detail.filing.accessionNumber);
       // The filing's report as an artifact, when the filing path composed one (docs/analysis-html-artifact.md); the summary stays for older readers.
       const edition = url.searchParams.get("artifactVersion"), editionHash = url.searchParams.get("artifactHash");
       const exactEdition = edition !== null || editionHash !== null;
       if (exactEdition && (!edition || !/^[1-9]\d{0,8}$/.test(edition) || !editionHash || !/^[0-9a-f]{64}$/.test(editionHash))) return errorResponse("FILING_NOT_FOUND", "Filing report edition not found.");
       // Legacy reportVersion selects the saved SEC summary, not an artifact edition. Never combine it with today's artifact.
+      const primarySubject = detail.filing.reportBundle?.artifactSubject ?? detail.filing.accessionNumber;
+      const storeEnv = env as unknown as ArtifactStoreEnv;
       const artifact = exactEdition
-        ? await readArtifactEdition(env as unknown as ArtifactStoreEnv, artifactId("filing-report", detail.ticker, detail.filing.accessionNumber), Number(edition), locale, { requirePublicationProof: true })
+        ? (await readArtifactEdition(storeEnv, artifactId("filing-report", detail.ticker, primarySubject), Number(edition), locale, { requirePublicationProof: true }))
+            ?? (primarySubject !== detail.filing.accessionNumber ? await readArtifactEdition(storeEnv, artifactId("filing-report", detail.ticker, detail.filing.accessionNumber), Number(edition), locale, { requirePublicationProof: true }) : null)
         : url.searchParams.has("reportVersion") || url.searchParams.has("reportDate") ? null
-        : await readPublishedArtifact(env as unknown as ArtifactStoreEnv, "filing-report", detail.ticker, detail.filing.accessionNumber, locale);
+        : (await readPublishedArtifact(storeEnv, "filing-report", detail.ticker, primarySubject, locale))
+            ?? (primarySubject !== detail.filing.accessionNumber ? await readPublishedArtifact(storeEnv, "filing-report", detail.ticker, detail.filing.accessionNumber, locale) : null);
       if (exactEdition && (!artifact || (artifact.sourceHash ?? artifact.hash) !== editionHash)) return errorResponse("FILING_NOT_FOUND", "Filing report edition not found.");
-      return dataResponse(request, { ...detail, artifact: artifact && await withFilingImpactTranslations(database, artifact, locale), filing: { ...detail.filing, summary: report.summary, analysis: report.analysis, fiscalYearEndMonth } }, artifact?.filingImpact ? "no-store" : "cacheable");
+      return dataResponse(request, { ...detail, artifact: artifact && await withFilingImpactTranslations(database, artifact, locale), filing: { ...detail.filing, summary: report.summary, analysis: report.analysis, ...(report.reportBundle ? { reportBundle: report.reportBundle } : {}), fiscalYearEndMonth } }, artifact?.filingImpact ? "no-store" : "cacheable");
     }
     case "business-flow": {
       const payload=await readCompletePublicationForTicker(database,route.ticker);
@@ -244,6 +248,15 @@ async function handleRoute(request: Request, database: D1Database, env: FeatureD
     }
     case "events": {
       const payload = await readEventsResponse(database, route.ticker, { hidden: await hidden("filings") });
+      if (payload.events?.events.length) {
+        const merged = await getMergedEarningsContext(new D1SecRepository(database), route.ticker).catch(() => null);
+        if (merged?.absorbedAccessions.size) {
+          payload.events = {
+            ...payload.events,
+            events: payload.events.events.filter(e => !merged.absorbedAccessions.has(e.id)),
+          };
+        }
+      }
       payload.events = await translated("events", payload.events);
       return dataResponse(request, payload, payload.status === "ready" ? "cacheable" : "no-store");
     }

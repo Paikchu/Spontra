@@ -76,9 +76,9 @@ export async function readSources(db: D1Database, ticker: string, artifacts?: Ar
   if (valuation?.report) sources.push({ resource: "valuation", scope: valuation.report.versionId, strings: collectProse("valuation", valuation.report) });
   // Each published report the reader can open, newest first.
   for (const filing of (page as PublicFilingPage | null)?.filings ?? []) {
-    if (!filing.summary?.report && !filing.analysis?.reader && !filing.analysis?.presentation) continue;
+    if (!filing.summary?.report && !filing.summary?.highlights?.length && !filing.reportBundle && !filing.analysis?.reader && !filing.analysis?.presentation) continue;
     const detail = await quiet(() => getPublicFiling(repository, ticker, filing.accessionNumber));
-    if (detail) sources.push({ resource: "filing", scope: filing.accessionNumber, strings: collectProse("filing", { summary: detail.filing.summary, analysis: detail.filing.analysis }) });
+    if (detail) sources.push({ resource: "filing", scope: filing.accessionNumber, strings: collectProse("filing", { summary: detail.filing.summary, analysis: detail.filing.analysis, reportBundle: detail.filing.reportBundle }) });
   }
   return sources;
 }

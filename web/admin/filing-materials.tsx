@@ -3,7 +3,6 @@ import { Button } from "@/web/shared/ui/button";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, Refresh as LoaderCircle, Xmark as X } from "reicon-react";
 import type {
-  MaterialBriefResponse,
   MaterialExtractFile,
   MaterialPage,
   MaterialSnapshot,
@@ -16,9 +15,8 @@ import "./filing-materials.css";
 
 const FilingMarkdown = lazy(async () => ({ default: (await import("./filing-markdown")).FilingMarkdown }));
 
-type Props = { onAuthenticated: () => void; onUnauthorized: () => void; ticker: string; accession: string; layer: "l1" | "l2"; source?: string; onOpenL1: (accession: string, source: string) => void };
-type Tab = "brief" | "markdown" | "tables";
-type BriefView = "structured" | "markdown" | "json";
+type Props = { onAuthenticated: () => void; onUnauthorized: () => void; ticker: string; accession: string; source?: string };
+type Tab = "markdown" | "tables";
 type ReportPage = Pick<MaterialPage, "text" | "nextCursor">;
 type ReadyMaterial = Extract<MaterialState, { status: "ready" }>;
 type TableReadResponse = {
@@ -37,13 +35,6 @@ const STATUS_LABEL: Record<MaterialState["status"], string> = {
   preparing: "整理中",
   blocked: "已阻塞",
 };
-
-const BRIEF_STATUS_LABEL = {
-  idle: "未生成",
-  running: "抽取中",
-  ready: "已就绪",
-  failed: "失败",
-} as const;
 
 const TOC_GROUP_LABEL = {
   primary: "主文档",
@@ -69,20 +60,17 @@ function formatChars(chars: number) {
   return chars >= 1000 ? `${(chars / 1000).toFixed(1)}k 字` : `${chars} 字`;
 }
 
-export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, accession, layer, source, onOpenL1 }: Props) {
+export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, accession, source }: Props) {
   const initialAccession = accession;
   const [materials, setMaterials] = useState<MaterialState[] | null>(null);
   const [blockedOnly, setBlockedOnly] = useState(false);
   const [selection, setSelection] = useState({ ticker, accession });
-  const [tab, setTab] = useState<Tab>(layer === "l2" ? "brief" : "markdown");
-  const [briefView, setBriefView] = useState<BriefView>("structured");
+  const [tab, setTab] = useState<Tab>("markdown");
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
 
   const [detail, setDetail] = useState<MaterialState | null>(null);
   const [snapshot, setSnapshot] = useState<MaterialSnapshot | null>(null);
-  const [briefData, setBriefData] = useState<MaterialBriefResponse | null>(null);
-  const [briefBusy, setBriefBusy] = useState(false);
 
   const [mdPage, setMdPage] = useState<ReportPage | null>(null);
   const [mdLoading, setMdLoading] = useState(false);
@@ -180,17 +168,6 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
     else if (item.right > viewport.right) list.scrollLeft += item.right - viewport.right;
   }, [selectedAccession]);
 
-  const loadBrief = useCallback(async (material: ReadyMaterial, signal?: AbortSignal) => {
-    const { ticker, accession } = material.filing;
-    const params = new URLSearchParams({ version: material.ref.version });
-    try {
-      const res = await adminApi<MaterialBriefResponse>(`library/materials/${ticker}/${accession}/brief?${params}`, { signal });
-      if (!signal?.aborted) setBriefData(res);
-    } catch (e) {
-      if (!signal?.aborted) fail(e);
-    }
-  }, [fail]);
-
   const loadMarkdown = useCallback(async (material: ReadyMaterial, signal: AbortSignal, cursor?: string, anchor?: string, reveal = false) => {
     const { ticker, accession } = material.filing;
     const endpoint = `library/materials/${ticker}/${accession}/markdown`;
@@ -262,7 +239,6 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
     if (!selectedKey || !selectedTicker || !selectedAccession) {
       setDetail(null);
       setSnapshot(null);
-      setBriefData(null);
       setMdPage(null);
       setTablesList([]);
       setLoadedTable(null);
@@ -271,7 +247,6 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
     setActionNote("");
     setDetail(null);
     setSnapshot(null);
-    setBriefData(null);
     setMdPage(null);
     setMdLoading(false);
     setActiveAnchor("");
@@ -317,7 +292,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
     if (!readyKey || !readyVersion || !current) return;
     const c = new AbortController();
     const { ticker, accession } = current.filing;
-    const anchor = layer === "l1" && source && accession === initialAccession ? baseSourceId(source) : undefined;
+    const anchor = source && accession === initialAccession ? baseSourceId(source) : undefined;
     void adminApi<MaterialSnapshot>(`library/materials/${ticker}/${accession}/index?version=${encodeURIComponent(readyVersion)}`, { signal: c.signal })
       .then(idx => {
         if (c.signal.aborted) return;
@@ -325,33 +300,12 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
         if (anchor && idx.tables.some(t => t.tableId === anchor)) {
           setTab("tables");
           setSelectedTableId(anchor);
-        } else if (layer === "l1") void loadMarkdown(current, c.signal, undefined, anchor);
+        } else void loadMarkdown(current, c.signal, undefined, anchor);
       })
       .catch(e => { if (!c.signal.aborted) fail(e); });
-    if (layer === "l2") void loadBrief(current, c.signal);
-    else void loadTables(current, "", "", c.signal);
+    void loadTables(current, "", "", c.signal);
     return () => c.abort();
-  }, [readyKey, readyVersion, fail, loadBrief, loadMarkdown, loadTables, layer, source, initialAccession]);
-
-  useEffect(() => {
-    if (!detail || detail.status !== "ready" || materialKey(detail) !== selectedKey) return;
-    if (briefData?.state.status !== "running") return;
-    const controller = new AbortController();
-    const timer = window.setInterval(() => {
-      void loadBrief(detail, controller.signal);
-    }, 3000);
-    return () => {
-      controller.abort();
-      window.clearInterval(timer);
-    };
-  }, [detail, selectedKey, briefData?.state.status, loadBrief]);
-
-  useEffect(() => {
-    const current = readyDetailRef.current;
-    if (briefData?.state.status === "ready" && current && readyKey) {
-      void loadTables(current, tableQuery, "", materialRequest.current?.signal);
-    }
-  }, [briefData?.state.status, readyKey, readyVersion, tableQuery, loadTables]);
+  }, [readyKey, readyVersion, fail, loadMarkdown, loadTables, source, initialAccession]);
 
   useEffect(() => {
     if (!detail || detail.status !== "ready" || materialKey(detail) !== selectedKey || !selectedTableId || tab !== "tables") return;
@@ -441,52 +395,6 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
     }
   }
 
-  async function triggerBrief(force: boolean) {
-    if (!detail || detail.status !== "ready") return;
-    const { ticker, accession } = detail.filing;
-    setBriefBusy(true);
-    setError("");
-    try {
-      const res = await adminApi<MaterialBriefResponse | { state: MaterialBriefResponse["state"] }>(
-        `library/materials/${ticker}/${accession}/brief`,
-        { method: "POST", body: JSON.stringify({ version: detail.ref.version, force }) },
-      );
-      if ("brief" in res) setBriefData(res);
-      else setBriefData(prev => ({ state: res.state, brief: force ? null : prev?.brief ?? null, markdown: force ? null : prev?.markdown ?? null }));
-    } catch (e) {
-      fail(e);
-    } finally {
-      setBriefBusy(false);
-    }
-  }
-
-  function downloadBrief(kind: "json" | "md") {
-    if (!briefData?.brief || !detail || detail.status !== "ready") return;
-    const content = kind === "json" ? JSON.stringify(briefData.brief, null, 2) : (briefData.markdown ?? "");
-    const mime = kind === "json" ? "application/json;charset=utf-8" : "text/markdown;charset=utf-8";
-    const url = URL.createObjectURL(new Blob([content], { type: mime }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${detail.filing.ticker}-${detail.filing.accession}-brief.${kind}`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  function jumpToSource(sourceId: string) {
-    if (!detail || detail.status !== "ready") return;
-    if (layer === "l2") { onOpenL1(detail.filing.accession, sourceId); return; }
-    const base = baseSourceId(sourceId);
-    const isTable = snapshot?.tables.some(t => t.tableId === base) || tablesList.some(t => t.tableId === base);
-    if (isTable) {
-      setTab("tables");
-      setSelectedTableId(base);
-      return;
-    }
-    setTab("markdown");
-    const signal = materialRequest.current?.signal;
-    if (signal) void loadMarkdown(detail, signal, undefined, base);
-  }
-
   const hasSelectedDetail = detail !== null && materialKey(detail) === selectedKey;
   const currentMaterial = hasSelectedDetail ? detail : selectedMaterial;
   const reportPage = hasSelectedDetail ? mdPage : null;
@@ -510,11 +418,6 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
     return groups.filter(g => g.items.length > 0);
   }, [currentSnapshot?.toc]);
 
-  const relatedCatalogEntry = useMemo(() => {
-    if (!tableDetail || !briefData?.brief) return null;
-    return briefData.brief.tableCatalog.find(entry => entry.tableId === tableDetail.table.tableId) ?? null;
-  }, [tableDetail, briefData?.brief]);
-
   function copyCsv() {
     if (!tableDetail?.csv) return;
     void navigator.clipboard?.writeText(tableDetail.csv).then(() => {
@@ -522,16 +425,6 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
       setTimeout(() => setCopiedTable(copied => copied === tableDetail ? null : copied), 1500);
     });
   }
-
-  const renderCitations = (ids: string[]) => ids.length ? (
-    <span className="fm2-cite-list">
-      {ids.map(id => (
-        <button key={id} type="button" className="fm2-cite-btn" title={`跳转到 L1 来源 ${id}`} onClick={() => jumpToSource(id)}>
-          {id}
-        </button>
-      ))}
-    </span>
-  ) : null;
 
   const renderExtractionTodo = (material: Exclude<MaterialState, { status: "ready" }>, notice?: string) => {
     const files: MaterialExtractFile[] = Array.isArray(material.files) ? material.files : [];
@@ -601,7 +494,6 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
     );
   };
 
-  const briefState = briefData?.state ?? null;
   return (
     <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[15rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:gap-x-6">
       <nav aria-label="财报文件" className="min-w-0 border-b border-border pb-3 lg:sticky lg:top-6 lg:row-span-2 lg:border-r lg:border-b-0 lg:pr-4 lg:pb-0">
@@ -630,10 +522,10 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
       <div className="flex min-w-0 flex-wrap items-center gap-3 lg:col-start-2">
         <Button type="button" variant={blockedOnly ? "secondary" : "ghost"} aria-pressed={blockedOnly} onClick={() => setBlockedOnly(v => !v)}>仅显示阻塞</Button>
         <Button type="button" variant="ghost" onClick={() => setRefresh(n => n + 1)}>刷新</Button>
-        {layer === "l1" && <Button type="button" variant="outline" disabled={actionBusy} onClick={() => void syncCompany(ticker)}>拉取材料</Button>}
+        <Button type="button" variant="outline" disabled={actionBusy} onClick={() => void syncCompany(ticker)}>拉取材料</Button>
         {error && <p className="basis-full" role="alert">{error}</p>}
       </div>
-      <section className="ra-detail lg:col-start-2 xl:data-[reader=markdown]:overflow-visible!" data-reader={tab} aria-label="L1/L2 财报材料检查区">
+      <section className="ra-detail lg:col-start-2 xl:data-[reader=markdown]:overflow-visible!" data-reader={tab} aria-label="财报原始材料检查区">
         {!currentMaterial ? (
           <p className="bs-empty">{materials ? "没有符合筛选条件的财报。" : "正在加载财报…"}</p>
         ) : (
@@ -648,196 +540,12 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
               </div>
             </div>
 
-            {layer === "l1" && <div className="flex flex-wrap gap-2" role="group" aria-label="L1 视图">
+            <div className="flex flex-wrap gap-2" role="group" aria-label="视图">
               <Button variant={tab === "markdown" ? "secondary" : "ghost"} aria-pressed={tab === "markdown"} onClick={() => setTab("markdown")}>原文 Markdown</Button>
               <Button variant={tab === "tables" ? "secondary" : "ghost"} aria-pressed={tab === "tables"} onClick={() => setTab("tables")}>数据表格</Button>
-            </div>}
+            </div>
 
             {actionNote && <div className="fm2-badge ready">{actionNote}</div>}
-
-            {tab === "brief" && (
-              <div className="fm2-panel">
-                {currentMaterial.status !== "ready" ? (
-                  renderExtractionTodo(currentMaterial, "L1 原始材料尚未就绪，需先完成 L1 提取后才能启动 L2 事实卡片抽取。")
-                ) : !briefState ? (
-                  <div className="fm2-card" role="status">
-                    <div className="fm2-todo-head">
-                      <div className="fm2-todo-head-left">
-                        <span className="fm2-badge preparing">L2 状态：加载中…</span>
-                        <span className="fm2-meta">正在读取 L2 事实卡片状态…</span>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <div className="fm2-bar">
-                      <div className="fm2-meta">
-                        <span className={`fm2-badge ${briefState.status === "ready" ? "ready" : briefState.status === "running" ? "preparing" : briefState.status === "failed" ? "blocked" : ""}`}>
-                          L2 状态：{BRIEF_STATUS_LABEL[briefState.status]}
-                        </span>
-                        {briefState.status === "running" && <span>Run: <code>{briefState.runId}</code> · 模型 {briefState.model}</span>}
-                        {briefState.status === "ready" && (
-                          <>
-                            <span>模型：<strong>{briefState.model}</strong></span>
-                            <span>指标 {briefState.metricsCount} · 信号 {briefState.signalsCount} · 表格描述 {briefState.tablesDescribed}</span>
-                            {briefState.inputTokens !== undefined && <span>Tokens：{briefState.inputTokens.toLocaleString()} / {briefState.outputTokens?.toLocaleString() ?? "—"}</span>}
-                            {briefState.durationMs !== undefined && <span>耗时 {(briefState.durationMs / 1000).toFixed(1)}s</span>}
-                          </>
-                        )}
-                      </div>
-                      <div className="fm2-actions">
-                        <button
-                          type="button"
-                          className="fm2-btn primary"
-                          disabled={briefBusy || briefState.status === "running"}
-                          onClick={() => void triggerBrief(briefState.status === "ready")}
-                        >
-                          {briefState.status === "running" ? "L2 抽取中…" : briefState.status === "ready" ? "重新生成 L2" : "启动 L2 抽取"}
-                        </button>
-                        {briefData?.brief && (
-                          <>
-                            <button type="button" className="fm2-btn" onClick={() => downloadBrief("md")}>下载 brief.md</button>
-                            <button type="button" className="fm2-btn" onClick={() => downloadBrief("json")}>下载 brief.json</button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-
-                    {briefState.status === "failed" && (
-                      <div className="fm2-card">
-                        <strong>L2 抽取失败</strong>
-                        <p className="fm2-meta">{briefState.error}</p>
-                      </div>
-                    )}
-
-                    {briefData?.brief ? (
-                      <>
-                        <div className="fm2-filters" role="group" aria-label="L2 视图模式">
-                          <button type="button" className="fm2-filter-pill" aria-pressed={briefView === "structured"} onClick={() => setBriefView("structured")}>结构化核对视图</button>
-                          <button type="button" className="fm2-filter-pill" aria-pressed={briefView === "markdown"} onClick={() => setBriefView("markdown")}>brief.md</button>
-                          <button type="button" className="fm2-filter-pill" aria-pressed={briefView === "json"} onClick={() => setBriefView("json")}>brief.json</button>
-                        </div>
-
-                        {briefView === "structured" && (
-                          <div className="flex min-w-0 flex-col gap-8">
-                            <div className="flex min-w-0 flex-col gap-3">
-                              <h3 className="text-base font-semibold">核心主线</h3>
-                              <div className="fm2-meta" style={{ marginBottom: 8 }}>
-                                <span>覆盖期末：<strong>{briefData.brief.disclosureMeta.coveredPeriodEnd ?? "—"}</strong></span>
-                                <span>财季：<strong>{briefData.brief.disclosureMeta.fiscalPeriod ?? "—"}</strong></span>
-                                <span>类型：<strong>{briefData.brief.disclosureMeta.disclosureKind}</strong></span>
-                                <span>货币：<strong>{briefData.brief.disclosureMeta.currency ?? "—"}</strong></span>
-                                {briefData.brief.invalidSourceIdsDropped > 0 && (
-                                  <span>已剔除无效引用：{briefData.brief.invalidSourceIdsDropped}</span>
-                                )}
-                              </div>
-                              <p style={{ margin: "0 0 8px", fontWeight: 600, fontSize: 14 }}>{briefData.brief.headline}</p>
-                              <ul className="fm2-brief-list">
-                                {briefData.brief.keyTakeaways.map((item, idx) => (
-                                  <li key={idx}>{item.text}{renderCitations(item.sourceIds)}</li>
-                                ))}
-                              </ul>
-                            </div>
-
-                            {briefData.brief.metrics.length > 0 && (
-                              <div className="flex min-w-0 flex-col gap-3">
-                                <h3 className="text-base font-semibold">财务与分部指标 ({briefData.brief.metrics.length})</h3>
-                                <div className="min-w-0">
-                                  <Table className="min-w-[56rem] table-fixed">
-                                    <TableHeader>
-                                      <TableRow>
-                                        <TableHead className="w-52">指标</TableHead><TableHead>分部</TableHead><TableHead className="w-32">报告期</TableHead><TableHead>标准期</TableHead><TableHead className="w-28">数值</TableHead><TableHead>口径</TableHead><TableHead>YoY</TableHead><TableHead>QoQ</TableHead><TableHead className="w-40">L1 溯源</TableHead>
-                                      </TableRow>
-                                    </TableHeader>
-                                    <TableBody>
-                                      {briefData.brief.metrics.map((m, idx) => (
-                                        <TableRow key={idx}>
-                                          <TableCell className="align-top whitespace-normal break-words"><strong>{m.name}</strong>{m.note ? <div className="fm2-meta">{m.note}</div> : null}</TableCell>
-                                          <TableCell className="align-top whitespace-normal break-words">{m.segment ?? "—"}</TableCell>
-                                          <TableCell className="align-top whitespace-normal break-words">{m.period}</TableCell>
-                                          <TableCell className="align-top whitespace-normal break-words">{m.calendarPeriod ?? "—"}</TableCell>
-                                          <TableCell className="align-top whitespace-normal break-words">{m.unit ? `${m.value} (${m.unit})` : m.value}</TableCell>
-                                          <TableCell className="align-top whitespace-normal break-words">{m.basis}</TableCell>
-                                          <TableCell className="align-top whitespace-normal break-words">{m.yoy ?? "—"}</TableCell>
-                                          <TableCell className="align-top whitespace-normal break-words">{m.qoq ?? "—"}</TableCell>
-                                          <TableCell className="align-top whitespace-normal [&_button]:max-w-full [&_button]:truncate">{renderCitations(m.sourceIds)}</TableCell>
-                                        </TableRow>
-                                      ))}
-                                    </TableBody>
-                                  </Table>
-                                </div>
-                              </div>
-                            )}
-
-                            {briefData.brief.guidanceAndChanges.length > 0 && (
-                              <div className="flex min-w-0 flex-col gap-3">
-                                <h3>业绩指引、CapEx 与口径变更 ({briefData.brief.guidanceAndChanges.length})</h3>
-                                <ul className="fm2-brief-list">
-                                  {briefData.brief.guidanceAndChanges.map((item, idx) => (
-                                    <li key={idx}>
-                                      <strong>{item.topic}</strong>：{item.summary}
-                                      {item.quantitativeTerms ? `（${item.quantitativeTerms}）` : ""}
-                                      {renderCitations(item.sourceIds)}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-
-                            {briefData.brief.risksAndFootnotes.length > 0 && (
-                              <div className="flex min-w-0 flex-col gap-3">
-                                <h3>附注风险与表外条款 ({briefData.brief.risksAndFootnotes.length})</h3>
-                                <ul className="fm2-brief-list">
-                                  {briefData.brief.risksAndFootnotes.map((item, idx) => (
-                                    <li key={idx}>
-                                      <strong>{item.topic}</strong>：{item.summary}
-                                      {item.quantitativeTerms ? `（${item.quantitativeTerms}）` : ""}
-                                      {renderCitations(item.sourceIds)}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-
-                            {briefData.brief.industrySignals.length > 0 && (
-                              <div className="flex min-w-0 flex-col gap-3">
-                                <h3>行业横向信号 ({briefData.brief.industrySignals.length})</h3>
-                                <ul className="fm2-brief-list">
-                                  {briefData.brief.industrySignals.map((item, idx) => (
-                                    <li key={idx}>
-                                      <span className="fm2-badge" style={{ marginRight: 6 }}>{item.dimension} · {item.stance}</span>
-                                      {item.summary}
-                                      {renderCitations(item.sourceIds)}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        {briefView === "markdown" && (
-                          <div className="fm2-content fm2-report-scroll">
-                            <Suspense fallback={<p className="bs-empty" role="status">正在渲染 brief.md…</p>}>
-                              <FilingMarkdown text={briefData.markdown ?? ""} />
-                            </Suspense>
-                          </div>
-                        )}
-
-                        {briefView === "json" && (
-                          <pre className="fm2-pre">{JSON.stringify(briefData.brief, null, 2)}</pre>
-                        )}
-                      </>
-                    ) : briefState.status === "idle" ? (
-                      <div className="fm2-card">
-                        <strong>尚未生成 L2 事实卡片</strong>
-                        <p className="fm2-meta">点击右上角「启动 L2 抽取」，将整份 L1 财报（主报 + 附件 + 表格）一次性送入 DeepSeek 生成标准化 L2 卡片并回填表格目录。</p>
-                      </div>
-                    ) : null}
-                  </>
-                )}
-              </div>
-            )}
 
             {tab === "markdown" && (
               <div className="fm2-panel xl:overflow-visible!">
@@ -967,7 +675,6 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
                           {tableDetail.table.description && (
                             <p className="fm2-meta" style={{ marginTop: 0 }}>
                               {tableDetail.table.description}
-                              {relatedCatalogEntry?.relatedSourceIds.length ? renderCitations(relatedCatalogEntry.relatedSourceIds) : null}
                             </p>
                           )}
                           <div className="min-w-0">

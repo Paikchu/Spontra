@@ -11,7 +11,7 @@ import type { ValueUnit } from "../../lib/findings-runtime.ts";
 import { chartHeight, compilePoints, type PointSeries } from "../publishing/lens/compile.ts";
 import { renderChartSvg } from "../publishing/lens/render.ts";
 import { factText, periodText } from "./filing-facts.ts";
-import { readMaterialBrief, readMaterialSnapshot, getFilingMaterial, listFilingMaterials, requestFilingMaterial } from "../filing-material";
+import { readMaterialSnapshot, getFilingMaterial, listFilingMaterials, requestFilingMaterial } from "../filing-material";
 import { readFilingMarkdown, findFilingTables, readFilingTable, searchFilingMarkdown, sourceText, filingMaterialMeta, withPreparedMaterialReadCache } from "../filing-material/read.ts";
 import { readFilingReadable } from "../filing-material/readable.ts";
 import { createAnalysisOperations, type AnalysisEnv } from "../../operations.ts";
@@ -22,6 +22,7 @@ import { registerSource, type ComposerState } from "../publishing/artifact/docum
 import { computedText, countUnitConflict, factLine, factSourceText, namesIn, replayComputed, type Computed, type StoredFact, type FactQuery } from "./facts.ts";
 import { excerpts, transcripts } from "./research.ts";
 import { sha256 } from "../../lib/sha256.ts";
+import type { FilingCardHighlight, FilingHighlightSignal, FilingOverallSignal } from "./report-contract.ts";
 
 export type Evidence = { id: string; section: string; ordinal: number; statement: string; quote: string; facts: string[]; origin: "session" };
 const evidenceHash = (entry: Evidence) => sha256(JSON.stringify(entry, (_key, value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value));
@@ -31,13 +32,14 @@ export type InvestmentChain = { modelAnchor?: {version:string;driver:string}; id
 export type PeriodicState = {
   investmentChains?: InvestmentChain[];
   impactComputations?: Record<string, ImpactCalculation>;
+  reportCard?: { overallSignal: FilingOverallSignal | null; highlights: FilingCardHighlight[] };
   leads: Lead[]; evidence: Evidence[]; computed: Record<string, Computed>;
   facts: Record<string, { text: string; value: number; unit?: string }>; texts: Record<string, string>;
-  materials: MaterialRef[]; markdownRead: boolean; tablesFound: boolean; tablesRead: string[]; charted?: string[];
+  materials: MaterialRef[]; markdownRead: boolean; incomingRead?: boolean; tablesFound: boolean; tablesRead: string[]; charted?: string[];
   chartRefs?: Record<string, string[]>;
   semanticAuditReceipt?: { digest: string | null; key: string | null; verdict: "pass" | "fail" | "unavailable"; complete: boolean };
 };
-export const openPeriodic = (): PeriodicState => ({ leads: [], evidence: [], computed: {}, facts: {}, texts: {}, materials: [], markdownRead: false, tablesFound: false, tablesRead: [] });
+export const openPeriodic = (): PeriodicState => ({ leads: [], evidence: [], computed: {}, facts: {}, texts: {}, materials: [], markdownRead: false, incomingRead: false, tablesFound: false, tablesRead: [] });
 type State = { composer: ComposerState; read?: string[]; periodic?: PeriodicState };
 export const PERIODIC_BLOCKS = ["summary", "highlights", "risks", "overlooked", "versus-prior", "what-to-watch"] as const;
 const FACT_ID = /^f[0-9a-f]{14}$/;
@@ -49,7 +51,7 @@ const str = (v: unknown) => typeof v === "string" ? v.trim() : typeof v === "num
 const object = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object" as const, properties, required });
 const strings = { type: "array", items: { type: "string" } };
 
-export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker: string; filing: SecFiling; snapshot: MaterialSnapshot; expectations?: FilingExpectations; priorSnapshots?: MaterialSnapshot[]; companionAccessions?: ReadonlySet<string>; runId: string; flags?: Array<{ rule: string; level: string; metric: string; value: unknown }> }): {
+export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker: string; filing: SecFiling; snapshot: MaterialSnapshot; expectations?: FilingExpectations; priorSnapshots?: MaterialSnapshot[]; companionAccessions?: ReadonlySet<string>; isEvolution?: boolean; incomingAccessions?: ReadonlySet<string>; runId: string; flags?: Array<{ rule: string; level: string; metric: string; value: unknown }> }): {
   tools: AnyTool<S>[]; restore(state: S): Promise<void>; resolve(id: string, state: S): Promise<boolean>;
   figure(id: string, state: S): Promise<number[] | null>;
   read(id: string, state: S): { title: string; text: string } | null;
@@ -59,6 +61,11 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
   const db = deps.env.DB!;
   const accession = filing.accessionNumber;
   const p = (state: S) => state.periodic ??= openPeriodic();
+  const markIncomingRead = (state: S, acc: string) => {
+    if (!deps.incomingAccessions || deps.incomingAccessions.has(acc) || acc === accession) {
+      p(state).incomingRead = true;
+    }
+  };
   const snapshots = new Map<string, MaterialSnapshot>();
   const indexedFacts = new Map<string, StoredFact & { form: string; filedAt: string; material: MaterialRef; original: MaterialSnapshot["facts"][number] }>();
   const addSnapshot = (material: MaterialSnapshot) => {
@@ -178,7 +185,10 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
     catch (error) { return error instanceof Error ? error.message : String(error); }
   };
   const activeRefs = (state: S) => {
-    const refs = new Set((p(state).investmentChains ?? []).flatMap(chain => [...chain.computationRefs ?? [], ...chain.sourceIds ?? []]));
+    const refs = new Set([
+      ...(p(state).investmentChains ?? []).flatMap(chain => [...chain.computationRefs ?? [], ...chain.sourceIds ?? []]),
+      ...(p(state).reportCard?.highlights.flatMap(h => h.sourceIds ?? []) ?? []),
+    ]);
     const charts = new Set<string>();
     for (const block of state.composer.blocks) {
       for (const id of block.sources) refs.add(id);
@@ -224,21 +234,6 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
     },
   });
   const tools: AnyTool<S>[] = [impact,
-    handTool<S>({
-      name: "read_filing_brief",
-      description: "Read the structured L2 brief (headline, key takeaways, standardized metrics, guidance/CapEx changes, footnote risks, industry signals, and table catalog) for this filing or a same-quarter companion filing (e.g. 8-K earnings release + 10-Q). Use it first for cross-source orientation, then verify every cited number and quote directly in L1 via read_filing_markdown, read_filing_table, or query_facts.",
-      input_schema: object({
-        accession: { type: "string", description: "Optional accession number; defaults to the primary filing. Pass a companion accession from quarterBundle to inspect same-quarter 8-K / 10-Q briefs." },
-        format: { type: "string", enum: ["markdown", "json"], description: "Output format (default markdown)." },
-      }),
-    }, async (args, state) => {
-      const target = await pick(str(args.accession), state);
-      const res = await readMaterialBrief(deps.env, target.ref);
-      if (!res.brief) return ok(JSON.stringify({ available: false, ref: target.ref, status: res.state.status, note: "No L2 brief generated yet; read L1 Markdown and CSV tables directly." }));
-      const fmt = str(args.format) === "json" ? "json" : "markdown";
-      if (fmt === "json") return ok(JSON.stringify({ available: true, ref: target.ref, brief: res.brief }));
-      return ok(`${JSON.stringify({ available: true, ref: target.ref })}\n\n${res.markdown ?? ""}`);
-    }),
     handTool<S>({ name: "financial_movers", description: "Rank comparable columns of the three primary statements within their unit, accounting duration and end dates. Each value has its original fact id. Null relative change means the denominator or sign makes a growth percentage misleading.", input_schema: object({}) },
       () => ok(JSON.stringify(financialMovers(snapshot)))),
     handTool<S>({ name: "diff_prior_filing", description: "Find non-identical paragraphs in a named section of this and the frozen earlier filing. Open the anchors to decide what changed. Candidate comparisons do not establish deletions.", input_schema: object({section:{type:"string",enum:comparisonSections},cursor:{type:"integer",minimum:0}},["section"]) },
@@ -279,6 +274,55 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
         p(state).investmentChains = [...(p(state).investmentChains ?? []).filter(c => c.id !== chain.id), chain];
         return ok(JSON.stringify(chain));
       }),
+    handTool<S>({
+      name: "set_report_card",
+      description: "Record the feed card's overall directional leaning and 2-4 concise, source-grounded key points (3 recommended) before calling finish. overallDirection is 'up' (green arrows), 'down' (red arrows), or 'neutral' (no arrow). overallStrength (1-3) sets the arrow count when up/down. Each highlight has signal ('risk' | 'positive' | 'negative' | 'neutral'), a tight single-line text without the company name, and verified sourceIds.",
+      input_schema: object({
+        overallDirection: { type: "string", enum: ["up", "down", "neutral"] },
+        overallStrength: { type: "integer", enum: [1, 2, 3] },
+        highlights: {
+          type: "array",
+          minItems: 2,
+          maxItems: 4,
+          items: object({
+            signal: { type: "string", enum: ["positive", "negative", "risk", "neutral"] },
+            text: { type: "string" },
+            sourceIds: strings,
+          }, ["signal", "text", "sourceIds"]),
+        },
+      }, ["overallDirection", "highlights"]),
+    }, async (args, state) => {
+      const direction = str(args.overallDirection);
+      if (!["up", "down", "neutral"].includes(direction)) return fail("overallDirection must be 'up', 'down', or 'neutral'.");
+      let overallSignal: FilingOverallSignal | null = null;
+      if (direction === "up" || direction === "down") {
+        const rawStrength = Number(args.overallStrength);
+        if (![1, 2, 3].includes(rawStrength)) return fail("overallStrength must be 1, 2, or 3 when overallDirection is 'up' or 'down'.");
+        overallSignal = { direction, strength: rawStrength as 1 | 2 | 3 };
+      }
+      const rawHighlights = list(args.highlights) as Array<Record<string, unknown>>;
+      if (rawHighlights.length < 2 || rawHighlights.length > 4) return fail("Provide between 2 and 4 highlights (3 recommended).");
+      const validSignals = new Set<FilingHighlightSignal>(["positive", "negative", "risk", "neutral"]);
+      const highlights: FilingCardHighlight[] = [];
+      const allSourceIds: string[] = [];
+      for (const [idx, item] of rawHighlights.entries()) {
+        const signal = str(item?.signal) as FilingHighlightSignal;
+        const text = str(item?.text).replace(/\s+/g, " ");
+        const sourceIds = list(item?.sourceIds).map(str).filter(Boolean);
+        if (!validSignals.has(signal)) return fail(`Highlight ${idx + 1}: signal must be positive, negative, risk, or neutral.`);
+        if (!text || text.length > 220) return fail(`Highlight ${idx + 1}: text must be non-empty and at most 220 characters.`);
+        if (!sourceIds.length) return fail(`Highlight ${idx + 1}: provide at least one verified sourceId.`);
+        for (const id of sourceIds) {
+          if (!state.composer.sources[id] && !await resolve(id, state)) return fail(`Highlight ${idx + 1}: unknown evidence source ${id}. Read and register it first.`);
+        }
+        allSourceIds.push(...sourceIds);
+        highlights.push({ signal, text, sourceIds });
+      }
+      const unitIssue = computationIssue(state, allSourceIds);
+      if (unitIssue) return fail(unitIssue);
+      p(state).reportCard = { overallSignal, highlights };
+      return ok(JSON.stringify(p(state).reportCard));
+    }),
     handTool<S>({ name: "read_filing_markdown", description: "Read fixed prepared filing materials. view readable returns verbatim paragraph/image text with exact duplicate aliases, the original document directory and CSV table references; follow nextCursor and read needed CSV/facts with their existing tools. It omits technical code bodies explicitly, never summarizes, and does not claim the entire raw filing was read. view raw (the default) preserves the complete original Markdown and raw anchors/cursors. accession selects a prepared earlier filing.",
       input_schema: object({ accession: { type: "string" }, view: { type: "string", enum: ["raw", "readable"], description: "raw is the default. Keep the same view when continuing its cursor." }, anchor: { type: "string", description: "Readable source id, or an original material-section anchor with view raw." }, cursor: { type: "string", description: "Copy nextCursor from the same view. Numeric byte cursors belong to raw; readable cursors include the material version." }, maxChars: { type: "number" } }) },
       async (args, state) => {
@@ -292,11 +336,13 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
             await resolve(entry.sourceId, state, readEnv);
           }
           if (material.ref.accession === accession && page.coverage.pageTextSources > 0) p(state).markdownRead = true;
+          markIncomingRead(state, material.ref.accession);
           return ok(JSON.stringify(page));
         }
         const page = await readFilingMarkdown(deps.env, material, { ...(str(args.anchor) ? { anchor: str(args.anchor) } : {}), ...(str(args.cursor) ? { cursor: str(args.cursor) } : {}), ...(Number(args.maxChars) > 0 ? { maxChars: Math.min(48_000, Number(args.maxChars)) } : {}) });
         for (const id of page.blockIds) await resolve(id, state);
         if (material.ref.accession === accession) p(state).markdownRead = true;
+        markIncomingRead(state, material.ref.accession);
         return ok(`${JSON.stringify({ material: page.ref, view: "raw", nextCursor: page.nextCursor, sources: page.blockIds })}\n\n${page.text}`);
       }),
     handTool<S>({ name: "find_filing_tables", description: "Find the filing's standalone CSV tables by title or description. Each result names a tableId, contents, periods and source. Read the needed tables with read_filing_table.",
@@ -305,6 +351,7 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
         const material = await pick(str(args.accession), state);
         const found = findFilingTables(material, { name: str(args.name), description: str(args.description), cursor: str(args.cursor) || undefined });
         if (material.ref.accession === accession) p(state).tablesFound = true;
+        markIncomingRead(state, material.ref.accession);
         return ok(JSON.stringify({ ref: material.ref, tables: found.tables.map(t => ({ tableId: t.tableId, name: t.title, description: t.description, filename: t.filename, unit: t.table.unit, reportDate: t.reportDate, source: t.sourceUrl })), nextCursor: found.nextCursor }));
       }),
     handTool<S>({ name: "read_filing_table", description: "Read an archived CSV table with units, periods, notes, source and the fact ids used by compute. Continue with nextCursor for every row. The CSV and its source metadata belong to the same fixed material version.",
@@ -319,6 +366,7 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
         const facts = material.facts.filter(f => (f.passageId === block?.id || f.passageId === result.table.tableId) && (f.row === null || (f.row >= start && f.row < end)));
         for (const fact of facts) await resolve(fact.factId, state);
         if (material.ref.accession === accession) p(state).tablesRead = [...new Set([...p(state).tablesRead, result.table.tableId])];
+        markIncomingRead(state, material.ref.accession);
         return ok(`${JSON.stringify({ ref: result.ref, tableId: result.table.tableId, sourceId: result.sourceId, rowStart: result.rowStart, rowEnd: result.rowEnd, columns: result.columns, cellReference: result.cellReference, filename: result.table.filename, description: result.table.description, unit: result.table.table.unit, notes: result.table.table.notes, source: result.table.sourceUrl, nextCursor: result.nextCursor })}\n\n${result.csv}\n\n${facts.map(f => countUnitConflict(f) ?? `${f.factId} row ${f.row} col ${f.col} = ${f.value} ${f.unit}`).join("\n")}`);
       }),
     handTool<S>({ name: "grep", description: "Search the fixed filing Markdown by words or phrases. Returns block anchors to read with read_filing_markdown. scope earlier or all searches prepared earlier materials too.",
@@ -334,6 +382,7 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
         const matches: Array<{ accession: string; version: string; anchor: string; title: string; chars: number }> = [];
         for (; index < materials.length; index++) {
           const material = materials[index]!;
+          markIncomingRead(state, material.ref.accession);
           const found = await searchFilingMarkdown(deps.env, material, { query: terms.join(" "), cursor: blockCursor, limit: 20 - matches.length });
           matches.push(...found.matches.map(match => ({ accession: material.ref.accession, version: material.ref.version, ...match })));
           if (found.nextCursor) return ok(JSON.stringify({ matches, nextCursor: `${index}:${found.nextCursor}` }));
@@ -541,9 +590,11 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
       const unitIssue = impactPrecheck(state);
       if (unitIssue) return unitIssue;
       if (!s.investmentChains?.length) return "Record at least one supported assumption-to-financial-impact chain with record_investment_impact. A specific unquantifiable gap is a valid result; do not invent a price.";
-      if (!s.markdownRead) return "Read this filing with read_filing_markdown before finishing.";
-      if (snapshot.tables.length && !s.tablesFound) return "Use find_filing_tables to confirm the relevant CSV by its table name or description before finishing.";
-      if (snapshot.tables.length && !s.tablesRead.length) return "Find and read the relevant archived CSV with find_filing_tables and read_filing_table before finishing.";
+      if (!s.reportCard || s.reportCard.highlights.length < 2) return "Call set_report_card before finishing to record the overall directional signal and 2-4 source-grounded key points for the feed card.";
+      if (deps.isEvolution && !s.incomingRead) return "Read the newly arrived source material before updating or confirming the existing Artifact.";
+      if (!s.markdownRead && !(deps.isEvolution && s.incomingRead)) return "Read this filing with read_filing_markdown before finishing.";
+      if (!deps.isEvolution && snapshot.tables.length && !s.tablesFound) return "Use find_filing_tables to confirm the relevant CSV by its table name or description before finishing.";
+      if (!deps.isEvolution && snapshot.tables.length && !s.tablesRead.length) return "Find and read the relevant archived CSV with find_filing_tables and read_filing_table before finishing.";
       const open = s.leads.filter(l => l.priority === "high" && !l.verdict);
       return open.length ? `these high-priority leads are not closed: ${open.map(l => l.id).join(", ")}. Close each with close_lead (highlight, risk, nothing unusual, or open with what is missing)` : null;
     },
@@ -560,7 +611,7 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
       for (const l of s.leads) verdicts[l.verdict ?? "not closed"] = (verdicts[l.verdict ?? "not closed"] ?? 0) + 1;
       const sources: Record<string, number> = {};
       for (const l of s.leads) sources[l.source] = (sources[l.source] ?? 0) + 1;
-      return { investmentChains: s.investmentChains ?? [], material: snapshot.ref, reading: snapshot.coverage, tablesRead: s.tablesRead, leads: { total: s.leads.length, high: s.leads.filter(l => l.priority === "high").length, highOpen: s.leads.filter(l => l.priority === "high" && !l.verdict).length, verdicts, sources },
+      return { investmentChains: s.investmentChains ?? [], reportCard: s.reportCard ?? null, material: snapshot.ref, reading: snapshot.coverage, tablesRead: s.tablesRead, leads: { total: s.leads.length, high: s.leads.filter(l => l.priority === "high").length, highOpen: s.leads.filter(l => l.priority === "high" && !l.verdict).length, verdicts, sources },
         notes: { total: s.evidence.length, session: s.evidence.filter(e => e.origin === "session").length }, computed: Object.keys(s.computed).length, factsCited: Object.keys(s.facts).length, charts: s.charted ?? [] };
     },
   };

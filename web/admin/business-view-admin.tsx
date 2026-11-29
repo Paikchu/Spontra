@@ -14,7 +14,7 @@ import { CompanyReports } from "./company-reports";
 import { AppBusiness, AppStatements, AppStream, AppValuation } from "./app-publications";
 import { addressTicker } from "./address-ticker";
 
-export type Section = "valuation" | "stream" | "business" | "financials" | "company" | "l1" | "l2" | "benchmark" | "directory" | "models" | "messages";
+export type Section = "valuation" | "stream" | "business" | "financials" | "company" | "l1" | "benchmark" | "directory" | "models" | "messages";
 type Page = { path: string; title: string; global?: true };
 const PAGES: Record<Section, Page> = {
   valuation: { path: "/admin/valuation", title: "估值" },
@@ -22,15 +22,14 @@ const PAGES: Record<Section, Page> = {
   business: { path: "/admin/business", title: "业务地图" },
   financials: { path: "/admin/financials", title: "财务报表" },
   company: { path: "/admin/company", title: "公司" },
-  l1: { path: "/admin/l1", title: "L1 原始文件" },
-  l2: { path: "/admin/l2", title: "L2 原始文件" },
+  l1: { path: "/admin/l1", title: "原始文件" },
   benchmark: { path: "/admin/benchmark", title: "报告评测" },
   directory: { path: "/admin/directory", title: "数据与生成控制", global: true },
   models: { path: "/admin/models", title: "模型配置", global: true },
   messages: { path: "/admin/messages", title: "消息与运维", global: true },
 };
 export const THEME_KEY = "businessview-admin-theme";
-const legacy: Record<string, Section> = { "/admin/business-map": "company", "/admin/whitelist": "directory", "/admin/companies": "company", "/admin/library": "l1", "/admin/filings": "l1", "/admin/findings": "valuation" };
+const legacy: Record<string, Section> = { "/admin/business-map": "company", "/admin/whitelist": "directory", "/admin/companies": "company", "/admin/library": "l1", "/admin/filings": "l1", "/admin/l2": "l1", "/admin/findings": "valuation" };
 
 function fromLocation() {
   const { pathname, search } = window.location;
@@ -81,7 +80,7 @@ export function BusinessViewAdmin() {
       : section === "business" ? <AppBusiness ticker={ticker}><BusinessSegments {...auth} companyTicker={ticker}/></AppBusiness>
       : section === "financials" ? <AppStatements ticker={ticker}><FinancialMaintenance {...auth} companyTicker={ticker}/></AppStatements>
       : section === "company" ? <BusinessMapCompanies {...auth} companyTicker={ticker}/>
-      : section === "l1" || section === "l2" ? <FilingMaterials {...auth} ticker={ticker} layer={section} accession={params.get("accession") ?? ""} source={params.get("source") ?? undefined} onOpenL1={(accession, source) => go("l1", ticker, new URLSearchParams({ accession, source }))}/>
+      : section === "l1" ? <FilingMaterials {...auth} ticker={ticker} accession={params.get("accession") ?? ""} source={params.get("source") ?? undefined}/>
       : section === "benchmark" ? <ReportBenchmark ticker={ticker}/>
       : section === "directory" ? <BusinessMapCompanies {...auth} onOpenCompany={symbol => go("company", symbol)}/>
       : section === "models" ? <AiModels {...auth}/>
@@ -93,7 +92,7 @@ export function BusinessViewAdmin() {
       <div className="min-w-0 px-4 py-6 md:px-8 md:py-8 xl:px-12">
         <header className="mb-6 flex min-w-0 items-center gap-3"><AdminMobileNavigation/><h1 className="text-lg! leading-7! font-semibold! tracking-normal!">{page.global || !ticker ? page.title : `${ticker} · ${page.title}`}</h1></header>
         {error && <p role="alert" className="mb-4 text-sm">{error}</p>}
-        <div key={`${section}:${page.global ? "" : ticker}:${section === "l1" || section === "l2" ? search : ""}`} className="ra-main" data-section={section}>
+        <div key={`${section}:${page.global ? "" : ticker}:${section === "l1" ? search : ""}`} className="ra-main" data-section={section}>
           {content ?? <p className="text-sm text-muted-foreground">请选择公司</p>}
         </div>
       </div>

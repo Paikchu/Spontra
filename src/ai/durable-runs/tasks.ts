@@ -1,8 +1,6 @@
 import { runMaterialPilotChunk, type MaterialPilotChunk } from "../../domains/filing-material/pilot.ts";
 import { prepareFilingMaterial } from "../../domains/filing-material";
-import { executeMaterialBriefRun, type MaterialBriefParams } from "../../domains/filing-material/brief.ts";
 import type { MaterialFiling } from "../../domains/filing-material/contract.ts";
-import { aiToolEnvironment } from "../config.ts";
 import { executePublicResearchRun, type PublicResearchRunSpec } from "../../domains/public-research/generation.ts";
 import { companyPolicyEnvironment } from "../../domains/financials/data/company-policy.ts";
 import { assertFeatureTicker, type SecMemoryWorkflowParams } from "../../core.ts";
@@ -87,12 +85,6 @@ export const RUN_TASKS: Record<RunKind, Task> = {
       results.push({ accession: filing.accession, status });
     }
     return { ticker: params.ticker, results };
-  },
-  async MATERIAL_BRIEF_WORKFLOW(params: MaterialBriefParams, { env: raw, step }) {
-    return step.do("extract-material-brief", {
-      retries: { limit: 1, backoff: "constant", delay: 15_000 },
-      timeout: "15 minutes",
-    }, async () => executeMaterialBriefRun(await aiToolEnvironment(raw), params));
   },
   async PUBLIC_RESEARCH_WORKFLOW(params: PublicResearchRunSpec, { env, step, id }) {
     try { return await executePublicResearchRun(params, durableSteps(step, env, id), env); }

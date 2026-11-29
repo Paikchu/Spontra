@@ -45,19 +45,21 @@ const RULES: Record<TranslatedResource, Rule> = {
   },
   // Events: the 8-K summary only; Form 4 footnotes, EDGAR descriptions and exhibits are filing text.
   events: { keys: set("headline", "label", "detail", "analystView"), skip: set("insider", "exhibits", "description", "items") },
-  // The filing list: each filing's summary (with its short report) and the analysis' changes, risks and guidance statements.
+  // The filing list: each filing's summary (with its short report and highlights) and topic titles, plus analysis changes/risks/guidance.
   filings: {
-    keys: set("headline", "label", "detail", "analystView", "report", "currentStatement", "priorStatement", "statement", "topicKey"),
+    keys: set("headline", "label", "detail", "analystView", "report", "currentStatement", "priorStatement", "statement", "topicKey", "text", "title"),
     skip: set("nodes", "discovery", "reader", "presentation", "publication", "keyMetrics", "dataQuality", "figures", "trends", "financialLens",
-      "marketSnapshot", "sourceMaterials", "fiscalPeriod", "earningsGroup", "company", "evidenceIds", "metricDeltas"),
+      "marketSnapshot", "sourceMaterials", "fiscalPeriod", "earningsGroup", "company", "evidenceIds", "metricDeltas",
+      "sources", "topicId", "topicKind", "artifactSubject", "canonicalAccession", "overallSignal", "periodEnd", "updatedAt", "reportText", "status", "signal"),
   },
-  // One filing's full report: every English sentence in the summary and the analysis, outside quotes, evidence and figures.
+  // One filing's full report: every English sentence in the summary, highlights, topic title, and analysis, outside quotes, evidence and figures.
   // The financial lens stays English: the reader matches its limitations against English patterns to decide what to show.
   filing: {
     prose: true,
     skip: set("quote", "quotes", "excerpt", "excerpts", "evidence", "evidenceIds", "discovery", "facts", "sourceMaterials", "figures", "trends",
       "financialLens", "keyMetrics", "publication", "latex", "url", "href", "src", "id", "nodeId", "metricKey", "metricKeys", "accessionNumber", "unit", "currency",
-      "fiscalPeriod", "earningsGroup", "company", "status", "type", "kind", "version", "form", "path", "filename", "dataQuality"),
+      "fiscalPeriod", "earningsGroup", "company", "status", "type", "kind", "version", "form", "path", "filename", "dataQuality",
+      "sources", "topicId", "topicKind", "artifactSubject", "canonicalAccession", "overallSignal", "periodEnd", "updatedAt", "reportText", "reportDate", "filingDate", "signal"),
   },
   "filing-impact": {
     keys: set("priorAssumption", "newEvidence", "revisedAssumption", "financialEffect", "valuationEffect", "missingInputs", "counterEvidence", "verification", "window", "label", "limitations", "rationale"),

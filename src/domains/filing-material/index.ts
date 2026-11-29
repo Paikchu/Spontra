@@ -8,15 +8,7 @@ export {
   materialStateKey,
   materialSnapshotKey,
   leaseKey,
-  getMaterialBriefState,
-  writeMaterialBriefState,
 } from "./store.ts";
-export {
-  readMaterialBrief,
-  executeMaterialBriefRun,
-  briefTableDescriptionMap,
-  type MaterialBriefParams,
-} from "./brief.ts";
 export type {
   MaterialRef,
   MaterialFiling,
@@ -25,7 +17,4 @@ export type {
   MaterialSnapshot,
   MaterialTable,
   MaterialBlock,
-  MaterialBrief,
-  MaterialBriefState,
-  MaterialBriefResponse,
 } from "./contract.ts";

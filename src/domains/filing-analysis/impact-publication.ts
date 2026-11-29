@@ -20,13 +20,14 @@ export async function saveFilingImpact(env: ArtifactStoreEnv, input: { spec: Fil
   const receipt = p.semanticAuditReceipt;
   if (!receipt?.complete || receipt.verdict !== "pass" || !receipt.digest || !receipt.key) throw new Error("A complete passing semantic receipt is required for filing impact publication");
   if (work.material.ticker !== spec.ticker || work.material.accession !== spec.filing.accessionNumber || work.material.version !== spec.material.version) throw new Error("Filing impact material mismatch");
-  const id = `filing-report:${spec.ticker}:${spec.filing.accessionNumber}`;
+  const subject = spec.artifactSubject ?? spec.filing.accessionNumber;
+  const id = `filing-report:${spec.ticker}:${subject}`;
   const row = await env.DB!.prepare("SELECT r2_key, created_at FROM analysis_artifact_versions WHERE artifact_id = ? AND version = ? AND hash = ?").bind(id, version, hash).first<{ r2_key: string; created_at: string }>();
   const object = row ? await env.SEC_FILINGS.get(row.r2_key) : null;
   if (!object) throw new Error("Filing impact source edition is unavailable");
   const stored = JSON.parse(await object.text()) as StoredArtifact;
   const doc = stored.document;
-  if (doc.kind !== "filing-report" || doc.ticker !== spec.ticker || doc.subject !== spec.filing.accessionNumber || doc.version !== version || stored.hash !== hash || await sha256(`${stored.html}\n${stored.css}`) !== hash) throw new Error("Filing impact source edition mismatch");
+  if (doc.kind !== "filing-report" || doc.ticker !== spec.ticker || doc.subject !== subject || doc.version !== version || stored.hash !== hash || await sha256(`${stored.html}\n${stored.css}`) !== hash) throw new Error("Filing impact source edition mismatch");
   const refs = new Set(p.investmentChains.flatMap(chain => [...chain.sourceIds, ...chain.computationRefs]));
   const visit = (ref: string) => {
     const inputs = [...Object.keys(p.computed[ref]?.inputs ?? {}), ...(p.impactComputations?.[ref]?.provenance?.inputs ?? []).map(input => input.sourceId)];
@@ -66,7 +67,7 @@ export async function saveFilingImpact(env: ArtifactStoreEnv, input: { spec: Fil
   };
   const resultId = `filing-impact:${await sha256(JSON.stringify(body))}`;
   const publication: FilingImpactPublication = { ...body, resultId };
-  const key = `filing-impacts/${spec.ticker}/${spec.filing.accessionNumber}/v${version}/${resultId.slice("filing-impact:".length)}.json`;
+  const key = `filing-impacts/${spec.ticker}/${subject.replace(/[^A-Za-z0-9._-]/g, "_")}/v${version}/${resultId.slice("filing-impact:".length)}.json`;
   await env.SEC_FILINGS.put(key, JSON.stringify(publication), { httpMetadata: { contentType: "application/json" } });
   // The pointer is insert-only. Concurrent or repeated work can never replace an edition's frozen result.
   await env.DB!.prepare("INSERT INTO sec_cache(cache_key,payload,fetched_at) VALUES(?,?,?) ON CONFLICT(cache_key) DO NOTHING").bind(pointerKey(id, version, hash), JSON.stringify({ resultId, key } satisfies Pointer), row!.created_at).run();

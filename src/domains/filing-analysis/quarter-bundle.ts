@@ -1,40 +1,145 @@
-import type { FilingReportBundleMeta, FilingReportSourceRef, FilingReportStage } from "./filings-contract.ts";
-import type { MaterialBrief, MaterialRef, MaterialSnapshot } from "../filing-material/contract.ts";
-import { listFilingMaterials, readMaterialBrief, readMaterialSnapshot } from "../filing-material";
+import type { FilingReportBundleMeta, FilingReportSourceRef, ReportTopicKind } from "./filings-contract.ts";
+import type { MaterialRef, MaterialSnapshot } from "../filing-material/contract.ts";
+import { listFilingMaterials, readMaterialSnapshot } from "../filing-material";
 import type { AnalysisEnv } from "../../operations.ts";
 import type { SecFiling } from "./sec/sec.ts";
 import { earningsReleasePeriod } from "./earnings-handoff.ts";
-import { transcripts } from "./research.ts";
 
 const PERIODIC_FORM = /^(?:10-Q|10-K|20-F|40-F)(?:\/A)?$/i;
 const AMENDMENT_FORM = /\/A$/i;
 const EARNINGS_FORM = /^(?:8-K|6-K)(?:\/A)?$/i;
 
-export type QuarterBriefSummary = {
-  accession: string;
+export type TopicSourceInput = {
+  sourceId: string;
   form: string;
-  filedAt: string;
+  filingDate: string;
   disclosureKind: FilingReportSourceRef["disclosureKind"];
-  headline: string;
-  keyTakeaways: Array<{ text: string; sourceIds: string[] }>;
-  metricsCount: number;
-  guidanceCount: number;
-  risksCount: number;
-  signalsCount: number;
-  tablesDescribed: number;
+  title?: string | null;
+  url?: string | null;
+  edgarUrl?: string | null;
+  text?: string;
+  material?: MaterialRef;
 };
 
 export type QuarterBundleSpec = {
   meta: FilingReportBundleMeta;
+  priorArtifactSubject: string | null;
+  priorVersion: number | null;
+  incomingSourceIds: string[];
   companionMaterials: MaterialRef[];
-  briefs: QuarterBriefSummary[];
+  externalSources?: TopicSourceInput[];
 };
 
-const quarterBundleKey = (ticker: string, periodEnd: string) => `filing-quarter-report:v1:${ticker}:${periodEnd}`;
-const quarterBundlePrefix = (ticker: string) => `filing-quarter-report:v1:${ticker}:`;
-const quarterAliasKey = (ticker: string, accession: string) => `filing-quarter-alias:v1:${ticker}:${accession}`;
+export type TopicBundleSpec = QuarterBundleSpec;
 
-function sameQuarterEnd(a: string, b: string): boolean {
+export const REPORT_TOPIC_PREFIX = "report-topic:v1:";
+export const LEGACY_QUARTER_BUNDLE_PREFIX = "filing-quarter-report:v1:";
+export const QUARTER_ALIAS_PREFIX = "filing-quarter-alias:v1:";
+
+const topicKey = (ticker: string, topicId: string) => `${REPORT_TOPIC_PREFIX}${ticker}:${topicId}`;
+const legacyQuarterBundleKey = (ticker: string, periodEnd: string) => `${LEGACY_QUARTER_BUNDLE_PREFIX}${ticker}:${periodEnd}`;
+const quarterAliasKey = (ticker: string, accession: string) => `${QUARTER_ALIAS_PREFIX}${ticker}:${accession}`;
+
+function sourceKey(src: Pick<FilingReportSourceRef, "sourceId" | "accessionNumber" | "form" | "filingDate" | "title" | "url">): string {
+  if (src.sourceId) return src.sourceId;
+  if (src.accessionNumber) return `acc:${src.accessionNumber}`;
+  return `ext:${src.form}:${src.filingDate}:${src.title ?? src.url ?? ""}`;
+}
+
+export function sortTopicSources(sources: readonly FilingReportSourceRef[]): FilingReportSourceRef[] {
+  return [...sources].sort((a, b) => {
+    const rank = (s: FilingReportSourceRef) => (
+      PERIODIC_FORM.test(s.form)
+        ? 0
+        : s.disclosureKind === "earnings-release"
+          ? 1
+          : 2
+    );
+    const diff = rank(a) - rank(b);
+    if (diff !== 0) return diff;
+    return b.filingDate.localeCompare(a.filingDate)
+      || (b.accessionNumber ?? b.sourceId ?? "").localeCompare(a.accessionNumber ?? a.sourceId ?? "");
+  });
+}
+
+export function mergeTopicSources(
+  existingSources: readonly FilingReportSourceRef[],
+  incomingSources: readonly FilingReportSourceRef[],
+): FilingReportSourceRef[] {
+  const byKey = new Map<string, FilingReportSourceRef>();
+  const add = (raw: FilingReportSourceRef) => {
+    const src: FilingReportSourceRef = {
+      ...raw,
+      sourceId: raw.sourceId ?? raw.accessionNumber ?? sourceKey(raw),
+    };
+    const key = src.accessionNumber ? `acc:${src.accessionNumber}` : sourceKey(src);
+    const prev = byKey.get(key) ?? (src.sourceId ? [...byKey.values()].find(v => v.sourceId === src.sourceId) : undefined);
+    if (!prev) {
+      byKey.set(key, src);
+      return;
+    }
+    byKey.set(key, {
+      ...prev,
+      ...src,
+      sourceId: src.sourceId ?? prev.sourceId,
+      edgarUrl: src.edgarUrl ?? prev.edgarUrl,
+      url: src.url ?? prev.url,
+      title: src.title ?? prev.title,
+      incorporatedInVersion: prev.incorporatedInVersion ?? src.incorporatedInVersion ?? null,
+      checkedAt: prev.checkedAt ?? src.checkedAt ?? null,
+    });
+  };
+  for (const s of existingSources) add(s);
+  for (const s of incomingSources) add(s);
+  return sortTopicSources([...byKey.values()]);
+}
+
+export function normalizeStoredTopicMeta(
+  raw: Partial<FilingReportBundleMeta> & { periodEnd?: string; canonicalAccession?: string; sources?: FilingReportSourceRef[] } | null | undefined,
+): FilingReportBundleMeta | null {
+  if (!raw || typeof raw !== "object") return null;
+  const periodEnd = typeof raw.periodEnd === "string" ? raw.periodEnd.slice(0, 10) : "";
+  const canonicalAccession = typeof raw.canonicalAccession === "string" ? raw.canonicalAccession : "";
+  const topicId = typeof raw.topicId === "string" && raw.topicId.trim()
+    ? raw.topicId.trim()
+    : periodEnd
+      ? `earnings:${periodEnd}`
+      : canonicalAccession;
+  if (!topicId) return null;
+  const topicKind: ReportTopicKind = raw.topicKind === "event" ? "event" : "earnings";
+  const version = typeof raw.version === "number" && Number.isInteger(raw.version) && raw.version > 0 ? raw.version : 1;
+  const artifactSubject = typeof raw.artifactSubject === "string" && raw.artifactSubject.trim()
+    ? raw.artifactSubject.trim()
+    : canonicalAccession || topicId;
+  const status: "active" | "closed" = raw.status === "closed" ? "closed" : "active";
+  const sources = sortTopicSources(
+    Array.isArray(raw.sources)
+      ? raw.sources.map(src => ({
+          ...src,
+          sourceId: src.sourceId ?? src.accessionNumber ?? sourceKey(src),
+        }))
+      : [],
+  );
+  return {
+    topicId,
+    topicKind,
+    ...(raw.title !== undefined ? { title: raw.title } : {}),
+    status,
+    version,
+    artifactSubject,
+    periodEnd,
+    fiscalPeriod: raw.fiscalPeriod ?? null,
+    canonicalAccession: canonicalAccession || artifactSubject,
+    sources,
+    ...(raw.updatedAt ? { updatedAt: raw.updatedAt } : {}),
+    ...(raw.headline !== undefined ? { headline: raw.headline } : {}),
+    ...(raw.overallSignal !== undefined ? { overallSignal: raw.overallSignal } : {}),
+    ...(Array.isArray(raw.highlights) ? { highlights: raw.highlights } : {}),
+    ...(raw.reportText !== undefined ? { reportText: raw.reportText } : {}),
+  };
+}
+
+export function sameQuarterEnd(a: string, b: string): boolean {
   if (a === b) return true;
   const da = Date.parse(`${a.slice(0, 10)}T00:00:00Z`);
   const db = Date.parse(`${b.slice(0, 10)}T00:00:00Z`);
@@ -44,41 +149,57 @@ function sameQuarterEnd(a: string, b: string): boolean {
 
 function classifyDisclosure(
   form: string,
-  brief: MaterialBrief | null,
   isEarningsFallback: boolean,
 ): FilingReportSourceRef["disclosureKind"] {
-  if (brief?.disclosureMeta.disclosureKind) return brief.disclosureMeta.disclosureKind;
   if (AMENDMENT_FORM.test(form)) return "amendment";
   if (PERIODIC_FORM.test(form)) return "periodic-report";
   if (isEarningsFallback) return "earnings-release";
   return "non-earnings-event";
 }
 
-function summarizeBrief(
-  accession: string,
-  form: string,
-  filedAt: string,
-  disclosureKind: FilingReportSourceRef["disclosureKind"],
-  brief: MaterialBrief,
-): QuarterBriefSummary {
-  return {
-    accession,
-    form,
-    filedAt,
-    disclosureKind,
-    headline: brief.headline,
-    keyTakeaways: brief.keyTakeaways.slice(0, 8),
-    metricsCount: brief.metrics.length,
-    guidanceCount: brief.guidanceAndChanges.length,
-    risksCount: brief.risksAndFootnotes.length,
-    signalsCount: brief.industrySignals.length,
-    tablesDescribed: brief.tableCatalog.length,
-  };
+async function readExistingTopicRecord(
+  db: D1Database,
+  ticker: string,
+  topicId: string,
+  periodEnd?: string | null,
+): Promise<FilingReportBundleMeta | null> {
+  const row = await db.prepare("SELECT payload FROM sec_cache WHERE cache_key = ?")
+    .bind(topicKey(ticker, topicId)).first<{ payload: string }>().catch(() => null);
+  if (row) {
+    try { return normalizeStoredTopicMeta(JSON.parse(row.payload)); } catch { /* ignore */ }
+  }
+  if (periodEnd) {
+    const legacy = await db.prepare("SELECT payload FROM sec_cache WHERE cache_key = ?")
+      .bind(legacyQuarterBundleKey(ticker, periodEnd)).first<{ payload: string }>().catch(() => null);
+    if (legacy) {
+      try { return normalizeStoredTopicMeta(JSON.parse(legacy.payload)); } catch { /* ignore */ }
+    }
+  }
+  return null;
+}
+
+async function findPublishedTopicArtifact(
+  db: D1Database,
+  ticker: string,
+  subjects: readonly (string | null | undefined)[],
+): Promise<{ subject: string; version: number } | null> {
+  const unique = [...new Set(subjects.map(s => (typeof s === "string" ? s.trim() : "")).filter(Boolean))];
+  if (!unique.length) return null;
+  const row = await db.prepare(
+    `SELECT subject, published_version AS publishedVersion
+     FROM analysis_artifacts
+     WHERE ticker = ? AND kind = 'filing-report' AND published_version IS NOT NULL
+       AND subject IN (SELECT value FROM json_each(?))
+     ORDER BY CASE WHEN subject = ? THEN 0 ELSE 1 END, published_at DESC
+     LIMIT 1`,
+  ).bind(ticker, JSON.stringify(unique), unique[0]!).first<{ subject: string; publishedVersion: number }>().catch(() => null);
+  return row ? { subject: row.subject, version: row.publishedVersion } : null;
 }
 
 /**
- * Discovers all same-quarter earnings materials (8-K Item 2.02, 10-Q/10-K/20-F/40-F + /A, and earnings call transcript)
- * for a filing. Returns null for non-earnings 8-K/6-K events so they remain standalone in the event stream.
+ * Discovers same-quarter structured SEC earnings disclosures (8-K Item 2.02 and 10-Q/10-K/20-F/40-F + /A)
+ * directly from L1 MaterialSnapshots. Returns null for other filings so `topic-router.ts` can classify them
+ * into earnings follow-ups, active events, new event topics, or noise.
  */
 export async function buildQuarterBundle(
   env: AnalysisEnv,
@@ -87,22 +208,16 @@ export async function buildQuarterBundle(
   snapshot: MaterialSnapshot,
 ): Promise<QuarterBundleSpec | null> {
   const isPeriodic = PERIODIC_FORM.test(filing.form);
-  const primaryBriefRes = await readMaterialBrief(env, snapshot.ref).catch(() => null);
-  const primaryBrief = primaryBriefRes?.brief ?? null;
-
   let periodEnd: string | null = null;
-  let fiscalPeriod: string | null = primaryBrief?.disclosureMeta.fiscalPeriod ?? null;
   let primaryIsEarnings = false;
 
   if (isPeriodic) {
-    periodEnd = (filing.reportDate || primaryBrief?.disclosureMeta.coveredPeriodEnd || "").slice(0, 10) || null;
+    periodEnd = (filing.reportDate || "").slice(0, 10) || null;
   } else if (EARNINGS_FORM.test(filing.form)) {
     const releasePeriod = earningsReleasePeriod(filing, snapshot);
-    primaryIsEarnings = primaryBrief?.disclosureMeta.isEarningsRelease === true
-      || primaryBrief?.disclosureMeta.disclosureKind === "earnings-release"
-      || Boolean(releasePeriod);
-    if (!primaryIsEarnings) return null;
-    periodEnd = (primaryBrief?.disclosureMeta.coveredPeriodEnd || releasePeriod || "").slice(0, 10) || null;
+    if (!releasePeriod) return null;
+    primaryIsEarnings = true;
+    periodEnd = releasePeriod.slice(0, 10) || null;
   } else {
     return null;
   }
@@ -110,21 +225,18 @@ export async function buildQuarterBundle(
   if (!periodEnd) return null;
 
   const readyMaterials = (await listFilingMaterials(env, ticker)).filter(m => m.status === "ready");
-  const sources: FilingReportSourceRef[] = [];
+  const discoveredSources: FilingReportSourceRef[] = [];
   const companionMaterials: MaterialRef[] = [];
-  const briefs: QuarterBriefSummary[] = [];
 
-  const primaryKind = classifyDisclosure(filing.form, primaryBrief, primaryIsEarnings);
-  sources.push({
+  const primaryKind = classifyDisclosure(filing.form, primaryIsEarnings);
+  discoveredSources.push({
+    sourceId: filing.accessionNumber,
     accessionNumber: filing.accessionNumber,
     form: filing.form,
     filingDate: filing.filingDate,
     disclosureKind: primaryKind,
     edgarUrl: filing.indexUrl,
   });
-  if (primaryBrief) {
-    briefs.push(summarizeBrief(filing.accessionNumber, filing.form, filing.filingDate, primaryKind, primaryBrief));
-  }
 
   for (const mat of readyMaterials) {
     if (mat.status !== "ready" || mat.filing.accession === filing.accessionNumber) continue;
@@ -132,7 +244,7 @@ export async function buildQuarterBundle(
     const matIsCurrent = EARNINGS_FORM.test(mat.filing.form);
     if (!matIsPeriodic && !matIsCurrent) continue;
 
-    // Fast pre-filter by filing date window (±95 days around periodEnd) to avoid reading unrelated historical briefs.
+    // Fast pre-filter by filing date window around periodEnd to avoid reading unrelated historical snapshots.
     const matFiledMs = Date.parse(`${mat.filing.filedAt.slice(0, 10)}T00:00:00Z`);
     const periodMs = Date.parse(`${periodEnd}T00:00:00Z`);
     if (Number.isFinite(matFiledMs) && Number.isFinite(periodMs)) {
@@ -140,49 +252,39 @@ export async function buildQuarterBundle(
       if (diffDays < -15 || diffDays > 140) continue;
     }
 
-    const matBriefRes = await readMaterialBrief(env, mat.ref).catch(() => null);
-    const matBrief = matBriefRes?.brief ?? null;
-
     let matPeriodEnd: string | null = null;
     let matIsEarnings = false;
     if (matIsPeriodic) {
-      matPeriodEnd = (mat.filing.reportDate || matBrief?.disclosureMeta.coveredPeriodEnd || "").slice(0, 10) || null;
+      matPeriodEnd = (mat.filing.reportDate || "").slice(0, 10) || null;
     } else {
-      if (matBrief) {
-        matIsEarnings = matBrief.disclosureMeta.isEarningsRelease || matBrief.disclosureMeta.disclosureKind === "earnings-release";
-        matPeriodEnd = matIsEarnings ? (matBrief.disclosureMeta.coveredPeriodEnd || "").slice(0, 10) || null : null;
-      } else {
-        const matSnap = await readMaterialSnapshot(env, mat.ref).catch(() => null);
-        if (matSnap) {
-          const fakeFiling: SecFiling = {
-            ticker: mat.filing.ticker,
-            cik: mat.filing.cik,
-            cikNumber: Number(mat.filing.cik),
-            companyName: mat.filing.companyName,
-            form: mat.filing.form,
-            filingDate: mat.filing.filedAt,
-            acceptedAt: mat.filing.acceptedAt,
-            reportDate: mat.filing.reportDate,
-            accessionNumber: mat.filing.accession,
-            primaryDocument: mat.filing.primaryDocument,
-            description: mat.filing.form,
-            items: mat.filing.items ?? "",
-            documentUrl: mat.filing.documentUrl,
-            indexUrl: mat.filing.indexUrl,
-          };
-          matPeriodEnd = earningsReleasePeriod(fakeFiling, matSnap);
-          matIsEarnings = Boolean(matPeriodEnd);
-        }
+      const matSnap = await readMaterialSnapshot(env, mat.ref).catch(() => null);
+      if (matSnap) {
+        const fakeFiling: SecFiling = {
+          ticker: mat.filing.ticker,
+          cik: mat.filing.cik,
+          cikNumber: Number(mat.filing.cik) || 0,
+          companyName: mat.filing.companyName,
+          form: mat.filing.form,
+          filingDate: mat.filing.filedAt,
+          acceptedAt: mat.filing.acceptedAt,
+          reportDate: mat.filing.reportDate,
+          accessionNumber: mat.filing.accession,
+          primaryDocument: mat.filing.primaryDocument,
+          description: mat.filing.form,
+          items: mat.filing.items ?? "",
+          documentUrl: mat.filing.documentUrl,
+          indexUrl: mat.filing.indexUrl,
+        };
+        matPeriodEnd = earningsReleasePeriod(fakeFiling, matSnap);
+        matIsEarnings = Boolean(matPeriodEnd);
       }
     }
 
     if (!matPeriodEnd || !sameQuarterEnd(matPeriodEnd, periodEnd)) continue;
-    if (!fiscalPeriod && matBrief?.disclosureMeta.fiscalPeriod) {
-      fiscalPeriod = matBrief.disclosureMeta.fiscalPeriod;
-    }
 
-    const matKind = classifyDisclosure(mat.filing.form, matBrief, matIsEarnings);
-    sources.push({
+    const matKind = classifyDisclosure(mat.filing.form, matIsEarnings);
+    discoveredSources.push({
+      sourceId: mat.filing.accession,
       accessionNumber: mat.filing.accession,
       form: mat.filing.form,
       filingDate: mat.filing.filedAt,
@@ -190,96 +292,211 @@ export async function buildQuarterBundle(
       edgarUrl: mat.filing.indexUrl,
     });
     companionMaterials.push(mat.ref);
-    if (matBrief) {
-      briefs.push(summarizeBrief(mat.filing.accession, mat.filing.form, mat.filing.filedAt, matKind, matBrief));
+  }
+
+  const db = env.DB!;
+  const topicId = `earnings:${periodEnd}`;
+  const existing = await readExistingTopicRecord(db, ticker, topicId, periodEnd);
+  const sources = mergeTopicSources(existing?.sources ?? [], discoveredSources);
+
+  // Locate the latest existing published Artifact for this topic, preferring the stable topic subject
+  // and falling back seamlessly to any legacy per-accession subject already published.
+  const published = await findPublishedTopicArtifact(db, ticker, [
+    topicId,
+    existing?.artifactSubject,
+    existing?.canonicalAccession,
+    ...sources.map(s => s.accessionNumber),
+  ]);
+
+  const incomingSet = new Set<string>([filing.accessionNumber]);
+  for (const src of sources) {
+    if (src.incorporatedInVersion == null && (src.accessionNumber || src.sourceId)) {
+      incomingSet.add(src.accessionNumber ?? src.sourceId!);
     }
   }
 
-  let hasTranscript = false;
-  if (env.DB) {
-    const calls = await transcripts(env.DB, ticker, 12).catch(() => []);
-    hasTranscript = calls.some(call => sameQuarterEnd(call.periodEnd, periodEnd));
-  }
-
-  // Order sources: periodic reports first (newest filingDate first), then earnings releases.
-  sources.sort((a, b) => {
-    const ap = PERIODIC_FORM.test(a.form) ? 0 : 1;
-    const bp = PERIODIC_FORM.test(b.form) ? 0 : 1;
-    if (ap !== bp) return ap - bp;
-    return b.filingDate.localeCompare(a.filingDate) || b.accessionNumber.localeCompare(a.accessionNumber);
-  });
-
-  const periodicSource = sources.find(s => PERIODIC_FORM.test(s.form));
-  const stage: FilingReportStage = periodicSource ? "full_report" : "earnings_flash";
-  const canonicalAccession = periodicSource?.accessionNumber ?? filing.accessionNumber;
-
   return {
     meta: {
+      topicId,
+      topicKind: "earnings",
+      ...(existing?.title !== undefined ? { title: existing.title } : {}),
+      status: existing?.status ?? "active",
+      version: published?.version ?? existing?.version ?? 0,
+      artifactSubject: topicId,
       periodEnd,
-      fiscalPeriod,
-      stage,
-      canonicalAccession,
+      fiscalPeriod: existing?.fiscalPeriod ?? null,
+      canonicalAccession: filing.accessionNumber,
       sources,
-      hasTranscript,
+      ...(existing?.updatedAt ? { updatedAt: existing.updatedAt } : {}),
+      ...(existing?.headline !== undefined ? { headline: existing.headline } : {}),
+      ...(existing?.overallSignal !== undefined ? { overallSignal: existing.overallSignal } : {}),
+      ...(existing?.highlights ? { highlights: existing.highlights } : {}),
+      ...(existing?.reportText !== undefined ? { reportText: existing.reportText } : {}),
     },
+    priorArtifactSubject: published?.subject ?? null,
+    priorVersion: published?.version ?? null,
+    incomingSourceIds: [...incomingSet],
     companionMaterials,
-    briefs,
   };
 }
 
-/** D1 statements that persist the quarter bundle metadata and alias pointers for companion accessions. */
-export function quarterBundleStatements(
+/**
+ * General entry point for attaching any routed material (non-2.02 SEC event, non-US disclosure,
+ * transcript, follow-up news, or Web Search finding) to a living topic Artifact.
+ */
+export async function buildEventTopicBundle(
+  env: AnalysisEnv,
+  input: {
+    ticker: string;
+    topicId: string;
+    topicKind?: ReportTopicKind;
+    title?: string | null;
+    status?: "active" | "closed";
+    periodEnd?: string;
+    fiscalPeriod?: string | null;
+    incomingSources: TopicSourceInput[];
+  },
+): Promise<TopicBundleSpec> {
+  const db = env.DB!;
+  const existing = await readExistingTopicRecord(db, input.ticker, input.topicId, input.periodEnd ?? null);
+  const incomingRefs: FilingReportSourceRef[] = input.incomingSources.map(s => ({
+    sourceId: s.sourceId,
+    ...(s.material ? { accessionNumber: s.material.accession } : {}),
+    form: s.form,
+    filingDate: s.filingDate,
+    disclosureKind: s.disclosureKind,
+    title: s.title ?? null,
+    ...(s.edgarUrl ? { edgarUrl: s.edgarUrl } : {}),
+    ...(s.url ? { url: s.url } : {}),
+  }));
+  const sources = mergeTopicSources(existing?.sources ?? [], incomingRefs);
+  const published = await findPublishedTopicArtifact(db, input.ticker, [
+    input.topicId,
+    existing?.artifactSubject,
+    existing?.canonicalAccession,
+    ...sources.map(s => s.accessionNumber),
+  ]);
+  const companionMaterials = input.incomingSources.flatMap(s => (s.material ? [s.material] : []));
+  const canonicalAccession = companionMaterials[0]?.accession
+    ?? existing?.canonicalAccession
+    ?? input.topicId;
+
+  return {
+    meta: {
+      topicId: input.topicId,
+      topicKind: input.topicKind ?? existing?.topicKind ?? "event",
+      ...(input.title !== undefined ? { title: input.title } : existing?.title !== undefined ? { title: existing.title } : {}),
+      status: input.status ?? existing?.status ?? "active",
+      version: published?.version ?? existing?.version ?? 0,
+      artifactSubject: input.topicId,
+      periodEnd: input.periodEnd ?? existing?.periodEnd ?? new Date().toISOString().slice(0, 10),
+      fiscalPeriod: input.fiscalPeriod ?? existing?.fiscalPeriod ?? null,
+      canonicalAccession,
+      sources,
+      ...(existing?.updatedAt ? { updatedAt: existing.updatedAt } : {}),
+      ...(existing?.headline !== undefined ? { headline: existing.headline } : {}),
+      ...(existing?.overallSignal !== undefined ? { overallSignal: existing.overallSignal } : {}),
+      ...(existing?.highlights ? { highlights: existing.highlights } : {}),
+      ...(existing?.reportText !== undefined ? { reportText: existing.reportText } : {}),
+    },
+    priorArtifactSubject: published?.subject ?? null,
+    priorVersion: published?.version ?? null,
+    incomingSourceIds: input.incomingSources.map(s => s.sourceId),
+    companionMaterials,
+    externalSources: input.incomingSources.filter(s => typeof s.text === "string"),
+  };
+}
+
+/** D1 statements that persist a living topic's ledger and accession aliases. */
+export function topicRecordStatements(
   db: D1Database,
   ticker: string,
   meta: FilingReportBundleMeta,
   at: string,
 ): D1PreparedStatement[] {
+  const normalized = normalizeStoredTopicMeta(meta) ?? meta;
   const stmts: D1PreparedStatement[] = [
-    db.prepare("INSERT INTO sec_cache(cache_key, payload, fetched_at) VALUES(?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at")
-      .bind(quarterBundleKey(ticker, meta.periodEnd), JSON.stringify(meta), at),
+    db.prepare(
+      "INSERT INTO sec_cache(cache_key, payload, fetched_at) VALUES(?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at",
+    ).bind(topicKey(ticker, normalized.topicId), JSON.stringify(normalized), at),
   ];
-  for (const src of meta.sources) {
-    if (src.accessionNumber === meta.canonicalAccession) continue;
+  if (normalized.topicKind === "earnings" && normalized.periodEnd) {
     stmts.push(
-      db.prepare("INSERT INTO sec_cache(cache_key, payload, fetched_at) VALUES(?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at")
-        .bind(quarterAliasKey(ticker, src.accessionNumber), JSON.stringify({ canonicalAccession: meta.canonicalAccession, periodEnd: meta.periodEnd, stage: meta.stage }), at),
+      db.prepare("DELETE FROM sec_cache WHERE cache_key = ?")
+        .bind(legacyQuarterBundleKey(ticker, normalized.periodEnd)),
     );
+  }
+  const seenAcc = new Set<string>();
+  const registerAlias = (accession: string | null | undefined) => {
+    if (!accession || seenAcc.has(accession)) return;
+    seenAcc.add(accession);
+    stmts.push(
+      db.prepare(
+        "INSERT INTO sec_cache(cache_key, payload, fetched_at) VALUES(?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at",
+      ).bind(
+        quarterAliasKey(ticker, accession),
+        JSON.stringify({
+          topicId: normalized.topicId,
+          canonicalAccession: normalized.canonicalAccession,
+          artifactSubject: normalized.artifactSubject,
+          periodEnd: normalized.periodEnd,
+        }),
+        at,
+      ),
+    );
+  };
+  registerAlias(normalized.canonicalAccession);
+  for (const src of normalized.sources) {
+    registerAlias(src.accessionNumber);
   }
   return stmts;
 }
 
-/** Reads all persisted quarter bundles for a company, indexed by canonicalAccession and by every member accession. */
-export async function readQuarterBundles(
+export const quarterBundleStatements = topicRecordStatements;
+
+/** Reads all persisted living topics (and legacy quarter bundles) for a company, indexed by topicId and member accessions. */
+export async function readReportTopics(
   db: D1Database,
   ticker: string,
 ): Promise<Map<string, FilingReportBundleMeta>> {
-  const prefix = quarterBundlePrefix(ticker);
-  const rows = await db.prepare("SELECT payload FROM sec_cache WHERE cache_key >= ? AND cache_key < ?")
-    .bind(prefix, `${prefix}\uffff`).all<{ payload: string }>();
-  const byAccession = new Map<string, FilingReportBundleMeta>();
-  for (const row of rows.results) {
+  const newPrefix = `${REPORT_TOPIC_PREFIX}${ticker}:`;
+  const oldPrefix = `${LEGACY_QUARTER_BUNDLE_PREFIX}${ticker}:`;
+  const [newRows, oldRows] = await Promise.all([
+    db.prepare("SELECT payload FROM sec_cache WHERE cache_key >= ? AND cache_key < ?")
+      .bind(newPrefix, `${newPrefix}\uffff`).all<{ payload: string }>(),
+    db.prepare("SELECT payload FROM sec_cache WHERE cache_key >= ? AND cache_key < ?")
+      .bind(oldPrefix, `${oldPrefix}\uffff`).all<{ payload: string }>(),
+  ]);
+  const byKey = new Map<string, FilingReportBundleMeta>();
+  const ingest = (rawPayload: string) => {
     try {
-      const meta = JSON.parse(row.payload) as FilingReportBundleMeta;
-      byAccession.set(meta.canonicalAccession, meta);
+      const meta = normalizeStoredTopicMeta(JSON.parse(rawPayload));
+      if (!meta) return;
+      if (!byKey.has(meta.topicId)) byKey.set(meta.topicId, meta);
+      if (!byKey.has(meta.canonicalAccession)) byKey.set(meta.canonicalAccession, meta);
       for (const src of meta.sources) {
-        if (!byAccession.has(src.accessionNumber)) byAccession.set(src.accessionNumber, meta);
+        if (src.accessionNumber && !byKey.has(src.accessionNumber)) byKey.set(src.accessionNumber, meta);
       }
     } catch { /* ignore malformed row */ }
-  }
-  return byAccession;
+  };
+  for (const row of newRows.results) ingest(row.payload);
+  for (const row of oldRows.results) ingest(row.payload);
+  return byKey;
 }
 
-/** Resolves a companion accession (e.g. legacy 8-K URL) to its upgraded canonical quarterly report accession. */
+export const readQuarterBundles = readReportTopics;
+
+/** Resolves a member accession to its living topic + canonical accession. */
 export async function resolveQuarterCanonicalAccession(
   db: D1Database,
   ticker: string,
   accession: string,
-): Promise<{ canonicalAccession: string; periodEnd: string; stage: FilingReportStage } | null> {
+): Promise<{ topicId?: string; canonicalAccession: string; artifactSubject?: string; periodEnd: string } | null> {
   const row = await db.prepare("SELECT payload FROM sec_cache WHERE cache_key = ?")
     .bind(quarterAliasKey(ticker, accession)).first<{ payload: string }>();
   if (!row) return null;
   try {
-    return JSON.parse(row.payload) as { canonicalAccession: string; periodEnd: string; stage: FilingReportStage };
+    return JSON.parse(row.payload) as { topicId?: string; canonicalAccession: string; artifactSubject?: string; periodEnd: string };
   } catch {
     return null;
   }

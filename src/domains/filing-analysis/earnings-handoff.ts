@@ -154,7 +154,7 @@ export async function latestEarningsHandoff(
   filing: SecFiling,
   shadowSource?: string,
 ): Promise<EarningsHandoff | null> {
-  if (!/^10-Q(?:\/A)?$/.test(filing.form) || !filing.reportDate) return null;
+  if (!/^(?:10-[QK]|20-F|40-F)(?:\/A)?$/.test(filing.form) || !filing.reportDate) return null;
   const key = prefix(filing.cik, filing.reportDate);
   const row = await env
     .DB!.prepare(

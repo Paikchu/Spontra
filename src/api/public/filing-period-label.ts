@@ -6,15 +6,19 @@ import type { Locale } from "../../lib/locale.ts";
 const PERIODIC = /^(10-Q|10-K|20-F)(\/A)?$/;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Reporting period end for a periodic filing or an earnings group; null for a standalone event. */
-export function filingPeriodEnd(filing: Pick<PublicSecFiling, "form" | "reportDate" | "fiscalPeriod">): string | null {
+/** Reporting period end for a periodic filing or a merged earnings report; null for a standalone event. */
+export function filingPeriodEnd(filing: Pick<PublicSecFiling, "form" | "reportDate" | "fiscalPeriod" | "isEarningsReport" | "reportBundle">): string | null {
+  if (filing.isEarningsReport && filing.reportBundle?.periodEnd) {
+    const end = filing.fiscalPeriod?.periodEnd || filing.reportBundle.periodEnd;
+    return ISO.test(end) ? end : null;
+  }
   if (!PERIODIC.test(filing.form)) return null;
   const end = filing.fiscalPeriod?.periodEnd || filing.reportDate;
   return ISO.test(end) ? end : null;
 }
 
 /** Issuer quarter for a filing. DEI focus is kept when it agrees with the fiscal calendar; a missing focus is derived. */
-export function filingFiscalFields(filing: Pick<PublicSecFiling, "ticker" | "form" | "reportDate" | "fiscalPeriod" | "fiscalYearEndMonth">): (FiscalPeriodFields & { periodEnd: string }) | null {
+export function filingFiscalFields(filing: Pick<PublicSecFiling, "ticker" | "form" | "reportDate" | "fiscalPeriod" | "fiscalYearEndMonth" | "isEarningsReport" | "reportBundle">): (FiscalPeriodFields & { periodEnd: string }) | null {
   const periodEnd = filingPeriodEnd(filing);
   if (!periodEnd) return null;
   const focus = filing.fiscalPeriod;

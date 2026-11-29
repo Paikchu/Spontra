@@ -1,4 +1,5 @@
 import type { AnalysisFact, ManagerReview, PublishedSecReport, SecNodeSpecV2 } from "./analysis.ts";
+import type { FilingCardHighlight, FilingOverallSignal } from "../report-contract.ts";
 import { canonicalTicker } from "../../financials/runtime/policy.ts";
 import { secArchiveDocumentUrl, secArchiveRoot } from "../../sec-archive/sec-sources.ts";
 
@@ -85,6 +86,8 @@ export type SecFilingSummary = {
   accessionNumber: string;
   headline: string;
   bullets: SecSummaryBullet[];
+  overallSignal?: FilingOverallSignal | null;
+  highlights?: FilingCardHighlight[];
   analystView: string;
   /** Event filings only: what kind of 8-K/6-K this is. */
   eventCategory?: SecEventCategory;

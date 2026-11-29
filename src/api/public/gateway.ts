@@ -133,16 +133,28 @@ export async function loadEvents(ticker:string,fetcher:typeof fetch=fetch,locale
  }catch{return null;}
 }
 
-const ACCESSION=/^\d{10}-\d{2}-\d{6}$/;
+const REPORT_SUBJECT=/^(?:\d{10}-\d{2}-\d{6}|(?:earnings|event):[A-Za-z0-9][A-Za-z0-9._-]{0,119})$/;
+function shortCompanyName(raw: string): string {
+  const cleaned = raw.trim().replace(/(?:,?\s+(?:Inc\.?|Incorporated|Corporation|Corp\.?|Limited|Ltd\.?|PLC|L\.L\.C\.|LLC|N\.V\.|S\.A\.|AG|Company|Co\.?))+$/i, "").trim();
+  return cleaned || raw.trim();
+}
 /** One filing as the map lists it: labels instead of metric keys, text instead of evidence ids, and never the analysis envelope. */
 export function digestFiling(filing:PublicSecFiling,locale:Locale="en"):PublicFilingDigest{
  const summary=filing.summary,analysis=filing.analysis;
+ const bundle=filing.reportBundle??null;
+ const isEarnings=filing.isEarningsReport===true;
+ const hideMultiSourceUrl=isEarnings||Boolean(bundle&&bundle.sources.length>1);
  const fields=filingFiscalFields(filing);
+ const periodLabel=fields?formatFilingPeriodLabel(filing,locale):null;
  const published=analysis?.publication;
  const text=(v:unknown)=>typeof v==="string"?v:"";
+ const shortName=shortCompanyName(filing.companyName||filing.ticker);
+ const reportTitle=isEarnings?(locale==="zh-CN"?`${shortName}${periodLabel?` ${periodLabel}`:""} 财报研读`:`${shortName}${periodLabel?` ${periodLabel}`:""} Earnings Review`):(bundle?.title??null);
+ const overallSignal=summary?.overallSignal&&(summary.overallSignal.direction==="up"||summary.overallSignal.direction==="down")&&(summary.overallSignal.strength===1||summary.overallSignal.strength===2||summary.overallSignal.strength===3)?{direction:summary.overallSignal.direction,strength:summary.overallSignal.strength}:null;
+ const highlights=Array.isArray(summary?.highlights)?summary.highlights.filter((h):h is {signal:"positive"|"negative"|"risk"|"neutral";text:string}=>Boolean(h&&typeof h.text==="string"&&h.text.trim()&&["positive","negative","risk","neutral"].includes(h.signal))).slice(0,4).map(h=>({signal:h.signal,text:text(h.text).trim()})):[];
  return {
-  accessionNumber:filing.accessionNumber,form:filing.form,filingDate:filing.filingDate,reportDate:filing.reportDate,
-  periodEnd:fields?.periodEnd??null,periodLabel:fields?formatFilingPeriodLabel(filing,locale):null,
+  accessionNumber:filing.accessionNumber,form:isEarnings?"EARNINGS":filing.form,filingDate:filing.filingDate,reportDate:filing.reportDate,
+  periodEnd:fields?.periodEnd??null,periodLabel,
   fiscalYear:fields?.fiscalYear??null,fiscalQuarter:fields?.fiscalQuarter??null,fiscalYearEndMonth:fields?.fiscalYearEndMonth??null,labelSource:fields?.labelSource,
   date:filing.filingDate,
   headline:text(summary?.headline)||text(analysis?.headline),
@@ -158,8 +170,12 @@ export function digestFiling(filing:PublicSecFiling,locale:Locale="en"):PublicFi
   verification:analysis?.dataQuality.verificationStatus??null,analysisStatus:filing.analysisStatus,
   hasReport:!!summary?.report,
   snapshot:published&&analysis?{accession:published.filing.accessionNumber,reportDate:published.filing.reportDate||published.filing.filingDate,reportVersion:analysis.reportVersion}:null,
-  edgarUrl:filing.edgarUrl,documentUrl:filing.documentUrl,
-  ...(filing.reportBundle ? { reportBundle: filing.reportBundle } : {}),
+  edgarUrl:hideMultiSourceUrl?"":filing.edgarUrl,documentUrl:hideMultiSourceUrl?"":filing.documentUrl,
+  ...(isEarnings?{isEarningsReport:true}:{}),
+  ...(reportTitle?{reportTitle}:{}),
+  ...(bundle?{topicId:bundle.topicId,topicKind:bundle.topicKind,reportVersionNumber:bundle.version}:{}),
+  ...(overallSignal?{overallSignal}:{}),
+  ...(highlights.length?{highlights}:{}),
  };
 }
 
@@ -170,14 +186,14 @@ export async function loadFilings(ticker:string,fetcher:typeof fetch=fetch,local
   if(!response.ok)return null;
   const page=await response.json() as PublicFilingPage;
   if(page.ticker!==ticker||!Array.isArray(page.filings))return null;
-  const filings=page.filings.filter(f=>f&&f.ticker===ticker&&ACCESSION.test(f.accessionNumber)).map(f=>digestFiling(f,locale??"en"));
+  const filings=page.filings.filter(f=>f&&f.ticker===ticker&&REPORT_SUBJECT.test(f.accessionNumber)).map(f=>digestFiling(f,locale??"en"));
   return {schemaVersion:"filing-digests.v1",ticker,filings,total:page.total??null,checkedAt:page.checkedAt??null};
  }catch{return null;}
 }
 
 const artifactSettled=(artifact:PublishedArtifact)=>!artifact.translation||artifact.translation.status==="ready";
 export async function loadFilingDetail(ticker:string,accession:string,snapshot:{reportDate:string;reportVersion:string}|null,fetcher:typeof fetch=fetch,locale:Locale|null=null,edition:{artifactVersion:string;artifactHash:string}|null=null):Promise<PublicFilingDetail|null>{
- if(!ACCESSION.test(accession))return null;
+ if(!REPORT_SUBJECT.test(accession))return null;
   const params=new URLSearchParams({...snapshot,...edition});
   const query=params.size?"?"+params:"";
   const response=await fetcher(ANALYSIS_ORIGIN+inLocale(`/api/v1/companies/${ticker}/filings/${accession}${query}`,locale),{signal:AbortSignal.timeout(12000),headers:{accept:"application/json"}});
@@ -345,7 +361,7 @@ async function handleRequest(request:Request,env:SiteEnv,ctx:SiteContext,upstrea
     return await source(ANALYSIS_ORIGIN + "/api/v1/companies/" + canonicalTicker(businessMap[1]!) + businessMap[2], {headers,signal:AbortSignal.timeout(12000)});
    } catch {return json({error:"Read service unavailable"},503);}
   }
-  const match=url.pathname.match(/^\/api\/business\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})(\/revision|\/capital|\/events|\/filings|\/filings\/\d{10}-\d{2}-\d{6}|\/market-daily|\/valuation|\/valuation\/versions|\/valuation\/versions\/[0-9a-f]{8,64}|\/valuation\/versions\/[0-9a-f]{8,64}\/evidence\/e[0-9a-f]{6,20})?$/);
+  const match=url.pathname.match(/^\/api\/business\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})(\/revision|\/capital|\/events|\/filings|\/filings\/(?:\d{10}-\d{2}-\d{6}|(?:earnings|event):[A-Za-z0-9][A-Za-z0-9._-]{0,119})|\/market-daily|\/valuation|\/valuation\/versions|\/valuation\/versions\/[0-9a-f]{8,64}|\/valuation\/versions\/[0-9a-f]{8,64}\/evidence\/e[0-9a-f]{6,20})?$/);
   const detail=match?.[2]?.startsWith("/filings/")?match[2].slice("/filings/".length):null;
   // The reader pins a report to its published revision; a resource is asked for at its publication revision (`rev`), which
   // only keys the cache: a newer revision is a new address, so no cached copy can answer it with older data.
@@ -360,7 +376,7 @@ async function handleRequest(request:Request,env:SiteEnv,ctx:SiteContext,upstrea
   const lang=url.searchParams.get("lang");
   if(lang!=null&&!isLocale(lang))return json({error:"Not found"},404);
   const schema=url.searchParams.get("schema");
-  if(schema!=null&&schema!=="artifact-i18n-v1"&&schema!=="artifact-i18n-v2-layers")return json({error:"Not found"},404);
+  if(schema!=null&&schema!=="artifact-i18n-v1"&&schema!=="artifact-i18n-v2-layers"&&schema!=="artifact-i18n-v3-merged")return json({error:"Not found"},404);
   const locale:Locale|null=isLocale(lang)&&lang!=="en"?lang:null;
   match[1]=canonicalTicker(match[1]);
   if(request.method!=="GET")return json({error:"Method not allowed"},405);

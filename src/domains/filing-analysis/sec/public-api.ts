@@ -5,6 +5,10 @@ import { cleanSecAccession, type SecFilingWithSummary } from "./sec.ts";
 import { decodePageCursor } from "./config.ts";
 import { D1SecRepository } from "./d1.ts";
 import { readCachedSecFeed } from "./feed.ts";
+import { mergeCompanyFilings, type MergeFilingsResult } from "../quarter-merge.ts";
+import { LEGACY_QUARTER_BUNDLE_PREFIX, normalizeStoredTopicMeta, QUARTER_ALIAS_PREFIX, REPORT_TOPIC_PREFIX } from "../quarter-bundle.ts";
+import type { EventsPublication } from "../../financials/events-contract.ts";
+import { eventsCacheKey } from "../../financials/events/read.ts";
 import { companyName } from "../../../lib/catalog/issuer-directory.ts";
 import { AnalysisRequestError } from "../../../api/public/contract-support/errors.ts";
 import {
@@ -34,6 +38,56 @@ export type {
   PublicSecFiling,
 };
 
+const TOPIC_SUBJECT_RE = /^(?:earnings|event):[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
+
+function cleanReportSubject(raw: string): string | null {
+  const acc = cleanSecAccession(raw);
+  if (acc) return acc;
+  const trimmed = raw.trim();
+  return TOPIC_SUBJECT_RE.test(trimmed) ? trimmed : null;
+}
+
+async function readPersistedTopics(repository: D1SecRepository, ticker: string): Promise<FilingReportBundleMeta[]> {
+  if (typeof repository.listCacheByPrefix !== "function") return [];
+  const [topicRows, legacyRows] = await Promise.all([
+    repository.listCacheByPrefix<FilingReportBundleMeta>(`${REPORT_TOPIC_PREFIX}${ticker}:`).catch(() => []),
+    repository.listCacheByPrefix<FilingReportBundleMeta>(`${LEGACY_QUARTER_BUNDLE_PREFIX}${ticker}:`).catch(() => []),
+  ]);
+  const byTopic = new Map<string, FilingReportBundleMeta>();
+  for (const row of topicRows) {
+    const norm = normalizeStoredTopicMeta(row.payload);
+    if (norm && !byTopic.has(norm.topicId)) byTopic.set(norm.topicId, norm);
+  }
+  for (const row of legacyRows) {
+    const norm = normalizeStoredTopicMeta(row.payload);
+    if (norm && !byTopic.has(norm.topicId)) byTopic.set(norm.topicId, norm);
+  }
+  return [...byTopic.values()];
+}
+
+export async function getMergedEarningsContext(
+  repository: D1SecRepository,
+  rawTicker: string,
+): Promise<MergeFilingsResult> {
+  const ticker = normalizeTicker(rawTicker);
+  if (!ticker) throw new AnalysisRequestError("INVALID_TICKER", "Ticker is invalid.");
+  const [page, eventsCached, persistedBundles] = await Promise.all([
+    repository.listPublicFilings(ticker, null, 80),
+    typeof repository.getCache === "function"
+      ? repository.getCache<EventsPublication>(eventsCacheKey(ticker)).catch(() => null)
+      : Promise.resolve(null),
+    readPersistedTopics(repository, ticker),
+  ]);
+  const resolved = page.filings.map(resolvePublishedFiling);
+  const fiscalPeriods = (await readFiscalPeriodsBatch(repository, resolved)) ?? new Map<string, SecFiscalPeriod | null>();
+  return mergeCompanyFilings({
+    filings: resolved,
+    fiscalPeriods,
+    persistedBundles,
+    events: eventsCached?.payload?.events ?? [],
+  });
+}
+
 export async function getPublicFilingPage(
   repository: D1SecRepository,
   rawTicker: string,
@@ -47,40 +101,41 @@ export async function getPublicFilingPage(
   const cursor = decodePageCursor(rawCursor);
   // Membership and the canonical report can change after discovery. Page the durable grouping,
   // never an older per-file feed window; otherwise releases reappear or cross page boundaries.
-  const [cachedFeed, total, page] = await Promise.all([
+  const windowLimit = cursor ? limit : Math.max(limit * 2, 80);
+  const [cachedFeed, total, page, eventsCached, persistedBundles] = await Promise.all([
     typeof repository.getCache === "function" ? readCachedSecFeed(repository, ticker) : Promise.resolve(null),
     cursor ? Promise.resolve(null) : repository.countPublicFilings(ticker),
-    repository.listPublicFilings(ticker, rawCursor, limit),
+    repository.listPublicFilings(ticker, rawCursor, windowLimit),
+    typeof repository.getCache === "function"
+      ? repository.getCache<EventsPublication>(eventsCacheKey(ticker)).catch(() => null)
+      : Promise.resolve(null),
+    readPersistedTopics(repository, ticker),
   ]);
   const company = cachedFeed?.company ?? (page.filings[0] ? companyFromFiling(page.filings[0]) : await companyFromDirectory(repository, ticker));
   const resolved = page.filings.map(resolvePublishedFiling);
-  const [jobs, fiscalPeriods, bundleRows] = await Promise.all([
-    readJobSummaries(repository, ticker, page.filings.map(f => f.accessionNumber)),
-    readFiscalPeriodsBatch(repository, resolved),
-    typeof repository.listCacheByPrefix === "function"
-      ? repository.listCacheByPrefix<FilingReportBundleMeta>(`filing-quarter-report:v1:${ticker}:`).catch(() => [])
-      : Promise.resolve([]),
-  ]);
-  const bundlesByAccession = new Map<string, FilingReportBundleMeta>();
-  for (const row of bundleRows) {
-    bundlesByAccession.set(row.payload.canonicalAccession, row.payload);
-    for (const src of row.payload.sources) {
-      if (!bundlesByAccession.has(src.accessionNumber)) bundlesByAccession.set(src.accessionNumber, row.payload);
-    }
-  }
-  const filings = await Promise.all(page.filings.map((filing, index) =>
-    toPublicFiling(repository, filing, company?.name ?? ticker, {
-      resolved: resolved[index],
-      job: jobs ? jobs.get(filing.accessionNumber) ?? { status: null, updatedAt: null, errorCode: null } : undefined,
-      fiscalPeriod: fiscalPeriods ? fiscalPeriods.get(resolved[index]!.accessionNumber) ?? null : undefined,
-      reportBundle: bundlesByAccession.get(filing.accessionNumber) ?? null,
+  const fiscalPeriods = (await readFiscalPeriodsBatch(repository, resolved)) ?? new Map<string, SecFiscalPeriod | null>();
+  const merged = mergeCompanyFilings({
+    filings: resolved,
+    fiscalPeriods,
+    persistedBundles,
+    events: eventsCached?.payload?.events ?? [],
+  });
+  const sliced = merged.filings.slice(0, limit);
+  const jobs = await readJobSummaries(repository, ticker, sliced.map(item => item.filing.accessionNumber));
+  const filings = await Promise.all(sliced.map(item =>
+    toPublicFiling(repository, item.filing, company?.name ?? ticker, {
+      resolved: item.filing,
+      job: jobs ? jobs.get(item.filing.accessionNumber) ?? { status: null, updatedAt: null, errorCode: null } : undefined,
+      fiscalPeriod: item.fiscalPeriod,
+      isEarningsReport: item.isEarningsReport,
+      reportBundle: item.reportBundle,
     })));
   return {
     apiSchemaVersion: ANALYSIS_API_SCHEMA_VERSION,
     ticker,
     company,
     filings,
-    nextCursor: page.nextCursor,
+    nextCursor: merged.filings.length > limit ? null : page.nextCursor,
     total,
     checkedAt: cachedFeed?.fetchedAt ?? null,
   };
@@ -104,37 +159,113 @@ export async function getPublicFiling(
   snapshot?: { reportDate: string; reportVersion: string },
 ): Promise<PublicFilingDetail | null> {
   const ticker = normalizeTicker(rawTicker);
-  const accession = cleanSecAccession(rawAccession);
-  if (!ticker || !accession) return null;
+  const subjectOrAccession = cleanReportSubject(rawAccession);
+  if (!ticker || !subjectOrAccession) return null;
   if (snapshot) {
-    const filing = await repository.getReportSnapshot(ticker, accession, snapshot.reportDate, snapshot.reportVersion);
+    const filing = await repository.getReportSnapshot(ticker, subjectOrAccession, snapshot.reportDate, snapshot.reportVersion);
     if (!filing) return null;
     const company = companyFromFiling(filing) ?? await companyFromDirectory(repository, ticker);
     return { apiSchemaVersion: ANALYSIS_API_SCHEMA_VERSION, ticker, company,
       filing: await toPublicFiling(repository, filing, company?.name ?? ticker) };
   }
-  const [cachedFeed, alias] = await Promise.all([
+  const [cachedFeed, alias, directTopicRow] = await Promise.all([
     typeof repository.getCache === "function" ? readCachedSecFeed(repository, ticker) : Promise.resolve(null),
-    typeof repository.getCache === "function"
-      ? repository.getCache<{ canonicalAccession: string; periodEnd: string }>(`filing-quarter-alias:v1:${ticker}:${accession}`).then(r => r?.payload ?? null).catch(() => null)
+    typeof repository.getCache === "function" && !TOPIC_SUBJECT_RE.test(subjectOrAccession)
+      ? repository.getCache<{ topicId?: string; canonicalAccession: string; artifactSubject?: string; periodEnd: string }>(`${QUARTER_ALIAS_PREFIX}${ticker}:${subjectOrAccession}`).then(r => r?.payload ?? null).catch(() => null)
+      : Promise.resolve(null),
+    typeof repository.getCache === "function" && TOPIC_SUBJECT_RE.test(subjectOrAccession)
+      ? repository.getCache<FilingReportBundleMeta>(`${REPORT_TOPIC_PREFIX}${ticker}:${subjectOrAccession}`).then(r => normalizeStoredTopicMeta(r?.payload)).catch(() => null)
       : Promise.resolve(null),
   ]);
-  const targetAccession = alias?.canonicalAccession ?? accession;
-  const filing = (await repository.getPublicFiling(ticker, targetAccession)) ?? (targetAccession !== accession ? await repository.getPublicFiling(ticker, accession) : null);
-  if (!filing) return null;
-  let reportBundle: FilingReportBundleMeta | null = null;
-  if (typeof repository.getCache === "function") {
-    const bundlePeriod = alias?.periodEnd ?? (filing.reportDate ? filing.reportDate.slice(0, 10) : null);
-    if (bundlePeriod) {
-      reportBundle = (await repository.getCache<FilingReportBundleMeta>(`filing-quarter-report:v1:${ticker}:${bundlePeriod}`).catch(() => null))?.payload ?? null;
+  let targetAccession = directTopicRow?.canonicalAccession ?? alias?.canonicalAccession ?? subjectOrAccession;
+  let filing = !TOPIC_SUBJECT_RE.test(targetAccession)
+    ? ((await repository.getPublicFiling(ticker, targetAccession))
+        ?? (targetAccession !== subjectOrAccession && !TOPIC_SUBJECT_RE.test(subjectOrAccession) ? await repository.getPublicFiling(ticker, subjectOrAccession) : null))
+    : null;
+  let reportBundle: FilingReportBundleMeta | null = directTopicRow ?? null;
+  if (!reportBundle && typeof repository.getCache === "function") {
+    const topicId = alias?.topicId ?? (alias?.periodEnd ? `earnings:${alias.periodEnd}` : null);
+    if (topicId) {
+      reportBundle = normalizeStoredTopicMeta((await repository.getCache<FilingReportBundleMeta>(`${REPORT_TOPIC_PREFIX}${ticker}:${topicId}`).catch(() => null))?.payload);
+    }
+    const bundlePeriod = alias?.periodEnd ?? (filing?.reportDate ? filing.reportDate.slice(0, 10) : null);
+    if (!reportBundle && bundlePeriod) {
+      reportBundle = normalizeStoredTopicMeta((await repository.getCache<FilingReportBundleMeta>(`${REPORT_TOPIC_PREFIX}${ticker}:earnings:${bundlePeriod}`).catch(() => null))?.payload)
+        ?? normalizeStoredTopicMeta((await repository.getCache<FilingReportBundleMeta>(`${LEGACY_QUARTER_BUNDLE_PREFIX}${ticker}:${bundlePeriod}`).catch(() => null))?.payload);
     }
   }
-  const company = cachedFeed?.company ?? companyFromFiling(filing) ?? await companyFromDirectory(repository, ticker);
+  if (!reportBundle || !filing) {
+    const merged = await getMergedEarningsContext(repository, ticker).catch(() => null);
+    const resolvedCanonical = merged?.canonicalByAccession.get(targetAccession) ?? merged?.canonicalByAccession.get(subjectOrAccession);
+    if (!filing && resolvedCanonical && !TOPIC_SUBJECT_RE.test(resolvedCanonical)) {
+      filing = await repository.getPublicFiling(ticker, resolvedCanonical);
+      targetAccession = resolvedCanonical;
+    }
+    reportBundle ??= merged?.bundleByAccession.get(targetAccession) ?? merged?.bundleByAccession.get(subjectOrAccession) ?? null;
+  }
+  const company = cachedFeed?.company ?? (filing ? companyFromFiling(filing) : null) ?? await companyFromDirectory(repository, ticker);
+  if (!filing && !reportBundle) return null;
+  if (!filing && reportBundle) {
+    const latestSource = reportBundle.sources[0];
+    const filingDate = reportBundle.updatedAt?.slice(0, 10) ?? latestSource?.filingDate ?? reportBundle.periodEnd;
+    const syntheticFiling: SecFilingWithSummary = {
+      ticker,
+      cik: company?.cik ?? "",
+      cikNumber: Number(company?.cik) || 0,
+      companyName: company?.name ?? ticker,
+      form: latestSource?.form ?? "EVENT",
+      filingDate,
+      reportDate: reportBundle.periodEnd,
+      accessionNumber: reportBundle.canonicalAccession || reportBundle.topicId,
+      primaryDocument: "topic.md",
+      description: reportBundle.topicKind,
+      items: "",
+      documentUrl: latestSource?.url ?? "",
+      indexUrl: latestSource?.edgarUrl ?? latestSource?.url ?? "",
+      summary: {
+        ticker,
+        form: latestSource?.form ?? "EVENT",
+        filingDate,
+        accessionNumber: reportBundle.canonicalAccession || reportBundle.topicId,
+        headline: reportBundle.headline ?? "",
+        bullets: [],
+        analystView: "",
+        report: reportBundle.reportText ?? undefined,
+        overallSignal: reportBundle.overallSignal ?? null,
+        highlights: reportBundle.highlights ?? [],
+        source: "external",
+        generatedAt: reportBundle.updatedAt ?? filingDate,
+      },
+      analysis: null,
+    };
+    return {
+      apiSchemaVersion: ANALYSIS_API_SCHEMA_VERSION,
+      ticker,
+      company,
+      filing: await toPublicFiling(repository, syntheticFiling, company?.name ?? ticker, {
+        resolved: syntheticFiling,
+        isEarningsReport: reportBundle.topicKind === "earnings" || reportBundle.sources.length > 0,
+        reportBundle,
+      }),
+    };
+  }
+  const resolvedFiling = reportBundle && filing!.summary
+    ? {
+        ...filing!,
+        summary: {
+          ...filing!.summary,
+          ...(reportBundle.headline ? { headline: reportBundle.headline } : {}),
+          ...(reportBundle.overallSignal !== undefined ? { overallSignal: reportBundle.overallSignal } : {}),
+          ...(reportBundle.highlights?.length ? { highlights: reportBundle.highlights } : {}),
+          ...(reportBundle.reportText ? { report: reportBundle.reportText } : {}),
+        },
+      }
+    : filing!;
   return {
     apiSchemaVersion: ANALYSIS_API_SCHEMA_VERSION,
     ticker,
     company,
-    filing: await toPublicFiling(repository, filing, company?.name ?? ticker, { reportBundle }),
+    filing: await toPublicFiling(repository, resolvedFiling, company?.name ?? ticker, { resolved: resolvedFiling, isEarningsReport: reportBundle ? reportBundle.topicKind === "earnings" : false, reportBundle }),
   };
 }
 
@@ -153,7 +284,7 @@ async function toPublicFiling(
   repository: D1SecRepository,
   rawFiling: SecFilingWithSummary,
   companyName: string,
-  prefetched?: { resolved?: SecFilingWithSummary; job?: JobSummary | null; fiscalPeriod?: SecFiscalPeriod | null; reportBundle?: FilingReportBundleMeta | null },
+  prefetched?: { resolved?: SecFilingWithSummary; job?: JobSummary | null; fiscalPeriod?: SecFiscalPeriod | null; isEarningsReport?: boolean; reportBundle?: FilingReportBundleMeta | null },
 ): Promise<PublicSecFiling> {
   const jobAccession = rawFiling.accessionNumber;
   const filing = prefetched?.resolved ?? resolvePublishedFiling(rawFiling);
@@ -179,6 +310,7 @@ async function toPublicFiling(
       : typeof repository.getCache === "function" ? await readFiscalPeriod(repository, filing) : null;
   return {
     fiscalPeriod,
+    ...(prefetched?.isEarningsReport !== undefined ? { isEarningsReport: prefetched.isEarningsReport } : {}),
     ...(prefetched?.reportBundle ? { reportBundle: prefetched.reportBundle } : {}),
     accessionNumber: filing.accessionNumber,
     ticker: filing.ticker,

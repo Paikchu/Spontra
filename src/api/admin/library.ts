@@ -7,9 +7,8 @@ import { TIER_ORDER } from "../../domains/business-map/tags-runtime.ts";
 import { TICKER_PATTERN } from "../../domains/financials/runtime/policy.ts";
 import { overrideLink, readLinksView, requestLinks } from "../../domains/business-map/classification";
 import { readSectorView, readTagCompanies, readTagsView, requestTags, setPairTier, setTagStatus } from "../../domains/business-map/tags/view.ts";
-import { ASSEMBLE_STEP_FILENAME, leaseKey, listFilingMaterials, materialStateKey, readExtractionFiles, readFilingMaterialState, readMaterialBrief, readMaterialSnapshot, briefTableDescriptionMap, getMaterialBriefState, writeMaterialBriefState, requestFilingMaterial } from "../../domains/filing-material";
+import { ASSEMBLE_STEP_FILENAME, leaseKey, listFilingMaterials, materialStateKey, readExtractionFiles, readFilingMaterialState, readMaterialSnapshot, requestFilingMaterial } from "../../domains/filing-material";
 import { filingMaterialMeta, findFilingTables, readFilingMarkdown, readFilingTable } from "../../domains/filing-material/read.ts";
-import { aiToolEnvironment, modelFor } from "../../ai/config.ts";
 import { withRuns } from "../../ai/durable-runs/binding.ts";
 import { createAnalysisOperations, type AnalysisEnv } from "../../operations.ts";
 import { D1SecRepository } from "../../domains/filing-analysis/sec/d1.ts";
@@ -163,48 +162,6 @@ export async function handleLibraryAdminRequest(request: Request, env: AnalysisE
       }
       return json(pending, 202);
     }
-    if (parts[3] === "brief" && parts.length === 4) {
-      if (state.status !== "ready") return json({ error: "财报材料尚未就绪。" }, 409);
-      let body: { version?: unknown; force?: unknown } = {};
-      if (request.method === "POST") {
-        const raw = await request.text();
-        if (raw) {
-          try { body = JSON.parse(raw) as { version?: unknown; force?: unknown }; }
-          catch { return json({ error: "无效的请求参数。" }, 400); }
-        }
-      }
-      const version = typeof body.version === "string" ? body.version : url.searchParams.get("version") ?? state.ref.version;
-      if (!/^[a-f0-9]{64}$/.test(version)) return json({ error: "无效的材料版本。" }, 400);
-      const ref = { ticker, accession, version };
-      await readMaterialSnapshot(env, ref);
-      if (request.method === "GET") {
-        return json(await readMaterialBrief(env, ref));
-      }
-      if (request.method === "POST") {
-        const force = body.force === true;
-        const current = await getMaterialBriefState(env, ref);
-        if (current.status === "running" && !force) return json({ state: current }, 202);
-        if (!force) {
-          const existing = await readMaterialBrief(env, ref);
-          if (existing.brief) return json(existing, 200);
-        }
-        const runEnv = withRuns(await aiToolEnvironment(env));
-        const binding = runEnv.MATERIAL_BRIEF_WORKFLOW;
-        if (!binding) return json({ error: "L2 抽取任务服务不可用。" }, 503);
-        const runId = `material-brief-${ticker}-${accession}-${Date.now()}`;
-        const model = modelFor(runEnv, "filing-read");
-        const running = { status: "running" as const, runId, model, startedAt: new Date().toISOString(), version };
-        await writeMaterialBriefState(env, ref, running);
-        try {
-          await binding.create({ id: runId, params: { ticker, accession, version, runId, force } });
-        } catch (error) {
-          const message = error instanceof Error ? error.message.slice(0, 1000) : String(error).slice(0, 1000);
-          await writeMaterialBriefState(env, ref, { status: "failed", runId, version, model, failedAt: new Date().toISOString(), error: message });
-          return json({ error: message }, 503);
-        }
-        return json({ state: running }, 202);
-      }
-    }
     if (request.method === "GET") {
       if (parts.length === 3) {
         const [pilot, revRow, stateRow, leaseRow] = await Promise.all([
@@ -268,23 +225,13 @@ export async function handleLibraryAdminRequest(request: Request, env: AnalysisE
         const found = findFilingTables(snapshot, {
           name: url.searchParams.get("name") ?? undefined, cursor: url.searchParams.get("cursor") ?? undefined,
         });
-        const briefRes = await readMaterialBrief(env, snapshot.ref).catch(() => null);
-        const descMap = briefTableDescriptionMap(briefRes?.brief ?? null);
-        return json({
-          ...found,
-          tables: found.tables.map(table => {
-            const enriched = descMap.get(table.tableId);
-            return enriched ? { ...table, description: enriched } : table;
-          }),
-        });
+        return json(found);
       }
       if (parts.length === 5 && parts[3] === "tables") {
         const page = readFilingTable(snapshot, parts[4]!, {
           cursor: url.searchParams.get("cursor") ?? undefined,
         });
-        const briefRes = await readMaterialBrief(env, snapshot.ref).catch(() => null);
-        const enriched = briefTableDescriptionMap(briefRes?.brief ?? null).get(page.table.tableId);
-        return json(enriched ? { ...page, table: { ...page.table, description: enriched } } : page);
+        return json(page);
       }
     }
   }

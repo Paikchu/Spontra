@@ -8,7 +8,7 @@ import { createAnalysisOperations, type AnalysisEnv } from "../../operations.ts"
 import { D1SecRepository } from "../../domains/filing-analysis/sec/d1.ts";
 import type { SecFiling } from "../../domains/filing-analysis/sec/sec.ts";
 import type { MaterialRef, MaterialSnapshot } from "../../domains/filing-material/contract.ts";
-import { requestFilingMaterial, prepareFilingMaterial, getFilingMaterial, readMaterialSnapshot, readMaterialBrief } from "../../domains/filing-material";
+import { requestFilingMaterial, prepareFilingMaterial, getFilingMaterial, readMaterialSnapshot } from "../../domains/filing-material";
 import { filingMaterialMeta, materialBlockId, readFilingMarkdown } from "../../domains/filing-material/read.ts";
 import { readSourceBytes } from "../../domains/filing-material/archive.ts";
 import { materialBase } from "../../domains/filing-material/store.ts";
@@ -161,17 +161,12 @@ function materialSourceChecks(snapshot: MaterialSnapshot, refs: Set<string>) {
 }
 
 async function preprocessingRecords(env: Env, snapshot: MaterialSnapshot) {
-  const brief = await readMaterialBrief(env, snapshot.ref);
   const currentMaterialRunId = `material-${snapshot.ref.accession}-${snapshot.ref.version}`;
-  const calls = await env.DB!.prepare(`SELECT at, run_id AS runId, stage, provider, model, reasoning, input_tokens AS inputTokens, cached_tokens AS cachedTokens, output_tokens AS outputTokens, reasoning_tokens AS reasoningTokens, duration_ms AS durationMs, outcome FROM ai_usage WHERE ticker = ? AND stage = 'filing-material-brief' ORDER BY at`)
-    .bind(snapshot.ref.ticker).all<ModelCall>();
   return {
     material: snapshot.ref,
     currentMaterialRunId,
     l1Layout: { sourceBlocks: snapshot.coverage.sourceBlocks, retainedBlocks: snapshot.coverage.retainedBlocks, duplicates: snapshot.coverage.duplicates.length },
-    l2Brief: { state: brief.state, hasBrief: !!brief.brief },
-    modelCalls: calls.results,
-    ledgerMeaning: "L1 uses zero LLM calls (deterministic native layout). L2 uses a single full-document filing-material-brief call when triggered.",
+    ledgerMeaning: "L1 uses zero LLM calls (deterministic native layout).",
   };
 }
 

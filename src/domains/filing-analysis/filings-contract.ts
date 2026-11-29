@@ -1,5 +1,7 @@
-import type { SecFilingWithSummary } from "./report-contract.ts";
+import type { FilingCardHighlight, FilingHighlightSignal, FilingOverallSignal, SecFilingWithSummary } from "./report-contract.ts";
 import { ANALYSIS_API_SCHEMA_VERSION } from "../../lib/common.ts";
+
+export type { FilingCardHighlight, FilingHighlightSignal, FilingOverallSignal };
 
 /**
  * Wire types for the filing resources. They live here rather than beside the D1 query code so the
@@ -34,29 +36,54 @@ export type AnalysisRunSummary = {
   errorCode: string | null;
 };
 
-export type FilingReportStage = "earnings_flash" | "full_report";
+export type ReportTopicKind = "earnings" | "event";
 
 export type FilingReportSourceRef = {
-  accessionNumber: string;
+  sourceId?: string;
+  accessionNumber?: string | null;
   form: string;
   filingDate: string;
-  disclosureKind: "earnings-release" | "periodic-report" | "amendment" | "non-earnings-event" | "transcript";
+  disclosureKind:
+    | "earnings-release"
+    | "periodic-report"
+    | "amendment"
+    | "non-earnings-event"
+    | "transcript"
+    | "web-research"
+    | "external-document"
+    | "news";
+  title?: string | null;
   edgarUrl?: string;
+  url?: string;
+  /** Which Artifact version first incorporated or verified this source. */
+  incorporatedInVersion?: number | null;
+  checkedAt?: string | null;
 };
 
 export type FilingReportBundleMeta = {
+  topicId: string;
+  topicKind: ReportTopicKind;
+  title?: string | null;
+  status?: "active" | "closed";
+  version: number;
+  artifactSubject: string;
   periodEnd: string;
   fiscalPeriod: string | null;
-  stage: FilingReportStage;
   canonicalAccession: string;
   sources: FilingReportSourceRef[];
-  hasTranscript: boolean;
+  updatedAt?: string | null;
+  headline?: string | null;
+  overallSignal?: FilingOverallSignal | null;
+  highlights?: FilingCardHighlight[];
+  reportText?: string | null;
 };
 
 export type PublicSecFiling = {
   fiscalPeriod?: import("./report-contract.ts").SecFiscalPeriod | null;
   /** The month the issuer's fiscal year ends in, from its submissions or its latest annual report; null when neither says. */
   fiscalYearEndMonth?: number | null;
+  /** True when this record represents a backend-merged quarterly/annual earnings report. */
+  isEarningsReport?: boolean;
   /** Quarter-aggregated multi-source report metadata when this filing belongs to an earnings quarter bundle. */
   reportBundle?: FilingReportBundleMeta | null;
   accessionNumber: string;
@@ -147,7 +174,19 @@ export type PublicFilingDigest = {
   snapshot: { accession: string; reportDate: string; reportVersion: string } | null;
   edgarUrl: string;
   documentUrl: string;
-  /** Quarter-aggregated multi-source report metadata when available (stage: earnings_flash -> full_report). */
+  /** True when this digest represents a backend-merged quarterly/annual earnings report. */
+  isEarningsReport?: boolean;
+  /** Unified display title for a merged earnings report (e.g. "Alphabet 2026 财年 Q3 财报研读"). */
+  reportTitle?: string | null;
+  /** Overall directional leaning badge (1..3 green up or red down arrows); null when neutral/unscored. */
+  overallSignal?: FilingOverallSignal | null;
+  /** Grounded quarter key points with semantic polarity for the feed card. */
+  highlights?: Array<{ signal: FilingHighlightSignal; text: string }>;
+  /** Living topic identity and current Artifact version when available. */
+  topicId?: string | null;
+  topicKind?: ReportTopicKind | null;
+  reportVersionNumber?: number | null;
+  /** Topic-aggregated multi-source report metadata when available. */
   reportBundle?: FilingReportBundleMeta | null;
 };
 
