@@ -61,11 +61,12 @@ async function prepareBusiness(env:AnalysisEnv,facts:GuideFacts,business:Busines
   const priorIssue=prior ? editorialIssue(prior.drawn) : null;
   if(!priorIssue && prior?.researchDigest===researchDigest)return {...prior,checkedAt:now.getTime()};
   // Preserve corrections across queue retries. Only an accepted branch becomes reusable.
-  const repair=(await repository.getCache<{issues:string[];draft?:Record<string,unknown>;researchDigest:string}>(key+":repair"))?.payload;
+  const savedRepair=await repository.getCache<{issues:string[];draft?:Record<string,unknown>;researchDigest:string}>(key+":repair");
+  const repair=savedRepair && (!prior || Date.parse(savedRepair.fetchedAt)>prior.checkedAt) && savedRepair.payload.researchDigest===researchDigest ? savedRepair.payload : null;
   const acceptedDraft=priorIssue ? (await repository.getCache<{draft:unknown}>(key+":evidence"))?.payload.draft : null;
   let raw:Record<string,unknown>={};
   try{
-    const payload={company:facts.company,periodEnd:facts.periodEnd,business:business.title,revenueSeries:business.history,evidence:research.evidence,...(priorIssue?{previousIssues:[priorIssue],previousDraft:acceptedDraft}:{}),...(repair?.researchDigest===researchDigest?{previousIssues:repair.issues,previousDraft:repair.draft,revisionInstruction:"Correct the specified claims in this draft. Keep supported sections, omit claims when no evidence supports a correction."}:{})};
+    const payload={company:facts.company,periodEnd:facts.periodEnd,business:business.title,revenueSeries:business.history,evidence:research.evidence,...(repair || priorIssue ? {previousIssues:[...(repair?.issues??[]),...(priorIssue?[priorIssue]:[])],previousDraft:repair?.draft??acceptedDraft,revisionInstruction:"Correct only the faulty claims or sections. Preserve supported material and omit any unsupported claims."}:{})};
     raw=await model("compose",writingTask,payload);
     const draft=guideDraft.parse(raw);
     const locators=z.array(z.object({id:z.string(),quote:z.string().trim().min(5).max(250)})).parse(raw.webLocators);
