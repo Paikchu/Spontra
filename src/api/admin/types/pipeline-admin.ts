@@ -1,5 +1,6 @@
 /** Events the admin may send by hand: replaying what a source would have emitted, for one company or all. */
 export const MANUAL_PIPELINE_EVENTS = [
+  { type: "business.guide.requested", label: "更新业务地图正文", scope: "company" },
   { type: "collection.requested", label: "重新采集财报", scope: "company" },
   { type: "financials.published", label: "重建地图快照", scope: "company" },
   { type: "archive.prune.requested", label: "全量清理存档副本", scope: "global" },

@@ -7,7 +7,19 @@ import { BUSINESS_TAGS_VERSION, PEER_MATCH_VERSION } from "../domains/business-m
 import { matchCompany } from "../domains/business-map/tags/match.ts";
 import { tagsCacheKey, tagsPlan, tagsSkipReason } from "../domains/business-map/tags/input.ts";
 
+import { GUIDE_RULE_VERSION, generateBusinessGuide } from "../domains/business-map/guide/generate.ts";
+import { readBusinessMapDirectory } from "../domains/business-map/publication/store.ts";
+
 export const BUSINESS_TASKS = {
+  "business-guide": {
+    version: GUIDE_RULE_VERSION,
+    async run(env, ticker, context): Promise<TaskOutcome> {
+      if (!await readBusinessMapDirectory(env.DB!, ticker)) {
+        return { status: "done", detail: { skipped: "guide not published for this company" } };
+      }
+      return generateBusinessGuide(env, ticker, context);
+    },
+  },
   "business-classification": {
     version: BUSINESS_CLASSIFICATION_VERSION,
     async run(env, ticker, { now, causeId, trigger }): Promise<TaskOutcome> {

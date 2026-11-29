@@ -15,7 +15,7 @@ export const EVENT_TYPES = [
   "task.version_changed",
   "transcript.stored", "explainer.published", "tree.published", "events.published", "items.published",
   "business.classification.requested", "business.classification.published",
-  "business.tags.requested", "business.tags.published",
+  "business.guide.requested", "business.tags.requested", "business.tags.published",
   "peers.published", "content.published", "translations.published",
   "valuation.published",
   "presentation.unresolved",
@@ -28,7 +28,7 @@ export const TASK_NAMES = [
   "map-derive", "archive-prune", "archive-prune-scan",
   "fundamentals", "events", "extract",
   "memory", "explainer", "tree", "filing-analysis",
-  "business-classification", "storage-sweep", "business-tags",
+  "business-classification", "storage-sweep", "business-tags", "business-guide",
   "peers", "translate", "presentation", "valuation",
 ] as const;
 export type TaskName = typeof TASK_NAMES[number];
@@ -94,6 +94,7 @@ export const TASKS: Record<TaskName, TaskMeta> = {
   // loop with the tools every analysis is composed with (Workflow; model at the reasoning tier).
   // Every filing's one path (docs/filing-analysis-design.md); the sessions it starts publish on their own.
   "filing-analysis": { emits: ["filings.indexed", "report.published", "fundamentals.updated", "content.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "filings" },
+  "business-guide": { emits: [], debounceMs: 30 * SECOND, maxWaitMs: 30 * MINUTE, scope: "tree" },
   "business-classification": { emits: ["business.classification.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "filings" },
   // Comparable units and their two levels of business tags, embedded and matched against other companies' (Workflow; model at high reasoning).
   "business-tags": { emits: ["business.tags.published"], debounceMs: 5 * MINUTE, maxWaitMs: HOUR, scope: "filings" },
@@ -147,9 +148,11 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
     { task: "memory", when: e => PERIODIC.test(form(e)) },
     { task: "valuation" },
   ],
-  "map.derived": [{ task: "extract" }, { task: "peers" }, { task: "valuation" }],
+  "map.derived": [{ task: "business-guide" }, { task: "extract" }, { task: "peers" }, { task: "valuation" }],
   "fundamentals.updated": [{ task: "extract" }, { task: "peers" }, { task: "valuation" }],
-  "tree.published": [{ task: "valuation" }],
+  "business.guide.requested": [{ task: "business-guide" }],
+  "explainer.published": [{ task: "business-guide" }],
+  "tree.published": [{ task: "business-guide" }, { task: "valuation" }],
   "presentation.unresolved": [{ task: "presentation" }],
   // A feature switch changed in the admin: the feature's first task checks whether there is something to write; the map's
   // revisions move so shown or hidden content reaches readers at once.
@@ -169,7 +172,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
 export const SOURCES: Record<string, readonly EventType[]> = {
   // The only Cron: polls EDGAR, which pushes nothing. Automatic generation and translation follow scheduled analysis.
   "sec-discovery": ["company.added", "filing.discovered", "collection.requested", "archive.requested"],
-  "admin": ["company.added", "collection.requested", "maintenance.requested", "archive.prune.requested", "business.classification.requested", "business.tags.requested", "business.tags.published", "presentation.unresolved", "feature.settings"],
+  "admin": ["company.added", "collection.requested", "maintenance.requested", "archive.prune.requested", "business.classification.requested", "business.guide.requested", "business.tags.requested", "business.tags.published", "presentation.unresolved", "feature.settings"],
   "invocation": ["task.version_changed"],
   "publication-store": ["content.published"],
   "filing-material-store": ["filing.material.requested"],
