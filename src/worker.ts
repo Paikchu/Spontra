@@ -1,3 +1,5 @@
+import { handleProfileRequest } from "./api/profile/router.ts";
+import { PROFILE_HOST } from "./lib/site.ts";
 import { handlePublicResearchAdminRequest } from "./domains/public-research/admin.ts";
 import { refreshValuationQuotes } from "./domains/valuation/quotes.ts";
 import { handleAiModelsAdminRequest } from "./api/admin/ai-models.ts";
@@ -80,6 +82,7 @@ const worker = {
   async fetch(request: Request, env: AnalysisEnv, ctx?: ExecutionContext) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (url.hostname === PROFILE_HOST) return handleProfileRequest(request, env);
     if (path === "/health") return healthResponse();
     if (path === "/ready") return readyResponse(env);
 

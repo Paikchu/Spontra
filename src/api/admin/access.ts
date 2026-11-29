@@ -53,16 +53,18 @@ async function keyFor(certsUrl: string, kid: string, fetcher: typeof fetch): Pro
 }
 
 /** Never fails open: a missing or invalid token is unauthorized, an unreachable key set is unavailable. */
-export async function verifyAccess(request: Request, config: AccessConfig, fetcher: typeof fetch): Promise<AccessVerdict> {
+type AccessClaimsResult = { status: "ok"; claims: Record<string, unknown> } | { status: "unauthorized" | "unavailable" };
+
+export async function verifyAccessClaims(request: Request, config: AccessConfig, fetcher: typeof fetch): Promise<AccessClaimsResult> {
   const domain = config.teamDomain.includes("://") ? config.teamDomain : `https://${config.teamDomain}`;
   if (!URL.canParse(domain)) {
     console.error(JSON.stringify({ event: "admin-access-misconfigured", teamDomain: config.teamDomain }));
-    return "unavailable";
+    return { status: "unavailable" };
   }
   const issuer = new URL(domain).origin;
   const token = request.headers.get("cf-access-jwt-assertion");
   const parts = token?.split(".") ?? [];
-  if (parts.length !== 3) return "unauthorized";
+  if (parts.length !== 3) return { status: "unauthorized" };
   const [encodedHeader, encodedPayload, encodedSignature] = parts as [string, string, string];
   let header: unknown, payload: unknown, signature: Uint8Array<ArrayBuffer>;
   try {
@@ -70,22 +72,28 @@ export async function verifyAccess(request: Request, config: AccessConfig, fetch
     payload = decodeJson(encodedPayload);
     signature = base64url(encodedSignature);
   } catch {
-    return "unauthorized";
+    return { status: "unauthorized" };
   }
-  if (!isRecord(header) || header.alg !== "RS256" || typeof header.kid !== "string" || !isRecord(payload)) return "unauthorized";
+  if (!isRecord(header) || header.alg !== "RS256" || typeof header.kid !== "string" || !isRecord(payload)) return { status: "unauthorized" };
   const now = Date.now() / 1000;
   const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-  if (payload.iss !== issuer || !audiences.includes(config.aud)) return "unauthorized";
-  if (typeof payload.exp !== "number" || payload.exp <= now - SKEW_S) return "unauthorized";
-  if (payload.nbf !== undefined && (typeof payload.nbf !== "number" || payload.nbf > now + SKEW_S)) return "unauthorized";
+  if (payload.iss !== issuer || !audiences.includes(config.aud)) return { status: "unauthorized" };
+  if (typeof payload.exp !== "number" || payload.exp <= now - SKEW_S) return { status: "unauthorized" };
+  if (payload.nbf !== undefined && (typeof payload.nbf !== "number" || payload.nbf > now + SKEW_S)) return { status: "unauthorized" };
   let key: CryptoKey | undefined;
   try {
     key = await keyFor(`${issuer}/cdn-cgi/access/certs`, header.kid, fetcher);
   } catch (error) {
     console.error(JSON.stringify({ event: "admin-access-certs-failed", message: error instanceof Error ? error.message : String(error) }));
-    return "unavailable";
+    return { status: "unavailable" };
   }
-  if (!key) return "unauthorized";
+  if (!key) return { status: "unauthorized" };
   const signed = new TextEncoder().encode(`${encodedHeader}.${encodedPayload}`);
-  return await crypto.subtle.verify(RS256, key, signature, signed) ? "ok" : "unauthorized";
+  return await crypto.subtle.verify(RS256, key, signature, signed)
+    ? { status: "ok", claims: payload }
+    : { status: "unauthorized" };
+}
+
+export async function verifyAccess(request: Request, config: AccessConfig, fetcher: typeof fetch): Promise<AccessVerdict> {
+  return (await verifyAccessClaims(request, config, fetcher)).status;
 }

@@ -31,7 +31,8 @@
     "SPONTRA_PUBLIC_ORIGIN": "https://businessview.info",
     // Public identifiers for Zero Trust → Spontra Admin.
     "ACCESS_TEAM_DOMAIN": "spontra.cloudflareaccess.com",
-    "ACCESS_AUD": "f2d4484d158d76ba83ef56ab373aa33e5f7ad3d932f4c695a51e2c945d9d09e4"
+    "ACCESS_AUD": "f2d4484d158d76ba83ef56ab373aa33e5f7ad3d932f4c695a51e2c945d9d09e4",
+    "PROFILE_ACCESS_AUD": "d0a1e84e1cad0a1fc96c9fb5455649b3e0c1b7f6f144c75c1db28c8938b00d6a"
   },
   "r2_buckets": [
     {

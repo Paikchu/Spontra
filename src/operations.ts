@@ -60,6 +60,7 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   /** Cloudflare Access configuration guarding browser admin API requests. */
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
+  PROFILE_ACCESS_AUD?: string;
   ADMIN_LOCAL_DEV?: string;
   /** Installed only inside a claimed filing-shadow continuation; reserves each auxiliary model HTTP send. */
   MODEL_REQUEST_GATE?: () => Promise<void>;
