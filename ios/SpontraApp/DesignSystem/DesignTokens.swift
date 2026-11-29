@@ -75,6 +75,34 @@ enum DesignTokens {
         static let financialDown = adaptive(light: 0xA33D34, dark: 0xF08E83)
         static let financialShift = adaptive(light: 0x91501B, dark: 0xE8B777)
 
+        /// 财报研读卡片方向徽标（仅绿/红两色）与要点语义色
+        static let signalUpIcon = adaptive(light: 0x096B5F, dark: 0x22C55E)
+        static let signalUpFill = adaptive(light: 0x096B5F, dark: 0x22C55E, lightAlpha: 0.14, darkAlpha: 0.18)
+        static let signalDownIcon = adaptive(light: 0xB91C1C, dark: 0xF87171)
+        static let signalDownFill = adaptive(light: 0xC9342C, dark: 0xEF4444, lightAlpha: 0.14, darkAlpha: 0.20)
+
+        static let highlightRiskIcon = adaptive(light: 0x9A4E12, dark: 0xF2B86B)
+        static let highlightRiskFill = adaptive(light: 0xB96A26, dark: 0xE8B777, lightAlpha: 0.16, darkAlpha: 0.20)
+        static let highlightPositiveIcon = adaptive(light: 0x0369A1, dark: 0x38BDF8)
+        static let highlightPositiveFill = adaptive(light: 0x0284C7, dark: 0x38BDF8, lightAlpha: 0.14, darkAlpha: 0.18)
+        static let highlightNegativeIcon = adaptive(light: 0xB91C1C, dark: 0xF87171)
+        static let highlightNegativeFill = adaptive(light: 0xC9342C, dark: 0xEF4444, lightAlpha: 0.14, darkAlpha: 0.20)
+        static let highlightNeutralIcon = adaptive(light: 0x55685F, dark: 0xA1A1A6)
+        static let highlightNeutralFill = adaptive(light: 0x55685F, dark: 0xA1A1A6, lightAlpha: 0.14, darkAlpha: 0.18)
+
+        static let highlightText = adaptive(
+            light: 0x3A4C44,
+            dark: 0xEAEAEF,
+            highContrastLight: 0x13231F,
+            highContrastDark: 0xFFFFFF
+        )
+        static let highlightRailLine = adaptive(
+            light: 0x0B1F1A,
+            dark: 0xFFFFFF,
+            lightAlpha: 0.12,
+            darkAlpha: 0.16
+        )
+
         /// 对齐网页 tokens.css 的估值与图表语义色
         static let brand = adaptive(light: 0x5E6510, dark: 0xEFF457)
         static let surface = adaptive(light: 0xFFFFFF, dark: 0x0D0D0D)

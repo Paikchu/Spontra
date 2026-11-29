@@ -562,6 +562,49 @@ struct FilingDetailRecordDTO: Codable, Sendable {
     let filingDate: String?
     let edgarUrl: String?
     let summary: FilingDetailSummaryDTO?
+    let reportBundle: FilingReportBundleDetailDTO?
+}
+
+struct FilingReportSourceDTO: Codable, Hashable, Sendable, Identifiable {
+    var id: String { sourceId ?? accessionNumber ?? url ?? edgarUrl ?? "\(form)-\(filingDate)" }
+    let sourceId: String?
+    let accessionNumber: String?
+    let form: String
+    let filingDate: String
+    let disclosureKind: String?
+    let title: String?
+    let edgarUrl: String?
+    let url: String?
+    let incorporatedInVersion: Int?
+
+    var destinationURLString: String? {
+        if let edgarUrl, !edgarUrl.isEmpty { return edgarUrl }
+        if let url, !url.isEmpty { return url }
+        return nil
+    }
+
+    var kindLabelZh: String {
+        switch disclosureKind {
+        case "periodic-report": "定期财报"
+        case "earnings-release": "业绩公告"
+        case "amendment": "修订文件"
+        case "transcript": "业绩电话会"
+        case "web-research": "公开研究"
+        case "external-document": "外部文件"
+        case "news": "新闻资讯"
+        default: "披露文件"
+        }
+    }
+}
+
+struct FilingReportBundleDetailDTO: Codable, Hashable, Sendable {
+    let topicId: String?
+    let topicKind: String?
+    let version: Int?
+    let periodEnd: String?
+    let fiscalPeriod: String?
+    let canonicalAccession: String?
+    let sources: [FilingReportSourceDTO]?
 }
 
 struct FilingDetailSummaryDTO: Codable, Sendable {
@@ -584,6 +627,17 @@ struct FilingDigestsPayload: Codable, Sendable {
     let filings: [PublicFilingDigestDTO]
 }
 
+struct FilingOverallSignalDTO: Codable, Hashable, Sendable {
+    let direction: String // "up" | "down"
+    let strength: Int     // 1 | 2 | 3
+}
+
+struct FilingHighlightDTO: Codable, Hashable, Sendable, Identifiable {
+    var id: String { "\(signal):\(text)" }
+    let signal: String // "positive" | "negative" | "risk" | "neutral"
+    let text: String
+}
+
 struct PublicFilingDigestDTO: Codable, Identifiable, Sendable {
     var id: String { accessionNumber }
     let accessionNumber: String
@@ -601,6 +655,12 @@ struct PublicFilingDigestDTO: Codable, Identifiable, Sendable {
     let risks: [String]?
     let guidance: [String]?
     let hasReport: Bool?
+    let isEarningsReport: Bool?
+    let reportTitle: String?
+    let overallSignal: FilingOverallSignalDTO?
+    let highlights: [FilingHighlightDTO]?
+    let topicId: String?
+    let reportVersionNumber: Int?
     let reportBundle: FilingReportBundleDTO?
     let edgarUrl: String?
 }
@@ -611,7 +671,8 @@ struct FilingDigestBulletDTO: Codable, Hashable, Sendable {
 }
 
 struct FilingReportBundleDTO: Codable, Hashable, Sendable {
-    let stage: String?
+    let topicId: String?
+    let version: Int?
     let canonicalAccession: String?
 }
 
@@ -620,7 +681,7 @@ extension PublicFilingDigestDTO {
     /// Matches 100% of bundled reports, 100% of periodic 10-Q/10-K with reports, and 100% of HTML 8-K/6-K artifacts
     /// with zero false positives on short bulleted 8-K summaries.
     var expectsLongReport: Bool {
-        if reportBundle != nil { return true }
+        if isEarningsReport == true || reportBundle != nil { return true }
         guard hasReport == true else { return false }
         if let periodEnd, !periodEnd.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return true
@@ -701,7 +762,7 @@ enum StreamFilterCategory: String, CaseIterable, Identifiable {
 
 struct CompanyStreamItem: Identifiable, Hashable, Sendable {
     let id: String
-    enum Kind: Sendable { case periodicReport, insiderPurchase, other }
+    enum Kind: Sendable { case earningsReport, insiderPurchase, other }
     var kind: Kind = .other
     let accessionNumber: String?
     let category: StreamFilterCategory
@@ -716,16 +777,17 @@ struct CompanyStreamItem: Identifiable, Hashable, Sendable {
     let sourceLabel: String
     let edgarUrl: String?
     var expectsLongReport: Bool = false
+    var overallSignal: FilingOverallSignalDTO? = nil
+    var highlights: [FilingHighlightDTO] = []
+    var fallbackHeadline: String? = nil
 }
 
 enum CompanyStreamBlock: Identifiable, Hashable, Sendable {
-    case quarter(id: String, quarterHeading: String, periodEndLabel: String, items: [CompanyStreamItem])
     case standalone(CompanyStreamItem)
     case insiderDay(String, [CompanyStreamItem])
 
     var id: String {
         switch self {
-        case .quarter(let id, _, _, _): id
         case .insiderDay(let day, _): "insiders-\(day)"
         case .standalone(let item): item.id
         }
@@ -733,7 +795,6 @@ enum CompanyStreamBlock: Identifiable, Hashable, Sendable {
 
     var items: [CompanyStreamItem] {
         switch self {
-        case .quarter(_, _, _, let items): items
         case .insiderDay(_, let items): items
         case .standalone(let item): [item]
         }

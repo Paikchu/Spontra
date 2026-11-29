@@ -224,6 +224,24 @@ final class SpontraStore {
                 break
             }
         }
+        if let idx = args.firstIndex(of: "-subview"), idx + 1 < args.count {
+            switch args[idx + 1] {
+            case "valuation":
+                activeDestination = .company
+                companySubView = .valuation
+            case "stream":
+                activeDestination = .company
+                companySubView = .stream
+            case "businessMap":
+                activeDestination = .company
+                companySubView = .businessMap
+            case "statements":
+                activeDestination = .company
+                companySubView = .statements
+            default:
+                break
+            }
+        }
         if let idx = args.firstIndex(of: "-ticker"), idx + 1 < args.count {
             selectedTicker = args[idx + 1].uppercased()
         }
@@ -287,8 +305,8 @@ final class SpontraStore {
     // MARK: 本地磁盘缓存读写
 
     private func valuationCacheKey(_ ticker: String) -> String { "company_\(ticker)_valuation" }
-    private func filingsCacheKey(_ ticker: String) -> String { "company_\(ticker)_filings" }
-    private func eventsCacheKey(_ ticker: String) -> String { "company_\(ticker)_events" }
+    private func filingsCacheKey(_ ticker: String) -> String { "company_\(ticker)_filings_v2" }
+    private func eventsCacheKey(_ ticker: String) -> String { "company_\(ticker)_events_v2" }
     private func marketDailyCacheKey(_ ticker: String) -> String { "company_\(ticker)_market_daily" }
     private func researchDetailCacheKey(_ id: String) -> String { "research_detail_\(id)" }
     private func filingDetailCacheKey(_ ticker: String, _ accession: String) -> String { "filing_detail_\(ticker)_\(accession)" }
@@ -345,7 +363,11 @@ final class SpontraStore {
             let filings = filingsByTicker[ticker] ?? []
             let events = eventsByTicker[ticker] ?? []
             if !filings.isEmpty || !events.isEmpty {
-                streamBlocksByTicker[ticker] = Self.buildStreamBlocks(filings: filings, events: events)
+                streamBlocksByTicker[ticker] = Self.buildStreamBlocks(
+                    filings: filings,
+                    events: events,
+                    companyName: streamCompanyName(for: ticker)
+                )
             }
         }
         let upper = ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -574,7 +596,9 @@ final class SpontraStore {
             }
             if feed != .valuation {
                 streamBlocksByTicker[ticker] = Self.buildStreamBlocks(
-                    filings: filingsByTicker[ticker] ?? [], events: eventsByTicker[ticker] ?? []
+                    filings: filingsByTicker[ticker] ?? [],
+                    events: eventsByTicker[ticker] ?? [],
+                    companyName: streamCompanyName(for: ticker)
                 )
             }
             phases[ticker, default: [:]][feed] = .ready
@@ -721,74 +745,63 @@ final class SpontraStore {
         }
     }
 
-    // MARK: 将 /filings 与 /events 合并为网页同款时间线（仅财报与业绩 8-K 归入财季框，其余按时间倒序独立排列）
+    // MARK: 消费后端已合并的 /filings 与 /events，仅做时间倒序与同日内部人买入折叠（不在客户端做财报合并）
 
-    private struct RawStreamEntry {
-        let item: CompanyStreamItem
-        var isPeriodicReport: Bool { item.kind == .periodicReport }
-        let periodEnd: String?
-        let explicitQuarterHeading: String?
+    private func streamCompanyName(for ticker: String) -> String {
+        companies.first(where: { $0.ticker == ticker })?.displayName ?? ticker
     }
 
     private static func buildStreamBlocks(
         filings: [PublicFilingDigestDTO],
-        events: [CompanyEventDTO]
+        events: [CompanyEventDTO],
+        companyName: String
     ) -> [CompanyStreamBlock] {
-        let periodicFilings = filings.filter { $0.periodEnd != nil && !($0.periodEnd?.isEmpty ?? true) }
-        var nonPeriodicByAcc: [String: PublicFilingDigestDTO] = [:]
-        for f in filings where f.periodEnd == nil || f.periodEnd?.isEmpty == true {
-            nonPeriodicByAcc[f.accessionNumber] = f
+        let earningsFilings = filings.filter {
+            $0.isEarningsReport == true || ($0.periodEnd != nil && !($0.periodEnd?.isEmpty ?? true))
+        }
+        var standaloneFilingsByAcc: [String: PublicFilingDigestDTO] = [:]
+        for f in filings where f.isEarningsReport != true && (f.periodEnd == nil || f.periodEnd?.isEmpty == true) {
+            standaloneFilingsByAcc[f.accessionNumber] = f
         }
 
-        let reportPeriodEnds = periodicFilings.compactMap(\.periodEnd)
-        let anchorPeriodEnd = reportPeriodEnds.max()
-
-        // 预先收集所有业绩公告的披露日，用于 releasedPeriod 去重判断（对齐 Web event-noise.ts）
-        let earningsReleaseDates: [(id: String, date: String)] = events.compactMap { e in
-            guard isEarningsRelease(e) else { return nil }
-            return (e.id, e.filedAt)
-        }
-
-        var entries: [RawStreamEntry] = []
+        var entries: [CompanyStreamItem] = []
         var seenAccessions = Set<String>()
 
-        // 1. 定期财报（10-Q / 10-K / 20-F / 40-F）
-        for f in periodicFilings.prefix(40) {
+        // 1. 后端合并后的季度/年度财报研读（前端不区分具体底层文件）
+        for f in earningsFilings.prefix(40) {
             seenAccessions.insert(f.accessionNumber)
-            let periodEnd = f.periodEnd!
-            let headline = trimmedNonEmpty(f.headline) ?? "\(f.form) 申报文件"
+            let periodEnd = f.periodEnd ?? f.reportDate ?? f.filingDate
             let dateStr = f.date ?? f.filingDate
             let md = FinanceFormat.shortMonthDay(dateStr)
             let quarter = trimmedNonEmpty(f.periodLabel) ?? inferQuarterHeading(from: periodEnd)
             let periodEndLabel = FinanceFormat.dotDate(periodEnd)
-            let metaParts = [md, "财报", f.periodLabel, f.form].compactMap { $0 }.filter { !$0.isEmpty }
+            let title = trimmedNonEmpty(f.reportTitle) ?? "\(companyName) \(quarter) 财报研读"
+            let metaLine = [md, "财报研读", quarter].filter { !$0.isEmpty }.joined(separator: " · ")
             let detailBody = buildFilingDetailBody(f)
 
-            let item = CompanyStreamItem(
+            entries.append(CompanyStreamItem(
                 id: "filing-\(f.accessionNumber)",
-                kind: .periodicReport,
+                kind: .earningsReport,
                 accessionNumber: f.accessionNumber,
                 category: .reports,
-                iconName: "doc.text",
+                iconName: "doc.on.doc.fill",
                 isNegativeSignal: false,
-                title: headline,
-                metaLine: metaParts.joined(separator: " · "),
+                title: title,
+                metaLine: metaLine,
                 sortDate: dateStr,
                 quarterHeading: quarter,
                 periodEndLabel: periodEndLabel,
                 detailBody: detailBody,
-                sourceLabel: "SEC \(f.form) · 披露日 \(dateStr)",
-                edgarUrl: f.edgarUrl,
-                expectsLongReport: f.expectsLongReport || detailBody.count >= FilingDetailAPIResponse.longReportCharThreshold
-            )
-            entries.append(RawStreamEntry(
-                item: item,
-                periodEnd: periodEnd,
-                explicitQuarterHeading: quarter
+                sourceLabel: "财报研读 · 披露日 \(dateStr)",
+                edgarUrl: nil,
+                expectsLongReport: true,
+                overallSignal: f.overallSignal,
+                highlights: f.highlights ?? [],
+                fallbackHeadline: trimmedNonEmpty(f.headline)
             ))
         }
 
-        // 2. 事件（8-K 业绩公告 / 重大公告 / Form 4 内部人交易）
+        // 2. 非财报事件（重大公告 / 高管变动 / Form 4 内部人交易；业绩 8-K 已在后端吸收）
         for e in events.prefix(120) {
             if let insider = e.insider {
                 let soldShares = insider.sold?.shares ?? 0
@@ -828,7 +841,7 @@ final class SpontraStore {
                     detailParts.append("交易计划：依据 Rule 10b5-1 预设交易计划执行。")
                 }
 
-                let item = CompanyStreamItem(
+                entries.append(CompanyStreamItem(
                     id: "event-\(e.id)",
                     kind: soldShares == 0 ? .insiderPurchase : .other,
                     accessionNumber: nil,
@@ -843,38 +856,18 @@ final class SpontraStore {
                     detailBody: detailParts.joined(separator: "\n\n"),
                     sourceLabel: "SEC Form \(e.form) · 披露日 \(e.filedAt)",
                     edgarUrl: e.edgarUrl
-                )
-                entries.append(RawStreamEntry(
-                    item: item,
-                    periodEnd: nil,
-                    explicitQuarterHeading: nil
                 ))
             } else if !seenAccessions.contains(e.id) {
-                let matchingFiling = nonPeriodicByAcc[e.id]
-                let earnings = isEarningsRelease(e)
-                let headline = trimmedNonEmpty(e.summary?.headline)
-                    ?? trimmedNonEmpty(matchingFiling?.headline)
-                    ?? (earnings ? "\(e.form) 业绩公告" : nil)
+                let matchingFiling = standaloneFilingsByAcc[e.id]
+                let headline = trimmedNonEmpty(e.summary?.headline) ?? trimmedNonEmpty(matchingFiling?.headline)
                 guard let headline else { continue }
 
                 seenAccessions.insert(e.id)
                 let md = FinanceFormat.shortMonthDay(e.filedAt)
-                // 对齐 Web event-noise.ts：仅 executive 与 insider 归入管理层动态，其余归入财报/公告
                 let isMgmt = e.eventClass == "executive"
                 let classWord = eventClassLabel(e.eventClass)
-                let matchedPeriod = earnings
-                    ? releasedPeriod(
-                        filed: e.filedAt,
-                        eventId: e.id,
-                        reportPeriodEnds: reportPeriodEnds,
-                        anchor: anchorPeriodEnd,
-                        earningsReleaseDates: earningsReleaseDates
-                    )
-                    : nil
-                let quarter = matchedPeriod.map(inferQuarterHeading(from:))
-                    ?? inferQuarterHeading(from: e.eventDate ?? e.filedAt)
-                let periodEndLabel = matchedPeriod.map(FinanceFormat.dotDate)
-                    ?? FinanceFormat.dotDate(e.eventDate ?? e.filedAt)
+                let quarter = inferQuarterHeading(from: e.eventDate ?? e.filedAt)
+                let periodEndLabel = FinanceFormat.dotDate(e.eventDate ?? e.filedAt)
 
                 let detailBody: String
                 if let view = trimmedNonEmpty(e.summary?.analystView) {
@@ -885,7 +878,7 @@ final class SpontraStore {
                     detailBody = headline
                 }
 
-                let item = CompanyStreamItem(
+                entries.append(CompanyStreamItem(
                     id: "event-\(e.id)",
                     accessionNumber: e.id,
                     category: isMgmt ? .management : .reports,
@@ -900,23 +893,18 @@ final class SpontraStore {
                     sourceLabel: "SEC \(e.form) · 披露日 \(e.filedAt)",
                     edgarUrl: e.edgarUrl ?? matchingFiling?.edgarUrl,
                     expectsLongReport: (matchingFiling?.expectsLongReport ?? false) || detailBody.count >= FilingDetailAPIResponse.longReportCharThreshold
-                )
-                entries.append(RawStreamEntry(
-                    item: item,
-                    periodEnd: matchedPeriod,
-                    explicitQuarterHeading: nil
                 ))
             }
         }
 
-        // 3. 兜底：若 /filings 中有带标题的非定期报告未出现在 /events 中，也纳入时间线
+        // 3. 兜底：若 /filings 中有带标题的非财报独立公告未出现在 /events 中，也纳入时间线
         for f in filings where !seenAccessions.contains(f.accessionNumber) {
             guard let headline = trimmedNonEmpty(f.headline) else { continue }
             seenAccessions.insert(f.accessionNumber)
             let dateStr = f.date ?? f.filingDate
             let md = FinanceFormat.shortMonthDay(dateStr)
             let detailBody = buildFilingDetailBody(f)
-            let item = CompanyStreamItem(
+            entries.append(CompanyStreamItem(
                 id: "filing-\(f.accessionNumber)",
                 accessionNumber: f.accessionNumber,
                 category: .reports,
@@ -931,69 +919,35 @@ final class SpontraStore {
                 sourceLabel: "SEC \(f.form) · 披露日 \(dateStr)",
                 edgarUrl: f.edgarUrl,
                 expectsLongReport: f.expectsLongReport || detailBody.count >= FilingDetailAPIResponse.longReportCharThreshold
-            )
-            entries.append(RawStreamEntry(
-                item: item,
-                periodEnd: nil,
-                explicitQuarterHeading: nil
             ))
         }
 
-        // 4. 按披露日期倒序排列（同日定期财报优先），对齐 Web streamBlocks()：
-        //    仅同一财季的定期财报与业绩 8-K 合并进财季框，其余条目保持在各自披露日期位置
+        // 4. 按披露日期倒序排列（同日财报研读优先），同日多条内部人买入折叠为一组
         let sorted = entries.sorted { lhs, rhs in
-            if lhs.item.sortDate != rhs.item.sortDate {
-                return lhs.item.sortDate > rhs.item.sortDate
+            if lhs.sortDate != rhs.sortDate {
+                return lhs.sortDate > rhs.sortDate
             }
-            if lhs.isPeriodicReport != rhs.isPeriodicReport {
-                return lhs.isPeriodicReport
+            if (lhs.kind == .earningsReport) != (rhs.kind == .earningsReport) {
+                return lhs.kind == .earningsReport
             }
-            return lhs.item.id < rhs.item.id
+            return lhs.id < rhs.id
         }
 
         var blocks: [CompanyStreamBlock] = []
-        var quarterIndices: [(periodEnd: String, blockIndex: Int)] = []
-
-        let purchasesByDay = Dictionary(grouping: sorted.map(\.item).filter { $0.kind == .insiderPurchase }) {
+        let purchasesByDay = Dictionary(grouping: sorted.filter { $0.kind == .insiderPurchase }) {
             String($0.sortDate.prefix(10))
         }
-        for entry in sorted {
-            if entry.item.kind == .insiderPurchase {
-                let day = String(entry.item.sortDate.prefix(10))
+        for item in sorted {
+            if item.kind == .insiderPurchase {
+                let day = String(item.sortDate.prefix(10))
                 if let trades = purchasesByDay[day], trades.count > 1 {
-                    if trades.first?.id == entry.item.id {
+                    if trades.first?.id == item.id {
                         blocks.append(.insiderDay(day, trades))
                     }
                     continue
                 }
             }
-            guard let periodEnd = entry.periodEnd else {
-                blocks.append(.standalone(entry.item))
-                continue
-            }
-
-            if let match = quarterIndices.first(where: { sameQuarter($0.periodEnd, periodEnd) }),
-               case .quarter(let id, let existingHeading, let existingPeriodLabel, var existingItems) = blocks[match.blockIndex] {
-                existingItems.append(entry.item)
-                let resolvedHeading = entry.explicitQuarterHeading ?? existingHeading
-                blocks[match.blockIndex] = .quarter(
-                    id: id,
-                    quarterHeading: resolvedHeading,
-                    periodEndLabel: existingPeriodLabel,
-                    items: existingItems
-                )
-            } else {
-                let heading = entry.explicitQuarterHeading ?? inferQuarterHeading(from: periodEnd)
-                let periodLabel = FinanceFormat.dotDate(periodEnd)
-                let blockIndex = blocks.count
-                blocks.append(.quarter(
-                    id: "quarter-\(periodEnd)",
-                    quarterHeading: heading,
-                    periodEndLabel: periodLabel,
-                    items: [entry.item]
-                ))
-                quarterIndices.append((periodEnd, blockIndex))
-            }
+            blocks.append(.standalone(item))
         }
 
         return blocks
@@ -1016,75 +970,9 @@ final class SpontraStore {
             detailLines.append("指引要点：\n" + guidance.map { "• \($0)" }.joined(separator: "\n"))
         }
         if detailLines.isEmpty {
-            detailLines.append("该份 SEC \(f.form) 文件已收录，完整原始文本可通过 EDGAR 链接核验。")
+            detailLines.append("该份财报研读已收录，点击可查看完整分析与底层数据源。")
         }
         return detailLines.joined(separator: "\n\n")
-    }
-
-    private static func isEarningsRelease(_ e: CompanyEventDTO) -> Bool {
-        guard e.eventClass == "earnings" else { return false }
-        return (e.items ?? []).contains("2.02") || !e.form.hasPrefix("8-K")
-    }
-
-    /// 对齐 Web event-noise.ts 的 releasedPeriod()：业绩 8-K 归属到披露日之前最近结束的财季
-    private static func releasedPeriod(
-        filed: String,
-        eventId: String,
-        reportPeriodEnds: [String],
-        anchor: String?,
-        earningsReleaseDates: [(id: String, date: String)]
-    ) -> String? {
-        var ends = reportPeriodEnds.filter { $0 < filed }
-        if let anchor {
-            var step = 0
-            while let candidate = addMonths(anchor, months: 3 * step), candidate >= filed, step > -400 {
-                step -= 1
-            }
-            while let candidate = addMonths(anchor, months: 3 * (step + 1)), candidate < filed, step < 400 {
-                step += 1
-            }
-            if let candidate = addMonths(anchor, months: 3 * step), candidate < filed {
-                ends.append(candidate)
-            }
-        }
-        guard let quarter = ends.max() else { return nil }
-        let hasEarlierRelease = earningsReleaseDates.contains { other in
-            other.id != eventId && other.date > quarter && other.date < filed
-        }
-        return hasEarlierRelease ? nil : quarter
-    }
-
-    private static func sameQuarter(_ a: String, _ b: String) -> Bool {
-        guard let dateA = parseISODate(a), let dateB = parseISODate(b) else {
-            return a == b
-        }
-        return abs(dateA.timeIntervalSince(dateB)) <= 10 * 86_400
-    }
-
-    private static func addMonths(_ iso: String, months: Int) -> String? {
-        let parts = iso.prefix(10).split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return nil }
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
-        guard let base = cal.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])),
-              let rangeBase = cal.range(of: .day, in: .month, for: base),
-              let shiftedFirst = cal.date(byAdding: .month, value: months, to: cal.date(from: DateComponents(year: parts[0], month: parts[1], day: 1))!),
-              let rangeTarget = cal.range(of: .day, in: .month, for: shiftedFirst) else {
-            return nil
-        }
-        let targetComps = cal.dateComponents([.year, .month], from: shiftedFirst)
-        let isLastDay = parts[2] == rangeBase.count
-        let targetDay = isLastDay ? rangeTarget.count : min(parts[2], rangeTarget.count)
-        guard let y = targetComps.year, let m = targetComps.month else { return nil }
-        return String(format: "%04d-%02d-%02d", y, m, targetDay)
-    }
-
-    private static func parseISODate(_ iso: String) -> Date? {
-        let parts = iso.prefix(10).split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return nil }
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
-        return cal.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 
     private static func eventClassLabel(_ raw: String?) -> String {

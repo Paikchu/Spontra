@@ -29,7 +29,7 @@ actor SpontraAPIClient {
     #else
     private let baseURL = "https://businessview.info"
     #endif
-    private let readSchema = "artifact-i18n-v2-layers"
+    private let readSchema = "artifact-i18n-v3-merged"
     private let locale = "zh-CN"
 
     private let session: URLSession
