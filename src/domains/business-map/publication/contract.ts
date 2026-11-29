@@ -3,6 +3,13 @@ import { z } from "zod";
 const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const ticker = z.string().regex(/^[A-Z][A-Z0-9.-]{0,11}$/);
 const label = z.string().trim().min(1);
+export const OUTLOOK_SIGNALS = ["positive", "mixed", "cautious"] as const;
+const outlookSignal = z.enum(OUTLOOK_SIGNALS);
+export type OutlookSignal = z.infer<typeof outlookSignal>;
+export const SOURCE_CATEGORIES = ["sec", "transcript", "research", "product"] as const;
+const sourceCategory = z.enum(SOURCE_CATEGORIES);
+export type GuideSourceCategory = z.infer<typeof sourceCategory>;
+
 const entry = z.object({
   businessId: identifier,
   title: label,
@@ -10,6 +17,22 @@ const entry = z.object({
   revenue: z.number().nullable(),
   documentId: identifier,
   bookmarks: z.array(z.object({ anchor: identifier, title: label })),
+  revenueSharePct: z.number().min(0).max(100).nullable().optional(),
+  yoyGrowthPct: z.number().nullable().optional(),
+  qoqGrowthPct: z.number().nullable().optional(),
+  investmentRole: label.optional(),
+  outlookSignal: outlookSignal.optional(),
+  outlookLabel: label.optional(),
+  outlookHeadline: label.optional(),
+});
+
+const companyOutlook = z.object({
+  verdict: label,
+  signal: outlookSignal,
+  signalLabel: label,
+  keyDrivers: z.array(label).min(1).max(4),
+  keyRisks: z.array(label).min(1).max(4),
+  watchItems: z.array(label).min(1).max(4),
 });
 
 const directory = z.object({
@@ -22,6 +45,7 @@ const directory = z.object({
   totalRevenue: z.number().nullable(),
   defaultBusinessId: identifier,
   businesses: z.array(entry).min(1),
+  companyOutlook: companyOutlook.optional(),
 });
 
 const document = z.object({
@@ -30,7 +54,14 @@ const document = z.object({
   documentId: identifier,
   html: label,
   css: z.string(),
-  sources: z.array(z.object({ id: identifier, title: label, url: z.url({ protocol: /^https$/ }), date: label, locator: label })).min(1),
+  sources: z.array(z.object({
+    id: identifier,
+    title: label,
+    url: z.url({ protocol: /^https$/ }),
+    date: label,
+    locator: label,
+    category: sourceCategory.optional(),
+  })).min(1),
 });
 
 export const businessMapCandidate = z.object({ directory, documents: z.array(document).min(1) });

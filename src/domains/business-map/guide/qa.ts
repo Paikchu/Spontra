@@ -1,7 +1,7 @@
 import puppeteer, { type BrowserWorker } from "@cloudflare/puppeteer";
 import type { BusinessMapDocument } from "../publication/contract.ts";
 
-export const guideFrame = (doc: BusinessMapDocument) => `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html{color-scheme:light dark}body{margin:0;padding:12px 18px 32px;font:1rem system-ui}${doc.css}</style><body>${doc.html}</body></html>`;
+export const guideFrame = (doc: BusinessMapDocument) => `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html{color-scheme:light dark}body{margin:0;padding:12px 18px 32px;font:1rem system-ui}${doc.css}</style><body>${doc.html}</body></html>`;
 
 // Also run against the first operator-authored release using a local Chromium browser.
 export const measureGuide = `(async () => {

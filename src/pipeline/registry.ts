@@ -142,11 +142,12 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   "business.tags.published": [{ task: "peers" }],
   "archive.superseded": [{ task: "archive-prune" }],
   "archive.prune.requested": [{ task: "archive-prune-scan" }],
-  "transcript.stored": [{ task: "valuation" }],
+  "transcript.stored": [{ task: "valuation" }, { task: "business-guide" }],
   "report.published": [
     { task: "events", when: e => /^(?:8|6)-K/.test(form(e)) },
     { task: "memory", when: e => PERIODIC.test(form(e)) },
     { task: "valuation" },
+    { task: "business-guide" },
   ],
   "map.derived": [{ task: "business-guide" }, { task: "extract" }, { task: "peers" }, { task: "valuation" }],
   "fundamentals.updated": [{ task: "extract" }, { task: "peers" }, { task: "valuation" }],

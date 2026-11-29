@@ -20,6 +20,12 @@ const directoryUrl = route(ticker);
 const entries = directory.businesses;
 assert.equal(directory.ticker, ticker);
 assert.ok(entries.some(entry => entry.businessId === directory.defaultBusinessId));
+if (directory.companyOutlook) {
+  assert.ok(directory.companyOutlook.verdict);
+  assert.ok(directory.companyOutlook.keyDrivers.length > 0);
+  assert.ok(directory.companyOutlook.keyRisks.length > 0);
+  assert.ok(directory.companyOutlook.watchItems.length > 0);
+}
 assert.equal((await fetch(route(legacyTicker))).status, 404, "Legacy company should use the original map");
 await writeFile(join(output, "directory.json"), JSON.stringify(directory, null, 2));
 const browser = await chromium.launch({ channel: "chrome" });
@@ -59,7 +65,7 @@ try {
         const bottom = await page.evaluate(() => Math.abs(scrollY + innerHeight - document.documentElement.scrollHeight) <= 2 || document.documentElement.scrollHeight <= innerHeight);
         assert.ok(bottom, filename);
         await page.screenshot({ path: join(output, filename + "-end.png") });
-        checks.push({ businessId: entry.businessId, documentId: doc.documentId, version, theme, fontSize, bookmarks: entry.bookmarks.length, sources: doc.sources.length, bottom, htmlSHA256: createHash("sha256").update(doc.html).digest("hex") });
+        checks.push({ businessId: entry.businessId, documentId: doc.documentId, version, theme, fontSize, bookmarks: entry.bookmarks.length, sources: doc.sources.length, investmentRole: entry.investmentRole ?? null, outlookSignal: entry.outlookSignal ?? null, bottom, htmlSHA256: createHash("sha256").update(doc.html).digest("hex") });
       } finally { await page.close(); }
     }
   }

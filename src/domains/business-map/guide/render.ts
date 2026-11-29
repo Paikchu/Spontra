@@ -1,78 +1,292 @@
 import { z } from "zod";
 import { sha256 } from "../../../lib/sha256.ts";
-import type { BusinessMapCandidate, BusinessMapDirectory, BusinessMapDocument } from "../publication/contract.ts";
+import {
+  OUTLOOK_SIGNALS,
+  type BusinessMapCandidate,
+  type BusinessMapDirectory,
+  type BusinessMapDocument,
+  type GuideSourceCategory,
+} from "../publication/contract.ts";
 
 const text = z.string().trim().min(1);
 const statement = z.object({ text, sourceIds: z.array(text).min(1) });
 const section = z.object({
-  anchor: z.string().regex(/^[a-z][a-z0-9-]*$/), title: text,
-  kind: z.enum(["explanation", "payment", "steps", "comparison", "revenue"]),
-  lead: statement, items: z.array(statement.extend({ label: text })),
+  anchor: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  title: text,
+  kind: z.enum([
+    "investment-impact",
+    "outlook",
+    "watch-list",
+    "deep-dive",
+    "comparison",
+    "revenue",
+    "explanation",
+    "payment",
+    "steps",
+  ]),
+  lead: statement,
+  items: z.array(statement.extend({
+    label: text,
+    tag: z.string().trim().min(1).max(24).optional(),
+  })),
 });
-export const guideDraft = z.object({ summary: statement, sections: z.array(section).min(1) });
+
+export const guideDraft = z.object({
+  investmentRole: text.max(30),
+  outlookSignal: z.enum(OUTLOOK_SIGNALS),
+  outlookLabel: text.max(30),
+  outlookHeadline: text.max(140),
+  summary: statement,
+  sections: z.array(section).min(1),
+});
+
 export type GuideDraft = z.infer<typeof guideDraft>;
 export type GuideSource = BusinessMapDocument["sources"][number];
-export type RevenuePoint = { periodEnd: string; amount: number; sourceIds?: string[] };
-export type GuideBusiness = { businessId: string; title: string; revenue: number | null; history: RevenuePoint[] };
+export type RevenuePoint = { periodEnd: string; amount: number; yoyPct?: number | null; sourceIds?: string[] };
+export type GuideBusiness = {
+  businessId: string;
+  title: string;
+  revenue: number | null;
+  revenueSharePct: number | null;
+  yoyGrowthPct: number | null;
+  qoqGrowthPct: number | null;
+  history: RevenuePoint[];
+};
 export type DrawnBusiness = { entry: BusinessMapDirectory["businesses"][number]; document: BusinessMapDocument };
 
-const escape = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-export const guideCSS = `
-.business-guide{font:inherit;color:inherit;line-height:1.6;overflow-wrap:anywhere}
-.business-guide>h1{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}.business-guide>p:first-of-type{padding-top:8px}.business-guide h1{font-size:1.45em;line-height:1.25;margin:.65em 0}.business-guide h2{font-size:1.12em;margin:0 0 .45em;line-height:1.35}
-.business-guide p{margin:.4em 0}.business-guide section,.business-guide footer{border-top:1px solid color-mix(in srgb,currentColor 17%,transparent);margin:1.3em 0 0;padding:1em 0 0;scroll-margin-top:.6em}
-.business-guide a{color:inherit;text-decoration:underline;text-underline-offset:.14em}.business-guide sup{font-size:.72em;margin-inline-start:.25em}.business-guide .route{font-weight:650}.business-guide .item{margin-top:.8em}
-.business-guide details{margin:.4em 0;padding:.55em .7em;border-radius:.5em;background:color-mix(in srgb,currentColor 6%,transparent)}.business-guide summary{cursor:pointer;font-weight:600}
-.business-guide .options{display:flex;flex-wrap:wrap;align-items:flex-start;gap:.4em;margin-top:.8em}
-.business-guide .options input{position:absolute;width:1px;height:1px;opacity:0}.business-guide .options label{border:1px solid color-mix(in srgb,currentColor 25%,transparent);border-radius:1em;padding:.3em .8em;cursor:pointer}
-.business-guide .options input:checked+label{background:#346b59;color:white}.business-guide .options input:focus-visible+label{outline:2px solid currentColor}
-.business-guide .options article{display:none;order:2;width:100%;padding:.45em 0}.business-guide .options input:checked+label+article{display:block}
-.business-guide .series{margin-top:.8em}.business-guide .series div{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}.business-guide meter{width:100%;height:.7em;display:block;margin:.12em 0 .7em;accent-color:#346b59}
-.business-guide footer{font-size:.82em}.business-guide footer li{margin-bottom:.7em}.business-guide footer small{display:block;color:inherit;opacity:.8}`.trim();
+const SOURCE_CATEGORY_LABELS: Record<GuideSourceCategory, string> = {
+  sec: "SEC 文件",
+  transcript: "业绩电话会",
+  research: "外部研究",
+  product: "官方资料",
+};
 
-export async function renderBusiness(ticker: string, currency: string, facts: GuideBusiness, draft: GuideDraft, evidence: GuideSource[]): Promise<DrawnBusiness> {
+const escape = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+const formatMoneyCn = (amount: number, currency: string) => {
+  if (Math.abs(amount) >= 1e8) {
+    return `${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format(amount / 1e8)} 亿 ${escape(currency)}`;
+  }
+  return `${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 }).format(amount / 1e6)} 百万 ${escape(currency)}`;
+};
+
+const formatDeltaPct = (pct: number) => `${pct > 0 ? "+" : ""}${pct.toFixed(1)}%`;
+
+export const guideCSS = `
+:root{color-scheme:light dark;--guide-canvas:#f3f5f2;--guide-ink:#13231f;--guide-secondary:#55685f;--guide-rule:color-mix(in srgb,#0b1f1a 11%,transparent);--guide-track:#e9efea;--guide-bar:#096b5f;--guide-raised:#e9efea;--guide-accent:#006f91;--guide-up:#096b5f;--guide-down:#a33d34;--guide-shift:#91501b}
+@media(prefers-color-scheme:dark){:root{--guide-canvas:#000000;--guide-ink:#ffffff;--guide-secondary:#a1a1a6;--guide-rule:color-mix(in srgb,#ffffff 12%,transparent);--guide-track:#141414;--guide-bar:#79d9cd;--guide-raised:#262629;--guide-accent:#29c7ff;--guide-up:#79d9cd;--guide-down:#f08e83;--guide-shift:#e8b777}}
+.business-guide{font:inherit;color:var(--guide-ink);line-height:1.65;overflow-wrap:anywhere}
+.business-guide>h1{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+.business-guide h2{font-size:1.1em;font-weight:650;margin:0 0 .5em;line-height:1.35}
+.business-guide p{margin:.42em 0}
+.business-guide a{color:inherit;text-decoration:underline;text-underline-offset:.16em}
+.business-guide sup{font-size:.72em;margin-inline-start:.2em;color:var(--guide-secondary)}
+.business-guide sup a{text-decoration:none;color:var(--guide-accent)}
+.business-guide .verdict-band{padding-top:4px}
+.business-guide .badges{display:flex;flex-wrap:wrap;align-items:center;gap:.45em;margin-bottom:.65em}
+.business-guide .badge{display:inline-flex;align-items:center;gap:.38em;font-size:.78em;font-weight:600;line-height:1.2;padding:.28em .7em;border-radius:999px;background:var(--guide-raised);color:var(--guide-ink)}
+.business-guide .badge-dot{width:.48em;height:.48em;border-radius:999px;background:currentColor;flex-shrink:0}
+.business-guide .badge.tone-positive{color:var(--guide-up);background:color-mix(in srgb,var(--guide-up) 14%,transparent)}
+.business-guide .badge.tone-mixed{color:var(--guide-shift);background:color-mix(in srgb,var(--guide-shift) 14%,transparent)}
+.business-guide .badge.tone-cautious{color:var(--guide-down);background:color-mix(in srgb,var(--guide-down) 14%,transparent)}
+.business-guide .lead-thesis{font-size:1.02em;line-height:1.65;margin:.3em 0 .9em}
+.business-guide .kpi-strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75em 1em;padding:.75em 0;border-top:1px solid var(--guide-rule);border-bottom:1px solid var(--guide-rule);font-variant-numeric:tabular-nums}
+.business-guide .kpi-cell{display:flex;flex-direction:column;gap:.16em;min-width:0}
+.business-guide .kpi-label{font-size:.74em;color:var(--guide-secondary)}
+.business-guide .kpi-val{font-size:.98em;font-weight:650}
+.business-guide .kpi-up,.business-guide .delta-up{color:var(--guide-up)}
+.business-guide .kpi-down,.business-guide .delta-down{color:var(--guide-down)}
+.business-guide section,.business-guide footer{border-top:1px solid var(--guide-rule);margin:1.35em 0 0;padding:1.05em 0 0;scroll-margin-top:.8em}
+.business-guide .verdict-band+section{border-top:0;margin-top:.8em;padding-top:.4em}
+.business-guide .item{margin-top:.85em}
+.business-guide .item-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:.45em;margin-bottom:.15em}
+.business-guide .route{font-weight:650}
+.business-guide .tag{font-size:.72em;font-weight:600;color:var(--guide-secondary);background:var(--guide-raised);padding:.12em .5em;border-radius:999px}
+.business-guide .watch-list{list-style:none;margin:.75em 0 0;padding:0;counter-reset:watch}
+.business-guide .watch-list li{counter-increment:watch;padding:.55em 0;border-top:1px solid var(--guide-rule)}
+.business-guide .watch-list li:first-child{border-top:0;padding-top:.1em}
+.business-guide .watch-title{display:flex;gap:.45em;align-items:baseline;font-weight:650}
+.business-guide .watch-title::before{content:counter(watch) ".";color:var(--guide-accent);font-variant-numeric:tabular-nums}
+.business-guide .options{display:flex;flex-wrap:wrap;align-items:flex-start;gap:.45em;margin-top:.85em}
+.business-guide .options input{position:absolute;width:1px;height:1px;opacity:0}
+.business-guide .options label{font-size:.88em;font-weight:500;border:1px solid var(--guide-rule);border-radius:999px;padding:.34em .85em;cursor:pointer;min-height:36px;display:inline-flex;align-items:center}
+.business-guide .options input:checked+label{background:var(--guide-raised);border-color:var(--guide-accent);color:var(--guide-ink);font-weight:650}
+.business-guide .options input:focus-visible+label{outline:2px solid var(--guide-accent);outline-offset:2px}
+.business-guide .options article{display:none;order:2;width:100%;padding:.5em 0 .1em}
+.business-guide .options input:checked+label+article{display:block}
+.business-guide .dive-group{display:flex;flex-direction:column;gap:.5em;margin-top:.8em}
+.business-guide details.dive-item{border:1px solid var(--guide-rule);border-radius:12px;background:color-mix(in srgb,var(--guide-raised) 55%,transparent);padding:.1em .85em}
+.business-guide details.dive-item>summary{list-style:none;display:flex;align-items:center;gap:.55em;cursor:pointer;font-weight:600;padding:.72em 0;min-height:44px}
+.business-guide details.dive-item>summary::-webkit-details-marker{display:none}
+.business-guide details.dive-item>summary::before{content:"";width:.42em;height:.42em;border-right:1.75px solid var(--guide-secondary);border-bottom:1.75px solid var(--guide-secondary);transform:rotate(-45deg);flex-shrink:0}
+.business-guide details.dive-item[open]>summary::before{transform:rotate(45deg);border-color:var(--guide-accent)}
+@media(prefers-reduced-motion:no-preference){.business-guide details.dive-item>summary::before{transition:transform .2s ease}}
+.business-guide details.dive-item::details-content{interpolate-size:allow-keywords;overflow:clip;contain:layout}
+.business-guide details.dive-item:not([open])::details-content{block-size:0}
+@media(prefers-reduced-motion:no-preference){.business-guide details.dive-item::details-content{transition:block-size .24s ease,content-visibility .24s ease allow-discrete,display .24s ease allow-discrete}}
+.business-guide .dive-body{padding:0 0 .75em;border-top:1px solid var(--guide-rule)}
+.business-guide .dive-body p{margin:.55em 0 0}
+.business-guide .series{margin-top:.85em;font-variant-numeric:tabular-nums}
+.business-guide .series-row{display:flex;justify-content:space-between;align-items:baseline;gap:.6em;font-size:.86em}
+.business-guide .series-meta{display:flex;align-items:baseline;gap:.5em}
+.business-guide .delta-up,.business-guide .delta-down{font-size:.82em;font-weight:600}
+.business-guide meter{appearance:none;-webkit-appearance:none;width:100%;height:5px;display:block;margin:.22em 0 .82em;border-radius:3px;overflow:hidden;background:var(--guide-track);accent-color:var(--guide-bar)}
+.business-guide meter::-webkit-meter-bar{height:5px;border:0;border-radius:3px;background:var(--guide-track)}
+.business-guide meter::-webkit-meter-optimum-value{background:var(--guide-bar);border-radius:3px}
+.business-guide footer{font-size:.82em;color:var(--guide-secondary)}
+.business-guide footer h2{font-size:1em;color:var(--guide-ink)}
+.business-guide footer ol{margin:.5em 0 0;padding-left:1.35em}
+.business-guide footer li{margin-bottom:.75em}
+.business-guide footer small{display:block;color:var(--guide-secondary);opacity:.9;margin-top:.15em}
+.business-guide .src-cat{display:inline-block;font-size:.86em;font-weight:600;margin-right:.4em;color:var(--guide-ink)}
+`.trim();
+
+export async function renderBusiness(
+  ticker: string,
+  currency: string,
+  facts: GuideBusiness,
+  draft: GuideDraft,
+  evidence: GuideSource[],
+): Promise<DrawnBusiness> {
   const used = new Map<string, GuideSource>();
   const cited = (claim: z.infer<typeof statement>) => escape(claim.text) + claim.sourceIds.map(id => {
     const source = evidence.find(s => s.id === id);
     if (!source) throw new Error("Unknown evidence: " + id);
-    const {title,url,date,locator}=source;
-    used.set(id, {id,title,url,date,locator});
-    return `<sup><a aria-label="${escape(source.title)}" href="${escape(source.url)}">[${[...used.keys()].indexOf(id)+1}]</a></sup>`;
+    const { title, url, date, locator, category } = source;
+    used.set(id, { id, title, url, date, locator, ...(category ? { category } : {}) });
+    return `<sup><a aria-label="${escape(source.title)}" href="${escape(source.url)}">[${[...used.keys()].indexOf(id) + 1}]</a></sup>`;
   }).join("");
+
   const intro = cited(draft.summary);
-  const anchors = new Set<string>();
+  const kpis: Array<{ label: string; value: string; tone?: string }> = [];
+  if (facts.revenue !== null) {
+    kpis.push({ label: "最新季度营收", value: formatMoneyCn(facts.revenue, currency) });
+  }
+  if (facts.revenueSharePct !== null) {
+    kpis.push({ label: "占总营收比", value: `${facts.revenueSharePct.toFixed(1)}%` });
+  }
+  if (facts.yoyGrowthPct !== null) {
+    kpis.push({
+      label: "同比增速",
+      value: formatDeltaPct(facts.yoyGrowthPct),
+      tone: facts.yoyGrowthPct > 0 ? "kpi-up" : facts.yoyGrowthPct < 0 ? "kpi-down" : "",
+    });
+  }
+  if (facts.qoqGrowthPct !== null) {
+    kpis.push({
+      label: "环比变化",
+      value: formatDeltaPct(facts.qoqGrowthPct),
+      tone: facts.qoqGrowthPct > 0 ? "kpi-up" : facts.qoqGrowthPct < 0 ? "kpi-down" : "",
+    });
+  }
+  const kpiStrip = kpis.length
+    ? `<div class="kpi-strip">${kpis.map(k => `<div class="kpi-cell"><span class="kpi-label">${escape(k.label)}</span><span class="kpi-val${k.tone ? " " + k.tone : ""}">${k.value}</span></div>`).join("")}</div>`
+    : "";
+
+  const verdictBand = `<div class="verdict-band"><div class="badges"><span class="badge role">${escape(draft.investmentRole)}</span><span class="badge signal tone-${draft.outlookSignal}"><span class="badge-dot" aria-hidden="true"></span>${escape(draft.outlookLabel)}</span></div><p class="lead-thesis">${intro}</p>${kpiStrip}</div>`;
+
+  const anchors = new Set<string>(["sources"]);
   const sections = draft.sections.map(s => {
-    if (anchors.has(s.anchor)) throw new Error("Duplicate guide anchor: " + s.anchor);
+    if (anchors.has(s.anchor) || anchors.has(`heading-${s.anchor}`)) throw new Error("Duplicate guide anchor: " + s.anchor);
     anchors.add(s.anchor);
+    anchors.add(`heading-${s.anchor}`);
     if (s.kind === "comparison" && s.items.length < 2) throw new Error("Comparison needs two alternatives");
-    if (["steps", "payment"].includes(s.kind) && !s.items.length) throw new Error("Missing guide items");
-    if (s.kind === "revenue" && (!facts.history.length || facts.history.some(p=>p.amount<0))) throw new Error("No comparable revenue series");
+    if (["steps", "payment", "deep-dive", "watch-list"].includes(s.kind) && !s.items.length) throw new Error("Missing guide items");
+    if (s.kind === "revenue" && (!facts.history.length || facts.history.some(p => p.amount < 0))) throw new Error("No comparable revenue series");
+
     const lead = cited(s.lead);
-    const items = s.items.map((item,i) => {
-      const label = escape(item.label), content = cited(item);
-      if(s.kind === "comparison"){
+    let body = "";
+    if (s.kind === "comparison") {
+      const options = s.items.map((item, i) => {
         const id = `option-${s.anchor}-${i}`;
-        return `<input id="${id}" name="compare-${s.anchor}" type="radio"${i===0?" checked":""}/><label for="${id}">${label}</label><article>${content}</article>`;
-      }
-      if(s.kind === "steps") return `<div class="item"><strong>${i+1}. ${label}</strong><p>${content}</p></div>`;
-      return `<div class="item"><strong class="route">${label}</strong><p>${content}</p></div>`;
-    }).join("");
-    const max = Math.max(1,...facts.history.map(p=>p.amount));
-    const bars = s.kind === "revenue" ? `<div class="series">${facts.history.map(p=>`<div><span>${escape(p.periodEnd)}${p.sourceIds ? cited({text:"",sourceIds:p.sourceIds}):""}</span><span>${new Intl.NumberFormat("zh-CN",{maximumFractionDigits:2}).format(p.amount/1e8)} 亿 ${escape(currency)}</span></div><meter min="0" max="${max}" value="${p.amount}" aria-label="${escape(p.periodEnd)}"></meter>`).join("")}</div>` : "";
-    return `<section id="${s.anchor}"><h2>${escape(s.title)}</h2><p>${lead}</p><div class="${s.kind==="comparison"?"options":"items"}">${items}</div>${bars}</section>`;
+        anchors.add(id);
+        return `<input id="${id}" name="compare-${s.anchor}" type="radio"${i === 0 ? " checked" : ""}/><label for="${id}">${escape(item.label)}</label><article>${cited(item)}</article>`;
+      }).join("");
+      body = `<div class="options">${options}</div>`;
+    } else if (s.kind === "deep-dive") {
+      const items = s.items.map(item =>
+        `<details class="dive-item"><summary><span>${escape(item.label)}</span></summary><div class="dive-body"><p>${cited(item)}</p></div></details>`,
+      ).join("");
+      body = `<div class="dive-group">${items}</div>`;
+    } else if (s.kind === "watch-list") {
+      const items = s.items.map(item =>
+        `<li><div class="watch-title"><span>${escape(item.label)}</span></div><p>${cited(item)}</p></li>`,
+      ).join("");
+      body = `<ol class="watch-list">${items}</ol>`;
+    } else if (s.items.length) {
+      const items = s.items.map((item, i) => {
+        const label = escape(item.label);
+        const content = cited(item);
+        if (s.kind === "steps") return `<div class="item"><strong>${i + 1}. ${label}</strong><p>${content}</p></div>`;
+        const tag = item.tag ? `<span class="tag">${escape(item.tag)}</span>` : "";
+        return `<div class="item"><div class="item-head"><strong class="route">${label}</strong>${tag}</div><p>${content}</p></div>`;
+      }).join("");
+      body = `<div class="items">${items}</div>`;
+    }
+
+    const max = Math.max(1, ...facts.history.map(p => p.amount));
+    const bars = s.kind === "revenue"
+      ? `<div class="series">${facts.history.map(p => {
+          const delta = p.yoyPct != null
+            ? `<span class="${p.yoyPct >= 0 ? "delta-up" : "delta-down"}">${formatDeltaPct(p.yoyPct)} 同比</span>`
+            : "";
+          return `<div class="series-row"><span>${escape(p.periodEnd)}${p.sourceIds ? cited({ text: "", sourceIds: p.sourceIds }) : ""}</span><span class="series-meta">${delta}<span>${formatMoneyCn(p.amount, currency)}</span></span></div><meter min="0" max="${max}" value="${p.amount}" aria-label="${escape(p.periodEnd)}"></meter>`;
+        }).join("")}</div>`
+      : "";
+
+    return `<section id="${s.anchor}" aria-labelledby="heading-${s.anchor}"><h2 id="heading-${s.anchor}">${escape(s.title)}</h2><p>${lead}</p>${body}${bars}</section>`;
   }).join("");
+
   const sources = [...used.values()];
-  const footer = sources.map(s=>`<li><a href="${escape(s.url)}">${escape(s.title)}</a><small>${escape(s.date)} · ${escape(s.locator)}</small></li>`).join("");
-  const html = `<article lang="zh-CN" class="business-guide"><h1>${escape(facts.title)}</h1><p>${intro}</p>${sections}<footer><h2>来源</h2><ol>${footer}</ol></footer></article>`;
-  const documentId = await sha256(JSON.stringify([ticker,html,guideCSS,sources]));
+  const footer = sources.map(s => {
+    const cat = s.category ? `<span class="src-cat">${SOURCE_CATEGORY_LABELS[s.category]}</span>` : "";
+    return `<li>${cat}<a href="${escape(s.url)}">${escape(s.title)}</a><small>${escape(s.date)} · ${escape(s.locator)}</small></li>`;
+  }).join("");
+
+  const html = `<article lang="zh-CN" class="business-guide"><h1>${escape(facts.title)}</h1>${verdictBand}${sections}<footer id="sources"><h2>参考来源</h2><ol>${footer}</ol></footer></article>`;
+  const documentId = await sha256(JSON.stringify([ticker, html, guideCSS, sources]));
   return {
-    entry:{businessId:facts.businessId,title:facts.title,summary:draft.summary.text,revenue:facts.revenue,documentId,bookmarks:draft.sections.length>1?draft.sections.map(s=>({anchor:s.anchor,title:s.title})):[]},
-    document:{schemaVersion:"business-map-document.v1",ticker,documentId,html,css:guideCSS,sources},
+    entry: {
+      businessId: facts.businessId,
+      title: facts.title,
+      summary: draft.summary.text,
+      revenue: facts.revenue,
+      revenueSharePct: facts.revenueSharePct,
+      yoyGrowthPct: facts.yoyGrowthPct,
+      qoqGrowthPct: facts.qoqGrowthPct,
+      investmentRole: draft.investmentRole,
+      outlookSignal: draft.outlookSignal,
+      outlookLabel: draft.outlookLabel,
+      outlookHeadline: draft.outlookHeadline,
+      documentId,
+      bookmarks: draft.sections.length > 1 ? draft.sections.map(s => ({ anchor: s.anchor, title: s.title })) : [],
+    },
+    document: { schemaVersion: "business-map-document.v1", ticker, documentId, html, css: guideCSS, sources },
   };
 }
 
-export async function assembleGuide(ticker:string, periodEnd:string, currency:string,totalRevenue:number|null, overview:string, drawn:DrawnBusiness[]):Promise<BusinessMapCandidate>{
-  const businesses=drawn.map(d=>d.entry).sort((a,b)=>(b.revenue??-Infinity)-(a.revenue??-Infinity));
-  const body={ticker,periodEnd,overview,currency,totalRevenue,defaultBusinessId:businesses[0]!.businessId,businesses};
-  return {directory:{schemaVersion:"business-map-directory.v1",publicationVersion:await sha256(JSON.stringify(body)),...body},documents:drawn.map(d=>d.document)};
+export async function assembleGuide(
+  ticker: string,
+  periodEnd: string,
+  currency: string,
+  totalRevenue: number | null,
+  overview: string,
+  drawn: DrawnBusiness[],
+  companyOutlook?: BusinessMapDirectory["companyOutlook"],
+): Promise<BusinessMapCandidate> {
+  const businesses = drawn.map(d => d.entry).sort((a, b) => (b.revenue ?? -Infinity) - (a.revenue ?? -Infinity));
+  const body = {
+    ticker,
+    periodEnd,
+    overview,
+    currency,
+    totalRevenue,
+    defaultBusinessId: businesses[0]!.businessId,
+    businesses,
+    ...(companyOutlook ? { companyOutlook } : {}),
+  };
+  return {
+    directory: { schemaVersion: "business-map-directory.v1", publicationVersion: await sha256(JSON.stringify(body)), ...body },
+    documents: drawn.map(d => d.document),
+  };
 }
