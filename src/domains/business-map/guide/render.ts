@@ -54,7 +54,7 @@ export async function renderBusiness(ticker: string, currency: string, facts: Gu
         const id = `option-${s.anchor}-${i}`;
         return `<input id="${id}" name="compare-${s.anchor}" type="radio"${i===0?" checked":""}/><label for="${id}">${label}</label><article>${content}</article>`;
       }
-      if(s.kind === "steps") return `<details${i===0?" open":""}><summary>${i+1}. ${label}</summary><p>${content}</p></details>`;
+      if(s.kind === "steps") return `<div class="item"><strong>${i+1}. ${label}</strong><p>${content}</p></div>`;
       return `<div class="item"><strong class="route">${label}</strong><p>${content}</p></div>`;
     }).join("");
     const max = Math.max(1,...facts.history.map(p=>p.amount));
