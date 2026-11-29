@@ -27,38 +27,83 @@ export type ArtifactTranslationRow = {
 export const artifactId = (kind: ArtifactKind, ticker: string, subject: string) => `${kind}:${ticker}:${subject}`;
 const objectKey = (id: string, version: number, hash: string) => `artifacts/${id.replace(/[^A-Za-z0-9:._-]/g, "_").replace(/:/g, "/")}/v${version}-${hash}.json`;
 
-/** Saves a version and returns its number and hash; the same HTML and CSS saved again is the same version. */
+/** Saves immutable bytes. Repeated draft reviews can share the same version and rendered hash. */
 export async function saveVersion(env: ArtifactStoreEnv, document: Omit<ArtifactDocument, "version">, css: string, status: "draft" | "published", runId: string | null): Promise<{ version: number; hash: string; html: string }> {
   const db = env.DB!;
   const id = artifactId(document.kind, document.ticker, document.subject);
+  const content = (doc: Omit<ArtifactDocument, "version">) => JSON.stringify([{ ...doc, version: 0 }, css]);
+  const contentHash = await sha256(content(document));
+  if (status === "draft") {
+    const same = await db.prepare(`SELECT v.version FROM analysis_artifact_versions v JOIN analysis_artifacts a USING (artifact_id)
+      WHERE v.artifact_id = ? AND v.status = 'draft' AND v.content_hash = ?
+        AND v.version > coalesce(a.published_version, 0)
+      ORDER BY v.version DESC LIMIT 1`).bind(id, contentHash).first<{ version: number }>();
+    const legacy = same ? null : await db.prepare(`SELECT v.version FROM analysis_artifact_versions v JOIN analysis_artifacts a USING (artifact_id)
+      WHERE v.artifact_id = ? AND v.status = 'draft' AND v.content_hash IS NULL
+        AND v.version > coalesce(a.published_version, 0)
+      ORDER BY v.version DESC LIMIT 1`).bind(id).first<{ version: number }>();
+    const version = same?.version ?? legacy?.version;
+    if (version !== undefined) {
+      const stored = await readArtifactVersion(env, id, version);
+      if (stored && stored.css === css && content(stored.document) === content(document)
+          && stored.html === documentHtml(stored.document) && stored.hash === await sha256(`${stored.html}\n${css}`)) {
+        if (legacy) await db.prepare("UPDATE analysis_artifact_versions SET content_hash = ? WHERE artifact_id = ? AND version = ?")
+          .bind(contentHash, id, version).run();
+        return { version, hash: stored.hash, html: stored.html };
+      }
+    }
+  }
   const next = ((await db.prepare("SELECT MAX(version) v FROM analysis_artifact_versions WHERE artifact_id = ?").bind(id).first<{ v: number | null }>())?.v ?? 0) + 1;
   const full: ArtifactDocument = { ...document, version: next };
   const html = documentHtml(full);
   const hash = await sha256(`${html}\n${css}`);
-  const same = await db.prepare("SELECT version FROM analysis_artifact_versions WHERE artifact_id = ? AND hash = ? ORDER BY version DESC LIMIT 1").bind(id, hash).first<{ version: number }>();
-  if (same && status === "draft") {
-    const stored = await readArtifactVersion(env, id, same.version);
-    if (stored && stored.css === css && JSON.stringify(stored.document) === JSON.stringify(full)) return { version: same.version, hash, html };
-  }
   const degraded = full.blocks.filter(b => b.state === "conservative" || b.state === "safe-layout").map(b => b.id);
   // Concurrent candidates can choose the same next version. Their bytes must never overwrite each other.
   const bytes = JSON.stringify({ document: full, html, css, hash, degraded } satisfies Stored);
   const key = objectKey(id, next, await sha256(bytes));
   await env.SEC_FILINGS.put(key, bytes, { httpMetadata: { contentType: "application/json" } });
   const at = new Date().toISOString();
-  await db.batch([
+  const [, inserted] = await db.batch([
     db.prepare(`INSERT INTO analysis_artifacts (artifact_id, kind, ticker, subject, title, updated_at) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(artifact_id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at`).bind(id, full.kind, full.ticker, full.subject, full.title, at),
-    db.prepare("INSERT INTO analysis_artifact_versions (artifact_id, version, status, r2_key, hash, run_id, created_at) VALUES (?, ?, 'draft', ?, ?, ?, ?)").bind(id, next, key, hash, runId, at),
+    db.prepare(`INSERT INTO analysis_artifact_versions (artifact_id, version, status, r2_key, hash, run_id, created_at, content_hash)
+      VALUES (?, ?, 'draft', ?, ?, ?, ?, ?) ON CONFLICT (artifact_id, version) DO NOTHING`).bind(id, next, key, hash, runId, at, contentHash),
   ]);
-  return { version: next, hash, html };
+  // A concurrent save may have claimed this number. Look up its content before allocating again.
+  return inserted?.meta.changes ? { version: next, hash, html } : saveVersion(env, document, css, status, runId);
 }
 
+export type ArtifactHead = { id: string; version: number | null };
+
+export async function readArtifactHead(db: D1Database, id: string): Promise<ArtifactHead> {
+  const row = await db.prepare("SELECT published_version FROM analysis_artifacts WHERE artifact_id = ?")
+    .bind(id).first<{ published_version: number | null }>();
+  return { id, version: row?.published_version ?? null };
+}
+
+/** D1 rolls back the whole batch when the expected head changed. */
+export function artifactHeadGuard(db: D1Database, head: ArtifactHead): D1PreparedStatement {
+  return db.prepare(`INSERT INTO analysis_artifacts (artifact_id, kind, ticker, subject, title, updated_at)
+    SELECT ?, NULL, '', '', '', '' WHERE
+    (SELECT published_version FROM analysis_artifacts WHERE artifact_id = ?) IS NOT ?`)
+    .bind(head.id, head.id, head.version);
+}
+
+export const isArtifactPublicationConflict = (error: unknown) =>
+  error instanceof Error && error.message.includes("NOT NULL constraint failed: analysis_artifacts.kind");
+
 /** Marks a saved version published; the caller commits any statements of its own (events, pointers) in the same batch. */
-export function publishStatements(env: ArtifactStoreEnv, kind: ArtifactKind, ticker: string, subject: string, version: number, hash: string, degraded: string[], at: string): D1PreparedStatement[] {
+export function publishStatements(env: ArtifactStoreEnv, kind: ArtifactKind, ticker: string, subject: string, version: number, hash: string, degraded: string[], at: string, bases: readonly ArtifactHead[]): D1PreparedStatement[] {
   const db = env.DB!;
   const id = artifactId(kind, ticker, subject);
   return [
+    ...bases.map(base => artifactHeadGuard(db, base)),
+    // A reviewed draft may be older than the head even when the caller read that head correctly.
+    db.prepare(`INSERT INTO analysis_artifacts (artifact_id, kind, ticker, subject, title, updated_at)
+      SELECT ?, NULL, '', '', '', '' WHERE NOT EXISTS(
+        SELECT 1 FROM analysis_artifact_versions v JOIN analysis_artifacts a USING (artifact_id)
+        WHERE v.artifact_id = ? AND v.version = ? AND v.hash = ?
+          AND v.version > coalesce(a.published_version, 0))`).bind(id, id, version, hash),
     // A legacy current pointer proves actual publication. Preserve that proof before moving it; never backfill unknown old rows.
     db.prepare(`INSERT INTO analysis_artifact_checks(artifact_id,version,stage,round,result,created_at)
       SELECT a.artifact_id,a.published_version,'publication',0,json_object('hash',a.published_hash,'legacyCurrent',1),COALESCE(a.published_at,a.updated_at)

@@ -41,6 +41,31 @@ type PublicFilingRow = {
   items?: string;
 };
 
+const filingColumns = `f.filing_id AS filingId, f.ticker, f.accession_number AS accessionNumber, f.cik, f.form,
+  f.filing_date AS filingDate, f.accepted_at AS acceptedAt, f.items, f.report_date AS reportDate,
+  f.document_url AS documentUrl, f.index_url AS indexUrl`;
+
+function filingFromRow(row: PublicFilingRow): SecFilingWithSummary {
+  return {
+    ticker: row.ticker,
+    cik: row.cik,
+    cikNumber: Number(row.cik.replace(/\D/g, "")) || 0,
+    companyName: row.companyName ?? row.ticker,
+    form: row.form,
+    filingDate: row.filingDate,
+    reportDate: row.reportDate,
+    accessionNumber: row.accessionNumber,
+    primaryDocument: row.documentUrl.split("/").at(-1) ?? "",
+    description: row.form,
+    items: row.items ?? "",
+    ...(row.acceptedAt ? { acceptedAt: row.acceptedAt } : {}),
+    documentUrl: row.documentUrl,
+    indexUrl: row.indexUrl,
+    summary: null,
+    analysis: null,
+  };
+}
+
 /** A published report or 8-K summary, announced in the same batch: the event rail attaches the summary to its filing. */
 function reportPublished(database: D1Like, summary: SecFilingSummary) {
   return publicationOutboxInserts({ type: "report.published", ticker: summary.ticker, detail: { form: summary.form, accession: summary.accessionNumber } }, summary.generatedAt)
@@ -235,7 +260,7 @@ export class D1SecRepository implements SecRepository {
     return { ...snapshot.filing, summary: snapshot.summary, analysis: report };
   }
 
-  async listPublicFilings(rawTicker: string, rawCursor: string | null, rawLimit = 20): Promise<PublicFilingPage> {
+  async listPublicFilings(rawTicker: string, rawCursor: string | null, rawLimit = 20, { hydrateReport = true } = {}): Promise<PublicFilingPage> {
     const ticker = rawTicker.trim().toUpperCase();
     const limit = Math.min(50, Math.max(1, Math.trunc(rawLimit) || 20));
     const cursor = decodePageCursor(rawCursor);
@@ -254,12 +279,44 @@ export class D1SecRepository implements SecRepository {
     `).bind(...values).all<PublicFilingRow>();
     const hasMore = rows.results.length > limit;
     const pageRows = rows.results.slice(0, limit);
-    const filings = await this.hydratePublicFilings(ticker, pageRows);
+    const filings = hydrateReport ? await this.hydratePublicFilings(ticker, pageRows) : pageRows.map(filingFromRow);
     const last = pageRows.at(-1);
     return {
       filings,
       nextCursor: hasMore && last ? encodePageCursor({ filingDate: last.sortDate ?? last.filingDate, accessionNumber: last.accessionNumber }) : null,
     };
+  }
+
+  /** The grouping index contains only filing fields and report signals. Full reports load after the page is selected. */
+  async listPublicFilingIndex(ticker: string) {
+    const rows = await this.database.prepare(`
+      SELECT ${filingColumns}, coalesce(json_extract(s.payload, '$.eventCategory') = 'earnings_update', 0) AS earningsUpdate,
+        (coalesce(trim(json_extract(s.payload, '$.headline')), '') <> ''
+         OR coalesce(trim(json_extract(s.payload, '$.report')), '') <> ''
+         OR EXISTS (
+           SELECT 1 FROM sec_published_reports r
+           WHERE r.ticker = f.ticker AND r.period_id = coalesce(
+             (SELECT p.period_id FROM sec_filing_periods p WHERE p.filing_id = f.filing_id ORDER BY p.role = 'primary' DESC LIMIT 1),
+             f.ticker || ':' || f.report_date || ':' || CASE WHEN f.form GLOB '10-Q*' THEN 'quarter' ELSE 'annual' END)
+             AND (f.form GLOB '10-[QK]*' OR f.form GLOB '20-F*' OR f.form GLOB '40-F*')
+             AND r.verification_status IN ('verified', 'partial')
+         )) AS hasReport
+      FROM sec_filings f LEFT JOIN sec_filing_summaries s
+        ON s.ticker = f.ticker AND s.accession_number = f.accession_number AND json_valid(s.payload)
+      WHERE f.ticker = ? ORDER BY f.filing_date DESC, f.accession_number DESC`).bind(ticker).all<PublicFilingRow & { hasReport: number; earningsUpdate: number }>();
+    return {
+      filings: rows.results.map(filingFromRow),
+      filingSignals: new Map(rows.results.map(row => [row.accessionNumber, { hasReport: !!row.hasReport, earningsUpdate: !!row.earningsUpdate }])),
+    };
+  }
+
+  async getPublicFilingsByAccession(ticker: string, accessions: readonly string[]): Promise<SecFilingWithSummary[]> {
+    if (!accessions.length) return [];
+    const rows = await this.database.prepare(`
+      SELECT ${filingColumns} FROM sec_filings f
+      WHERE f.ticker = ? AND f.accession_number IN (SELECT value FROM json_each(?))
+    `).bind(ticker, JSON.stringify(accessions)).all<PublicFilingRow>();
+    return this.hydratePublicFilings(ticker, rows.results);
   }
 
   private async hydratePublicFilings(ticker: string, pageRows: readonly PublicFilingRow[]): Promise<SecFilingWithSummary[]> {
@@ -314,21 +371,8 @@ export class D1SecRepository implements SecRepository {
         }
       }
     }
-    return pageRows.map((row, index): SecFilingWithSummary => ({
-      ticker: row.ticker,
-      cik: row.cik,
-      cikNumber: Number(row.cik.replace(/\D/g, "")) || 0,
-      companyName: row.companyName ?? row.ticker,
-      form: row.form,
-      filingDate: row.filingDate,
-      reportDate: row.reportDate,
-      accessionNumber: row.accessionNumber,
-      primaryDocument: row.documentUrl.split("/").at(-1) ?? "",
-      description: row.form,
-      items: row.items ?? "",
-      ...(row.acceptedAt ? { acceptedAt: row.acceptedAt } : {}),
-      documentUrl: row.documentUrl,
-      indexUrl: row.indexUrl,
+    return pageRows.map((row, index) => ({
+      ...filingFromRow(row),
       summary: summaries.get(row.accessionNumber) ?? null,
       analysis: rowPeriodId[index] ? reports.get(rowPeriodId[index]!) ?? null : null,
     }));
@@ -341,7 +385,7 @@ export class D1SecRepository implements SecRepository {
     return Number(row?.count ?? 0);
   }
 
-  async getPublicFiling(rawTicker: string, rawAccession: string): Promise<SecFilingWithSummary | null> {
+  async getPublicFiling(rawTicker: string, rawAccession: string, { hydrateReport = true } = {}): Promise<SecFilingWithSummary | null> {
     const row = await this.database.prepare(`
       SELECT filing_id AS filingId, ticker, accession_number AS accessionNumber, cik, form,
         filing_date AS filingDate, accepted_at AS acceptedAt, items, report_date AS reportDate, document_url AS documentUrl,
@@ -350,7 +394,8 @@ export class D1SecRepository implements SecRepository {
       WHERE ticker = ? AND accession_number = ?
       LIMIT 1
     `).bind(rawTicker.trim().toUpperCase(), rawAccession).first<PublicFilingRow>();
-    return row ? this.hydratePublicFiling(row) : null;
+    if (!row) return null;
+    return hydrateReport ? this.hydratePublicFiling(row) : filingFromRow(row);
   }
 
   private async hydratePublicFiling(row: PublicFilingRow): Promise<SecFilingWithSummary> {

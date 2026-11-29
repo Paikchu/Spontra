@@ -11,6 +11,8 @@ export type LadderStep = { level: number; attempts: number; keys: string[] };
 /** Everything a composing session builds, stored with the session after every call. */
 export type ComposerState = {
   researchContext?: ArtifactResearchContext;
+  publicationBases?: readonly import("./store.ts").ArtifactHead[];
+  publicationConflict?: boolean;
   artifact: { kind: ArtifactKind; ticker: string; subject: string; title: string; lang: string };
   blocks: ArtifactBlock[];
   charts: Record<string, ArtifactChart>;

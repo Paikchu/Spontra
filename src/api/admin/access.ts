@@ -14,7 +14,7 @@ const KEYS_REFRESH_MS = 60_000;
 const SKEW_S = 60;
 const keyCache = new Map<string, { at: number; keys: Map<string, CryptoKey> }>();
 
-/** Both values set means Access is configured; either missing keeps the admin open until it is. */
+/** Both values are required to configure Access. */
 export function accessConfig(env: AccessEnv): AccessConfig | null {
   const teamDomain = env.ACCESS_TEAM_DOMAIN?.trim();
   const aud = env.ACCESS_AUD?.trim();

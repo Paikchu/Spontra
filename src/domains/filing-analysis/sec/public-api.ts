@@ -2,10 +2,10 @@ import { fiscalPeriodKey, readFiscalPeriod } from "./fiscal-period.ts";
 import type { SecFiscalPeriod } from "../report-contract.ts";
 import { normalizeTicker } from "../../financials/runtime/policy.ts";
 import { cleanSecAccession, type SecFilingWithSummary } from "./sec.ts";
-import { decodePageCursor } from "./config.ts";
+import { decodePageCursor, encodePageCursor } from "./config.ts";
 import { D1SecRepository } from "./d1.ts";
 import { readCachedSecFeed } from "./feed.ts";
-import { mergeCompanyFilings, type MergeFilingsResult } from "../quarter-merge.ts";
+import { compareFilingListKeys, mergeCompanyFilings, type MergedFilingEntry, type MergeFilingsResult } from "../quarter-merge.ts";
 import { LEGACY_QUARTER_BUNDLE_PREFIX, normalizeStoredTopicMeta, QUARTER_ALIAS_PREFIX, REPORT_TOPIC_PREFIX } from "../quarter-bundle.ts";
 import type { EventsPublication } from "../../financials/events-contract.ts";
 import { eventsCacheKey } from "../../financials/events/read.ts";
@@ -93,39 +93,30 @@ export async function getPublicFilingPage(
   rawTicker: string,
   rawCursor: string | null,
   rawLimit: string | null,
+  { showReports = true } = {},
 ): Promise<PublicFilingPage> {
   const ticker = normalizeTicker(rawTicker);
   if (!ticker) throw new AnalysisRequestError("INVALID_TICKER", "Ticker is invalid.");
   if (rawCursor && !decodePageCursor(rawCursor)) throw new AnalysisRequestError("INVALID_CURSOR", "Cursor is invalid.");
   const limit = parseFilingLimit(rawLimit);
   const cursor = decodePageCursor(rawCursor);
-  // Membership and the canonical report can change after discovery. Page the durable grouping,
-  // never an older per-file feed window; otherwise releases reappear or cross page boundaries.
-  const windowLimit = cursor ? limit : Math.max(limit * 2, 80);
-  const [cachedFeed, total, page, eventsCached, persistedBundles] = await Promise.all([
-    typeof repository.getCache === "function" ? readCachedSecFeed(repository, ticker) : Promise.resolve(null),
+  const [cachedFeed, total, page] = await Promise.all([
+    readCachedSecFeed(repository, ticker),
     cursor ? Promise.resolve(null) : repository.countPublicFilings(ticker),
-    repository.listPublicFilings(ticker, rawCursor, windowLimit),
-    typeof repository.getCache === "function"
-      ? repository.getCache<EventsPublication>(eventsCacheKey(ticker)).catch(() => null)
-      : Promise.resolve(null),
-    readPersistedTopics(repository, ticker),
+    showReports
+      ? pageReportTopics(repository, ticker, cursor, limit)
+      : repository.listPublicFilings(ticker, rawCursor, limit, { hydrateReport: false }).then(page => ({
+          filings: page.filings.map(filing => ({ filing, fiscalPeriod: null, isEarningsReport: false, reportBundle: null })),
+          nextCursor: page.nextCursor,
+        })),
   ]);
-  const company = cachedFeed?.company ?? (page.filings[0] ? companyFromFiling(page.filings[0]) : await companyFromDirectory(repository, ticker));
-  const resolved = page.filings.map(resolvePublishedFiling);
-  const fiscalPeriods = (await readFiscalPeriodsBatch(repository, resolved)) ?? new Map<string, SecFiscalPeriod | null>();
-  const merged = mergeCompanyFilings({
-    filings: resolved,
-    fiscalPeriods,
-    persistedBundles,
-    events: eventsCached?.payload?.events ?? [],
-  });
-  const sliced = merged.filings.slice(0, limit);
-  const jobs = await readJobSummaries(repository, ticker, sliced.map(item => item.filing.accessionNumber));
+  const sliced = page.filings;
+  const company = cachedFeed?.company ?? (sliced[0]?.filing.cik ? companyFromFiling(sliced[0].filing) : await companyFromDirectory(repository, ticker));
+  const jobs = showReports ? await readJobSummaries(repository, ticker, sliced.map(item => item.filing.accessionNumber)) : null;
   const filings = await Promise.all(sliced.map(item =>
     toPublicFiling(repository, item.filing, company?.name ?? ticker, {
       resolved: item.filing,
-      job: jobs ? jobs.get(item.filing.accessionNumber) ?? { status: null, updatedAt: null, errorCode: null } : undefined,
+      job: !showReports ? null : jobs ? jobs.get(item.filing.accessionNumber) ?? { status: null, updatedAt: null, errorCode: null } : undefined,
       fiscalPeriod: item.fiscalPeriod,
       isEarningsReport: item.isEarningsReport,
       reportBundle: item.reportBundle,
@@ -135,10 +126,63 @@ export async function getPublicFilingPage(
     ticker,
     company,
     filings,
-    nextCursor: merged.filings.length > limit ? null : page.nextCursor,
+    nextCursor: page.nextCursor,
     total,
     checkedAt: cachedFeed?.fetchedAt ?? null,
   };
+}
+
+const listKey = ({ filing, isEarningsReport }: MergedFilingEntry) =>
+  ({ filingDate: filing.filingDate, accessionNumber: filing.accessionNumber, isEarningsReport });
+
+async function pageReportTopics(repository: D1SecRepository, ticker: string, cursor: ReturnType<typeof decodePageCursor>, limit: number) {
+  const [index, events, persistedBundles] = await Promise.all([
+    repository.listPublicFilingIndex(ticker),
+    repository.getCache<EventsPublication>(eventsCacheKey(ticker)).catch(() => null),
+    readPersistedTopics(repository, ticker),
+  ]);
+  const merged = mergeCompanyFilings({ ...index, persistedBundles, fiscalPeriods: new Map(), events: events?.payload.events ?? [] });
+  const cursorKey = cursor && { ...cursor, isEarningsReport: cursor.isEarningsReport
+    ?? (merged.filings.find(({ filing }) => filing.accessionNumber === cursor.accessionNumber)?.isEarningsReport ?? false) };
+  const remaining = cursorKey ? merged.filings.filter(item => compareFilingListKeys(listKey(item), cursorKey) > 0) : merged.filings;
+  const selected = remaining.slice(0, limit);
+  const last = selected.at(-1);
+  const nextCursor = last && remaining.length > limit ? encodePageCursor(listKey(last)) : null;
+  const hydrated = (await repository.getPublicFilingsByAccession(ticker, selected.map(item => item.filing.accessionNumber))).map(resolvePublishedFiling);
+  const byAccession = new Map(hydrated.map(filing => [filing.accessionNumber, filing]));
+  const fiscalCandidates = new Map(hydrated.map(filing => [filing.accessionNumber, filing]));
+  const rawByAccession = new Map(index.filings.map(filing => [filing.accessionNumber, filing]));
+  for (const item of selected) {
+    for (const source of item.reportBundle?.sources ?? []) {
+      const raw = source.accessionNumber && rawByAccession.get(source.accessionNumber);
+      if (raw && !fiscalCandidates.has(raw.accessionNumber)) fiscalCandidates.set(raw.accessionNumber, raw);
+    }
+  }
+  const fiscalPeriods = await readFiscalPeriodsBatch(repository, [...fiscalCandidates.values()]);
+  const filings = selected.map(item => {
+    const filing = byAccession.get(item.filing.accessionNumber);
+    if (!filing) return item;
+    const bundle = item.reportBundle;
+    const fiscal = filing.analysis?.fiscalPeriod ?? fiscalPeriods?.get(filing.accessionNumber)
+      ?? bundle?.sources.map(source => fiscalPeriods?.get(source.accessionNumber ?? "")).find(Boolean) ?? null;
+    return {
+      ...item,
+      fiscalPeriod: fiscal,
+      filing: { ...filing, filingDate: item.filing.filingDate, reportDate: filing.reportDate || item.filing.reportDate,
+        summary: summaryWithBundle(filing.summary, bundle) },
+    };
+  });
+  return { filings, nextCursor };
+}
+
+function summaryWithBundle(summary: SecFilingWithSummary["summary"], bundle: FilingReportBundleMeta | null) {
+  return summary && bundle ? {
+    ...summary,
+    ...(bundle.headline ? { headline: bundle.headline } : {}),
+    ...(bundle.overallSignal !== undefined ? { overallSignal: bundle.overallSignal } : {}),
+    ...(bundle.highlights?.length ? { highlights: bundle.highlights } : {}),
+    ...(bundle.reportText ? { report: bundle.reportText } : {}),
+  } : summary;
 }
 
 /**
@@ -157,10 +201,21 @@ export async function getPublicFiling(
   rawTicker: string,
   rawAccession: string,
   snapshot?: { reportDate: string; reportVersion: string },
+  { showReports = true } = {},
 ): Promise<PublicFilingDetail | null> {
   const ticker = normalizeTicker(rawTicker);
   const subjectOrAccession = cleanReportSubject(rawAccession);
   if (!ticker || !subjectOrAccession) return null;
+  if (!showReports) {
+    if (!cleanSecAccession(subjectOrAccession)) return null;
+    const filing = await repository.getPublicFiling(ticker, subjectOrAccession, { hydrateReport: false });
+    if (!filing) return null;
+    const company = companyFromFiling(filing) ?? await companyFromDirectory(repository, ticker);
+    return { apiSchemaVersion: ANALYSIS_API_SCHEMA_VERSION, ticker, company,
+      filing: await toPublicFiling(repository, filing, company?.name ?? ticker, {
+        resolved: filing, job: null, fiscalPeriod: null,
+      }) };
+  }
   if (snapshot) {
     const filing = await repository.getReportSnapshot(ticker, subjectOrAccession, snapshot.reportDate, snapshot.reportVersion);
     if (!filing) return null;
@@ -249,18 +304,7 @@ export async function getPublicFiling(
       }),
     };
   }
-  const resolvedFiling = reportBundle && filing!.summary
-    ? {
-        ...filing!,
-        summary: {
-          ...filing!.summary,
-          ...(reportBundle.headline ? { headline: reportBundle.headline } : {}),
-          ...(reportBundle.overallSignal !== undefined ? { overallSignal: reportBundle.overallSignal } : {}),
-          ...(reportBundle.highlights?.length ? { highlights: reportBundle.highlights } : {}),
-          ...(reportBundle.reportText ? { report: reportBundle.reportText } : {}),
-        },
-      }
-    : filing!;
+  const resolvedFiling = { ...filing!, summary: summaryWithBundle(filing!.summary, reportBundle) };
   return {
     apiSchemaVersion: ANALYSIS_API_SCHEMA_VERSION,
     ticker,

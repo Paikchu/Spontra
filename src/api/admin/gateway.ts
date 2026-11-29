@@ -35,7 +35,7 @@ export async function serveAdminSpa(request: Request, env: Pick<AnalysisEnv, "AS
   return applyAdminSecurityHeaders(response);
 }
 
-/** Browser `/api/admin/*` gateway: verifies Cloudflare Access (when configured) and dispatches in-process with a fresh admin session. */
+/** Browser `/api/admin/*` gateway: requires Cloudflare Access outside explicit loopback development and dispatches in-process with a fresh admin session. */
 export async function handleAdminGatewayRequest(
   request: Request,
   env: AnalysisEnv,
@@ -44,7 +44,8 @@ export async function handleAdminGatewayRequest(
 ): Promise<Response> {
   const url = new URL(request.url);
   const access = accessConfig(env);
-  const verdict = access ? await verifyAccess(request, access, fetcher) : "ok";
+  const localDevelopment = env.ADMIN_LOCAL_DEV === "true" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  const verdict = access ? await verifyAccess(request, access, fetcher) : localDevelopment ? "ok" : "unavailable";
   let response: Response;
   if (verdict !== "ok") {
     const { error, status } = accessDenied[verdict];

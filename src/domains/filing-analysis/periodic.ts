@@ -35,7 +35,7 @@ export type PeriodicState = {
   reportCard?: { overallSignal: FilingOverallSignal | null; highlights: FilingCardHighlight[] };
   leads: Lead[]; evidence: Evidence[]; computed: Record<string, Computed>;
   facts: Record<string, { text: string; value: number; unit?: string }>; texts: Record<string, string>;
-  materials: MaterialRef[]; markdownRead: boolean; incomingRead?: boolean; tablesFound: boolean; tablesRead: string[]; charted?: string[];
+  materials: MaterialRef[]; markdownRead: boolean; incomingRead?: boolean; incomingReadIds?: string[]; tablesFound: boolean; tablesRead: string[]; charted?: string[];
   chartRefs?: Record<string, string[]>;
   semanticAuditReceipt?: { digest: string | null; key: string | null; verdict: "pass" | "fail" | "unavailable"; complete: boolean };
 };
@@ -63,7 +63,9 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
   const p = (state: S) => state.periodic ??= openPeriodic();
   const markIncomingRead = (state: S, acc: string) => {
     if (!deps.incomingAccessions || deps.incomingAccessions.has(acc) || acc === accession) {
-      p(state).incomingRead = true;
+      const period = p(state);
+      period.incomingRead = true;
+      if (!(period.incomingReadIds ??= []).includes(acc)) period.incomingReadIds.push(acc);
     }
   };
   const snapshots = new Map<string, MaterialSnapshot>();
@@ -336,13 +338,13 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
             await resolve(entry.sourceId, state, readEnv);
           }
           if (material.ref.accession === accession && page.coverage.pageTextSources > 0) p(state).markdownRead = true;
-          markIncomingRead(state, material.ref.accession);
+          if (page.coverage.pageTextSources > 0) markIncomingRead(state, material.ref.accession);
           return ok(JSON.stringify(page));
         }
         const page = await readFilingMarkdown(deps.env, material, { ...(str(args.anchor) ? { anchor: str(args.anchor) } : {}), ...(str(args.cursor) ? { cursor: str(args.cursor) } : {}), ...(Number(args.maxChars) > 0 ? { maxChars: Math.min(48_000, Number(args.maxChars)) } : {}) });
         for (const id of page.blockIds) await resolve(id, state);
         if (material.ref.accession === accession) p(state).markdownRead = true;
-        markIncomingRead(state, material.ref.accession);
+        if (page.blockIds.length && page.text.trim()) markIncomingRead(state, material.ref.accession);
         return ok(`${JSON.stringify({ material: page.ref, view: "raw", nextCursor: page.nextCursor, sources: page.blockIds })}\n\n${page.text}`);
       }),
     handTool<S>({ name: "find_filing_tables", description: "Find the filing's standalone CSV tables by title or description. Each result names a tableId, contents, periods and source. Read the needed tables with read_filing_table.",
@@ -351,7 +353,6 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
         const material = await pick(str(args.accession), state);
         const found = findFilingTables(material, { name: str(args.name), description: str(args.description), cursor: str(args.cursor) || undefined });
         if (material.ref.accession === accession) p(state).tablesFound = true;
-        markIncomingRead(state, material.ref.accession);
         return ok(JSON.stringify({ ref: material.ref, tables: found.tables.map(t => ({ tableId: t.tableId, name: t.title, description: t.description, filename: t.filename, unit: t.table.unit, reportDate: t.reportDate, source: t.sourceUrl })), nextCursor: found.nextCursor }));
       }),
     handTool<S>({ name: "read_filing_table", description: "Read an archived CSV table with units, periods, notes, source and the fact ids used by compute. Continue with nextCursor for every row. The CSV and its source metadata belong to the same fixed material version.",
@@ -366,7 +367,7 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
         const facts = material.facts.filter(f => (f.passageId === block?.id || f.passageId === result.table.tableId) && (f.row === null || (f.row >= start && f.row < end)));
         for (const fact of facts) await resolve(fact.factId, state);
         if (material.ref.accession === accession) p(state).tablesRead = [...new Set([...p(state).tablesRead, result.table.tableId])];
-        markIncomingRead(state, material.ref.accession);
+        if (result.rowEnd > result.rowStart) markIncomingRead(state, material.ref.accession);
         return ok(`${JSON.stringify({ ref: result.ref, tableId: result.table.tableId, sourceId: result.sourceId, rowStart: result.rowStart, rowEnd: result.rowEnd, columns: result.columns, cellReference: result.cellReference, filename: result.table.filename, description: result.table.description, unit: result.table.table.unit, notes: result.table.table.notes, source: result.table.sourceUrl, nextCursor: result.nextCursor })}\n\n${result.csv}\n\n${facts.map(f => countUnitConflict(f) ?? `${f.factId} row ${f.row} col ${f.col} = ${f.value} ${f.unit}`).join("\n")}`);
       }),
     handTool<S>({ name: "grep", description: "Search the fixed filing Markdown by words or phrases. Returns block anchors to read with read_filing_markdown. scope earlier or all searches prepared earlier materials too.",
@@ -382,7 +383,6 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
         const matches: Array<{ accession: string; version: string; anchor: string; title: string; chars: number }> = [];
         for (; index < materials.length; index++) {
           const material = materials[index]!;
-          markIncomingRead(state, material.ref.accession);
           const found = await searchFilingMarkdown(deps.env, material, { query: terms.join(" "), cursor: blockCursor, limit: 20 - matches.length });
           matches.push(...found.matches.map(match => ({ accession: material.ref.accession, version: material.ref.version, ...match })));
           if (found.nextCursor) return ok(JSON.stringify({ matches, nextCursor: `${index}:${found.nextCursor}` }));

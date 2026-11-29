@@ -9,7 +9,7 @@ import type { TaskOutcome } from "./tasks.ts";
 type Instance = { status(): Promise<{ status: string; error?: unknown }>; terminate?(): Promise<void> };
 type WorkflowBindingLike = { create(options: { id: string; params: unknown }): Promise<unknown>; get?(id: string): Promise<Instance> };
 /** `trigger`: the due row's cause when the run started; a different cause at completion means a new trigger arrived meanwhile. */
-type Started = { instanceId: string; startedAt: string; fingerprint?: string; trigger?: string | null };
+type Started = { instanceId: string; startedAt: string; fingerprint?: string; trigger?: string | null; launch?: { params: unknown } };
 
 const RUNNING = new Set(["queued", "running", "paused", "waiting", "waitingForPause", "unknown"]);
 /** How long a run may stay unfinished before it is stopped and handled as a failed run (retried on the same input). */
@@ -75,7 +75,15 @@ export async function driveWorkflow(env: AnalysisEnv, key: string, binding: Work
   if (!binding) return { status: "done", detail: { skipped: "workflow not configured" } };
   const repository = new D1SecRepository(env.DB!);
   const cacheKey = `pipeline:workflow:${key}`;
+  const launch = async (intent: Started & { launch: NonNullable<Started["launch"]> }): Promise<TaskOutcome> => {
+    try { await binding.create({ id: intent.instanceId, params: intent.launch.params }); }
+    catch (error) { if (!/already exists|duplicate/i.test(String(error))) throw error; }
+    await env.DB!.prepare(`UPDATE sec_cache SET payload = json_remove(payload, '$.launch')
+      WHERE cache_key = ? AND json_extract(payload, '$.instanceId') = ?`).bind(cacheKey, intent.instanceId).run();
+    return { status: "later", afterMs: pollMs, detail: { instanceId: intent.instanceId, workflow: "started" } };
+  };
   const started = (await repository.getCache<Started>(cacheKey))?.payload;
+  if (started?.launch) return launch({ ...started, launch: started.launch });
   if (started && binding.get) {
     let state: { status: string; error?: unknown };
     let instance: Instance;
@@ -144,8 +152,12 @@ export async function driveWorkflow(env: AnalysisEnv, key: string, binding: Work
   const next = await start();
   if (!next) return { status: "done", detail: { skipped: "nothing to run" } };
   if ("status" in next) return next;
-  try { await binding.create({ id: next.id, params: next.params }); }
-  catch (error) { if (!/already exists|duplicate/i.test(String(error))) throw error; }
-  await repository.setCache(cacheKey, { instanceId: next.id, startedAt: new Date().toISOString(), trigger: options.trigger ?? null, ...(next.fingerprint ? { fingerprint: next.fingerprint } : {}) } satisfies Started, new Date().toISOString());
-  return { status: "later", afterMs: pollMs, detail: { instanceId: next.id, workflow: "started" } };
+  const at = new Date().toISOString();
+  const intent = { instanceId: next.id, startedAt: at, trigger: options.trigger ?? null,
+    fingerprint: next.fingerprint, launch: { params: next.params } } satisfies Started;
+  const claimed = await env.DB!.prepare(`INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?)
+    ON CONFLICT(cache_key) DO NOTHING RETURNING cache_key`).bind(cacheKey, JSON.stringify(intent), at).first();
+  return claimed
+    ? launch(intent)
+    : { status: "later", afterMs: pollMs, detail: { workflow: "already tracked" } };
 }

@@ -66,7 +66,26 @@ type RouteMatch =
 
 /** A filing as the reports feature's display switch leaves it for readers: the filing itself, none of the model's writing. */
 function withoutSummary(filing: PublicSecFiling): PublicSecFiling {
-  return { ...filing, summary: null, analysis: null, analysisStatus: "not_collected", reportVersion: null, periodId: null, analysisSchemaVersion: null, contentRevision: null };
+  return {
+    accessionNumber: filing.accessionNumber,
+    ticker: filing.ticker,
+    companyName: filing.companyName,
+    form: filing.form,
+    filingDate: filing.filingDate,
+    reportDate: filing.reportDate,
+    description: filing.description,
+    edgarUrl: filing.edgarUrl,
+    documentUrl: filing.documentUrl,
+    provenance: filing.provenance,
+    summary: null,
+    analysis: null,
+    analysisStatus: "not_collected",
+    reportVersion: null,
+    periodId: null,
+    analysisSchemaVersion: null,
+    contentRevision: null,
+    analysisRun: { state: "none", updatedAt: null, errorCode: null },
+  };
 }
 
 /** Serves one map read. */
@@ -180,24 +199,27 @@ async function handleRoute(request: Request, database: D1Database, env: FeatureD
       return dataResponse(request, { schemaVersion: "revisions.v1", ticker, revisions, config } satisfies RevisionsResponse, "no-store");
     }
     case "filings": {
+      const showReports = !await hidden("filings");
       const page = await getPublicFilingPage(
         new D1SecRepository(database),
         route.ticker,
         url.searchParams.get("cursor"),
         url.searchParams.get("limit"),
+        { showReports },
       );
       // Report summaries hidden by the admin: the filings are still listed, as filings, without what the model wrote.
-      const filings = await hidden("filings", page.ticker) ? page.filings.map(withoutSummary) : page.filings;
+      const filings = showReports ? await translated("filings", page.filings) : page.filings.map(withoutSummary);
       const calendar = await issuerCalendar(page.ticker);
-      return dataResponse(request, { ...page, filings: (await translated("filings", filings)).map(f => ({ ...f, fiscalYearEndMonth: calendar.fiscalYearEndMonth })) });
+      return dataResponse(request, { ...page, filings: filings.map(f => ({ ...f, fiscalYearEndMonth: calendar.fiscalYearEndMonth })) }, showReports ? "cacheable" : "no-store");
     }
     case "filing": {
+      const showReports = !await hidden("filings");
       const detail = await getPublicFiling(new D1SecRepository(database), route.ticker, route.accession,
         url.searchParams.has("reportVersion") || url.searchParams.has("reportDate")
-          ? { reportVersion: url.searchParams.get("reportVersion") ?? "", reportDate: url.searchParams.get("reportDate") ?? "" } : undefined);
+          ? { reportVersion: url.searchParams.get("reportVersion") ?? "", reportDate: url.searchParams.get("reportDate") ?? "" } : undefined, { showReports });
       if (!detail) return errorResponse("FILING_NOT_FOUND", "SEC filing not found.");
       const { fiscalYearEndMonth } = await issuerCalendar(detail.ticker);
-      if (await hidden("filings", detail.ticker)) return dataResponse(request, { ...detail, artifact: null, filing: { ...withoutSummary(detail.filing), fiscalYearEndMonth } }, "no-store");
+      if (!showReports) return dataResponse(request, { ...detail, artifact: null, filing: { ...withoutSummary(detail.filing), fiscalYearEndMonth } }, "no-store");
       const report = await translated("filing", { summary: detail.filing.summary, analysis: detail.filing.analysis, reportBundle: detail.filing.reportBundle }, detail.filing.accessionNumber);
       // The filing's report as an artifact, when the filing path composed one (docs/analysis-html-artifact.md); the summary stays for older readers.
       const edition = url.searchParams.get("artifactVersion"), editionHash = url.searchParams.get("artifactHash");

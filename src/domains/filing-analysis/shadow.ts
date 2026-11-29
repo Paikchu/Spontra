@@ -12,7 +12,7 @@ import { disclosureCutoff, freezeFilingExpectations } from "./expectations.ts";
 import { filingOpening } from "./start.ts";
 import { filingSummary, type FilingSpec, type FilingWork, type FilingOperatorAuthor } from "./recipe.ts";
 import type { ResearchUse } from "../public-research/company/context-tools.ts";
-import { artifactId, previewToken, publishStatements, readArtifactVersion, saveWorkState } from "../publishing/artifact/store.ts";
+import { artifactId, previewToken, isArtifactPublicationConflict, publishStatements, readArtifactVersion, saveWorkState } from "../publishing/artifact/store.ts";
 import { filingMemoryStatements } from "./memory-source.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import { handleShadowRecovery, shadowKey as key, type ShadowRun } from "./shadow-resume.ts";
@@ -114,12 +114,18 @@ export async function handleFilingShadow(request: Request, env: AnalysisEnv, tic
   const summary = filingSummary(run.spec.filing, { headline: stored.document.blocks.find(block => block.id === "summary")?.title ?? stored.document.title, text: validated.text,...(run.spec.operatorCompletion?{operatorCompletion:run.spec.operatorCompletion}:{}) }, now);
   const material = await readMaterialSnapshot(env, run.spec.material);
   const memory = run.spec.profile === "periodic" ? await filingMemoryStatements(env, { filing: run.spec.filing, summary, sessionId: runId, readSectionIds: validated.work.read, material }) : [];
-  // A deliberate uniqueness guard aborts the whole D1 batch if another publisher won after the read above.
-  const guard = db.prepare(`INSERT INTO analysis_artifact_versions(artifact_id,version,status,r2_key,hash,run_id,created_at)
-    SELECT artifact_id,version,status,r2_key,hash,run_id,created_at FROM analysis_artifact_versions
-    WHERE artifact_id=? AND version=? AND COALESCE((SELECT published_version FROM analysis_artifacts WHERE artifact_id=?),-1)<>?`).bind(id, validated.version, id, run.baseVersion ?? -1);
-  await db.batch([guard, ...publishStatements(env, "filing-report", ticker, accession, validated.version, validated.hash, [], now), ...repository.summaryStatements({ ticker, accessionNumber: accession, form: run.spec.filing.form }, summary, memory) as unknown as D1PreparedStatement[], ...dependencies,
-    db.prepare("INSERT INTO sec_cache(cache_key,payload,fetched_at) VALUES(?,?,?) ON CONFLICT(cache_key) DO NOTHING").bind(`${key(runId)}:review`, JSON.stringify({ hash: validated.hash, reviewer: body.reviewer, notes: body.reviewNotes, approvedChainIds: body.approvedChainIds, reviewedAt: now }), now)]);
+  try {
+    await db.batch([
+      ...publishStatements(env, "filing-report", ticker, accession, validated.version, validated.hash, [], now, [{ id, version: run.baseVersion }]),
+      ...repository.summaryStatements({ ticker, accessionNumber: accession, form: run.spec.filing.form }, summary, memory) as unknown as D1PreparedStatement[],
+      ...dependencies,
+      db.prepare("INSERT INTO sec_cache(cache_key,payload,fetched_at) VALUES(?,?,?) ON CONFLICT(cache_key) DO NOTHING")
+        .bind(`${key(runId)}:review`, JSON.stringify({ hash: validated.hash, reviewer: body.reviewer, notes: body.reviewNotes, approvedChainIds: body.approvedChainIds, reviewedAt: now })),
+    ]);
+  } catch (error) {
+    if (!isArtifactPublicationConflict(error)) throw error;
+    return reply({ error: "The public report changed after shadow start; review a new shadow" }, 409);
+  }
   const workSaved = await saveWorkState(env, "filing-report", ticker, accession, validated.work).then(() => true, () => false);
   return reply({ status: "published", version: validated.version, hash: validated.hash, previousVersion: run.baseVersion, workCheckpoint: workSaved ? "saved" : "needs_repair_from_shadow_receipt" });
 }

@@ -4,6 +4,7 @@ import { extractMaterialExcerpt, routeIncomingSource, type TopicRouteDecision } 
 import type { ReportTopicKind } from "./filings-contract.ts";
 import { disclosureCutoff, freezeFilingExpectations, type FilingExpectations } from "./expectations.ts";
 import { isPilotMaterial, materialSnapshotKey } from "../filing-material/store.ts";
+import { artifactId, readArtifactHead } from "../publishing/artifact/store.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import { freezeCompanyResearch } from "../public-research/context.ts";
 import { requireDb } from "../../core.ts";
@@ -163,7 +164,8 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
     }
     if (quarterBundle) activeTopics.add(quarterBundle.meta.topicId);
     const targetSubject = quarterBundle?.meta.artifactSubject ?? row.accession;
-    const published = request.mode === "revise" && profile.id === "periodic" && !!await db.prepare("SELECT 1 FROM analysis_artifacts WHERE artifact_id = ? AND published_version IS NOT NULL").bind(`filing-report:${ticker}:${targetSubject}`).first().catch(() => null);
+    const targetHead = await readArtifactHead(db, artifactId("filing-report", ticker, targetSubject));
+    const published = request.mode === "revise" && profile.id === "periodic" && targetHead.version !== null;
     const mode: FilingMode = request.mode === "resume"
       ? { mode: "resume", checkpoint: request.checkpoint }
       : quarterBundle?.priorArtifactSubject && request.mode !== "rewrite"
@@ -174,6 +176,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
       copyFlow,
       quarterBundle: quarterBundle ?? undefined,
       artifactSubject: targetSubject,
+      targetVersion: targetHead.version,
       priorArtifactSubject: quarterBundle?.priorArtifactSubject ?? null,
       priorVersion: quarterBundle?.priorVersion ?? null,
       publicResearch,
@@ -344,6 +347,7 @@ export async function startTopicEvolution(
   const spec: FilingSpec = {
     quarterBundle: bundle,
     artifactSubject: bundle.meta.artifactSubject,
+    targetVersion: (await readArtifactHead(db, artifactId("filing-report", ticker, bundle.meta.artifactSubject))).version,
     priorArtifactSubject: bundle.priorArtifactSubject,
     priorVersion: bundle.priorVersion,
     incomingSources: input.incomingSources,

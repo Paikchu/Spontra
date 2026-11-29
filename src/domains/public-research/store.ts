@@ -1,6 +1,6 @@
 import type { PublicResearchDraft, PublicReportVersion, PublicReportSummary, PublicResearchList, PublicResearchRead, ResearchReview, ResearchFreshness } from "./contract.ts";
 import { publicResearchDraftSchema } from "./schema.ts";
-import { validatePublicResearch, validatePublicResearchDraft, publicReportSummary, researchFreshness, publicClaimUsable } from "./runtime.ts";
+import { validatePublicResearch, validatePublicResearchDraft, researchFreshness, publicClaimUsable } from "./runtime.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import type { PublicResearchRunSpec } from "./generation.ts";
@@ -215,12 +215,47 @@ export async function readPublicResearch(env: PublicResearchEnv, reportId: strin
   const report=await materializePublished(env,row,now);
   return report?{status:"available",report,history}:{status:"unavailable",report:null,history,reason:"body_missing"};
 }
-export async function listPublicResearch(env:PublicResearchEnv,options:{type?:'macro'|'industry';industryId?:string;asOf?:string}={}):Promise<PublicResearchList>{
-  if(!env.DB)return {status:"unavailable",reports:[],reason:"storage_unavailable"};
-  const rows=await env.DB.prepare("SELECT report_id,current_version FROM public_research_reports WHERE (? IS NULL OR report_type=?) AND (? IS NULL OR industry_id=?) ORDER BY updated_at DESC").bind(options.type??null,options.type??null,options.industryId??null,options.industryId??null).all<{report_id:string;current_version:string|null}>();
-  const reports:PublicReportSummary[]=[];
-  for(const row of rows.results){const read=await readPublicResearch(env,row.report_id,{asOf:options.asOf});if(read.report)reports.push(publicReportSummary(read.report));else if(read.status==='withdrawn'){const current=read.history.find(item=>item.version===row.current_version);if(current)reports.push({...current,freshnessStatus:'unavailable'});}}
-  return {status:"ready",reports};
+export async function listPublicResearch(env: PublicResearchEnv, options: { type?: "macro" | "industry"; industryId?: string; asOf?: string } = {}): Promise<PublicResearchList> {
+  if (!env.DB) return { status: "unavailable", reports: [], reason: "storage_unavailable" };
+  const now = new Date(options.asOf ?? Date.now()).toISOString();
+  const { results } = await env.DB.prepare(`
+    WITH candidates AS (
+      SELECT v.report_id, v.version, v.published_at, v.valid_until, v.summary_json, v.state, r.updated_at,
+        CASE WHEN r.current_version = v.version THEN r.freshness ELSE 'valid' END AS freshness,
+        row_number() OVER (PARTITION BY v.report_id
+          ORDER BY v.published_at DESC, (v.version = r.current_version) DESC, v.rowid DESC) AS position
+      FROM public_research_reports r JOIN public_research_versions v USING (report_id)
+      WHERE (? IS NULL OR r.report_type = ?) AND (? IS NULL OR r.industry_id = ?)
+        AND v.published_at <= ? AND v.review_json IS NOT NULL
+        AND ((? = 0 AND v.version = r.current_version) OR (? = 1 AND v.state <> 'withdrawn'))
+    )
+    SELECT p.summary_json, p.published_at, p.valid_until,
+      CASE WHEN p.state = 'withdrawn' THEN 'unavailable' ELSE p.freshness END AS freshness,
+      (EXISTS (
+        SELECT 1 FROM public_research_claim_invalidations i
+        WHERE i.report_id = p.report_id AND i.version = p.version
+      ) OR EXISTS (
+        SELECT 1 FROM public_research_dependencies d
+        LEFT JOIN public_research_reports r ON r.report_id = d.source_report_id
+        LEFT JOIN public_research_versions v ON v.report_id = d.source_report_id AND v.version = d.source_version
+        LEFT JOIN public_research_claims c ON c.report_id = d.source_report_id AND c.version = d.source_version AND c.claim_id = d.claim_id
+        LEFT JOIN public_research_claim_invalidations i ON i.report_id = c.report_id AND i.version = c.version AND i.claim_id = c.claim_id
+        WHERE d.owner_id = p.report_id AND d.owner_version = p.version
+          AND (v.published_at IS NULL OR v.published_at > ? OR v.review_json IS NULL OR v.state = 'withdrawn'
+            OR c.claim_id IS NULL OR i.claim_id IS NOT NULL
+            OR (v.version = r.current_version AND r.freshness IN ('stale', 'unavailable'))
+            OR (julianday(v.valid_until) <= julianday(?) AND NOT (v.version IS r.current_version AND r.freshness IN ('updating', 'review_required'))))
+      )) AS needs_review
+    FROM candidates p WHERE p.position = 1 ORDER BY p.updated_at DESC, p.report_id
+  `).bind(options.type ?? null, options.type ?? null, options.industryId ?? null, options.industryId ?? null,
+    now, Number(!!options.asOf), Number(!!options.asOf), now, now)
+    .all<{ summary_json: string; published_at: string; valid_until: string; freshness: ResearchFreshness; needs_review: number }>();
+  const reports = results.map(row => {
+    const freshness = researchFreshness({ validUntil: row.valid_until, freshnessStatus: row.freshness }, now);
+    const freshnessStatus = row.needs_review && (freshness === "valid" || freshness === "updating") ? "review_required" : freshness;
+    return { ...JSON.parse(row.summary_json) as PublicReportSummary, publishedAt: row.published_at, freshnessStatus };
+  });
+  return { status: "ready", reports };
 }
 export async function setPublicResearchFreshness(env:PublicResearchEnv,reportId:string,freshness:ResearchFreshness):Promise<void>{
   const db=database(env),current=await readPublicResearch(env,reportId);

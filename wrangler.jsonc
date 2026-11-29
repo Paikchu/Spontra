@@ -28,7 +28,10 @@
     "TRANSCRIPTS_ENABLED": "true",
     "TRANSLATION_ENABLED": "true",
     // Public HTTPS origin used for signed artifact previews and absolute research references.
-    "SPONTRA_PUBLIC_ORIGIN": "https://businessview.info"
+    "SPONTRA_PUBLIC_ORIGIN": "https://businessview.info",
+    // Public identifiers for Zero Trust → Spontra Admin.
+    "ACCESS_TEAM_DOMAIN": "spontra.cloudflareaccess.com",
+    "ACCESS_AUD": "f2d4484d158d76ba83ef56ab373aa33e5f7ad3d932f4c695a51e2c945d9d09e4"
   },
   "r2_buckets": [
     {

@@ -16,7 +16,7 @@ import { D1SecRepository } from "./domains/filing-analysis/sec/d1.ts";
 import { cleanSecTicker, type SecFiling, type SecFilingFeed } from "./domains/filing-analysis/sec/sec.ts";
 import { normalizeCompanyFacts } from "./domains/filing-analysis/sec/history.ts";
 import { edgarListings, type EdgarListings } from "./domains/sec-archive";
-import { secFundamentalsKey } from "./domains/financials/fundamentals/sec-fundamentals.ts";
+import { publishSecFundamentals } from "./domains/financials/fundamentals/refresh.ts";
 import { assertTrackedTicker, requireDb, type SecCronEnv } from "./core.ts";
 import type { AnalysisReadEnv } from "./api/public/router.ts";
 import type { EventMessage, TaskMessage } from "./pipeline/messages.ts";
@@ -60,6 +60,7 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   /** Cloudflare Access configuration guarding browser admin API requests. */
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
+  ADMIN_LOCAL_DEV?: string;
   /** Installed only inside a claimed filing-shadow continuation; reserves each auxiliary model HTTP send. */
   MODEL_REQUEST_GATE?: () => Promise<void>;
   /** The Pi sessions of the durable run executing this task (durable-runs/runner.ts); absent elsewhere. */
@@ -187,12 +188,7 @@ export function createAnalysisOperations(env: AnalysisEnv, fetcher: typeof fetch
         try {
           const history = normalizeCompanyFacts(ticker, facts);
           if (history.series.some((series) => series.seriesId === "revenue" && series.quarters.length)) {
-            const at = new Date().toISOString();
-            await db.batch([
-              db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at")
-                .bind(secFundamentalsKey(ticker), JSON.stringify(history), at),
-              outboxStatement(db, { type: "fundamentals.updated", ticker, cik, causeId: null }, at),
-            ]);
+            await publishSecFundamentals(db, ticker, cik, history, indexedAt);
           }
         } catch (error) {
           console.warn("SEC fundamentals refresh failed", { ticker, error: error instanceof Error ? error.message : String(error) });

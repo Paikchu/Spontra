@@ -1,6 +1,6 @@
 # BusinessView 后台
 
-入口：`https://spontra-admin.max-zhangyuchen.workers.dev/admin/whitelist`。后台只服务 BusinessView（业务地图），所有数据来自 `SPONTRA_ANALYSIS` 的分析数据库；Admin Worker 不直接读取分析 D1，数据服务异常时显示错误，不用示例数据兜底。
+后台入口为 [BusinessView 白名单管理](https://businessview.info/admin/whitelist)。后台与公开接口由 `spontra-analysis` Worker 托管，共用分析 D1。
 
 ## 视觉
 
@@ -23,17 +23,11 @@
 
 ## 访问
 
-后台由 Cloudflare Access 保护：`spontra-admin` 的 Worker 变量 `ACCESS_TEAM_DOMAIN`（如 `myteam.cloudflareaccess.com`）与 `ACCESS_AUD`（Access 应用的 AUD 标签）都设置后，Admin Worker 用团队域名 `/cdn-cgi/access/certs` 的公钥（RS256，缓存 10 分钟）校验每个 `/api/admin/*` 请求的 `Cf-Access-Jwt-Assertion`，核对签名、`iss`、`aud`、`exp`/`nbf`；缺少或无效令牌返回 401 `{"error":"需要登录"}`，取不到公钥返回 503，均不转发。两个值任一未设置时后台保持开放（打开即可使用），`/api/` 响应带 `x-admin-auth: unconfigured`。两个值都是公开标识，不是密钥，也不需要新增 Secret。
+后台由 Cloudflare Access 保护。为 `spontra-analysis` 配置变量 `ACCESS_TEAM_DOMAIN`（如 `myteam.cloudflareaccess.com`）与 `ACCESS_AUD`（Access 应用的 AUD 标签）都设置后，Admin Worker 用团队域名 `/cdn-cgi/access/certs` 的公钥（RS256，缓存 10 分钟）校验每个 `/api/admin/*` 请求的 `Cf-Access-Jwt-Assertion`，核对签名、`iss`、`aud`、`exp`/`nbf`；缺少或无效令牌返回 401 `{"error":"需要登录"}`，取不到公钥返回 503，均不转发。缺少任何一项配置时，`/api/admin/*` 返回 503。两项均为公开标识。本地开发可在 `.dev.vars` 设置 `ADMIN_LOCAL_DEV=true`，通过回环地址访问后台，所用的本地 `REPORT_ADMIN_PASSWORD` 由开发者自行设置。
 
-启用步骤：
+生产使用 Zero Trust 的 `Spontra Admin` 应用，覆盖 `businessview.info` 和 `www.businessview.info` 的 `/admin`、`/api/admin` 及其子路径。通过 Access 策略授权的邮箱使用一次性验证码登录。应用的团队域名和 AUD 由 `wrangler.jsonc` 随发布设置。
 
-1. Cloudflare Zero Trust → Access → Applications 新建 Self-hosted 应用，域名填 `spontra-admin` 的全部访问地址（含 `spontra-admin.<子域>.workers.dev` 及任何自定义域名），按需配置允许登录的策略。也可在 Workers → `spontra-admin` → Settings → Domains & Routes 为 `workers.dev` 开启 Access。
-2. 在应用的 Overview 复制 Application Audience (AUD) Tag；团队域名为 Zero Trust → Settings 中的 Team domain（`<团队>.cloudflareaccess.com`）。
-3. 将 `ACCESS_TEAM_DOMAIN` 与 `ACCESS_AUD` 配在当前 Spontra Analysis Worker 的发布配置 `wrangler.jsonc` 的 `vars` 中。它们是公开标识。发布不保留仅在控制台添加的纯文本变量；密钥应继续使用 Worker Secrets。
-
-`spontra-admin` 的 `SPONTRA_ANALYSIS` 绑定指向 Spontra Analysis 的 `AdminGateway` 命名入口；命名入口不能从公网访问，绑定本身就是凭证（与地图的 `MapReads` 相同）。`AdminGateway` 只转发 `/admin/*`，并为每个请求签发一次管理会话，所以仍依赖 `spontra-analysis` 的 Secret `REPORT_ADMIN_PASSWORD`；未配置时返回 503。浏览器不持有任何凭证。
-
-Spontra Analysis 默认入口的 `/admin/*` 不变：仍需 `POST /admin/session`（`x-report-admin-password`）换取 8 小时签名会话，`REPORT_ADMIN_RATE_LIMIT` 限制尝试次数。
+直接调用后台服务的脚本可以使用 `spontra-analysis.max-zhangyuchen.workers.dev` 上的 `/admin/*`。先通过 `POST /admin/session` 用 `x-report-admin-password` 换取 8 小时签名会话，再带上 Bearer 会话调用接口。`REPORT_ADMIN_RATE_LIMIT` 限制登录尝试次数。
 
 ## 接口与发布
 

@@ -11,7 +11,7 @@ import { blockText, conservativeBlock, safeLayoutBlock, sentencesOf, toDocument,
 import { arbitrate, blockReviewInputHashes, buildBlockReviewInput, passedAfterBlockReview, reviewBlock, type BlockReviewInput, type ReviewContext, type SourceReader } from "./review.ts";
 import { reviewRendering, VIEWPORTS, visualPasses, type QaResult } from "./qa.ts";
 import { compileArtifactCss, unknownClasses } from "./theme.ts";
-import { artifactId, previewToken, publishStatements, readArtifactVersion, readPublishedDocument, recordCheck, saveVersion } from "./store.ts";
+import { artifactId, previewToken, isArtifactPublicationConflict, publishStatements, readArtifactVersion, readPublishedDocument, recordCheck, saveVersion } from "./store.ts";
 import { judge, JudgeUnavailable } from "./openai.ts";
 import { packState } from "../../../ai/pi/state.ts";
 import { sha256 } from "../../../lib/sha256.ts";
@@ -280,7 +280,16 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
       return ok(`Validated shadow version ${saved.version}; public report unchanged.`);
     }
     const extra = await setup.onPublish(state, { version: saved.version, hash: saved.hash, text, degraded });
-    await setup.env.DB!.batch([...publishStatements(setup.env, c.artifact.kind, c.artifact.ticker, c.artifact.subject, saved.version, saved.hash, degraded, at), ...extra]);
+    try {
+      await setup.env.DB!.batch([
+        ...publishStatements(setup.env, c.artifact.kind, c.artifact.ticker, c.artifact.subject, saved.version, saved.hash, degraded, at, c.publicationBases ?? []),
+        ...extra,
+      ]);
+    } catch (error) {
+      if (!isArtifactPublicationConflict(error)) throw error;
+      c.publicationConflict = true;
+      return fail("The published report changed during this run. Start a new revision from the current report.");
+    }
     c.published = { version: saved.version, hash: saved.hash };
     c.phase = "published";
     await setup.afterPublish?.(state);

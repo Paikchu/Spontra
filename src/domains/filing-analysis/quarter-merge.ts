@@ -23,6 +23,7 @@ export type MergeFilingsInput = {
   fiscalPeriods: Map<string, SecFiscalPeriod | null>;
   persistedBundles: FilingReportBundleMeta[];
   events: CompanyEvent[];
+  filingSignals?: ReadonlyMap<string, { hasReport: boolean; earningsUpdate: boolean }>;
 };
 
 export type MergeFilingsResult = {
@@ -83,6 +84,13 @@ function inferReleasedPeriod(
   return diffDays >= 0 && diffDays <= 120 ? matched : null;
 }
 
+export function compareFilingListKeys(a: { filingDate: string; accessionNumber: string; isEarningsReport: boolean },
+  b: { filingDate: string; accessionNumber: string; isEarningsReport: boolean }): number {
+  return b.filingDate.localeCompare(a.filingDate)
+    || Number(b.isEarningsReport) - Number(a.isEarningsReport)
+    || b.accessionNumber.localeCompare(a.accessionNumber);
+}
+
 function hasReportSubstance(filing: SecFilingWithSummary): boolean {
   return Boolean(
     filing.summary?.report?.trim()
@@ -119,6 +127,7 @@ function mergeSourceRefs(
  * into a single living report item per topic without fixed file-to-stage bindings.
  */
 export function mergeCompanyFilings(input: MergeFilingsInput): MergeFilingsResult {
+  const hasReport = (filing: SecFilingWithSummary) => input.filingSignals?.get(filing.accessionNumber)?.hasReport ?? hasReportSubstance(filing);
   const normalizedBundles = input.persistedBundles
     .map(b => normalizeStoredTopicMeta(b))
     .filter((b): b is FilingReportBundleMeta => b !== null);
@@ -169,19 +178,20 @@ export function mergeCompanyFilings(input: MergeFilingsInput): MergeFilingsResul
     assigned.add(filing.accessionNumber);
   }
 
-  const reportPeriodEnds = [...new Set(buckets.filter(b => ISO_DATE_RE.test(b.periodEnd)).map(b => b.periodEnd))].sort();
+  const reportPeriodEnds = [...new Set(buckets.filter(b => b.topicId.startsWith("earnings:") && ISO_DATE_RE.test(b.periodEnd)).map(b => b.periodEnd))].sort();
   const anchor = reportPeriodEnds.at(-1) ?? null;
 
   const isEarningsCandidate = (filing: SecFilingWithSummary): boolean => {
     if (persistedByAcc.has(filing.accessionNumber)) return true;
     const ev = eventById.get(filing.accessionNumber);
+    const earningsUpdate = input.filingSignals?.get(filing.accessionNumber)?.earningsUpdate ?? filing.summary?.eventCategory === "earnings_update";
     if (EARNINGS_8K_RE.test(filing.form)) {
       return /(?:^|[^\d.])2\.02(?:$|[^\d.])/.test(filing.items ?? "")
         || ev?.class === "earnings"
-        || filing.summary?.eventCategory === "earnings_update";
+        || earningsUpdate;
     }
     if (EARNINGS_6K_RE.test(filing.form)) {
-      return ev?.class === "earnings" || filing.summary?.eventCategory === "earnings_update";
+      return ev?.class === "earnings" || earningsUpdate;
     }
     return false;
   };
@@ -189,7 +199,9 @@ export function mergeCompanyFilings(input: MergeFilingsInput): MergeFilingsResul
   for (const filing of input.filings) {
     if (assigned.has(filing.accessionNumber) || !isEarningsCandidate(filing)) continue;
     const persisted = persistedByAcc.get(filing.accessionNumber);
+    const reportedEnd = (filing.analysis?.fiscalPeriod ?? input.fiscalPeriods.get(filing.accessionNumber))?.periodEnd;
     const periodEnd = persisted?.periodEnd
+      ?? (reportedEnd && ISO_DATE_RE.test(reportedEnd) ? reportedEnd : null)
       ?? inferReleasedPeriod(filing.filingDate, reportPeriodEnds, anchor)
       ?? (ISO_DATE_RE.test(filing.reportDate) ? filing.reportDate.slice(0, 10) : filing.filingDate.slice(0, 10));
     if (!ISO_DATE_RE.test(periodEnd)) continue;
@@ -211,14 +223,14 @@ export function mergeCompanyFilings(input: MergeFilingsInput): MergeFilingsResul
     const sortedMembers = [...bucket.members].sort((a, b) =>
       b.filingDate.localeCompare(a.filingDate) || a.accessionNumber.localeCompare(b.accessionNumber),
     );
-    const periodicWithSub = sortedMembers.find(m => PERIODIC_RE.test(m.form) && hasReportSubstance(m));
-    const anyWithSub = sortedMembers.find(hasReportSubstance);
+    const periodicWithSub = sortedMembers.find(m => PERIODIC_RE.test(m.form) && hasReport(m));
+    const anyWithSub = sortedMembers.find(hasReport);
     const persistedCanonical = bucket.persistedBundle
       ? sortedMembers.find(m => m.accessionNumber === bucket.persistedBundle!.canonicalAccession)
       : undefined;
 
     const canonical: SecFilingWithSummary = sortedMembers.length
-      ? ((persistedCanonical && (hasReportSubstance(persistedCanonical) || !anyWithSub))
+      ? ((persistedCanonical && (hasReport(persistedCanonical) || !anyWithSub))
           ? persistedCanonical
           : periodicWithSub
             ?? anyWithSub
@@ -267,7 +279,7 @@ export function mergeCompanyFilings(input: MergeFilingsInput): MergeFilingsResul
 
     const topicKind: ReportTopicKind = bucket.persistedBundle?.topicKind ?? (bucket.topicId.startsWith("event:") ? "event" : "earnings");
     const sources = mergeSourceRefs(bucket.persistedBundle?.sources ?? [], sortedMembers, topicKind);
-    const version = bucket.persistedBundle?.version ?? (hasReportSubstance(canonical) ? 1 : 0);
+    const version = bucket.persistedBundle?.version ?? (hasReport(canonical) ? 1 : 0);
 
     const bundle: FilingReportBundleMeta = {
       topicId: bucket.persistedBundle?.topicId ?? bucket.topicId,
@@ -339,11 +351,10 @@ export function mergeCompanyFilings(input: MergeFilingsInput): MergeFilingsResul
     });
   }
 
-  merged.sort((a, b) =>
-    b.filing.filingDate.localeCompare(a.filing.filingDate)
-    || Number(b.isEarningsReport) - Number(a.isEarningsReport)
-    || b.filing.accessionNumber.localeCompare(a.filing.accessionNumber),
-  );
+  merged.sort((a, b) => compareFilingListKeys(
+    { filingDate: a.filing.filingDate, accessionNumber: a.filing.accessionNumber, isEarningsReport: a.isEarningsReport },
+    { filingDate: b.filing.filingDate, accessionNumber: b.filing.accessionNumber, isEarningsReport: b.isEarningsReport },
+  ));
 
   return { filings: merged, absorbedAccessions, bundleByAccession, canonicalByAccession };
 }

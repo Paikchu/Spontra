@@ -90,7 +90,7 @@ const worker = {
       return handlePublicSiteRequest(request, env, siteCtx, undefined, cache);
     }
 
-    // 2. Browser Admin API (`/api/admin/*`, guarded by Cloudflare Access when configured).
+    // 2. Browser Admin API (`/api/admin/*`, requires Cloudflare Access in production).
     if (path.startsWith("/api/admin/")) {
       return handleAdminGatewayRequest(request, env, dispatchBackendAdmin);
     }

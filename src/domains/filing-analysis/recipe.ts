@@ -28,7 +28,7 @@ import { composerGuide, composerTools, composerHarness, type ComposerSetup } fro
 import { PERIODIC_BLOCKS, periodicTools, type PeriodicState } from "./periodic.ts";
 import { PERIODIC_EVIDENCE, PERIODIC_SYSTEM, EXPECTATIONS_GUIDE } from "./prompts.ts";
 import { blockText, openComposer, registerSource, sentencesOf, type ComposerState } from "../publishing/artifact/document.ts";
-import { readPublishedDocument, readWorkState, recordCheck, saveWorkState } from "../publishing/artifact/store.ts";
+import { artifactHeadGuard, artifactId, isArtifactPublicationConflict, readArtifactHead, readArtifactVersion, readWorkState, recordCheck, saveWorkState, type ArtifactHead } from "../publishing/artifact/store.ts";
 import type { ArtifactDocument } from "../publishing/artifact-contract.ts";
 import type { FilingExpectations } from "./expectations.ts";
 import { filingSemanticAudit } from "./semantic-audit.ts";
@@ -43,7 +43,7 @@ export type FilingMode = { mode?: "revise" | "rewrite" | "evolve" } | { mode: "r
 export type FilingReviewerCorrectionReview={sourcePhase?:"semantic";semanticReceiptHash:string}|{sourcePhase:`content:${typeof PERIODIC_BLOCKS[number]}`;contentReceiptHash:string};
 export type FilingReviewerCorrection={sourceOperatorRunId:string;failedStateHash:string;correctionsHash:string;reviewCallsInherited:number}&FilingReviewerCorrectionReview;
 export type FilingOperatorAuthor = {sourceRunId:string;checkpointHash:string;planHash:string;author:{model:"gpt-6.1-sol";effort:"max";runId:string;promptVersion:string};authorUsage:{status:"unavailable";tokens:null;cost:null};reviewerCorrection?:FilingReviewerCorrection};
-export type FilingSpec = { copyFlow?:{releasePeriod:string|null;handoff:EarningsHandoff|null;deadline?:number}; quarterBundle?: QuarterBundleSpec; artifactSubject?: string; priorArtifactSubject?: string | null; priorVersion?: number | null; incomingSources?: TopicSourceInput[]; expectations?: FilingExpectations; operatorCompletion?:FilingOperatorAuthor; shadow?: boolean; shadowModel?: AiModel; shadowEffort?: AiEffort; shadowContextExtension?: ShadowContextExtension; publicResearch?: FrozenCompanyResearch; ticker: string; profile: ProfileId; filing: SecFiling; sessionId: string; jobId: string; jobVersion: string; requestedBy: "scheduled" | "manual"; material: MaterialRef } & FilingMode;
+export type FilingSpec = { copyFlow?:{releasePeriod:string|null;handoff:EarningsHandoff|null;deadline?:number}; quarterBundle?: QuarterBundleSpec; artifactSubject?: string; targetVersion?: number | null; priorArtifactSubject?: string | null; priorVersion?: number | null; incomingSources?: TopicSourceInput[]; expectations?: FilingExpectations; operatorCompletion?:FilingOperatorAuthor; shadow?: boolean; shadowModel?: AiModel; shadowEffort?: AiEffort; shadowContextExtension?: ShadowContextExtension; publicResearch?: FrozenCompanyResearch; ticker: string; profile: ProfileId; filing: SecFiling; sessionId: string; jobId: string; jobVersion: string; requestedBy: "scheduled" | "manual"; material: MaterialRef } & FilingMode;
 /** What a session keeps beside the published document, for the session that revises it and for a recheck. */
 export type FilingWork = { material: MaterialRef; periodic?: PeriodicState; web: Record<string, string>; read: string[] };
 export type FilingState = WebToolState & ResearchContextState & { copy?:{questions:EarningsQuestion[]}; composer: ComposerState; candidates: unknown[]; read?: string[]; web: Record<string, string>; category?: string; periodic?: PeriodicState; noRevision?: { reason: string; checkedSources: string[]; at: string } };
@@ -86,6 +86,15 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
   const incomingAccessions = new Set([accession, ...(spec.quarterBundle?.incomingSourceIds ?? [])]);
   const externalSources = [...(spec.quarterBundle?.externalSources ?? []), ...(spec.incomingSources ?? [])]
     .filter((src, idx, all) => typeof src.text === "string" && all.findIndex(x => x.sourceId === src.sourceId) === idx);
+  const readTopicSource = (source: QuarterBundleSpec["meta"]["sources"][number], readIds: ReadonlySet<string>) =>
+    !!((source.sourceId && readIds.has(source.sourceId)) || (source.accessionNumber && readIds.has(source.accessionNumber)));
+  const checkedTopicSources = (state: FilingState, version: number, now: string, checkedIds?: ReadonlySet<string>) => {
+    const readIds = new Set(state.periodic?.incomingReadIds);
+    return spec.quarterBundle?.meta.sources.map(source =>
+      readTopicSource(source, incomingAccessions) && readTopicSource(source, readIds) && (!checkedIds || readTopicSource(source, checkedIds))
+        ? { ...source, checkedAt: now, incorporatedInVersion: source.incorporatedInVersion ?? version }
+        : source) ?? [];
+  };
   const continueWaitingTopicRuns = async () => {
     if (spec.shadow) return;
     const waiting = await db.prepare("SELECT 1 FROM filing_analyses WHERE ticker = ? AND status = 'waiting' AND reason LIKE 'waiting for active topic%' LIMIT 1")
@@ -140,7 +149,10 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
       const id = String(args.sourceId ?? "").trim();
       const text = state.web[id];
       if (!id || text === undefined) return { observation: `Unknown external topic source: ${id}.`, error: true };
-      (state.periodic ??= openPeriodic()).incomingRead = true;
+      if (!externalSources.some(source => source.sourceId === id) || !text.trim()) return { observation: `Unknown external topic source: ${id}.`, error: true };
+      const periodicState = state.periodic ??= openPeriodic();
+      periodicState.incomingRead = true;
+      if (!(periodicState.incomingReadIds ??= []).includes(id)) periodicState.incomingReadIds.push(id);
       (state.read ??= []).push(id);
       return ok(`[source ${id}]\n${text}`);
     })] : []),
@@ -158,8 +170,15 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
     }, async (args, state) => {
       const reason = typeof args.reason === "string" ? args.reason.trim() : "";
       const checkedSources = Array.isArray(args.checkedSources) ? args.checkedSources.map(v => String(v).trim()).filter(Boolean) : [];
-      const hasReadIncoming = Boolean(state.periodic?.incomingRead || (externalSources.length > 0 && (state.read?.length ?? 0) > 0));
-      if (!hasReadIncoming) return { observation: "Read the newly arrived source material before confirming that no revision is needed.", error: true };
+      const readIds = new Set(state.periodic?.incomingReadIds);
+      const allowedIds = new Set((spec.quarterBundle?.meta.sources ?? []).flatMap(source =>
+        readTopicSource(source, incomingAccessions) && readTopicSource(source, readIds)
+          ? [source.sourceId, source.accessionNumber].filter(id => id !== undefined) : []));
+      if (checkedSources.some(id => !allowedIds.has(id))) return { observation: "List only incoming sources read in this run.", error: true };
+      if (spec.quarterBundle?.meta.sources.some(source => source.accessionNumber === accession) && !checkedSources.includes(accession)
+          && !spec.quarterBundle.meta.sources.some(source => source.accessionNumber === accession && source.sourceId && checkedSources.includes(source.sourceId))) {
+        return { observation: "Read and check the filing that started this run before settling it.", error: true };
+      }
       if (reason.length < 15) return { observation: "Provide a concise, grounded reason (at least 15 characters).", error: true };
       if (!checkedSources.length) return { observation: "List at least one source id in checkedSources.", error: true };
       const now = new Date().toISOString();
@@ -168,16 +187,21 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
         const updatedMeta = {
           ...spec.quarterBundle.meta,
           version: keptVersion,
-          artifactSubject: subject,
+          artifactSubject: spec.priorArtifactSubject ?? subject,
           updatedAt: now,
-          sources: spec.quarterBundle.meta.sources.map(src => ({
-            ...src,
-            incorporatedInVersion: src.incorporatedInVersion ?? keptVersion,
-            checkedAt: src.checkedAt ?? now,
-          })),
+          sources: checkedTopicSources(state, keptVersion, now, new Set(checkedSources)),
         };
         if (!spec.shadow) {
-          await db.batch(topicRecordStatements(db, ticker, updatedMeta, now));
+          try {
+            await db.batch([
+              ...(state.composer.publicationBases ?? []).map(head => artifactHeadGuard(db, head)),
+              ...topicRecordStatements(db, ticker, updatedMeta, now),
+            ]);
+          } catch (error) {
+            if (!isArtifactPublicationConflict(error)) throw error;
+            state.composer.publicationConflict = true;
+            return { observation: "The published report changed during this run. Start a new revision from the current report.", error: true };
+          }
         }
       }
       if (!spec.shadow) {
@@ -249,11 +273,7 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
             overallSignal: state.periodic?.reportCard?.overallSignal ?? null,
             highlights: state.periodic?.reportCard?.highlights ?? [],
             reportText: published.text,
-            sources: spec.quarterBundle.meta.sources.map(src => ({
-              ...src,
-              incorporatedInVersion: src.incorporatedInVersion ?? published.version,
-              checkedAt: src.checkedAt ?? now,
-            })),
+            sources: checkedTopicSources(state, published.version, now),
           }, now)
         : [];
       return [...(checklist?[checklist]:[]), ...bundleStmts, ...repository.summaryStatements({ ticker, accessionNumber: accession, form: filing.form }, summary, memory) as unknown as D1PreparedStatement[], ...dependencies];
@@ -317,7 +337,7 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
             const mergedMats = [...new Map([...base.work.periodic.materials, ...(state.periodic?.materials ?? []), snapshot.ref].map(m => [m.accession + ":" + m.version, m])).values()];
             state.periodic = {
               ...base.work.periodic,
-              ...(isEvolution ? { incomingRead: false, markdownRead: false } : {}),
+              ...(isEvolution ? { incomingRead: false, incomingReadIds: [], markdownRead: false } : {}),
               materials: mergedMats,
               leads: [...base.work.periodic.leads.filter(lead => lead.source !== "earnings-release"), ...inherited],
             };
@@ -338,8 +358,8 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
     tools: () => list,
     policy: { allow: list.map(t => t.name), post: handPolicy([...periodic.tools, ...own]).post },
     onTurn: (s, turn) => { s.composer.turns = turn; },
-    settled: s => s.composer.phase === "published" || Boolean(s.noRevision),
-    settle: s => s.composer.phase === "published" || Boolean(s.noRevision),
+    settled: s => s.composer.phase === "published" || !!s.composer.publicationConflict || Boolean(s.noRevision),
+    settle: s => s.composer.phase === "published" || !!s.composer.publicationConflict || Boolean(s.noRevision),
     nudge: spec.mode === "resume" ? "Complete only the saved report's targeted repairs, then call finish early. Reuse saved evidence and read an original passage only to resolve a specific gap; independent reviews share the same provider allowance." : isEvolution ? "Inspect the existing published Artifact with outline/read_block, thoroughly read the newly arrived source(s), and either revise only affected blocks and call finish OR call confirm_no_revision if no material revision is needed." : profile.id === "periodic" ? "Continue the same research: finish the sources, facts, computations and context, then submit the complete report in one write_blocks call and call finish. If the report exists, make only the needed focused corrections." : "Continue reading and writing blocks, then call finish.",
     budgetLine: (s, left) => `${defaultBudgetLine(left)}${spec.mode === "resume" && s.composer.phase !== "published" ? " Independent reviews, retries and compaction also consume the shared provider-request limit; turns left are not provider requests left." : ""}${periodic && s.composer.phase !== "published" ? periodic.standing(s) : ""}${s.composer.phase === "published" ? "" : !s.composer.blocks.length && s.composer.turns >= 45 ? profile.id === "periodic" ? " Submit the complete report in one write_blocks call now, then call finish; leave turns for focused corrections." : " Write the blocks now with write_blocks: the review at finish and its fixes need the turns that are left." : s.composer.blocks.length && s.composer.turns >= (spec.mode === "resume" ? Math.floor(profile.turns / 2) : 70) ? " Complete the remaining targeted edits and call finish now: its independent reviews and any fixes need the allowance that remains." : ""}`,
     afterRun: async (s) => {
@@ -353,8 +373,9 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
       }
       if (s.composer.phase === "published") { await summarise(s, "published"); return; }
       const now = new Date().toISOString();
-      await updateFiling(db, ticker, accession, { status: "failed", reason: "the session ended without a report" }, now);
-      await repository.upsertAnalysisJob(job(spec, "failed", now, "the session ended without a report"));
+      const reason = s.composer.publicationConflict ? "the published report changed during this run; start a new revision" : "the session ended without a report";
+      await updateFiling(db, ticker, accession, { status: "failed", reason }, now);
+      await repository.upsertAnalysisJob(job(spec, "failed", now, reason));
       await summarise(s, "failed");
     },
   };
@@ -367,11 +388,22 @@ export async function filingLoader(spec: FilingSpec, env: AnalysisEnv): Promise<
   if (!spec.shadow && await isPilotMaterial(env, spec.ticker, spec.filing.accessionNumber)) throw new Error("Material reserved for explicit shadow review; normal analysis blocked");
   const baseProfile = profileById(spec.profile);
   const profile = spec.shadow && spec.mode === "resume" ? { ...baseProfile, turns: SHADOW_RESUME_CALLS } : baseProfile;
-  const store = env as unknown as Parameters<typeof readPublishedDocument>[0];
+  const store = env as unknown as Parameters<typeof readArtifactVersion>[0];
   const targetSubject = artifactSubjectOf(spec);
   const loadSubject = spec.priorArtifactSubject ?? targetSubject;
   const shouldLoadBase = spec.mode === "evolve" || (spec.mode === "revise" && profile.id === "periodic");
-  const document = shouldLoadBase ? await readPublishedDocument(store, "filing-report", spec.ticker, loadSubject).catch(() => null) : null;
+  const targetId = artifactId("filing-report", spec.ticker, targetSubject);
+  const priorId = artifactId("filing-report", spec.ticker, loadSubject);
+  const targetHead = spec.targetVersion === undefined
+    ? await readArtifactHead(env.DB!, targetId)
+    : { id: targetId, version: spec.targetVersion };
+  const publicationBases: ArtifactHead[] = [targetHead];
+  const priorVersion = spec.mode === "evolve" ? spec.priorVersion ?? targetHead.version : targetHead.version;
+  if (shouldLoadBase && (priorId !== targetId || priorVersion !== targetHead.version)) {
+    publicationBases.push({ id: priorId, version: priorVersion });
+  }
+  const document = shouldLoadBase && priorVersion !== null ? (await readArtifactVersion(store, priorId, priorVersion))?.document ?? null : null;
+  if (spec.mode === "evolve" && priorVersion !== null && !document) throw new Error("The report edition selected for evolution could not be loaded");
   const snapshot = await readMaterialSnapshot(env, spec.material);
   const resumed = spec.mode === "resume" ? await readFilingCheckpoint(env, spec.checkpoint, snapshot.ref, spec.checkpointHash) : null;
   const work = document ? await readWorkState<FilingWork>(store, "filing-report", spec.ticker, loadSubject) : null;
@@ -397,7 +429,7 @@ export async function filingLoader(spec: FilingSpec, env: AnalysisEnv): Promise<
         RETURNING cache_key`).bind(`research-shadow:${spec.sessionId}`).first();
       return !!reserved;
     } } : {}),
-    hydrate: (state: FilingState) => { state.composer ??= openState(spec); state.web ??= {}; },
+    hydrate: (state: FilingState) => { state.composer ??= openState(spec); state.composer.publicationBases ??= publicationBases; state.web ??= {}; },
     record: entry => { void recordRunTurn(env.DB!, spec.sessionId, entry); },
   };
 }

@@ -30,6 +30,12 @@ export function materialEdgarReader(userAgent: string, options: GatewayOptions =
   };
 }
 
+export class SecHttpError extends Error {
+  constructor(readonly status: number) {
+    super(status === 403 || status === 429 ? "SEC_ACCESS_PAUSED" : "SEC_SOURCE_UNAVAILABLE");
+  }
+}
+
 /** A paced EDGAR request: 403/429 is `SEC_ACCESS_PAUSED` (a wait, not a failure), any other error `SEC_SOURCE_UNAVAILABLE`. */
 export function pacedEdgarRequest(userAgent: string, options: GatewayOptions = {}): (url: string, accept?: string, timeoutMs?: number) => Promise<Response> {
   if (!userAgent.trim()) throw new Error("SEC contact user-agent is required");
@@ -42,8 +48,7 @@ export function pacedEdgarRequest(userAgent: string, options: GatewayOptions = {
     next = Math.max(next, Date.now()) + delayMs;
     if (wait) await new Promise(resolve => setTimeout(resolve, wait));
     const response = await fetcher(url, { headers: { "user-agent": userAgent, accept }, signal: AbortSignal.timeout(timeoutMs) });
-    if ([403, 429].includes(response.status)) throw new Error("SEC_ACCESS_PAUSED");
-    if (!response.ok) throw new Error("SEC_SOURCE_UNAVAILABLE");
+    if (!response.ok) throw new SecHttpError(response.status);
     return response;
   };
 }

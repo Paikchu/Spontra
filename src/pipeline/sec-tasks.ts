@@ -15,10 +15,10 @@ export const SEC_TASKS = {
    * stored snapshot and emits `fundamentals.updated`; while Company Facts is behind the filing, the run comes back.
    */
   fundamentals: {
-    version: "fundamentals.v1",
+    version: "fundamentals.v2",
     async run(env, ticker, { now, causeId }): Promise<TaskOutcome> {
       const result = await refreshSecFundamentals({ DB: env.DB!, SEC_USER_AGENT: env.SEC_USER_AGENT }, ticker, fetch, now, causeId);
-      return result.status === "behind" && result.retryAfterMs ? { status: "later", afterMs: result.retryAfterMs, detail: result } : { status: "done", detail: result };
+      return result.retryAfterMs ? { status: "later", afterMs: result.retryAfterMs, detail: result } : { status: "done", detail: result };
     },
   },
   /**
