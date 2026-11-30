@@ -6,12 +6,19 @@ private struct GuideJump: Equatable {
     let anchor: String
 }
 
+private enum SegmentMetricMode: String, CaseIterable, Identifiable {
+    case revenue = "营收"
+    case operatingIncome = "营业利润"
+    var id: String { rawValue }
+}
+
 struct BusinessGuideStage: View {
     let directory: BusinessDirectory
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var activeBusiness: BusinessDirectory.Business?
     @State private var isOutlookExpanded = false
+    @State private var metricMode: SegmentMetricMode = .revenue
 
     private static let palette: [Color] = [
         DesignTokens.Colors.chart2,
@@ -20,11 +27,23 @@ struct BusinessGuideStage: View {
         DesignTokens.Colors.chart1
     ]
 
+    private var hasOperatingIncome: Bool {
+        directory.totalOperatingIncome != nil && directory.businesses.filter { $0.operatingIncome != nil }.count >= 2
+    }
+
     private var segmentShares: [Double] {
-        let revenues = directory.businesses.map { max(0, $0.revenue ?? 0) }
-        let base = max(directory.totalRevenue ?? 0, revenues.reduce(0, +))
-        guard base > 0 else { return [] }
-        return revenues.map { $0 / base }
+        switch metricMode {
+        case .revenue:
+            let revenues = directory.businesses.map { max(0, $0.revenue ?? 0) }
+            let base = max(directory.totalRevenue ?? 0, revenues.reduce(0, +))
+            guard base > 0 else { return [] }
+            return revenues.map { $0 / base }
+        case .operatingIncome:
+            let positives = directory.businesses.map { max(0, $0.operatingIncome ?? 0) }
+            let base = positives.reduce(0, +)
+            guard base > 0 else { return [] }
+            return positives.map { $0 / base }
+        }
     }
 
     var body: some View {
@@ -49,6 +68,9 @@ struct BusinessGuideStage: View {
             let args = ProcessInfo.processInfo.arguments
             if args.contains("-expandOutlook"), directory.companyOutlook != nil {
                 isOutlookExpanded = true
+            }
+            if args.contains("-profitMode"), hasOperatingIncome {
+                metricMode = .operatingIncome
             }
             if activeBusiness == nil,
                let idx = args.firstIndex(of: "-openBusiness"),
@@ -89,8 +111,48 @@ struct BusinessGuideStage: View {
                     .lineSpacing(3.5)
                     .fixedSize(horizontal: false, vertical: true)
 
+                if let variant = outlook.variantPerception {
+                    HStack(alignment: .top, spacing: 10) {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(DesignTokens.Colors.techCyan)
+                            .frame(width: 3)
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("核心预期差")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(DesignTokens.Colors.techCyan)
+                            Text(variant)
+                                .font(.footnote)
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                .lineSpacing(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(DesignTokens.Colors.elevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+                }
+
                 DisclosureGroup(isExpanded: $isOutlookExpanded) {
                     VStack(alignment: .leading, spacing: 14) {
+                        if let implied = outlook.marketImpliedView {
+                            outlookBulletGroup(
+                                title: "市场隐含预期",
+                                systemImage: "chart.bar.doc.horizontal",
+                                tint: DesignTokens.Colors.textSecondary,
+                                items: [implied]
+                            )
+                        }
+                        if let changed = outlook.whatChanged, !changed.isEmpty {
+                            outlookBulletGroup(
+                                title: "本季边际变化",
+                                systemImage: "bolt.circle.fill",
+                                tint: DesignTokens.Colors.financialShift,
+                                items: changed
+                            )
+                        }
                         outlookBulletGroup(
                             title: "核心驱动",
                             systemImage: "arrow.up.right.circle.fill",
@@ -113,11 +175,12 @@ struct BusinessGuideStage: View {
                     .padding(.top, 8)
                     .padding(.bottom, 4)
                 } label: {
+                    let hasBuySideDelta = outlook.marketImpliedView != nil || !(outlook.whatChanged ?? []).isEmpty
                     HStack(spacing: 6) {
                         Image(systemName: "sparkles.rectangle.stack")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(DesignTokens.Colors.techCyan)
-                        Text("前瞻驱动、风险与追踪")
+                        Text(hasBuySideDelta ? "预期差、边际变化与追踪" : "前瞻驱动、风险与追踪")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                     }
@@ -151,33 +214,45 @@ struct BusinessGuideStage: View {
         }
     }
 
-    // MARK: - L1 区块二：分部收入结构与业务研判列表
+    // MARK: - L1 区块二：分部收入/利润结构与业务研判列表
 
     private var segmentsSection: some View {
         let shares = segmentShares
         let headerLayout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        let headlineValue: Double? = metricMode == .operatingIncome ? directory.totalOperatingIncome : directory.totalRevenue
+        let headlineTitle = metricMode == .operatingIncome ? "分部利润池与经营杠杆" : "分部收入与业务研判"
 
         return VStack(alignment: .leading, spacing: 12) {
             headerLayout {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("分部收入与业务研判")
+                    Text(headlineTitle)
                         .font(.headline)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .accessibilityAddTraits(.isHeader)
-                    Text("点击业务进入深度研报与前瞻判断")
+                    Text("点击业务进入深度研报、预期差与同业对照")
                         .font(.caption)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                if let total = directory.totalRevenue {
-                    Text(FinanceFormat.compactMoney(total, currency: directory.currency))
+                if let headlineValue {
+                    Text(FinanceFormat.compactMoney(headlineValue, currency: directory.currency))
                         .font(.title2.bold().monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .accessibilityLabel("总营收 \(FinanceFormat.compactMoney(total, currency: directory.currency))")
+                        .accessibilityLabel("\(metricMode.rawValue)总计 \(FinanceFormat.compactMoney(headlineValue, currency: directory.currency))")
                 }
+            }
+
+            if hasOperatingIncome {
+                Picker("展示口径", selection: $metricMode) {
+                    ForEach(SegmentMetricMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityLabel("切换营收或营业利润池视角")
             }
 
             if shares.count > 1, shares.contains(where: { $0 > 0 }) {
@@ -206,7 +281,18 @@ struct BusinessGuideStage: View {
                 }
             }
 
-            if let total = directory.totalRevenue, directory.businesses.allSatisfy({ $0.revenue != nil }) {
+            if metricMode == .operatingIncome {
+                let losingSegments = directory.businesses.filter { ($0.operatingIncome ?? 0) < 0 }
+                if !losingSegments.isEmpty {
+                    let note = losingSegments.compactMap { b -> String? in
+                        guard let op = b.operatingIncome else { return nil }
+                        return "\(b.title) \(FinanceFormat.compactMoney(op, currency: directory.currency))"
+                    }.joined(separator: "、")
+                    Text("比例条仅按盈利分部绘制；亏损拖累：\(note)")
+                        .font(.caption)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+            } else if let total = directory.totalRevenue, directory.businesses.allSatisfy({ $0.revenue != nil }) {
                 let difference = total - directory.businesses.compactMap(\.revenue).reduce(0, +)
                 if abs(difference) >= 1 {
                     Text("合并营收与分部合计相差 \(FinanceFormat.compactMoney(abs(difference), currency: directory.currency))")
@@ -252,27 +338,7 @@ struct BusinessGuideStage: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    if let revenue = business.revenue {
-                        VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
-                            Text(FinanceFormat.compactMoney(revenue, currency: directory.currency))
-                                .font(.subheadline.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(DesignTokens.Colors.textPrimary)
-
-                            HStack(spacing: 6) {
-                                if let sharePct, sharePct > 0 {
-                                    Text(String(format: "%.1f%%", sharePct))
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                }
-                                if let yoy = business.yoyGrowthPct {
-                                    Text("\(yoy > 0 ? "+" : "")\(String(format: "%.1f%%", yoy)) 同比")
-                                        .font(.caption.weight(.medium).monospacedDigit())
-                                        .foregroundStyle(yoy >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
-                                }
-                            }
-                        }
-                        .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
-                    }
+                    segmentMetricTrailing(business, sharePct: sharePct)
                 }
 
                 Text(business.outlookHeadline ?? business.summary)
@@ -282,12 +348,15 @@ struct BusinessGuideStage: View {
                     .lineSpacing(3)
                     .multilineTextAlignment(.leading)
 
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    if let momSignal = business.momentumSignal, let momLabel = business.momentumLabel {
+                        momentumBadge(signal: momSignal, label: momLabel)
+                    }
                     if let signal = business.outlookSignal, let label = business.outlookLabel {
                         outlookBadge(signal: signal, label: label)
                     }
 
-                    Spacer(minLength: 8)
+                    Spacer(minLength: 6)
 
                     HStack(spacing: 3) {
                         Text(business.bookmarks.isEmpty ? "深入研读" : "深入研读 · \(business.bookmarks.count) 节")
@@ -305,6 +374,75 @@ struct BusinessGuideStage: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("guide.business.\(business.id)")
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func segmentMetricTrailing(_ business: BusinessDirectory.Business, sharePct: Double?) -> some View {
+        let trailingAlignment: HorizontalAlignment = typeSize.isAccessibilitySize ? .leading : .trailing
+        if metricMode == .operatingIncome, let opIncome = business.operatingIncome {
+            VStack(alignment: trailingAlignment, spacing: 2) {
+                Text(FinanceFormat.compactMoney(opIncome, currency: directory.currency))
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(opIncome >= 0 ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.financialDown)
+
+                HStack(spacing: 6) {
+                    if let opm = business.operatingMarginPct {
+                        Text(String(format: "OPM %.1f%%", opm))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    }
+                    if let opShare = business.operatingIncomeSharePct {
+                        Text(String(format: "占EBIT %.1f%%", opShare))
+                            .font(.caption.weight(.medium).monospacedDigit())
+                            .foregroundStyle(DesignTokens.Colors.techCyan)
+                    } else if let yoyPts = business.operatingMarginYoyPts {
+                        Text("\(yoyPts > 0 ? "+" : "")\(String(format: "%.1fpp", yoyPts))")
+                            .font(.caption.weight(.medium).monospacedDigit())
+                            .foregroundStyle(yoyPts >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
+                    }
+                }
+            }
+            .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
+        } else if let revenue = business.revenue {
+            VStack(alignment: trailingAlignment, spacing: 2) {
+                Text(FinanceFormat.compactMoney(revenue, currency: directory.currency))
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+
+                HStack(spacing: 6) {
+                    if let sharePct, sharePct > 0 {
+                        Text(String(format: "%.1f%%", sharePct))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    }
+                    if let yoy = business.yoyGrowthPct {
+                        Text("\(yoy > 0 ? "+" : "")\(String(format: "%.1f%%", yoy)) 同比")
+                            .font(.caption.weight(.medium).monospacedDigit())
+                            .foregroundStyle(yoy >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
+                    } else if let qoq = business.qoqGrowthPct {
+                        Text("\(qoq > 0 ? "+" : "")\(String(format: "%.1f%%", qoq)) 环比")
+                            .font(.caption.weight(.medium).monospacedDigit())
+                            .foregroundStyle(qoq >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
+                    }
+                }
+            }
+            .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
+        }
+    }
+
+    private func momentumBadge(signal: MomentumSignal, label: String) -> some View {
+        let color: Color = switch signal {
+        case .accelerating: DesignTokens.Colors.financialUp
+        case .steady: DesignTokens.Colors.techCyan
+        case .decelerating: DesignTokens.Colors.financialDown
+        case .investing: DesignTokens.Colors.financialShift
+        }
+        return Text(label)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.14), in: Capsule())
     }
 
     private func outlookBadge(signal: OutlookSignal, label: String) -> some View {

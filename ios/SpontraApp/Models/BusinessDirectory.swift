@@ -6,11 +6,21 @@ enum OutlookSignal: String, Decodable, Sendable, Equatable, Hashable {
     case cautious
 }
 
+enum MomentumSignal: String, Decodable, Sendable, Equatable, Hashable {
+    case accelerating
+    case steady
+    case decelerating
+    case investing
+}
+
 struct BusinessDirectory: Decodable {
     struct CompanyOutlook: Decodable, Sendable, Equatable {
         let verdict: String
         let signal: OutlookSignal
         let signalLabel: String
+        let marketImpliedView: String?
+        let variantPerception: String?
+        let whatChanged: [String]?
         let keyDrivers: [String]
         let keyRisks: [String]
         let watchItems: [String]
@@ -35,6 +45,13 @@ struct BusinessDirectory: Decodable {
         let outlookSignal: OutlookSignal?
         let outlookLabel: String?
         let outlookHeadline: String?
+        let operatingIncome: Double?
+        let operatingMarginPct: Double?
+        let operatingMarginYoyPts: Double?
+        let operatingIncomeSharePct: Double?
+        let margin100bpsAnnualEbitImpact: Double?
+        let momentumSignal: MomentumSignal?
+        let momentumLabel: String?
         var id: String { businessId }
     }
 
@@ -44,6 +61,7 @@ struct BusinessDirectory: Decodable {
     let overview: String
     let currency: String
     let totalRevenue: Double?
+    let totalOperatingIncome: Double?
     let defaultBusinessId: String
     let businesses: [Business]
     let companyOutlook: CompanyOutlook?
