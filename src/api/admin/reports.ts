@@ -1,4 +1,5 @@
 import { handleFilingShadow } from "../../domains/filing-analysis/shadow.ts";
+import { backfillFilingReportCard } from "../../domains/filing-analysis/report-card-backfill.ts";
 import { recheckFiling } from "../../domains/filing-analysis/recheck.ts";
 import { filingSessions } from "../../ai/durable-runs/binding.ts";
 import { startFilingRuns } from "../../domains/filing-analysis/start.ts";
@@ -163,7 +164,7 @@ export async function handleReportAdminRequest(request: Request, env: AdminEnv, 
     }
     catch { return json({ error: "运行记录暂时不可读。" }, 503); }
   }
-  const match = /^\/admin\/reports\/([^/]+)\/([^/]+)(?:\/(review|regenerate|revise|recheck))?$/.exec(url.pathname);
+  const match = /^\/admin\/reports\/([^/]+)\/([^/]+)(?:\/(review|regenerate|revise|recheck|backfill-card))?$/.exec(url.pathname);
   if (!match) return json({ error: "Not found" }, 404);
   let ticker: string | null, accession: string;
   try { ticker = normalizeTicker(decodeURIComponent(match[1]!)); accession = cleanSecAccession(decodeURIComponent(match[2]!)); }
@@ -192,6 +193,10 @@ export async function handleReportAdminRequest(request: Request, env: AdminEnv, 
     if (action === "recheck") {
       // The published report read against its sources again, by code: no model call, no new version.
       const result = await recheckFiling(env as unknown as Parameters<typeof recheckFiling>[0], ticker, accession);
+      return result ? json(result) : json({ error: "这份文件还没有已发布的报告。" }, 404);
+    }
+    if (action === "backfill-card") {
+      const result = await backfillFilingReportCard(env as unknown as AnalysisEnv, ticker, accession);
       return result ? json(result) : json({ error: "这份文件还没有已发布的报告。" }, 404);
     }
     if (!trackedTickersFor(env).includes(ticker)) return json({ error: "该公司未启用 AI 财报分析。" }, 403);

@@ -33,6 +33,7 @@ export type PeriodicState = {
   investmentChains?: InvestmentChain[];
   impactComputations?: Record<string, ImpactCalculation>;
   reportCard?: { overallSignal: FilingOverallSignal | null; highlights: FilingCardHighlight[] };
+  reportCardReviewed?: boolean;
   leads: Lead[]; evidence: Evidence[]; computed: Record<string, Computed>;
   facts: Record<string, { text: string; value: number; unit?: string }>; texts: Record<string, string>;
   materials: MaterialRef[]; markdownRead: boolean; incomingRead?: boolean; incomingReadIds?: string[]; tablesFound: boolean; tablesRead: string[]; charted?: string[];
@@ -278,7 +279,7 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
       }),
     handTool<S>({
       name: "set_report_card",
-      description: "Record the feed card's overall directional leaning and 2-4 concise, source-grounded key points (3 recommended) before calling finish. overallDirection is 'up' (green arrows), 'down' (red arrows), or 'neutral' (no arrow). overallStrength (1-3) sets the arrow count when up/down. Each highlight has signal ('risk' | 'positive' | 'negative' | 'neutral'), a tight single-line text without the company name, and verified sourceIds.",
+      description: "Record the feed card's 7-tier overall directional leaning and 2-4 filing-specific single-line highlights (3 recommended) before calling finish. overallDirection is 'up' (1-3 green arrows), 'down' (1-3 red arrows), or 'neutral' (no arrow); overallStrength (1=modest, 2=clear, 3=strong decisive shift) is required when up/down. Derive highlights from this filing's real marginal tensions and investmentChains (never a fixed template), phrased tightly as 'Conclusion · Verified quantitative anchor' (<=120 chars, no company name) with verified sourceIds.",
       input_schema: object({
         overallDirection: { type: "string", enum: ["up", "down", "neutral"] },
         overallStrength: { type: "integer", enum: [1, 2, 3] },
@@ -312,7 +313,7 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
         const text = str(item?.text).replace(/\s+/g, " ");
         const sourceIds = list(item?.sourceIds).map(str).filter(Boolean);
         if (!validSignals.has(signal)) return fail(`Highlight ${idx + 1}: signal must be positive, negative, risk, or neutral.`);
-        if (!text || text.length > 220) return fail(`Highlight ${idx + 1}: text must be non-empty and at most 220 characters.`);
+        if (!text || text.length > 120) return fail(`Highlight ${idx + 1}: text must be non-empty and at most 120 characters.`);
         if (!sourceIds.length) return fail(`Highlight ${idx + 1}: provide at least one verified sourceId.`);
         for (const id of sourceIds) {
           if (!state.composer.sources[id] && !await resolve(id, state)) return fail(`Highlight ${idx + 1}: unknown evidence source ${id}. Read and register it first.`);
@@ -323,6 +324,7 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
       const unitIssue = computationIssue(state, allSourceIds);
       if (unitIssue) return fail(unitIssue);
       p(state).reportCard = { overallSignal, highlights };
+      p(state).reportCardReviewed = true;
       return ok(JSON.stringify(p(state).reportCard));
     }),
     handTool<S>({ name: "read_filing_markdown", description: "Read fixed prepared filing materials. view readable returns verbatim paragraph/image text with exact duplicate aliases, the original document directory and CSV table references; follow nextCursor and read needed CSV/facts with their existing tools. It omits technical code bodies explicitly, never summarizes, and does not claim the entire raw filing was read. view raw (the default) preserves the complete original Markdown and raw anchors/cursors. accession selects a prepared earlier filing.",
@@ -591,6 +593,7 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
       if (unitIssue) return unitIssue;
       if (!s.investmentChains?.length) return "Record at least one supported assumption-to-financial-impact chain with record_investment_impact. A specific unquantifiable gap is a valid result; do not invent a price.";
       if (!s.reportCard || s.reportCard.highlights.length < 2) return "Call set_report_card before finishing to record the overall directional signal and 2-4 source-grounded key points for the feed card.";
+      if (deps.isEvolution && s.reportCardReviewed === false) return "Call set_report_card after evaluating the newly arrived material to confirm or update the feed card's overallSignal and highlights before finishing.";
       if (deps.isEvolution && !s.incomingRead) return "Read the newly arrived source material before updating or confirming the existing Artifact.";
       if (!s.markdownRead && !(deps.isEvolution && s.incomingRead)) return "Read this filing with read_filing_markdown before finishing.";
       if (!deps.isEvolution && snapshot.tables.length && !s.tablesFound) return "Use find_filing_tables to confirm the relevant CSV by its table name or description before finishing.";

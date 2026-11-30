@@ -55,6 +55,20 @@ export function CompanyReports({ ticker, onUnauthorized }: { ticker: string; onU
     }
   }
 
+  async function backfillCard(report: ReportAdminItem) {
+    const key = report.accessionNumber;
+    setSent(s => ({ ...s, [key]: '抽取要点中' }));
+    try {
+      const result = await adminApi<{ overallSignal: { direction: "up" | "down"; strength: 1 | 2 | 3 } | null; highlights: Array<{ signal: string; text: string }> }>(`reports/${report.ticker}/${report.accessionNumber}/backfill-card`, { method: 'POST', body: '{}' });
+      const arrow = result.overallSignal ? `${result.overallSignal.direction === 'up' ? '↑' : '↓'}${result.overallSignal.strength}` : '中性';
+      setSent(s => ({ ...s, [key]: `${arrow} · ${result.highlights.length} 要点` }));
+      setRefresh(n => n + 1);
+    } catch (error) {
+      if (error instanceof AdminApiError && error.status === 401) onUnauthorized();
+      setSent(s => ({ ...s, [key]: error instanceof Error ? error.message : '抽取失败' }));
+    }
+  }
+
   async function regenerate(report: ReportAdminItem, mode: 'regenerate' | 'revise' = 'regenerate') {
     const key = report.accessionNumber;
     setSent(s => ({ ...s, [key]: '提交中' }));
@@ -86,6 +100,7 @@ export function CompanyReports({ ticker, onUnauthorized }: { ticker: string; onU
             <button className="fm-button" type="button" disabled={!r.canRegenerate || r.status === 'processing' || sent[r.accessionNumber] === '提交中'} onClick={() => void regenerate(r)} aria-label={`重新生成 ${r.form} ${r.reportDate}`}>重新生成</button>
             {r.generatedAt && /^(10-[QK]|20-F|40-F)/.test(r.form) && <button className="fm-button" type="button" disabled={!r.canRegenerate || r.status === 'processing' || sent[r.accessionNumber] === '提交中'} onClick={() => void regenerate(r, 'revise')} aria-label={`修订 ${r.form} ${r.reportDate}`}>修订</button>}
             {r.generatedAt && <button className="fm-button" type="button" disabled={sent[r.accessionNumber] === '核对中'} onClick={() => void recheck(r)} aria-label={`核对 ${r.form} ${r.reportDate}`}>核对</button>}
+            {r.generatedAt && <button className="fm-button" type="button" disabled={!r.canRegenerate || r.status === 'processing' || sent[r.accessionNumber] === '抽取要点中'} onClick={() => void backfillCard(r)} aria-label={`提取要点卡片 ${r.form} ${r.reportDate}`}>要点卡片</button>}
             {r.workflowInstanceId && <button className="fm-button" type="button" aria-expanded={viewing === r.accessionNumber} aria-controls={viewing === r.accessionNumber ? `bm-run-${ticker}-${r.accessionNumber}` : undefined} onClick={() => void view(r)}>过程</button>}
           </div>{sent[r.accessionNumber] && <small role="status">{sent[r.accessionNumber]}</small>}</TableCell>
         </TableRow>{rechecked[r.accessionNumber]?.length ? <TableRow className="bm-report-detail"><TableCell colSpan={6}><ul className="bm-usage-caption ra-mono">{rechecked[r.accessionNumber]!.map((i, n) => <li key={n}>{i.block} · {i.ref} · {i.shown} · {i.reason}</li>)}</ul></TableCell></TableRow> : null}

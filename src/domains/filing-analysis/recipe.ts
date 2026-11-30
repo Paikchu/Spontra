@@ -337,7 +337,7 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
             const mergedMats = [...new Map([...base.work.periodic.materials, ...(state.periodic?.materials ?? []), snapshot.ref].map(m => [m.accession + ":" + m.version, m])).values()];
             state.periodic = {
               ...base.work.periodic,
-              ...(isEvolution ? { incomingRead: false, incomingReadIds: [], markdownRead: false } : {}),
+              ...(isEvolution ? { incomingRead: false, incomingReadIds: [], markdownRead: false, reportCardReviewed: false } : {}),
               materials: mergedMats,
               leads: [...base.work.periodic.leads.filter(lead => lead.source !== "earnings-release"), ...inherited],
             };
