@@ -110,14 +110,14 @@ Structure the segment report into clear buy-side decision hierarchy:
    - kind "what-changed": Anchor "what-changed", Title "本季边际变化". 2-3 deltas vs. 90 days ago (use tags: 向上拐点, 向下承压, 新变量, 指引兑现), grounded in memoryItems and latest filing/transcript.
    - kind "investment-impact": Title explaining profit & cash impact. Quantify operating leverage, segment EBIT share / incremental EBIT contribution, ±100bps margin annualized EBIT sensitivity (from supplied margin100bpsAnnualEbitImpact), and CapEx vs. depreciation lag.
    - kind "revenue" (ONLY if revenueSeries has >= 2 comparable periods; otherwise omit): Explain multi-quarter YoY acceleration/deceleration & OPM trajectory across the full 8-quarter curve (cite sourceIds, mention yoyAccelPts when available). Keep items: [] (the chart renders automatically from revenueSeries; NEVER write placeholder items like "该季度收入").
-   - kind "outlook": Synthesize management guidance, current post-filing market consensus, our variant perception (Bull/Base/Bear scenario triggers), and hard constraints. Use concise tags: 管理层展望, 市场共识, 预期差与情景, 核心约束.
+   - kind "outlook": Synthesize management guidance, current post-filing market consensus, our variant perception (Bull/Base/Bear scenario triggers), and hard constraints. Use concise tags: 管理层展望, 市场共识（仅多机构/一致预期时使用；若仅引单一券商或机构报告须标「单一机构观点」）, 预期差与情景, 核心约束.
    - kind "comparison": Present verified peer comparisons + bull/bear debate. If relevant entries exist in peerBenchmarks, pick 2-4 exact ids in peerIds (matching peerBenchmarks[].id) to render the hard-data peer table automatically, and provide 2-3 tabs comparing Bull Thesis, Bear Thesis, and Named Peer Positioning (cite "peer-sec-*" or SEC/web sources accurately). Never fabricate peer numbers not present in peerBenchmarks or evidence.
    - kind "watch-list": 3-4 concrete, falsifiable next-1-to-4-quarter catalysts & tracking thresholds tied to memoryItems nextTest/falsifier.
 3. On-demand collapsible details:
    - kind "deep-dive": Put static billing/revenue-recognition mechanics, unit economics, contract accounting (buyback/guarantee/lease terms), and regulatory timelines inside 2-4 expandable items (rendered as <details>).
 
 Rules:
-- Cite supplied evidence IDs verbatim in every claim's sourceIds. Drop unsupported claims.
+- Cite supplied evidence IDs verbatim from evidence[].id in every claim's sourceIds (never synthesize figure-* accession-date combinations). Drop unsupported claims.
 - Cross-verify using at least two external web sources ("w*") alongside primary SEC/transcript evidence when available.
 - Never extrapolate or fabricate figures. Never state an external analyst estimate as a company-disclosed figure.
 - For every external web source ("w*") cited, supply one verbatim quote (5-250 chars) copied from its passage in webLocators: [{id, quote}].
@@ -254,7 +254,13 @@ function editorialIssue(drawn: DrawnBusiness): string | null {
 
 function matchesPassage(passage: string, quote: string): boolean {
   if (passage.includes(quote)) return true;
-  const norm = (s: string) => s.replace(/\s+/g, " ").trim();
+  const norm = (s: string) => s
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u2013\u2014]/g, "-")
+    .replace(/\u00A0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
   return norm(passage).includes(norm(quote));
 }
 
@@ -320,6 +326,29 @@ async function prepareBusiness(
     };
     raw = await model("compose", writingTask, payload);
     const draft = guideDraft.parse(raw);
+    const knownIds = new Set(research.evidence.map(e => e.id));
+    const figureByPeriod = new Map<string, string>();
+    for (const e of research.evidence) {
+      const m = e.id.match(/^figure-.+-(\d{4}-\d{2}-\d{2})$/);
+      if (m && !figureByPeriod.has(m[1]!)) figureByPeriod.set(m[1]!, e.id);
+    }
+    const normalizeIds = (ids: string[]) => {
+      const out: string[] = [];
+      for (const id of ids) {
+        let resolved = id;
+        if (!knownIds.has(id)) {
+          const m = id.match(/^figure-.+-(\d{4}-\d{2}-\d{2})$/);
+          if (m && figureByPeriod.has(m[1]!)) resolved = figureByPeriod.get(m[1]!)!;
+        }
+        if (!out.includes(resolved)) out.push(resolved);
+      }
+      return out;
+    };
+    draft.summary.sourceIds = normalizeIds(draft.summary.sourceIds);
+    for (const s of draft.sections) {
+      s.lead.sourceIds = normalizeIds(s.lead.sourceIds);
+      for (const item of s.items) item.sourceIds = normalizeIds(item.sourceIds);
+    }
     const locators = z.array(z.object({ id: z.string(), quote: z.string().trim().min(5).max(250) })).parse(raw.webLocators);
 
     const hasWebEvidence = research.evidence.some(e => e.id.startsWith("w"));
@@ -365,7 +394,11 @@ For every rejection, quote the flawed phrase and cite the conflicting or missing
     await repository.setCache(key + ":evidence", { questions: research.questions, materials: sourceEvidence, draft, reviewed }, now.toISOString());
     return { drawn: accepted, checkedAt: now.getTime(), researchDigest };
   } catch (error) {
-    await repository.setCache(key + ":repair", { issues: [String(error).slice(0, 3000)], draft: raw, researchDigest }, now.toISOString());
+    const msg = String(error);
+    const issueMsg = msg.includes("Unknown evidence:")
+      ? `${msg} | Valid evidence IDs: ${research.evidence.map(e => e.id).join(", ")}`
+      : msg;
+    await repository.setCache(key + ":repair", { issues: [issueMsg.slice(0, 3000)], draft: raw, researchDigest }, now.toISOString());
     throw error;
   }
 }
