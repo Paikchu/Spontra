@@ -252,8 +252,8 @@ struct CompanyStreamStageView: View {
                                         Rectangle()
                                             .fill(DesignTokens.Colors.highlightRailLine)
                                             .frame(width: 1)
-                                            .padding(.top, 16)
-                                            .padding(.leading, 7.5)
+                                            .padding(.top, 18)
+                                            .padding(.leading, 8.5)
                                     }
                                 }
                             }
@@ -285,6 +285,7 @@ struct CompanyStreamStageView: View {
         let count = min(max(signal.strength, 1), 3)
         let iconColor = isUp ? DesignTokens.Colors.signalUpIcon : DesignTokens.Colors.signalDownIcon
         let fillColor = isUp ? DesignTokens.Colors.signalUpFill : DesignTokens.Colors.signalDownFill
+        let ringColor = isUp ? DesignTokens.Colors.signalUpRing : DesignTokens.Colors.signalDownRing
 
         return HStack(spacing: -1.5) {
             ForEach(0..<count, id: \.self) { _ in
@@ -296,45 +297,41 @@ struct CompanyStreamStageView: View {
         .padding(.horizontal, count == 1 ? 0 : 6)
         .frame(minWidth: 20, minHeight: 20)
         .background(Capsule().fill(fillColor))
+        .overlay(Capsule().strokeBorder(ringColor, lineWidth: 1))
         .accessibilityLabel(isUp ? "整体偏正向，强度 \(count)" : "整体偏承压，强度 \(count)")
     }
 
     @ViewBuilder
     private func highlightSignalBadge(_ signal: String) -> some View {
-        switch signal {
-        case "risk":
-            ZStack {
-                Circle().fill(DesignTokens.Colors.highlightRiskFill)
+        ZStack {
+            Circle()
+                .fill(DesignTokens.Colors.highlightBadgeSurface)
+            Circle()
+                .strokeBorder(DesignTokens.Colors.highlightBadgeRing, lineWidth: 1)
+
+            switch signal {
+            case "risk":
+                Circle()
+                    .fill(DesignTokens.Colors.highlightRiskFill)
+                    .frame(width: 13, height: 13)
                 Image(systemName: "exclamationmark")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 8.5, weight: .black))
                     .foregroundStyle(DesignTokens.Colors.highlightRiskIcon)
-            }
-            .frame(width: 16, height: 16)
-        case "positive":
-            ZStack {
-                Circle().fill(DesignTokens.Colors.highlightPositiveFill)
+            case "positive":
                 Image(systemName: "arrow.up")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(DesignTokens.Colors.highlightPositiveIcon)
-            }
-            .frame(width: 16, height: 16)
-        case "negative":
-            ZStack {
-                Circle().fill(DesignTokens.Colors.highlightNegativeFill)
+            case "negative":
                 Image(systemName: "arrow.down")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(DesignTokens.Colors.highlightNegativeIcon)
-            }
-            .frame(width: 16, height: 16)
-        default:
-            ZStack {
-                Circle().fill(DesignTokens.Colors.highlightNeutralFill)
+            default:
                 Circle()
                     .fill(DesignTokens.Colors.highlightNeutralIcon)
                     .frame(width: 4.5, height: 4.5)
             }
-            .frame(width: 16, height: 16)
         }
+        .frame(width: 18, height: 18)
     }
 
     private func streamItemRow(_ item: CompanyStreamItem) -> some View {
