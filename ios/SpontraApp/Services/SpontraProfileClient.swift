@@ -4,7 +4,7 @@ import Foundation
 import Security
 import UIKit
 
-struct SpontraProfile: Decodable {
+struct SpontraProfile: Codable, Equatable, Sendable {
     let email: String
     let displayName: String
     let watchlist: [String]
@@ -61,7 +61,7 @@ private struct OAuthTokenResponse: Decodable {
     let expiresIn: TimeInterval
 }
 
-struct ProfileSession: Codable {
+struct ProfileSession: Codable, Sendable {
     let clientId: String
     let accessToken: String
     let refreshToken: String?
@@ -104,7 +104,9 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         guard let url = authorization.url else { throw ProfileLoginError.invalidResponse }
         let callback = try await openAuthentication(url)
         let parameters = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        guard callback.scheme == Self.scheme, callback.host == nil, callback.path == "/oauth/callback",
+        guard callback.scheme == Self.scheme,
+              (callback.host ?? "").isEmpty,
+              callback.path == "/oauth/callback",
               parameters.first(where: { $0.name == "state" })?.value == state else {
             throw ProfileLoginError.invalidCallback
         }
@@ -212,7 +214,8 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
     }
 
     private func openAuthentication(_ url: URL) async throws -> URL {
-        try await withCheckedThrowingContinuation { continuation in
+        defer { browserSession = nil }
+        return try await withCheckedThrowingContinuation { continuation in
             let session = ASWebAuthenticationSession(url: url, callbackURLScheme: Self.scheme) { callback, error in
                 if let callback { continuation.resume(returning: callback) }
                 else { continuation.resume(throwing: error ?? ProfileLoginError.invalidCallback) }
@@ -233,37 +236,62 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
 
 enum ProfileKeychain {
     private static let service = "com.spontra.ios.account"
+    private static let sessionAccount = "oauth-session"
+    private static let profileAccount = "cached-profile"
 
-    private static var selector: [String: Any] {
+    private static func selector(account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: service,
-         kSecAttrAccount as String: "oauth-session"]
+         kSecAttrAccount as String: account]
     }
 
     static func read() -> ProfileSession? {
-        var query = selector
+        readValue(ProfileSession.self, account: sessionAccount)
+    }
+
+    static func save(_ session: ProfileSession) throws {
+        try saveValue(session, account: sessionAccount)
+    }
+
+    static func readProfile() -> SpontraProfile? {
+        readValue(SpontraProfile.self, account: profileAccount)
+    }
+
+    static func saveProfile(_ profile: SpontraProfile) throws {
+        try saveValue(profile, account: profileAccount)
+    }
+
+    static func clear() throws {
+        try deleteValue(account: sessionAccount)
+        try deleteValue(account: profileAccount)
+    }
+
+    private static func readValue<T: Decodable>(_ type: T.Type, account: String) -> T? {
+        var query = selector(account: account)
         query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var value: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &value) == errSecSuccess, let data = value as? Data else {
             return nil
         }
-        return try? JSONDecoder().decode(ProfileSession.self, from: data)
+        return try? JSONDecoder().decode(T.self, from: data)
     }
 
-    static func save(_ session: ProfileSession) throws {
-        let data = try JSONEncoder().encode(session)
+    private static func saveValue<T: Encodable>(_ value: T, account: String) throws {
+        let data = try JSONEncoder().encode(value)
+        let query = selector(account: account)
         let attributes = [kSecValueData as String: data]
-        let status = SecItemUpdate(selector as CFDictionary, attributes as CFDictionary)
+        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         if status == errSecSuccess { return }
         guard status == errSecItemNotFound else { throw ProfileLoginError.keychain }
-        var item = selector
+        var item = query
         item[kSecValueData as String] = data
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw ProfileLoginError.keychain }
     }
 
-    static func clear() throws {
-        let status = SecItemDelete(selector as CFDictionary)
+    private static func deleteValue(account: String) throws {
+        let status = SecItemDelete(selector(account: account) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw ProfileLoginError.keychain }
     }
 }

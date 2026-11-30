@@ -6,26 +6,46 @@ import Observation
 @MainActor
 final class SpontraAccount {
     private(set) var profile: SpontraProfile?
-    private(set) var isBusy = false
+    private(set) var isMutating = false
+    private var isReloading = false
     var error: String?
 
     private let client = SpontraProfileClient()
-    private var session = ProfileKeychain.read()
+    private var session: ProfileSession?
+    private var sessionGeneration = 0
+    private var inFlightRefresh: Task<ProfileSession, Error>?
+    private var inFlightReload: Task<Void, Never>?
 
     var isSignedIn: Bool { session != nil }
+    var isBusy: Bool { isMutating || isReloading }
     var watchlist: [String] { profile?.watchlist ?? [] }
 
+    init() {
+        let savedSession = ProfileKeychain.read()
+        self.session = savedSession
+        self.profile = savedSession != nil ? ProfileKeychain.readProfile() : nil
+    }
+
     func signIn() async {
-        await perform {
+        await performMutation { _ in
             let authenticated = try await client.signIn()
-            try persist(authenticated)
-            profile = try await client.profile(session: authenticated)
+            sessionGeneration += 1
+            inFlightRefresh = nil
+            inFlightReload = nil
+            isReloading = false
+            try persistSession(authenticated)
+            let loaded = try await client.profile(session: authenticated)
+            updateProfile(loaded)
         }
     }
 
     func signOut() {
-        guard !isBusy else { return }
+        guard !isMutating else { return }
         do {
+            sessionGeneration += 1
+            inFlightRefresh = nil
+            inFlightReload = nil
+            isReloading = false
             try ProfileKeychain.clear()
             session = nil
             profile = nil
@@ -35,62 +55,146 @@ final class SpontraAccount {
         }
     }
 
-    func reload() async {
+    func reload(userInitiated: Bool = false) async {
         guard isSignedIn else { return }
-        await perform {
-            profile = try await readWithSession()
+        if let existing = inFlightReload {
+            await existing.value
+            return
         }
+
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
+            let generation = self.sessionGeneration
+            self.isReloading = true
+            if userInitiated {
+                self.error = nil
+            }
+            defer {
+                self.isReloading = false
+                self.inFlightReload = nil
+            }
+
+            do {
+                let loaded = try await self.readWithSession(generation: generation)
+                guard generation == self.sessionGeneration else { return }
+                self.updateProfile(loaded)
+                self.error = nil
+            } catch is CancellationError {
+                return
+            } catch let error as URLError where error.code == .cancelled {
+                return
+            } catch ProfileLoginError.expired {
+                guard generation == self.sessionGeneration else { return }
+                self.expireSession()
+            } catch {
+                guard generation == self.sessionGeneration else { return }
+                if userInitiated {
+                    self.error = error.localizedDescription
+                }
+            }
+        }
+        inFlightReload = task
+        await task.value
     }
 
     func setName(_ name: String) async {
-        await perform {
-            profile = try await readWithSession(method: "PATCH", displayName: name)
+        if let reload = inFlightReload {
+            await reload.value
+        }
+        await performMutation { generation in
+            let updated = try await readWithSession(generation: generation, method: "PATCH", displayName: name)
+            guard generation == sessionGeneration else { return }
+            updateProfile(updated)
         }
     }
 
     func toggle(_ ticker: String) async {
-        await perform {
+        if let reload = inFlightReload {
+            await reload.value
+        }
+        await performMutation { generation in
             let method = watchlist.contains(ticker) ? "DELETE" : "PUT"
-            profile = try await readWithSession(method: method, ticker: ticker)
+            let updated = try await readWithSession(generation: generation, method: method, ticker: ticker)
+            guard generation == sessionGeneration else { return }
+            updateProfile(updated)
         }
     }
 
     func importWatchlist(_ tickers: [String]) async -> Bool {
-        await perform {
+        if let reload = inFlightReload {
+            await reload.value
+        }
+        return await performMutation { generation in
             for ticker in tickers.reversed() where !watchlist.contains(ticker) {
-                profile = try await readWithSession(method: "PUT", ticker: ticker)
+                let updated = try await readWithSession(generation: generation, method: "PUT", ticker: ticker)
+                guard generation == sessionGeneration else { return }
+                updateProfile(updated)
             }
         }
     }
 
-    private func readWithSession(method: String = "GET", ticker: String? = nil, displayName: String? = nil) async throws -> SpontraProfile {
-        guard var session else { throw ProfileLoginError.expired }
-        if session.expiresAt.timeIntervalSinceNow < 30 {
-            session = try await client.refresh(session)
-            try persist(session)
+    private func readWithSession(
+        generation: Int,
+        method: String = "GET",
+        ticker: String? = nil,
+        displayName: String? = nil
+    ) async throws -> SpontraProfile {
+        guard var current = session else { throw ProfileLoginError.expired }
+        if current.expiresAt.timeIntervalSinceNow < 30 {
+            current = try await refreshSession(basedOn: current, generation: generation)
         }
         do {
-            return try await client.profile(session: session, method: method, ticker: ticker, displayName: displayName)
+            return try await client.profile(session: current, method: method, ticker: ticker, displayName: displayName)
         } catch ProfileLoginError.expired {
-            let renewed = try await client.refresh(session)
-            try persist(renewed)
+            let renewed = try await refreshSession(basedOn: current, generation: generation)
             return try await client.profile(session: renewed, method: method, ticker: ticker, displayName: displayName)
         }
     }
 
-    private func persist(_ session: ProfileSession) throws {
+    private func refreshSession(basedOn current: ProfileSession, generation: Int) async throws -> ProfileSession {
+        if let existing = inFlightRefresh {
+            return try await existing.value
+        }
+
+        let task = Task<ProfileSession, Error> { @MainActor [weak self] in
+            guard let self else { throw CancellationError() }
+            defer { self.inFlightRefresh = nil }
+            let renewed = try await self.client.refresh(current)
+            guard self.sessionGeneration == generation else { throw CancellationError() }
+            try self.persistSession(renewed)
+            return renewed
+        }
+        inFlightRefresh = task
+        return try await task.value
+    }
+
+    private func persistSession(_ session: ProfileSession) throws {
         try ProfileKeychain.save(session)
         self.session = session
     }
 
+    private func updateProfile(_ profile: SpontraProfile) {
+        self.profile = profile
+        try? ProfileKeychain.saveProfile(profile)
+    }
+
+    private func expireSession() {
+        inFlightRefresh = nil
+        try? ProfileKeychain.clear()
+        session = nil
+        profile = nil
+        error = ProfileLoginError.expired.localizedDescription
+    }
+
     @discardableResult
-    private func perform(_ action: () async throws -> Void) async -> Bool {
-        guard !isBusy else { return false }
-        isBusy = true
+    private func performMutation(_ action: (Int) async throws -> Void) async -> Bool {
+        guard !isMutating else { return false }
+        let generation = sessionGeneration
+        isMutating = true
         error = nil
-        defer { isBusy = false }
+        defer { isMutating = false }
         do {
-            try await action()
+            try await action(generation)
             return true
         } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
             return false
@@ -99,10 +203,9 @@ final class SpontraAccount {
         } catch let error as URLError where error.code == .cancelled {
             return false
         } catch ProfileLoginError.expired {
-            try? ProfileKeychain.clear()
-            session = nil
-            profile = nil
-            error = ProfileLoginError.expired.localizedDescription
+            if generation == sessionGeneration {
+                expireSession()
+            }
             return false
         } catch {
             self.error = error.localizedDescription

@@ -4,6 +4,7 @@ import SwiftUI
 import UIKit
 
 enum WorkspaceDestination: String, CaseIterable, Identifiable {
+    case home       // 侧边栏固定项：主页（宏观/行业动态总览与持仓风控入口）
     case macro      // 侧边栏固定项：宏观
     case industry   // 侧边栏固定项：行业
     case company    // 侧边栏自选公司
@@ -110,7 +111,7 @@ enum FeedPhase {
 @MainActor
 final class SpontraStore {
     // MARK: 导航与菜单浮层状态
-    var activeDestination: WorkspaceDestination = .company
+    var activeDestination: WorkspaceDestination = .home
     var companySubView: CompanySubView = .valuation
     var companyStatement: CompanyStatement = .profit
     var statementComparison: StatementComparison?
@@ -120,7 +121,7 @@ final class SpontraStore {
 
     // MARK: 公司目录与账号
     var companies: [HomeCompanyDTO] = []
-    var selectedTicker: String = "CRWV"
+    var selectedTicker: String = ""
     let account = SpontraAccount()
     var watchlistTickers: [String] { account.watchlist }
     var legacyWatchlist: [String] = UserDefaults.standard.stringArray(forKey: "spontra.ios.watchlist.v1") ?? []
@@ -161,7 +162,10 @@ final class SpontraStore {
         loadLocalPreferences()
         applyLaunchArgumentsIfPresent()
         hydrateFromDisk()
-        TickerIconCache.shared.prefetch(tickers: watchlistTickers + [selectedTicker])
+        let initialTickers = selectedTicker.isEmpty ? watchlistTickers : watchlistTickers + [selectedTicker]
+        if !initialTickers.isEmpty {
+            TickerIconCache.shared.prefetch(tickers: initialTickers)
+        }
     }
 
     var selectedCompany: HomeCompanyDTO? {
@@ -207,6 +211,8 @@ final class SpontraStore {
         let args = ProcessInfo.processInfo.arguments
         if let idx = args.firstIndex(of: "-tab"), idx + 1 < args.count {
             switch args[idx + 1] {
+            case "home":
+                activeDestination = .home
             case "macro", "research":
                 activeDestination = .macro
             case "industry":
@@ -291,10 +297,26 @@ final class SpontraStore {
         }
     }
 
+    func handleWatchlistUpdated(_ tickers: [String]) {
+        companies = sortedCompanies(companies)
+        if !tickers.isEmpty {
+            TickerIconCache.shared.prefetch(tickers: tickers)
+        }
+    }
+
     func selectDestination(_ destination: WorkspaceDestination) {
+        if destination == .company, selectedTicker.isEmpty {
+            guard let fallback = watchlistCompanies.first?.ticker ?? companies.first?.ticker else { return }
+            selectedTicker = fallback
+        }
         activeDestination = destination
         withAnimation(DesignTokens.Motion.transitionSpring) {
             isMenuOpen = false
+        }
+        if destination == .company, !selectedTicker.isEmpty {
+            Task {
+                await loadCompanyBundle(ticker: selectedTicker, force: false)
+            }
         }
     }
 
@@ -331,15 +353,18 @@ final class SpontraStore {
     private func hydrateFromDisk() {
         if let cachedHome = diskCache.load(HomeDigestResponse.self, forKey: homeCacheKey) {
             companies = sortedCompanies(cachedHome.value.companies)
-            if !companies.contains(where: { $0.ticker == selectedTicker }),
-               let fallback = companies.first?.ticker {
+            if activeDestination == .company,
+               selectedTicker.isEmpty || !companies.contains(where: { $0.ticker == selectedTicker }),
+               let fallback = watchlistCompanies.first?.ticker ?? companies.first?.ticker {
                 selectedTicker = fallback
             }
         }
         if let cachedResearch = diskCache.load(PublicResearchListResponse.self, forKey: researchListCacheKey) {
             researchReports = cachedResearch.value.reports
         }
-        hydrateCompanyFromDisk(ticker: selectedTicker)
+        if !selectedTicker.isEmpty {
+            hydrateCompanyFromDisk(ticker: selectedTicker)
+        }
     }
 
     private func hydrateCompanyFromDisk(ticker: String) {
@@ -420,8 +445,9 @@ final class SpontraStore {
                 case .modified(let home, let data, let etag):
                     companies = sortedCompanies(home.companies)
                     diskCache.saveRaw(data, forKey: homeCacheKey, etag: etag)
-                    if !companies.contains(where: { $0.ticker == selectedTicker }),
-                       let fallback = companies.first?.ticker {
+                    if activeDestination == .company,
+                       selectedTicker.isEmpty || !companies.contains(where: { $0.ticker == selectedTicker }),
+                       let fallback = watchlistCompanies.first?.ticker ?? companies.first?.ticker {
                         selectedTicker = fallback
                     }
                 case .notModified(let etag):
@@ -448,8 +474,13 @@ final class SpontraStore {
             // 宏观/行业失败不阻断公司研究主链路
         }
 
-        TickerIconCache.shared.prefetch(tickers: watchlistTickers + [selectedTicker])
-        await loadCompanyBundle(ticker: selectedTicker, force: false)
+        let prefetchTickers = selectedTicker.isEmpty ? watchlistTickers : watchlistTickers + [selectedTicker]
+        if !prefetchTickers.isEmpty {
+            TickerIconCache.shared.prefetch(tickers: prefetchTickers)
+        }
+        if activeDestination == .company, !selectedTicker.isEmpty {
+            await loadCompanyBundle(ticker: selectedTicker, force: false)
+        }
     }
 
     func refreshAll() async {
@@ -458,12 +489,17 @@ final class SpontraStore {
 
         let homeETag = diskCache.meta(forKey: homeCacheKey)?.etag
         let researchETag = diskCache.meta(forKey: researchListCacheKey)?.etag
+        let shouldRefreshCompany = activeDestination == .company && !selectedTicker.isEmpty
+        let tickerToRefresh = selectedTicker
 
         async let homeTask = try? api.fetchHomeDigest(ifNoneMatch: homeETag)
         async let researchTask = try? api.fetchResearchList(ifNoneMatch: researchETag)
-        async let companyTask: Void = loadCompanyBundle(ticker: selectedTicker, force: true)
+        async let companyTask: Void = shouldRefreshCompany
+            ? loadCompanyBundle(ticker: tickerToRefresh, force: true)
+            : ()
+        async let accountTask: Void = account.isSignedIn ? account.reload() : ()
 
-        let (homeRes, researchRes, _) = await (homeTask, researchTask, companyTask)
+        let (homeRes, researchRes, _, _) = await (homeTask, researchTask, companyTask, accountTask)
         if let homeRes {
             switch homeRes {
             case .modified(let home, let data, let etag):
@@ -485,7 +521,7 @@ final class SpontraStore {
     }
 
     func refreshCompany(ticker: String) {
-        guard refreshingCompanyTickers.insert(ticker).inserted else { return }
+        guard !ticker.isEmpty, refreshingCompanyTickers.insert(ticker).inserted else { return }
         let refreshMarketDaily = companySubView == .valuation
         let clock = ContinuousClock()
         let hideAfter = clock.now + .milliseconds(600)
@@ -498,6 +534,7 @@ final class SpontraStore {
     }
 
     func loadCompanyBundle(ticker: String, force: Bool) async {
+        guard !ticker.isEmpty else { return }
         hydrateCompanyFromDisk(ticker: ticker)
 
         if !force,

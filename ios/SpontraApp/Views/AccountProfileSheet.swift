@@ -44,7 +44,7 @@ struct AccountProfileSheet: View {
                 }
                 if store.account.isSignedIn {
                     Button("退出登录", role: .destructive) { store.account.signOut() }
-                        .disabled(store.account.isBusy)
+                        .disabled(store.account.isMutating)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -56,8 +56,8 @@ struct AccountProfileSheet: View {
                     Button("关闭") { dismiss() }
                 }
             }
-            .task { await store.account.reload() }
-            .refreshable { await store.account.reload() }
+            .task { await store.account.reload(userInitiated: store.account.profile == nil) }
+            .refreshable { await store.account.reload(userInitiated: true) }
             .onChange(of: store.account.profile?.displayName, initial: true) { _, name in
                 displayName = name ?? ""
             }
@@ -93,7 +93,7 @@ struct AccountProfileSheet: View {
                           || displayName.count > 48 || store.account.isBusy)
             } else if store.account.isSignedIn {
                 Button("重新加载个人资料") {
-                    Task { await store.account.reload() }
+                    Task { await store.account.reload(userInitiated: true) }
                 }
                 .disabled(store.account.isBusy)
             } else {

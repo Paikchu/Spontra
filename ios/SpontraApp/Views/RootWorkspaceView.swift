@@ -84,8 +84,13 @@ struct RootWorkspaceView: View {
         .task {
             await store.bootstrap()
         }
-        .task(id: scenePhase) {
-            if scenePhase == .active { await store.account.reload() }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active {
+                Task { await store.account.reload() }
+            }
+        }
+        .onChange(of: store.account.watchlist) { _, watchlist in
+            store.handleWatchlistUpdated(watchlist)
         }
         .sheet(item: $bindableStore.companyLookupSheet) { mode in
             if mode == .profile {
@@ -157,9 +162,11 @@ struct RootWorkspaceView: View {
         ZStack(alignment: .top) {
             DesignTokens.Colors.canvas.ignoresSafeArea()
 
-            // 主舞台内容区（根据侧边栏所选：宏观 / 行业 / 公司）
+            // 主舞台内容区（根据侧边栏所选：主页 / 宏观 / 行业 / 公司）
             Group {
                 switch store.activeDestination {
+                case .home:
+                    HomeStageView()
                 case .macro:
                     ResearchStageView(kind: .macro)
                 case .industry:
@@ -211,6 +218,7 @@ struct RootWorkspaceView: View {
         let canRefreshCompany = isCompany && (store.companySubView == .stream || store.companySubView == .valuation)
         let portraitTopPadding: CGFloat = 2
         let headerTitle: String = switch store.activeDestination {
+        case .home: "主页"
         case .macro: "宏观"
         case .industry: "行业"
         case .company: currentTicker
@@ -312,7 +320,13 @@ struct RootWorkspaceView: View {
                         )
                         .frame(width: 28, height: 28)
 
-                    Image(systemName: store.activeDestination == .macro ? "globe.asia.australia.fill" : "square.grid.2x2.fill")
+                    let symbolName: String = switch store.activeDestination {
+                    case .home: "house.fill"
+                    case .macro: "globe.asia.australia.fill"
+                    case .industry: "square.grid.2x2.fill"
+                    case .company: ""
+                    }
+                    Image(systemName: symbolName)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
                 }

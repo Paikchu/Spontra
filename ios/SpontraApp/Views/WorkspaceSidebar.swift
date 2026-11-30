@@ -50,6 +50,15 @@ struct WorkspaceSidebar: View {
         List {
             Section {
                 primaryEntryRow(
+                    icon: "house",
+                    title: "主页",
+                    isSelected: store.activeDestination == .home
+                ) {
+                    DesignTokens.selectionTick()
+                    store.selectDestination(.home)
+                }
+
+                primaryEntryRow(
                     icon: "globe.asia.australia",
                     title: "宏观",
                     isSelected: store.activeDestination == .macro
@@ -114,7 +123,7 @@ struct WorkspaceSidebar: View {
             ForEach(companies) { company in
                 companyRow(company)
             }
-        } else if store.isBootstrapping {
+        } else if store.isBootstrapping || (store.account.isSignedIn && store.account.profile == nil && store.account.isBusy) {
             HStack(spacing: 8) {
                 ProgressView()
                     .tint(DesignTokens.Colors.techCyan)
@@ -249,7 +258,7 @@ struct MenuBottomFloatingBar: View {
                 HStack(spacing: 8) {
                     ProfileAvatar(profile: store.account.profile, size: 28)
                     if !isCompact {
-                        Text(store.account.profile?.name ?? "个人资料")
+                        Text(store.account.profile?.name ?? (store.account.isSignedIn ? "已登录" : "个人资料"))
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                     }
