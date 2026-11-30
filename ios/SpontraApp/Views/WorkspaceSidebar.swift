@@ -293,12 +293,11 @@ struct TickerWatchlistManagerSheet: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
-    @State private var isSearchActive: Bool
+    @FocusState private var isSearchFieldFocused: Bool
     let mode: CompanyLookupSheet
 
     init(mode: CompanyLookupSheet) {
         self.mode = mode
-        _isSearchActive = State(initialValue: mode == .search)
     }
 
     private var filteredCompanies: [HomeCompanyDTO] {
@@ -365,22 +364,78 @@ struct TickerWatchlistManagerSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .contentMargins(.top, 4, for: .scrollContent)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                searchBar
+            }
             .background(DesignTokens.Colors.canvas.ignoresSafeArea())
             .navigationTitle(mode == .search ? "搜索公司" : "搜索与管理自选")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(
-                text: $query,
-                isPresented: $isSearchActive,
-                placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "输入 Ticker 或公司名"
-            )
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("关闭") { dismiss() }
-                        .foregroundStyle(DesignTokens.Colors.techCyan)
-                        .fontWeight(.semibold)
+                    if #available(iOS 26.0, *) {
+                        Button(role: .close) {
+                            dismiss()
+                        }
+                        .accessibilityLabel("关闭")
+                        .accessibilityIdentifier("company-search-close")
+                    } else {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        }
+                        .accessibilityLabel("关闭")
+                        .accessibilityIdentifier("company-search-close")
+                    }
                 }
             }
         }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .accessibilityHidden(true)
+                .onTapGesture {
+                    isSearchFieldFocused = true
+                }
+
+            TextField("输入 Ticker 或公司名", text: $query)
+                .font(.body)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
+                .submitLabel(.search)
+                .focused($isSearchFieldFocused)
+                .accessibilityIdentifier("company-search-field")
+
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.callout)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, -10)
+                .accessibilityLabel("清空搜索")
+                .accessibilityIdentifier("company-search-clear")
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        .liquidGlass(Capsule(), interactive: false)
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 10)
     }
 }
