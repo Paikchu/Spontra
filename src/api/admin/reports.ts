@@ -1,17 +1,17 @@
-import { handleFilingShadow } from "../../domains/filing-analysis/shadow.ts";
-import { backfillFilingReportCard } from "../../domains/filing-analysis/report-card-backfill.ts";
-import { recheckFiling } from "../../domains/filing-analysis/recheck.ts";
+import { handleFilingShadow } from "../../agents/company/earnings/shadow.ts";
+import { backfillFilingReportCard } from "../../agents/company/earnings/report-card-backfill.ts";
+import { recheckFiling } from "../../agents/company/earnings/recheck.ts";
 import { filingSessions } from "../../ai/durable-runs/binding.ts";
-import { startFilingRuns } from "../../domains/filing-analysis/start.ts";
+import { startFilingRuns } from "../../agents/company/earnings/start.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import type { ReportAdminDetail, ReportAdminItem, ReportAdminPage, ReportAdminJob } from "./types/admin.ts";
-import { normalizeTicker } from "../../domains/financials/runtime/policy.ts";
-import type { PublishedSecReport, SecFilingSummary } from "../../domains/filing-analysis/report-contract.ts";
+import { normalizeTicker } from "../../foundation/financials/runtime/policy.ts";
+import type { PublishedSecReport, SecFilingSummary } from "../../agents/company/earnings/report-contract.ts";
 import { trackedTickersFor, type SecCronEnv } from "../../core.ts";
-import { D1SecRepository, SEC_ANALYSIS_JOB_LEASE_MS } from "../../domains/filing-analysis/sec/d1.ts";
-import { getPublicFiling } from "../../domains/filing-analysis/sec/public-api.ts";
+import { D1SecRepository, SEC_ANALYSIS_JOB_LEASE_MS } from "../../agents/company/earnings/sec/d1.ts";
+import { getPublicFiling } from "../../agents/company/earnings/sec/public-api.ts";
 
-import { cleanSecAccession } from "../../domains/filing-analysis/sec/sec.ts";
+import { cleanSecAccession } from "../../agents/company/earnings/sec/sec.ts";
 import { jobAnalysisVersionFor } from "../../lib/workflow-core.ts";
 import { authenticateAdmin, createAdminSession, matchesAdminKey } from "./auth.ts";
 import { json } from "./http.ts";

@@ -1,22 +1,36 @@
-import { runMaterialPilotChunk, type MaterialPilotChunk } from "../../domains/filing-material/pilot.ts";
-import { prepareFilingMaterial } from "../../domains/filing-material";
-import type { MaterialFiling } from "../../domains/filing-material/contract.ts";
-import { executePublicResearchRun, type PublicResearchRunSpec } from "../../domains/public-research/generation.ts";
-import { companyPolicyEnvironment } from "../../domains/financials/data/company-policy.ts";
+import { runMaterialPilotChunk, type MaterialPilotChunk } from "../../foundation/filing-material/pilot.ts";
+import { prepareFilingMaterial } from "../../foundation/filing-material";
+import type { MaterialFiling } from "../../foundation/filing-material/contract.ts";
+import { executePublicResearchRun, type PublicResearchRunSpec } from "../../agents/market/shared/index.ts";
+import { MACRO_RESEARCH_STRATEGY } from "../../agents/market/macro/index.ts";
+import { INDUSTRY_RESEARCH_STRATEGY } from "../../agents/market/industry/index.ts";
+import { companyPolicyEnvironment } from "../../foundation/financials/data/company-policy.ts";
 import { assertFeatureTicker, type SecMemoryWorkflowParams } from "../../core.ts";
 import { SecModelHttpError, type AnalysisEnv } from "../../operations.ts";
 import { retryDelayForAttempt, SEC_WORKFLOW_STEP_TIMEOUT } from "../../lib/retry-policy.ts";
 import type { WorkflowStepLike } from "../../lib/workflow-core.ts";
 import { storeWorkflowResult, loadWorkflowResult } from "../../lib/workflow-results.ts";
-import { executeSecMemoryWorkflow } from "../../domains/filing-analysis/memory-workflow.ts";
-import { executeBusinessExplainerWorkflow, type BusinessExplainerParams } from "../../domains/business-map/explainer/workflow.ts";
-import { executeBusinessTreeWorkflow, type BusinessTreeParams } from "../../domains/business-map/tree/workflow.ts";
-import { executeValuationWorkflow, type ValuationWorkflowParams } from "../../domains/valuation/workflow.ts";
-import { executeValuationEvaluation, type ValuationEvaluationParams } from "../../domains/valuation/evaluation.ts";
-import { executeBusinessClassificationWorkflow, type BusinessClassificationParams } from "../../domains/business-map/classification";
-import { executeBusinessTagsWorkflow, type BusinessTagsParams } from "../../domains/business-map/tags/workflow.ts";
-import { executeFilingOperatorCompletion } from "../../domains/filing-analysis/operator-completion.ts";
-import { executeTranslateWorkflow, type TranslateParams } from "../../domains/publishing/translation/translate.ts";
+import {
+  executeSecMemoryWorkflow,
+  executeFilingOperatorCompletion,
+} from "../../agents/company/earnings/index.ts";
+import {
+  executeBusinessExplainerWorkflow,
+  executeBusinessTreeWorkflow,
+  executeBusinessClassificationWorkflow,
+  executeBusinessTagsWorkflow,
+  type BusinessExplainerParams,
+  type BusinessTreeParams,
+  type BusinessClassificationParams,
+  type BusinessTagsParams,
+} from "../../agents/company/business/index.ts";
+import {
+  executeValuationWorkflow,
+  executeValuationEvaluation,
+  type ValuationWorkflowParams,
+  type ValuationEvaluationParams,
+} from "../../agents/company/valuation/index.ts";
+import { executeTranslateWorkflow, type TranslateParams } from "../../pipeline/translation/translate.ts";
 import { trackRun, trackSteps } from "../runs/tracking.ts";
 import { NonRetryableError, type RunStep, type StepConfig } from "./engine.ts";
 import type { RunKind } from "./binding.ts";
@@ -87,7 +101,7 @@ export const RUN_TASKS: Record<RunKind, Task> = {
     return { ticker: params.ticker, results };
   },
   async PUBLIC_RESEARCH_WORKFLOW(params: PublicResearchRunSpec, { env, step, id }) {
-    try { return await executePublicResearchRun(params, durableSteps(step, env, id), env); }
+    try { return await executePublicResearchRun(params, durableSteps(step, env, id), env, { macro: MACRO_RESEARCH_STRATEGY, industry: INDUSTRY_RESEARCH_STRATEGY }); }
     catch (error) {
       await env.DB?.prepare("UPDATE public_research_runs SET state='failed',error=?,updated_at=? WHERE run_id=? AND state IN ('running','queued')")
         .bind(error instanceof Error ? error.message.slice(0,1000) : String(error), new Date().toISOString(), params.runId).run();

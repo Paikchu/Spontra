@@ -8,7 +8,7 @@ import type {
   MaterialSnapshot,
   MaterialState,
   MaterialTable,
-} from "@/src/domains/filing-material/contract";
+} from "@/src/foundation/filing-material/contract";
 import { adminApi, AdminApiError } from "./admin-api";
 import { useOnReturn, usePageActive } from "./admin-page";
 import "./filing-materials.css";

@@ -1,15 +1,15 @@
-import { startFilingRuns } from "../../domains/filing-analysis/start.ts";
+import { startFilingRuns } from "../../agents/company/earnings/start.ts";
 import type { AnalysisEnv } from "../../operations.ts";
-import { D1SecRepository } from "../../domains/filing-analysis/sec/d1.ts";
-import { aiIsEnabled } from "../../domains/financials/runtime/policy.ts";
-import { discoverDataIssuer, readReleaseQuarter, readSecDocumentBatch, type SecReader } from "../../domains/financials/data/provider.ts";
-import { archivingReader } from "../../domains/sec-archive";
-import { collectComplete } from "../../domains/financials/data/collect.ts";
-import { republishStoredFinancials } from "../../domains/financials/data/republish.ts";
-import { readCompletePublicationForTicker } from "../../domains/financials/data/publication.ts";
-import { D1CompleteStore, type Job } from "../../domains/financials/data/store.ts";
-import { rereadHistoryFiling, runHistoryStep } from "../../domains/financials/data/history.ts";
-import { listFilingDisclosureAudits } from "../../domains/financials/data/disclosure-audit.ts";
+import { D1SecRepository } from "../../agents/company/earnings/sec/d1.ts";
+import { aiIsEnabled } from "../../foundation/financials/runtime/policy.ts";
+import { discoverDataIssuer, readReleaseQuarter, readSecDocumentBatch, type SecReader } from "../../foundation/financials/data/provider.ts";
+import { archivingReader } from "../../foundation/sec-archive";
+import { collectComplete } from "../../foundation/financials/data/collect.ts";
+import { republishStoredFinancials } from "../../foundation/financials/data/republish.ts";
+import { readCompletePublicationForTicker } from "../../foundation/financials/data/publication.ts";
+import { D1CompleteStore, type Job } from "../../foundation/financials/data/store.ts";
+import { rereadHistoryFiling, runHistoryStep } from "../../foundation/financials/data/history.ts";
+import { listFilingDisclosureAudits } from "../../foundation/financials/data/disclosure-audit.ts";
 import { FinancialMaintenanceStore, type MaintenanceRow, type MaintenanceState } from "./financial-maintenance-store.ts";
 
 interface MaintenanceDependencies {

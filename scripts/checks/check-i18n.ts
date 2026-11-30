@@ -19,12 +19,12 @@ const SCOPE = [
   "web/preview",
   "web/shared",
   "src/lib/locale.ts",
-  "src/domains/publishing/artifact-runtime/localization.ts",
-  "src/domains/publishing/artifact-runtime/chart-localization.ts",
-  "src/domains/publishing/translation-runtime.ts",
-  "src/domains/publishing/lens/format.ts",
-  "src/api/public/filing-period-label.ts",
-  "src/api/public/sec-metric-format.ts",
+  "src/foundation/publishing/artifact-runtime/localization.ts",
+  "src/foundation/publishing/artifact-runtime/chart-localization.ts",
+  "src/foundation/publishing/translation-runtime.ts",
+  "src/foundation/publishing/lens/format.ts",
+  "src/interface/support/filing-period-label.ts",
+  "src/interface/support/sec-metric-format.ts",
 ];
 
 const CJK = /[㐀-鿿豈-﫿]/;
@@ -204,7 +204,7 @@ function checkTables(tables: Table[]): { problems: string[]; variants: string[] 
 /* ---------- 3. Number forms ---------- */
 
 type LocaleModule = typeof import("../../src/lib/locale.ts");
-type LensFormat = typeof import("../../src/domains/publishing/lens/format.ts");
+type LensFormat = typeof import("../../src/foundation/publishing/lens/format.ts");
 
 function checkNumbers(l: LocaleModule, f: LensFormat): string[] {
   const cases: Array<[string, string, string]> = [
@@ -302,7 +302,7 @@ async function main() {
     const literalProblems = [...await checkLiterals(files), ...await checkStyles()];
     const numberProblems = checkNumbers(
       await server.ssrLoadModule(join(ROOT, "src/lib/locale.ts")) as LocaleModule,
-      await server.ssrLoadModule(join(ROOT, "src/domains/publishing/lens/format.ts")) as LensFormat,
+      await server.ssrLoadModule(join(ROOT, "src/foundation/publishing/lens/format.ts")) as LensFormat,
     );
     const entries = tables.reduce((n, t) => n + Object.keys(t.en).length, 0);
     const sections: Array<[string, string[]]> = [["Tables", tableProblems], ["Chinese literals", literalProblems], ["Number forms", numberProblems]];

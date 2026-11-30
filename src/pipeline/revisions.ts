@@ -1,4 +1,4 @@
-import { MAP_RESOURCES, type MapResource, type MapRevisions } from "../domains/publishing/revisions-contract.ts";
+import { MAP_RESOURCES, type MapResource, type MapRevisions } from "../foundation/publishing/revisions-contract.ts";
 import type { EventMessage } from "./messages.ts";
 import type { EventType } from "./registry.ts";
 

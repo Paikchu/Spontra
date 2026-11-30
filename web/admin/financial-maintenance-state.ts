@@ -1,4 +1,4 @@
-import { TICKER_PATTERN } from "@/src/domains/financials/runtime/policy";
+import { TICKER_PATTERN } from "@/src/foundation/financials/runtime/policy";
 const PREFIX = "spontra:financial-maintenance:";
 const memory = new Map<string, string>();
 export type RequestIdStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;

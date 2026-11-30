@@ -1,5 +1,5 @@
-import type { Feature, Layer } from "../domains/business-map/features-contract.ts";
-import { isOfferingForm, isProxyForm } from "../domains/financials/events-runtime.ts";
+import type { Feature, Layer } from "../foundation/policy/features-contract.ts";
+import { isOfferingForm, isProxyForm } from "../agents/company/earnings/sec-events/events-runtime.ts";
 import { reportedForm } from "./filing-forms.ts";
 /**
  * The pipeline's event graph: the events that exist, which tasks subscribe to each, and

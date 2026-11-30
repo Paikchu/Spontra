@@ -1,8 +1,8 @@
 import type { AnalysisEnv } from "../../src/operations.ts";
 import { handleMaterialAcceptance } from "../../src/api/admin/material-acceptance.ts";
-import { readPreview } from "../../src/domains/publishing/artifact/store.ts";
-import { handleMapRead } from "../../src/api/public/router.ts";
-import type { PublishedArtifact } from "../../src/domains/publishing/artifact-contract.ts";
+import { readEnrichedArtifactPreview as readPreview } from "../../src/agents/company/earnings/index.ts";
+import { handleMapRead } from "../../src/interface/index.ts";
+import type { PublishedArtifact } from "../../src/foundation/publishing/artifact-contract.ts";
 
 export { TaskRunner } from "../../src/ai/durable-runs/runner.ts";
 

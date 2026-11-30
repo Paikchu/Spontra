@@ -2,8 +2,8 @@ import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { resolve, join } from "node:path";
 import { z } from "zod";
-import { documentHtml } from "../../src/domains/publishing/artifact/document.ts";
-import { filingReportSemantics } from "../../src/domains/filing-analysis/semantic-audit.ts";
+import { documentHtml } from "../../src/foundation/publishing/artifact/document.ts";
+import { filingReportSemantics } from "../../src/agents/company/earnings/index.ts";
 
 const args = process.argv.slice(2);
 const option = (name: string) => { const at = args.indexOf(name); return at < 0 ? undefined : args[at + 1]; };

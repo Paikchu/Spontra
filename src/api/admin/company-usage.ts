@@ -1,5 +1,5 @@
 import type { BusinessMapUsage, CompanyTokenUsage } from './types/business-map-admin.ts';
-import type { Layer } from '../../domains/business-map/features-contract.ts';
+import type { Layer } from '../../foundation/policy/features-contract.ts';
 import { TASKS, type TaskName } from '../../pipeline/registry.ts';
 
 // Legacy ledger names resolve to the same tasks as current calls. The registry owns each task's layer.

@@ -1,4 +1,4 @@
-import type { TranslatedResource } from "../../../domains/publishing/translation-runtime.ts";
+import type { TranslatedResource } from "../../../foundation/publishing/translation-runtime.ts";
 import type { Locale } from "../../../lib/locale.ts";
 
 /** One resource of one company as the translator sees it: how many of its prose strings are translated. */

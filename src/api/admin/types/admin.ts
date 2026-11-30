@@ -1,4 +1,4 @@
-import type { PublicSecFiling } from "../../../domains/filing-analysis/filings-contract.ts";
+import type { PublicSecFiling } from "../../../agents/company/earnings/filings-contract.ts";
 
 export type ReportAdminStatus = "unreviewed" | "reviewed" | "processing" | "failed" | "pending";
 export type ReportAdminItem = {

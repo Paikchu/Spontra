@@ -1,6 +1,6 @@
 import { accessConfig, verifyAccess } from "./access.ts";
 import { createAdminSession } from "./auth.ts";
-import { FEATURES } from "../../domains/business-map/features-contract.ts";
+import { FEATURES } from "../../foundation/policy/features-contract.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 
 const MAX_BODY = 8192;

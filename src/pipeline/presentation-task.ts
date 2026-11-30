@@ -1,10 +1,10 @@
-import { aiIsEnabled } from "../domains/financials/runtime/policy.ts";
+import { aiIsEnabled } from "../foundation/financials/runtime/policy.ts";
 import { modelFor, reasoningFor } from "../ai/config.ts";
-import { readReportedFacts } from "../domains/financials/data/parser.ts";
-import { degraded, judgementStatement, judgeStructure, presentationProfile, type JudgeModel } from "../domains/financials/data/presentation.ts";
-import { readFilingDocuments } from "../domains/financials/data/provider.ts";
-import { archivingReader } from "../domains/sec-archive";
-import { readCompletePublicationForTicker } from "../domains/financials/data/publication.ts";
+import { readReportedFacts } from "../foundation/financials/data/parser.ts";
+import { degraded, judgementStatement, judgeStructure, presentationProfile, type JudgeModel } from "../foundation/financials/data/presentation.ts";
+import { readFilingDocuments } from "../foundation/financials/data/provider.ts";
+import { archivingReader } from "../foundation/sec-archive";
+import { readCompletePublicationForTicker } from "../foundation/financials/data/publication.ts";
 import { SecModelOutputError } from "../ai/model-stream.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../operations.ts";
 import { knownCik } from "./identity.ts";

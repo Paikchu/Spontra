@@ -1,4 +1,4 @@
-import type { Feature } from '../../../domains/business-map/features-contract.ts';
+import type { Feature } from '../../../foundation/policy/features-contract.ts';
 
 /**
  * One entry of the admin's inbox: a company's feature finished a run. Runs with the same outcome fold into one entry

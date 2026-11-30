@@ -1,5 +1,5 @@
-import { dataTickers } from "../domains/financials/runtime/policy.ts";
-import { companyPolicyEnvironment, featureTickersFor } from "../domains/financials/data/company-policy.ts";
+import { dataTickers } from "../foundation/financials/runtime/policy.ts";
+import { companyPolicyEnvironment, featureTickersFor } from "../foundation/financials/data/company-policy.ts";
 import type { AnalysisEnv } from "../operations.ts";
 import { logStatements } from "./log.ts";
 import type { EventMessage, TaskMessage } from "./messages.ts";

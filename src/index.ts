@@ -1,8 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import * as cloudflareWorkers from "cloudflare:workers";
 import { installPiTracer, type PiTracer } from "./ai/pi/tracing.ts";
-import { handleMapRead } from "./api/public/router.ts";
-import { readHomeDigest } from "./api/public/home-digest.ts";
+import { handleMapRead, readHomeDigest } from "./interface/index.ts";
 import { isLocale } from "./lib/locale.ts";
 import type { AnalysisEnv } from "./operations.ts";
 import worker from "./worker.ts";

@@ -5,7 +5,7 @@ import { Check, ArrowDown2 as ChevronDown, Database, SearchNormal as FileSearch,
 import type {
   FinancialMaintenanceActionResponse, FinancialMaintenanceCompanyDetail,
   FinancialMaintenanceCompanyList, FinancialMaintenanceTask,
-} from "@/src/domains/financials/maintenance-contract";
+} from "@/src/foundation/financials/maintenance-contract";
 import { adminApi, AdminApiError } from "./admin-api";
 import { FinancialQuarterSummary } from "./financial-quarter-summary";
 import { FinancialUpdateHistory, financialDate } from "./financial-update-history";

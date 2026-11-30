@@ -1,8 +1,8 @@
 import type { FindingPassage } from "../../lib/findings-contract.ts";
-import { excerpt } from "../../domains/business-map/explainer/agent.ts";
+import { excerpt } from "../../lib/text-excerpt.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../operations.ts";
-import { D1SecRepository } from "../../domains/filing-analysis/sec/d1.ts";
+import { D1CacheStore } from "../../foundation/storage/sec-cache.ts";
 import type { SearchHit } from "./types.ts";
 
 /**
@@ -42,7 +42,7 @@ export async function readWebPage(env: AnalysisEnv, ticker: string, hit: SearchH
   if (text.trim().length < 80) return null;
   const id = await webMaterialId(hit.url);
   const record: WebMaterialRecord = { id, url: hit.url, title: hit.title.slice(0, 300), publishedAt: validDate(hit.publishedAt), retrievedAt: now, textSha256: await sha256(text), excerpt: text };
-  if (env.DB) await new D1SecRepository(env.DB).setCache(webMaterialKey(ticker, id), record, now).catch(() => undefined);
+  if (env.DB) await new D1CacheStore(env.DB).setCache(webMaterialKey(ticker, id), record, now).catch(() => undefined);
   return { record, passage: webPassage(record) };
 }
 
@@ -52,7 +52,7 @@ function webPassage(record: WebMaterialRecord): FindingPassage {
 
 /** The stored web materials a publication quotes, as passages; absent records are left out and their quotes withdraw. */
 export async function webPassages(db: D1Database, ticker: string, ids: string[]): Promise<FindingPassage[]> {
-  const repository = new D1SecRepository(db);
+  const repository = new D1CacheStore(db);
   const out: FindingPassage[] = [];
   for (const id of [...new Set(ids)].slice(0, 40)) {
     const stored = await repository.getCache<WebMaterialRecord>(webMaterialKey(ticker, id)).catch(() => null);

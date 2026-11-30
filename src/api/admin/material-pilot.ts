@@ -1,10 +1,10 @@
-import { blankRowHeaderRepairId, BLANK_ROW_HEADER_REVISION } from "../../domains/filing-material/representation-repair.ts";
+import { blankRowHeaderRepairId, BLANK_ROW_HEADER_REVISION } from "../../foundation/filing-material/representation-repair.ts";
 import { z } from "zod";
 import { createAnalysisOperations, type AnalysisEnv } from "../../operations.ts";
 import type { runBinding } from "../../ai/durable-runs/binding.ts";
-import { filingMaterialMeta } from "../../domains/filing-material/read.ts";
-import { materialPilotKey, materialRecoveryKey, materialStateKey } from "../../domains/filing-material/store.ts";
-import type { MaterialState } from "../../domains/filing-material/contract.ts";
+import { filingMaterialMeta } from "../../foundation/filing-material/read.ts";
+import { materialPilotKey, materialRecoveryKey, materialStateKey } from "../../foundation/filing-material/store.ts";
+import type { MaterialState } from "../../foundation/filing-material/contract.ts";
 import { json } from "./http.ts";
 
 const schema = z.object({ requestId: z.string().uuid(), retryFailedSources: z.boolean().default(false), repair:z.object({revision:z.literal(BLANK_ROW_HEADER_REVISION),sourceFilename:z.string().min(1).max(200),failureHash:z.string().regex(/^[a-f0-9]{64}$/)}).strict().optional() }).strict();

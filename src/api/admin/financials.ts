@@ -1,13 +1,13 @@
 import { securities } from "../../lib/catalog/issuer-directory.ts";
-import type { FinancialMaintenanceCompany, FinancialMaintenanceCompanyDetail, FinancialMaintenanceCompanyList, FinancialMaintenanceMetric, FinancialMaintenancePeriod } from "../../domains/financials/maintenance-contract.ts";
-import { FLOW_METRICS, type BusinessFlowQuarter } from "../../domains/financials/business-flow-contract.ts";
-import { aiIsEnabled, normalizeTicker } from "../../domains/financials/runtime/policy.ts";
+import type { FinancialMaintenanceCompany, FinancialMaintenanceCompanyDetail, FinancialMaintenanceCompanyList, FinancialMaintenanceMetric, FinancialMaintenancePeriod } from "../../foundation/financials/maintenance-contract.ts";
+import { FLOW_METRICS, type BusinessFlowQuarter } from "../../foundation/financials/business-flow-contract.ts";
+import { aiIsEnabled, normalizeTicker } from "../../foundation/financials/runtime/policy.ts";
 import { dataTickersFor, trackedTickersFor } from "../../core.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 
-import { cleanSecAccession } from "../../domains/filing-analysis/sec/sec.ts";
-import { financialPublicationMetadata, readCompletePublicationForTicker } from "../../domains/financials/data/publication.ts";
-import { getFinancialStatements, getFilingDisclosureAuditPage, listFilingDisclosureAudits } from "../../domains/financials/data/disclosure-audit.ts";
+import { cleanSecAccession } from "../../agents/company/earnings/sec/sec.ts";
+import { financialPublicationMetadata, readCompletePublicationForTicker } from "../../foundation/financials/data/publication.ts";
+import { getFinancialStatements, getFilingDisclosureAuditPage, listFilingDisclosureAudits } from "../../foundation/financials/data/disclosure-audit.ts";
 import { authenticateAdmin } from "./auth.ts";
 import { FinancialMaintenanceStore, taskView } from "./financial-maintenance-store.ts";
 import { emit } from "../../pipeline/outbox.ts";

@@ -1,18 +1,18 @@
 import { AiRunStore, quietly } from "../ai/runs/store.ts";
-import { BUSINESS_EXPLAINER_VERSION, businessExplainerCacheKey, businessExplainerFingerprint } from "../domains/business-map/explainer/workflow.ts";
-import { BUSINESS_TREE_VERSION, businessTreeCacheKey, businessTreeFingerprint } from "../domains/business-map/tree/workflow.ts";
+import { BUSINESS_EXPLAINER_VERSION, businessExplainerCacheKey, businessExplainerFingerprint } from "../agents/company/business/explainer/workflow.ts";
+import { BUSINESS_TREE_VERSION, businessTreeCacheKey, businessTreeFingerprint } from "../agents/company/business/tree/workflow.ts";
 import { startCompanyMemory } from "../core.ts";
 import type { AiWorkflowBinding, AnalysisEnv } from "../operations.ts";
 import type { AiRunKind } from "../api/admin/types/ai-runs-admin.ts";
-import { D1SecRepository } from "../domains/filing-analysis/sec/d1.ts";
+import { D1SecRepository } from "../agents/company/earnings/sec/d1.ts";
 import type { TaskContext, TaskImplementation, TaskOutcome } from "./tasks.ts";
 import { driveWorkflow, failedInputOutcome } from "./workflow-task.ts";
 import { researchSearchConfigured } from "../ai/web-search/research-search.ts";
-import { runFingerprint, VALUATION_VERSION } from "../domains/valuation/workflow.ts";
-import { buildValuationInput } from "../domains/valuation/input.ts";
-import { methodChangeHeldBack } from "../domains/valuation/reassess.ts";
-import { readValuationCompanyInputs } from "../domains/valuation/curated.ts";
-import { ValuationStore } from "../domains/valuation/store.ts";
+import { runFingerprint, VALUATION_VERSION } from "../agents/company/valuation/workflow.ts";
+import { buildValuationInput } from "../agents/company/valuation/input.ts";
+import { methodChangeHeldBack } from "../agents/company/valuation/reassess.ts";
+import { readValuationCompanyInputs } from "../agents/company/valuation/curated.ts";
+import { ValuationStore } from "../agents/company/valuation/store.ts";
 
 const MINUTE = 60_000;
 const until = (at: string, now: Date) => Math.max(MINUTE, Date.parse(at) - now.getTime());

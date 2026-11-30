@@ -1,5 +1,5 @@
-import { FUNDAMENTAL_METRIC_CATALOG } from "../domains/financials/fundamental-metric-catalog.ts";
-import type { FlowMetric } from "../domains/financials/business-flow-contract.ts";
+import { FUNDAMENTAL_METRIC_CATALOG } from "../foundation/financials/fundamental-metric-catalog.ts";
+import type { FlowMetric } from "../foundation/financials/business-flow-contract.ts";
 import type { CapitalMetric, DerivedMetric, FindingBaseRef, FindingRef, FindingView, ReportHighlights, StatementHighlight } from "./findings-contract.ts";
 import { proseNumbers, resolveEvidence, type FindingData, type ResolvedEvidence } from "./findings-runtime.ts";
 import { multiple, type Locale } from "./locale.ts";

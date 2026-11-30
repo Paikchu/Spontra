@@ -1,18 +1,24 @@
-import { publicResearchLoader } from "../../domains/public-research/generation.ts";
+import { createPublicResearchLoader, publicResearchStageSchema } from "../../agents/market/shared/index.ts";
+import { MACRO_RESEARCH_STRATEGY } from "../../agents/market/macro/index.ts";
+import { INDUSTRY_RESEARCH_STRATEGY } from "../../agents/market/industry/index.ts";
 import { Agent } from "agents";
 import type { AnalysisEnv } from "../../operations.ts";
 import { withRuns, type RunKind } from "./binding.ts";
 import { invoke, type Journal, type RunState, type RunStatus, type StepRecord } from "./engine.ts";
 import { RUN_TASKS } from "./tasks.ts";
-import { companyPolicyEnvironment } from "../../domains/financials/data/company-policy.ts";
+import { companyPolicyEnvironment } from "../../foundation/financials/data/company-policy.ts";
 import { PiHost, type PiLoader } from "../pi/host.ts";
 import { piModelIds } from "../pi/model.ts";
 import type { PiRuns } from "../pi/runs.ts";
-import { filingLoader, type FilingSpec } from "../../domains/filing-analysis/recipe.ts";
+import { filingLoader, type FilingSpec } from "../../agents/company/earnings/index.ts";
 import { BUSY_RECHECK_MS, isBusy, lostWake } from "./wakes.ts";
-import { valuationLoader } from "../../domains/valuation/workflow.ts";
-import { treeLoader } from "../../domains/business-map/tree/workflow.ts";
-import { publicResearchStageSchema } from "../../domains/public-research/checkpoint.ts";
+import { valuationLoader } from "../../agents/company/valuation/index.ts";
+import { treeLoader } from "../../agents/company/business/index.ts";
+
+const publicResearchLoader = createPublicResearchLoader({
+  macro: MACRO_RESEARCH_STRATEGY,
+  industry: INDUSTRY_RESEARCH_STRATEGY,
+});
 
 type RunRow = { kind: RunKind; id: string; params: string; created_at: number; status: RunStatus; error: string | null; output: string | null };
 /** What a connected client (the admin, a chat) sees of the run, kept current with every wake. */

@@ -9,7 +9,7 @@ import { CALLS_PER_TURN } from "../tool-loop.ts";
 import { runTool, toolSchema, type AnyTool, type ToolOutcome } from "../tools/registry.ts";
 import { NATIVE_SEARCH_INSTRUCTION } from "../web-search/native.ts";
 import { DeepSeekWebProvider } from "../web-search/deepseek.ts";
-import { SEC_DOMAIN } from "../../domains/sec-archive/sec-sources.ts";
+import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "../runs/usage.ts";
 import { listEndpoints } from "./endpoints.ts";
 import { PI_PROVIDER, installPiModels, piModels, piThinkingLevel } from "./model.ts";

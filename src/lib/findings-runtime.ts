@@ -1,20 +1,20 @@
 import { z } from "zod";
-import { FLOW_METRICS, type BusinessFlowQuarter, type FlowMetric } from "../domains/financials/business-flow-contract.ts";
-import { FUNDAMENTAL_METRIC_CATALOG, FUNDAMENTAL_METRIC_LABEL_ZH } from "../domains/financials/fundamental-metric-catalog.ts";
-import type { FundamentalMetricKey, FundamentalsUnavailableReason, PublicFundamentalPoint, PublicFundamentalSeries } from "../domains/financials/fundamentals-contract.ts";
+import { FLOW_METRICS, type BusinessFlowQuarter, type FlowMetric } from "../foundation/financials/business-flow-contract.ts";
+import { FUNDAMENTAL_METRIC_CATALOG, FUNDAMENTAL_METRIC_LABEL_ZH } from "../foundation/financials/fundamental-metric-catalog.ts";
+import type { FundamentalMetricKey, FundamentalsUnavailableReason, PublicFundamentalPoint, PublicFundamentalSeries } from "../foundation/financials/fundamentals-contract.ts";
 import { DERIVED_METRICS, EVENT_FIELDS, type AnalysisFinding, type CapitalMetric, type DerivedMetric, type EventField, type FindingEvidence, type FindingLead, type FindingPassage, type FindingRef, type FindingSpan, type FindingWatch, type FindingsPublication } from "./findings-contract.ts";
-import type { EventsPublication } from "../domains/financials/events-contract.ts";
-import type { PeersPublication } from "../domains/business-map/peers-contract.ts";
-import { alignedPeerQuarter } from "../domains/business-map/peers-runtime.ts";
-import type { BalanceSheet, CashFlowStatement, PublicCapitalStructure, RpoDisclosure } from "../domains/financials/capital-structure-contract.ts";
-import type { RevenueHistory, RevenueHistoryNode } from "../domains/financials/revenue-history-contract.ts";
-import type { LensDocument } from "../domains/publishing/lens-contract.ts";
-import { lensDocumentSchemaFor } from "../domains/publishing/lens/schema.ts";
-import { DEBT_DUE_12M_REF, scheduleBucketAt, scheduleBucketLabel, scheduleTotalAt } from "../domains/financials/schedules.ts";
+import type { EventsPublication } from "../agents/company/earnings/sec-events/events-contract.ts";
+import type { PeersPublication } from "../agents/company/business/peers-contract.ts";
+import { alignedPeerQuarter } from "../agents/company/business/peers-runtime.ts";
+import type { BalanceSheet, CashFlowStatement, PublicCapitalStructure, RpoDisclosure } from "../foundation/financials/capital-structure-contract.ts";
+import type { RevenueHistory, RevenueHistoryNode } from "../foundation/financials/revenue-history-contract.ts";
+import type { LensDocument } from "../foundation/publishing/lens-contract.ts";
+import { lensDocumentSchemaFor } from "../foundation/publishing/lens/schema.ts";
+import { DEBT_DUE_12M_REF, scheduleBucketAt, scheduleBucketLabel, scheduleTotalAt } from "../foundation/financials/schedules.ts";
 import type { Locale } from "./locale.ts";
-import { TICKER_PATTERN } from "../domains/financials/runtime/policy.ts";
-import { balanceSheetFinancingFacts, NET_DEBT_FORMULA, NET_DEBT_LABEL, operatingExpenseNetDebt } from "../domains/valuation/runtime/lease-basis.ts";
-import { resolveRpoWindows } from "../domains/financials/rpo.ts";
+import { TICKER_PATTERN } from "../foundation/financials/runtime/policy.ts";
+import { balanceSheetFinancingFacts, NET_DEBT_FORMULA, NET_DEBT_LABEL, operatingExpenseNetDebt } from "../agents/company/valuation/runtime/lease-basis.ts";
+import { resolveRpoWindows } from "../foundation/financials/rpo.ts";
 
 /* ---------- Schema ---------- */
 

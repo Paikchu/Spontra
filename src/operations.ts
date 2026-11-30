@@ -7,18 +7,22 @@ import { readModelContent, parseModelJson, SecModelOutputError } from "./ai/mode
 import { SecModelHttpError, type ModelRequestOptions } from "./ai/model-recovery.ts";
 export { readModelContent } from "./ai/model-stream.ts";
 export { SecModelHttpError } from "./ai/model-recovery.ts";
-import { fiscalPeriodKey, fiscalPeriodsFromCompanyFacts } from "./domains/filing-analysis/sec/fiscal-period.ts";
-import { fiscalPeriodsInSequence } from "./domains/filing-analysis/sec/fiscal-sequence.ts";
+import { fiscalPeriodKey, fiscalPeriodsFromCompanyFacts } from "./agents/company/earnings/sec/fiscal-period.ts";
+import { fiscalPeriodsInSequence } from "./agents/company/earnings/sec/fiscal-sequence.ts";
 import {
   discoverSecTicker,
-} from "./domains/filing-analysis/sec/pipeline.ts";
-import { D1SecRepository } from "./domains/filing-analysis/sec/d1.ts";
-import { cleanSecTicker, type SecFiling, type SecFilingFeed } from "./domains/filing-analysis/sec/sec.ts";
-import { normalizeCompanyFacts } from "./domains/filing-analysis/sec/history.ts";
-import { edgarListings, type EdgarListings } from "./domains/sec-archive";
-import { publishSecFundamentals } from "./domains/financials/fundamentals/refresh.ts";
+} from "./agents/company/earnings/sec/pipeline.ts";
+import { D1SecRepository } from "./agents/company/earnings/sec/d1.ts";
+import { cleanSecTicker, type SecFiling, type SecFilingFeed } from "./agents/company/earnings/sec/sec.ts";
+import { normalizeCompanyFacts } from "./agents/company/earnings/sec/history.ts";
+import { edgarListings, type EdgarListings } from "./foundation/sec-archive";
+import { publishSecFundamentals } from "./foundation/financials/fundamentals/refresh.ts";
 import { assertTrackedTicker, requireDb, type SecCronEnv } from "./core.ts";
-import type { AnalysisReadEnv } from "./api/public/router.ts";
+import type { FeatureDefaultsEnv } from "./foundation/policy/feature-settings.ts";
+export type AnalysisReadEnv = FeatureDefaultsEnv & {
+  /** The analysis database. Absent in a partially configured environment, which answers 503. */
+  DB?: D1Database;
+};
 import type { EventMessage, TaskMessage } from "./pipeline/messages.ts";
 import { outboxStatement } from "./pipeline/outbox.ts";
 import { endpointFor } from "./ai/pi/endpoints.ts";
@@ -26,7 +30,7 @@ import { reasoningEffort } from "./ai/pi/reasoning.ts";
 import { SEC_MODEL_EXECUTION_BUDGET_MS, SEC_MODEL_FIRST_RESPONSE_MS, SEC_MODEL_OUTPUT_TOKENS, SEC_FALLBACK_MODEL } from "./lib/retry-policy.ts";
 import type { AnalysisOperations, WorkflowJobUpdate } from "./lib/workflow-core.ts";
 import type { MarkdownConverter } from "./ai/web-search/page.ts";
-import type { MaterialFiling } from "./domains/filing-material/contract.ts";
+import type { MaterialFiling } from "./foundation/filing-material/contract.ts";
 
 type R2ObjectLike = { etag?: string; text(): Promise<string>; arrayBuffer(): Promise<ArrayBuffer> };
 type R2BucketLike = {

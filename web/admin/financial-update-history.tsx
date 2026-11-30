@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Check, Clock3, Refresh as LoaderCircle, Refresh as RefreshCw, Xmark as X } from "reicon-react";
-import type { FinancialMaintenanceTask } from "@/src/domains/financials/maintenance-contract";
+import type { FinancialMaintenanceTask } from "@/src/foundation/financials/maintenance-contract";
 
 export function financialDate(value: string): string {
   const date = new Date(value);

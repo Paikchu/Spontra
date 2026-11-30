@@ -1,4 +1,4 @@
-import { langOf } from "@/src/domains/publishing/translation-runtime";
+import { langOf } from "@/src/foundation/publishing/translation-runtime";
 import { messages, useLocale, type Locale } from "./";
 
 const m = messages({ zh: "Chinese" }, { zh: "中文原文" });

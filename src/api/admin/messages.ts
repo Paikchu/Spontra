@@ -1,6 +1,6 @@
 import type { AdminMessage, AdminMessages } from './types/admin-messages.ts';
-import type { Feature } from '../../domains/business-map/features-contract.ts';
-import { layersAbove } from '../../domains/business-map/features-runtime.ts';
+import type { Feature } from '../../foundation/policy/features-contract.ts';
+import { layersAbove } from '../../foundation/policy/features-runtime.ts';
 import type { EventMessage } from '../../pipeline/messages.ts';
 import type { EventType } from '../../pipeline/registry.ts';
 

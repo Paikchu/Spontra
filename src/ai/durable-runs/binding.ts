@@ -1,6 +1,6 @@
 import type { RunState } from "./engine.ts";
 import type { StoredPiSession } from "../pi/host.ts";
-import type { FilingSpec } from "../../domains/filing-analysis/recipe.ts";
+import type { FilingSpec } from "../../agents/company/earnings/recipe.ts";
 
 /** The run kinds, named by the env property each one is reached through. */
 export const RUN_BINDINGS = [

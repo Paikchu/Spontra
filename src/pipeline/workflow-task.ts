@@ -1,6 +1,6 @@
 import { recordFeatureFailure, TASK_FEATURE } from "../api/admin/messages.ts";
 import { NOT_TRACKED } from "../core.ts";
-import { D1SecRepository } from "../domains/filing-analysis/sec/d1.ts";
+import { D1SecRepository } from "../agents/company/earnings/sec/d1.ts";
 import type { AnalysisEnv } from "../operations.ts";
 import type { TaskMessage } from "./messages.ts";
 import type { TaskName } from "./registry.ts";

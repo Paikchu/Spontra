@@ -1,8 +1,8 @@
-import { TRANSLATION_VERSION, translationPlan, readSources } from "../domains/publishing/translation/translate.ts";
-import { D1SecRepository } from "../domains/filing-analysis/sec/d1.ts";
+import { TRANSLATION_VERSION, translationPlan, readSources } from "./translation/translate.ts";
+import { D1SecRepository } from "../agents/company/earnings/sec/d1.ts";
 import type { TaskImplementation, TaskOutcome } from "./tasks.ts";
 import { driveWorkflow, failedInputOutcome } from "./workflow-task.ts";
-import { translationScheduled } from "../domains/publishing/translation/scheduling.ts";
+import { translationScheduled } from "./translation/scheduling.ts";
 
 /** Completed runs that left exactly the same strings untranslated before the task stops asking (a string the model
  * cannot translate fails the same way each time); a change in what is untranslated starts over. */

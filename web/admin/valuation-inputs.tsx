@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { ValuationCompanyInputs } from '@/src/domains/valuation/contract';
+import type { ValuationCompanyInputs } from '@/src/agents/company/valuation/contract';
 import { adminApi, AdminApiError } from './admin-api';
 
 /** Tickers as the admin types them: separated by commas or spaces, upper-cased, a share class written with a dot. */

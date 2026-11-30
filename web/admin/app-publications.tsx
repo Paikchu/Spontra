@@ -6,12 +6,12 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/web/shared/
 import { NativeSelect, NativeSelectOption } from "@/web/shared/ui/native-select";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
-import type { PublicFilingDigest, PublicFilingDetail } from "@/src/domains/filing-analysis/filings-contract";
-import type { CompanyEvent, EventsResponse } from "@/src/domains/financials/events-contract";
-import type { ValuationEvidence, ValuationResponse, ValuationVersionRange } from "@/src/domains/valuation/contract";
-import type { CapitalResponse } from "@/src/domains/financials/capital-structure-contract";
-import type { BusinessFlowQuarter } from "@/src/domains/financials/business-flow-contract";
-import type { BusinessTree, TreeNode } from "@/src/domains/business-map/tree-contract";
+import type { PublicFilingDigest, PublicFilingDetail } from "@/src/agents/company/earnings/filings-contract";
+import type { CompanyEvent, EventsResponse } from "@/src/agents/company/earnings/sec-events/events-contract";
+import type { ValuationEvidence, ValuationResponse, ValuationVersionRange } from "@/src/agents/company/valuation/contract";
+import type { CapitalResponse } from "@/src/foundation/financials/capital-structure-contract";
+import type { BusinessFlowQuarter } from "@/src/foundation/financials/business-flow-contract";
+import type { BusinessTree, TreeNode } from "@/src/agents/company/business/tree-contract";
 import { ArtifactDocumentFrame } from "@/web/preview/ArtifactFrame";
 import "@/web/preview/article-preview.css";
 

@@ -1,8 +1,8 @@
-import type { FinancialMaintenanceCompany, FinancialMaintenanceTask } from '../../../domains/financials/maintenance-contract.ts';
-import type { CompleteFlowPublication } from '../../../domains/financials/complete-business-flow-contract.ts';
-import type { PublicBusinessFlow } from '../../../domains/financials/business-flow-contract.ts';
-import type { PublicCapitalStructure } from '../../../domains/financials/capital-structure-contract.ts';
-import type { Feature, Layer } from '../../../domains/business-map/features-contract.ts';
+import type { FinancialMaintenanceCompany, FinancialMaintenanceTask } from '../../../foundation/financials/maintenance-contract.ts';
+import type { CompleteFlowPublication } from '../../../foundation/financials/complete-business-flow-contract.ts';
+import type { PublicBusinessFlow } from '../../../foundation/financials/business-flow-contract.ts';
+import type { PublicCapitalStructure } from '../../../foundation/financials/capital-structure-contract.ts';
+import type { Feature, Layer } from '../../../foundation/policy/features-contract.ts';
 import type { AiRunKind, AiRunStep } from './ai-runs-admin.ts';
 /**
  * How far one run in flight got: a report job's stage (`report`, no step log), or the steps a model run entered,

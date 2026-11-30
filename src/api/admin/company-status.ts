@@ -1,5 +1,5 @@
 import { COMPANY_LAYER_STATUS_LABELS, type BusinessMapCompany, type BusinessMapCompanies, type CompanyLayerStatus, type CompanyLayerStatusCode } from './types/business-map-admin.ts';
-import type { Layer } from '../../domains/business-map/features-contract.ts';
+import type { Layer } from '../../foundation/policy/features-contract.ts';
 
 type CompanyState = Pick<BusinessMapCompany, 'dataEnabled' | 'task' | 'collection' | 'publication' | 'features'>;
 type GenerationState = Pick<BusinessMapCompanies, 'automaticCollection' | 'generation'>;

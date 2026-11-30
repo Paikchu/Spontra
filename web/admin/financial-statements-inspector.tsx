@@ -1,8 +1,8 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowDown2 as ChevronDown, FileText, Refresh as LoaderCircle, Maximize2, Search, Xmark as X } from "reicon-react";
-import type { DisclosureAuditSummary } from "@/src/domains/financials/disclosure-audit-contract";
-import type { FinancialStatements, StatementCell, StatementTable } from "@/src/domains/financials/runtime/financial-statements";
+import type { DisclosureAuditSummary } from "@/src/foundation/financials/disclosure-audit-contract";
+import type { FinancialStatements, StatementCell, StatementTable } from "@/src/foundation/financials/runtime/financial-statements";
 import { adminApi, AdminApiError } from "./admin-api";
 import { classifyStatementCategory, STATEMENT_CATEGORY_LABELS, statementColumnLayout, statementUnitCaption, translateStatementLabel, type StatementCategory } from "./financial-statement-presentation";
 import "./financial-statements.css";

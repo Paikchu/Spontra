@@ -1,4 +1,4 @@
-import type { D1Like } from "../../domains/filing-analysis/sec/d1-support.ts";
+import type { D1Like } from "../../foundation/storage/d1-support.ts";
 import type { RetrievalData } from "./types.ts";
 export interface StoredResult { data: RetrievalData; fetchedAt: number; expiresAt: number }
 export interface SearchStore {

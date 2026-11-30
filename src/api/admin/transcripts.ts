@@ -1,6 +1,6 @@
 import type { AnalysisEnv } from '../../operations.ts';
 import { authenticateAdmin } from './auth.ts';
-import { listTranscripts, transcriptDetail } from '../../domains/filing-analysis/transcripts/library.ts';
+import { listTranscripts, transcriptDetail } from '../../agents/company/earnings/transcripts/library.ts';
 import {json} from './http.ts';
 export async function handleTranscriptAdminRequest(request:Request,env:AnalysisEnv):Promise<Response> {
   if(!await authenticateAdmin(request,env.REPORT_ADMIN_PASSWORD))return json({error:'请登录财报管理后台。'},401);

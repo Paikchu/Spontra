@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AdminMessage, AdminMessages } from "@/src/api/admin/types/admin-messages";
-import type { Feature } from "@/src/domains/business-map/features-contract";
+import type { Feature } from "@/src/foundation/policy/features-contract";
 import { adminApi } from "./admin-api";
 import { financialDate } from "./financial-update-history";
 import { Button } from "@/web/shared/ui/button";

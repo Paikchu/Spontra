@@ -1,7 +1,7 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { useState } from "react";
 import { Search } from "reicon-react";
-import type { FinancialMaintenanceMetric, FinancialMaintenancePeriod } from "@/src/domains/financials/maintenance-contract";
+import type { FinancialMaintenanceMetric, FinancialMaintenancePeriod } from "@/src/foundation/financials/maintenance-contract";
 import { displayFinancialValue } from "./financial-maintenance-state";
 import "./financial-quarter-summary.css";
 

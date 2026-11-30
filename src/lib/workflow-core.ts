@@ -1,7 +1,7 @@
 import type { StepContext } from "../ai/durable-runs/engine.ts";
-import { SEC_ANALYSIS_SCHEMA_VERSION } from "../domains/filing-analysis/sec/analysis.ts";
-import type { SecFiling } from "../domains/filing-analysis/sec/sec.ts";
-import { SEC_SUMMARY_VERSION } from "../domains/filing-analysis/sec/sec.ts";
+import { SEC_ANALYSIS_SCHEMA_VERSION } from "../agents/company/earnings/sec/analysis.ts";
+import type { SecFiling } from "../agents/company/earnings/sec/sec.ts";
+import { SEC_SUMMARY_VERSION } from "../agents/company/earnings/sec/sec.ts";
 import type { SecWorkflowParams } from "../core.ts";
 
 /**

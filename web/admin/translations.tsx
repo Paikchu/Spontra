@@ -2,7 +2,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Refresh as LoaderCircle, Refresh as RefreshCw, Search } from "reicon-react";
 import type { TranslationEntry, TranslationsAdmin, TranslationStarted } from "@/src/api/admin/types/translations-admin";
-import type { TranslatedResource } from "@/src/domains/publishing/translation-runtime";
+import type { TranslatedResource } from "@/src/foundation/publishing/translation-runtime";
 import { adminApi, AdminApiError } from "./admin-api";
 import { usePageActive } from "./admin-page";
 

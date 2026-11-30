@@ -1,15 +1,15 @@
-import { isOfferingForm, isProspectusSupplement, isProxyForm } from "../domains/financials/events-runtime.ts";
+import { isOfferingForm, isProspectusSupplement, isProxyForm } from "../agents/company/earnings/sec-events/events-runtime.ts";
 import { issuerDirectory, refreshListings } from "../lib/catalog/issuer-directory.ts";
-import { secArchiveDocumentUrl, secArchiveRoot } from "../domains/sec-archive/sec-sources.ts";
-import { edgarListings } from "../domains/sec-archive";
+import { secArchiveDocumentUrl, secArchiveRoot } from "../foundation/sec-archive/sec-sources.ts";
+import { edgarListings } from "../foundation/sec-archive";
 import { archivedForm, collectedForm, reportedForm } from "./filing-forms.ts";
 import type { AnalysisEnv } from "../operations.ts";
-import { D1SecRepository } from "../domains/filing-analysis/sec/d1.ts";
+import { D1SecRepository } from "../agents/company/earnings/sec/d1.ts";
 import { knownCik } from "./identity.ts";
 import { outboxStatement } from "./outbox.ts";
 import { scopeTickers } from "./router.ts";
 import { scheduledAnalysisPauses } from "./scheduled-analysis.ts";
-import { requestFilingMaterial } from "../domains/filing-material";
+import { requestFilingMaterial } from "../foundation/filing-material";
 
 export const DISCOVERY_HEARTBEAT_KEY = "pipeline:discovery-heartbeat";
 export const DISCOVERY_STATE_PREFIX = "sec:discovery:v1:";

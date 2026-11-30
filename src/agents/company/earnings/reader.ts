@@ -1,0 +1,38 @@
+import { getMergedEarningsContext, getPublicFiling, getPublicFilingPage } from "./sec/public-api.ts";
+import { readEventsResponse } from "./sec-events/read.ts";
+import { readEventsPublication, trimEventsForRail } from "./sec-events/events-runtime.ts";
+import { readFilingImpact } from "./impact-publication.ts";
+import {
+  filingArtifactEnricher,
+  readEnrichedArtifactPreview,
+  readEnrichedFilingArtifact,
+  readEnrichedFilingArtifactEdition,
+} from "./artifact-reader.ts";
+
+export const earningsAgentReader = {
+  getMergedEarningsContext,
+  getPublicFiling,
+  getPublicFilingPage,
+  readEventsResponse,
+  readEventsPublication,
+  trimEventsForRail,
+  readFilingImpact,
+  filingArtifactEnricher,
+  readEnrichedFilingArtifact,
+  readEnrichedFilingArtifactEdition,
+  readEnrichedArtifactPreview,
+};
+
+export {
+  getMergedEarningsContext,
+  getPublicFiling,
+  getPublicFilingPage,
+  readEventsResponse,
+  readEventsPublication,
+  trimEventsForRail,
+  readFilingImpact,
+  filingArtifactEnricher,
+  readEnrichedFilingArtifact,
+  readEnrichedFilingArtifactEdition,
+  readEnrichedArtifactPreview,
+};

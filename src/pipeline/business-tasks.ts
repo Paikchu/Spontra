@@ -1,14 +1,14 @@
-import { BUSINESS_CLASSIFICATION_VERSION, linkInput, linksCacheKey } from "../domains/business-map/classification";
+import { BUSINESS_CLASSIFICATION_VERSION, linkInput, linksCacheKey } from "../agents/company/business/classification";
 import { STORAGE_SWEEP_VERSION, sweepStorage } from "../lib/storage/sweep.ts";
 import type { TaskImplementation, TaskOutcome } from "./tasks.ts";
 import { driveWorkflow, failedInputOutcome } from "./workflow-task.ts";
-import { D1SecRepository } from "../domains/filing-analysis/sec/d1.ts";
-import { BUSINESS_TAGS_VERSION, PEER_MATCH_VERSION } from "../domains/business-map/tags-runtime.ts";
-import { matchCompany } from "../domains/business-map/tags/match.ts";
-import { tagsCacheKey, tagsPlan, tagsSkipReason } from "../domains/business-map/tags/input.ts";
+import { D1SecRepository } from "../agents/company/earnings/sec/d1.ts";
+import { BUSINESS_TAGS_VERSION, PEER_MATCH_VERSION } from "../agents/company/business/tags-runtime.ts";
+import { matchCompany } from "../agents/company/business/tags/match.ts";
+import { tagsCacheKey, tagsPlan, tagsSkipReason } from "../agents/company/business/tags/input.ts";
 
-import { GUIDE_RULE_VERSION, generateBusinessGuide } from "../domains/business-map/guide/generate.ts";
-import { readBusinessMapDirectory } from "../domains/business-map/publication/store.ts";
+import { GUIDE_RULE_VERSION, generateBusinessGuide } from "../agents/company/business/guide/generate.ts";
+import { readBusinessMapDirectory } from "../agents/company/business/publication/store.ts";
 
 export const BUSINESS_TASKS = {
   "business-guide": {

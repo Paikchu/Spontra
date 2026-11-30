@@ -50,14 +50,14 @@ export function checkIssuerLiterals(file: string, source: string): string[] {
 }
 
 /**
- * Each outside address has one owning module: SEC EDGAR hosts in src/domains/sec-archive/sec-sources.ts, Yahoo Finance
- * in src/domains/financials/market/yahoo.ts and the public site in src/lib/site.ts. A string, template or
+ * Each outside address has one owning module: SEC EDGAR hosts in src/foundation/sec-archive/sec-sources.ts, Yahoo Finance
+ * in src/foundation/financials/market/yahoo.ts and the public site in src/lib/site.ts. A string, template or
  * regular expression naming one elsewhere fails, so a second copy of an endpoint, host check or origin cannot drift
  * from the first. XBRL taxonomy namespaces (xbrl.sec.gov) are identifiers, not addresses, and are not matched.
  */
 const ADDRESS_OWNERS: Array<{ pattern: RegExp; owner: string; name: string }> = [
-  { pattern: /(?<![\w.\\])(?:(?:www|data|efts)\\?\.)?sec\\?\.gov/i, owner: "src/domains/sec-archive/sec-sources.ts", name: "SEC address" },
-  { pattern: /finance\\?\.yahoo\\?\.com/i, owner: "src/domains/financials/market/yahoo.ts", name: "Yahoo Finance address" },
+  { pattern: /(?<![\w.\\])(?:(?:www|data|efts)\\?\.)?sec\\?\.gov/i, owner: "src/foundation/sec-archive/sec-sources.ts", name: "SEC address" },
+  { pattern: /finance\\?\.yahoo\\?\.com/i, owner: "src/foundation/financials/market/yahoo.ts", name: "Yahoo Finance address" },
   { pattern: /businessview\\?\.info|\.workers\\?\.dev/i, owner: "src/lib/site.ts", name: "site origin" },
 ];
 

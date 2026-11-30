@@ -1,4 +1,4 @@
-import type { StatementCell, StatementTable } from "../../src/domains/financials/runtime/financial-statements";
+import type { StatementCell, StatementTable } from "../../src/foundation/financials/runtime/financial-statements";
 
 export type StatementCategory = "balance" | "income" | "cashflow" | "other" | "notes";
 export const STATEMENT_CATEGORY_LABELS: Record<StatementCategory, string> = {

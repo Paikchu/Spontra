@@ -8,7 +8,7 @@ import { TASK_IMPLEMENTATIONS } from "../../pipeline/tasks.ts";
 import { failedInputKey } from "../../pipeline/workflow-task.ts";
 import { authenticateAdmin } from "./auth.ts";
 import { DISCOVERY_HEARTBEAT_KEY } from "../../pipeline/discovery.ts";
-import { TICKER_PATTERN } from "../../domains/financials/runtime/policy.ts";
+import { TICKER_PATTERN } from "../../foundation/financials/runtime/policy.ts";
 import { json } from "./http.ts";
 
 const LOG_COLUMNS = "id, message_id AS messageId, cause_id AS causeId, kind, name, ticker, outcome, detail, created_at AS createdAt";

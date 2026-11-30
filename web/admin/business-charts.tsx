@@ -1,8 +1,8 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { useEffect, useRef, useState } from 'react';
 import type { BusinessMapCharts } from '@/src/api/admin/types/business-map-admin';
-import { FLOW_METRICS, type BusinessFlowQuarter, type FlowAmount, type FlowMetric } from '@/src/domains/financials/business-flow-contract';
-import type { CapitalLine, CapitalQuarter } from '@/src/domains/financials/capital-structure-contract';
+import { FLOW_METRICS, type BusinessFlowQuarter, type FlowAmount, type FlowMetric } from '@/src/foundation/financials/business-flow-contract';
+import type { CapitalLine, CapitalQuarter } from '@/src/foundation/financials/capital-structure-contract';
 import { adminApi, AdminApiError } from './admin-api';
 
 type Chart = 'profit' | 'cash' | 'balance';

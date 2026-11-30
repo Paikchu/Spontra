@@ -30,8 +30,8 @@
   },
   "files": [
     "worker-configuration.d.ts",
-    "src/domains/publishing/artifact/text-modules.d.ts",
-    "src/domains/filing-material/pdfjs-text.d.ts"
+    "src/foundation/publishing/artifact/text-modules.d.ts",
+    "src/foundation/filing-material/pdfjs-text.d.ts"
   ],
   "include": [
     "scripts/**/*.ts",

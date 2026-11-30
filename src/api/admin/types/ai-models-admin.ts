@@ -2,11 +2,8 @@
  * The admin's model settings: which DeepSeek model and effort each AI tool of Spontra Analysis uses. A tool without a stored
  * choice follows the deployment default (`SEC_ANALYSIS_MODEL` / `SEC_REASONING_MODEL` and the tool's built-in effort).
  */
-export const AI_MODELS = ["deepseek-flash", "deepseek-v4-pro"] as const;
-export type AiModel = typeof AI_MODELS[number];
-/** A requested thinking level. The model config turns it into that model's own `reasoning_effort`. */
-export const AI_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
-export type AiEffort = typeof AI_EFFORTS[number];
+import { AI_MODELS, AI_EFFORTS, type AiModel, type AiEffort } from "../../../ai/models.ts";
+export { AI_MODELS, AI_EFFORTS, type AiModel, type AiEffort };
 
 export type AiToolModelRow = {
   tool: string;

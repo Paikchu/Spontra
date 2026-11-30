@@ -1,5 +1,5 @@
 import "./frame.css";
-import { ARTIFACT_ATTRIBUTES, ARTIFACT_ELEMENTS, type ArtifactFrameMessage } from "@/src/domains/publishing/artifact-contract";
+import { ARTIFACT_ATTRIBUTES, ARTIFACT_ELEMENTS, type ArtifactFrameMessage } from "@/src/foundation/publishing/artifact-contract";
 
 /**
  * The artifact frame (docs/analysis-html-artifact.md §8). The page loads it with sandbox="allow-scripts" and no

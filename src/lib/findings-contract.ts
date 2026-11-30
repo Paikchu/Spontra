@@ -1,9 +1,9 @@
-import type { FlowMetric } from "../domains/financials/business-flow-contract.ts";
-import type { ExplainerClaim, ExplainerSource } from "../domains/business-map/explainer-contract.ts";
-import type { FundamentalMetricKey } from "../domains/financials/fundamentals-contract.ts";
-import type { LensDocument } from "../domains/publishing/lens-contract.ts";
-import type { ScheduleKind } from "../domains/financials/capital-structure-contract.ts";
-import type { PeersPublication } from "../domains/business-map/peers-contract.ts";
+import type { FlowMetric } from "../foundation/financials/business-flow-contract.ts";
+import type { ExplainerClaim, ExplainerSource } from "../agents/company/business/explainer-contract.ts";
+import type { FundamentalMetricKey } from "../foundation/financials/fundamentals-contract.ts";
+import type { LensDocument } from "../foundation/publishing/lens-contract.ts";
+import type { ScheduleKind } from "../foundation/financials/capital-structure-contract.ts";
+import type { PeersPublication } from "../agents/company/business/peers-contract.ts";
 
 /**
  * What an analyst (a model, or a person until the model runs) says deserves attention in a

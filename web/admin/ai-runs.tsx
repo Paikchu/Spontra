@@ -2,9 +2,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useEffect, useRef, useState } from "react";
 import { Refresh as LoaderCircle, Refresh as RefreshCw } from "reicon-react";
 import type { AiCompanyDetail, AiRun, AiRunKind, AiRunStarted, AiRunStatus, AiVersionDetail } from "@/src/api/admin/types/ai-runs-admin";
-import type { BusinessExplainer } from "@/src/domains/business-map/explainer-contract";
-import type { BusinessTree, TreeNode } from "@/src/domains/business-map/tree-contract";
-import type { ValuationPublication } from "@/src/domains/valuation/contract";
+import type { BusinessExplainer } from "@/src/agents/company/business/explainer-contract";
+import type { BusinessTree, TreeNode } from "@/src/agents/company/business/tree-contract";
+import type { ValuationPublication } from "@/src/agents/company/valuation/contract";
 import { adminApi, AdminApiError } from "./admin-api";
 import { completeRequestId, pendingRequestId } from "./financial-maintenance-state";
 import "./ai-runs.css";

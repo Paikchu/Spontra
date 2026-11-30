@@ -27,19 +27,29 @@
 
 本仓库只构建与部署 **1 个 Cloudflare Worker（`spontra-analysis`）**，由根目录 `wrangler.jsonc` 统一管理（同时托管 API、Cron/Queues/Durable Objects 与 `dist/` 静态资源）。iOS 客户端在独立仓库 `SpontraApp` 维护。
 
+核心代码采用 **4 层智能体团队（10 Agent：5 个活跃 + 5 个规划骨架） + 基础设施底座 + 统一对外接口层** 结构：
+
 ```text
 wrangler.jsonc        唯一的 Worker 配置（spontra-analysis）
 vite.config.ts        统一构建 web/ 到 dist/
 migrations/           D1 数据库迁移 SQL（按编号顺序追加）
 src/
   index.ts / worker.ts  唯一 Worker 入口与路由分发
-  api/public/         面向 iOS 的只读 API（/api/business/v1/*）与签名预览宿主
-  api/admin/          运维后台 API（/api/admin/*）与 Cloudflare Access JWT 校验
-  pipeline/           事件驱动流水线（任务注册、事件路由、队列消费、定时发现）
-  domains/            8 个垂直业务域（sec-archive / filing-material / financials /
-                      filing-analysis / business-map / valuation / public-research / publishing）
-  ai/                 Pi 运行时、TaskRunner DO、工具循环与模型调用底座
-  lib/                无业务耦合的通用工具与基础类型
+  interface/            统一对外接口层：直连进程内读服务，承载 /api/business/v1/*、
+                        /api/profile/v1/*、MapReads (/api/v1/*) 与签名预览宿主
+  api/admin/            运维后台 API（/api/admin/*）与 Cloudflare Access JWT 校验
+  agents/               4 层智能体团队（registry.ts + 各 Agent manifest/reader/index）
+    company/            公司层：business（活跃）、valuation（活跃）、
+                        earnings（活跃，含全量 SEC 披露/8-K/Form 4）、events（规划骨架）
+    market/             宏观与行业层：shared（共用内核）、industry（活跃）、
+                        macro（活跃）、capital-flow（规划骨架）
+    user/               用户私有层（按用户隔离）：portfolio-risk（规划骨架）、chat（规划骨架）
+    rsi/                自我进化层：evolution（规划骨架）
+  foundation/           非 Agent 共享底座（storage / policy / auth / sec-archive /
+                        filing-material / financials / publishing）
+  pipeline/             事件驱动流水线（任务注册、事件路由、队列消费、定时发现、translation/）
+  ai/                   Pi 运行时、TaskRunner DO、工具循环与模型调用底座
+  lib/                  无业务耦合的通用工具与基础类型
 web/
   admin/              运维后台 React SPA
   preview/            签名报告预览壳与沙箱 iframe（/artifact-frame）
@@ -55,12 +65,12 @@ docs/                 架构说明、设计文档与运维指引
 
 ## 3. 代码与边界规范
 
-- **前后端边界**（由 `npm run check:boundary` 强制校验）：
-  - `src/` 禁止引用 `web/`。
-  - `web/` 引用 `src/` 时，仅允许 `import type` 或白名单中的纯浏览器契约。
-- **业务域与数据源边界**：
-  - 按业务领域放入 `src/domains/<domain>/`，不另设独立的顶层 `contracts/` 目录，类型契约内聚在所属模块内按需导出。
-  - `src/domains/sec-archive/` 是唯一允许访问 EDGAR 的模块；其他业务域只能从 D1/R2 归档读取数据。
+- **前后端与 Agent 团队边界**（由 `npm run check:boundary` 与 `validateAgentTeamRegistry()` 强制校验）：
+  - `src/` 禁止引用 `web/`；`web/` 引用 `src/` 仅允许 `import type` 或白名单中的纯浏览器契约。
+  - `src/foundation/` 禁止依赖 `src/agents/`、`src/interface/` 或 `src/api/`；`src/foundation/sec-archive/` 是唯一允许访问 EDGAR 的模块，其他模块只能从 D1/R2 归档读取数据。
+  - `src/agents/` 禁止依赖 `src/interface/` 或 `src/api/`；严格遵守单向分层依赖 `market → company → user → rsi`（禁止底层反向依赖高层），跨 Agent 的运行时值导入必须通过目标 Agent 的公共出口（`index.ts`、`manifest.ts`、`reader.ts`、`contract.ts` 或 `*-contract.ts`；仅 `market/{macro,industry} ↔ market/shared/*` 与 `market/shared/context.ts → market/industry/tag-exposure.ts` 除外）。
+  - `src/interface/` 禁止导入 `src/api/admin/` 或 `src/ai/`，且对 `src/agents/` 的运行时值导入必须通过各 Agent 的公共出口。
+  - 不另设独立的顶层 `contracts/` 目录，类型契约内聚在所属模块内按需导出。
   - 新增静态文案或 issuer 相关逻辑需符合 `check:i18n` 与 `check:issuer-literals` 规则。
 - **配置与安全**：
   - 禁止在代码或 `wrangler.jsonc` 中硬编码公司列表（统一以 D1 后台白名单与功能开关为准）。

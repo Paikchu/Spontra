@@ -1,13 +1,13 @@
-import { inspectGuides } from "../../domains/business-map/guide/qa.ts";
-import { publishRequest } from "../../domains/business-map/publication/contract.ts";
-import { publishBusinessMap, readBusinessMapDirectory, BusinessMapPublicationError } from "../../domains/business-map/publication/store.ts";
+import { inspectGuides } from "../../agents/company/business/guide/qa.ts";
+import { publishRequest } from "../../agents/company/business/publication/contract.ts";
+import { publishBusinessMap, readBusinessMapDirectory, BusinessMapPublicationError } from "../../agents/company/business/publication/store.ts";
 import { knownCik } from '../../pipeline/identity.ts';
 import { dataTickersFor } from '../../core.ts';
 import type { BusinessMapCharts, BusinessMapCompanies, BusinessMapCompany, BusinessMapDirectory, BusinessMapFlow, FeatureRunProgress } from './types/business-map-admin.ts';
 import type { AiRunKind } from './types/ai-runs-admin.ts';
-import { FEATURES, LAYER_REQUIRES, LAYERS, type Feature, type Layer } from '../../domains/business-map/features-contract.ts';
-import { isFeature, layersAbove } from '../../domains/business-map/features-runtime.ts';
-import { companyPolicyEnvironment, featureCompaniesFor, featureEnabled } from '../../domains/financials/data/company-policy.ts';
+import { FEATURES, LAYER_REQUIRES, LAYERS, type Feature, type Layer } from '../../foundation/policy/features-contract.ts';
+import { isFeature, layersAbove } from '../../foundation/policy/features-runtime.ts';
+import { companyPolicyEnvironment, featureCompaniesFor, featureEnabled } from '../../foundation/financials/data/company-policy.ts';
 import { writeFeatureSetting } from './feature-settings.ts';
 import { scheduledAnalysisPauses, setScheduledAnalysis } from '../../pipeline/scheduled-analysis.ts';
 import { AiRunStore } from '../../ai/runs/store.ts';
@@ -20,22 +20,22 @@ import type { AnalysisEnv } from '../../operations.ts';
 import { authenticateAdmin } from './auth.ts';
 import { listFinancialCompanies } from './financials.ts';
 import { FinancialMaintenanceStore, taskView, type MaintenanceRow } from './financial-maintenance-store.ts';
-import { flowForIssuer } from '../../domains/financials/data/publication.ts';
-import { publicFlowSchema } from '../../domains/financials/runtime/schema.ts';
-import { checkCompleteFlow, newestPair } from '../../domains/financials/runtime/completeness.ts';
-import { dataTickers, normalizeTicker } from "../../domains/financials/runtime/policy.ts";
+import { flowForIssuer } from '../../foundation/financials/data/publication.ts';
+import { publicFlowSchema } from '../../foundation/financials/runtime/schema.ts';
+import { checkCompleteFlow, newestPair } from '../../foundation/financials/runtime/completeness.ts';
+import { dataTickers, normalizeTicker } from "../../foundation/financials/runtime/policy.ts";
 
 import { emit } from '../../pipeline/outbox.ts';
-import { readCompletePublicationForTicker } from '../../domains/financials/data/publication.ts';
-import { readMapDerived } from '../../domains/financials/data/derived.ts';
-import { discoverDataIssuer } from '../../domains/financials/data/provider.ts';
-import { edgarListings } from '../../domains/sec-archive';
-import { D1SecRepository } from '../../domains/filing-analysis/sec/d1.ts';
+import { readCompletePublicationForTicker } from '../../foundation/financials/data/publication.ts';
+import { readMapDerived } from '../../foundation/financials/data/derived.ts';
+import { discoverDataIssuer } from '../../foundation/financials/data/provider.ts';
+import { edgarListings } from '../../foundation/sec-archive';
+import { D1SecRepository } from '../../agents/company/earnings/sec/d1.ts';
 import { issuerDirectory, primaryTicker, searchIssuers, securities, type IssuerEntry } from '../../lib/catalog/issuer-directory.ts';
 import { json } from "./http.ts";
-import { readValuationCompanyInputs, writeValuationCompanyInputs } from '../../domains/valuation/curated.ts';
-import { readFiscalFocus } from '../public/fiscal-periods.ts';
-import type { ValuationCompanyInputs } from '../../domains/valuation/contract.ts';
+import { readValuationCompanyInputs, writeValuationCompanyInputs } from '../../agents/company/valuation/curated.ts';
+import { readFiscalFocus } from '../../agents/company/earnings/index.ts';
+import type { ValuationCompanyInputs } from '../../agents/company/valuation/contract.ts';
 
 /** Forgets the failed inputs of a feature's tasks for a company, so a retry is not made to wait or refused. */
 async function clearFailures(db: D1Database, ticker: string, feature: Feature): Promise<void> {

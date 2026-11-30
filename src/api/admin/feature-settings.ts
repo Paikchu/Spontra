@@ -1,4 +1,4 @@
-import { FEATURES, LAYER_REQUIRES, type Feature, type Layer } from "../../domains/business-map/features-contract.ts";
+import { FEATURES, LAYER_REQUIRES, type Feature, type Layer } from "../../foundation/policy/features-contract.ts";
 
 /**
  * The admin's feature switches as stored (`business_feature_settings`). One

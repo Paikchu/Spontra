@@ -1,7 +1,7 @@
-import type { EdgarListings } from '../../domains/sec-archive';
-import { D1SecRepository } from '../../domains/filing-analysis/sec/d1.ts';
+import type { EdgarListings } from '../../foundation/sec-archive';
+import { D1SecRepository } from '../../agents/company/earnings/sec/d1.ts';
 import type { IssuerSuggestion } from '../../api/admin/types/business-map-admin.ts';
-import { canonicalTicker, TICKER_PATTERN } from '../../domains/financials/runtime/policy.ts';
+import { canonicalTicker, TICKER_PATTERN } from '../../foundation/financials/runtime/policy.ts';
 
 /**
  * EDGAR's exchange directory: every listed symbol with its issuer's name, exchange and CIK. It is the one source for

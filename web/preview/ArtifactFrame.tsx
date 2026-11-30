@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ArtifactFrameMessage, PublishedArtifact } from "@/src/domains/publishing/artifact-contract";
+import type { ArtifactFrameMessage, PublishedArtifact } from "@/src/foundation/publishing/artifact-contract";
 import { ArtifactLanguage } from "./ArtifactLanguage";
 
 const isDark = () => !document.documentElement.classList.contains("light");

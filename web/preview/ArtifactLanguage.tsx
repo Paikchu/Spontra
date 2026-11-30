@@ -1,5 +1,5 @@
 import { messages, useLocale, type Locale } from "@/web/shared/i18n/index";
-import type { PublishedArtifact } from "@/src/domains/publishing/artifact-contract";
+import type { PublishedArtifact } from "@/src/foundation/publishing/artifact-contract";
 
 const m = messages({
   chinese: "Chinese report",

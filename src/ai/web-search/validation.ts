@@ -1,4 +1,4 @@
-import { SEC_DOMAIN } from "../../domains/sec-archive/sec-sources.ts";
+import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
 import { WebSearchError, type ContentRequest, type SearchRequest } from "./types.ts";
 const invalid = () => { throw new WebSearchError("invalid_request"); };
 /** True for any page on EDGAR's hosts: a filing's text reaches an agent only from the SEC archive, never from the web. */

@@ -1,4 +1,4 @@
-import { SEC_DOMAIN } from "../../domains/sec-archive/sec-sources.ts";
+import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
 import { z } from "zod";
 import { WebSearchError, type ContentData, type ContentRequest, type SearchData, type SearchProvider, type SearchRequest } from "./types.ts";
 import { isEdgarUrl, normalizeContent, normalizeSearch, publicUrl } from "./validation.ts";

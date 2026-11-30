@@ -1,7 +1,7 @@
-import { featureTickersFor } from "./domains/financials/data/company-policy.ts";
-import type { Feature } from "./domains/business-map/features-contract.ts";
-import { allowData, aiIsEnabled, dataTickers, normalizeTicker, tickerList } from "./domains/financials/runtime/policy.ts";
-import { D1SecRepository } from "./domains/filing-analysis/sec/d1.ts";
+import { featureTickersFor } from "./foundation/financials/data/company-policy.ts";
+import type { Feature } from "./foundation/policy/features-contract.ts";
+import { allowData, aiIsEnabled, dataTickers, normalizeTicker, tickerList } from "./foundation/financials/runtime/policy.ts";
+import { D1SecRepository } from "./agents/company/earnings/sec/d1.ts";
 
 export type SecWorkflowBinding<T = SecWorkflowParams> = {
   create(options: { id: string; params: T }): Promise<{ id: string }>;
@@ -118,7 +118,7 @@ export async function handleSecAnalysisRequest(request: Request, env: SecCronEnv
   }
   if (!tracked(ticker, trackedTickers)) return Response.json({ error: "Ticker is not tracked" }, { status: 403 });
   try {
-    const { startFilingRuns } = await import("./domains/filing-analysis/start.ts");
+    const { startFilingRuns } = await import("./agents/company/earnings/start.ts");
     const result = await startFilingRuns(env as never, ticker, { requestedBy: "manual" });
     return Response.json({ status: "queued", ticker, mode, ...result }, { status: 202 });
   } catch (error) {

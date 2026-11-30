@@ -2,7 +2,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useEffect, useState } from 'react';
 import { Refresh as RefreshCw } from "reicon-react";
 import type { BusinessMapUsage, CompanyLayerStatus } from '@/src/api/admin/types/business-map-admin';
-import type { Layer } from '@/src/domains/business-map/features-contract';
+import type { Layer } from '@/src/foundation/policy/features-contract';
 import { adminApi, AdminApiError } from './admin-api';
 import { useOnReturn, usePageActive } from './admin-page';
 

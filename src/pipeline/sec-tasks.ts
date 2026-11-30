@@ -1,10 +1,10 @@
-import { readEventsPublication } from "../domains/financials/events-runtime.ts";
-import { refreshCompanyEvents, secAccessPaused } from "../domains/financials/events/workflow.ts";
-import { eventsCacheKey } from "../domains/financials/events/read.ts";
-import { refreshSecFundamentals } from "../domains/financials/fundamentals/refresh.ts";
+import { readEventsPublication } from "../agents/company/earnings/sec-events/events-runtime.ts";
+import { refreshCompanyEvents, secAccessPaused } from "../agents/company/earnings/sec-events/workflow.ts";
+import { eventsCacheKey } from "../agents/company/earnings/sec-events/read.ts";
+import { refreshSecFundamentals } from "../foundation/financials/fundamentals/refresh.ts";
 import { scheduledAnalysisAllowed } from "../core.ts";
-import { startFilingRuns } from "../domains/filing-analysis/start.ts";
-import { D1SecRepository } from "../domains/filing-analysis/sec/d1.ts";
+import { startFilingRuns } from "../agents/company/earnings/start.ts";
+import { D1SecRepository } from "../agents/company/earnings/sec/d1.ts";
 import type { TaskImplementation, TaskOutcome } from "./tasks.ts";
 
 const SECOND = 1000, MINUTE = 60 * SECOND;
