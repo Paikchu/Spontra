@@ -234,58 +234,25 @@ struct RootWorkspaceView: View {
 
             Spacer()
 
-            // 正中：公司页支持点击弹出原生自选速切菜单，宏观/行业点击打开侧边栏
-            if isCompany && !store.watchlistCompanies.isEmpty {
-                Menu {
-                    Section("切换自选公司") {
-                        ForEach(store.watchlistCompanies) { company in
-                            Button {
-                                guard company.ticker != currentTicker else { return }
-                                DesignTokens.selectionTick()
-                                store.selectCompany(company.ticker)
-                            } label: {
-                                if company.ticker == currentTicker {
-                                    Label("\(company.ticker) · \(company.displayName)", systemImage: "checkmark")
-                                } else {
-                                    Text("\(company.ticker) · \(company.displayName)")
-                                }
-                            }
-                        }
-                    }
-
-                    Divider()
-
-                    Button {
-                        store.companyLookupSheet = .search
-                    } label: {
-                        Label("搜索更多公司", systemImage: "magnifyingglass")
-                    }
-
-                    if canRefreshCompany {
-                        Button {
-                            DesignTokens.lightImpact()
-                            store.refreshCompany(ticker: currentTicker)
-                        } label: {
-                            Label("刷新当前公司", systemImage: "arrow.clockwise")
-                        }
-                    }
-                } label: {
-                    centerHeaderLabel(isCompany: true, currentTicker: currentTicker, headerTitle: headerTitle, showChevron: true)
-                }
-                .buttonStyle(LiquidGlassPressStyle())
-                .accessibilityLabel("当前公司：\(headerTitle)")
-                .accessibilityHint("轻点快速切换自选公司")
-            } else {
-                Button {
+            Button {
+                if isCompany {
+                    store.companyLookupSheet = .search
+                } else {
                     toggleSidebar(docked: docked)
-                } label: {
-                    centerHeaderLabel(isCompany: isCompany, currentTicker: currentTicker, headerTitle: headerTitle, showChevron: false)
                 }
-                .buttonStyle(LiquidGlassPressStyle())
-                .accessibilityLabel("当前页面：\(headerTitle)")
-                .accessibilityActions {
-                    if canRefreshCompany {
-                        Button("刷新") { store.refreshCompany(ticker: currentTicker) }
+            } label: {
+                centerHeaderLabel(isCompany: isCompany, currentTicker: currentTicker, headerTitle: headerTitle)
+            }
+            .buttonStyle(LiquidGlassPressStyle())
+            .accessibilityLabel(isCompany ? "当前公司：\(headerTitle)" : "当前页面：\(headerTitle)")
+            .accessibilityHint(isCompany ? "搜索并切换公司" : "切换侧边栏")
+            .contextMenu {
+                if canRefreshCompany {
+                    Button {
+                        DesignTokens.lightImpact()
+                        store.refreshCompany(ticker: currentTicker)
+                    } label: {
+                        Label("刷新当前公司", systemImage: "arrow.clockwise")
                     }
                 }
             }
@@ -325,8 +292,7 @@ struct RootWorkspaceView: View {
     private func centerHeaderLabel(
         isCompany: Bool,
         currentTicker: String,
-        headerTitle: String,
-        showChevron: Bool
+        headerTitle: String
     ) -> some View {
         HStack(spacing: 8) {
             if isCompany {
@@ -357,7 +323,7 @@ struct RootWorkspaceView: View {
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .lineLimit(1)
 
-            if showChevron {
+            if isCompany {
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
