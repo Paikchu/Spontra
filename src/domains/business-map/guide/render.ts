@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { sha256 } from "../../../lib/sha256.ts";
 import {
+  MOMENTUM_SIGNALS,
   OUTLOOK_SIGNALS,
   type BusinessMapCandidate,
   type BusinessMapDirectory,
@@ -14,6 +15,7 @@ const section = z.object({
   anchor: z.string().regex(/^[a-z][a-z0-9-]*$/),
   title: text,
   kind: z.enum([
+    "what-changed",
     "investment-impact",
     "outlook",
     "watch-list",
@@ -25,6 +27,7 @@ const section = z.object({
     "steps",
   ]),
   lead: statement,
+  peerIds: z.array(text).max(4).optional(),
   items: z.array(statement.extend({
     label: text,
     tag: z.string().trim().min(1).max(24).optional(),
@@ -33,6 +36,8 @@ const section = z.object({
 
 export const guideDraft = z.object({
   investmentRole: text.max(30),
+  momentumSignal: z.enum(MOMENTUM_SIGNALS),
+  momentumLabel: text.max(24),
   outlookSignal: z.enum(OUTLOOK_SIGNALS),
   outlookLabel: text.max(30),
   outlookHeadline: text.max(140),
@@ -42,7 +47,30 @@ export const guideDraft = z.object({
 
 export type GuideDraft = z.infer<typeof guideDraft>;
 export type GuideSource = BusinessMapDocument["sources"][number];
-export type RevenuePoint = { periodEnd: string; amount: number; yoyPct?: number | null; sourceIds?: string[] };
+export type RevenuePoint = {
+  periodEnd: string;
+  amount: number;
+  yoyPct?: number | null;
+  operatingIncome?: number | null;
+  opMarginPct?: number | null;
+  sourceIds?: string[];
+};
+export type GuidePeerBenchmark = {
+  id: string;
+  ticker: string;
+  segmentName: string;
+  periodEnd: string;
+  currency: string;
+  revenue: number;
+  yoyGrowthPct: number | null;
+  companyOpMarginPct: number | null;
+  companyCapexToRevPct: number | null;
+  forwardPe: number | null;
+  evToRevenue: number | null;
+  tier: "direct" | "partial" | "peer";
+  sector: string;
+  sourceId: string;
+};
 export type GuideBusiness = {
   businessId: string;
   title: string;
@@ -50,6 +78,15 @@ export type GuideBusiness = {
   revenueSharePct: number | null;
   yoyGrowthPct: number | null;
   qoqGrowthPct: number | null;
+  yoyAccelPts?: number | null;
+  operatingIncome?: number | null;
+  operatingIncomeYoyPct?: number | null;
+  operatingMarginPct?: number | null;
+  operatingMarginYoyPts?: number | null;
+  operatingIncomeSharePct?: number | null;
+  incrementalEbitContributionPct?: number | null;
+  margin100bpsAnnualEbitImpact?: number | null;
+  peerBenchmarks?: GuidePeerBenchmark[];
   history: RevenuePoint[];
 };
 export type DrawnBusiness = { entry: BusinessMapDirectory["businesses"][number]; document: BusinessMapDocument };
@@ -71,6 +108,7 @@ const formatMoneyCn = (amount: number, currency: string) => {
 };
 
 const formatDeltaPct = (pct: number) => `${pct > 0 ? "+" : ""}${pct.toFixed(1)}%`;
+const formatDeltaPts = (pts: number) => `${pts > 0 ? "+" : ""}${pts.toFixed(1)}pp`;
 
 export const guideCSS = `
 :root{color-scheme:light dark;--guide-canvas:#f3f5f2;--guide-ink:#13231f;--guide-secondary:#55685f;--guide-rule:color-mix(in srgb,#0b1f1a 11%,transparent);--guide-track:#e9efea;--guide-bar:#096b5f;--guide-raised:#e9efea;--guide-accent:#006f91;--guide-up:#096b5f;--guide-down:#a33d34;--guide-shift:#91501b}
@@ -86,14 +124,15 @@ export const guideCSS = `
 .business-guide .badges{display:flex;flex-wrap:wrap;align-items:center;gap:.45em;margin-bottom:.65em}
 .business-guide .badge{display:inline-flex;align-items:center;gap:.38em;font-size:.78em;font-weight:600;line-height:1.2;padding:.28em .7em;border-radius:999px;background:var(--guide-raised);color:var(--guide-ink)}
 .business-guide .badge-dot{width:.48em;height:.48em;border-radius:999px;background:currentColor;flex-shrink:0}
-.business-guide .badge.tone-positive{color:var(--guide-up);background:color-mix(in srgb,var(--guide-up) 14%,transparent)}
-.business-guide .badge.tone-mixed{color:var(--guide-shift);background:color-mix(in srgb,var(--guide-shift) 14%,transparent)}
-.business-guide .badge.tone-cautious{color:var(--guide-down);background:color-mix(in srgb,var(--guide-down) 14%,transparent)}
+.business-guide .badge.tone-positive,.business-guide .badge.mom-accelerating{color:var(--guide-up);background:color-mix(in srgb,var(--guide-up) 14%,transparent)}
+.business-guide .badge.tone-mixed,.business-guide .badge.mom-investing{color:var(--guide-shift);background:color-mix(in srgb,var(--guide-shift) 14%,transparent)}
+.business-guide .badge.tone-cautious,.business-guide .badge.mom-decelerating{color:var(--guide-down);background:color-mix(in srgb,var(--guide-down) 14%,transparent)}
+.business-guide .badge.mom-steady{color:var(--guide-accent);background:color-mix(in srgb,var(--guide-accent) 14%,transparent)}
 .business-guide .lead-thesis{font-size:1.02em;line-height:1.65;margin:.3em 0 .9em}
 .business-guide .kpi-strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75em 1em;padding:.75em 0;border-top:1px solid var(--guide-rule);border-bottom:1px solid var(--guide-rule);font-variant-numeric:tabular-nums}
 .business-guide .kpi-cell{display:flex;flex-direction:column;gap:.16em;min-width:0}
 .business-guide .kpi-label{font-size:.74em;color:var(--guide-secondary)}
-.business-guide .kpi-val{font-size:.98em;font-weight:650}
+.business-guide .kpi-val{font-size:.96em;font-weight:650}
 .business-guide .kpi-up,.business-guide .delta-up{color:var(--guide-up)}
 .business-guide .kpi-down,.business-guide .delta-down{color:var(--guide-down)}
 .business-guide section,.business-guide footer{border-top:1px solid var(--guide-rule);margin:1.35em 0 0;padding:1.05em 0 0;scroll-margin-top:.8em}
@@ -107,6 +146,15 @@ export const guideCSS = `
 .business-guide .watch-list li:first-child{border-top:0;padding-top:.1em}
 .business-guide .watch-title{display:flex;gap:.45em;align-items:baseline;font-weight:650}
 .business-guide .watch-title::before{content:counter(watch) ".";color:var(--guide-accent);font-variant-numeric:tabular-nums}
+.business-guide .peer-bench{margin-top:.95em;border:1px solid var(--guide-rule);border-radius:12px;overflow:hidden;font-variant-numeric:tabular-nums}
+.business-guide .peer-head{display:flex;justify-content:space-between;align-items:center;gap:.5em;padding:.52em .8em;background:color-mix(in srgb,var(--guide-raised) 70%,transparent);font-size:.76em;font-weight:600;color:var(--guide-secondary)}
+.business-guide .peer-row{padding:.6em .8em;border-top:1px solid var(--guide-rule);display:flex;flex-direction:column;gap:.24em}
+.business-guide .peer-row.is-self{background:color-mix(in srgb,var(--guide-accent) 7%,transparent)}
+.business-guide .peer-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:.35em .6em}
+.business-guide .peer-name{font-weight:650;font-size:.9em}
+.business-guide .peer-period{font-size:.75em;color:var(--guide-secondary)}
+.business-guide .peer-nums{display:flex;flex-wrap:wrap;gap:.28em .75em;font-size:.8em;color:var(--guide-secondary)}
+.business-guide .peer-nums strong{color:var(--guide-ink);font-weight:600}
 .business-guide .options{display:flex;flex-wrap:wrap;align-items:flex-start;gap:.45em;margin-top:.85em}
 .business-guide .options input{position:absolute;width:1px;height:1px;opacity:0}
 .business-guide .options label{font-size:.88em;font-weight:500;border:1px solid var(--guide-rule);border-radius:999px;padding:.34em .85em;cursor:pointer;min-height:36px;display:inline-flex;align-items:center}
@@ -127,8 +175,9 @@ export const guideCSS = `
 .business-guide .dive-body{padding:0 0 .75em;border-top:1px solid var(--guide-rule)}
 .business-guide .dive-body p{margin:.55em 0 0}
 .business-guide .series{margin-top:.85em;font-variant-numeric:tabular-nums}
-.business-guide .series-row{display:flex;justify-content:space-between;align-items:baseline;gap:.6em;font-size:.86em}
-.business-guide .series-meta{display:flex;align-items:baseline;gap:.5em}
+.business-guide .series-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:.3em .6em;font-size:.86em}
+.business-guide .series-meta{display:flex;flex-wrap:wrap;align-items:baseline;gap:.45em}
+.business-guide .opm-pill{font-size:.76em;color:var(--guide-secondary);background:var(--guide-raised);padding:.05em .42em;border-radius:999px}
 .business-guide .delta-up,.business-guide .delta-down{font-size:.82em;font-weight:600}
 .business-guide meter{appearance:none;-webkit-appearance:none;width:100%;height:5px;display:block;margin:.22em 0 .82em;border-radius:3px;overflow:hidden;background:var(--guide-track);accent-color:var(--guide-bar)}
 .business-guide meter::-webkit-meter-bar{height:5px;border:0;border-radius:3px;background:var(--guide-track)}
@@ -162,28 +211,50 @@ export async function renderBusiness(
   if (facts.revenue !== null) {
     kpis.push({ label: "最新季度营收", value: formatMoneyCn(facts.revenue, currency) });
   }
-  if (facts.revenueSharePct !== null) {
-    kpis.push({ label: "占总营收比", value: `${facts.revenueSharePct.toFixed(1)}%` });
-  }
-  if (facts.yoyGrowthPct !== null) {
+  const growthParts: string[] = [];
+  if (facts.yoyGrowthPct != null) growthParts.push(`${formatDeltaPct(facts.yoyGrowthPct)} 同比`);
+  if (facts.qoqGrowthPct != null) growthParts.push(`${formatDeltaPct(facts.qoqGrowthPct)} 环比`);
+  if (growthParts.length) {
+    const primaryDelta = facts.yoyGrowthPct ?? facts.qoqGrowthPct ?? 0;
     kpis.push({
-      label: "同比增速",
-      value: formatDeltaPct(facts.yoyGrowthPct),
-      tone: facts.yoyGrowthPct > 0 ? "kpi-up" : facts.yoyGrowthPct < 0 ? "kpi-down" : "",
+      label: "增长动量",
+      value: growthParts.join(" · "),
+      tone: primaryDelta > 0 ? "kpi-up" : primaryDelta < 0 ? "kpi-down" : "",
     });
   }
-  if (facts.qoqGrowthPct !== null) {
+  if (facts.operatingIncome != null) {
     kpis.push({
-      label: "环比变化",
-      value: formatDeltaPct(facts.qoqGrowthPct),
-      tone: facts.qoqGrowthPct > 0 ? "kpi-up" : facts.qoqGrowthPct < 0 ? "kpi-down" : "",
+      label: "分部营业利润",
+      value: formatMoneyCn(facts.operatingIncome, currency),
+      tone: facts.operatingIncome > 0 ? "kpi-up" : facts.operatingIncome < 0 ? "kpi-down" : "",
     });
   }
+  if (facts.operatingMarginPct != null) {
+    const marginDelta = facts.operatingMarginYoyPts != null ? ` (${formatDeltaPts(facts.operatingMarginYoyPts)})` : "";
+    kpis.push({
+      label: "营业利润率",
+      value: `${facts.operatingMarginPct.toFixed(1)}%${marginDelta}`,
+      tone: (facts.operatingMarginYoyPts ?? 0) > 0 ? "kpi-up" : (facts.operatingMarginYoyPts ?? 0) < 0 ? "kpi-down" : "",
+    });
+  }
+  const shareParts: string[] = [];
+  if (facts.revenueSharePct != null) shareParts.push(`营收 ${facts.revenueSharePct.toFixed(1)}%`);
+  if (facts.operatingIncomeSharePct != null) shareParts.push(`EBIT ${facts.operatingIncomeSharePct.toFixed(1)}%`);
+  if (shareParts.length) {
+    kpis.push({ label: "集团权重", value: shareParts.join(" · ") });
+  }
+  if (facts.margin100bpsAnnualEbitImpact != null && (facts.revenueSharePct ?? 0) >= 5) {
+    kpis.push({
+      label: "±100bps 利润弹性",
+      value: `年化 ±${formatMoneyCn(facts.margin100bpsAnnualEbitImpact, currency)}`,
+    });
+  }
+
   const kpiStrip = kpis.length
-    ? `<div class="kpi-strip">${kpis.map(k => `<div class="kpi-cell"><span class="kpi-label">${escape(k.label)}</span><span class="kpi-val${k.tone ? " " + k.tone : ""}">${k.value}</span></div>`).join("")}</div>`
+    ? `<div class="kpi-strip">${kpis.slice(0, 6).map(k => `<div class="kpi-cell"><span class="kpi-label">${escape(k.label)}</span><span class="kpi-val${k.tone ? " " + k.tone : ""}">${k.value}</span></div>`).join("")}</div>`
     : "";
 
-  const verdictBand = `<div class="verdict-band"><div class="badges"><span class="badge role">${escape(draft.investmentRole)}</span><span class="badge signal tone-${draft.outlookSignal}"><span class="badge-dot" aria-hidden="true"></span>${escape(draft.outlookLabel)}</span></div><p class="lead-thesis">${intro}</p>${kpiStrip}</div>`;
+  const verdictBand = `<div class="verdict-band"><div class="badges"><span class="badge role">${escape(draft.investmentRole)}</span><span class="badge mom-${draft.momentumSignal}">${escape(draft.momentumLabel)}</span><span class="badge signal tone-${draft.outlookSignal}"><span class="badge-dot" aria-hidden="true"></span>${escape(draft.outlookLabel)}</span></div><p class="lead-thesis">${intro}</p>${kpiStrip}</div>`;
 
   const anchors = new Set<string>(["sources"]);
   const sections = draft.sections.map(s => {
@@ -191,11 +262,13 @@ export async function renderBusiness(
     anchors.add(s.anchor);
     anchors.add(`heading-${s.anchor}`);
     if (s.kind === "comparison" && s.items.length < 2) throw new Error("Comparison needs two alternatives");
-    if (["steps", "payment", "deep-dive", "watch-list"].includes(s.kind) && !s.items.length) throw new Error("Missing guide items");
+    if (["steps", "payment", "deep-dive", "watch-list", "what-changed"].includes(s.kind) && !s.items.length) throw new Error("Missing guide items");
     if (s.kind === "revenue" && (!facts.history.length || facts.history.some(p => p.amount < 0))) throw new Error("No comparable revenue series");
 
     const lead = cited(s.lead);
     let body = "";
+    let peerBenchHtml = "";
+
     if (s.kind === "comparison") {
       const options = s.items.map((item, i) => {
         const id = `option-${s.anchor}-${i}`;
@@ -203,6 +276,31 @@ export async function renderBusiness(
         return `<input id="${id}" name="compare-${s.anchor}" type="radio"${i === 0 ? " checked" : ""}/><label for="${id}">${escape(item.label)}</label><article>${cited(item)}</article>`;
       }).join("");
       body = `<div class="options">${options}</div>`;
+
+      const availablePeers = facts.peerBenchmarks ?? [];
+      const selectedPeers = s.peerIds?.length
+        ? s.peerIds.map(id => availablePeers.find(p => p.id === id)).filter((p): p is GuidePeerBenchmark => !!p)
+        : availablePeers.filter(p => p.tier === "direct" || p.tier === "partial").slice(0, 3);
+      if (selectedPeers.length > 0) {
+        const selfNums: string[] = [];
+        if (facts.revenue !== null) selfNums.push(`营收 <strong>${formatMoneyCn(facts.revenue, currency)}</strong>`);
+        if (facts.yoyGrowthPct != null) selfNums.push(`同比 <strong>${formatDeltaPct(facts.yoyGrowthPct)}</strong>`);
+        if (facts.operatingMarginPct != null) selfNums.push(`分部OPM <strong>${facts.operatingMarginPct.toFixed(1)}%</strong>`);
+        const latestPeriodEnd = facts.history.at(-1)?.periodEnd ?? "";
+        const selfRow = `<div class="peer-row is-self"><div class="peer-top"><span class="peer-name">${escape(ticker)} · ${escape(facts.title)}</span><span class="peer-period">${escape(latestPeriodEnd)} · 当前标的</span></div><div class="peer-nums">${selfNums.map(n => `<span>${n}</span>`).join("")}</div></div>`;
+        const peerRows = selectedPeers.map(p => {
+          const hasSource = evidence.some(e => e.id === p.sourceId);
+          const cite = hasSource ? cited({ text: "", sourceIds: [p.sourceId] }) : "";
+          const nums: string[] = [`营收 <strong>${formatMoneyCn(p.revenue, p.currency)}</strong>`];
+          if (p.yoyGrowthPct != null) nums.push(`同比 <strong>${formatDeltaPct(p.yoyGrowthPct)}</strong>`);
+          if (p.companyOpMarginPct != null) nums.push(`公司OPM <strong>${p.companyOpMarginPct.toFixed(1)}%</strong>`);
+          if (p.forwardPe != null) nums.push(`远期P/E <strong>${p.forwardPe.toFixed(1)}x</strong>`);
+          else if (p.evToRevenue != null) nums.push(`EV/Rev <strong>${p.evToRevenue.toFixed(1)}x</strong>`);
+          const badge = p.tier === "direct" ? "直连同业" : p.tier === "partial" ? "相邻云/算力" : "同业对照";
+          return `<div class="peer-row"><div class="peer-top"><span class="peer-name">${escape(p.ticker)} · ${escape(p.segmentName)}${cite}</span><span class="peer-period">${escape(p.periodEnd)} · <span class="tag">${badge}</span></span></div><div class="peer-nums">${nums.map(n => `<span>${n}</span>`).join("")}</div></div>`;
+        }).join("");
+        peerBenchHtml = `<div class="peer-bench"><div class="peer-head"><span>同业归档硬数据对照</span><span>D1 SEC / 行情同口径</span></div>${selfRow}${peerRows}</div>`;
+      }
     } else if (s.kind === "deep-dive") {
       const items = s.items.map(item =>
         `<details class="dive-item"><summary><span>${escape(item.label)}</span></summary><div class="dive-body"><p>${cited(item)}</p></div></details>`,
@@ -230,11 +328,14 @@ export async function renderBusiness(
           const delta = p.yoyPct != null
             ? `<span class="${p.yoyPct >= 0 ? "delta-up" : "delta-down"}">${formatDeltaPct(p.yoyPct)} 同比</span>`
             : "";
-          return `<div class="series-row"><span>${escape(p.periodEnd)}${p.sourceIds ? cited({ text: "", sourceIds: p.sourceIds }) : ""}</span><span class="series-meta">${delta}<span>${formatMoneyCn(p.amount, currency)}</span></span></div><meter min="0" max="${max}" value="${p.amount}" aria-label="${escape(p.periodEnd)}"></meter>`;
+          const opm = p.opMarginPct != null
+            ? `<span class="opm-pill">OPM ${p.opMarginPct.toFixed(1)}%</span>`
+            : "";
+          return `<div class="series-row"><span>${escape(p.periodEnd)}${p.sourceIds ? cited({ text: "", sourceIds: p.sourceIds }) : ""}</span><span class="series-meta">${opm}${delta}<span>${formatMoneyCn(p.amount, currency)}</span></span></div><meter min="0" max="${max}" value="${p.amount}" aria-label="${escape(p.periodEnd)}"></meter>`;
         }).join("")}</div>`
       : "";
 
-    return `<section id="${s.anchor}" aria-labelledby="heading-${s.anchor}"><h2 id="heading-${s.anchor}">${escape(s.title)}</h2><p>${lead}</p>${body}${bars}</section>`;
+    return `<section id="${s.anchor}" aria-labelledby="heading-${s.anchor}"><h2 id="heading-${s.anchor}">${escape(s.title)}</h2><p>${lead}</p>${peerBenchHtml}${body}${bars}</section>`;
   }).join("");
 
   const sources = [...used.values()];
@@ -258,6 +359,13 @@ export async function renderBusiness(
       outlookSignal: draft.outlookSignal,
       outlookLabel: draft.outlookLabel,
       outlookHeadline: draft.outlookHeadline,
+      operatingIncome: facts.operatingIncome ?? null,
+      operatingMarginPct: facts.operatingMarginPct ?? null,
+      operatingMarginYoyPts: facts.operatingMarginYoyPts ?? null,
+      operatingIncomeSharePct: facts.operatingIncomeSharePct ?? null,
+      margin100bpsAnnualEbitImpact: facts.margin100bpsAnnualEbitImpact ?? null,
+      momentumSignal: draft.momentumSignal,
+      momentumLabel: draft.momentumLabel,
       documentId,
       bookmarks: draft.sections.length > 1 ? draft.sections.map(s => ({ anchor: s.anchor, title: s.title })) : [],
     },
@@ -270,6 +378,7 @@ export async function assembleGuide(
   periodEnd: string,
   currency: string,
   totalRevenue: number | null,
+  totalOperatingIncome: number | null,
   overview: string,
   drawn: DrawnBusiness[],
   companyOutlook?: BusinessMapDirectory["companyOutlook"],
@@ -281,6 +390,7 @@ export async function assembleGuide(
     overview,
     currency,
     totalRevenue,
+    ...(totalOperatingIncome !== null ? { totalOperatingIncome } : {}),
     defaultBusinessId: businesses[0]!.businessId,
     businesses,
     ...(companyOutlook ? { companyOutlook } : {}),

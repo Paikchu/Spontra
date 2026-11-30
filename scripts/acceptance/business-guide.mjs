@@ -25,6 +25,12 @@ if (directory.companyOutlook) {
   assert.ok(directory.companyOutlook.keyDrivers.length > 0);
   assert.ok(directory.companyOutlook.keyRisks.length > 0);
   assert.ok(directory.companyOutlook.watchItems.length > 0);
+  if (directory.companyOutlook.whatChanged) {
+    assert.ok(directory.companyOutlook.whatChanged.length > 0);
+  }
+  if (directory.companyOutlook.variantPerception !== undefined) {
+    assert.ok(directory.companyOutlook.variantPerception.length > 0);
+  }
 }
 assert.equal((await fetch(route(legacyTicker))).status, 404, "Legacy company should use the original map");
 await writeFile(join(output, "directory.json"), JSON.stringify(directory, null, 2));
@@ -36,6 +42,7 @@ try {
     assert.equal(doc.documentId, entry.documentId);
     assert.equal(doc.ticker, ticker);
     assert.ok(doc.sources.length > 0);
+    assert.equal(/十亿美元|十亿\s*USD/i.test(doc.html), false, `${entry.businessId} must use 亿美元/百万美元`);
     await writeFile(join(output, entry.businessId + ".json"), JSON.stringify(doc, null, 2));
     for (const [theme, fontSize] of [["light", 17], ["dark", 17], ["light", 25]]) {
       const page = await browser.newPage({ viewport: { width: 402, height: 874 }, colorScheme: theme });
@@ -57,6 +64,7 @@ try {
           await label.click();
           assert.ok(await label.evaluate(el => el.control.checked));
         }
+        const peerRows = await page.locator(".peer-row").count();
         const version = directory.publicationVersion;
         const filename = entry.businessId + "-" + theme + "-" + fontSize;
         await page.evaluate(() => scrollTo(0, 0));
@@ -65,7 +73,7 @@ try {
         const bottom = await page.evaluate(() => Math.abs(scrollY + innerHeight - document.documentElement.scrollHeight) <= 2 || document.documentElement.scrollHeight <= innerHeight);
         assert.ok(bottom, filename);
         await page.screenshot({ path: join(output, filename + "-end.png") });
-        checks.push({ businessId: entry.businessId, documentId: doc.documentId, version, theme, fontSize, bookmarks: entry.bookmarks.length, sources: doc.sources.length, investmentRole: entry.investmentRole ?? null, outlookSignal: entry.outlookSignal ?? null, bottom, htmlSHA256: createHash("sha256").update(doc.html).digest("hex") });
+        checks.push({ businessId: entry.businessId, documentId: doc.documentId, version, theme, fontSize, bookmarks: entry.bookmarks.length, sources: doc.sources.length, investmentRole: entry.investmentRole ?? null, momentumSignal: entry.momentumSignal ?? null, outlookSignal: entry.outlookSignal ?? null, yoyGrowthPct: entry.yoyGrowthPct ?? null, operatingMarginPct: entry.operatingMarginPct ?? null, peerRows, bottom, htmlSHA256: createHash("sha256").update(doc.html).digest("hex") });
       } finally { await page.close(); }
     }
   }
