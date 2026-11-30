@@ -6,7 +6,81 @@ import CoreGraphics
 struct CompanyFlowAPIResponse: Decodable {
     let status: String?
     let flow: PublicBusinessFlowDTO?
+    let reports: PublicBusinessFlowDTO?
     let history: RevenueHistoryDTO?
+
+    var allFlowQuarters: [BusinessFlowQuarterDTO] {
+        var byPeriod: [String: BusinessFlowQuarterDTO] = [:]
+        for quarter in reports?.quarters ?? [] {
+            byPeriod[quarter.periodEnd] = quarter
+        }
+        for quarter in flow?.quarters ?? [] {
+            byPeriod[quarter.periodEnd] = quarter
+        }
+        return byPeriod.values.sorted { $0.periodEnd > $1.periodEnd }
+    }
+}
+
+struct StatementPeriodTarget: Hashable, Sendable {
+    let periodEnd: String?
+    let fiscalYear: Int?
+    let fiscalQuarter: Int?
+
+    var normalizedPeriodEnd: String? {
+        guard let raw = periodEnd?.trimmingCharacters(in: .whitespacesAndNewlines),
+              raw.count >= 10 else { return nil }
+        return String(raw.prefix(10))
+    }
+
+    var hasCriteria: Bool {
+        normalizedPeriodEnd != nil || (fiscalYear != nil && fiscalQuarter != nil)
+    }
+
+    /// Matches a quarter in priority order:
+    /// 1) Exact ISO YYYY-MM-DD periodEnd
+    /// 2) Exact (fiscalYear, fiscalQuarter)
+    /// 3) Nearest periodEnd within ±14 calendar days
+    func match<T>(
+        in candidates: [T],
+        periodEnd: (T) -> String,
+        fiscalYear: (T) -> Int? = { _ in nil },
+        fiscalQuarter: (T) -> Int? = { _ in nil }
+    ) -> T? {
+        let targetDate = normalizedPeriodEnd
+        if let targetDate,
+           let exact = candidates.first(where: { String(periodEnd($0).prefix(10)) == targetDate }) {
+            return exact
+        }
+        if let fy = self.fiscalYear, let fq = self.fiscalQuarter,
+           let fiscalMatch = candidates.first(where: { fiscalYear($0) == fy && fiscalQuarter($0) == fq }) {
+            return fiscalMatch
+        }
+        if let targetDay = targetDate.flatMap(Self.dayNumber) {
+            let nearest = candidates.compactMap { item -> (T, Int)? in
+                guard let day = Self.dayNumber(String(periodEnd(item).prefix(10))) else { return nil }
+                let diff = abs(day - targetDay)
+                return diff <= 14 ? (item, diff) : nil
+            }.min { $0.1 < $1.1 }
+            return nearest?.0
+        }
+        return nil
+    }
+
+    private static func dayNumber(_ isoDate: String) -> Int? {
+        let parts = isoDate.split(separator: "-")
+        guard parts.count == 3,
+              let year = Int(parts[0]),
+              let month = Int(parts[1]),
+              let day = Int(parts[2]) else { return nil }
+        var comps = DateComponents()
+        comps.calendar = Calendar(identifier: .gregorian)
+        comps.timeZone = TimeZone(secondsFromGMT: 0)
+        comps.year = year
+        comps.month = month
+        comps.day = day
+        guard let date = comps.date else { return nil }
+        return Int(floor(date.timeIntervalSince1970 / 86_400))
+    }
 }
 
 struct RevenueHistoryDTO: Decodable {

@@ -9,6 +9,7 @@ struct CompanyStreamStageView: View {
 
     @State private var enabledCategories: Set<StreamFilterCategory> = [.reports, .management]
     @State private var selectedItem: CompanyStreamItem?
+    @State private var selectedEarningsItem: CompanyStreamItem?
     @State private var initialSheetDetail: FilingDetailAPIResponse?
     @State private var isLongReportSheet = false
     @State private var sheetDetent: PresentationDetent = .medium
@@ -144,6 +145,16 @@ struct CompanyStreamStageView: View {
             .presentationBackgroundInteraction(.disabled)
             .presentationContentInteraction(.scrolls)
         }
+        .fullScreenCover(item: $selectedEarningsItem, onDismiss: {
+            initialSheetDetail = nil
+        }) { item in
+            EarningsReportFullScreenView(
+                ticker: store.selectedTicker,
+                item: item,
+                initialDetail: initialSheetDetail
+            )
+            .environment(store)
+        }
         .onChange(of: store.currentStreamBlocks.count) { _, _ in
             openArticleIfRequested()
         }
@@ -156,8 +167,12 @@ struct CompanyStreamStageView: View {
         let cachedDetail = item.accessionNumber.flatMap {
             store.cachedFilingDetail(ticker: store.selectedTicker, accession: $0)
         }
-        let isLong = cachedDetail?.isLongReport ?? item.expectsLongReport
         initialSheetDetail = cachedDetail
+        if item.kind == .earningsReport {
+            selectedEarningsItem = item
+            return
+        }
+        let isLong = cachedDetail?.isLongReport ?? item.expectsLongReport
         isLongReportSheet = isLong
         if ProcessInfo.processInfo.arguments.contains("-expandArticle") {
             sheetDetent = .large
@@ -193,7 +208,7 @@ struct CompanyStreamStageView: View {
     }
 
     private func openArticleIfRequested() {
-        guard selectedItem == nil else { return }
+        guard selectedItem == nil && selectedEarningsItem == nil else { return }
         let args = ProcessInfo.processInfo.arguments
         let allItems = store.currentStreamBlocks.flatMap(\.items)
         if let idx = args.firstIndex(of: "-openAccession"), idx + 1 < args.count {
@@ -201,6 +216,11 @@ struct CompanyStreamStageView: View {
             if let match = allItems.first(where: { $0.accessionNumber == target }) {
                 selectItem(match)
             }
+            return
+        }
+        if args.contains("-openFirstEarnings"),
+           let first = allItems.first(where: { $0.kind == .earningsReport }) {
+            selectItem(first)
             return
         }
         if args.contains("-openFirstArticle"),
@@ -397,10 +417,177 @@ struct CompanyStreamStageView: View {
     }
 }
 
+private enum EarningsDetailTab: String, CaseIterable, Identifiable {
+    case report = "分析报告"
+    case statements = "财务报表"
+    var id: Self { self }
+}
+
+struct EarningsReportFullScreenView: View {
+    @Environment(SpontraStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .body) private var articleBodySize: CGFloat = 15
+
+    let ticker: String
+    let item: CompanyStreamItem
+    let initialDetail: FilingDetailAPIResponse?
+
+    @State private var activeTab: EarningsDetailTab = .report
+    @State private var detail: FilingDetailAPIResponse?
+    @State private var isLoadingArticle = false
+
+    @State private var flowResponse: CompanyFlowAPIResponse?
+    @State private var capitalResponse: CapitalAPIResponse?
+    @State private var revenueSegments: [String: [StatementRevenueSegment]] = [:]
+    @State private var isLoadingStatements = true
+    @State private var statementsAttempt = 0
+    @State private var statement: CompanyStatement = .profit
+    @State private var selectedPeriodEnd: String?
+    @State private var fallbackToLatest = false
+
+    init(
+        ticker: String,
+        item: CompanyStreamItem,
+        initialDetail: FilingDetailAPIResponse? = nil
+    ) {
+        self.ticker = ticker
+        self.item = item
+        self.initialDetail = initialDetail
+        _detail = State(initialValue: initialDetail)
+    }
+
+    private var resolvedPeriodTarget: StatementPeriodTarget {
+        StatementPeriodTarget(
+            periodEnd: item.periodEnd ?? detail?.filing?.reportBundle?.periodEnd,
+            fiscalYear: item.fiscalYear,
+            fiscalQuarter: item.fiscalQuarter
+        )
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                DesignTokens.Colors.canvas.ignoresSafeArea()
+
+                FilingReportBodyView(
+                    item: item,
+                    detail: detail,
+                    isLoadingArticle: isLoadingArticle,
+                    topPadding: 14,
+                    bodyFontSize: min(max(articleBodySize, 15), 28)
+                )
+                .opacity(activeTab == .report ? 1 : 0)
+                .allowsHitTesting(activeTab == .report)
+                .accessibilityHidden(activeTab != .report)
+
+                if activeTab == .statements {
+                    EarningsStatementsView(
+                        periodTarget: resolvedPeriodTarget,
+                        periodHeading: item.quarterHeading,
+                        flowResponse: flowResponse,
+                        capitalResponse: capitalResponse,
+                        revenueSegments: revenueSegments,
+                        isLoading: isLoadingStatements,
+                        statement: $statement,
+                        selectedPeriodEnd: $selectedPeriodEnd,
+                        fallbackToLatest: $fallbackToLatest,
+                        onRetry: { statementsAttempt += 1 }
+                    )
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if #available(iOS 26.0, *) {
+                        Button(role: .close) {
+                            dismiss()
+                        }
+                        .accessibilityLabel("关闭")
+                    } else {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("关闭")
+                    }
+                }
+
+                ToolbarItem(placement: .principal) {
+                    Picker("详情视图", selection: $activeTab) {
+                        ForEach(EarningsDetailTab.allCases) { tab in
+                            Text(tab.rawValue).tag(tab)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 220)
+                    .sensoryFeedback(.selection, trigger: activeTab)
+                }
+            }
+        }
+        .onAppear {
+            #if DEBUG
+            let args = ProcessInfo.processInfo.arguments
+            if let idx = args.firstIndex(of: "-detailTab"), idx + 1 < args.count,
+               args[idx + 1] == "statements" {
+                activeTab = .statements
+            }
+            if let idx = args.firstIndex(of: "-statement"), idx + 1 < args.count {
+                switch args[idx + 1] {
+                case "profit": statement = .profit
+                case "cash": statement = .cash
+                case "balance": statement = .balance
+                default: break
+                }
+            }
+            #endif
+        }
+        .task(id: item.id) {
+            detail = initialDetail
+            guard let accession = item.accessionNumber else {
+                isLoadingArticle = false
+                return
+            }
+            if detail == nil {
+                isLoadingArticle = true
+            }
+            let loaded = await store.loadFilingDetail(ticker: ticker, accession: accession)
+            guard !Task.isCancelled else { return }
+            if let loaded {
+                detail = loaded
+            }
+            isLoadingArticle = false
+        }
+        .task(id: "\(ticker)-\(item.id)-\(statementsAttempt)") {
+            await loadStatements()
+        }
+    }
+
+    private func loadStatements() async {
+        isLoadingStatements = true
+        async let flowTask = try? SpontraAPIClient.shared.fetchCompanyFlow(ticker: ticker)
+        async let capitalTask = try? SpontraAPIClient.shared.fetchCapitalStructure(ticker: ticker)
+
+        let (flowRes, capRes) = await (flowTask, capitalTask)
+        guard !Task.isCancelled else { return }
+        flowResponse = flowRes
+        capitalResponse = capRes
+        revenueSegments = StatementRevenueSegments.byPeriod(
+            flow: flowRes?.allFlowQuarters ?? [],
+            history: flowRes?.history?.quarters ?? []
+        )
+        isLoadingStatements = false
+    }
+}
+
 struct CompanyStreamDetailSheet: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var articleBodySize: CGFloat = 15
     let ticker: String
@@ -431,32 +618,13 @@ struct CompanyStreamDetailSheet: View {
         ZStack(alignment: .topLeading) {
             DesignTokens.Colors.canvas.ignoresSafeArea()
 
-            if isLoadingArticle {
-                VStack(spacing: 10) {
-                    ProgressView().tint(DesignTokens.Colors.techCyan)
-                    Text("正在加载线上文章...")
-                        .font(.footnote)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let artifact = detail?.artifact, let html = artifact.html, !html.isEmpty {
-                let sources = detail?.filing?.reportBundle?.sources ?? []
-                ArtifactWebView(
-                    html: html,
-                    css: artifact.css ?? "",
-                    lang: artifact.lang ?? "zh-CN",
-                    metaLine: item.metaLine,
-                    edgarUrl: detail?.filing?.edgarUrl ?? item.edgarUrl,
-                    sources: sources,
-                    reportVersionNumber: detail?.filing?.reportBundle?.version,
-                    isDark: colorScheme == .dark,
-                    topPadding: isExpanded ? 68 : 22,
-                    bodyFontSize: min(max(articleBodySize, 15), 28)
-                )
-                .ignoresSafeArea(edges: .bottom)
-            } else {
-                fallbackScrollContent
-            }
+            FilingReportBodyView(
+                item: item,
+                detail: detail,
+                isLoadingArticle: isLoadingArticle,
+                topPadding: isExpanded ? 68 : 22,
+                bodyFontSize: min(max(articleBodySize, 15), 28)
+            )
 
             // 全屏详情使用关闭按钮，半屏详情使用系统拖动条。
             Button {
@@ -495,6 +663,44 @@ struct CompanyStreamDetailSheet: View {
                 onLongReportResolved(loaded.isLongReport)
             }
             isLoadingArticle = false
+        }
+    }
+}
+
+private struct FilingReportBodyView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let item: CompanyStreamItem
+    let detail: FilingDetailAPIResponse?
+    let isLoadingArticle: Bool
+    let topPadding: CGFloat
+    let bodyFontSize: CGFloat
+
+    var body: some View {
+        if isLoadingArticle {
+            VStack(spacing: 10) {
+                ProgressView().tint(DesignTokens.Colors.techCyan)
+                Text("正在加载线上文章...")
+                    .font(.footnote)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let artifact = detail?.artifact, let html = artifact.html, !html.isEmpty {
+            let sources = detail?.filing?.reportBundle?.sources ?? []
+            ArtifactWebView(
+                html: html,
+                css: artifact.css ?? "",
+                lang: artifact.lang ?? "zh-CN",
+                metaLine: item.metaLine,
+                edgarUrl: detail?.filing?.edgarUrl ?? item.edgarUrl,
+                sources: sources,
+                reportVersionNumber: detail?.filing?.reportBundle?.version,
+                isDark: colorScheme == .dark,
+                topPadding: topPadding,
+                bodyFontSize: bodyFontSize
+            )
+            .ignoresSafeArea(edges: .bottom)
+        } else {
+            fallbackScrollContent
         }
     }
 
@@ -586,7 +792,7 @@ struct CompanyStreamDetailSheet: View {
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.top, isExpanded ? 68 : 22)
+            .padding(.top, topPadding)
             .padding(.bottom, 32)
         }
         .background(DesignTokens.Colors.canvas.ignoresSafeArea())
@@ -619,6 +825,7 @@ struct ArtifactWebView: UIViewRepresentable {
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
+        webView.underPageBackgroundColor = UIColor(DesignTokens.Colors.canvas)
         webView.scrollView.showsVerticalScrollIndicator = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.overrideUserInterfaceStyle = isDark ? .dark : .light
@@ -639,6 +846,7 @@ struct ArtifactWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
+        webView.underPageBackgroundColor = UIColor(DesignTokens.Colors.canvas)
         webView.overrideUserInterfaceStyle = isDark ? .dark : .light
         context.coordinator.loadIfNeeded(
             webView: webView,

@@ -780,6 +780,9 @@ struct CompanyStreamItem: Identifiable, Hashable, Sendable {
     var overallSignal: FilingOverallSignalDTO? = nil
     var highlights: [FilingHighlightDTO] = []
     var fallbackHeadline: String? = nil
+    var periodEnd: String? = nil
+    var fiscalYear: Int? = nil
+    var fiscalQuarter: Int? = nil
 }
 
 enum CompanyStreamBlock: Identifiable, Hashable, Sendable {

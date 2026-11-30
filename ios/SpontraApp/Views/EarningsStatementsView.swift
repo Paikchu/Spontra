@@ -1,19 +1,20 @@
 import SwiftUI
 
-struct CompanyStatementsStageView: View {
+struct EarningsStatementsView: View {
     @Environment(SpontraStore.self) private var store
-    let ticker: String
 
-    @State private var flowResponse: CompanyFlowAPIResponse?
-    @State private var capitalResponse: CapitalAPIResponse?
-    @State private var revenueSegments: [String: [StatementRevenueSegment]] = [:]
-    @State private var visibleRevenueGrowth: [StatementComparison: [String: Double]] = [:]
-    @State private var selectedPeriodEnd: String?
-    @State private var isLoading = true
-    @State private var attempt = 0
+    let periodTarget: StatementPeriodTarget
+    let periodHeading: String
+    let flowResponse: CompanyFlowAPIResponse?
+    let capitalResponse: CapitalAPIResponse?
+    let revenueSegments: [String: [StatementRevenueSegment]]
+    let isLoading: Bool
+    @Binding var statement: CompanyStatement
+    @Binding var selectedPeriodEnd: String?
+    @Binding var fallbackToLatest: Bool
+    let onRetry: () -> Void
 
-    private var statement: CompanyStatement { store.companyStatement }
-    private var flowQuarters: [BusinessFlowQuarterDTO] { flowResponse?.flow?.quarters ?? [] }
+    private var flowQuarters: [BusinessFlowQuarterDTO] { flowResponse?.allFlowQuarters ?? [] }
     private var capitalQuarters: [CapitalQuarterDTO] { capitalResponse?.capital?.quarters ?? [] }
 
     private var failedToLoadStatement: Bool {
@@ -36,10 +37,8 @@ struct CompanyStatementsStageView: View {
                     VStack(spacing: 10) {
                         Text("\(statement.label)加载失败")
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        Button("重试") {
-                            attempt += 1
-                        }
-                        .tint(DesignTokens.Colors.techCyan)
+                        Button("重试", action: onRetry)
+                            .tint(DesignTokens.Colors.techCyan)
                     }
                     .font(.footnote)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -55,11 +54,8 @@ struct CompanyStatementsStageView: View {
                 }
             }
         }
-        .padding(.top, DesignTokens.Layout.topSafeClearance)
+        .padding(.top, 8)
         .padding(.bottom, 8)
-        .task(id: "\(ticker)-\(attempt)") {
-            await loadData()
-        }
     }
 
     private var statementHeader: some View {
@@ -88,10 +84,10 @@ struct CompanyStatementsStageView: View {
 
     private var statementTabs: some View {
         HStack(spacing: 0) {
-            ForEach(CompanyStatement.allCases, id: \.self) { statement in
-                control(statement.label, selected: self.statement == statement) {
+            ForEach(CompanyStatement.allCases, id: \.self) { item in
+                control(item.label, selected: statement == item) {
                     DesignTokens.selectionTick()
-                    store.companyStatement = statement
+                    statement = item
                 }
             }
         }
@@ -175,38 +171,123 @@ struct CompanyStatementsStageView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private var activeFlowQuarter: BusinessFlowQuarterDTO? {
-        if let selected = selectedPeriodEnd,
-           let matched = flowQuarters.first(where: { $0.periodEnd == selected }) {
-            return matched
-        }
-        return flowQuarters.max(by: { $0.periodEnd < $1.periodEnd })
+    // MARK: - Period Matching & Anchoring
+
+    private var matchedFlowQuarter: BusinessFlowQuarterDTO? {
+        guard periodTarget.hasCriteria else { return flowQuarters.first }
+        return periodTarget.match(
+            in: flowQuarters,
+            periodEnd: \.periodEnd,
+            fiscalYear: \.fiscalYear,
+            fiscalQuarter: \.fiscalQuarter
+        )
     }
 
-    private var cashPeriods: [CapitalQuarterDTO] {
+    private var activeFlowQuarter: BusinessFlowQuarterDTO? {
+        if let selected = selectedPeriodEnd {
+            if let exact = flowQuarters.first(where: { $0.periodEnd == selected }) {
+                return exact
+            }
+            if let near = StatementPeriodTarget(periodEnd: selected, fiscalYear: nil, fiscalQuarter: nil)
+                .match(in: flowQuarters, periodEnd: \.periodEnd) {
+                return near
+            }
+        }
+        if let matchedFlowQuarter {
+            return matchedFlowQuarter
+        }
+        return fallbackToLatest ? flowQuarters.first : nil
+    }
+
+    private var flowAnchorPeriodEnd: String? {
+        if fallbackToLatest && matchedFlowQuarter == nil {
+            return flowQuarters.first?.periodEnd
+        }
+        return matchedFlowQuarter?.periodEnd ?? periodTarget.normalizedPeriodEnd
+    }
+
+    private var allCashPeriods: [CapitalQuarterDTO] {
         capitalQuarters
             .filter { $0.cashFlow != nil || $0.yearToDate != nil }
             .sorted { $0.periodEnd > $1.periodEnd }
     }
 
-    private var activeCashQuarter: CapitalQuarterDTO? {
-        let valid = cashPeriods
-        if let selected = selectedPeriodEnd,
-           let matched = valid.first(where: { $0.periodEnd == selected }) {
-            return matched
+    private var matchedCashQuarter: CapitalQuarterDTO? {
+        guard periodTarget.hasCriteria else { return allCashPeriods.first }
+        return periodTarget.match(
+            in: allCashPeriods,
+            periodEnd: \.periodEnd,
+            fiscalYear: \.fiscalYear,
+            fiscalQuarter: \.fiscalQuarter
+        )
+    }
+
+    private var cashAnchorPeriodEnd: String? {
+        if fallbackToLatest && matchedCashQuarter == nil {
+            return allCashPeriods.first?.periodEnd
         }
-        return valid.first
+        return matchedCashQuarter?.periodEnd ?? matchedFlowQuarter?.periodEnd ?? periodTarget.normalizedPeriodEnd
+    }
+
+    private var cashPeriods: [CapitalQuarterDTO] {
+        guard let anchor = cashAnchorPeriodEnd else { return allCashPeriods }
+        let upToAnchor = allCashPeriods.filter { $0.periodEnd <= anchor }
+        return upToAnchor.isEmpty ? allCashPeriods : upToAnchor
+    }
+
+    private var activeCashQuarter: CapitalQuarterDTO? {
+        if let selected = selectedPeriodEnd {
+            if let exact = allCashPeriods.first(where: { $0.periodEnd == selected }) {
+                return exact
+            }
+            if let near = StatementPeriodTarget(periodEnd: selected, fiscalYear: nil, fiscalQuarter: nil)
+                .match(in: allCashPeriods, periodEnd: \.periodEnd) {
+                return near
+            }
+        }
+        if let matchedCashQuarter {
+            return matchedCashQuarter
+        }
+        return fallbackToLatest ? allCashPeriods.first : nil
+    }
+
+    private var allBalancePeriods: [CapitalQuarterDTO] {
+        capitalQuarters
+            .filter { $0.balanceSheet != nil }
+            .sorted { $0.periodEnd > $1.periodEnd }
+    }
+
+    private var matchedBalanceQuarter: CapitalQuarterDTO? {
+        guard periodTarget.hasCriteria else { return allBalancePeriods.first }
+        return periodTarget.match(
+            in: allBalancePeriods,
+            periodEnd: \.periodEnd,
+            fiscalYear: \.fiscalYear,
+            fiscalQuarter: \.fiscalQuarter
+        )
+    }
+
+    private var balanceAnchorPeriodEnd: String? {
+        if fallbackToLatest && matchedBalanceQuarter == nil {
+            return allBalancePeriods.first?.periodEnd
+        }
+        return matchedBalanceQuarter?.periodEnd ?? matchedFlowQuarter?.periodEnd ?? periodTarget.normalizedPeriodEnd
     }
 
     private var activeBalanceQuarter: CapitalQuarterDTO? {
-        let valid = capitalQuarters
-            .filter { $0.balanceSheet != nil }
-            .sorted { $0.periodEnd > $1.periodEnd }
-        if let selected = selectedPeriodEnd,
-           let matched = valid.first(where: { $0.periodEnd == selected }) {
-            return matched
+        if let selected = selectedPeriodEnd {
+            if let exact = allBalancePeriods.first(where: { $0.periodEnd == selected }) {
+                return exact
+            }
+            if let near = StatementPeriodTarget(periodEnd: selected, fiscalYear: nil, fiscalQuarter: nil)
+                .match(in: allBalancePeriods, periodEnd: \.periodEnd) {
+                return near
+            }
         }
-        return valid.first
+        if let matchedBalanceQuarter {
+            return matchedBalanceQuarter
+        }
+        return fallbackToLatest ? allBalancePeriods.first : nil
     }
 
     private var periodLabel: String? {
@@ -230,6 +311,24 @@ struct CompanyStatementsStageView: View {
         return "\(date) · \(quarter.cashFlow != nil ? "单季" : "累计")"
     }
 
+    private var visibleRevenueGrowth: [StatementComparison: [String: Double]] {
+        guard let history = flowResponse?.history else { return [:] }
+        let sortedEnds = history.quarters.map(\.periodEnd).sorted()
+        let anchoredEnds: [String]
+        if let anchor = flowAnchorPeriodEnd {
+            let upToAnchor = sortedEnds.filter { $0 <= anchor }
+            anchoredEnds = upToAnchor.isEmpty ? sortedEnds : upToAnchor
+        } else {
+            anchoredEnds = sortedEnds
+        }
+        let visible = Set(anchoredEnds.suffix(5))
+        var result: [StatementComparison: [String: Double]] = [:]
+        for comparison in StatementComparison.allCases {
+            result[comparison] = history.growthRates(for: comparison).filter { visible.contains($0.key) }
+        }
+        return result
+    }
+
     private var resolvedComparison: StatementComparison? {
         let requested = store.statementComparison ?? .yearOverYear
         return comparisonIsAvailable(requested) ? requested : StatementComparison.allCases.first(where: comparisonIsAvailable)
@@ -251,8 +350,11 @@ struct CompanyStatementsStageView: View {
 
         func points(for section: KeyPath<CashFlowStatementDTO, CashFlowSectionDTO>) -> [CapitalTrendPoint] {
             recent.map { quarter, cash in
-                CapitalTrendPoint(periodEnd: quarter.periodEnd, periodLabel: capitalPeriodLabel(quarter),
-                                  value: cash[keyPath: section].numericTotal)
+                CapitalTrendPoint(
+                    periodEnd: quarter.periodEnd,
+                    periodLabel: capitalPeriodLabel(quarter),
+                    value: cash[keyPath: section].numericTotal
+                )
             }
         }
         return [
@@ -263,10 +365,14 @@ struct CompanyStatementsStageView: View {
     }
 
     private var balanceTrendSeries: [CapitalTrendSeries] {
-        let sorted = capitalQuarters
-            .filter { $0.balanceSheet != nil }
-            .sorted { $0.periodEnd < $1.periodEnd }
-            .suffix(5)
+        let candidates: [CapitalQuarterDTO]
+        if let anchor = balanceAnchorPeriodEnd {
+            let upToAnchor = allBalancePeriods.filter { $0.periodEnd <= anchor }
+            candidates = upToAnchor.isEmpty ? allBalancePeriods : upToAnchor
+        } else {
+            candidates = allBalancePeriods
+        }
+        let sorted = candidates.reversed().suffix(5)
         guard !sorted.isEmpty else { return [] }
 
         let assetPoints = sorted.compactMap { q -> CapitalTrendPoint? in
@@ -302,20 +408,24 @@ struct CompanyStatementsStageView: View {
         switch statement {
         case .profit:
             if let q = activeFlowQuarter {
+                let trendPeriods = Set((flowAnchorPeriodEnd.map { anchor in
+                    flowQuarters.filter { $0.periodEnd <= anchor }
+                } ?? flowQuarters).map(\.periodEnd))
                 NativeFlowChartView(
                     quarter: q,
-                    availablePeriods: Set(flowQuarters.map(\.periodEnd)),
+                    availablePeriods: trendPeriods.isEmpty ? Set(flowQuarters.map(\.periodEnd)) : trendPeriods,
                     revenueHistory: flowResponse?.history,
                     revenueSegments: revenueSegments,
                     revenueGrowth: resolvedComparison.flatMap { visibleRevenueGrowth[$0] } ?? [:],
                     availableSize: size,
+                    anchorPeriodEnd: flowAnchorPeriodEnd,
                     onSelectPeriod: { selectedPeriodEnd = $0 }
                 )
             } else {
-                Text(flowResponse?.status == "preparing" ? "利润表数据准备中" : "暂无利润表")
-                    .font(.footnote)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                emptyStatementView(
+                    message: flowResponse?.status == "preparing" ? "利润表数据准备中" : "暂无 \(periodHeading) 利润表",
+                    latestPeriod: flowQuarters.first?.periodEnd
+                )
             }
         case .cash:
             if let q = activeCashQuarter, let cash = q.cashFlow ?? q.yearToDate {
@@ -330,10 +440,10 @@ struct CompanyStatementsStageView: View {
                     onSelectPeriod: { selectedPeriodEnd = $0 }
                 )
             } else {
-                Text("暂无现金流")
-                    .font(.footnote)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                emptyStatementView(
+                    message: "暂无 \(periodHeading) 现金流",
+                    latestPeriod: allCashPeriods.first?.periodEnd
+                )
             }
         case .balance:
             if let q = activeBalanceQuarter, let b = q.balanceSheet {
@@ -348,34 +458,29 @@ struct CompanyStatementsStageView: View {
                     onSelectPeriod: { selectedPeriodEnd = $0 }
                 )
             } else {
-                Text("暂无资产负债表")
-                    .font(.footnote)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                emptyStatementView(
+                    message: "暂无 \(periodHeading) 资产负债表",
+                    latestPeriod: allBalancePeriods.first?.periodEnd
+                )
             }
         }
     }
 
-    private func loadData() async {
-        isLoading = true
-        selectedPeriodEnd = nil
-
-        async let flowTask = try? SpontraAPIClient.shared.fetchCompanyFlow(ticker: ticker)
-        async let capitalTask = try? SpontraAPIClient.shared.fetchCapitalStructure(ticker: ticker)
-
-        let (flowRes, capRes) = await (flowTask, capitalTask)
-        guard !Task.isCancelled else { return }
-        flowResponse = flowRes
-        capitalResponse = capRes
-        let history = flowRes?.history
-        revenueSegments = StatementRevenueSegments.byPeriod(flow: flowQuarters, history: history?.quarters ?? [])
-        visibleRevenueGrowth = [:]
-        if let history {
-            let visible = Set(history.quarters.map(\.periodEnd).sorted().suffix(5))
-            for comparison in StatementComparison.allCases {
-                visibleRevenueGrowth[comparison] = history.growthRates(for: comparison).filter { visible.contains($0.key) }
+    private func emptyStatementView(message: String, latestPeriod: String?) -> some View {
+        VStack(spacing: 12) {
+            Text(message)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .multilineTextAlignment(.center)
+            if let latestPeriod {
+                Button("查看最近一期（\(StatementFormatter.formatDate(latestPeriod))）") {
+                    DesignTokens.selectionTick()
+                    fallbackToLatest = true
+                    selectedPeriodEnd = latestPeriod
+                }
+                .tint(DesignTokens.Colors.techCyan)
             }
         }
-        isLoading = false
+        .font(.footnote)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

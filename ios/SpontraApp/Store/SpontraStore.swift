@@ -39,7 +39,7 @@ enum CompanySubView: CaseIterable, Identifiable, Hashable {
     case valuation  // 公司估值
     case stream     // 公司动态（财报 + 管理层动态）
     case businessMap
-    case statements
+    case eventStream
 
     var id: Self { self }
 
@@ -48,7 +48,7 @@ enum CompanySubView: CaseIterable, Identifiable, Hashable {
         case .valuation: "估值"
         case .stream: "动态"
         case .businessMap: "业务地图"
-        case .statements: "财务报表"
+        case .eventStream: "事件流"
         }
     }
 }
@@ -113,7 +113,6 @@ final class SpontraStore {
     // MARK: 导航与菜单浮层状态
     var activeDestination: WorkspaceDestination = .home
     var companySubView: CompanySubView = .valuation
-    var companyStatement: CompanyStatement = .profit
     var statementComparison: StatementComparison?
     var isMenuOpen: Bool = false
     var companyLookupSheet: CompanyLookupSheet?
@@ -237,9 +236,9 @@ final class SpontraStore {
             case "businessMap":
                 activeDestination = .company
                 companySubView = .businessMap
-            case "statements":
+            case "eventStream", "events":
                 activeDestination = .company
-                companySubView = .statements
+                companySubView = .eventStream
             default:
                 break
             }
@@ -842,7 +841,10 @@ final class SpontraStore {
                 expectsLongReport: true,
                 overallSignal: f.overallSignal,
                 highlights: f.highlights ?? [],
-                fallbackHeadline: trimmedNonEmpty(f.headline)
+                fallbackHeadline: trimmedNonEmpty(f.headline),
+                periodEnd: trimmedNonEmpty(f.periodEnd) ?? trimmedNonEmpty(f.reportDate),
+                fiscalYear: f.fiscalYear,
+                fiscalQuarter: f.fiscalQuarter
             ))
         }
 

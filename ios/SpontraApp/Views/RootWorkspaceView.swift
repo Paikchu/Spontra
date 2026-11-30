@@ -183,9 +183,10 @@ struct RootWorkspaceView: View {
                             CompanyBusinessMapStageView(ticker: store.selectedTicker)
                                 .id(store.selectedTicker)
                         }
-                        Tab("财报", systemImage: "tablecells", value: CompanySubView.statements) {
-                            CompanyStatementsStageView(ticker: store.selectedTicker)
-                                .id(store.selectedTicker)
+                        Tab("事件流", systemImage: "calendar.day.timeline.left", value: CompanySubView.eventStream) {
+                            Color.clear
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(DesignTokens.Colors.canvas.ignoresSafeArea())
                         }
                     }
                     .tabViewStyle(.tabBarOnly)

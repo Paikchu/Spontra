@@ -81,6 +81,7 @@ struct NativeFlowChartView: View {
     let revenueSegments: [String: [StatementRevenueSegment]]
     let revenueGrowth: [String: Double]
     let availableSize: CGSize
+    var anchorPeriodEnd: String? = nil
     let onSelectPeriod: (String) -> Void
     @State private var selectedNode: PlacedFlowNode?
     @ScaledMetric(relativeTo: .caption) private var labelScale: CGFloat = 1
@@ -153,6 +154,7 @@ struct NativeFlowChartView: View {
                     currentPeriodEnd: quarter.periodEnd,
                     availablePeriods: availablePeriods,
                     revenueGrowth: revenueGrowth,
+                    anchorPeriodEnd: anchorPeriodEnd,
                     plotHeight: plotHeight,
                     compact: availableSize.height < 420,
                     narrow: trendWidth < 210,
@@ -548,13 +550,21 @@ private struct NativeRevenueTrendChart: View {
     let currentPeriodEnd: String
     let availablePeriods: Set<String>
     let revenueGrowth: [String: Double]
+    let anchorPeriodEnd: String?
     let plotHeight: CGFloat
     let compact: Bool
     let narrow: Bool
     let onSelectPeriod: (String) -> Void
 
     private var visibleQuarters: ArraySlice<RevenueHistoryQuarterDTO> {
-        history.quarters.sorted { $0.periodEnd < $1.periodEnd }.suffix(5)
+        let sorted = history.quarters.sorted { $0.periodEnd < $1.periodEnd }
+        if let anchor = anchorPeriodEnd {
+            let upToAnchor = sorted.filter { $0.periodEnd <= anchor }
+            if !upToAnchor.isEmpty {
+                return upToAnchor.suffix(5)
+            }
+        }
+        return sorted.suffix(5)
     }
 
     private var barSlices: [BarSlice] {
