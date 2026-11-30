@@ -1,0 +1,269 @@
+import AuthenticationServices
+import CryptoKit
+import Foundation
+import Security
+import UIKit
+
+struct SpontraProfile: Decodable {
+    let email: String
+    let displayName: String
+    let watchlist: [String]
+
+    var name: String {
+        displayName.isEmpty ? String(email.prefix(while: { $0 != "@" })) : displayName
+    }
+}
+
+enum ProfileLoginError: LocalizedError {
+    case invalidResponse
+    case invalidCallback
+    case startFailed
+    case invitationRequired
+    case expired
+    case http(Int)
+    case keychain
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidResponse: "无法读取账号服务的响应。"
+        case .invalidCallback: "登录未完成，请重新登录。"
+        case .startFailed: "无法打开登录页面，请重试。"
+        case .invitationRequired: "此邮箱需要收到邀请才能登录。"
+        case .expired: "登录已失效，请重新登录。"
+        case .http(let code): "账号服务暂时无法完成请求（\(code)）。"
+        case .keychain: "无法在此设备上保存登录状态。"
+        }
+    }
+}
+
+private struct OAuthServer: Decodable {
+    let issuer: URL
+    let authorizationEndpoint: URL
+    let tokenEndpoint: URL
+    let registrationEndpoint: URL
+}
+
+private struct ClientRegistration: Decodable {
+    let clientId: String
+}
+
+private struct ClientRegistrationRequest: Encodable {
+    let clientName = "SpontraApp"
+    let redirectUris: [String]
+    let tokenEndpointAuthMethod = "none"
+    let grantTypes = ["authorization_code", "refresh_token"]
+    let responseTypes = ["code"]
+}
+
+private struct OAuthTokenResponse: Decodable {
+    let accessToken: String
+    let refreshToken: String?
+    let expiresIn: TimeInterval
+}
+
+struct ProfileSession: Codable {
+    let clientId: String
+    let accessToken: String
+    let refreshToken: String?
+    let expiresAt: Date
+}
+
+@MainActor
+final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private static let origin = URL(string: "https://account.businessview.info")!
+    private static let issuer = URL(string: "https://spontra.cloudflareaccess.com")!
+    private static let scheme = "com.spontra.ios"
+    private static let redirect = "\(scheme):/oauth/callback"
+    private static let profilePath = "/api/profile/v1"
+
+    private let http = URLSession(configuration: .ephemeral)
+    private var server: OAuthServer?
+    private var browserSession: ASWebAuthenticationSession?
+
+    func signIn() async throws -> ProfileSession {
+        let server = try await oauthServer()
+        let clientId = try await register(on: server)
+        let verifier = UUID().uuidString + UUID().uuidString
+        let state = UUID().uuidString
+        let hash = Data(SHA256.hash(data: Data(verifier.utf8)))
+        let challenge = hash.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+
+        var authorization = URLComponents(url: server.authorizationEndpoint, resolvingAgainstBaseURL: false)!
+        authorization.queryItems = [
+            .init(name: "client_id", value: clientId),
+            .init(name: "redirect_uri", value: Self.redirect),
+            .init(name: "response_type", value: "code"),
+            .init(name: "resource", value: Self.origin.absoluteString),
+            .init(name: "state", value: state),
+            .init(name: "code_challenge", value: challenge),
+            .init(name: "code_challenge_method", value: "S256")
+        ]
+        guard let url = authorization.url else { throw ProfileLoginError.invalidResponse }
+        let callback = try await openAuthentication(url)
+        let parameters = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard callback.scheme == Self.scheme, callback.host == nil, callback.path == "/oauth/callback",
+              parameters.first(where: { $0.name == "state" })?.value == state else {
+            throw ProfileLoginError.invalidCallback
+        }
+        if parameters.first(where: { $0.name == "error" })?.value == "access_denied" {
+            throw ProfileLoginError.invitationRequired
+        }
+        guard let code = parameters.first(where: { $0.name == "code" })?.value, !code.isEmpty else {
+            throw ProfileLoginError.invalidCallback
+        }
+        return try await tokens(on: server, clientId: clientId, fields: [
+            ("grant_type", "authorization_code"), ("code", code),
+            ("redirect_uri", Self.redirect), ("code_verifier", verifier)
+        ])
+    }
+
+    func refresh(_ session: ProfileSession) async throws -> ProfileSession {
+        guard let refreshToken = session.refreshToken else { throw ProfileLoginError.expired }
+        return try await tokens(on: oauthServer(), clientId: session.clientId, fields: [
+            ("grant_type", "refresh_token"), ("refresh_token", refreshToken)
+        ], previousRefreshToken: refreshToken)
+    }
+
+    func profile(session: ProfileSession, method: String = "GET", ticker: String? = nil, displayName: String? = nil) async throws -> SpontraProfile {
+        var endpoint = URL(string: Self.profilePath, relativeTo: Self.origin)!.absoluteURL
+        if let ticker {
+            endpoint.append(path: "watchlist")
+            endpoint.append(path: ticker)
+        }
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = method
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        if let displayName {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(["displayName": displayName])
+        }
+        let (data, status) = try await response(to: request)
+        if status == 401 || status == 403 { throw ProfileLoginError.expired }
+        guard status == 200 else { throw ProfileLoginError.http(status) }
+        return try JSONDecoder().decode(SpontraProfile.self, from: data)
+    }
+
+    private func oauthServer() async throws -> OAuthServer {
+        if let server { return server }
+        let url = Self.origin.appending(path: ".well-known/oauth-authorization-server")
+        let (data, status) = try await response(to: URLRequest(url: url))
+        guard status == 200 else { throw ProfileLoginError.http(status) }
+        let server: OAuthServer = try decodeOAuth(data)
+        let endpoints = [server.authorizationEndpoint, server.tokenEndpoint, server.registrationEndpoint]
+        guard server.issuer == Self.issuer, endpoints.allSatisfy({
+            $0.scheme == "https" && $0.host == Self.issuer.host && $0.port == nil && $0.user == nil && $0.password == nil
+        }) else { throw ProfileLoginError.invalidResponse }
+        self.server = server
+        return server
+    }
+
+    private func register(on server: OAuthServer) async throws -> String {
+        var request = URLRequest(url: server.registrationEndpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        request.httpBody = try encoder.encode(ClientRegistrationRequest(redirectUris: [Self.redirect]))
+        let (data, status) = try await response(to: request)
+        guard status == 201 || status == 200 else { throw ProfileLoginError.http(status) }
+        let client: ClientRegistration = try decodeOAuth(data)
+        return client.clientId
+    }
+
+    private func tokens(on server: OAuthServer, clientId: String, fields: [(String, String)], previousRefreshToken: String? = nil) async throws -> ProfileSession {
+        var request = URLRequest(url: server.tokenEndpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        let values = fields + [("client_id", clientId), ("resource", Self.origin.absoluteString)]
+        request.httpBody = Data(values.map { key, value in
+            "\(key)=\(value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")"
+        }.joined(separator: "&").utf8)
+
+        let (data, status) = try await response(to: request)
+        if previousRefreshToken != nil, status == 400 || status == 401 || status == 403 {
+            throw ProfileLoginError.expired
+        }
+        guard status == 200 else { throw ProfileLoginError.http(status) }
+        let reply: OAuthTokenResponse = try decodeOAuth(data)
+        return ProfileSession(clientId: clientId, accessToken: reply.accessToken,
+                              refreshToken: reply.refreshToken ?? previousRefreshToken,
+                              expiresAt: Date().addingTimeInterval(reply.expiresIn))
+    }
+
+    private func response(to original: URLRequest) async throws -> (Data, Int) {
+        var request = original
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 15
+        let (data, response) = try await http.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.url?.host == request.url?.host else {
+            throw ProfileLoginError.invalidResponse
+        }
+        return (data, http.statusCode)
+    }
+
+    private func decodeOAuth<T: Decodable>(_ data: Data) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(T.self, from: data)
+    }
+
+    private func openAuthentication(_ url: URL) async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: Self.scheme) { callback, error in
+                if let callback { continuation.resume(returning: callback) }
+                else { continuation.resume(throwing: error ?? ProfileLoginError.invalidCallback) }
+            }
+            session.presentationContextProvider = self
+            session.prefersEphemeralWebBrowserSession = true
+            browserSession = session
+            if !session.start() { continuation.resume(throwing: ProfileLoginError.startFailed) }
+        }
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first(where: { $0.activationState == .foregroundActive })?.keyWindow
+            ?? scenes.compactMap(\.keyWindow).first ?? ASPresentationAnchor()
+    }
+}
+
+enum ProfileKeychain {
+    private static let service = "com.spontra.ios.account"
+
+    private static var selector: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: "oauth-session"]
+    }
+
+    static func read() -> ProfileSession? {
+        var query = selector
+        query[kSecReturnData as String] = true
+        var value: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &value) == errSecSuccess, let data = value as? Data else {
+            return nil
+        }
+        return try? JSONDecoder().decode(ProfileSession.self, from: data)
+    }
+
+    static func save(_ session: ProfileSession) throws {
+        let data = try JSONEncoder().encode(session)
+        let attributes = [kSecValueData as String: data]
+        let status = SecItemUpdate(selector as CFDictionary, attributes as CFDictionary)
+        if status == errSecSuccess { return }
+        guard status == errSecItemNotFound else { throw ProfileLoginError.keychain }
+        var item = selector
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw ProfileLoginError.keychain }
+    }
+
+    static func clear() throws {
+        let status = SecItemDelete(selector as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw ProfileLoginError.keychain }
+    }
+}

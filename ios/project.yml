@@ -11,6 +11,14 @@ targets:
     platform: iOS
     sources:
       - path: SpontraApp
+    info:
+      path: SpontraApp/Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleURLTypes:
+          - CFBundleURLName: com.spontra.ios.account
+            CFBundleURLSchemes: [com.spontra.ios]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.spontra.ios

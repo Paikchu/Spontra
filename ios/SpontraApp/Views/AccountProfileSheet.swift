@@ -1,0 +1,160 @@
+import SwiftUI
+
+struct ProfileAvatar: View {
+    var profile: SpontraProfile?
+    var size: CGFloat
+
+    var body: some View {
+        Circle()
+            .fill(DesignTokens.Colors.techBlue.opacity(0.14))
+            .overlay {
+                if let initial = profile?.name.first {
+                    Text(String(initial).uppercased())
+                        .font(.system(size: size * 0.42, weight: .semibold))
+                } else {
+                    Image(systemName: "person.crop.circle")
+                        .font(.system(size: size * 0.6, weight: .medium))
+                }
+            }
+            .foregroundStyle(DesignTokens.Colors.textPrimary)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+struct AccountProfileSheet: View {
+    @Environment(SpontraStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var displayName = ""
+    @State private var showsWatchlistEditor = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                accountSection
+                if store.account.isSignedIn {
+                    watchlistSection
+                }
+                appearanceSection
+                if let error = store.account.error {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .accessibilityIdentifier("account-error")
+                }
+                if store.account.isSignedIn {
+                    Button("退出登录", role: .destructive) { store.account.signOut() }
+                        .disabled(store.account.isBusy)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(DesignTokens.Colors.canvas.ignoresSafeArea())
+            .navigationTitle("个人资料")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .task { await store.account.reload() }
+            .refreshable { await store.account.reload() }
+            .onChange(of: store.account.profile?.displayName, initial: true) { _, name in
+                displayName = name ?? ""
+            }
+            .sheet(isPresented: $showsWatchlistEditor) {
+                TickerWatchlistManagerSheet(mode: .manage)
+                    .environment(store)
+                    .presentationDragIndicator(.visible)
+            }
+        }
+    }
+
+    private var accountSection: some View {
+        Section {
+            if let profile = store.account.profile {
+                HStack(spacing: 12) {
+                    ProfileAvatar(profile: profile, size: 46)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(profile.name).font(.headline)
+                        Text(profile.email)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+                .accessibilityIdentifier("account-identity")
+
+                TextField("显示名称", text: $displayName)
+                    .textContentType(.nickname)
+                Button("保存显示名称") {
+                    Task { await store.account.setName(displayName) }
+                }
+                .disabled(displayName.trimmingCharacters(in: .whitespacesAndNewlines) == profile.displayName
+                          || displayName.count > 48 || store.account.isBusy)
+            } else if store.account.isSignedIn {
+                Button("重新加载个人资料") {
+                    Task { await store.account.reload() }
+                }
+                .disabled(store.account.isBusy)
+            } else {
+                Button {
+                    Task { await store.account.signIn() }
+                } label: {
+                    Label("使用邮箱验证码登录", systemImage: "envelope")
+                }
+                .disabled(store.account.isBusy)
+                .accessibilityIdentifier("account-email-sign-in")
+                Text("仅限受邀邮箱。登录后即可在不同设备上查看自选股。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            if store.account.isBusy {
+                ProgressView().accessibilityLabel("正在同步账号")
+            }
+        }
+    }
+
+    private var watchlistSection: some View {
+        Section("自选股") {
+            if let profile = store.account.profile {
+                if profile.watchlist.isEmpty {
+                    Text("还没有自选股")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(profile.watchlist, id: \.self) { ticker in
+                    HStack(spacing: 10) {
+                        CompanyLogoView(ticker: ticker, size: 25)
+                        Text(ticker).font(.subheadline.weight(.semibold))
+                    }
+                    .accessibilityIdentifier("profile-watchlist-\(ticker)")
+                }
+                Button {
+                    showsWatchlistEditor = true
+                } label: {
+                    Label("管理自选股", systemImage: "star")
+                }
+                .accessibilityIdentifier("profile-manage-watchlist")
+                if !store.legacyWatchlist.isEmpty {
+                    Button("导入此设备的旧自选股") {
+                        Task { await store.importLegacyWatchlist() }
+                    }
+                    .disabled(store.account.isBusy)
+                }
+            }
+        }
+    }
+
+    private var appearanceSection: some View {
+        Section("设备设置") {
+            Picker("外观模式", selection: Binding(
+                get: { store.colorSchemePreference },
+                set: { store.setColorSchemePreference($0) }
+            )) {
+                ForEach(ColorSchemePreference.allCases) { preference in
+                    Label(preference.label, systemImage: preference.icon)
+                        .tag(preference)
+                }
+            }
+        }
+    }
+}

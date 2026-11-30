@@ -91,7 +91,7 @@ enum ColorSchemePreference: String, CaseIterable, Identifiable {
 }
 
 enum CompanyLookupSheet: Identifiable {
-    case manage, search
+    case manage, search, profile
 
     var id: Self { self }
 }
@@ -118,10 +118,12 @@ final class SpontraStore {
     var companyLookupSheet: CompanyLookupSheet?
     var colorSchemePreference: ColorSchemePreference = .system
 
-    // MARK: 公司目录 & 本地自选（UserDefaults）
+    // MARK: 公司目录与账号
     var companies: [HomeCompanyDTO] = []
     var selectedTicker: String = "CRWV"
-    var watchlistTickers: [String] = []
+    let account = SpontraAccount()
+    var watchlistTickers: [String] { account.watchlist }
+    var legacyWatchlist: [String] = UserDefaults.standard.stringArray(forKey: "spontra.ios.watchlist.v1") ?? []
 
     // MARK: 宏观 / 行业研报
     var researchReports: [PublicReportSummaryDTO] = []
@@ -192,15 +194,9 @@ final class SpontraStore {
         watchlistTickers.contains(ticker)
     }
 
-    // MARK: 本地自选读写
+    // MARK: 本机外观偏好
 
     private func loadLocalPreferences() {
-        if let saved = UserDefaults.standard.stringArray(forKey: watchlistKey) {
-            watchlistTickers = saved
-        } else {
-            watchlistTickers = ["CRWV", "NVDA", "MSFT", "GOOGL"]
-            UserDefaults.standard.set(watchlistTickers, forKey: watchlistKey)
-        }
         if let rawTheme = UserDefaults.standard.string(forKey: themeKey),
            let pref = ColorSchemePreference(rawValue: rawTheme) {
             colorSchemePreference = pref
@@ -255,14 +251,26 @@ final class SpontraStore {
     }
 
     func toggleWatchlist(_ ticker: String) {
-        if let idx = watchlistTickers.firstIndex(of: ticker) {
-            watchlistTickers.remove(at: idx)
-        } else {
-            watchlistTickers.insert(ticker, at: 0)
-            TickerIconCache.shared.prefetch(tickers: [ticker])
+        guard account.isSignedIn else {
+            companyLookupSheet = .profile
+            return
         }
-        UserDefaults.standard.set(watchlistTickers, forKey: watchlistKey)
-        DesignTokens.lightImpact()
+        Task {
+            await account.toggle(ticker)
+            if account.error != nil, companyLookupSheet == nil {
+                companyLookupSheet = .profile
+            }
+            if account.watchlist.contains(ticker) {
+                TickerIconCache.shared.prefetch(tickers: [ticker])
+            }
+            if account.error == nil { DesignTokens.lightImpact() }
+        }
+    }
+
+    func importLegacyWatchlist() async {
+        guard !legacyWatchlist.isEmpty, await account.importWatchlist(legacyWatchlist) else { return }
+        UserDefaults.standard.removeObject(forKey: watchlistKey)
+        legacyWatchlist = []
     }
 
     func setColorSchemePreference(_ preference: ColorSchemePreference) {

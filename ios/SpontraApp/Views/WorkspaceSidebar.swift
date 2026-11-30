@@ -127,9 +127,9 @@ struct WorkspaceSidebar: View {
             .listRowSeparator(.hidden)
         } else {
             sidebarRow(isSelected: false) {
-                store.companyLookupSheet = .manage
+                store.companyLookupSheet = .profile
             } label: {
-                Text("添加自选公司")
+                Text(store.account.isSignedIn ? "在个人资料中添加自选" : "登录后查看自选")
                     .font(.subheadline)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
@@ -244,26 +244,24 @@ struct MenuBottomFloatingBar: View {
     var body: some View {
         HStack(spacing: isCompact ? 6 : 10) {
             Button {
-                store.companyLookupSheet = .manage
+                store.companyLookupSheet = .profile
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 13, weight: .bold))
+                HStack(spacing: 8) {
+                    ProfileAvatar(profile: store.account.profile, size: 28)
                     if !isCompact {
-                        Text("自选")
+                        Text(store.account.profile?.name ?? "个人资料")
                             .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
                     }
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, isCompact ? 0 : 18)
-                .frame(
-                    width: isCompact ? DesignTokens.Layout.bottomPillHeight : nil,
-                    height: DesignTokens.Layout.bottomPillHeight
-                )
-                .liquidGlass(Capsule(), tint: DesignTokens.Colors.techBlue.opacity(0.85))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .padding(.horizontal, isCompact ? 8 : 12)
+                .frame(height: DesignTokens.Layout.bottomPillHeight)
+                .liquidGlass(Capsule())
             }
             .buttonStyle(LiquidGlassPressStyle())
-            .accessibilityLabel("管理自选公司")
+            .accessibilityLabel("个人资料")
+            .accessibilityIdentifier("account-profile")
 
             Spacer(minLength: 0)
 
@@ -274,21 +272,6 @@ struct MenuBottomFloatingBar: View {
             }
             .buttonStyle(LiquidGlassPressStyle())
             .accessibilityLabel("搜索公司")
-
-            Menu {
-                Picker("外观模式", selection: Binding(
-                    get: { store.colorSchemePreference },
-                    set: { store.setColorSchemePreference($0) }
-                )) {
-                    ForEach(ColorSchemePreference.allCases) { option in
-                        Label(option.label, systemImage: option.icon)
-                            .tag(option)
-                    }
-                }
-            } label: {
-                toolIcon(store.colorSchemePreference.icon)
-            }
-            .accessibilityLabel("外观模式：\(store.colorSchemePreference.label)")
         }
     }
 
@@ -304,7 +287,7 @@ struct MenuBottomFloatingBar: View {
     }
 }
 
-// MARK: - 搜索 & 管理本地自选公司 Sheet
+// MARK: - 搜索与管理账号自选公司
 
 struct TickerWatchlistManagerSheet: View {
     @Environment(SpontraStore.self) private var store
@@ -325,6 +308,9 @@ struct TickerWatchlistManagerSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if let error = store.account.error {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                }
                 if filteredCompanies.isEmpty {
                     ContentUnavailableView.search(text: query)
                         .listRowBackground(Color.clear)
@@ -370,7 +356,9 @@ struct TickerWatchlistManagerSheet: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .disabled(store.account.isBusy)
                             .accessibilityLabel(store.watchlistActionLabel(ticker: company.ticker, name: company.displayName))
+                            .accessibilityIdentifier("watchlist-toggle-\(company.ticker)")
                         }
                         .listRowBackground(DesignTokens.Colors.card)
                     }

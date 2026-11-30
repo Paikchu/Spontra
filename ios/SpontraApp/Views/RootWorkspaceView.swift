@@ -4,6 +4,7 @@ import UIKit
 struct RootWorkspaceView: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragTranslation: CGFloat = 0
@@ -83,11 +84,20 @@ struct RootWorkspaceView: View {
         .task {
             await store.bootstrap()
         }
+        .task(id: scenePhase) {
+            if scenePhase == .active { await store.account.reload() }
+        }
         .sheet(item: $bindableStore.companyLookupSheet) { mode in
-            TickerWatchlistManagerSheet(mode: mode)
-                .environment(store)
-                .presentationDetents(mode == .search ? [.large] : [.medium, .large])
-                .presentationDragIndicator(.visible)
+            if mode == .profile {
+                AccountProfileSheet()
+                    .environment(store)
+                    .presentationDragIndicator(.visible)
+            } else {
+                TickerWatchlistManagerSheet(mode: mode)
+                    .environment(store)
+                    .presentationDetents(mode == .search ? [.large] : [.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
         }
     }
 
@@ -305,6 +315,7 @@ struct RootWorkspaceView: View {
                     .liquidGlass(Circle())
             }
             .buttonStyle(LiquidGlassPressStyle())
+            .disabled(isCompany && store.account.isBusy)
             .accessibilityLabel(isCompany ? store.watchlistActionLabel(ticker: currentTicker, name: store.selectedCompany?.displayName ?? currentTicker) : "搜索公司")
         }
         .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
