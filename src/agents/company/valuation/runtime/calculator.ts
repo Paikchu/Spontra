@@ -548,7 +548,7 @@ export function calculateValuation(request: CalcRequest): ValuationModelResult {
   const judgedWeights = methodWeightJudgements(c.methodWeights ?? null);
   // The published figures are rolled to the horizon before the gates, so a consensus target (itself a 12-month figure) is compared with the published base.
   const rolled = rollForward({ ...result, scenarios: results, range: weightedRange, methods, triangulation, managementScenario: management }, request.horizonMonths ?? 0, r);
-  const gates = sanityGates({ result: rolled, riskFree: c.riskFree ?? null, anchor: c.anchor ?? null, consensus: c.consensus ?? null, consensusNote, triangulation: rolled.triangulation ?? null, methods: rolled.methods ?? null, verification, impliedMultiple, multipleHistory, peers: c.peers ?? null, management: managementGateRow, macroPack: c.macroPack ?? null });
+  const gates = sanityGates({ result: rolled, riskFree: c.riskFree ?? null, anchor: c.anchor ?? null, consensus: c.consensus ?? null, consensusNote, triangulation: rolled.triangulation ?? null, methods: rolled.methods ?? null, verification, impliedMultiple, multipleHistory, peers: c.peers ?? null, management: managementGateRow, macroPack: c.macroPack ?? null, forwardYears: c.forwardYears ?? 3 });
   const macroAnchors = macroAnchorsOf(c.macroPack);
   const macroStressTests = macroStressTestsOf(request, rolled.scenarios.base.result.perShare, r, shares.economic, c.macroPack);
   if (appliedMethodCount(triangulation) < 2) limitations.push("No forward-multiple cross-check: fewer than two valuation methods have usable values and positive weights.");
@@ -875,16 +875,18 @@ export type PeerMultipleInput = {
   weight?: number | null;
   revenueGrowthTtm?: number | null;
   operatingMarginTtm?: number | null;
+  capexToEbitdaTtm?: number | null;
 };
 export type SubjectQuality = {
   revenueGrowthTtm?: number | null;
   operatingMarginTtm?: number | null;
+  capexToEbitdaTtm?: number | null;
 };
 
 /**
  * Quartiles of the peers' trailing EV/EBITDA and core P/E at their reference closes; peers without a figure are left out.
  * A peer's `weight` (default equal) is its share of the weighted quartiles; weights are renormalized over the peers that answer.
- * Optional peer growth/margin figures and `subjectQuality` populate `peerQuality` and `qualitySpread`.
+ * Optional peer growth/margin/capex-intensity figures and `subjectQuality` populate `peerQuality` and `qualitySpread`.
  */
 export function peerMultiplesOf(
   peers: PeerMultipleInput[],
@@ -896,6 +898,7 @@ export function peerMultiplesOf(
   const pe: Array<{ value: number; weight: number }> = [];
   const growthPts: Array<{ value: number; weight: number }> = [];
   const marginPts: Array<{ value: number; weight: number }> = [];
+  const capexPts: Array<{ value: number; weight: number }> = [];
   const peerQuality: NonNullable<PeerMultiples["peerQuality"]> = [];
   const answered: string[] = [], notes: string[] = [], weights: Record<string, number> = {};
   for (const p of peers) {
@@ -911,9 +914,11 @@ export function peerMultiplesOf(
       weights[p.ticker] = weight;
       const revenueGrowthTtm = finite(p.revenueGrowthTtm) ? p.revenueGrowthTtm : null;
       const operatingMarginTtm = finite(p.operatingMarginTtm) ? p.operatingMarginTtm : null;
+      const capexToEbitdaTtm = finite(p.capexToEbitdaTtm) && p.capexToEbitdaTtm >= 0 ? p.capexToEbitdaTtm : null;
       if (revenueGrowthTtm != null) growthPts.push({ value: revenueGrowthTtm, weight });
       if (operatingMarginTtm != null) marginPts.push({ value: operatingMarginTtm, weight });
-      peerQuality.push({ ticker: p.ticker, revenueGrowthTtm, operatingMarginTtm, evToEbitda: evVal, peRatio: peVal });
+      if (capexToEbitdaTtm != null) capexPts.push({ value: capexToEbitdaTtm, weight });
+      peerQuality.push({ ticker: p.ticker, revenueGrowthTtm, operatingMarginTtm, ...(capexToEbitdaTtm != null ? { capexToEbitdaTtm } : {}), evToEbitda: evVal, peRatio: peVal });
     } else notes.push(`${p.ticker}: no positive EBITDA or core earnings`);
   }
   if (!answered.length) return null;
@@ -922,16 +927,28 @@ export function peerMultiplesOf(
   const quartiles = (list: Array<{ value: number; weight: number }>): MultipleQuartiles | null => list.length < 2 ? null : { p25: weightedQuantile(list, 0.25), median: weightedQuantile(list, 0.5), p75: weightedQuantile(list, 0.75), count: list.length };
   const rawMedianGrowth = growthPts.length ? weightedQuantile(growthPts, 0.5) : null;
   const rawMedianMargin = marginPts.length ? weightedQuantile(marginPts, 0.5) : null;
+  const rawMedianCapex = capexPts.length ? weightedQuantile(capexPts, 0.5) : null;
   const peerMedianGrowth = finite(rawMedianGrowth) ? rawMedianGrowth : null;
   const peerMedianMargin = finite(rawMedianMargin) ? rawMedianMargin : null;
+  const peerMedianCapexToEbitda = finite(rawMedianCapex) ? rawMedianCapex : null;
   const subjectGrowth = finite(subjectQuality?.revenueGrowthTtm) ? subjectQuality!.revenueGrowthTtm! : null;
   const subjectMargin = finite(subjectQuality?.operatingMarginTtm) ? subjectQuality!.operatingMarginTtm! : null;
-  const hasQualitySpread = peerMedianGrowth != null || peerMedianMargin != null || subjectGrowth != null || subjectMargin != null;
+  const subjectCapexToEbitda = finite(subjectQuality?.capexToEbitdaTtm) ? subjectQuality!.capexToEbitdaTtm! : null;
+  const hasQualitySpread = peerMedianGrowth != null || peerMedianMargin != null || subjectGrowth != null || subjectMargin != null || subjectCapexToEbitda != null || peerMedianCapexToEbitda != null;
   return {
     peers: answered, asOf, evToEbitda: quartiles(ev), peRatio: quartiles(pe), notes, weights,
     ...(basis ? { basis } : {}),
     peerQuality,
-    ...(hasQualitySpread ? { qualitySpread: { subjectGrowth, peerMedianGrowth, subjectMargin, peerMedianMargin } } : {}),
+    ...(hasQualitySpread ? {
+      qualitySpread: {
+        subjectGrowth,
+        peerMedianGrowth,
+        subjectMargin,
+        peerMedianMargin,
+        ...(subjectCapexToEbitda != null ? { subjectCapexToEbitda } : {}),
+        ...(peerMedianCapexToEbitda != null ? { peerMedianCapexToEbitda } : {}),
+      },
+    } : {}),
   };
 }
 
@@ -1010,7 +1027,7 @@ export function verifyCitedInputs(request: CalcRequest, facts: Array<{ id: strin
 }
 
 /** The gates: fails reject the calculation inside the tool, flags annotate the report. */
-export function sanityGates(input: { result: ValuationModelResult; riskFree: number | null; anchor: RevenueAnchor | null; consensus: ConsensusTarget | null; consensusNote?: ConsensusNote | null; triangulation: Triangulation | null; methods?: MethodValuation[] | null; verification: InputVerification | null; impliedMultiple: number | null; multipleHistory: FactorDistribution | null; peers: PeerMultiples | null; management?: SanityGate | null; macroPack?: MacroValuationPack | null }): SanityGate[] {
+export function sanityGates(input: { result: ValuationModelResult; riskFree: number | null; anchor: RevenueAnchor | null; consensus: ConsensusTarget | null; consensusNote?: ConsensusNote | null; triangulation: Triangulation | null; methods?: MethodValuation[] | null; verification: InputVerification | null; impliedMultiple: number | null; multipleHistory: FactorDistribution | null; peers: PeerMultiples | null; management?: SanityGate | null; macroPack?: MacroValuationPack | null; forwardYears?: number | null }): SanityGate[] {
   const { result } = input;
   const gates: SanityGate[] = [];
   const gate = (key: string, status: SanityGate["status"], detail: string, value: number | null = null, limit: number | null = null) => gates.push({ key, status, detail, value, limit });
@@ -1046,12 +1063,45 @@ export function sanityGates(input: { result: ValuationModelResult; riskFree: num
     if (unavailable.length) gate("method_unavailable", "flag", `${unavailable.map(m => `${m.label} weighted ${(m.weight * 100).toFixed(0)}% but not applicable (${m.notes[0] ?? m.basis})`).join("; ")}; the weight is spread over the applied methods`, unavailable.reduce((sum, m) => sum + m.weight, 0), 0);
     const zero = input.methods.filter(m => m.weight === 0 && m.base != null);
     if (zero.length) gate("method_zero_weight", "flag", `${zero.map(m => `${m.label} is usable (${m.low!.toFixed(2)} / ${m.base!.toFixed(2)} / ${m.high!.toFixed(2)}) but weighted 0`).join("; ")}; the weight rationale must say why`, 0, null);
+    const dcfMethod = input.methods.find(m => m.method === "dcf");
+    const evMethod = input.methods.find(m => m.method === "ev_ebitda_forward");
+    const baseDrivers = result.scenarios.base.drivers;
+    if (baseDrivers.modelType === "fcff" && dcfMethod?.base != null && dcfMethod.base > 0 && evMethod?.base != null && evMethod.base > 0 && evMethod.weight > 0.25) {
+      const years = horizonOf(baseDrivers.path);
+      const h = Math.min(Math.max(Math.round(input.forwardYears ?? 3), 1), years);
+      const evVsDcfRatio = evMethod.base / dcfMethod.base;
+      let postCapexToEbitda: number | null = input.peers?.qualitySpread?.subjectCapexToEbitda ?? null;
+      const plan = capitalPlanOf(baseDrivers.path, years);
+      if (plan) {
+        const ebits = consolidateFcffPath(baseDrivers, years).ebits;
+        const startIdx = h < years ? h : 0;
+        let sumCapex = 0, sumEbitda = 0;
+        for (let i = startIdx; i < years; i++) {
+          sumCapex += plan.capex[i]!;
+          sumEbitda += ebits[i]! + plan.depreciation[i]!;
+        }
+        if (sumEbitda > 0) postCapexToEbitda = sumCapex / sumEbitda;
+      }
+      const peerMedianCapex = input.peers?.qualitySpread?.peerMedianCapexToEbitda ?? null;
+      if (evVsDcfRatio > 1.25 && postCapexToEbitda != null && (postCapexToEbitda >= 0.45 || (peerMedianCapex != null && postCapexToEbitda - peerMedianCapex >= 0.15))) {
+        gate("build_phase_multiple_distortion", "flag", `EV/EBITDA on year ${h} (${evMethod.base.toFixed(2)}) exceeds DCF (${dcfMethod.base.toFixed(2)}) by +${((evVsDcfRatio - 1) * 100).toFixed(1)}% at ${(evMethod.weight * 100).toFixed(0)}% weight while post-year-${h} CapEx averages ${(postCapexToEbitda * 100).toFixed(0)}% of EBITDA${peerMedianCapex != null ? ` vs peer median ${(peerMedianCapex * 100).toFixed(0)}%` : ""}; unadjusted EV/EBITDA ignores ongoing capital intensity beyond year ${h}.`, evVsDcfRatio, 1.25);
+      }
+    }
   }
   if (input.management) gates.push(input.management);
   if (input.consensus && input.consensus.mean > 0) {
     const divergence = result.range.base / input.consensus.mean - 1;
     gate("consensus_divergence", Math.abs(divergence) > CONSENSUS_DIVERGENCE_LIMIT ? "flag" : "pass", `base ${result.range.base.toFixed(2)} is ${(divergence * 100).toFixed(0)}% from the consensus mean ${input.consensus.mean.toFixed(2)}${input.consensus.low != null && input.consensus.high != null ? ` (range ${input.consensus.low}–${input.consensus.high})` : ""}${Math.abs(divergence) > CONSENSUS_DIVERGENCE_LIMIT ? "; the expectations-gap section must quantify why" : ""}`, divergence, CONSENSUS_DIVERGENCE_LIMIT);
-  } else gate("consensus_unavailable", "flag", `consensus unavailable${input.consensusNote?.reason ? `: ${input.consensusNote.reason}` : ": no sell-side target was cited"}`);
+  } else {
+    const convergedCount = result.impliedFrontier?.filter(p => p.converged).length ?? 0;
+    const hasReverseDcf = Boolean(result.implied?.converged || convergedCount > 0);
+    if (hasReverseDcf) {
+      const anchorNote = convergedCount > 0 ? `${convergedCount}-point 2D frontier` : "Reverse DCF path";
+      gate("consensus_unavailable", "pass", `no external sell-side target cited; market expectations quantified internally via Reverse DCF (${anchorNote})${input.consensusNote?.reason ? ` (${input.consensusNote.reason})` : ""}`);
+    } else {
+      gate("consensus_unavailable", "flag", `consensus unavailable${input.consensusNote?.reason ? `: ${input.consensusNote.reason}` : ": no sell-side target was cited"}`);
+    }
+  }
   return gates;
 }
 

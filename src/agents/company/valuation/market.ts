@@ -86,3 +86,107 @@ export async function fetchBeta(ticker: string, currency: string, fetcher: typeo
   const blumeBeta = blumeAdjustBeta(rawBeta);
   return { beta: rawBeta, rawBeta, blumeBeta, observations: rs.length, from: dates[0]!, to: dates[dates.length - 1]!, index: market.index, sourceUrl: stock.url };
 }
+
+export type EquityRiskPremiumEstimate = {
+  value: number;
+  date: string;
+  label: string;
+  sourceUrl: string;
+  excerpt: string;
+};
+
+const DAMODARAN_HOME_URL = "https://pages.stern.nyu.edu/~adamodar/New_Home_Page/home.htm";
+const DAMODARAN_COUNTRY_URL = "https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/ctryprem.html";
+const DAMODARAN_COUNTRIES: Record<string, string> = {
+  USD: "United States",
+  EUR: "Germany",
+  GBP: "United Kingdom",
+  JPY: "Japan",
+  CAD: "Canada",
+  AUD: "Australia",
+  CHF: "Switzerland",
+  HKD: "Hong Kong",
+};
+const MONTHS: Record<string, string> = {
+  january: "01", february: "02", march: "03", april: "04", may: "05", june: "06",
+  july: "07", august: "08", september: "09", october: "10", november: "11", december: "12",
+};
+
+function parseLongUsDate(text: string): string | null {
+  const match = text.match(/([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})/);
+  if (!match) return null;
+  const month = MONTHS[match[1]!.toLowerCase()];
+  if (!month) return null;
+  return `${match[3]!}-${month}-${match[2]!.padStart(2, "0")}`;
+}
+
+function stripTags(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function fetchHtml(url: string, fetcher: typeof fetch): Promise<string | null> {
+  const signal = typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(8_000) : undefined;
+  const response = await fetcher(url, { signal, headers: { accept: "text/html,application/xhtml+xml" } });
+  if (!response.ok) return null;
+  return await response.text();
+}
+
+async function readDamodaranHomeErp(fetcher: typeof fetch, now: Date): Promise<EquityRiskPremiumEstimate | null> {
+  const html = await fetchHtml(DAMODARAN_HOME_URL, fetcher);
+  if (!html) return null;
+  const text = stripTags(html);
+  const match = text.match(/Implied ERP on ([A-Za-z]+\s+\d{1,2},\s*\d{4})\s*=\s*(\d+(?:\.\d+)?)\s*%/i);
+  if (!match) return null;
+  const pct = Number(match[2]);
+  const value = Math.round(pct * 100) / 10_000;
+  if (!Number.isFinite(value) || value < 0.02 || value > 0.12) return null;
+  const date = parseLongUsDate(match[1]!) ?? now.toISOString().slice(0, 10);
+  const start = text.indexOf("Implied ERP on", Math.max(0, (match.index ?? 0) - 20));
+  const rawSlice = text.slice(start >= 0 ? start : (match.index ?? 0), Math.min(text.length, (match.index ?? 0) + 340));
+  const lastSpace = rawSlice.lastIndexOf(" ");
+  const excerpt = (rawSlice.length >= 300 && lastSpace > 150 ? rawSlice.slice(0, lastSpace) : rawSlice).trim();
+  return { value, date, label: "Damodaran Implied US Equity Risk Premium (NYU Stern)", sourceUrl: DAMODARAN_HOME_URL, excerpt };
+}
+
+async function readDamodaranCountryErp(currency: string, fetcher: typeof fetch, now: Date): Promise<EquityRiskPremiumEstimate | null> {
+  const country = DAMODARAN_COUNTRIES[currency];
+  if (!country) return null;
+  const html = await fetchHtml(DAMODARAN_COUNTRY_URL, fetcher);
+  if (!html) return null;
+  const fullText = stripTags(html);
+  const updatedMatch = fullText.match(/Last updated:\s*([A-Za-z]+\s+\d{1,2},\s*\d{4})/i);
+  const date = (updatedMatch ? parseLongUsDate(updatedMatch[1]!) : null) ?? now.toISOString().slice(0, 10);
+  for (const rowMatch of html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const cells = [...rowMatch[1]!.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)]
+      .map(cell => stripTags(cell[1]!))
+      .filter(Boolean);
+    if (cells.length < 5) continue;
+    if (cells[0]!.toLowerCase() !== country.toLowerCase()) continue;
+    const erpMatch = cells[4]!.match(/(\d+(?:\.\d+)?)\s*%/);
+    if (!erpMatch) continue;
+    const value = Math.round(Number(erpMatch[1]) * 100) / 10_000;
+    if (!Number.isFinite(value) || value < 0.02 || value > 0.2) continue;
+    const excerpt = `Damodaran Country Default Spreads and Risk Premiums (Last updated: ${updatedMatch?.[1] ?? date}). ${country}: Moody's rating ${cells[1] ?? "n/a"}, Adj. Default Spread ${cells[2] ?? "n/a"}, Country Risk Premium ${cells[3] ?? "n/a"}, Equity Risk Premium ${cells[4]!}.`;
+    return { value, date, label: `Damodaran Country Equity Risk Premium — ${country} (NYU Stern)`, sourceUrl: DAMODARAN_COUNTRY_URL, excerpt };
+  }
+  return null;
+}
+
+/** Authoritative equity risk premium benchmark from Damodaran (NYU Stern); null if unavailable or unparseable. */
+export async function fetchEquityRiskPremium(currency: string, fetcher: typeof fetch = fetch, now = new Date()): Promise<EquityRiskPremiumEstimate | null> {
+  try {
+    if (currency === "USD") {
+      return (await readDamodaranHomeErp(fetcher, now)) ?? (await readDamodaranCountryErp(currency, fetcher, now));
+    }
+    return (await readDamodaranCountryErp(currency, fetcher, now)) ?? (await readDamodaranHomeErp(fetcher, now));
+  } catch {
+    return null;
+  }
+}

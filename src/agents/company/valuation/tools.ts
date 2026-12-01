@@ -28,7 +28,7 @@ import { defineTool, type AnyTool, type ToolContext } from "../../../ai/tools/re
 import { readyTranscripts } from "../earnings/index.ts";
 import type { SearchHit } from "../../../ai/web-search/types.ts";
 import { researchSearch, researchSearchConfigured } from "../../../ai/web-search/research-search.ts";
-import type { BetaEstimate, RiskFreeRate } from "./market.ts";
+import type { BetaEstimate, EquityRiskPremiumEstimate, RiskFreeRate } from "./market.ts";
 import type { ValuationInput } from "./input.ts";
 import type { ReferenceQuote } from "./contract.ts";
 
@@ -65,6 +65,8 @@ export type ValuationState = {
   beta: BetaEstimate | null;
   macroPack?: MacroValuationPack | null;
   macroEvidenceIds?: string[];
+  equityRiskPremium?: EquityRiskPremiumEstimate | null;
+  marketEvidenceIds?: { riskFree?: string; beta?: string; equityRiskPremium?: string };
   /** The ranking peers' trailing multiples at their reference closes, and the company's own EV/EBITDA history; null when the market did not answer. */
   peerMultiples: PeerMultiples | null;
   multipleHistory: FactorDistribution | null;
@@ -380,14 +382,19 @@ function commonArgumentErrors(state: ValuationState, args: CommonValuationArgs):
 function enrichedPeerMultiples(state: ValuationState): PeerMultiples | null {
   const peers = state.peerMultiples;
   if (!peers) return null;
+  const fact = (id: string) => state.input.facts.find(f => f.id === id)?.value ?? null;
   const subjectGrowth = state.input.diagnostics.find(d => d.key === "revenueGrowthTtm")?.value ?? null;
-  const subjectMargin = state.input.facts.find(f => f.id === "operating_margin_ttm")?.value ?? null;
+  const subjectMargin = fact("operating_margin_ttm");
+  const capex = fact("capex_ttm"), ebitda = fact("ebitda_ttm");
+  const subjectCapex = capex != null && ebitda != null && ebitda > 0 ? Math.abs(capex) / ebitda : null;
   const existing = peers.qualitySpread;
   const nextSubjectGrowth = existing?.subjectGrowth ?? subjectGrowth;
   const nextSubjectMargin = existing?.subjectMargin ?? subjectMargin;
   const peerMedianGrowth = existing?.peerMedianGrowth ?? null;
   const peerMedianMargin = existing?.peerMedianMargin ?? null;
-  if (nextSubjectGrowth == null && nextSubjectMargin == null && peerMedianGrowth == null && peerMedianMargin == null) return peers;
+  const nextSubjectCapex = existing?.subjectCapexToEbitda ?? subjectCapex;
+  const peerMedianCapex = existing?.peerMedianCapexToEbitda ?? null;
+  if (nextSubjectGrowth == null && nextSubjectMargin == null && peerMedianGrowth == null && peerMedianMargin == null && nextSubjectCapex == null && peerMedianCapex == null) return peers;
   return {
     ...peers,
     qualitySpread: {
@@ -395,6 +402,8 @@ function enrichedPeerMultiples(state: ValuationState): PeerMultiples | null {
       peerMedianGrowth,
       subjectMargin: nextSubjectMargin,
       peerMedianMargin,
+      ...(nextSubjectCapex != null ? { subjectCapexToEbitda: nextSubjectCapex } : {}),
+      ...(peerMedianCapex != null ? { peerMedianCapexToEbitda: peerMedianCapex } : {}),
     },
   };
 }
@@ -505,7 +514,7 @@ function runCalculation(state: ValuationState, args: CalcArgs, calculatorTool: "
   }
   const terminalShare = result.scenarios.base.result.terminalShare;
   gaps.push(...gateGaps(result.gates ?? []));
-  if (result.fairValueRange?.status === "available") for (const key of ["lower", "upper"] as const) gaps.push(...gateGaps(result.fairValueRange[key].gates).map(g => ({ ...g, field: `normal.${key}.${g.field}` })));
+  if (result.fairValueRange?.status === "available") for (const key of ["lower", "upper"] as const) gaps.push(...gateGaps(result.fairValueRange[key].gates.filter(g => !REPORT_LEVEL_GATES.has(g.key))).map(g => ({ ...g, field: `normal.${key}.${g.field}` })));
   state.calc = { request, result };
   state.modelGaps = gaps;
   state.insufficient = null;
@@ -528,7 +537,7 @@ function runCalculation(state: ValuationState, args: CalcArgs, calculatorTool: "
   const gridLine = result.sensitivityGrid ? formatSensitivityGridHighlights(result.sensitivityGrid) : "";
   const qs = result.peers?.qualitySpread;
   const qualitySpreadLine = qs
-    ? `peer quality spread: subject TTM growth ${qs.subjectGrowth != null ? pct(qs.subjectGrowth) : "n/a"} vs peer median ${qs.peerMedianGrowth != null ? pct(qs.peerMedianGrowth) : "n/a"}; subject TTM operating margin ${qs.subjectMargin != null ? pct(qs.subjectMargin) : "n/a"} vs peer median ${qs.peerMedianMargin != null ? pct(qs.peerMedianMargin) : "n/a"}`
+    ? `peer quality spread: subject TTM growth ${qs.subjectGrowth != null ? pct(qs.subjectGrowth) : "n/a"} vs peer median ${qs.peerMedianGrowth != null ? pct(qs.peerMedianGrowth) : "n/a"}; subject TTM operating margin ${qs.subjectMargin != null ? pct(qs.subjectMargin) : "n/a"} vs peer median ${qs.peerMedianMargin != null ? pct(qs.peerMedianMargin) : "n/a"}; subject CapEx/EBITDA ${qs.subjectCapexToEbitda != null ? pct(qs.subjectCapexToEbitda) : "n/a"} vs peer median ${qs.peerMedianCapexToEbitda != null ? pct(qs.peerMedianCapexToEbitda) : "n/a"}`
     : "";
   const bridgeLine = result.valuationBridge
     ? `valuation bridge vs prior (${result.valuationBridge.priorPeriodEnd}): ${result.valuationBridge.priorBase.toFixed(2)} → ${result.valuationBridge.currentBase.toFixed(2)} (${result.valuationBridge.totalDelta >= 0 ? "+" : ""}${result.valuationBridge.totalDelta.toFixed(2)}/sh); ${result.valuationBridge.steps.filter(s => Math.abs(s.deltaPerShare) >= 0.01).map(s => `${s.key} ${s.deltaPerShare >= 0 ? "+" : ""}${s.deltaPerShare.toFixed(2)}`).join(", ") || "no material deltas"}`
@@ -571,7 +580,8 @@ function calcContext(state: ValuationState, args: CalcArgs, consensus: Consensus
   };
 }
 
-const GATE_GAP: Partial<Record<string, ValuationGap["code"]>> = { terminal_share: "tv_share_high", terminal_growth: "terminal_growth_high", cited_inputs: "cited_input_mismatch", rpo_floor: "rpo_floor_breached", implied_multiple_vs_history: "implied_multiple_outside_history", method_dispersion: "method_dispersion", consensus_divergence: "consensus_divergence", consensus_unavailable: "unverified_consensus", non_negative_scenarios: "negative_scenario", lease_classification: "missing_inputs", management_targets: "management_target_gap", method_unavailable: "method_unavailable", method_zero_weight: "method_zero_weight" };
+const REPORT_LEVEL_GATES = new Set(["consensus_unavailable", "consensus_divergence", "lease_classification", "method_unavailable", "method_zero_weight", "peers_unavailable", "build_phase_multiple_distortion"]);
+const GATE_GAP: Partial<Record<string, ValuationGap["code"]>> = { terminal_share: "tv_share_high", terminal_growth: "terminal_growth_high", cited_inputs: "cited_input_mismatch", rpo_floor: "rpo_floor_breached", implied_multiple_vs_history: "implied_multiple_outside_history", method_dispersion: "method_dispersion", consensus_divergence: "consensus_divergence", consensus_unavailable: "unverified_consensus", non_negative_scenarios: "negative_scenario", lease_classification: "missing_inputs", management_targets: "management_target_gap", method_unavailable: "method_unavailable", method_zero_weight: "method_zero_weight", build_phase_multiple_distortion: "build_phase_multiple_distortion" };
 /** Flagged gates as gaps the report carries; a passing gate leaves nothing behind. */
 function gateGaps(gates: SanityGate[]): ValuationGap[] {
   return gates.flatMap(g => g.status === "pass" || !GATE_GAP[g.key] ? [] : [{ code: GATE_GAP[g.key]!, field: g.key, message: g.detail, evidenceIds: [] }]);
@@ -1014,6 +1024,57 @@ export async function registerMacroAnchorEvidence(state: ValuationState): Promis
   }, "web", pack.asOf);
   state.macroEvidenceIds = [id];
   return [id];
+}
+
+/** Market rate and ERP benchmarks frozen for the run, registered as citable [e...] evidence before assumptions. */
+export async function registerMarketEvidence(state: ValuationState): Promise<NonNullable<ValuationState["marketEvidenceIds"]>> {
+  const registered: NonNullable<ValuationState["marketEvidenceIds"]> = {};
+  if (state.riskFree) {
+    const rf = state.riskFree;
+    registered.riskFree = await registerEvidence(state, {
+      passageId: `market:rf:${state.input.currency}:${rf.date}`,
+      documentId: `market:${state.input.ticker}`,
+      title: `${rf.label} (${rf.date})`,
+      form: "market_rate",
+      filedAt: rf.date,
+      url: rf.sourceUrl,
+      path: ["market rates", "risk-free"],
+      text: `${rf.label} as of ${rf.date}: ${(rf.value * 100).toFixed(2)}% (${rf.value.toFixed(4)} decimal).`,
+      table: null,
+    }, "web", rf.date);
+  }
+  if (state.beta) {
+    const b = state.beta;
+    const raw = b.rawBeta ?? b.beta;
+    const blume = b.blumeBeta ?? (0.67 * raw + 0.33);
+    registered.beta = await registerEvidence(state, {
+      passageId: `market:beta:${state.input.ticker}:${b.to}`,
+      documentId: `market:${state.input.ticker}`,
+      title: `2Y Weekly Regression Beta vs ${b.index} (${b.from} to ${b.to})`,
+      form: "market_rate",
+      filedAt: b.to,
+      url: b.sourceUrl,
+      path: ["market rates", "beta"],
+      text: `${state.input.ticker} weekly log-return regression beta against ${b.index} (${b.observations} overlapping weekly observations, ${b.from} to ${b.to}): raw beta ${raw.toFixed(3)}, Blume-adjusted beta ${blume.toFixed(3)} (0.67 × raw + 0.33).`,
+      table: null,
+    }, "web", b.to);
+  }
+  if (state.equityRiskPremium) {
+    const erp = state.equityRiskPremium;
+    registered.equityRiskPremium = await registerEvidence(state, {
+      passageId: `market:erp:${state.input.currency}:${erp.date}`,
+      documentId: `market:${state.input.ticker}`,
+      title: `${erp.label} (${erp.date})`,
+      form: "market_benchmark",
+      filedAt: erp.date,
+      url: erp.sourceUrl,
+      path: ["market rates", "equity risk premium"],
+      text: `${erp.label} as of ${erp.date}: ${(erp.value * 100).toFixed(2)}% (${erp.value.toFixed(4)} decimal). Source excerpt: ${erp.excerpt}`,
+      table: null,
+    }, "web", erp.date);
+  }
+  state.marketEvidenceIds = registered;
+  return registered;
 }
 
 // Synthesize Spontra's cross-agent research layers first, then verify primary SEC filings, calls and selective web evidence.

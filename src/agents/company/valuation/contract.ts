@@ -83,7 +83,9 @@ export const GAP_CODES = ["missing_inputs", "unsupported_model", "missing_quote"
   "management_target_gap",
   // valuation.calc.v4: a method the model weighted
   // could not be applied, a usable method was given no weight, or no consensus target could be cited.
-  "method_unavailable", "method_zero_weight", "review_incomplete", "unresolved_counter_evidence"] as const;
+  "method_unavailable", "method_zero_weight", "review_incomplete", "unresolved_counter_evidence",
+  // valuation.calc.v14: unadjusted forward EV/EBITDA weighted materially above DCF despite heavy post-horizon build CapEx.
+  "build_phase_multiple_distortion"] as const;
 export type GapCode = typeof GAP_CODES[number];
 export type ValuationGap = { code: GapCode; field?: string; period?: string; message: string; evidenceIds: string[] };
 
@@ -304,8 +306,8 @@ export type PeerMultiples = {
   notes: string[];
   basis?: PeerSelectionBasis;
   weights?: Record<string, number>;
-  peerQuality?: Array<{ ticker: string; revenueGrowthTtm: number | null; operatingMarginTtm: number | null; evToEbitda: number | null; peRatio: number | null }>;
-  qualitySpread?: { subjectGrowth: number | null; peerMedianGrowth: number | null; subjectMargin: number | null; peerMedianMargin: number | null };
+  peerQuality?: Array<{ ticker: string; revenueGrowthTtm: number | null; operatingMarginTtm: number | null; capexToEbitdaTtm?: number | null; evToEbitda: number | null; peRatio: number | null }>;
+  qualitySpread?: { subjectGrowth: number | null; peerMedianGrowth: number | null; subjectMargin: number | null; peerMedianMargin: number | null; subjectCapexToEbitda?: number | null; peerMedianCapexToEbitda?: number | null };
 };
 export const VALUATION_BRIDGE_STEP_KEYS = ["revenue", "margin", "reinvestment", "discountRate", "capitalStructure", "multiplesAndWeights", "residual"] as const;
 export type ValuationBridgeStepKey = typeof VALUATION_BRIDGE_STEP_KEYS[number];

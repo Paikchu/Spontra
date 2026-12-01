@@ -40,10 +40,10 @@ const RULES: Record<TranslatedResource, Rule> = {
   // facts, figures and identifiers stay as written.
   valuation: {
     // valuation.calc.v4 adds the judgements' rationales (the same key), the management comparison's `explanation` and the consensus note's `reason`;
-    // valuation.v15 adds redTeamReview `resolutionSummary` / `why`, postmortem `takeaway` (while segment/SOTP/sharePath reuse `rationale`), and stageLayout `headline` / `lead`;
+    // valuation.v15 adds redTeamReview `resolutionSummary` / `why` / `factor`, postmortem `takeaway` (while segment/SOTP/sharePath reuse `rationale`), and stageLayout `headline` / `lead`;
     // gate details, method bases, component sources, stageLayout enums/ids and numeric matrices stay as written.
-    keys: set("rationale", "narrative", "summary", "thesis", "expectationsGap", "modelNotes", "nextCheck", "catalysts", "counterEvidence", "nextChecks", "triggers", "invalidation", "gaps", "message", "note", "limitations", "explanation", "reason", "resolutionSummary", "takeaway", "why", "headline", "lead"),
-    skip: set("evidence", "facts", "sourceRefs", "supportingEvidenceIds", "counterEvidenceIds", "excerpt", "distributions", "sensitivities", "yearly", "versionId", "baseInputFingerprint", "evidenceSetHash", "quote", "notes", "label", "sources", "source", "basis", "detail", "anchors", "verification", "impliedFrontier", "sensitivityGrid", "peerQuality", "qualitySpread", "rowLabels", "colLabels", "steps"),
+    keys: set("rationale", "narrative", "summary", "thesis", "expectationsGap", "modelNotes", "nextCheck", "catalysts", "counterEvidence", "nextChecks", "triggers", "invalidation", "gaps", "message", "note", "limitations", "explanation", "reason", "resolutionSummary", "takeaway", "factor", "why", "headline", "lead"),
+    skip: set("evidence", "facts", "sourceRefs", "supportingEvidenceIds", "counterEvidenceIds", "excerpt", "distributions", "sensitivities", "yearly", "versionId", "baseInputFingerprint", "evidenceSetHash", "quote", "notes", "label", "sources", "source", "basis", "detail", "anchors", "verification", "implied", "impliedFrontier", "sensitivityGrid", "peerQuality", "qualitySpread", "rowLabels", "colLabels", "steps"),
   },
   // Events: the 8-K summary only; Form 4 footnotes, EDGAR descriptions and exhibits are filing text.
   events: { keys: set("headline", "label", "detail", "analystView"), skip: set("insider", "exhibits", "description", "items") },

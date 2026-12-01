@@ -39,7 +39,7 @@ import { readLatestMacroValuationPack } from "../../market/macro/index.ts";
  * of each driver, the diagnostics every dimension must answer, and the catalogue of filings and calls the agent
  * may read. No model call, no SEC fetch. Everything here is deterministic, so the fingerprint says what a run would write from.
  */
-export const VALUATION_INPUT_VERSION = "valuation.input.v6";
+export const VALUATION_INPUT_VERSION = "valuation.input.v7";
 const DAY = 86_400_000;
 
 export type ValuationDocument = { documentId: string; accession: string; form: string; docType: string; filedAt: string; reportDate: string; url: string };
@@ -58,6 +58,7 @@ export type PeerFundamentals = {
   weight: number;
   revenueGrowthTtm?: number | null;
   operatingMarginTtm?: number | null;
+  capexToEbitdaTtm?: number | null;
 };
 /** Trailing EBITDA and net debt per quarter, for the company's own EV/EBITDA history. */
 export type TrailingQuarter = { periodEnd: string; ebitdaTtm: number; netDebt: number };
@@ -347,11 +348,13 @@ async function buildPeerFundamentals(db: D1Database, ticker: string, peers: Peer
     if (operating == null || ebitda == null || netDebt == null || count == null) { notes.push(`${peer}: incomplete figures (${[operating == null && "operating income", depreciation == null && "D&A", netDebt == null && "net debt", count == null && "shares"].filter(Boolean).join(", ")})`); continue; }
     if (operating <= 0) { notes.push(`${peer}: loss-making (trailing operating income ${operating.toExponential(2)})`); continue; }
     if (ebitda <= 0) { notes.push(`${peer}: EBITDA not positive`); continue; }
+    const capexTtm = ttmOf(company, "capex");
+    const capexToEbitdaTtm = capexTtm != null && ebitda > 0 ? Math.abs(capexTtm) / ebitda : null;
     const interest = await interestExpenseOf(peer, newest.periodEnd).catch(() => null);
     const coreEarnings = coreEquityEarnings(operating, interest, CORE_TAX);
     if (coreEarnings == null) notes.push(`${peer}: reported trailing interest expense is unavailable; P/E omitted, EV/EBITDA retained`);
     else if (coreEarnings <= 0) notes.push(`${peer}: normalized after-interest earnings are not positive; P/E omitted, EV/EBITDA retained`);
-    out.push({ ticker: peer, periodEnd: newest.periodEnd, ebitda, coreEarnings, netDebt, shares: count, weight: selection.weights[peer] ?? 1, revenueGrowthTtm, operatingMarginTtm });
+    out.push({ ticker: peer, periodEnd: newest.periodEnd, ebitda, coreEarnings, netDebt, shares: count, weight: selection.weights[peer] ?? 1, revenueGrowthTtm, operatingMarginTtm, capexToEbitdaTtm });
   }
   if (out.length < 2 && out.length) notes.push(`only ${out[0]!.ticker} qualifies; quartiles need two peers`);
   const total = out.reduce((sum, p) => sum + p.weight, 0);

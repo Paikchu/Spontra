@@ -45,8 +45,8 @@ const triangulation = z.object({ low: finite, high: finite, base: finite, disper
 const gateRow = z.object({ key: z.string(), status: gateStatus, detail: z.string(), value: nullableFinite, limit: nullableFinite });
 const anchor = z.object({ source: z.literal("rpo"), asOf: z.string(), total: finite, floor: z.array(finite), floorToRevenue0: z.array(finite), notes: strings });
 const verification = z.object({ checks: z.array(z.object({ field: z.string(), cited: finite, expected: nullableFinite, factIds: strings, tolerance: finite, status: gateStatus, detail: z.string() })), ok: z.boolean() });
-const peerQualityRow = z.object({ ticker: z.string(), revenueGrowthTtm: nullableFinite, operatingMarginTtm: nullableFinite, evToEbitda: nullableFinite, peRatio: nullableFinite });
-const qualitySpread = z.object({ subjectGrowth: nullableFinite, peerMedianGrowth: nullableFinite, subjectMargin: nullableFinite, peerMedianMargin: nullableFinite });
+const peerQualityRow = z.object({ ticker: z.string(), revenueGrowthTtm: nullableFinite, operatingMarginTtm: nullableFinite, capexToEbitdaTtm: nullableFinite.optional(), evToEbitda: nullableFinite, peRatio: nullableFinite });
+const qualitySpread = z.object({ subjectGrowth: nullableFinite, peerMedianGrowth: nullableFinite, subjectMargin: nullableFinite, peerMedianMargin: nullableFinite, subjectCapexToEbitda: nullableFinite.optional(), peerMedianCapexToEbitda: nullableFinite.optional() });
 const peers = z.object({
   peers: strings, asOf: z.string(), evToEbitda: quartiles.nullable(), peRatio: quartiles.nullable(), notes: strings,
   basis: z.enum(PEER_SELECTION_BASES).optional(), weights: z.record(z.string(), finite).optional(),
