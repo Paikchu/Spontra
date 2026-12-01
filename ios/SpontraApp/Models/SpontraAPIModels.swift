@@ -1799,7 +1799,7 @@ enum MacroSeriesRange: String, CaseIterable, Identifiable, Codable, Sendable {
 
 struct MacroYieldCurvePointDTO: Codable, Identifiable, Hashable, Sendable {
     var id: String { label }
-    let tenor: String
+    let tenor: String?
     let label: String
     let yieldPct: Double
     let decimal: Double?
