@@ -3,7 +3,8 @@ import type { MaterialRef, MaterialSnapshot } from "../../../foundation/filing-m
 import { listFilingMaterials, readMaterialSnapshot } from "../../../foundation/filing-material";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { SecFiling } from "./sec/sec.ts";
-import { earningsReleasePeriod } from "./earnings-handoff.ts";
+import { earningsReleasePeriod, resolveEarningsReleasePeriod } from "./earnings-handoff.ts";
+import { ensureEarningsTranscriptQueued, readyTranscripts } from "./transcripts/library.ts";
 
 const PERIODIC_FORM = /^(?:10-Q|10-K|20-F|40-F)(?:\/A)?$/i;
 const AMENDMENT_FORM = /\/A$/i;
@@ -169,6 +170,15 @@ async function readExistingTopicRecord(
     try { return normalizeStoredTopicMeta(JSON.parse(row.payload)); } catch { /* ignore */ }
   }
   if (periodEnd) {
+    const earningsPrefix = `${REPORT_TOPIC_PREFIX}${ticker}:earnings:`;
+    const candidates = await db.prepare("SELECT payload FROM sec_cache WHERE cache_key >= ? AND cache_key < ?")
+      .bind(earningsPrefix, `${earningsPrefix}\uffff`).all<{ payload: string }>().catch(() => ({ results: [] }));
+    for (const candidate of candidates.results) {
+      try {
+        const meta = normalizeStoredTopicMeta(JSON.parse(candidate.payload));
+        if (meta && sameQuarterEnd(meta.periodEnd, periodEnd)) return meta;
+      } catch { /* ignore */ }
+    }
     const legacy = await db.prepare("SELECT payload FROM sec_cache WHERE cache_key = ?")
       .bind(legacyQuarterBundleKey(ticker, periodEnd)).first<{ payload: string }>().catch(() => null);
     if (legacy) {
@@ -214,10 +224,20 @@ export async function buildQuarterBundle(
   if (isPeriodic) {
     periodEnd = (filing.reportDate || "").slice(0, 10) || null;
   } else if (EARNINGS_FORM.test(filing.form)) {
-    const releasePeriod = earningsReleasePeriod(filing, snapshot);
+    const releasePeriod = await resolveEarningsReleasePeriod(env, filing, snapshot);
     if (!releasePeriod) return null;
     primaryIsEarnings = true;
     periodEnd = releasePeriod.slice(0, 10) || null;
+    if (periodEnd) {
+      await ensureEarningsTranscriptQueued(env, {
+        ticker,
+        periodEnd,
+        accession: filing.accessionNumber,
+        form: filing.form,
+        filingUrl: filing.documentUrl,
+        filedAt: filing.filingDate,
+      });
+    }
   } else {
     return null;
   }
@@ -295,8 +315,34 @@ export async function buildQuarterBundle(
   }
 
   const db = env.DB!;
-  const topicId = `earnings:${periodEnd}`;
-  const existing = await readExistingTopicRecord(db, ticker, topicId, periodEnd);
+  const existing = await readExistingTopicRecord(db, ticker, `earnings:${periodEnd}`, periodEnd);
+  const topicId = existing?.topicId ?? `earnings:${periodEnd}`;
+  const canonicalPeriodEnd = existing?.periodEnd || periodEnd;
+  const externalSources: TopicSourceInput[] = [];
+  const sinceWindow = new Date(Date.parse(`${canonicalPeriodEnd}T00:00:00Z`) - 15 * 86_400_000).toISOString().slice(0, 10);
+  const readyCalls = await readyTranscripts(db, ticker, sinceWindow).catch(() => []);
+  for (const call of readyCalls) {
+    if (!sameQuarterEnd(call.periodEnd, canonicalPeriodEnd)) continue;
+    const sourceId = `transcript:${call.id}`;
+    const callDate = (call.fetchedAt ?? call.filedAt).slice(0, 10);
+    discoveredSources.push({
+      sourceId,
+      form: "TRANSCRIPT",
+      filingDate: callDate,
+      disclosureKind: "transcript",
+      title: call.title,
+      ...(call.sourceUrl ? { url: call.sourceUrl } : {}),
+    });
+    externalSources.push({
+      sourceId,
+      form: "TRANSCRIPT",
+      filingDate: callDate,
+      disclosureKind: "transcript",
+      title: call.title,
+      ...(call.sourceUrl ? { url: call.sourceUrl } : {}),
+      text: call.content,
+    });
+  }
   const sources = mergeTopicSources(existing?.sources ?? [], discoveredSources);
 
   // Locate the latest existing published Artifact for this topic, preferring the stable topic subject
@@ -323,7 +369,7 @@ export async function buildQuarterBundle(
       status: existing?.status ?? "active",
       version: published?.version ?? existing?.version ?? 0,
       artifactSubject: topicId,
-      periodEnd,
+      periodEnd: canonicalPeriodEnd,
       fiscalPeriod: existing?.fiscalPeriod ?? null,
       canonicalAccession: filing.accessionNumber,
       sources,
@@ -337,6 +383,7 @@ export async function buildQuarterBundle(
     priorVersion: published?.version ?? null,
     incomingSourceIds: [...incomingSet],
     companionMaterials,
+    ...(externalSources.length ? { externalSources } : {}),
   };
 }
 
@@ -383,13 +430,13 @@ export async function buildEventTopicBundle(
 
   return {
     meta: {
-      topicId: input.topicId,
+      topicId: existing?.topicId ?? input.topicId,
       topicKind: input.topicKind ?? existing?.topicKind ?? "event",
       ...(input.title !== undefined ? { title: input.title } : existing?.title !== undefined ? { title: existing.title } : {}),
       status: input.status ?? existing?.status ?? "active",
       version: published?.version ?? existing?.version ?? 0,
-      artifactSubject: input.topicId,
-      periodEnd: input.periodEnd ?? existing?.periodEnd ?? new Date().toISOString().slice(0, 10),
+      artifactSubject: existing?.topicId ?? input.topicId,
+      periodEnd: existing?.periodEnd || input.periodEnd || new Date().toISOString().slice(0, 10),
       fiscalPeriod: input.fiscalPeriod ?? existing?.fiscalPeriod ?? null,
       canonicalAccession,
       sources,

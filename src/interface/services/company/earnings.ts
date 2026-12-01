@@ -161,7 +161,7 @@ export async function getRawFilingDetail(
         fiscalYearEndMonth,
       },
     },
-    cachePolicy: localizedArtifact?.filingImpact ? "no-store" : "cacheable",
+    cachePolicy: localizedArtifact && !artifactSettled(localizedArtifact) ? "no-store" : "cacheable",
   };
 }
 
@@ -194,7 +194,7 @@ export async function getPublicFilingDetail(
     filing: detail.filing,
     artifact,
   };
-  const cacheable = !normalized.artifact?.filingImpact && (!normalized.artifact || artifactSettled(normalized.artifact));
+  const cacheable = !normalized.artifact || artifactSettled(normalized.artifact);
   return { detail: normalized, cacheable };
 }
 

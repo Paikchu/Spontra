@@ -35,7 +35,9 @@ export type TaskName = typeof TASK_NAMES[number];
 
 /** What a filing event says about the filing, for subscribers that only want some forms. */
 export type EventDetail = { mode?: "shadow-pilot"; form?: string; items?: string; accession?: string; /** Comma-separated event classes an events.published carries for its new rows. */ classes?: string;
-  /** The layer a `feature.settings` event is about. */ feature?: Layer };
+  /** The layer a `feature.settings` event is about. */ feature?: Layer;
+  /** Transcript metadata carried by `transcript.stored` events. */
+  transcriptId?: string; periodEnd?: string; fiscalYear?: number; fiscalQuarter?: number; provider?: string };
 export type PipelineEvent = { type: EventType; ticker: string; cik?: string | null; task?: TaskName | null; detail?: EventDetail | null };
 
 /**
@@ -138,14 +140,14 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   "financials.published": [{ task: "fundamentals" }, { task: "map-derive" }, { task: "history" }, { task: "explainer" }, { task: "tree" }, { task: "business-classification" }, { task: "valuation" }, { task: "capital-flow-internal" }],
   "events.published": [{ task: "capital-flow-internal" }],
   "filing.archived": [{ task: "map-derive" },
-    { task: "transcript", when: e => /^(?:10-[QK]|20-F|6-K)(?:\/A)?$/.test(form(e)) }, { task: "storage-sweep" }],
+    { task: "transcript", when: e => /^(?:10-[QK]|20-F|40-F|6-K)(?:\/A)?$/.test(form(e)) }, { task: "storage-sweep" }],
   "business.classification.requested": [{ task: "business-classification" }],
   "business.classification.published": [{ task: "business-tags" }],
   "business.tags.requested": [{ task: "business-tags" }],
   "business.tags.published": [{ task: "peers" }],
   "archive.superseded": [{ task: "archive-prune" }],
   "archive.prune.requested": [{ task: "archive-prune-scan" }],
-  "transcript.stored": [{ task: "valuation" }, { task: "business-guide" }],
+  "transcript.stored": [{ task: "filing-analysis" }, { task: "valuation" }, { task: "business-guide" }],
   "report.published": [
     { task: "events", when: e => /^(?:8|6)-K/.test(form(e)) },
     { task: "memory", when: e => PERIODIC.test(form(e)) },

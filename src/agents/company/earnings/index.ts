@@ -18,8 +18,9 @@ export {
 } from "./sec-events/events-runtime.ts";
 export { eventsCacheKey, insiderCacheKey, exhibitsCacheKey, readEventsResponse } from "./sec-events/read.ts";
 export { refreshCompanyEvents, secAccessPaused } from "./sec-events/workflow.ts";
-export { startFilingRuns } from "./start.ts";
+export { startFilingRuns, startPendingTranscriptEvolutions } from "./start.ts";
 export { filingLoader, type FilingSpec } from "./recipe.ts";
+export { readReportTopics } from "./quarter-bundle.ts";
 export { executeSecMemoryWorkflow } from "./memory-workflow.ts";
 export {
   executeFilingOperatorCompletion,
@@ -43,6 +44,8 @@ export {
   readyTranscripts,
   transcriptForEvent,
   syncTranscript,
+  upsertManualTranscript,
+  ensureEarningsTranscriptQueued,
   listTranscripts,
   transcriptDetail,
 } from "./transcripts/library.ts";

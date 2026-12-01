@@ -8,7 +8,7 @@ import type { Locale } from "../../../lib/locale.ts";
  * tokens; the frame defines the same custom properties on its root.
  */
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-const CHAR = 6.4, PERIOD_H = 26, NOTE_H = 18, LEGEND_H = 20, TITLE_H = 24, SUBTITLE_H = 22, VALUE_H = 18;
+const CHAR = 6.4, PERIOD_H = 26, NOTE_H = 18, LEGEND_H = 20, TITLE_H = 24, SUBTITLE_H = 22, VALUE_H = 22;
 const n2 = (v: number) => Number(v.toFixed(2));
 /** CJK characters run about one em wide, nearly twice a Latin character; widths are estimated per character. */
 const WIDE = /[\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]/g, WIDE_EXTRA = 4.6;
@@ -86,17 +86,37 @@ export function renderChartSvg(chart: CompiledChart, size: LensFrameSize, option
   const gap = 3, barW = groups === 1 ? Math.min(72, Math.max(5, colW * 0.5)) : groups ? Math.min(40, Math.max(5, (colW * 0.74 - gap * (groups - 1)) / groups)) : 0, groupW = groups * barW + (groups - 1) * gap;
   const valueLabels: string[] = [];
   const show = (i: number) => focusCols.has(i) ? ' data-focus="" data-show=""' : "";
-  // Labels of one column that would overlap step up, so two bars of similar height both stay readable.
+  // Avoid label collisions both within a column and across adjacent columns (including wide CJK figures).
   const placed: Array<{ col: number; x: number; y: number; w: number }> = [];
   const valueAt = (i: number, x: number, y: number, body: string, below: boolean) => {
-    let ly = below ? y + 12 : y - 5;
-    const w = textW(body) + 6;
-    for (const p of placed) if (p.col === i && Math.abs(p.x - x) < (p.w + w) / 2 && Math.abs(p.y - ly) < 12) ly = below ? p.y + 12 : p.y - 12;
-    placed.push({ col: i, x, y: ly, w });
-    valueLabels.push(`<text class="val" data-col="${i}"${show(i)} x="${n2(x)}" y="${n2(ly)}" text-anchor="middle">${esc(body)}</text>`);
+    const w = textW(body) + 8;
+    const lx = Math.max(x0 + w / 2, Math.min(x1 - w / 2, x));
+    let ly = below ? y + 13 : y - 6;
+    for (let step = 0; step < 8; step++) {
+      const clash = placed.find(p => Math.abs(p.x - lx) < (p.w + w) / 2 + 4 && Math.abs(p.y - ly) < 13);
+      if (!clash) break;
+      ly = below ? clash.y + 13 : clash.y - 13;
+    }
+    if (!below && ly < 12) ly = 12;
+    placed.push({ col: i, x: lx, y: ly, w });
+    valueLabels.push(`<text class="val" data-col="${i}"${show(i)} x="${n2(lx)}" y="${n2(ly)}" text-anchor="middle">${esc(body)}</text>`);
   };
   // A line's label sits beside its point when bars already label the column above themselves.
-  const beside = (i: number, x: number, y: number, body: string) => valueLabels.push(`<text class="val" data-col="${i}"${show(i)} x="${n2(x > x1 - 60 ? x - 7 : x + 7)}" y="${n2(y + 4)}" text-anchor="${x > x1 - 60 ? "end" : "start"}">${esc(body)}</text>`);
+  const beside = (i: number, x: number, y: number, body: string) => {
+    const rightSide = x <= x1 - 60;
+    const anchor = rightSide ? "start" : "end";
+    const bx = rightSide ? x + 7 : x - 7;
+    const w = textW(body) + 6;
+    const cxLabel = rightSide ? bx + w / 2 : bx - w / 2;
+    let ly = y + 4;
+    for (let step = 0; step < 6; step++) {
+      const clash = placed.find(p => Math.abs(p.x - cxLabel) < (p.w + w) / 2 + 3 && Math.abs(p.y - ly) < 12);
+      if (!clash) break;
+      ly = clash.y - 12;
+    }
+    placed.push({ col: i, x: cxLabel, y: ly, w });
+    valueLabels.push(`<text class="val" data-col="${i}"${show(i)} x="${n2(bx)}" y="${n2(ly)}" text-anchor="${anchor}">${esc(body)}</text>`);
+  };
   for (let i = 0; i < n; i++) {
     const parts: string[] = [];
     let gx = cx(i) - groupW / 2;

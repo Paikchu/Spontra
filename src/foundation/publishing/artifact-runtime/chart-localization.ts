@@ -28,7 +28,10 @@ export function localizeFinancialLabel(source: string): string | null {
   if (money) {
     const value = Number(money[3]!.replace(/,/g, "")) * (scale[money[4]?.toUpperCase() ?? ""] ?? 1) * (money[1] === "−" || money[1] === "-" ? -1 : 1);
     const currency = symbols[money[2]!.toUpperCase()]!;
-    if (!money[4]) return (money[1] === "+" ? "+" : value < 0 ? "−" : "") + Math.abs(value).toLocaleString("zh-CN", { maximumFractionDigits: Math.min(20, money[3]!.split(".")[1]?.length ?? 0) }) + currencyName(currency, "zh-CN");
+    if (!money[4]) {
+      const decimals = Math.min(20, money[3]!.split(".")[1]?.length ?? 0);
+      return (money[1] === "+" ? "+" : value < 0 ? "−" : "") + Math.abs(value).toLocaleString("zh-CN", { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) + currencyName(currency, "zh-CN");
+    }
     return (money[1] === "+" ? "+" : "") + compactMoney(value, currency, "zh-CN");
   }
   const code = /^([+−-]?)([\d,]+(?:\.\d+)?)([KMBT])? ([A-Z]{3})$/.exec(text);

@@ -29,7 +29,7 @@ import type { AnalysisEnv } from "../../../operations.ts";
 import { knownCik } from "../../../pipeline/identity.ts";
 import type { HistoricalObservation, SecHistorySnapshot } from "../earnings/sec/analysis.ts";
 import { D1CacheStore } from "../../../foundation/storage/sec-cache.ts";
-import { D1SecRepository, readyTranscripts } from "../earnings/index.ts";
+import { D1SecRepository, readReportTopics, readyTranscripts } from "../earnings/index.ts";
 import { getMergedEarningsContext } from "../earnings/reader.ts";
 import type { MaterialFiling } from "../../../foundation/filing-material/contract.ts";
 
@@ -461,7 +461,11 @@ async function belowFingerprints(
 ): Promise<[string | null, string | null, string | null, string | null]> {
   const repository = new D1CacheStore(db);
   const read = (key: string, field: "fingerprint" | "generatedAt") => repository.getCache<Record<string, unknown>>(key).then(r => typeof r?.payload?.[field] === "string" ? r.payload[field] as string : null).catch(() => null);
-  const [tree, items] = await Promise.all([read(`business-tree:v1:${ticker}`, "fingerprint"), read(`items:v1:${ticker}`, "fingerprint")]);
+  const [tree, topicsMap] = await Promise.all([read(`business-tree:v1:${ticker}`, "fingerprint"), readReportTopics(db, ticker).catch(() => new Map())]);
+  const topics = [...new Map([...topicsMap.values()].map(t => [t.topicId, t])).values()].sort((a, b) => a.topicId.localeCompare(b.topicId));
+  const items = topics.length
+    ? await sha256(JSON.stringify(topics.map(t => [t.topicId, t.version, t.updatedAt ?? "", t.sources.length])))
+    : null;
   const memoryHash = memoryItems.length
     ? await sha256(JSON.stringify([...memoryItems].map(m => [m.topicKey, m.memoryType, m.statement, m.updatedAt]).sort((a, b) => a[0]!.localeCompare(b[0]!) || a[3]!.localeCompare(b[3]!) || a[2]!.localeCompare(b[2]!))))
     : null;

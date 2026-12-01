@@ -20,14 +20,15 @@ export class TranscriptQuotaError extends Error {
 }
 
 /**
- * Which limit an Alpha Vantage notice is about. The burst notice also mentions "daily rate limits" (in its upsell), so
- * a per-second or per-minute rate decides first; a notice naming neither is treated as a burst, which costs a retry a
- * minute later rather than the rest of the day.
+ * Which limit an Alpha Vantage notice is about. Shared-IP or daily-quota notices often mention "higher API call
+ * frequency" alongside "25 requests per day" or "higher API call volume", so daily/volume wording takes precedence
+ * over generic frequency phrasing unless an explicit per-second/per-minute burst clause is present.
  */
 function alphaVantageLimit(message: string): "daily" | "burst" | null {
   if (!/rate|limit|frequency|requests? per|(?:api )?call volume/i.test(message)) return null;
-  if (/per\s+(?:second|minute)|sparingly|spreading out|frequency/i.test(message)) return "burst";
-  return /per\s+day|daily/i.test(message) ? "daily" : "burst";
+  if (/per\s+day|daily|25\s+requests|higher\s+api\s+call\s+(?:volume|frequency)/i.test(message)) return "daily";
+  if (/per\s+(?:second|minute)|sparingly|spreading\s+out/i.test(message)) return "burst";
+  return "daily";
 }
 
 /** One request per fiscal quarter. The API supplies ordered speaker turns, but no call date. */

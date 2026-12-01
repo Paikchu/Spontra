@@ -49,7 +49,7 @@ export type AnalysisOperations = {
 
 /** The company's latest periodic report and its most recent current reports. */
 export function selectLatestWorkflowFilings(filings: SecFiling[]): SecFiling[] {
-  const primary = filings.find((filing) => /^(10-K|10-Q|20-F)(\/A)?$/.test(filing.form));
+  const primary = filings.find((filing) => /^(10-K|10-Q|20-F|40-F)(\/A)?$/.test(filing.form));
   const events = filings.slice(0, 5).filter((filing) => /^(8-K|6-K)(\/A)?$/.test(filing.form));
   return [...(primary ? [primary] : []), ...events]
     .filter((filing, index, all) => all.findIndex((candidate) => candidate.accessionNumber === filing.accessionNumber) === index);

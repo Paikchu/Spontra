@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { MaterialRef, MaterialSnapshot } from "../../../foundation/filing-material/contract.ts";
 import type { SecFiling } from "./sec/sec.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
-import { earningsPeriod } from "./expectations.ts";
+import { earningsPeriod, resolveEarningsPeriod } from "./expectations.ts";
 
 export const followupSchema = z.object({
   question: z.string().trim().min(1),
@@ -23,16 +23,47 @@ export type EarningsHandoff = {
   questions: EarningsQuestion[];
 };
 
+const SIX_K_EARNINGS_SIGNAL = /results of operations|financial results|earnings release|three months ended|quarter ended|half[-\s]year results|selected financial/i;
+
+function isEarningsReleaseCandidate(filing: SecFiling, material: MaterialSnapshot): boolean {
+  if (/^8-K(?:\/A)?$/.test(filing.form)) {
+    const items = filing.items.trim();
+    return items
+      ? /(?:^|[^\d.])2\.02(?:$|[^\d.])/.test(items)
+      : material.blocks.some(
+          (b) =>
+            b.filename === material.filing.primaryDocument && /^\s*item\s+2\.02\b/i.test(b.title + " " + (b.text ?? "")),
+        );
+  }
+  if (/^6-K(?:\/A)?$/.test(filing.form)) {
+    return material.blocks.some((b) => {
+      const docType = material.documents.find((d) => d.id === b.documentId)?.type ?? "";
+      return (/^EX-99/i.test(docType) || b.filename === material.filing.primaryDocument)
+        && SIX_K_EARNINGS_SIGNAL.test(b.title + " " + (b.text ?? ""));
+    });
+  }
+  return false;
+}
+
 export function earningsReleasePeriod(filing: SecFiling, material: MaterialSnapshot): string | null {
-  if (!/^8-K(?:\/A)?$/.test(filing.form)) return null;
-  const items = filing.items.trim();
-  const hasResults = items
-    ? /(?:^|[^\d.])2\.02(?:$|[^\d.])/.test(items)
-    : material.blocks.some(
-        (b) =>
-          b.filename === material.filing.primaryDocument && /^\s*item\s+2\.02\b/i.test(b.title + " " + (b.text ?? "")),
-      );
-  return hasResults ? (earningsPeriod(material) ?? null) : null;
+  return isEarningsReleaseCandidate(filing, material) ? (earningsPeriod(material) ?? null) : null;
+}
+
+export async function resolveEarningsReleasePeriod(env: AnalysisEnv, filing: SecFiling, material: MaterialSnapshot): Promise<string | null> {
+  if (/^8-K(?:\/A)?$/.test(filing.form)) {
+    const items = filing.items.trim();
+    if (items && !/(?:^|[^\d.])2\.02(?:$|[^\d.])/.test(items)) return null;
+  } else if (!/^6-K(?:\/A)?$/.test(filing.form)) {
+    return null;
+  }
+  const sync = earningsReleasePeriod(filing, material);
+  if (sync) return sync;
+  if (!isEarningsReleaseCandidate(filing, material)) {
+    // Check if an EX-99 block stored in Markdown carries an earnings release period.
+    const hasEx99 = material.documents.some((d) => /^EX-99/i.test(d.type));
+    if (!hasEx99 && !/^6-K(?:\/A)?$/.test(filing.form)) return null;
+  }
+  return resolveEarningsPeriod(env, material);
 }
 
 const prefix = (cik: string, period: string) => `filing-earnings-questions:v1:${Number(cik)}:${period}:`;

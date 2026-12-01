@@ -361,7 +361,7 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
       input_schema: object({ accession: { type: "string" }, tableId: { type: "string" }, cursor: { type: "string" }, rows: { type: "number" } }, ["tableId"]) },
       async (args, state) => {
         const material = await pick(str(args.accession), state);
-        const start = Number(str(args.cursor) || 0), rows = Number(args.rows) > 0 ? Math.min(40, Number(args.rows)) : 40;
+        const start = Number(str(args.cursor) || 0), rows = Number(args.rows) > 0 ? Math.min(80, Number(args.rows)) : 60;
         const result = readFilingTable(material, str(args.tableId), { cursor: str(args.cursor) || undefined, rows });
         const block = material.blocks.find(b => b.tableId === result.table.tableId);
         await resolve(result.sourceId, state);
@@ -501,14 +501,17 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
     handTool<S>({ name: "read_transcript", description: "An earnings call around the terms you give. Without a periodEnd: the calls on file. The excerpt becomes a source you can cite.",
       input_schema: object({ periodEnd: { type: "string" }, focus: strings }) },
       async (args, state) => {
-        const calls = await transcripts(db, ticker, 8, deps.expectations?.asOf);
+        const calls = await transcripts(db, ticker, 8, deps.expectations?.asOf, filing.reportDate || undefined);
         const wanted = str(args.periodEnd);
         if (!wanted) return ok(calls.length ? calls.map(c => `${c.periodEnd} | ${c.title} | ${c.content.length} characters`).join("\n") : "No earnings call is on file.");
         const call = calls.find(c => c.periodEnd === wanted);
         if (!call) return fail("No call for that period; call read_transcript without a periodEnd for the list.");
-        const id = `t${call.periodEnd}`;
-        const text = excerpts(call.content, list(args.focus).map(String).filter(Boolean), 10_000);
-        p(state).texts[id] = `${p(state).texts[id] ?? ""}\n${text}`.slice(-40_000);
+        const incomingId = `transcript:${call.id}`;
+        const isIncomingTopicSource = Boolean(deps.incomingAccessions?.has(incomingId));
+        const id = isIncomingTopicSource ? incomingId : `t${call.periodEnd}`;
+        const text = excerpts(call.content, list(args.focus).map(String).filter(Boolean), 12_000);
+        p(state).texts[id] = isIncomingTopicSource ? call.content.slice(0, 120_000) : `${p(state).texts[id] ?? ""}\n${text}`.slice(-40_000);
+        if (isIncomingTopicSource) markIncomingRead(state, incomingId);
         registerSource(state.composer, id, { title: `${call.title}, period ending ${call.periodEnd}`, url: null, kind: "web" });
         return ok(`[source ${id}]\n${text}`);
       }),

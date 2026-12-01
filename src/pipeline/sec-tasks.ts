@@ -3,7 +3,7 @@ import { refreshCompanyEvents, secAccessPaused } from "../agents/company/earning
 import { eventsCacheKey } from "../agents/company/earnings/sec-events/read.ts";
 import { refreshSecFundamentals } from "../foundation/financials/fundamentals/refresh.ts";
 import { scheduledAnalysisAllowed } from "../core.ts";
-import { startFilingRuns } from "../agents/company/earnings/start.ts";
+import { startFilingRuns, startPendingTranscriptEvolutions } from "../agents/company/earnings/start.ts";
 import { D1SecRepository } from "../agents/company/earnings/sec/d1.ts";
 import type { TaskImplementation, TaskOutcome } from "./tasks.ts";
 
@@ -26,10 +26,12 @@ export const SEC_TASKS = {
    * runs and publishes on its own, so this task only starts them and is done.
    */
   "filing-analysis": {
-    version: "filing-analysis.v2",
+    version: "filing-analysis.v3",
     async run(env, ticker): Promise<TaskOutcome> {
       if (!scheduledAnalysisAllowed(env, { ticker, requestedBy: "scheduled" })) return { status: "done", detail: { skipped: "reports are off for this company" } };
-      return { status: "done", detail: await startFilingRuns(env, ticker, { requestedBy: "scheduled" }) };
+      const filings = await startFilingRuns(env, ticker, { requestedBy: "scheduled" });
+      const transcripts = await startPendingTranscriptEvolutions(env, ticker, { requestedBy: "scheduled" }).catch(() => ({ started: [], skipped: [] }));
+      return { status: "done", detail: { ...filings, transcriptEvolutions: transcripts.started } };
     },
   },
 

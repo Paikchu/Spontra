@@ -1,6 +1,7 @@
 import {handoffStatement, reviewReleaseQuestions, followupSchema, type EarningsQuestion, type EarningsHandoff} from "./earnings-handoff.ts";
 import { topicRecordStatements, type QuarterBundleSpec, type TopicSourceInput } from "./quarter-bundle.ts";
-import {openPeriodic} from "./periodic.ts";
+import { excerpts } from "./research.ts";
+import { openPeriodic } from "./periodic.ts";
 import { isPilotMaterial } from "../../../foundation/filing-material/store.ts";
 import type { AiModel, AiEffort } from "../../../ai/models.ts";
 import { companyResearchDependencyStatements } from "../../market/shared/index.ts";
@@ -83,7 +84,7 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
   const accession = filing.accessionNumber;
   const subject = artifactSubjectOf(spec);
   const isEvolution = spec.mode === "evolve" && Boolean(base);
-  const incomingAccessions = new Set([accession, ...(spec.quarterBundle?.incomingSourceIds ?? [])]);
+  const incomingAccessions = new Set([accession, ...(spec.quarterBundle?.incomingSourceIds ?? []), ...(spec.incomingSources?.map(s => s.sourceId) ?? [])]);
   const externalSources = [...(spec.quarterBundle?.externalSources ?? []), ...(spec.incomingSources ?? [])]
     .filter((src, idx, all) => typeof src.text === "string" && all.findIndex(x => x.sourceId === src.sourceId) === idx);
   const readTopicSource = (source: QuarterBundleSpec["meta"]["sources"][number], readIds: ReadonlySet<string>) =>
@@ -143,8 +144,17 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
       (args, state) => { state.category = CATEGORIES.includes(args.category as never) ? String(args.category) : "other"; return ok(`Category: ${state.category}.`); })] : []),
     ...(externalSources.length ? [handTool<FilingState>({
       name: "read_topic_source",
-      description: "Read the text of a newly attached external/news/web-research source for this living topic.",
-      input_schema: { type: "object", properties: { sourceId: { type: "string" } }, required: ["sourceId"] },
+      description: "Read a newly attached topic source (such as an earnings call transcript or follow-up document). Supports optional focus terms, offset, and maxChars for multi-part reading of prepared remarks and Q&A.",
+      input_schema: {
+        type: "object",
+        properties: {
+          sourceId: { type: "string" },
+          focus: { type: "array", items: { type: "string" } },
+          offset: { type: "number" },
+          maxChars: { type: "number" },
+        },
+        required: ["sourceId"],
+      },
     }, (args, state) => {
       const id = String(args.sourceId ?? "").trim();
       const text = state.web[id];
@@ -152,9 +162,19 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
       if (!externalSources.some(source => source.sourceId === id) || !text.trim()) return { observation: `Unknown external topic source: ${id}.`, error: true };
       const periodicState = state.periodic ??= openPeriodic();
       periodicState.incomingRead = true;
+      periodicState.texts[id] = text;
       if (!(periodicState.incomingReadIds ??= []).includes(id)) periodicState.incomingReadIds.push(id);
-      (state.read ??= []).push(id);
-      return ok(`[source ${id}]\n${text}`);
+      if (!(state.read ??= []).includes(id)) state.read.push(id);
+      const focus = Array.isArray(args.focus) ? args.focus.map(v => String(v).trim()).filter(Boolean) : [];
+      const maxChars = Math.min(40_000, Math.max(4_000, Number(args.maxChars) > 0 ? Number(args.maxChars) : 28_000));
+      if (focus.length) {
+        return ok(`[source ${id} | focused excerpts | total ${text.length} chars]\n${excerpts(text, focus, maxChars)}`);
+      }
+      const offset = Math.max(0, Number(args.offset) > 0 ? Math.floor(Number(args.offset)) : 0);
+      const slice = text.slice(offset, offset + maxChars);
+      const nextOffset = offset + slice.length < text.length ? offset + slice.length : null;
+      const qaMatch = offset === 0 ? /\b(?:question[-\s]and[-\s]answer|questions?\s+and\s+answers?|q\s*&\s*a\s*(?:session|portion))\b/i.exec(text) : null;
+      return ok(`[source ${id} | offset ${offset}-${offset + slice.length} of ${text.length} chars${nextOffset !== null ? ` | nextOffset ${nextOffset}` : " | end"}${qaMatch ? ` | qaOffset ${qaMatch.index}` : ""}]\n${slice}`);
     })] : []),
     ...(isEvolution ? [handTool<FilingState>({
       name: "confirm_no_revision",
@@ -175,7 +195,11 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
         readTopicSource(source, incomingAccessions) && readTopicSource(source, readIds)
           ? [source.sourceId, source.accessionNumber].filter(id => id !== undefined) : []));
       if (checkedSources.some(id => !allowedIds.has(id))) return { observation: "List only incoming sources read in this run.", error: true };
-      if (spec.quarterBundle?.meta.sources.some(source => source.accessionNumber === accession) && !checkedSources.includes(accession)
+      if (spec.incomingSources?.length) {
+        if (spec.incomingSources.some(s => !checkedSources.includes(s.sourceId))) {
+          return { observation: "Read and check the incoming topic source(s) that started this run before settling it.", error: true };
+        }
+      } else if (spec.quarterBundle?.meta.sources.some(source => source.accessionNumber === accession) && !checkedSources.includes(accession)
           && !spec.quarterBundle.meta.sources.some(source => source.accessionNumber === accession && source.sourceId && checkedSources.includes(source.sourceId))) {
         return { observation: "Read and check the filing that started this run before settling it.", error: true };
       }
@@ -237,7 +261,7 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
       await env.SEC_FILINGS.put(`research-shadow/${spec.sessionId}/validated.json`, JSON.stringify({ spec, ...published, validatedAt: new Date().toISOString(), researchUses: state.researchUses ?? [], work: { material: snapshot.ref, periodic: state.periodic, web: state.web, read: state.read ?? [] } }));
     },
     env, chart: null, ledger: { ticker, runId: spec.sessionId }, budgetTurns: profile.turns, settlement: "agent",
-    research: ["read_filing_markdown", "find_filing_tables", "read_filing_table", "grep", "filing_history", "query_facts", "fact_history", "read_transcript"],
+    research: ["read_filing_markdown", "find_filing_tables", "read_filing_table", "grep", "filing_history", "query_facts", "fact_history", "read_transcript", ...(externalSources.length ? ["read_topic_source"] : [])],
     previewQuery: `report=${encodeURIComponent(subject)}`,
     find: terms => find(terms),
     resolve: periodic.resolve, figure: periodic.figure, ...(profile.id === "periodic" && !isEvolution ? { required: () => PERIODIC_BLOCKS, completeInitialSubmission: !operator } : profile.id === "periodic" ? { required: () => PERIODIC_BLOCKS } : {}), precheck: state => (flow?.releasePeriod && !state.copy ? "Record the outstanding statutory-filing questions first." : periodic.precheck(state)),
@@ -298,7 +322,7 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
     budget: { turns: profile.turns, wallMs: profile.wallMs },
     resultChars: 90_000,
     callsPerTurn: Infinity,
-    concurrent: ["financial_movers", "diff_prior_filing", "read_filing_markdown", "find_filing_tables", "read_filing_table", "grep", "filing_history", "query_facts", "fact_history", "read_transcript", "read_evidence", "list_leads", "read_block", "outline", "view_issue"],
+    concurrent: ["financial_movers", "diff_prior_filing", "read_filing_markdown", "find_filing_tables", "read_filing_table", "grep", "filing_history", "query_facts", "fact_history", "read_transcript", ...(externalSources.length ? ["read_topic_source"] : []), "read_evidence", "list_leads", "read_block", "outline", "view_issue"],
     system: () => (flow ? ["You own the entire report: investigate the filing, write the HTML, build its figures, and repair the rendered layout yourself. For material trends with comparable sourced periods, call chart_facts and insert its figure beside the analytical paragraph. Use the comparison table for precise amounts and the chart for the trend.", flow.releasePeriod?"Use record_earnings_questions before finish.":"",flow.handoff?"Close each inherited question and write its evidence-backed finding or remaining gap in versus-prior.":""].join("\n")+"\n" : "") + (spec.expectations ? EXPECTATIONS_GUIDE + "\n" : "") + (profile.id === "periodic" ? `${PERIODIC_SYSTEM(ticker)}\n\n${composerGuide("agent")}\n${PERIODIC_EVIDENCE}\n${PUBLIC_RESEARCH_GUIDE}` : `${FILING_SYSTEM(ticker)}\n${profile.prompt}\n\n${composerGuide("agent")}\n${PERIODIC_EVIDENCE}\n${PUBLIC_RESEARCH_GUIDE}`),
     open: () => {
       if (resumed) {
@@ -346,7 +370,7 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
       }
       for (const ext of externalSources) {
         if (typeof ext.text !== "string") continue;
-        state.web[ext.sourceId] = ext.text.slice(0, 60_000);
+        state.web[ext.sourceId] = ext.text.slice(0, 120_000);
         registerSource(state.composer, ext.sourceId, {
           title: ext.title ?? ext.form,
           url: ext.url && /^https:\/\//.test(ext.url) ? ext.url : null,
@@ -360,8 +384,8 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
     onTurn: (s, turn) => { s.composer.turns = turn; },
     settled: s => s.composer.phase === "published" || !!s.composer.publicationConflict || Boolean(s.noRevision),
     settle: s => s.composer.phase === "published" || !!s.composer.publicationConflict || Boolean(s.noRevision),
-    nudge: spec.mode === "resume" ? "Complete only the saved report's targeted repairs, then call finish early. Reuse saved evidence and read an original passage only to resolve a specific gap; independent reviews share the same provider allowance." : isEvolution ? "Inspect the existing published Artifact with outline/read_block, thoroughly read the newly arrived source(s), and either revise only affected blocks and call finish OR call confirm_no_revision if no material revision is needed." : profile.id === "periodic" ? "Continue the same research: finish the sources, facts, computations and context, then submit the complete report in one write_blocks call and call finish. If the report exists, make only the needed focused corrections." : "Continue reading and writing blocks, then call finish.",
-    budgetLine: (s, left) => `${defaultBudgetLine(left)}${spec.mode === "resume" && s.composer.phase !== "published" ? " Independent reviews, retries and compaction also consume the shared provider-request limit; turns left are not provider requests left." : ""}${periodic && s.composer.phase !== "published" ? periodic.standing(s) : ""}${s.composer.phase === "published" ? "" : !s.composer.blocks.length && s.composer.turns >= 45 ? profile.id === "periodic" ? " Submit the complete report in one write_blocks call now, then call finish; leave turns for focused corrections." : " Write the blocks now with write_blocks: the review at finish and its fixes need the turns that are left." : s.composer.blocks.length && s.composer.turns >= (spec.mode === "resume" ? Math.floor(profile.turns / 2) : 70) ? " Complete the remaining targeted edits and call finish now: its independent reviews and any fixes need the allowance that remains." : ""}`,
+    nudge: spec.mode === "resume" ? "Complete only the saved report's targeted repairs, then call finish early. Reuse saved evidence and read an original passage only to resolve a specific gap; independent reviews share the same provider allowance." : isEvolution ? "Inspect the existing published Artifact with outline/read_block, thoroughly read the newly arrived source(s) (Prepared Remarks and Q&A), and either batch surgical updates across affected blocks and call finish OR call confirm_no_revision if no material revision is needed." : profile.id === "periodic" ? "Continue the same research: finish the sources, facts, computations and context, then submit the complete report in one write_blocks call and call finish. If the report exists, batch every needed focused correction together before calling finish again." : "Continue reading and writing blocks, then call finish.",
+    budgetLine: (s, left) => `${defaultBudgetLine(left)}${spec.mode === "resume" && s.composer.phase !== "published" ? " Independent reviews, retries and compaction also consume the shared provider-request limit; turns left are not provider requests left." : ""}${periodic && s.composer.phase !== "published" ? periodic.standing(s) : ""}${s.composer.phase === "published" ? "" : !s.composer.blocks.length && s.composer.turns >= (isEvolution ? 20 : 35) ? profile.id === "periodic" ? " Submit the complete report in one write_blocks call now, then call finish; leave turns for focused corrections." : " Write the blocks now with write_blocks: the review at finish and its fixes need the turns that are left." : s.composer.blocks.length && s.composer.turns >= (spec.mode === "resume" ? Math.floor(profile.turns / 2) : isEvolution ? 35 : 60) ? " Batch every remaining targeted fix across blocks together before calling finish again so independent audit rounds do not exhaust the budget." : ""}`,
     afterRun: async (s) => {
       if (spec.shadow) {
         if (s.composer.phase !== "published" && !s.noRevision) await env.SEC_FILINGS.put(`research-shadow/${spec.sessionId}/failed.json`, JSON.stringify({ status: "failed", reason: "Session ended without a validated shadow", at: new Date().toISOString() }));

@@ -6,8 +6,10 @@ import type { AnalysisEnv } from '../../../../operations.ts';
 import { parseFiscalPeriod } from '../sec/fiscal-period.ts';
 import { inFiscalSequence, quarterAfterYearEnd, type FiscalLabel } from '../sec/fiscal-sequence.ts';
 import { quarterNumber } from '../../../../lib/fiscal-label.ts';
-import { outboxStatement } from '../../../../pipeline/outbox.ts';
-import { AlphaVantageTranscriptProvider, TranscriptAccessError, TranscriptQuotaError } from './alpha-vantage.ts';
+import { outboxStatement, flushOutbox } from '../../../../pipeline/outbox.ts';
+import { researchSearchConfigured } from '../../../../ai/web-search/research-search.ts';
+import { AlphaVantageTranscriptProvider, TranscriptAccessError, TranscriptQuotaError, type TranscriptDocument } from './alpha-vantage.ts';
+import { WebTranscriptProvider } from './web-transcript.ts';
 
 const columns = `id,ticker,period_end periodEnd,accession,filing_url filingUrl,filed_at filedAt,
  fiscal_year fiscalYear,fiscal_quarter fiscalQuarter,status,title,source_url sourceUrl,characters,
@@ -54,7 +56,7 @@ export async function seedTranscripts(env: AnalysisEnv, now = new Date(), ticker
       ROW_NUMBER() OVER(PARTITION BY json_extract(payload,'$.ticker'),json_extract(payload,'$.source.reportDate')
         ORDER BY json_extract(payload,'$.source.filedAt') DESC) position
       FROM sec_cache WHERE cache_key LIKE 'sec:disclosure-audit:v1:%'
-        AND json_extract(payload,'$.source.form') IN ('10-Q','10-K','10-Q/A','10-K/A','20-F','20-F/A')
+        AND json_extract(payload,'$.source.form') IN ('10-Q','10-K','10-Q/A','10-K/A','20-F','20-F/A','40-F','40-F/A')
         AND json_extract(payload,'$.ticker') IN (SELECT value FROM json_each(?))
     ) WHERE position=1 AND period_end IS NOT NULL AND raw_key IS NOT NULL
     ON CONFLICT(ticker,period_end) DO NOTHING`).bind(stamp,stamp,list).run();
@@ -114,11 +116,11 @@ async function relabelTranscripts(db: D1Database, stamp: string): Promise<number
  * holds another quarter's call until it is fetched again. Readers use these; they never call the provider themselves.
  */
 export async function readyTranscripts(db: D1Database, ticker: string, sincePeriodEnd: string): Promise<Array<{
-  id: string; periodEnd: string; accession: string; form: string; filedAt: string; title: string; sourceUrl: string; content: string; fiscalYear: number; fiscalQuarter: 1 | 2 | 3 | 4;
+  id: string; periodEnd: string; accession: string; form: string; filedAt: string; fetchedAt: string | null; title: string; sourceUrl: string; content: string; fiscalYear: number; fiscalQuarter: 1 | 2 | 3 | 4;
 }>> {
-  const { results } = await db.prepare(`SELECT id,period_end periodEnd,accession,form,filed_at filedAt,title,source_url sourceUrl,content,fiscal_year fiscalYear,fiscal_quarter fiscalQuarter
+  const { results } = await db.prepare(`SELECT id,period_end periodEnd,accession,form,filed_at filedAt,fetched_at fetchedAt,title,source_url sourceUrl,content,fiscal_year fiscalYear,fiscal_quarter fiscalQuarter
     FROM company_transcripts WHERE ticker=? AND status='ready' AND content IS NOT NULL AND period_end>=? ORDER BY period_end DESC`).bind(ticker, sincePeriodEnd)
-    .all<{ id: string; periodEnd: string; accession: string; form: string; filedAt: string; title: string | null; sourceUrl: string | null; content: string; fiscalYear: number; fiscalQuarter: 1 | 2 | 3 | 4 }>();
+    .all<{ id: string; periodEnd: string; accession: string; form: string; filedAt: string; fetchedAt: string | null; title: string | null; sourceUrl: string | null; content: string; fiscalYear: number; fiscalQuarter: 1 | 2 | 3 | 4 }>();
   if (!results.length) return [];
   const labels = (await labelsInSequence(db, [ticker])).labels.get(ticker);
   return results.filter(row => {
@@ -139,8 +141,8 @@ class SourceMissing extends Error {}
 
 /**
  * The fiscal quarter a row's call is filed under. A periodic report declares it (the SEC reports' recorded period, else
- * the document's DEI); a 6-K counts on from the issuer's newest fiscal year end, read from its archived annual report
- * when no label of the company's gives one. The label is then put in sequence with the company's others.
+ * the document's DEI); a 6-K or earnings 8-K counts on from the issuer's newest fiscal year end, read from its archived
+ * annual report when no label of the company's gives one. The label is then put in sequence with the company's others.
  */
 async function labelRow(env: AnalysisEnv, row: QueueRow): Promise<FiscalLabel | null> {
   const db = env.DB!;
@@ -149,6 +151,7 @@ async function labelRow(env: AnalysisEnv, row: QueueRow): Promise<FiscalLabel | 
     const recorded = await db.prepare('SELECT payload FROM sec_cache WHERE cache_key=?').bind(`sec:fiscal-period:v1:${row.ticker}:${target.accession}`).first<{ payload: string }>();
     let period = recorded ? JSON.parse(recorded.payload) as SecFiscalPeriod | null : null;
     if (period?.periodEnd !== target.periodEnd) {
+      if (!target.raw_key) return null;
       const object = await env.SEC_FILINGS.get(target.raw_key);
       if (!object) throw new SourceMissing(target.raw_key);
       period = parseFiscalPeriod(await object.text(), { form: target.form, reportDate: target.periodEnd, accessionNumber: target.accession, documentUrl: target.filingUrl });
@@ -157,16 +160,16 @@ async function labelRow(env: AnalysisEnv, row: QueueRow): Promise<FiscalLabel | 
     const quarter = period ? quarterNumber(period.fiscalPeriod) : null;
     return period && quarter ? { fiscalYear: period.fiscalYear, quarter, periodEnd: target.periodEnd } : null;
   };
-  let own: FiscalLabel | null;
-  if (/^6-K/.test(row.form)) {
+  let own: FiscalLabel | null = null;
+  if (/^(?:6-K|8-K)/.test(row.form)) {
     own = quarterAfterYearEnd(await known(), row.periodEnd);
     if (!own) {
       // The newest annual report archived for the quarter's year end or before it, whether or not the library has a row
-      // for its period: a 6-K that releases the fourth quarter is that 20-F's year.
+      // for its period: a release for the fourth quarter matches that annual report's year.
       const [from, to] = range(`sec:disclosure-audit:v1:${row.ticker}:`);
       const annual = await db.prepare(`SELECT json_extract(payload,'$.rawKey') raw_key,json_extract(payload,'$.source.form') form,json_extract(payload,'$.source.reportDate') periodEnd,
           json_extract(payload,'$.source.accessionNumber') accession,json_extract(payload,'$.source.documentUrl') filingUrl FROM sec_cache
-        WHERE cache_key >= ? AND cache_key < ? AND json_extract(payload,'$.source.form') IN ('20-F','20-F/A','10-K','10-K/A') AND json_extract(payload,'$.source.reportDate') <= ?
+        WHERE cache_key >= ? AND cache_key < ? AND json_extract(payload,'$.source.form') IN ('20-F','20-F/A','10-K','10-K/A','40-F','40-F/A') AND json_extract(payload,'$.source.reportDate') <= ?
           AND json_extract(payload,'$.rawKey') IS NOT NULL ORDER BY json_extract(payload,'$.source.reportDate') DESC,json_extract(payload,'$.source.filedAt') DESC LIMIT 1`)
         .bind(from, to, row.periodEnd).first<{ raw_key: string; form: string; periodEnd: string; accession: string; filingUrl: string }>();
       const year = annual ? await declared(annual) : null;
@@ -177,75 +180,287 @@ async function labelRow(env: AnalysisEnv, row: QueueRow): Promise<FiscalLabel | 
   return inFiscalSequence([...await known(), own]).find(l => l.periodEnd === row.periodEnd)!;
 }
 
-export async function syncTranscript(env: AnalysisEnv, now = new Date(), fetcher: typeof fetch = fetch, causeId: string | null = null) {
-  if (env.TRANSCRIPTS_ENABLED !== 'true' || !env.DB || !env.ALPHA_VANTAGE_API_KEY) return { status: 'disabled' };
+const WEB_TRANSCRIPT_DAILY_CAP = 25;
+
+async function companyDisplayName(db: D1Database, ticker: string): Promise<string | null> {
+  const cached = await db.prepare("SELECT json_extract(payload, '$.company.name') name FROM sec_cache WHERE cache_key = ?")
+    .bind(`sec:filings:${ticker}`).first<{ name: string | null }>().catch(() => null);
+  if (cached?.name?.trim()) return cached.name.trim();
+  return null;
+}
+
+export async function ensureEarningsTranscriptQueued(
+  env: AnalysisEnv,
+  input: { ticker: string; periodEnd: string; accession: string; form: string; filingUrl: string; filedAt: string; rawKey?: string | null },
+  now = new Date(),
+): Promise<void> {
+  if (!env.DB || !/^\d{4}-\d{2}-\d{2}$/.test(input.periodEnd)) return;
+  const ticker = input.ticker.trim().toUpperCase();
+  const stamp = now.toISOString();
+  await env.DB.prepare(`INSERT INTO company_transcripts(id,ticker,period_end,accession,form,filing_url,filed_at,raw_key,next_attempt_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(ticker,period_end) DO NOTHING`)
+    .bind(`${ticker}-${input.periodEnd}`, ticker, input.periodEnd, input.accession, input.form, input.filingUrl, input.filedAt, input.rawKey ?? '', stamp, stamp)
+    .run().catch(() => undefined);
+}
+
+export type ManualTranscriptInput = {
+  ticker: string;
+  periodEnd: string;
+  fiscalYear?: number;
+  fiscalQuarter?: 1 | 2 | 3 | 4;
+  title?: string;
+  sourceUrl?: string;
+  content: string;
+  accession?: string;
+};
+
+export async function upsertManualTranscript(
+  env: AnalysisEnv,
+  input: ManualTranscriptInput,
+  now = new Date(),
+): Promise<{ id: string; ticker: string; periodEnd: string; fiscalYear: number; fiscalQuarter: 1 | 2 | 3 | 4; characters: number }> {
+  const db = env.DB!;
+  const ticker = input.ticker.trim().toUpperCase();
+  const periodEnd = input.periodEnd.slice(0, 10);
+  const content = input.content.trim();
+  if (!/^[A-Z][A-Z0-9.-]{0,11}$/.test(ticker)) throw new Error('Invalid ticker');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(periodEnd)) throw new Error('Invalid periodEnd');
+  if (content.length < 1500) throw new Error('Transcript content too short');
+
+  const existing = await db.prepare(`SELECT fiscal_year fiscalYear, fiscal_quarter fiscalQuarter, accession, form, filing_url filingUrl, filed_at filedAt, raw_key rawKey
+    FROM company_transcripts WHERE ticker = ? AND period_end = ? LIMIT 1`)
+    .bind(ticker, periodEnd).first<{ fiscalYear: number | null; fiscalQuarter: number | null; accession: string; form: string; filingUrl: string; filedAt: string; rawKey: string }>().catch(() => null);
+  const filingRow = !existing ? await db.prepare(`SELECT accession_number accession, form, document_url filingUrl, filing_date filedAt
+    FROM sec_filings WHERE ticker = ? AND substr(report_date, 1, 10) = ? ORDER BY filing_date DESC LIMIT 1`)
+    .bind(ticker, periodEnd).first<{ accession: string; form: string; filingUrl: string; filedAt: string }>().catch(() => null) : null;
+
+  let fiscalYear = input.fiscalYear ?? existing?.fiscalYear ?? undefined;
+  let fiscalQuarter = input.fiscalQuarter ?? (existing?.fiscalQuarter && [1, 2, 3, 4].includes(existing.fiscalQuarter) ? existing.fiscalQuarter as 1 | 2 | 3 | 4 : undefined);
+  if (!fiscalYear || !fiscalQuarter) {
+    const seq = (await labelsInSequence(db, [ticker])).labels.get(ticker)?.get(periodEnd);
+    if (seq) {
+      fiscalYear ??= seq.fiscalYear;
+      fiscalQuarter ??= seq.quarter;
+    } else {
+      const yr = Number(periodEnd.slice(0, 4));
+      const month = Number(periodEnd.slice(5, 7));
+      fiscalYear ??= yr;
+      fiscalQuarter ??= (Math.min(4, Math.max(1, Math.ceil(month / 3))) as 1 | 2 | 3 | 4);
+    }
+  }
+
+  const stamp = now.toISOString();
+  const id = `${ticker}-${periodEnd}`;
+  const title = input.title?.trim() || `${ticker} Q${fiscalQuarter} FY${fiscalYear} earnings call transcript`;
+  const sourceUrl = input.sourceUrl?.trim() || existing?.filingUrl || filingRow?.filingUrl || '';
+  const accession = input.accession?.trim() || existing?.accession || filingRow?.accession || `manual-${periodEnd}`;
+  const form = existing?.form || filingRow?.form || 'TRANSCRIPT';
+  const filedAt = existing?.filedAt || filingRow?.filedAt || stamp.slice(0, 10);
+  const rawKey = existing?.rawKey || '';
+
+  await db.batch([
+    db.prepare(`INSERT INTO company_transcripts(id,ticker,period_end,accession,form,filing_url,filed_at,raw_key,fiscal_year,fiscal_quarter,status,title,source_url,content,characters,attempts,error_code,next_attempt_at,lease_until,fetched_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,'ready',?,?,?,?,0,NULL,?,NULL,?,?)
+      ON CONFLICT(ticker,period_end) DO UPDATE SET
+        fiscal_year=COALESCE(excluded.fiscal_year, company_transcripts.fiscal_year),
+        fiscal_quarter=COALESCE(excluded.fiscal_quarter, company_transcripts.fiscal_quarter),
+        status='ready', title=excluded.title, source_url=excluded.source_url, content=excluded.content, characters=excluded.characters,
+        error_code=NULL, fetched_at=excluded.fetched_at, updated_at=excluded.updated_at, lease_until=NULL`)
+      .bind(id, ticker, periodEnd, accession, form, sourceUrl, filedAt, rawKey, fiscalYear, fiscalQuarter, title, sourceUrl, content, content.length, stamp, stamp, stamp),
+    outboxStatement(db, {
+      type: 'transcript.stored',
+      ticker,
+      causeId: null,
+      detail: { transcriptId: id, periodEnd, fiscalYear, fiscalQuarter, provider: 'manual' },
+    }, stamp, { sql: "EXISTS(SELECT 1 FROM company_transcripts WHERE id=? AND status='ready' AND fetched_at=?)", binds: [id, stamp] }),
+  ]);
+  await flushOutbox(env).catch(() => 0);
+  return { id, ticker, periodEnd, fiscalYear, fiscalQuarter, characters: content.length };
+}
+
+export type SyncTranscriptOptions = {
+  ticker?: string;
+  periodEnd?: string;
+  force?: boolean;
+};
+
+export async function syncTranscript(
+  env: AnalysisEnv,
+  now = new Date(),
+  fetcher: typeof fetch = fetch,
+  causeId: string | null = null,
+  options: SyncTranscriptOptions = {},
+) {
+  const webAvailable = researchSearchConfigured(env);
+  if (env.TRANSCRIPTS_ENABLED !== 'true' || !env.DB || (!env.ALPHA_VANTAGE_API_KEY && !webAvailable)) return { status: 'disabled' };
   const policy = await companyPolicyEnvironment(env);
-  // Calls are layer-2 material (valuation): only companies with filing analysis on are fetched.
-  const tickers = featureTickersFor(policy, 'filings'), stamp = now.toISOString();
-  await seedTranscripts(env, now, tickers);
+  // Calls are layer-2 material: only companies with filing analysis on are fetched (unless explicitly targeted).
+  const targetTicker = options.ticker?.trim().toUpperCase() || null;
+  const targetPeriod = options.periodEnd?.slice(0, 10) || null;
+  const enabledTickers = featureTickersFor(policy, 'filings');
+  const scopeTickers = targetTicker ? [targetTicker] : enabledTickers;
+  if (!scopeTickers.length) return { status: 'idle' };
+  const stamp = now.toISOString();
+  await seedTranscripts(env, now, scopeTickers);
+  if (targetTicker && targetPeriod) {
+    const filingRow = await env.DB.prepare(`SELECT accession_number accession, form, document_url filingUrl, filing_date filedAt
+      FROM sec_filings WHERE ticker = ? AND substr(report_date, 1, 10) = ?
+      ORDER BY CASE WHEN form IN ('10-Q','10-K','20-F','40-F') THEN 0 ELSE 1 END, filing_date DESC LIMIT 1`)
+      .bind(targetTicker, targetPeriod).first<{ accession: string; form: string; filingUrl: string; filedAt: string }>().catch(() => null);
+    if (filingRow) {
+      await ensureEarningsTranscriptQueued(env, { ticker: targetTicker, periodEnd: targetPeriod, accession: filingRow.accession, form: filingRow.form, filingUrl: filingRow.filingUrl, filedAt: filingRow.filedAt });
+    }
+  }
   await relabelTranscripts(env.DB, stamp);
-  const cap = Number(env.TRANSCRIPT_DAILY_CALLS) > 0 ? Number(env.TRANSCRIPT_DAILY_CALLS) : 25;
-  const spent = await env.DB.prepare("SELECT units FROM feature_budget WHERE day=? AND feature='transcript'").bind(stamp.slice(0,10)).first<{units:number}>();
-  if ((spent?.units ?? 0) >= cap) return { status: 'daily_budget' };
-  const lease = new Date(now.getTime()+120_000).toISOString();
-  // Companies with an earlier place in the list go first; then the newest periods.
+
+  const avCap = Number(env.TRANSCRIPT_DAILY_CALLS) > 0 ? Number(env.TRANSCRIPT_DAILY_CALLS) : 25;
+  const day = stamp.slice(0, 10);
+  const [avSpentRow, webSpentRow] = await Promise.all([
+    env.DB.prepare("SELECT units FROM feature_budget WHERE day=? AND feature='transcript'").bind(day).first<{ units: number }>(),
+    env.DB.prepare("SELECT units FROM feature_budget WHERE day=? AND feature='transcript_web'").bind(day).first<{ units: number }>(),
+  ]);
+  const avRemaining = env.ALPHA_VANTAGE_API_KEY ? Math.max(0, avCap - (avSpentRow?.units ?? 0)) : 0;
+  const webRemaining = webAvailable ? Math.max(0, WEB_TRANSCRIPT_DAILY_CAP - (webSpentRow?.units ?? 0)) : 0;
+  if (avRemaining <= 0 && webRemaining <= 0) return { status: 'daily_budget' };
+
+  const lease = new Date(now.getTime() + 120_000).toISOString();
+  const forceTarget = Boolean(targetTicker && options.force);
   const row = await env.DB.prepare(`UPDATE company_transcripts SET status='fetching',lease_until=?,updated_at=? WHERE id=(
-    SELECT id FROM company_transcripts WHERE ticker IN (SELECT value FROM json_each(?)) AND
-      ((status IN ('queued','retry') AND next_attempt_at<=?) OR (status='fetching' AND lease_until<=?))
-    ORDER BY ticker IN (SELECT value FROM json_each(?)) DESC,period_end DESC,ticker LIMIT 1) RETURNING *,${columns}`)
-    .bind(lease,stamp,JSON.stringify(tickers),stamp,stamp,JSON.stringify(featureTickersFor(policy,'filings'))).first<QueueRow>();
-  if (!row) return { status: 'idle' };
-  const finish = async (status: string, code: string | null, next=stamp, uncount=false) => {
+    SELECT id FROM company_transcripts WHERE ticker IN (SELECT value FROM json_each(?))
+      ${targetPeriod ? 'AND period_end = ?' : ''}
+      AND (${forceTarget
+        ? "status IN ('queued','retry','unavailable','needs_period') OR (status='fetching' AND lease_until<=?)"
+        : "(status IN ('queued','retry') AND next_attempt_at<=?) OR (status='fetching' AND lease_until<=?)"})
+    ORDER BY period_end DESC,ticker LIMIT 1) RETURNING *,${columns}`)
+    .bind(
+      lease,
+      stamp,
+      JSON.stringify(scopeTickers),
+      ...(targetPeriod ? [targetPeriod] : []),
+      ...(forceTarget ? [stamp] : [stamp, stamp]),
+    ).first<QueueRow>();
+  if (!row) return { status: 'idle', ...(targetTicker ? { ticker: targetTicker, ...(targetPeriod ? { period: targetPeriod } : {}) } : {}) };
+
+  const finish = async (status: string, code: string | null, next = stamp, uncount = false) => {
     await env.DB!.prepare(`UPDATE company_transcripts SET status=?,error_code=?,next_attempt_at=?,attempts=attempts-?,lease_until=NULL,updated_at=? WHERE id=? AND lease_until=?`)
-      .bind(status,code,next,uncount?1:0,stamp,row.id,lease).run();
+      .bind(status, code, next, uncount ? 1 : 0, stamp, row.id, lease).run();
     return { status, ticker: row.ticker, period: row.periodEnd, ...(code ? { code } : {}) };
   };
-  const tomorrow = new Date(now); tomorrow.setUTCHours(24,10,0,0);
+  const tomorrow = new Date(now); tomorrow.setUTCHours(24, 10, 0, 0);
+
   try {
     const label = await labelRow(env, row);
-    if (!label) return await finish('needs_period', /^6-K/.test(row.form) ? 'FISCAL_YEAR_UNKNOWN' : 'FISCAL_PERIOD_UNKNOWN');
+    if (!label) return await finish('needs_period', /^(?:6-K|8-K)/.test(row.form) ? 'FISCAL_YEAR_UNKNOWN' : 'FISCAL_PERIOD_UNKNOWN');
     await env.DB.prepare('UPDATE company_transcripts SET fiscal_year=?,fiscal_quarter=? WHERE id=? AND lease_until=?')
-      .bind(label.fiscalYear,label.quarter,row.id,lease).run();
-    const reserved = await env.DB.prepare("INSERT INTO feature_budget(day,feature,units) VALUES(?,'transcript',1) ON CONFLICT(day,feature) DO UPDATE SET units=units+1 WHERE units<? RETURNING units").bind(stamp.slice(0,10),cap).first();
-    if (!reserved) return await finish('retry','DAILY_BUDGET',tomorrow.toISOString());
-    await env.DB.prepare('UPDATE company_transcripts SET attempts=attempts+1 WHERE id=? AND lease_until=?').bind(row.id,lease).run();
-    const material = await new AlphaVantageTranscriptProvider(env.ALPHA_VANTAGE_API_KEY,fetcher).fetch(row.ticker,{fiscalYear:label.fiscalYear,quarter:label.quarter,date:row.filedAt});
-    // The provider often has the call a day or two after the filing: try again tomorrow, three tries in all.
-    if (!material || !('text' in material)) return await finish(row.attempts>=2?'unavailable':'retry','PROVIDER_NO_TRANSCRIPT',tomorrow.toISOString());
+      .bind(label.fiscalYear, label.quarter, row.id, lease).run();
+
+    let material: TranscriptDocument | null = null;
+    let provider: 'alpha-vantage' | 'web-search' | null = null;
+    let lastCode: string | null = null;
+    let burstOnly = false;
+
+    if (env.ALPHA_VANTAGE_API_KEY && avRemaining > 0) {
+      const reserved = await env.DB.prepare("INSERT INTO feature_budget(day,feature,units) VALUES(?,'transcript',1) ON CONFLICT(day,feature) DO UPDATE SET units=units+1 WHERE units<? RETURNING units")
+        .bind(day, avCap).first();
+      if (reserved) {
+        try {
+          const avDoc = await new AlphaVantageTranscriptProvider(env.ALPHA_VANTAGE_API_KEY, fetcher).fetch(row.ticker, { fiscalYear: label.fiscalYear, quarter: label.quarter, date: row.filedAt });
+          if (avDoc?.text) {
+            material = avDoc;
+            provider = 'alpha-vantage';
+          } else {
+            lastCode = 'PROVIDER_NO_TRANSCRIPT';
+          }
+        } catch (avError) {
+          const message = (avError instanceof Error ? avError.message : 'Unknown failure')
+            .replaceAll(env.ALPHA_VANTAGE_API_KEY, '[redacted]').replace(/https?:\/\/\S+/g, '[url]').slice(0, 300);
+          const detail = avError instanceof TranscriptQuotaError ? avError.detail : undefined;
+          console.error(JSON.stringify({ event: 'transcript-library-error', provider: 'alpha-vantage', ticker: row.ticker, period: row.periodEnd, message, ...(detail ? { providerDetail: detail } : {}) }));
+          if (avError instanceof TranscriptQuotaError && avError.scope === 'burst') {
+            lastCode = 'PROVIDER_THROTTLED';
+            burstOnly = true;
+          } else if (avError instanceof TranscriptQuotaError) {
+            await env.DB.prepare("INSERT INTO feature_budget(day,feature,units) VALUES(?,'transcript',?) ON CONFLICT(day,feature) DO UPDATE SET units=MAX(units,excluded.units)").bind(day, avCap).run();
+            lastCode = 'PROVIDER_DAILY_LIMIT';
+          } else if (avError instanceof TranscriptAccessError) {
+            lastCode = 'PROVIDER_ACCESS';
+          } else {
+            lastCode = 'PROVIDER_ERROR';
+          }
+        }
+      }
+    }
+
+    if (!material && webAvailable && webRemaining > 0) {
+      const reservedWeb = await env.DB.prepare("INSERT INTO feature_budget(day,feature,units) VALUES(?,'transcript_web',1) ON CONFLICT(day,feature) DO UPDATE SET units=units+1 WHERE units<? RETURNING units")
+        .bind(day, WEB_TRANSCRIPT_DAILY_CAP).first();
+      if (reservedWeb) {
+        try {
+          const companyName = await companyDisplayName(env.DB, row.ticker);
+          const webDoc = await new WebTranscriptProvider(env).fetch({
+            ticker: row.ticker,
+            companyName,
+            fiscalYear: label.fiscalYear,
+            quarter: label.quarter,
+            periodEnd: row.periodEnd,
+            filedAt: row.filedAt,
+          });
+          if (webDoc?.text) {
+            material = webDoc;
+            provider = 'web-search';
+          } else {
+            lastCode = lastCode && lastCode !== 'PROVIDER_NO_TRANSCRIPT' ? lastCode : 'PROVIDER_NO_TRANSCRIPT';
+            burstOnly = false;
+          }
+        } catch (webError) {
+          const message = (webError instanceof Error ? webError.message : 'Web fallback failed').slice(0, 300);
+          console.error(JSON.stringify({ event: 'transcript-library-error', provider: 'web-search', ticker: row.ticker, period: row.periodEnd, message }));
+          lastCode = 'PROVIDER_ERROR';
+          burstOnly = false;
+        }
+      }
+    }
+
+    if (!material?.text) {
+      if (burstOnly) {
+        return await finish('retry', 'PROVIDER_THROTTLED', new Date(now.getTime() + THROTTLE_WAIT_MS).toISOString(), true);
+      }
+      if (lastCode === 'PROVIDER_DAILY_LIMIT' && !webAvailable) {
+        return await finish('retry', 'PROVIDER_DAILY_LIMIT', tomorrow.toISOString(), true);
+      }
+      await env.DB.prepare('UPDATE company_transcripts SET attempts=attempts+1 WHERE id=? AND lease_until=?').bind(row.id, lease).run();
+      return await finish(row.attempts >= 2 ? 'unavailable' : 'retry', lastCode ?? 'PROVIDER_NO_TRANSCRIPT', tomorrow.toISOString());
+    }
+
     await env.DB.batch([
       env.DB.prepare(`UPDATE company_transcripts SET status='ready',title=?,source_url=?,content=?,characters=?,error_code=NULL,fetched_at=?,updated_at=?,lease_until=NULL WHERE id=? AND lease_until=?`)
-        .bind(material.title,material.url,material.text,material.text.length,stamp,stamp,row.id,lease),
-      outboxStatement(env.DB,{type:'transcript.stored',ticker:row.ticker,causeId},stamp,{sql:"EXISTS(SELECT 1 FROM company_transcripts WHERE id=? AND status='ready' AND fetched_at=?)",binds:[row.id,stamp]}),
+        .bind(material.title, material.url, material.text, material.text.length, stamp, stamp, row.id, lease),
+      outboxStatement(env.DB, {
+        type: 'transcript.stored',
+        ticker: row.ticker,
+        causeId,
+        detail: { transcriptId: row.id, periodEnd: row.periodEnd, fiscalYear: label.fiscalYear, fiscalQuarter: label.quarter, provider: provider ?? 'unknown' },
+      }, stamp, { sql: "EXISTS(SELECT 1 FROM company_transcripts WHERE id=? AND status='ready' AND fetched_at=?)", binds: [row.id, stamp] }),
     ]);
-    return {status:'ready',ticker:row.ticker,period:row.periodEnd,characters:material.text.length};
-  } catch(error) {
-    if (error instanceof SourceMissing) return finish('retry','SOURCE_MISSING',tomorrow.toISOString());
+    await flushOutbox(env).catch(() => 0);
+    return { status: 'ready', ticker: row.ticker, period: row.periodEnd, characters: material.text.length, provider, sourceUrl: material.url };
+  } catch (error) {
+    if (error instanceof SourceMissing) return finish('retry', 'SOURCE_MISSING', tomorrow.toISOString());
     const message = (error instanceof Error ? error.message : 'Unknown failure')
-      .replaceAll(env.ALPHA_VANTAGE_API_KEY, '[redacted]').replace(/https?:\/\/\S+/g, '[url]').slice(0,300);
-    const detail = error instanceof TranscriptQuotaError ? error.detail : undefined;
-    console.error(JSON.stringify({event:'transcript-library-error',ticker:row.ticker,period:row.periodEnd,message,...(detail ? {provider:detail} : {})}));
-    // A refusal for rate is not a try at this period.
-    if(error instanceof TranscriptQuotaError && error.scope === 'burst') {
-      return finish('retry','PROVIDER_THROTTLED',new Date(now.getTime()+THROTTLE_WAIT_MS).toISOString(),true);
-    }
-    if(error instanceof TranscriptQuotaError) {
-      // The key's allowance for the day is spent, whoever spent it: stop the whole library until the next UTC day.
-      await env.DB.prepare("INSERT INTO feature_budget(day,feature,units) VALUES(?,'transcript',?) ON CONFLICT(day,feature) DO UPDATE SET units=MAX(units,excluded.units)").bind(stamp.slice(0,10),cap).run();
-      return finish('retry','PROVIDER_DAILY_LIMIT',tomorrow.toISOString(),true);
-    }
-    if(error instanceof TranscriptAccessError) return finish(row.attempts>=2?'unavailable':'retry','PROVIDER_ACCESS',tomorrow.toISOString());
-    return finish(row.attempts>=2?'unavailable':'retry','PROVIDER_ERROR',tomorrow.toISOString());
+      .replaceAll(env.ALPHA_VANTAGE_API_KEY ?? '', '[redacted]').replace(/https?:\/\/\S+/g, '[url]').slice(0, 300);
+    console.error(JSON.stringify({ event: 'transcript-library-error', ticker: row.ticker, period: row.periodEnd, message }));
+    return finish(row.attempts >= 2 ? 'unavailable' : 'retry', 'PROVIDER_ERROR', tomorrow.toISOString());
   }
 }
 
-export async function listTranscripts(env:AnalysisEnv,url:URL):Promise<TranscriptList> {
-  const ticker=(url.searchParams.get('ticker')??'').toUpperCase(),offset=Math.max(0,Number(url.searchParams.get('offset'))||0);
-  const where=ticker?'WHERE ticker=?':'',args=ticker?[ticker]:[];
-  const rows=await env.DB!.prepare(`SELECT ${columns} FROM company_transcripts ${where} ORDER BY period_end DESC,ticker LIMIT 100 OFFSET ?`).bind(...args,offset).all<TranscriptItem>();
-  const count=await env.DB!.prepare(`SELECT count(*) n FROM company_transcripts ${where}`).bind(...args).first<{n:number}>();
-  const companies=await env.DB!.prepare('SELECT DISTINCT ticker FROM company_transcripts ORDER BY ticker').bind().all<{ticker:string}>();
-  return {transcripts:rows.results,companies:companies.results.map(r=>r.ticker),total:count?.n??0,offset,enabled:env.TRANSCRIPTS_ENABLED==='true'};
+export async function listTranscripts(env: AnalysisEnv, url: URL): Promise<TranscriptList> {
+  const ticker = (url.searchParams.get('ticker') ?? '').toUpperCase(), offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
+  const where = ticker ? 'WHERE ticker=?' : '', args = ticker ? [ticker] : [];
+  const rows = await env.DB!.prepare(`SELECT ${columns} FROM company_transcripts ${where} ORDER BY period_end DESC,ticker LIMIT 100 OFFSET ?`).bind(...args, offset).all<TranscriptItem>();
+  const count = await env.DB!.prepare(`SELECT count(*) n FROM company_transcripts ${where}`).bind(...args).first<{ n: number }>();
+  const companies = await env.DB!.prepare('SELECT DISTINCT ticker FROM company_transcripts ORDER BY ticker').bind().all<{ ticker: string }>();
+  return { transcripts: rows.results, companies: companies.results.map(r => r.ticker), total: count?.n ?? 0, offset, enabled: env.TRANSCRIPTS_ENABLED === 'true' };
 }
-export async function transcriptDetail(env:AnalysisEnv,id:string):Promise<TranscriptDetail|null> {
+export async function transcriptDetail(env: AnalysisEnv, id: string): Promise<TranscriptDetail | null> {
   return env.DB!.prepare(`SELECT ${columns},content FROM company_transcripts WHERE id=?`).bind(id).first<TranscriptDetail>();
 }

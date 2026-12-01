@@ -1,13 +1,14 @@
 import { earningsReleasePeriod, latestEarningsHandoff } from "./earnings-handoff.ts";
-import { buildEventTopicBundle, buildQuarterBundle, QUARTER_ALIAS_PREFIX, readReportTopics, type QuarterBundleSpec, type TopicSourceInput } from "./quarter-bundle.ts";
+import { buildEventTopicBundle, buildQuarterBundle, QUARTER_ALIAS_PREFIX, readReportTopics, sameQuarterEnd, type QuarterBundleSpec, type TopicSourceInput } from "./quarter-bundle.ts";
+import { readyTranscripts } from "./transcripts/library.ts";
 import { extractMaterialExcerpt, routeIncomingSource, type TopicRouteDecision } from "./topic-router.ts";
-import type { ReportTopicKind } from "./filings-contract.ts";
+import type { FilingReportBundleMeta, ReportTopicKind } from "./filings-contract.ts";
 import { disclosureCutoff, freezeFilingExpectations, type FilingExpectations } from "./expectations.ts";
 import { isPilotMaterial, materialSnapshotKey } from "../../../foundation/filing-material/store.ts";
 import { artifactId, readArtifactHead } from "../../../foundation/publishing/artifact/store.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import { freezeCompanyResearch } from "../../market/shared/index.ts";
-import { requireDb } from "../../../core.ts";
+import { requireDb, scheduledAnalysisAllowed } from "../../../core.ts";
 import { filingSessions } from "../../../ai/durable-runs/binding.ts";
 import { getFilingMaterial, readMaterialSnapshot, requestFilingMaterial } from "../../../foundation/filing-material";
 import { filingMaterialMeta } from "../../../foundation/filing-material/read.ts";
@@ -260,10 +261,32 @@ export async function startTopicEvolution(
   });
 
   const firstMaterial = input.incomingSources.find(s => s.material)?.material;
-  let snapshot: MaterialSnapshot;
+  let snapshot: MaterialSnapshot | null = null;
+  let companionRefs: typeof bundle.companionMaterials = [...bundle.companionMaterials];
   if (firstMaterial) {
     snapshot = await readMaterialSnapshot(env, firstMaterial);
-  } else {
+  } else if (bundle.meta.topicKind === "earnings") {
+    const candidateAccs = [...new Set([
+      bundle.meta.canonicalAccession,
+      ...bundle.meta.sources
+        .filter(s => s.accessionNumber && /^(?:10-[QK]|20-F|40-F)(?:\/A)?$/i.test(s.form))
+        .map(s => s.accessionNumber!),
+      ...bundle.meta.sources
+        .filter(s => s.accessionNumber)
+        .map(s => s.accessionNumber!),
+    ].filter(Boolean))];
+    const readyStates = await Promise.all(candidateAccs.map(acc => getFilingMaterial(env, ticker, acc).catch(() => null)));
+    const readyMaterials = readyStates.filter((m): m is Extract<NonNullable<typeof m>, { status: "ready" }> => m?.status === "ready");
+    const primaryMat = readyMaterials.find(m => /^(?:10-[QK]|20-F|40-F)(?:\/A)?$/i.test(m.filing.form)) ?? readyMaterials[0];
+    if (primaryMat) {
+      snapshot = await readMaterialSnapshot(env, primaryMat.ref);
+      companionRefs = [
+        ...companionRefs,
+        ...readyMaterials.filter(m => m.ref.accession !== primaryMat.ref.accession).map(m => m.ref),
+      ];
+    }
+  }
+  if (!snapshot) {
     const version = await sha256(JSON.stringify(input.incomingSources.map(s => [s.sourceId, s.filingDate, s.text ?? ""])));
     const syntheticRef = { ticker, accession: input.topicId, version };
     const markdown = input.incomingSources.map(s => `# ${s.title ?? s.form} (${s.filingDate})\n\n${s.text ?? ""}`).join("\n\n---\n\n");
@@ -323,6 +346,11 @@ export async function startTopicEvolution(
     await env.SEC_FILINGS.put(materialSnapshotKey(syntheticRef), JSON.stringify(snapshot), { httpMetadata: { contentType: "application/json" } });
   }
 
+  const effectiveBundle: QuarterBundleSpec = {
+    ...bundle,
+    companionMaterials: [...new Map(companionRefs.map(m => [`${m.accession}:${m.version}`, m])).values()],
+  };
+
   const filing: SecFiling = {
     ticker,
     cik: snapshot.filing.cik,
@@ -331,7 +359,7 @@ export async function startTopicEvolution(
     form: snapshot.filing.form,
     filingDate: snapshot.filing.filedAt,
     reportDate: snapshot.filing.reportDate,
-    accessionNumber: bundle.meta.canonicalAccession,
+    accessionNumber: snapshot.filing.accession || effectiveBundle.meta.canonicalAccession,
     primaryDocument: snapshot.filing.primaryDocument,
     description: snapshot.filing.form,
     items: snapshot.filing.items ?? "",
@@ -339,21 +367,26 @@ export async function startTopicEvolution(
     indexUrl: snapshot.filing.indexUrl,
   };
 
+  const profile = profileFor(filing.form)?.id ?? "current";
   const sessionId = input.runId ?? `topic-${ticker}-${input.topicId.replace(/[^A-Za-z0-9._-]/g, "-")}-${now.getTime()}`;
-  const mode: "evolve" | "rewrite" = bundle.priorArtifactSubject ? "evolve" : "rewrite";
-  const publicResearch = await freezeCompanyResearch(env, ticker, disclosureCutoff(filing));
+  const mode: "evolve" | "rewrite" = effectiveBundle.priorArtifactSubject ? "evolve" : "rewrite";
+  const [publicResearch, expectations] = await Promise.all([
+    freezeCompanyResearch(env, ticker, disclosureCutoff(filing)),
+    snapshot.documents.length ? freezeFilingExpectations(env, filing, snapshot).catch(() => undefined) : Promise.resolve(undefined),
+  ]);
   const jobVersion = jobAnalysisVersionFor(filing.form);
-  const jobId = `${ticker}:${bundle.meta.canonicalAccession}:${jobVersion}:${sessionId}`;
+  const jobId = `${ticker}:${effectiveBundle.meta.canonicalAccession}:${jobVersion}:${sessionId}`;
   const spec: FilingSpec = {
-    quarterBundle: bundle,
-    artifactSubject: bundle.meta.artifactSubject,
-    targetVersion: (await readArtifactHead(db, artifactId("filing-report", ticker, bundle.meta.artifactSubject))).version,
-    priorArtifactSubject: bundle.priorArtifactSubject,
-    priorVersion: bundle.priorVersion,
+    quarterBundle: effectiveBundle,
+    artifactSubject: effectiveBundle.meta.artifactSubject,
+    targetVersion: (await readArtifactHead(db, artifactId("filing-report", ticker, effectiveBundle.meta.artifactSubject))).version,
+    priorArtifactSubject: effectiveBundle.priorArtifactSubject,
+    priorVersion: effectiveBundle.priorVersion,
     incomingSources: input.incomingSources,
     publicResearch,
+    ...(expectations ? { expectations } : {}),
     ticker,
-    profile: "current",
+    profile,
     filing,
     sessionId,
     jobId,
@@ -363,9 +396,102 @@ export async function startTopicEvolution(
     mode,
   };
   const sessions = deps.sessions ?? filingSessions(env);
-  await new D1SecRepository(db).upsertAnalysisJob({ jobId, ticker, accessionNumber: bundle.meta.canonicalAccession, analysisVersion: jobVersion, status: "running", currentStage: "analysis", attempt: 1, requestedBy, workflowInstanceId: sessionId, updatedAt: at });
-  await sessions!.start(sessionId, "filing", spec, filingOpening(filing, snapshot, mode, undefined, undefined, bundle), `${sessionId}:report`);
-  return { sessionId, topicId: bundle.meta.topicId, mode, version: bundle.meta.version };
+  await new D1SecRepository(db).upsertAnalysisJob({ jobId, ticker, accessionNumber: effectiveBundle.meta.canonicalAccession, analysisVersion: jobVersion, status: "running", currentStage: "analysis", attempt: 1, requestedBy, workflowInstanceId: sessionId, updatedAt: at });
+  await sessions!.start(sessionId, "filing", spec, filingOpening(filing, snapshot, mode, expectations, undefined, effectiveBundle), `${sessionId}:report`);
+  return { sessionId, topicId: effectiveBundle.meta.topicId, mode, version: effectiveBundle.meta.version };
+}
+
+/**
+ * Automatically attaches newly arrived ready earnings call transcripts to their matching published
+ * Living Topic (`earnings:<periodEnd>`) and starts incremental evolution when not already incorporated.
+ */
+export async function startPendingTranscriptEvolutions(
+  env: AnalysisEnv,
+  rawTicker: string,
+  options: { periodEnd?: string; requestedBy?: "scheduled" | "manual"; runId?: string; force?: boolean } = {},
+  deps: { sessions?: SessionStarter } = {},
+): Promise<{ started: Array<{ topicId: string; transcriptId: string; sessionId: string }>; skipped: Array<{ transcriptId: string; reason: string }> }> {
+  const db = requireDb(env);
+  const ticker = rawTicker.trim().toUpperCase();
+  const requestedBy = options.requestedBy ?? "scheduled";
+  if (requestedBy === "scheduled" && !scheduledAnalysisAllowed(env, { ticker, requestedBy: "scheduled" })) {
+    return { started: [], skipped: [{ transcriptId: "*", reason: "filings_disabled" }] };
+  }
+  const targetPeriod = options.periodEnd?.slice(0, 10) || null;
+  const since = targetPeriod
+    ? new Date(Date.parse(`${targetPeriod}T00:00:00Z`) - 20 * 86_400_000).toISOString().slice(0, 10)
+    : new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10);
+  const calls = await readyTranscripts(db, ticker, since).catch(() => []);
+  const matchingCalls = targetPeriod ? calls.filter(c => sameQuarterEnd(c.periodEnd, targetPeriod)) : calls;
+  if (!matchingCalls.length) {
+    return { started: [], skipped: [{ transcriptId: targetPeriod ? `${ticker}-${targetPeriod}` : "*", reason: "no_ready_transcript" }] };
+  }
+
+  const topics = await readReportTopics(db, ticker).catch(() => new Map<string, FilingReportBundleMeta>());
+  const earningsTopics = [...new Map(
+    [...topics.values()]
+      .filter((t): t is FilingReportBundleMeta => t.topicKind === "earnings" && t.status !== "closed")
+      .map(t => [t.topicId, t] as const),
+  ).values()];
+
+  const runningCut = new Date(Date.now() - 4 * 60 * 60_000).toISOString();
+  const activeJobs = (await db.prepare(`SELECT accession_number FROM sec_analysis_jobs WHERE ticker = ? AND status IN ('queued','running') AND updated_at >= ?`)
+    .bind(ticker, runningCut).all<{ accession_number: string }>().catch(() => ({ results: [] }))).results.map(r => r.accession_number);
+  const activeSet = new Set(activeJobs);
+
+  const started: Array<{ topicId: string; transcriptId: string; sessionId: string }> = [];
+  const skipped: Array<{ transcriptId: string; reason: string }> = [];
+
+  for (const call of matchingCalls) {
+    const topic = earningsTopics.find(t => sameQuarterEnd(t.periodEnd, call.periodEnd));
+    if (!topic) {
+      skipped.push({ transcriptId: call.id, reason: "no_published_earnings_topic" });
+      continue;
+    }
+    const sourceId = `transcript:${call.id}`;
+    const alreadyChecked = topic.sources.some(s => (s.sourceId === sourceId || s.accessionNumber === sourceId) && (s.incorporatedInVersion != null || Boolean(s.checkedAt)));
+    if (alreadyChecked && !options.force) {
+      skipped.push({ transcriptId: call.id, reason: "already_incorporated" });
+      continue;
+    }
+    const topicAccs = [topic.canonicalAccession, ...topic.sources.map(s => s.accessionNumber).filter((v): v is string => Boolean(v))];
+    if (topicAccs.some(acc => activeSet.has(acc))) {
+      skipped.push({ transcriptId: call.id, reason: "topic_run_active" });
+      continue;
+    }
+    const head = await readArtifactHead(db, artifactId("filing-report", ticker, topic.artifactSubject)).catch(() => null);
+    const legacyHead = !head?.version && topic.canonicalAccession
+      ? await readArtifactHead(db, artifactId("filing-report", ticker, topic.canonicalAccession)).catch(() => null)
+      : null;
+    if (!head?.version && !legacyHead?.version) {
+      skipped.push({ transcriptId: call.id, reason: "no_published_artifact_yet" });
+      continue;
+    }
+
+    const callDate = (call.fetchedAt ?? call.filedAt).slice(0, 10);
+    const run = await startTopicEvolution(env, {
+      ticker,
+      topicId: topic.topicId,
+      topicKind: "earnings",
+      periodEnd: topic.periodEnd,
+      fiscalPeriod: topic.fiscalPeriod ?? `FY${call.fiscalYear} Q${call.fiscalQuarter}`,
+      incomingSources: [{
+        sourceId,
+        form: "TRANSCRIPT",
+        filingDate: callDate,
+        disclosureKind: "transcript",
+        title: call.title,
+        ...(call.sourceUrl ? { url: call.sourceUrl } : {}),
+        text: call.content,
+      }],
+      requestedBy,
+      runId: options.runId,
+    }, deps);
+    started.push({ topicId: run.topicId, transcriptId: call.id, sessionId: run.sessionId });
+    break; // Start one transcript evolution at a time per ticker to serialize topic versions cleanly.
+  }
+
+  return { started, skipped };
 }
 
 /**
