@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CONFIDENCES, DIAGNOSTIC_UNITS, DISCOUNT_RATE_BASES, DISCOUNT_RATE_COMPONENTS, EVIDENCE_KINDS, EXTENDED_SCENARIO_KEYS, FACT_BASES, GAP_CODES, GATE_STATUSES, MANAGEMENT_TARGET_METRICS, PEER_SELECTION_BASES, PERIOD_TYPES, REPORT_STATUSES, VALUATION_DIMENSIONS, VALUATION_METHODS, VALUATION_MODEL_TYPES, VERDICTS, type ModelDrivers, type ValuationPublication } from "../contract.ts";
+import { CONFIDENCES, DIAGNOSTIC_UNITS, DISCOUNT_RATE_BASES, DISCOUNT_RATE_COMPONENTS, EVIDENCE_KINDS, EXTENDED_SCENARIO_KEYS, FACT_BASES, GAP_CODES, GATE_STATUSES, MANAGEMENT_TARGET_METRICS, PEER_SELECTION_BASES, PERIOD_TYPES, POSTMORTEM_METRICS, REPORT_STATUSES, VALUATION_BRIDGE_STEP_KEYS, VALUATION_DIMENSIONS, VALUATION_METHODS, VALUATION_MODEL_TYPES, VALUATION_STAGE_MODULES, VERDICTS, type ModelDrivers, type ValuationPublication } from "../contract.ts";
 
 /** The stored publication as the read API and the page accept it; anything else reads as absent rather than half-drawn. */
 const finite = z.number().finite();
@@ -17,8 +17,15 @@ const driverPath = z.union([
   z.object({ ...commonPath, salesToCapital: numbers, buildCapex: numbers.optional(), capitalPlan: z.null().optional() }),
   z.object({ ...commonPath, capitalPlan, salesToCapital: z.never().optional(), buildCapex: z.never().optional() }),
 ]);
+const segmentDriverPath = z.object({ id: z.string(), name: z.string(), revenue0: finite, revenueGrowth: numbers, operatingMargin: numbers, rationale: z.string().optional(), evidenceIds: strings.optional() });
+const sotpAdjustment = z.object({ name: z.string(), basis: z.string(), equityValue: finite, rationale: z.string(), evidenceIds: strings });
+const sharePath = z.object({ annualNetChange: numbers, rationale: z.string(), evidenceIds: strings });
 const drivers = z.discriminatedUnion("modelType", [
-  z.object({ modelType: z.literal("fcff"), revenue0: finite, path: driverPath, terminalGrowth: finite, terminalRoic: finite, terminalOperatingMargin: finite.optional() }),
+  z.object({
+    modelType: z.literal("fcff"), revenue0: finite, path: driverPath, terminalGrowth: finite, terminalRoic: finite, terminalOperatingMargin: finite.optional(),
+    segments: z.array(segmentDriverPath).optional(), unallocatedEbit: numbers.optional(), sotpAdjustments: z.array(sotpAdjustment).optional(),
+    sharePath: sharePath.optional(), interestPath: numbers.optional(),
+  }),
   z.object({ modelType: z.literal("fcfe"), cfo: finite, capex: finite, sbc: finite, normalization: finite, netBorrowing: finite, growth: numbers, terminalGrowth: finite }),
   z.object({ modelType: z.literal("revenue_fcfe"), revenue0: finite, growth: numbers, afterSbcEquityCashMargin: numbers, terminalGrowth: finite }),
   z.object({ modelType: z.literal("residual_income"), bookEquity0: finite, roe: numbers, payout: numbers, terminalRoe: finite, terminalGrowth: finite }),
@@ -38,14 +45,26 @@ const triangulation = z.object({ low: finite, high: finite, base: finite, disper
 const gateRow = z.object({ key: z.string(), status: gateStatus, detail: z.string(), value: nullableFinite, limit: nullableFinite });
 const anchor = z.object({ source: z.literal("rpo"), asOf: z.string(), total: finite, floor: z.array(finite), floorToRevenue0: z.array(finite), notes: strings });
 const verification = z.object({ checks: z.array(z.object({ field: z.string(), cited: finite, expected: nullableFinite, factIds: strings, tolerance: finite, status: gateStatus, detail: z.string() })), ok: z.boolean() });
-const peers = z.object({ peers: strings, asOf: z.string(), evToEbitda: quartiles.nullable(), peRatio: quartiles.nullable(), notes: strings, basis: z.enum(PEER_SELECTION_BASES).optional(), weights: z.record(z.string(), finite).optional() });
+const peerQualityRow = z.object({ ticker: z.string(), revenueGrowthTtm: nullableFinite, operatingMarginTtm: nullableFinite, evToEbitda: nullableFinite, peRatio: nullableFinite });
+const qualitySpread = z.object({ subjectGrowth: nullableFinite, peerMedianGrowth: nullableFinite, subjectMargin: nullableFinite, peerMedianMargin: nullableFinite });
+const peers = z.object({
+  peers: strings, asOf: z.string(), evToEbitda: quartiles.nullable(), peRatio: quartiles.nullable(), notes: strings,
+  basis: z.enum(PEER_SELECTION_BASES).optional(), weights: z.record(z.string(), finite).optional(),
+  peerQuality: z.array(peerQualityRow).optional(), qualitySpread: qualitySpread.optional(),
+});
 const managementSource = z.object({ id: z.string(), title: z.string(), url: z.string(), date: z.string() });
 const reference = z.object({
   key: z.literal("management"), label: z.string(), drivers, result: z.lazy(() => scenarioResult), triangulation: z.lazy(() => triangulation).nullable(), methods: z.array(z.lazy(() => method)),
   anchors: z.array(z.object({ metric: z.enum(MANAGEMENT_TARGET_METRICS), fiscalYear: z.number(), year: z.number(), target: finite, path: nullableFinite })), sources: z.array(managementSource), notes: strings,
 });
 const consensus = z.object({ mean: finite, low: nullableFinite, high: nullableFinite, count: z.number().nullable(), asOf: z.string().nullable(), evidenceId: z.string().nullable() });
-const scenarioResult = z.object({ perShare: finite, equityValue: finite, enterpriseValue: nullableFinite, pvExplicit: nullableFinite, pvTerminal: nullableFinite, terminalShare: nullableFinite, yearly: z.array(yearRow), notes: strings });
+const segmentYearRow = z.object({ year: z.number(), revenue: finite, operatingIncome: finite, operatingMargin: finite });
+const segmentResult = z.object({ id: z.string(), name: z.string(), revenue0: finite, yearly: z.array(segmentYearRow), revenueShareEnd: finite, ebitShareEnd: finite });
+const scenarioResult = z.object({
+  perShare: finite, equityValue: finite, enterpriseValue: nullableFinite, pvExplicit: nullableFinite, pvTerminal: nullableFinite, terminalShare: nullableFinite,
+  yearly: z.array(yearRow), notes: strings,
+  segments: z.array(segmentResult).optional(), sotpPerShare: nullableFinite.optional(), terminalEconomicShares: nullableFinite.optional(),
+});
 // valuation.calc.v4 additions, all optional.
 const judgement = z.object({ rationale: z.string(), evidenceIds: strings });
 const pathAssumptions = z.object({ revenue: judgement, margin: judgement, capex: judgement });
@@ -67,6 +86,13 @@ const fairValueRange = z.discriminatedUnion("status", [
     .refine(v => v.low <= v.base && v.base <= v.high && v.low === v.lower.valuation.perShare && v.high === v.upper.valuation.perShare, "normal range must match its ordered calculated bounds"),
   z.object({ status: z.literal("unavailable"), reason: z.string(), evidenceIds: strings }),
 ]);
+const impliedFrontierPoint = z.object({ operatingMargin: finite, marginDeltaPp: finite, impliedRevenueGrowth: finite, gapToBase: finite, converged: z.boolean() });
+const sensitivityGrid = z.object({ rowFactor: z.string(), colFactor: z.string(), rowLabels: strings, colLabels: strings, values: z.array(z.array(nullableFinite)) });
+const valuationBridgeStep = z.object({ key: z.enum(VALUATION_BRIDGE_STEP_KEYS), label: z.string(), deltaPerShare: finite, detail: z.string() });
+const valuationBridge = z.object({
+  priorVersionId: z.string(), priorPeriodEnd: z.string(), priorResearchAsOf: z.string(),
+  priorBase: finite, currentBase: finite, totalDelta: finite, steps: z.array(valuationBridgeStep), notes: strings,
+});
 const model = z.object({
   calculatorVersion: z.string(), modelType: z.enum(VALUATION_MODEL_TYPES), currency: z.string(),
   discountRate: z.object({ value: finite, basis: z.enum(DISCOUNT_RATE_BASES), components: z.object({ riskFree: nullableFinite, beta: nullableFinite, equityRiskPremium: nullableFinite, costOfEquity: nullableFinite, costOfDebt: nullableFinite, taxRate: nullableFinite, equityWeight: nullableFinite }), rationale: z.string(), sourceRefs: strings, sources: discountRateSources.optional() }),
@@ -85,8 +111,42 @@ const model = z.object({
   managementComparison: managementComparison.nullable().optional(), consensusNote: consensusNote.nullable().optional(),
   fairValueRange: fairValueRange.optional(),
   forward: z.object({ months: z.number().int().positive(), factor: finite.positive(), basis: z.literal("discount_rate") }).optional(),
+  impliedFrontier: z.array(impliedFrontierPoint).optional(),
+  sensitivityGrid: sensitivityGrid.nullable().optional(),
+  valuationBridge: valuationBridge.nullable().optional(),
 }).refine(v => v.fairValueRange?.status !== "available" || v.fairValueRange.base === v.range.base, "normal central value must be the researched base");
 const sections = z.object({ summary: z.string(), thesis: z.string(), expectationsGap: z.string(), catalysts: strings, counterEvidence: strings, nextChecks: strings, modelNotes: z.string() });
+const redTeamReview = z.object({
+  weakestAssumptions: z.array(z.object({ factor: z.string(), why: z.string(), evidenceIds: strings })),
+  revisedAfterReview: z.boolean(),
+  resolutionSummary: z.string().nullable(),
+  decisiveCounterEvidence: z.boolean(),
+  counterEvidenceIds: strings,
+});
+const postmortemEntry = z.object({
+  priorVersionId: z.string(),
+  priorPeriodEnd: z.string(),
+  realizedPeriodEnd: z.string(),
+  metric: z.enum(POSTMORTEM_METRICS),
+  predicted: finite,
+  actual: finite,
+  error: finite,
+  takeaway: z.string(),
+});
+const stageModule = z.object({
+  id: z.enum(VALUATION_STAGE_MODULES),
+  headline: z.string().optional(),
+  lead: z.string().optional(),
+  presentation: z.enum(["expanded", "collapsed"]),
+  emphasis: z.enum(["primary", "standard", "supporting"]).optional(),
+}).strict();
+const stageLayout = z.object({
+  schemaVersion: z.literal("valuation-stage-layout.v1"),
+  modules: z.array(stageModule).min(1).max(10).refine(
+    ms => new Set(ms.map(m => m.id)).size === ms.length,
+    "stageLayout modules must have unique ids",
+  ),
+}).strict();
 const publication = z.object({
   schemaVersion: z.literal("valuation.v1"), ticker: z.string(), cik: z.string().nullable(), companyName: z.string(), currency: z.string(),
   researchAsOf: z.string(), financialPeriodEnd: z.string(), generatedAt: z.string(), methodVersion: z.string(), calculatorVersion: z.string(),
@@ -98,6 +158,9 @@ const publication = z.object({
   distributions: z.array(z.object({ factor: z.string(), periods: z.array(z.object({ periodEnd: z.string(), value: finite })), min: finite, p25: finite, median: finite, p75: finite, max: finite })),
   researchContext: z.object({asOf:z.string(),mappingVersions:strings,reports:z.array(z.object({reportId:z.string(),version:z.string(),title:z.string(),asOf:z.string(),type:z.enum(["macro","industry","capital-flow"]),scope:z.string()})),uses:z.array(z.object({reportId:z.string(),version:z.string(),claimId:z.string(),decision:z.enum(["adopted","rejected","not_applicable"]),reason:z.string(),companySources:strings,financialVariable:z.string()})),gaps:z.array(z.object({kind:z.enum(["macro","industry","capital-flow"]),industryId:z.string().nullable(),reason:z.string()}))}).optional(),
   researchDependencies: z.array(z.object({ reportId: z.string(), version: z.string(), claimId: z.string(), shockId: z.string().min(1), financialVariable: z.string().min(1), companyEvidenceIds: z.array(z.string()).min(1), reason: z.string().min(1) })).optional(),
+  redTeamReview: redTeamReview.nullable().optional(),
+  postmortem: z.array(postmortemEntry).optional(),
+  stageLayout: stageLayout.optional(),
   sections, evidence: z.array(evidence), gaps: z.array(gap), versionId: z.string(),
 }) satisfies z.ZodType<ValuationPublication>;
 

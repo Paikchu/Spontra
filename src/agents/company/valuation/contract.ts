@@ -134,10 +134,48 @@ export type ScenarioAssumptions = {
   /** valuation.calc.v4: the reasons behind the key paths; absent on older payloads. */
   assumptions?: PathAssumptions;
 };
+/** One business segment's revenue and operating-margin trajectory inside a segment-driven FCFF model. */
+export type SegmentDriverPath = {
+  id: string;
+  name: string;
+  revenue0: number;
+  revenueGrowth: number[];
+  operatingMargin: number[];
+  rationale?: string;
+  evidenceIds?: string[];
+};
+/** An evidenced non-operating or incubated option equity adjustment added after the operating enterprise bridge. */
+export type SotpAdjustment = {
+  name: string;
+  basis: string;
+  equityValue: number;
+  rationale: string;
+  evidenceIds: string[];
+};
+/** Annual net economic share change path (positive = dilution, negative = buyback) across the explicit forecast. */
+export type SharePath = {
+  annualNetChange: number[];
+  rationale: string;
+  evidenceIds: string[];
+};
+export type SegmentYearRow = { year: number; revenue: number; operatingIncome: number; operatingMargin: number };
+export type SegmentResult = { id: string; name: string; revenue0: number; yearly: SegmentYearRow[]; revenueShareEnd: number; ebitShareEnd: number };
 /** The per-scenario inputs of each model; the discount rate, shares and bridge are report-level and shared. */
 export type ModelDrivers =
   /** `terminalOperatingMargin`: the normalized margin the terminal NOPAT is taken from when the last forecast year still carries build-phase costs. */
-  | { modelType: "fcff"; revenue0: number; path: DriverPath; terminalGrowth: number; terminalRoic: number; terminalOperatingMargin?: number }
+  | {
+    modelType: "fcff";
+    revenue0: number;
+    path: DriverPath;
+    terminalGrowth: number;
+    terminalRoic: number;
+    terminalOperatingMargin?: number;
+    segments?: SegmentDriverPath[];
+    unallocatedEbit?: number[];
+    sotpAdjustments?: SotpAdjustment[];
+    sharePath?: SharePath;
+    interestPath?: number[];
+  }
   | { modelType: "fcfe"; cfo: number; capex: number; sbc: number; normalization: number; netBorrowing: number; growth: number[]; terminalGrowth: number }
   | { modelType: "revenue_fcfe"; revenue0: number; growth: number[]; afterSbcEquityCashMargin: number[]; terminalGrowth: number }
   | { modelType: "residual_income"; bookEquity0: number; roe: number[]; payout: number[]; terminalRoe: number; terminalGrowth: number }
@@ -184,9 +222,16 @@ export type ScenarioResult = {
   terminalShare: number | null;
   yearly: YearRow[];
   notes: string[];
+  segments?: SegmentResult[];
+  sotpPerShare?: number | null;
+  terminalEconomicShares?: number | null;
 };
 export type Sensitivity = { factor: string; step: string; perShare: number; changePercent: number };
 export type ImpliedPath = { factor: "revenueGrowth"; implied: number; baseAverage: number; gap: number; converged: boolean };
+/** One point on the 2D market-implied growth/margin frontier: the revenue growth implied at a shifted operating margin. */
+export type ImpliedFrontierPoint = { operatingMargin: number; marginDeltaPp: number; impliedRevenueGrowth: number; gapToBase: number; converged: boolean };
+/** A 2D sensitivity matrix of per-share values (e.g. WACC rows x operating margin columns); null where a cell violates a constraint. */
+export type SensitivityGrid = { rowFactor: string; colFactor: string; rowLabels: string[]; colLabels: string[]; values: Array<Array<number | null>> };
 /**
  * The range the report headlines. Under valuation.calc.v4 `low`, `base` and `high` are the bear, base and bull scenarios'
  * method-weighted per-share values (DCF and the forward multiples at the judged weights; `ScenarioValuation`), `expected` the
@@ -251,7 +296,31 @@ export type MultipleQuartiles = { p25: number; median: number; p75: number; coun
 export const PEER_SELECTION_BASES = ["curated", "ranking", "unit", "category", "none"] as const;
 export type PeerSelectionBasis = typeof PEER_SELECTION_BASES[number];
 /** The peers' trailing multiples at their reference closes; `peers` lists the tickers that answered, `weights` their share of the weighted quartiles (sum 1). */
-export type PeerMultiples = { peers: string[]; asOf: string; evToEbitda: MultipleQuartiles | null; peRatio: MultipleQuartiles | null; notes: string[]; basis?: PeerSelectionBasis; weights?: Record<string, number> };
+export type PeerMultiples = {
+  peers: string[];
+  asOf: string;
+  evToEbitda: MultipleQuartiles | null;
+  peRatio: MultipleQuartiles | null;
+  notes: string[];
+  basis?: PeerSelectionBasis;
+  weights?: Record<string, number>;
+  peerQuality?: Array<{ ticker: string; revenueGrowthTtm: number | null; operatingMarginTtm: number | null; evToEbitda: number | null; peRatio: number | null }>;
+  qualitySpread?: { subjectGrowth: number | null; peerMedianGrowth: number | null; subjectMargin: number | null; peerMedianMargin: number | null };
+};
+export const VALUATION_BRIDGE_STEP_KEYS = ["revenue", "margin", "reinvestment", "discountRate", "capitalStructure", "multiplesAndWeights", "residual"] as const;
+export type ValuationBridgeStepKey = typeof VALUATION_BRIDGE_STEP_KEYS[number];
+export type ValuationBridgeStep = { key: ValuationBridgeStepKey; label: string; deltaPerShare: number; detail: string };
+/** Deterministic sequential waterfall explaining the base per-share change from the prior ready publication to the current one. */
+export type ValuationBridge = {
+  priorVersionId: string;
+  priorPeriodEnd: string;
+  priorResearchAsOf: string;
+  priorBase: number;
+  currentBase: number;
+  totalDelta: number;
+  steps: ValuationBridgeStep[];
+  notes: string[];
+};
 /** A sell-side consensus target the research registered with its evidence; compared, never copied. */
 export type ConsensusTarget = { mean: number; low: number | null; high: number | null; count: number | null; asOf: string | null; evidenceId: string | null };
 
@@ -367,6 +436,10 @@ export type ValuationModelResult = {
   fairValueRange?: FairValueRange;
   /** valuation.calc.v10: every per-share value above is this many months forward; absent on older payloads. */
   forward?: ForwardRoll;
+  /** valuation.calc.v13: 2D market-implied growth/margin frontier, sensitivity grid, and prior-version attribution bridge. */
+  impliedFrontier?: ImpliedFrontierPoint[];
+  sensitivityGrid?: SensitivityGrid | null;
+  valuationBridge?: ValuationBridge | null;
 };
 
 export type ValuationDimension = {
@@ -415,6 +488,53 @@ export type ValuationSections = {
   modelNotes: string;
 };
 
+export const VALUATION_STAGE_MODULES = [
+  "thesis",
+  "expectations_gap",
+  "scenarios",
+  "triangulation",
+  "sensitivity",
+  "valuation_bridge",
+  "catalysts_risks",
+  "dimensions_radar",
+  "postmortem",
+  "model_notes",
+] as const;
+export type ValuationStageModuleId = typeof VALUATION_STAGE_MODULES[number];
+export type ValuationStageModule = {
+  id: ValuationStageModuleId;
+  headline?: string;
+  lead?: string;
+  presentation: "expanded" | "collapsed";
+  emphasis?: "primary" | "standard" | "supporting";
+};
+export type ValuationStageLayout = {
+  schemaVersion: "valuation-stage-layout.v1";
+  modules: ValuationStageModule[];
+};
+
+/** Adversarial red-team audit of the model's weakest assumptions and how the revision pass resolved them. */
+export type RedTeamReview = {
+  weakestAssumptions: Array<{ factor: string; why: string; evidenceIds: string[] }>;
+  revisedAfterReview: boolean;
+  resolutionSummary: string | null;
+  decisiveCounterEvidence: boolean;
+  counterEvidenceIds: string[];
+};
+export const POSTMORTEM_METRICS = ["revenue", "operating_margin", "capex", "fcf"] as const;
+export type PostmortemMetric = typeof POSTMORTEM_METRICS[number];
+/** Realized-vs-projected calibration record comparing a prior publication's Year-1 forecast to subsequently reported TTM actuals. */
+export type PostmortemEntry = {
+  priorVersionId: string;
+  priorPeriodEnd: string;
+  realizedPeriodEnd: string;
+  metric: PostmortemMetric;
+  predicted: number;
+  actual: number;
+  error: number;
+  takeaway: string;
+};
+
 export type ValuationPublication = {
   schemaVersion: "valuation.v1";
   ticker: string;
@@ -444,6 +564,11 @@ export type ValuationPublication = {
   /** Only adopted public claims. Empty/absent means no public claim was adopted, not verified global coverage. */
   researchContext?: ArtifactResearchContext;
   researchDependencies?: Array<{ reportId: string; version: string; claimId: string; shockId: string; financialVariable: string; companyEvidenceIds: string[]; reason: string }>;
+  /** valuation.v15: adversarial red-team review resolution and prior-forecast postmortem calibration. */
+  redTeamReview?: RedTeamReview | null;
+  postmortem?: PostmortemEntry[];
+  /** Single-page Agent-directed Valuation Stage layout; optional for legacy publications. */
+  stageLayout?: ValuationStageLayout;
   /** Content hash of the publication without generatedAt; the version id. */
   versionId: string;
 };

@@ -10,9 +10,16 @@ import { readYahooChart, yahooChartUrl, yahooSymbol, type ChartClose } from "../
 const DAY = 86_400_000;
 /** A close older than this cannot stand in for the current price. */
 export const QUOTE_MAX_AGE_DAYS = 7;
-/** The index each currency's beta is measured against, and the proxy for its ten-year government yield (quoted in percent). */
-const MARKETS: Record<string, { index: string; yield: string; yieldLabel: string }> = {
+/** The index each currency's beta is measured against, and the proxy for its ten-year government yield (quoted in percent) when Yahoo carries one. */
+const MARKETS: Record<string, { index: string; yield: string | null; yieldLabel: string | null }> = {
   USD: { index: "^GSPC", yield: "^TNX", yieldLabel: "CBOE 10-Year Treasury Note Yield" },
+  EUR: { index: "^STOXX50E", yield: null, yieldLabel: null },
+  GBP: { index: "^FTSE", yield: null, yieldLabel: null },
+  JPY: { index: "^N225", yield: null, yieldLabel: null },
+  CAD: { index: "^GSPTSE", yield: null, yieldLabel: null },
+  AUD: { index: "^AXJO", yield: null, yieldLabel: null },
+  CHF: { index: "^SSMI", yield: null, yieldLabel: null },
+  HKD: { index: "^HSI", yield: null, yieldLabel: null },
 };
 
 const chart = (symbol: string, range: string, interval: "1d" | "1wk", fetcher: typeof fetch, now: Date) => readYahooChart(yahooChartUrl(symbol, { range, interval }), fetcher, now);
@@ -35,7 +42,7 @@ export type RiskFreeRate = { value: number; date: string; label: string; sourceU
 /** The ten-year government yield for the valuation currency as a decimal, or null where no proxy is known. */
 export async function fetchRiskFreeRate(currency: string, fetcher: typeof fetch = fetch, now = new Date()): Promise<RiskFreeRate | null> {
   const market = MARKETS[currency];
-  if (!market) return null;
+  if (!market?.yield || !market.yieldLabel) return null;
   const read = await chart(market.yield, "1mo", "1d", fetcher, now);
   const latest = read?.points.at(-1);
   if (!read || !latest || !(latest.close > 0) || latest.close > 30) return null;
@@ -54,7 +61,9 @@ export async function fetchPeerQuotes(tickers: string[], currency: string, fetch
   return Object.fromEntries(tickers.map((t, i) => [t, quotes[i] ?? null]));
 }
 
-export type BetaEstimate = { beta: number; observations: number; from: string; to: string; index: string; sourceUrl: string };
+export type BetaEstimate = { beta: number; rawBeta?: number; blumeBeta?: number; observations: number; from: string; to: string; index: string; sourceUrl: string };
+/** Blume mean-reversion adjustment toward the market beta of 1.0: 0.67 * raw + 0.33 * 1.0. */
+export const blumeAdjustBeta = (rawBeta: number): number => 0.67 * rawBeta + 0.33;
 /** Beta from two years of weekly log returns against the market index; null with fewer than a year of overlapping weeks. */
 export async function fetchBeta(ticker: string, currency: string, fetcher: typeof fetch = fetch, now = new Date()): Promise<BetaEstimate | null> {
   const market = MARKETS[currency];
@@ -72,5 +81,8 @@ export async function fetchBeta(ticker: string, currency: string, fetcher: typeo
   let cov = 0, variance = 0;
   for (let i = 0; i < rs.length; i++) { cov += (rs[i]! - ms) * (rm[i]! - mm); variance += (rm[i]! - mm) ** 2; }
   if (variance <= 0) return null;
-  return { beta: cov / variance, observations: rs.length, from: dates[0]!, to: dates[dates.length - 1]!, index: market.index, sourceUrl: stock.url };
+  const rawBeta = cov / variance;
+  if (!Number.isFinite(rawBeta)) return null;
+  const blumeBeta = blumeAdjustBeta(rawBeta);
+  return { beta: rawBeta, rawBeta, blumeBeta, observations: rs.length, from: dates[0]!, to: dates[dates.length - 1]!, index: market.index, sourceUrl: stock.url };
 }

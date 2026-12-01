@@ -1,17 +1,21 @@
 import { readPeriodExtract } from "../earnings/index.ts";
 import type { FindingRef } from "../../../lib/findings-contract.ts";
-import type { DiagnosticMetric, FactorDistribution, ManagementTargetSet, PeerSelectionBasis, PeriodType, ValuationFact } from "./contract.ts";
+import type { DiagnosticMetric, FactorDistribution, ManagementTargetSet, PeerSelectionBasis, PeriodType, PostmortemEntry, ValuationFact, ValuationPublication } from "./contract.ts";
 import type { BalanceSheet, RpoDisclosure } from "../../../foundation/financials/capital-structure-contract.ts";
 import type { PeerCompany, PeersPublication } from "../business/peers-contract.ts";
+import type { BusinessMapDirectory } from "../business/publication/contract.ts";
+import { readBusinessMapDirectory } from "../business/reader.ts";
 import { readFindingFundamentals, resolveRef, type FindingData } from "../../../lib/findings-runtime.ts";
 import { readFilingLeaseFacts } from "./filing-lease-facts.ts";
 import { selectPeers } from "./runtime/peers.ts";
 import { coreEquityEarnings, distributionOf, type Lifecycle } from "./runtime/calculator.ts";
+import { buildPostmortem } from "./runtime/postmortem.ts";
 import { balanceSheetFinancingFacts, financeLeaseAmount, NET_DEBT_FORMULA, NET_DEBT_LABEL, operatingExpenseNetDebt } from "./runtime/lease-basis.ts";
 import { DEBT_DUE_12M_REF } from "../../../foundation/financials/schedules.ts";
 import { lifecycleOf } from "./runtime/prior.ts";
 import { readPeersResponse } from "../business/index.ts";
 import { managementTargetSet, readValuationCompanyInputs } from "./curated.ts";
+import { ValuationStore } from "./store.ts";
 import { readFiscalFocus } from "../earnings/index.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import { companyName } from "../../../lib/catalog/issuer-directory.ts";
@@ -25,7 +29,8 @@ import type { AnalysisEnv } from "../../../operations.ts";
 import { knownCik } from "../../../pipeline/identity.ts";
 import type { HistoricalObservation, SecHistorySnapshot } from "../earnings/sec/analysis.ts";
 import { D1CacheStore } from "../../../foundation/storage/sec-cache.ts";
-import { readyTranscripts } from "../earnings/index.ts";
+import { D1SecRepository, readyTranscripts } from "../earnings/index.ts";
+import { getMergedEarningsContext } from "../earnings/reader.ts";
 import type { MaterialFiling } from "../../../foundation/filing-material/contract.ts";
 
 /**
@@ -33,14 +38,26 @@ import type { MaterialFiling } from "../../../foundation/filing-material/contrac
  * of each driver, the diagnostics every dimension must answer, and the catalogue of filings and calls the agent
  * may read. No model call, no SEC fetch. Everything here is deterministic, so the fingerprint says what a run would write from.
  */
-export const VALUATION_INPUT_VERSION = "valuation.input.v5";
+export const VALUATION_INPUT_VERSION = "valuation.input.v6";
 const DAY = 86_400_000;
 
 export type ValuationDocument = { documentId: string; accession: string; form: string; docType: string; filedAt: string; reportDate: string; url: string };
 type ValuationFilingReport = { id: string; accession: string; version: number };
 export type ValuationTranscript = { id: string; periodEnd: string; title: string; filedAt: string; sourceUrl: string; characters: number; fiscalYear: number; fiscalQuarter: number };
+export type ValuationMemoryItem = { topicKey: string; memoryType: string; statement: string; horizon: string | null; nextTest: string | null; falsifier: string | null; updatedAt: string };
+export type ValuationEarningsItem = { accession: string; reportDate: string; filingDate: string; headline: string; highlights: string[]; isEarnings: boolean };
 /** A peer's trailing figures from the peers projection and the SEC share series, for the forward-multiple cross-check; `weight` is its share of the weighted quartiles. */
-export type PeerFundamentals = { ticker: string; periodEnd: string; ebitda: number | null; coreEarnings: number | null; netDebt: number | null; shares: number | null; weight: number };
+export type PeerFundamentals = {
+  ticker: string;
+  periodEnd: string;
+  ebitda: number | null;
+  coreEarnings: number | null;
+  netDebt: number | null;
+  shares: number | null;
+  weight: number;
+  revenueGrowthTtm?: number | null;
+  operatingMarginTtm?: number | null;
+};
 /** Trailing EBITDA and net debt per quarter, for the company's own EV/EBITDA history. */
 export type TrailingQuarter = { periodEnd: string; ebitdaTtm: number; netDebt: number };
 export type ValuationInput = {
@@ -73,6 +90,16 @@ export type ValuationInput = {
   /** Why a stored target set was not used (too old, no fiscal-year end). */
   managementNotes: string[];
   trailingQuarters: TrailingQuarter[];
+  /** Cross-agent business guide directory (segment P&L, sensitivities, outlook); absent in isolated historical snapshots. */
+  businessGuide?: BusinessMapDirectory | null;
+  /** Active and provisional cross-filing analytical memory items for the issuer. */
+  memoryItems?: ValuationMemoryItem[];
+  /** Living Topic merged earnings and event stream summaries. */
+  earningsStream?: ValuationEarningsItem[];
+  /** Most recent ready published valuation version, for sequential valuation bridge attribution. */
+  priorPublication?: ValuationPublication | null;
+  /** Realized-vs-projected calibration entries against an eligible prior ready publication. */
+  postmortem?: PostmortemEntry[];
 };
 
 const num = (value: string | number | null | undefined): number | null => { if (value == null || value === "") return null; const n = typeof value === "number" ? value : Number(value); return Number.isFinite(n) ? n : null; };
@@ -263,8 +290,8 @@ export function selectDocuments(documents: MaterialFiling[], researchAsOf: strin
   return [...new Map(chosen.map(d => [d.accession, d])).values()].map(d => ({ documentId: d.accession, accession: d.accession, form: d.form, docType: "primary", filedAt: d.filedAt, reportDate: d.reportDate, url: d.documentUrl }));
 }
 
-const ttmOf = (company: PeerCompany, figure: keyof PeerCompany["quarters"][number]["figures"]): number | null => {
-  const values = company.quarters.slice(0, 4).map(q => num(q.figures[figure]));
+const ttmOf = (company: PeerCompany, figure: keyof PeerCompany["quarters"][number]["figures"], offset = 0): number | null => {
+  const values = company.quarters.slice(offset, offset + 4).map(q => num(q.figures[figure]));
   return values.length === 4 && values.every((v): v is number => v != null) ? values.reduce((a, b) => a + b, 0) : null;
 };
 /** Peers use the same after-interest operating earnings formula as the subject, at an explicit normalized tax assumption. */
@@ -303,6 +330,9 @@ async function buildPeerFundamentals(db: D1Database, ticker: string, peers: Peer
     const newest = company?.quarters[0];
     if (!company || !newest) { notes.push(`${peer}: no quarters in the projection`); continue; }
     const operating = ttmOf(company, "operatingIncome"), depreciation = ttmOf(company, "depreciation");
+    const revenueTtm = ttmOf(company, "revenue", 0), priorRevenueTtm = ttmOf(company, "revenue", 4);
+    const revenueGrowthTtm = revenueTtm != null && priorRevenueTtm != null && priorRevenueTtm > 0 ? revenueTtm / priorRevenueTtm - 1 : null;
+    const operatingMarginTtm = operating != null && revenueTtm != null && revenueTtm > 0 ? operating / revenueTtm : null;
     const debt = num(newest.figures.debt), cash = num(newest.figures.cash);
     const [count, sheet] = await Promise.all([shares(peer, newest.periodEnd), balanceSheet(peer, newest.periodEnd).catch(() => null)]);
     let disclosed: ValuationFact[] = [];
@@ -320,7 +350,7 @@ async function buildPeerFundamentals(db: D1Database, ticker: string, peers: Peer
     const coreEarnings = coreEquityEarnings(operating, interest, CORE_TAX);
     if (coreEarnings == null) notes.push(`${peer}: reported trailing interest expense is unavailable; P/E omitted, EV/EBITDA retained`);
     else if (coreEarnings <= 0) notes.push(`${peer}: normalized after-interest earnings are not positive; P/E omitted, EV/EBITDA retained`);
-    out.push({ ticker: peer, periodEnd: newest.periodEnd, ebitda, coreEarnings, netDebt, shares: count, weight: selection.weights[peer] ?? 1 });
+    out.push({ ticker: peer, periodEnd: newest.periodEnd, ebitda, coreEarnings, netDebt, shares: count, weight: selection.weights[peer] ?? 1, revenueGrowthTtm, operatingMarginTtm });
   }
   if (out.length < 2 && out.length) notes.push(`only ${out[0]!.ticker} qualifies; quartiles need two peers`);
   const total = out.reduce((sum, p) => sum + p.weight, 0);
@@ -339,6 +369,14 @@ export function buildTrailingQuarters(data: FindingData, disclosedLeases: Readon
   });
 }
 
+async function readPriorReadyPublications(db: D1Database, ticker: string, researchAsOf: string): Promise<ValuationPublication[]> {
+  const store = new ValuationStore(db);
+  const summaries = await store.versions(ticker, 12).catch(() => []);
+  const ready = summaries.filter(v => v.reportStatus === "ready" && v.researchAsOf <= researchAsOf).slice(0, 6);
+  const loaded = await Promise.all(ready.map(v => store.version(ticker, v.versionId).catch(() => null)));
+  return loaded.filter((p): p is ValuationPublication => p != null && p.reportStatus === "ready");
+}
+
 /** Everything a run starts from, or null while the company has no complete statement to value. */
 export async function buildValuationInput(env: AnalysisEnv, ticker: string, researchAsOf: string): Promise<ValuationInput | null> {
   const db = requireDb(env);
@@ -353,7 +391,7 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
   missing.push(...leases.unresolved);
   const distributions = buildDistributions(snapshot, data);
   const diagnostics = buildDiagnostics(facts, snapshot, data, newest.periodEnd);
-  const [materials, calls, cik, peerPublication, inputs, calendar, filingReports] = await Promise.all([
+  const [materials, calls, cik, peerPublication, inputs, calendar, filingReports, businessGuide, memoryItems, mergedEarnings, priorVersions] = await Promise.all([
     listFilingMaterials(env, ticker).then(states => states.filter(state => state.status === "ready" && DOCUMENT_FORMS.includes(state.filing.form)).map(state => state.filing)),
     readyTranscripts(db, ticker, new Date(Date.parse(newest.periodEnd) - 400 * DAY).toISOString().slice(0, 10)).catch(() => []),
     knownCik(db, ticker).catch(() => null),
@@ -364,6 +402,13 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
       FROM analysis_artifacts
       WHERE kind = 'filing-report' AND ticker = ? AND published_version IS NOT NULL AND published_at <= ?
       ORDER BY published_at DESC, subject DESC LIMIT 6`).bind(ticker, researchAsOf).all<ValuationFilingReport>().then(result => result.results),
+    readBusinessMapDirectory(db, ticker).catch(() => null),
+    db.prepare(`SELECT topic_key AS topicKey, memory_type AS memoryType, statement, horizon, next_test AS nextTest, falsifier, updated_at AS updatedAt
+      FROM sec_memory_items
+      WHERE ticker = ? AND status IN ('active', 'provisional')
+      ORDER BY updated_at DESC LIMIT 20`).bind(ticker).all<ValuationMemoryItem>().then(result => result.results).catch(() => [] as ValuationMemoryItem[]),
+    getMergedEarningsContext(new D1SecRepository(db), ticker).catch(() => null),
+    readPriorReadyPublications(db, ticker, researchAsOf).catch(() => [] as ValuationPublication[]),
   ]);
   const peers = await buildPeerFundamentals(db, ticker, peerPublication, inputs?.peers ?? null, undefined, undefined, async (peer, periodEnd, sheet) => (await readFilingLeaseFacts({ DB: db, SEC_FILINGS: env.SEC_FILINGS }, { ticker: peer, periodEnd, currency, researchAsOf, preferredAccession: sheet?.source.accession })).facts).catch(() => ({ peers: [] as PeerFundamentals[], basis: "none" as const, notes: ["peer fundamentals could not be read"] }));
   const { set: management, notes: managementNotes } = managementTargetSet(ticker, inputs?.targets ?? null, calendar, researchAsOf);
@@ -371,25 +416,54 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
   const documents = selectDocuments(materials, researchAsOf);
   const transcripts: ValuationTranscript[] = calls.filter(c => c.filedAt.slice(0, 10) <= researchAsOf.slice(0, 10)).slice(0, 4)
     .map(c => ({ id: c.id, periodEnd: c.periodEnd, title: c.title, filedAt: c.filedAt, sourceUrl: c.sourceUrl, characters: c.content.length, fiscalYear: c.fiscalYear, fiscalQuarter: c.fiscalQuarter }));
+  const earningsStream: ValuationEarningsItem[] = (mergedEarnings?.filings ?? [])
+    .filter(entry => entry.filing.filingDate.slice(0, 10) <= researchAsOf.slice(0, 10))
+    .map(entry => {
+      const headline = (entry.reportBundle?.headline ?? entry.filing.summary?.headline ?? entry.filing.analysis?.headline ?? "").trim();
+      const rawHighlights = entry.reportBundle?.highlights ?? entry.filing.summary?.highlights ?? [];
+      const highlights = rawHighlights.map(h => h.text.trim()).filter(Boolean).slice(0, 5);
+      return {
+        accession: entry.filing.accessionNumber,
+        reportDate: entry.filing.reportDate || entry.reportBundle?.periodEnd || "",
+        filingDate: entry.filing.filingDate,
+        headline,
+        highlights,
+        isEarnings: entry.isEarningsReport,
+      };
+    })
+    .filter(item => item.headline.length > 0 || item.highlights.length > 0)
+    .slice(0, 10);
+  const priorPublication = priorVersions[0] ?? null;
+  const postmortem = buildPostmortem(priorVersions, facts, newest.periodEnd);
   const fingerprint = await sha256(JSON.stringify({
     version: VALUATION_INPUT_VERSION, ticker, periodEnd: newest.periodEnd, currency,
     facts: facts.map(f => [f.id, f.value, f.periodEnd]), quarters: data.quarters.map(q => q.periodEnd).sort(),
     documents: documents.map(d => d.documentId).sort(), transcripts: transcripts.map(t => [t.id, t.characters]).sort(),
     ...(filingReports.length ? { filingReports } : {}),
     management: management ? [management.asOf, management.targets.map(t => [t.metric, t.segment ?? "", t.fiscalYear, t.value])] : null,
-    // The layers below it (docs/spontra-architecture-upgrade.md): a new findings set, business breakdown or filing analysis is new input.
-    below: await belowFingerprints(db, ticker),
+    // The layers below it (docs/spontra-architecture-upgrade.md): a new findings set, business breakdown, business guide, memory or filing analysis is new input.
+    below: await belowFingerprints(db, ticker, businessGuide, memoryItems),
   }));
   return {
     ticker, cik, companyName: await companyName(db, ticker) ?? ticker, currency, financialPeriodEnd: newest.periodEnd, incomeModel: newest.incomeModel ?? "unknown",
     facts, distributions, diagnostics, documents, filingReports, transcripts, missing, fingerprint,
     rpo, lifecycle: lifecycleOf({ facts, diagnostics }), peers: peers.peers, peerBasis: peers.basis, peerNotes: peers.notes, management, managementNotes, trailingQuarters: buildTrailingQuarters(data, new Map([[newest.periodEnd, leases.facts]])),
+    businessGuide, memoryItems, earningsStream, priorPublication, postmortem,
   };
 }
 
-/** What the layers below valuation last published for the company: the business breakdown and the filing analyses. */
-async function belowFingerprints(db: D1Database, ticker: string): Promise<[string | null, string | null]> {
+/** What the layers below valuation last published for the company: business breakdown, filing analyses, business guide version, and active analytical memory hash. */
+async function belowFingerprints(
+  db: D1Database,
+  ticker: string,
+  businessGuide: BusinessMapDirectory | null,
+  memoryItems: readonly ValuationMemoryItem[],
+): Promise<[string | null, string | null, string | null, string | null]> {
   const repository = new D1CacheStore(db);
   const read = (key: string, field: "fingerprint" | "generatedAt") => repository.getCache<Record<string, unknown>>(key).then(r => typeof r?.payload?.[field] === "string" ? r.payload[field] as string : null).catch(() => null);
-  return Promise.all([read(`business-tree:v1:${ticker}`, "fingerprint"), read(`items:v1:${ticker}`, "fingerprint")]);
+  const [tree, items] = await Promise.all([read(`business-tree:v1:${ticker}`, "fingerprint"), read(`items:v1:${ticker}`, "fingerprint")]);
+  const memoryHash = memoryItems.length
+    ? await sha256(JSON.stringify([...memoryItems].map(m => [m.topicKey, m.memoryType, m.statement, m.updatedAt]).sort((a, b) => a[0]!.localeCompare(b[0]!) || a[3]!.localeCompare(b[3]!) || a[2]!.localeCompare(b[2]!))))
+    : null;
+  return [tree, items, businessGuide?.publicationVersion ?? null, memoryHash];
 }

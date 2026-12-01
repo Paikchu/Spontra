@@ -1,4 +1,4 @@
-import { DIMENSION_WEIGHTS, EXTENDED_SCENARIO_KEYS, SCENARIO_KEYS, VALUATION_DIMENSIONS, VALUATION_METHODS, type CapitalPlan, type DriverPath, type Confidence, type ConsensusNote, type ConsensusTarget, type DiscountRate, type ForwardRoll, type EquityBridge, type FactorDistribution, type FairValueBasis, type FairValueRange, type NormalCaseInput, type NormalCaseResult, type ImpliedPath, type InputCheck, type InputVerification, type Judgement, type ManagementComparison, type ManagementScenario, type ManagementTargetSet, type MethodValuation, type MethodWeightJudgement, type MethodWeights, type ModelDrivers, type MultipleQuartiles, type PeerMultiples, type PeerSelectionBasis, type RevenueAnchor, type SanityGate, type ScenarioAssumptions, type ScenarioEntry, type ScenarioKey, type ScenarioProbabilities, type ScenarioResult, type ScenarioValuation, type Sensitivity, type ShareCount, type Triangulation, type ValuationDimension, type ValuationMethodKey, type ValuationModelResult, type ValuationModelType, type ValuationRange, type ValuationVerdict, type YearRow } from "../contract.ts";
+import { DIMENSION_WEIGHTS, EXTENDED_SCENARIO_KEYS, SCENARIO_KEYS, VALUATION_DIMENSIONS, VALUATION_METHODS, type CapitalPlan, type DriverPath, type Confidence, type ConsensusNote, type ConsensusTarget, type DiscountRate, type ForwardRoll, type EquityBridge, type FactorDistribution, type FairValueBasis, type FairValueRange, type ImpliedFrontierPoint, type NormalCaseInput, type NormalCaseResult, type ImpliedPath, type InputCheck, type InputVerification, type Judgement, type ManagementComparison, type ManagementScenario, type ManagementTargetSet, type MethodValuation, type MethodWeightJudgement, type MethodWeights, type ModelDrivers, type MultipleQuartiles, type PeerMultiples, type PeerSelectionBasis, type RevenueAnchor, type SanityGate, type ScenarioAssumptions, type ScenarioEntry, type ScenarioKey, type ScenarioProbabilities, type ScenarioResult, type ScenarioValuation, type SegmentResult, type SegmentYearRow, type Sensitivity, type SensitivityGrid, type ShareCount, type SharePath, type Triangulation, type ValuationDimension, type ValuationMethodKey, type ValuationModelResult, type ValuationModelType, type ValuationRange, type ValuationVerdict, type YearRow } from "../contract.ts";
 import { managementComparisonRows, managementDrivers, managementFactsOf, managementGate, managementRequest } from "./management.ts";
 import { weightedQuantile } from "./peers.ts";
 import { financeLeaseAmount, missingFinancingFactIds } from "./lease-basis.ts";
@@ -7,7 +7,7 @@ import { financeLeaseAmount, missingFinancingFactIds } from "./lease-basis.ts";
  * The deterministic valuation calculator. Every amount a report shows comes from here; the model supplies inputs and reasons. Nothing is rounded until it
  * is displayed. Invalid inputs are rejected with a `ValuationCalcError` rather than producing NaN, Infinity or a made-up figure.
  */
-export const CALCULATOR_VERSION = "valuation.calc.v12";
+export const CALCULATOR_VERSION = "valuation.calc.v13";
 /** The default horizon; an fcff path may run `MIN_FORECAST_YEARS`–`MAX_FORECAST_YEARS` years. */
 export const FORECAST_YEARS = 5;
 export const MIN_FORECAST_YEARS = 5, MAX_FORECAST_YEARS = 10;
@@ -132,15 +132,28 @@ function rollForward(model: ValuationModelResult, months: number, r: number): Va
   const factor = requireFinite((1 + r) ** (months / 12), "forward factor");
   const scale = (v: number) => v * factor;
   const nullable = (v: number | null) => v == null ? null : scale(v);
-  const scenario = <T extends ScenarioEntry>(s: T): T => ({ ...s, result: { ...s.result, perShare: scale(s.result.perShare) }, ...(s.valuation ? { valuation: { ...s.valuation,
-    methods: { dcf: nullable(s.valuation.methods.dcf), ev_ebitda_forward: nullable(s.valuation.methods.ev_ebitda_forward), pe_forward: nullable(s.valuation.methods.pe_forward) },
-    perShare: scale(s.valuation.perShare) } } : {}) });
+  const scenario = <T extends ScenarioEntry>(s: T): T => ({
+    ...s,
+    result: {
+      ...s.result,
+      perShare: scale(s.result.perShare),
+      ...(s.result.sotpPerShare !== undefined ? { sotpPerShare: nullable(s.result.sotpPerShare) } : {}),
+    },
+    ...(s.valuation ? {
+      valuation: {
+        ...s.valuation,
+        methods: { dcf: nullable(s.valuation.methods.dcf), ev_ebitda_forward: nullable(s.valuation.methods.ev_ebitda_forward), pe_forward: nullable(s.valuation.methods.pe_forward) },
+        perShare: scale(s.valuation.perShare),
+      },
+    } : {}),
+  });
   const scenarios = Object.fromEntries(SCENARIO_KEYS.map(k => [k, scenario(model.scenarios[k])])) as Record<ScenarioKey, ScenarioEntry>;
   const range = valuationRange({ bear: scale(model.range.low), base: scale(model.range.base), bull: scale(model.range.high) }, nullable(model.range.expected), model.range.price);
   const forward: ForwardRoll = { months, factor, basis: "discount_rate" };
   return {
     ...model, scenarios, range, forward,
     sensitivities: model.sensitivities.map(x => ({ ...x, perShare: scale(x.perShare) })),
+    ...(model.sensitivityGrid ? { sensitivityGrid: { ...model.sensitivityGrid, values: model.sensitivityGrid.values.map(row => row.map(nullable)) } } : {}),
     ...(model.methods ? { methods: model.methods.map(m => ({ ...m, low: nullable(m.low), base: nullable(m.base), high: nullable(m.high) })) } : {}),
     ...(model.triangulation ? { triangulation: { ...model.triangulation, low: scale(model.triangulation.low), base: scale(model.triangulation.base), high: scale(model.triangulation.high) } } : {}),
     ...(model.managementScenario ? { managementScenario: scenario(model.managementScenario) } : {}),
@@ -190,6 +203,85 @@ export function scenarioValue(drivers: ModelDrivers, r: number, shares: number, 
   return finiteResult(evaluateScenario(drivers, r, shares, bridge, options), "scenario result");
 }
 
+type FcffDrivers = Extract<ModelDrivers, { modelType: "fcff" }>;
+
+/** Consolidates either explicit segment trajectories (plus optional unallocated EBIT) or single-line revenue/margin drivers. */
+function consolidateFcffPath(drivers: FcffDrivers, years: number): { revenue0: number; revenues: number[]; ebits: number[]; margins: number[]; segments?: SegmentResult[] } {
+  if (!drivers.segments?.length) {
+    const revenue0 = requireFinite(drivers.revenue0, "revenue0");
+    const growth = requireYears(drivers.path.revenueGrowth, "revenueGrowth", years);
+    const margin = requireYears(drivers.path.operatingMargin, "operatingMargin", years);
+    const revenues: number[] = [], ebits: number[] = [];
+    let revenue = revenue0;
+    for (let i = 0; i < years; i++) {
+      revenue = revenue * (1 + growth[i]!);
+      revenues.push(revenue);
+      ebits.push(revenue * margin[i]!);
+    }
+    return { revenue0, revenues, ebits, margins: margin };
+  }
+  const unallocated = drivers.unallocatedEbit !== undefined ? requireYears(drivers.unallocatedEbit, "unallocatedEbit", years) : new Array<number>(years).fill(0);
+  const revenues = new Array<number>(years).fill(0);
+  const ebits = [...unallocated];
+  let totalRev0 = 0;
+  const built: Array<{ id: string; name: string; revenue0: number; yearly: SegmentYearRow[] }> = [];
+  for (const [sIdx, seg] of drivers.segments.entries()) {
+    const label = seg.id || String(sIdx);
+    const segRev0 = requireFinite(seg.revenue0, `segments[${label}].revenue0`);
+    if (segRev0 < 0) throw new ValuationCalcError("invalid_input", `segments[${label}].revenue0 must be non-negative`);
+    const segGrowth = requireYears(seg.revenueGrowth, `segments[${label}].revenueGrowth`, years);
+    const segMargin = requireYears(seg.operatingMargin, `segments[${label}].operatingMargin`, years);
+    totalRev0 += segRev0;
+    let rev = segRev0;
+    const yearly: SegmentYearRow[] = [];
+    for (let i = 0; i < years; i++) {
+      rev = rev * (1 + segGrowth[i]!);
+      const opInc = rev * segMargin[i]!;
+      revenues[i] = revenues[i]! + rev;
+      ebits[i] = ebits[i]! + opInc;
+      yearly.push({ year: i + 1, revenue: rev, operatingIncome: opInc, operatingMargin: segMargin[i]! });
+    }
+    built.push({ id: seg.id, name: seg.name, revenue0: segRev0, yearly });
+  }
+  const margins = revenues.map((rev, i) => rev > 0 ? ebits[i]! / rev : 0);
+  const endRev = revenues[years - 1]!;
+  const endEbit = ebits[years - 1]!;
+  const segments: SegmentResult[] = built.map(s => {
+    const endRow = s.yearly[years - 1]!;
+    return {
+      ...s,
+      revenueShareEnd: endRev > 0 ? endRow.revenue / endRev : 0,
+      ebitShareEnd: endEbit > 0 ? endRow.operatingIncome / endEbit : 0,
+    };
+  });
+  return { revenue0: totalRev0, revenues, ebits, margins, segments };
+}
+
+/** Compounded economic share count for each forecast year under an explicit dilution/buyback path. */
+function compoundedShares(shares: number, sharePath: SharePath, years: number): number[] {
+  const changes = requireYears(sharePath.annualNetChange, "sharePath.annualNetChange", years);
+  let running = shares;
+  const out: number[] = [];
+  for (let i = 0; i < years; i++) {
+    const c = changes[i]!;
+    if (c < -0.2 || c > 0.5) throw new ValuationCalcError("invalid_input", `sharePath.annualNetChange[${i + 1}] must be between -0.2 and 0.5`);
+    running = requireFinite(running * (1 + c), `compounded shares[${i + 1}]`);
+    if (!(running > 0)) throw new ValuationCalcError("shares", "compounded shares must remain positive");
+    out.push(running);
+  }
+  return out;
+}
+
+/** Effective consolidated annual revenue growth rates (identical to path.revenueGrowth when single-line). */
+function effectiveGrowthRates(drivers: FcffDrivers, years: number): number[] {
+  if (!drivers.segments?.length) return requireYears(drivers.path.revenueGrowth, "revenueGrowth", years);
+  const c = consolidateFcffPath(drivers, years);
+  return c.revenues.map((rev, i) => {
+    const prev = i === 0 ? c.revenue0 : c.revenues[i - 1]!;
+    return prev > 0 ? rev / prev - 1 : 0;
+  });
+}
+
 function evaluateScenario(drivers: ModelDrivers, r: number, shares: number, bridge: EquityBridge, options: { midYear?: boolean }): ScenarioResult {
   requireDiscountRate(r);
   if (!(shares > 0)) throw new ValuationCalcError("shares", "shares must be positive");
@@ -197,11 +289,13 @@ function evaluateScenario(drivers: ModelDrivers, r: number, shares: number, brid
   const midYear = options.midYear === true;
   switch (drivers.modelType) {
     case "fcff": {
-      const revenue0 = requireFinite(drivers.revenue0, "revenue0");
+      requireFinite(drivers.revenue0, "revenue0");
       const path = drivers.path;
       const years = horizonOf(path);
-      const growth = requireYears(path.revenueGrowth, "revenueGrowth", years), margin = requireYears(path.operatingMargin, "operatingMargin", years);
+      requireYears(path.revenueGrowth, "revenueGrowth", years);
+      requireYears(path.operatingMargin, "operatingMargin", years);
       const tax = requireYears(path.taxRate, "taxRate", years);
+      if (drivers.interestPath !== undefined) requireYears(drivers.interestPath, "interestPath", years);
       const capitalPlan = capitalPlanOf(path, years);
       const s2c = capitalPlan ? null : requireYears(path.salesToCapital, "salesToCapital", years);
       const normalization = path.normalization ? requireYears(path.normalization, "normalization", years) : new Array<number>(years).fill(0);
@@ -210,13 +304,14 @@ function evaluateScenario(drivers: ModelDrivers, r: number, shares: number, brid
       // The build may peak in any year, but it has to end inside the horizon: a terminal that still carries it would be a steady state misread.
       if (buildCapex && buildCapex[years - 1]! > 0) throw new ValuationCalcError("invalid_input", `buildCapex must end inside the horizon: year ${years} still carries ${buildCapex[years - 1]}; extend the horizon or let the build taper to 0`);
       requireRates(r, drivers.terminalGrowth);
-      let revenue = revenue0;
+      const consolidated = consolidateFcffPath(drivers, years);
+      if (consolidated.segments) notes.push(`segment-driven FCFF consolidated across ${consolidated.segments.length} segments${drivers.unallocatedEbit ? " plus unallocated EBIT" : ""}`);
       const rows: Array<Partial<YearRow>> = [], cashFlows: number[] = [];
       let depreciationCap = 0;
       for (let i = 0; i < years; i++) {
-        const previous = revenue;
-        revenue = previous * (1 + growth[i]!);
-        const nopat = revenue * margin[i]! * (1 - tax[i]!);
+        const previous = i === 0 ? consolidated.revenue0 : consolidated.revenues[i - 1]!;
+        const revenue = consolidated.revenues[i]!;
+        const nopat = consolidated.ebits[i]! * (1 - tax[i]!);
         let reinvestment: number;
         if (capitalPlan) {
           reinvestment = capitalPlan.capex[i]! - capitalPlan.depreciation[i]! + capitalPlan.workingCapitalChange[i]!;
@@ -238,15 +333,46 @@ function evaluateScenario(drivers: ModelDrivers, r: number, shares: number, brid
       if (drivers.terminalOperatingMargin != null) {
         requireFinite(drivers.terminalOperatingMargin, "terminalOperatingMargin");
         terminalNopat = last.revenue! * drivers.terminalOperatingMargin * (1 - tax[years - 1]!);
-        notes.push(`terminal NOPAT from a normalized ${(drivers.terminalOperatingMargin * 100).toFixed(1)}% margin (year ${years} margin ${(margin[years - 1]! * 100).toFixed(1)}%)`);
+        notes.push(`terminal NOPAT from a normalized ${(drivers.terminalOperatingMargin * 100).toFixed(1)}% margin (year ${years} margin ${(consolidated.margins[years - 1]! * 100).toFixed(1)}%)`);
       }
       const { terminalValue, reinvestmentRate } = valueDriverTerminal(terminalNopat, r, drivers.terminalGrowth, drivers.terminalRoic);
       notes.push(`terminal reinvestment rate ${(reinvestmentRate * 100).toFixed(1)}% of NOPAT`);
       if (drivers.terminalRoic < r) notes.push("terminal ROIC below the discount rate: terminal growth destroys value");
       const { pvExplicit, pvTerminal, yearly } = discountPath(cashFlows, terminalValue, r, rows, midYear);
       const enterpriseValue = pvExplicit + pvTerminal;
-      const equityValue = enterpriseValue + bridge.nonOperatingAssets - bridge.debtAndClaims;
-      return { perShare: shareValue(equityValue, shares), equityValue, enterpriseValue, pvExplicit, pvTerminal, terminalShare: terminalShareOf(pvExplicit, pvTerminal), yearly, notes };
+      let sotpTotal = 0;
+      const hasSotp = Boolean(drivers.sotpAdjustments?.length);
+      if (hasSotp) {
+        for (const [idx, item] of drivers.sotpAdjustments!.entries()) {
+          const val = requireFinite(item.equityValue, `sotpAdjustments[${item.name || idx}].equityValue`);
+          sotpTotal += val;
+          notes.push(`SOTP adjustment (${item.name}, ${item.basis}): ${val >= 0 ? "+" : ""}${val.toExponential(3)} equity value`);
+        }
+      }
+      const equityValue = enterpriseValue + bridge.nonOperatingAssets - bridge.debtAndClaims + sotpTotal;
+      let perShare: number;
+      let effectiveShares = shares;
+      let terminalEconomicShares: number | undefined;
+      if (drivers.sharePath) {
+        const yearlyShares = compoundedShares(shares, drivers.sharePath, years);
+        const terminalShares = yearlyShares[years - 1]!;
+        const explicitPerShare = yearly.reduce((sum, row, i) => sum + row.presentValue / yearlyShares[i]!, 0);
+        const terminalAndBridge = pvTerminal + bridge.nonOperatingAssets - bridge.debtAndClaims + sotpTotal;
+        perShare = requireFinite(explicitPerShare + terminalAndBridge / terminalShares, "per-share value");
+        effectiveShares = terminalShares;
+        terminalEconomicShares = terminalShares;
+        const netPct = (terminalShares / shares - 1) * 100;
+        notes.push(`dynamic share path: ${netPct >= 0 ? "+" : ""}${netPct.toFixed(1)}% cumulative net ${netPct >= 0 ? "dilution" : "buyback"} over ${years} years (terminal shares ${terminalShares.toExponential(3)})`);
+      } else {
+        perShare = shareValue(equityValue, shares);
+      }
+      const sotpPerShare = hasSotp ? shareValue(sotpTotal, effectiveShares) : undefined;
+      return {
+        perShare, equityValue, enterpriseValue, pvExplicit, pvTerminal, terminalShare: terminalShareOf(pvExplicit, pvTerminal), yearly, notes,
+        ...(consolidated.segments ? { segments: consolidated.segments } : {}),
+        ...(hasSotp ? { sotpPerShare } : {}),
+        ...(terminalEconomicShares !== undefined ? { terminalEconomicShares } : {}),
+      };
     }
     case "fcfe": {
       const cf0 = requireFinite(drivers.cfo, "cfo") - requireFinite(drivers.capex, "capex") - requireFinite(drivers.sbc, "sbc") + requireFinite(drivers.normalization, "normalization") + requireFinite(drivers.netBorrowing, "netBorrowing");
@@ -369,7 +495,10 @@ export function calculateValuation(request: CalcRequest): ValuationModelResult {
   } else if (probabilities.some(finite)) throw new ValuationCalcError("invalid_input", "give a probability for every scenario or for none");
   const range = valuationRange(values, expected, request.price);
   const sensitivities = sensitivitiesOf(request, r, shares.economic);
-  const implied = request.price != null && request.modelType === "fcff" ? impliedGrowth(request, r, shares.economic, request.price / (1 + r) ** ((request.horizonMonths ?? 0) / 12)) : null;
+  const pvPrice = request.price != null ? request.price / (1 + r) ** ((request.horizonMonths ?? 0) / 12) : null;
+  const implied = pvPrice != null && request.modelType === "fcff" ? impliedGrowth(request, r, shares.economic, pvPrice) : null;
+  const impliedFrontier = pvPrice != null && pvPrice > 0 && request.modelType === "fcff" ? impliedFrontierOf(request, r, shares.economic, pvPrice) : undefined;
+  const sensitivityGrid = request.modelType === "fcff" ? sensitivityGridOf(request, r, shares.economic) : null;
   const baseDrivers = request.scenarios.base.drivers;
   const horizonYears = baseDrivers.modelType === "fcff" ? horizonOf(baseDrivers.path) : FORECAST_YEARS;
   const limitations: string[] = [midYear ? "Cash flows are discounted mid-year; no stub period." : "Cash flows are discounted at year end; no mid-year convention and no stub period."];
@@ -377,7 +506,11 @@ export function calculateValuation(request: CalcRequest): ValuationModelResult {
   if (SCENARIO_KEYS.some(k => results[k].result.perShare < 0)) limitations.push("Negative scenario results are raw residual equity shortfalls, not tradable share prices; probability-weighted results retain those raw residuals and are not limited-liability payoffs.");
   const terminalShare = results.base.result.terminalShare;
   if (terminalShare != null && terminalShare > TERMINAL_SHARE_LIMIT) limitations.push(`Terminal value is ${(terminalShare * 100).toFixed(0)}% of the base operating value.`);
-  const result: ValuationModelResult = { calculatorVersion: CALCULATOR_VERSION, modelType: request.modelType, currency: request.currency, discountRate: request.discountRate, shares, bridge: request.bridge, scenarios: results, range, sensitivities, implied, limitations, horizonYears, midYear };
+  const result: ValuationModelResult = {
+    calculatorVersion: CALCULATOR_VERSION, modelType: request.modelType, currency: request.currency, discountRate: request.discountRate, shares, bridge: request.bridge, scenarios: results, range, sensitivities, implied, limitations, horizonYears, midYear,
+    ...(impliedFrontier?.length ? { impliedFrontier } : {}),
+    ...(sensitivityGrid ? { sensitivityGrid } : {}),
+  };
   if (!request.context) return withFairValueRange(request, rollForward(finiteResult(result, "valuation result"), request.horizonMonths ?? 0, r));
   // The cross-checks: the DCF beside the forward multiples, each scenario valued on its own path at the judged weights, the
   // management scenario from cited targets, the probability-weighted expectation, the anchors, the verification and the gates.
@@ -495,14 +628,18 @@ function managementScenarioOf(request: CalcRequest, r: number, shares: number, c
   if (!c.management || !c.periodEnd || base.modelType !== "fcff") return null;
   const built = managementDrivers(base, c.management, c.periodEnd, managementFactsOf(c.facts ?? [], base.revenue0));
   if (!built) return null;
+  // Management targets are company-wide consolidated paths; strip base segments so evaluateScenario values the target path.
+  const mgmtDrivers: FcffDrivers = { ...built.drivers };
+  delete mgmtDrivers.segments;
+  delete mgmtDrivers.unallocatedEbit;
   try {
-    const result = scenarioValue(built.drivers, r, shares, request.bridge, { midYear: request.midYear === true });
-    const sub = calculateValuation({ ...managementRequest(request, built.drivers), fairValueBasis: undefined });
-    const valuation = scenarioValuation(request, built.drivers, result, r, shares, c, weights);
+    const result = scenarioValue(mgmtDrivers, r, shares, request.bridge, { midYear: request.midYear === true });
+    const sub = calculateValuation({ ...managementRequest(request, mgmtDrivers), fairValueBasis: undefined });
+    const valuation = scenarioValuation(request, mgmtDrivers, result, r, shares, c, weights);
     const judged = c.scenarioProbabilities?.management ?? null;
     const revenue = built.anchors.filter(a => a.metric === "revenue").map(a => `FY${a.fiscalYear} revenue ${(a.target / 1e9).toFixed(1)}B in year ${a.year}`).join(", ");
     const narrative = `Management's cited targets delivered as stated: ${revenue || "the cited targets"}; ${built.notes.join("; ")}. Computed by code from the targets on the base case's discount rate, shares, bridge, horizon, tax and sales-to-capital; never the base.`;
-    return { label: "Management scenario (cited targets)", narrative, probability: judged?.probability ?? null, triggers: [], invalidation: [], evidenceIds: judged?.evidenceIds ?? [], drivers: built.drivers, result, valuation,
+    return { label: "Management scenario (cited targets)", narrative, probability: judged?.probability ?? null, triggers: [], invalidation: [], evidenceIds: judged?.evidenceIds ?? [], drivers: mgmtDrivers, result, valuation,
       triangulation: sub.triangulation ?? null, methods: sub.methods ?? [], anchors: built.anchors, sources: c.management.sources, notes: built.notes };
   } catch (error) {
     if (error instanceof ValuationCalcError && !/finite number/.test(error.message)) return null;
@@ -515,19 +652,26 @@ function forwardMethods(request: CalcRequest, drivers: ModelDrivers, scenario: S
   const peers = c.peers ?? null;
   if (drivers.modelType !== "fcff") return [];
   const h = Math.min(Math.max(Math.round(c.forwardYears ?? 3), 1), scenario.yearly.length);
-  const metrics = forwardFundamentals(drivers, h, { da0: c.trailing?.da ?? null, interestExpense0: c.trailing?.interestExpense ?? null, shares });
+  const metrics = forwardFundamentals(drivers, h, {
+    da0: c.trailing?.da ?? null,
+    interestExpense0: c.trailing?.interestExpense ?? null,
+    shares,
+    costOfDebt: request.discountRate.components.costOfDebt,
+    cashFlowPath: scenario.yearly.map(y => y.cashFlow),
+  });
   const pvExplicit = scenario.yearly.slice(0, h).reduce((sum, y) => sum + y.presentValue, 0);
+  const evShares = drivers.sharePath ? compoundedShares(shares, drivers.sharePath, horizonOf(drivers.path))[h - 1]! : shares;
   const out: MethodValuation[] = [];
   const unavailable = (method: ValuationMethodKey, label: string, basis: string, why: string): MethodValuation => ({ method, label, low: null, base: null, high: null, weight: 0, basis, notes: [why] });
   if (peers?.evToEbitda && metrics.ebitda != null && metrics.ebitda > 0) {
-    const v = forwardMultipleValue({ metric: metrics.ebitda, multiples: peers.evToEbitda, horizonYears: h, r, kind: "ev", bridge: request.bridge, shares, pvExplicit });
+    const v = forwardMultipleValue({ metric: metrics.ebitda, multiples: peers.evToEbitda, horizonYears: h, r, kind: "ev", bridge: request.bridge, shares: evShares, pvExplicit });
     out.push({ method: "ev_ebitda_forward", label: `EV/EBITDA on year ${h}`, ...v, weight: 0, basis: `year ${h} EBITDA ${metrics.ebitda.toExponential(3)} × peers p25/median/p75 ${peers.evToEbitda.p25.toFixed(1)}/${peers.evToEbitda.median.toFixed(1)}/${peers.evToEbitda.p75.toFixed(1)} (${peers.evToEbitda.count} peers), terminal enterprise value discounted ${h} years at WACC ${(r * 100).toFixed(2)}%; plus each interim FCFF present value, then today's non-operating assets less claims`, notes: metrics.notes });
   } else out.push(unavailable("ev_ebitda_forward", `EV/EBITDA on year ${h}`, "not applied", peers?.evToEbitda ? "forward EBITDA is not positive" : "no peer EV/EBITDA"));
   const costOfEquity = request.discountRate.components.costOfEquity;
   const hasEquityRate = finite(costOfEquity) && costOfEquity > 0;
   if (peers?.peRatio && metrics.eps != null && metrics.eps > 0 && hasEquityRate) {
     const v = forwardMultipleValue({ metric: metrics.eps, multiples: peers.peRatio, horizonYears: h, r: costOfEquity, kind: "equity" });
-    out.push({ method: "pe_forward", label: `P/E on year ${h}`, ...v, weight: 0, basis: `year ${h} core EPS ${metrics.eps.toFixed(2)} × peers p25/median/p75 ${peers.peRatio.p25.toFixed(1)}/${peers.peRatio.median.toFixed(1)}/${peers.peRatio.p75.toFixed(1)} (${peers.peRatio.count} peers), future equity price discounted ${h} years at cost of equity ${(costOfEquity * 100).toFixed(2)}%`, notes: [...metrics.notes, "This is a present-value reference for a future EPS-times-multiple share price, using the existing trailing-interest assumption. Interim dividends and financing changes are not separately modeled; this is not a complete FCFE valuation."] });
+    out.push({ method: "pe_forward", label: `P/E on year ${h}`, ...v, weight: 0, basis: `year ${h} core EPS ${metrics.eps.toFixed(2)} × peers p25/median/p75 ${peers.peRatio.p25.toFixed(1)}/${peers.peRatio.median.toFixed(1)}/${peers.peRatio.p75.toFixed(1)} (${peers.peRatio.count} peers), future equity price discounted ${h} years at cost of equity ${(costOfEquity * 100).toFixed(2)}%`, notes: [...metrics.notes, drivers.interestPath ? "This is a present-value reference for a future EPS-times-multiple share price, using the explicit interest path; interim dividends are not separately modeled." : "This is a present-value reference for a future EPS-times-multiple share price, using the trailing-interest (plus incremental build financing when applicable) assumption. Interim dividends are not separately modeled; this is not a complete FCFE valuation."] });
   } else out.push(unavailable("pe_forward", `P/E on year ${h}`, "not applied", metrics.epsStatus === "insufficient_data" ? "Insufficient data: trailing interest expense is unknown; forward EPS and P/E are unavailable" : !hasEquityRate ? "Insufficient data: a positive sourced cost of equity is unavailable; P/E is not discounted at WACC" : peers?.peRatio ? "forward core EPS is not positive" : "no peer P/E"));
   return out;
 }
@@ -538,22 +682,43 @@ export function coreEquityEarnings(ebit: number, interestExpense: number | null,
   return requireFinite((requireFinite(ebit, "EBIT") - requireFinite(interestExpense, "interest expense")) * (1 - requireFinite(taxRate, "tax rate")), "core equity earnings");
 }
 
-/** Year-`h` EBITDA and core EPS: D&A from the explicit plan or scaled with revenue; interest held at its trailing level. */
-function forwardFundamentals(drivers: Extract<ModelDrivers, { modelType: "fcff" }>, h: number, input: { da0: number | null; interestExpense0: number | null; shares: number }): { revenue: number; ebit: number; ebitda: number | null; eps: number | null; epsStatus: "ready" | "insufficient_data"; notes: string[] } {
+/** Year-`h` EBITDA and core EPS: D&A from the explicit plan or scaled with revenue; dynamic interest & share paths supported. */
+export function forwardFundamentals(
+  drivers: FcffDrivers,
+  h: number,
+  input: { da0: number | null; interestExpense0: number | null; shares: number; costOfDebt?: number | null; cashFlowPath?: number[] },
+): { revenue: number; ebit: number; ebitda: number | null; eps: number | null; epsStatus: "ready" | "insufficient_data"; notes: string[] } {
   const years = horizonOf(drivers.path);
   const n = Math.min(Math.max(h, 1), years);
-  let revenue = drivers.revenue0;
-  for (let i = 0; i < n; i++) revenue *= 1 + drivers.path.revenueGrowth[i]!;
-  const ebit = revenue * drivers.path.operatingMargin[n - 1]!;
+  const consolidated = consolidateFcffPath(drivers, years);
+  const revenue = consolidated.revenues[n - 1]!;
+  const ebit = consolidated.ebits[n - 1]!;
   const notes: string[] = [];
   const capitalPlan = capitalPlanOf(drivers.path, years);
-  const da = capitalPlan ? capitalPlan.depreciation[n - 1]! : input.da0 != null && drivers.revenue0 > 0 ? input.da0 * revenue / drivers.revenue0 : null;
+  const da = capitalPlan ? capitalPlan.depreciation[n - 1]! : input.da0 != null && consolidated.revenue0 > 0 ? input.da0 * revenue / consolidated.revenue0 : null;
   if (capitalPlan) notes.push(`year ${n} depreciation ${da} from the explicit capital plan`);
   if (da == null) notes.push("no trailing D&A: EBITDA not projected");
-  const interest = input.interestExpense0;
-  if (interest != null) requireFinite(interest, "interest expense");
+  let interest: number | null;
+  if (drivers.interestPath != null) {
+    const interestPath = requireYears(drivers.interestPath, "interestPath", years);
+    interest = interestPath[n - 1]!;
+    notes.push(`year ${n} interest expense ${interest.toExponential(2)} from explicit interestPath`);
+  } else {
+    interest = input.interestExpense0;
+    if (interest != null) requireFinite(interest, "interest expense");
+    if (capitalPlan && input.cashFlowPath && input.cashFlowPath.length >= n && finite(input.costOfDebt) && input.costOfDebt >= 0) {
+      const cumFcff = input.cashFlowPath.slice(0, n).reduce((sum, cf) => sum + cf, 0);
+      if (cumFcff < 0 && interest != null) {
+        const incremental = -cumFcff * input.costOfDebt * 0.5;
+        interest += incremental;
+        notes.push(`incremental build financing interest +${incremental.toExponential(2)} on cumulative negative FCFF ${cumFcff.toExponential(2)} through year ${n} at ${(input.costOfDebt * 100).toFixed(2)}% cost of debt`);
+      }
+    }
+  }
+  const effectiveShares = drivers.sharePath ? compoundedShares(input.shares, drivers.sharePath, years)[n - 1]! : input.shares;
+  if (drivers.sharePath) notes.push(`year ${n} EPS denominator uses compounded shares ${effectiveShares.toExponential(3)} from sharePath`);
   const earnings = coreEquityEarnings(ebit, interest, drivers.path.taxRate[n - 1]!);
-  const eps = earnings != null && input.shares > 0 ? earnings / input.shares : null;
+  const eps = earnings != null && effectiveShares > 0 ? earnings / effectiveShares : null;
   if (interest == null) notes.push("Insufficient data: trailing interest expense is unknown; EPS not projected");
   else notes.push(`core EPS excludes securities gains: (EBIT − interest ${interest.toExponential(2)}) × (1 − tax)`);
   return finiteResult({ revenue, ebit, ebitda: da != null ? ebit + da : null, eps, epsStatus: eps == null ? "insufficient_data" as const : "ready" as const, notes }, "forward fundamentals");
@@ -618,25 +783,74 @@ function triangulate(methods: MethodValuation[]): Triangulation | null {
   return { low: weighted(m => m.low!), base: weighted(m => m.base!), high: weighted(m => m.high!), dispersion: min > 0 ? max / min : null, weights };
 }
 
+export type PeerMultipleInput = {
+  ticker: string;
+  price: number | null;
+  shares: number | null;
+  ebitda: number | null;
+  coreEarnings: number | null;
+  netDebt: number | null;
+  weight?: number | null;
+  revenueGrowthTtm?: number | null;
+  operatingMarginTtm?: number | null;
+};
+export type SubjectQuality = {
+  revenueGrowthTtm?: number | null;
+  operatingMarginTtm?: number | null;
+};
+
 /**
  * Quartiles of the peers' trailing EV/EBITDA and core P/E at their reference closes; peers without a figure are left out.
  * A peer's `weight` (default equal) is its share of the weighted quartiles; weights are renormalized over the peers that answer.
+ * Optional peer growth/margin figures and `subjectQuality` populate `peerQuality` and `qualitySpread`.
  */
-export function peerMultiplesOf(peers: Array<{ ticker: string; price: number | null; shares: number | null; ebitda: number | null; coreEarnings: number | null; netDebt: number | null; weight?: number | null }>, asOf: string, basis?: PeerSelectionBasis): PeerMultiples | null {
-  const ev: Array<{ value: number; weight: number }> = [], pe: Array<{ value: number; weight: number }> = [], answered: string[] = [], notes: string[] = [], weights: Record<string, number> = {};
+export function peerMultiplesOf(
+  peers: PeerMultipleInput[],
+  asOf: string,
+  basis?: PeerSelectionBasis,
+  subjectQuality?: SubjectQuality | null,
+): PeerMultiples | null {
+  const ev: Array<{ value: number; weight: number }> = [];
+  const pe: Array<{ value: number; weight: number }> = [];
+  const growthPts: Array<{ value: number; weight: number }> = [];
+  const marginPts: Array<{ value: number; weight: number }> = [];
+  const peerQuality: NonNullable<PeerMultiples["peerQuality"]> = [];
+  const answered: string[] = [], notes: string[] = [], weights: Record<string, number> = {};
   for (const p of peers) {
     if (!finite(p.price) || !finite(p.shares) || !(p.price! > 0) || !(p.shares! > 0)) { notes.push(`${p.ticker}: no quote or share count`); continue; }
     const marketCap = p.price! * p.shares!, weight = finite(p.weight) && p.weight! > 0 ? p.weight! : 1;
     let used = false;
-    if (finite(p.ebitda) && p.ebitda! > 0 && finite(p.netDebt)) { ev.push({ value: (marketCap + p.netDebt!) / p.ebitda!, weight }); used = true; }
-    if (finite(p.coreEarnings) && p.coreEarnings! > 0) { pe.push({ value: marketCap / p.coreEarnings!, weight }); used = true; }
-    if (used) { answered.push(p.ticker); weights[p.ticker] = weight; } else notes.push(`${p.ticker}: no positive EBITDA or core earnings`);
+    let evVal: number | null = null;
+    let peVal: number | null = null;
+    if (finite(p.ebitda) && p.ebitda! > 0 && finite(p.netDebt)) { evVal = (marketCap + p.netDebt!) / p.ebitda!; ev.push({ value: evVal, weight }); used = true; }
+    if (finite(p.coreEarnings) && p.coreEarnings! > 0) { peVal = marketCap / p.coreEarnings!; pe.push({ value: peVal, weight }); used = true; }
+    if (used) {
+      answered.push(p.ticker);
+      weights[p.ticker] = weight;
+      const revenueGrowthTtm = finite(p.revenueGrowthTtm) ? p.revenueGrowthTtm : null;
+      const operatingMarginTtm = finite(p.operatingMarginTtm) ? p.operatingMarginTtm : null;
+      if (revenueGrowthTtm != null) growthPts.push({ value: revenueGrowthTtm, weight });
+      if (operatingMarginTtm != null) marginPts.push({ value: operatingMarginTtm, weight });
+      peerQuality.push({ ticker: p.ticker, revenueGrowthTtm, operatingMarginTtm, evToEbitda: evVal, peRatio: peVal });
+    } else notes.push(`${p.ticker}: no positive EBITDA or core earnings`);
   }
   if (!answered.length) return null;
   const total = Object.values(weights).reduce((a, b) => a + b, 0);
   for (const t of answered) weights[t] = weights[t]! / total;
   const quartiles = (list: Array<{ value: number; weight: number }>): MultipleQuartiles | null => list.length < 2 ? null : { p25: weightedQuantile(list, 0.25), median: weightedQuantile(list, 0.5), p75: weightedQuantile(list, 0.75), count: list.length };
-  return { peers: answered, asOf, evToEbitda: quartiles(ev), peRatio: quartiles(pe), notes, weights, ...(basis ? { basis } : {}) };
+  const rawMedianGrowth = growthPts.length ? weightedQuantile(growthPts, 0.5) : null;
+  const rawMedianMargin = marginPts.length ? weightedQuantile(marginPts, 0.5) : null;
+  const peerMedianGrowth = finite(rawMedianGrowth) ? rawMedianGrowth : null;
+  const peerMedianMargin = finite(rawMedianMargin) ? rawMedianMargin : null;
+  const subjectGrowth = finite(subjectQuality?.revenueGrowthTtm) ? subjectQuality!.revenueGrowthTtm! : null;
+  const subjectMargin = finite(subjectQuality?.operatingMarginTtm) ? subjectQuality!.operatingMarginTtm! : null;
+  const hasQualitySpread = peerMedianGrowth != null || peerMedianMargin != null || subjectGrowth != null || subjectMargin != null;
+  return {
+    peers: answered, asOf, evToEbitda: quartiles(ev), peRatio: quartiles(pe), notes, weights,
+    ...(basis ? { basis } : {}),
+    peerQuality,
+    ...(hasQualitySpread ? { qualitySpread: { subjectGrowth, peerMedianGrowth, subjectMargin, peerMedianMargin } } : {}),
+  };
 }
 
 /**
@@ -666,10 +880,11 @@ export function rpoRevenueFloor(input: { asOf: string; total: number; buckets: A
 }
 
 /** The forecast against the uniform timing reference, without treating that assumption as a contractual minimum. */
-function floorBreaches(drivers: Extract<ModelDrivers, { modelType: "fcff" }>, anchor: RevenueAnchor): Array<{ year: number; revenue: number; floor: number }> {
+function floorBreaches(drivers: FcffDrivers, anchor: RevenueAnchor): Array<{ year: number; revenue: number; floor: number }> {
   const out: Array<{ year: number; revenue: number; floor: number }> = [];
-  let revenue = drivers.revenue0;
-  drivers.path.revenueGrowth.forEach((g, i) => { revenue *= 1 + g; const f = anchor.floor[i]; if (f != null && revenue < f) out.push({ year: i + 1, revenue, floor: f }); });
+  const years = horizonOf(drivers.path);
+  const revenues = consolidateFcffPath(drivers, years).revenues;
+  revenues.forEach((revenue, i) => { const f = anchor.floor[i]; if (f != null && revenue < f) out.push({ year: i + 1, revenue, floor: f }); });
   return out;
 }
 
@@ -685,7 +900,13 @@ export function verifyCitedInputs(request: CalcRequest, facts: Array<{ id: strin
     checks.push({ field, cited, expected, factIds, tolerance, status: ok ? "pass" : severity, detail: ok ? `${field} matches the facts` : `${field} ${cited} vs facts ${expected} (${mode === "both" ? "±" : mode === "at_least" ? "at least" : "at most"} ${(tolerance * 100).toFixed(1)}%)` });
   };
   const base = request.scenarios.base.drivers;
-  if (base.modelType === "fcff") check("revenue0", base.revenue0, fact("revenue_ttm"), ["revenue_ttm"], 0.005, "both");
+  if (base.modelType === "fcff") {
+    check("revenue0", base.revenue0, fact("revenue_ttm"), ["revenue_ttm"], 0.005, "both");
+    if (base.segments?.length) {
+      const segmentSum = base.segments.reduce((sum, s) => sum + s.revenue0, 0);
+      check("segments.revenue0", segmentSum, base.revenue0, ["revenue_ttm"], 0.01, "both");
+    }
+  }
   const shareFacts = facts.filter(f => f.unit === "shares");
   if (shareFacts.length) {
     const nearest = shareFacts.reduce((best, f) => Math.abs(f.value - request.shares.base) < Math.abs(best.value - request.shares.base) ? f : best);
@@ -768,8 +989,10 @@ function checkScenarioConsistency(scenarios: Record<ScenarioKey, ScenarioAssumpt
   const base = scenarios.base.drivers, bull = scenarios.bull.drivers;
   if (base.modelType !== "fcff" || bull.modelType !== "fcff") return;
   if (base.path.capitalPlan || bull.path.capitalPlan) return;
-  const baseReinvest = avg(base.path.revenueGrowth) / avg(base.path.salesToCapital), bullReinvest = avg(bull.path.revenueGrowth) / avg(bull.path.salesToCapital);
-  if (avg(bull.path.revenueGrowth) > avg(base.path.revenueGrowth) + 1e-9 && bullReinvest + 1e-9 < baseReinvest) {
+  const baseGrowth = avg(effectiveGrowthRates(base, horizonOf(base.path)));
+  const bullGrowth = avg(effectiveGrowthRates(bull, horizonOf(bull.path)));
+  const baseReinvest = baseGrowth / avg(base.path.salesToCapital), bullReinvest = bullGrowth / avg(bull.path.salesToCapital);
+  if (bullGrowth > baseGrowth + 1e-9 && bullReinvest + 1e-9 < baseReinvest) {
     throw new ValuationCalcError("scenario_order", "reinvestment_inconsistent: the bull case grows faster than the base but reinvests less of its revenue growth");
   }
 }
@@ -787,6 +1010,23 @@ type Perturbation = { factor: string; step: string; apply: (d: ModelDrivers) => 
 const addAll = (list: number[], delta: number) => list.map(v => v + delta);
 const scaleAll = (list: number[], factor: number) => list.map(v => v * factor);
 
+function shiftRevenueGrowth(d: FcffDrivers, delta: number): FcffDrivers {
+  return {
+    ...d,
+    path: { ...d.path, revenueGrowth: addAll(d.path.revenueGrowth, delta) },
+    ...(d.segments?.length ? { segments: d.segments.map(s => ({ ...s, revenueGrowth: addAll(s.revenueGrowth, delta) })) } : {}),
+  };
+}
+
+function shiftOperatingMargin(d: FcffDrivers, delta: number): FcffDrivers {
+  return {
+    ...d,
+    path: { ...d.path, operatingMargin: addAll(d.path.operatingMargin, delta) },
+    ...(d.segments?.length ? { segments: d.segments.map(s => ({ ...s, operatingMargin: addAll(s.operatingMargin, delta) })) } : {}),
+    ...(d.terminalOperatingMargin != null ? { terminalOperatingMargin: d.terminalOperatingMargin + delta } : {}),
+  };
+}
+
 /** One-at-a-time moves on the base case, ordered by how much each moves the per-share value. */
 export function sensitivitiesOf(request: CalcRequest, r: number, shares: number): Sensitivity[] {
   const base = request.scenarios.base.drivers;
@@ -796,8 +1036,8 @@ export function sensitivitiesOf(request: CalcRequest, r: number, shares: number)
   switch (base.modelType) {
     case "fcff":
       moves.push(
-        { factor: "revenueGrowth", step: "+1pp", apply: d => d.modelType === "fcff" ? { ...d, path: { ...d.path, revenueGrowth: addAll(d.path.revenueGrowth, 0.01) } } : d },
-        { factor: "operatingMargin", step: "+1pp", apply: d => d.modelType === "fcff" ? { ...d, path: { ...d.path, operatingMargin: addAll(d.path.operatingMargin, 0.01) } } : d },
+        { factor: "revenueGrowth", step: "+1pp", apply: d => d.modelType === "fcff" ? shiftRevenueGrowth(d, 0.01) : d },
+        { factor: "operatingMargin", step: "+1pp", apply: d => d.modelType === "fcff" ? shiftOperatingMargin(d, 0.01) : d },
         { factor: "terminalGrowth", step: "+0.5pp", apply: d => d.modelType === "fcff" ? { ...d, terminalGrowth: d.terminalGrowth + 0.005 } : d },
         { factor: "terminalRoic", step: "+1pp", apply: d => d.modelType === "fcff" ? { ...d, terminalRoic: d.terminalRoic + 0.01 } : d },
       );
@@ -853,8 +1093,14 @@ export function impliedGrowth(request: Pick<CalcRequest, "scenarios" | "bridge" 
   const base = request.scenarios.base.drivers;
   if (base.modelType !== "fcff" || !(price > 0)) return null;
   const years = horizonOf(base.path);
-  const valueAt = (g: number) => scenarioValue({ ...base, path: { ...base.path, revenueGrowth: new Array<number>(years).fill(g) } }, r, shares, request.bridge, { midYear: request.midYear === true }).perShare;
-  const baseAverage = base.path.revenueGrowth.reduce((a, b) => a + b, 0) / years;
+  const withConstGrowth = (g: number): FcffDrivers => ({
+    ...base,
+    path: { ...base.path, revenueGrowth: new Array<number>(years).fill(g) },
+    ...(base.segments?.length ? { segments: base.segments.map(s => ({ ...s, revenueGrowth: new Array<number>(years).fill(g) })) } : {}),
+  });
+  const valueAt = (g: number) => scenarioValue(withConstGrowth(g), r, shares, request.bridge, { midYear: request.midYear === true }).perShare;
+  const baseRates = effectiveGrowthRates(base, years);
+  const baseAverage = baseRates.reduce((a, b) => a + b, 0) / years;
   let low = -0.5, high = 1.0;
   let fLow: number, fHigh: number;
   try { fLow = valueAt(low) - price; fHigh = valueAt(high) - price; } catch (error) {
@@ -869,6 +1115,57 @@ export function impliedGrowth(request: Pick<CalcRequest, "scenarios" | "bridge" 
   }
   const implied = (low + high) / 2;
   return { factor: "revenueGrowth", implied, baseAverage, gap: implied - baseAverage, converged: true };
+}
+
+const FRONTIER_MARGIN_SHIFTS = [-0.04, -0.02, 0, 0.02, 0.04] as const;
+
+/** 2D Reverse DCF Frontier: market-implied constant revenue growth across five parallel operating-margin shifts. */
+export function impliedFrontierOf(request: Pick<CalcRequest, "scenarios" | "bridge" | "midYear">, r: number, shares: number, price: number): ImpliedFrontierPoint[] {
+  const base = request.scenarios.base.drivers;
+  if (base.modelType !== "fcff" || !(price > 0)) return [];
+  const years = horizonOf(base.path);
+  const baseMargins = base.segments?.length ? consolidateFcffPath(base, years).margins : base.path.operatingMargin;
+  const baseAvgMargin = baseMargins.reduce((a, b) => a + b, 0) / years;
+  const points: ImpliedFrontierPoint[] = [];
+  for (const delta of FRONTIER_MARGIN_SHIFTS) {
+    const shifted = shiftOperatingMargin(base, delta);
+    const solved = impliedGrowth({ ...request, scenarios: { ...request.scenarios, base: { ...request.scenarios.base, drivers: shifted } } }, r, shares, price);
+    if (!solved) continue;
+    points.push({
+      operatingMargin: baseAvgMargin + delta,
+      marginDeltaPp: Math.round(delta * 100),
+      impliedRevenueGrowth: solved.implied,
+      gapToBase: solved.gap,
+      converged: solved.converged,
+    });
+  }
+  return points;
+}
+
+const GRID_WACC_SHIFTS = [-0.01, -0.005, 0, 0.005, 0.01] as const;
+const GRID_MARGIN_SHIFTS = [-0.02, -0.01, 0, 0.01, 0.02] as const;
+const GRID_WACC_LABELS = ["-1.0pp", "-0.5pp", "0pp", "+0.5pp", "+1.0pp"];
+const GRID_MARGIN_LABELS = ["-2.0pp", "-1.0pp", "0pp", "+1.0pp", "+2.0pp"];
+
+/** 5×5 sensitivity matrix on the FCFF base case: WACC rows × operating-margin columns (null when a constraint fails). */
+export function sensitivityGridOf(request: Pick<CalcRequest, "scenarios" | "bridge" | "midYear">, r: number, shares: number): SensitivityGrid | null {
+  const base = request.scenarios.base.drivers;
+  if (base.modelType !== "fcff") return null;
+  const options = { midYear: request.midYear === true };
+  const values: Array<Array<number | null>> = [];
+  for (const dR of GRID_WACC_SHIFTS) {
+    const row: Array<number | null> = [];
+    for (const dM of GRID_MARGIN_SHIFTS) {
+      try {
+        row.push(scenarioValue(shiftOperatingMargin(base, dM), r + dR, shares, request.bridge, options).perShare);
+      } catch (error) {
+        if (!(error instanceof ValuationCalcError) || /finite number/.test(error.message)) throw error;
+        row.push(null);
+      }
+    }
+    values.push(row);
+  }
+  return { rowFactor: "discountRate", colFactor: "operatingMargin", rowLabels: [...GRID_WACC_LABELS], colLabels: [...GRID_MARGIN_LABELS], values };
 }
 
 /** Quartiles of a factor's history, with the percentile rank of a value: the share of observations at or below it. */

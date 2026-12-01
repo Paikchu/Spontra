@@ -178,14 +178,24 @@ export function priceImpactOf(report: ValuationPublication, options: { latestQuo
   if (!reference) missing.push("usable same-currency frozen report quote");
   if (!model) missing.push("validated valuation model");
   if (!model?.shares.economic || model.shares.economic <= 0) missing.push("positive economic share count");
+  const bridge = model?.valuationBridge ?? null;
+  const eventChange = bridge && Number.isFinite(bridge.totalDelta) && Number.isFinite(bridge.priorBase)
+    ? {
+      absolute: bridge.totalDelta,
+      fraction: bridge.priorBase > 0 ? bridge.totalDelta / bridge.priorBase : null,
+      beforeResultId: `price-impact:${bridge.priorVersionId}`,
+      afterResultId: `price-impact:${report.versionId}`,
+      evidenceIds: report.evidence.slice(0, 6).map(e => e.evidenceId),
+    }
+    : null;
   const identity = {
     schemaVersion: "price-impact.v1" as const, resultId: `price-impact:${report.versionId}`, ticker: report.ticker, reportVersionId: report.versionId,
     financialPeriodEnd: report.financialPeriodEnd, valuationAsOf: report.researchAsOf, generatedAt: report.generatedAt, inputFingerprint: report.baseInputFingerprint,
     calculatorVersion: report.calculatorVersion, currency: report.currency, modelType: model?.modelType ?? null,
     referenceQuote: reference, latestQuote: latest,
     marketChange: reference && latest ? { absolute: latest.price - reference.price, fraction: latest.price / reference.price - 1, fromDate: reference.priceDate, toDate: latest.priceDate } : null,
-    eventChange: null,
-    eventMissingInputs: ["matched before/after event models with controlled assumptions and attribution evidence"],
+    eventChange,
+    eventMissingInputs: eventChange ? [] : ["matched before/after event models with controlled assumptions and attribution evidence"],
     freshnessStatus: options.dependencyStatus && options.dependencyStatus !== "valid" ? "review_required" as const : options.outdated ? "updating" as const : report.reportStatus === "ready" ? "valid" as const : "unavailable" as const,
     missingInputs: missing, counterEvidence: report.sections.counterEvidence, nextChecks: report.sections.nextChecks, evidenceIds: report.evidence.map(e => e.evidenceId),
   };
