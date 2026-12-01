@@ -1,8 +1,10 @@
+import type { PublicResearchType } from "../../agents/market/shared/index.ts";
 import { isLocale, type Locale } from "../../lib/locale.ts";
 import { AnalysisRequestError, type AnalysisErrorCode } from "../support/contract-support/errors.ts";
 import type { InterfaceReadEnv } from "../types.ts";
 import { getHomeDigest } from "../services/home.ts";
 import { getArtifactPreview } from "../services/preview.ts";
+import { CAPITAL_FLOW_SERIES_RANGES, getPublicCapitalFlowSeries, getPublicCapitalFlowStage, type CapitalFlowSeriesRange } from "../services/market/capital-flow.ts";
 import { getMarketResearch, listMarketResearch } from "../services/market/research.ts";
 import {
   getRawBusinessExplainer,
@@ -37,7 +39,9 @@ type RouteMatch =
   | { kind: "valuation"; ticker: string; versionId?: string; evidenceId?: string; list?: boolean }
   | { kind: "market-daily"; ticker: string }
   | { kind: "home" }
-  | { kind: "public-research"; reportId?: string };
+  | { kind: "public-research"; reportId?: string }
+  | { kind: "capital-flow-stage" }
+  | { kind: "capital-flow-series"; seriesId: string };
 
 /**
  * Strictly read-only HTTP adapter for the internal `MapReads` WorkerEntrypoint (`/api/v1/*`).
@@ -73,20 +77,39 @@ export async function handleMapRead(request: Request, env: InterfaceReadEnv): Pr
     }
 
     if (route.kind === "public-research") {
-      const allowed = new Set(["type", "industryId", "version"]);
+      const allowed = new Set(["type", "industryId", "version", "include"]);
       const type = url.searchParams.get("type");
+      const include = url.searchParams.get("include");
       const industryId = url.searchParams.get("industryId");
       const version = url.searchParams.get("version");
       if ([...url.searchParams.keys()].some(key => !allowed.has(key)) ||
-        (type !== null && type !== "macro" && type !== "industry") ||
+        (type !== null && type !== "macro" && type !== "industry" && type !== "capital-flow") ||
+        (include !== null && include !== "capital-flow") ||
         [industryId, version].some(value => value !== null && !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(value)) ||
-        (route.reportId ? type !== null || industryId !== null : version !== null)) {
+        (route.reportId ? type !== null || industryId !== null || include !== null : version !== null)) {
         return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
       }
       const result = route.reportId
         ? await getMarketResearch(env, route.reportId, { version: version ?? undefined })
-        : await listMarketResearch(env, { type: (type as "macro" | "industry" | null) ?? undefined, industryId: industryId ?? undefined });
+        : await listMarketResearch(env, { type: (type as PublicResearchType | null) ?? undefined, industryId: industryId ?? undefined, includeCapitalFlow: include === "capital-flow" });
       return dataResponse(request, result, "no-store");
+    }
+
+    if (route.kind === "capital-flow-stage") {
+      if ([...url.searchParams.keys()].some(key => key !== "locale" && key !== "lang")) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+      const requested = url.searchParams.get("locale") ?? url.searchParams.get("lang");
+      if (requested != null && !isLocale(requested)) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+      const locale = isLocale(requested) && requested !== "en" ? requested : null;
+      const payload = await getPublicCapitalFlowStage(env, locale);
+      return dataResponse(request, payload, "no-store");
+    }
+
+    if (route.kind === "capital-flow-series") {
+      if ([...url.searchParams.keys()].some(key => key !== "range")) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+      const rangeParam = url.searchParams.get("range") ?? "3m";
+      if (!CAPITAL_FLOW_SERIES_RANGES.includes(rangeParam as CapitalFlowSeriesRange)) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+      const payload = await getPublicCapitalFlowSeries(env, route.seriesId, rangeParam as CapitalFlowSeriesRange);
+      return payload ? dataResponse(request, payload, "cacheable") : errorResponse("ROUTE_NOT_FOUND", "No such resource.");
     }
 
     if (route.kind === "artifact-preview") {
@@ -170,6 +193,12 @@ function matchRoute(pathname: string): RouteMatch | null {
   if (research) {
     const reportId = research[1] ? safeDecode(research[1]) : undefined;
     return reportId === null || (reportId !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(reportId)) ? null : { kind: "public-research", reportId };
+  }
+  if (/^\/api\/v1\/capital-flow\/stage\/?$/.test(pathname)) return { kind: "capital-flow-stage" };
+  const cfSeries = /^\/api\/v1\/capital-flow\/series\/([^/]+)\/?$/.exec(pathname);
+  if (cfSeries) {
+    const seriesId = safeDecode(cfSeries[1]!);
+    return seriesId === null || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(seriesId) ? null : { kind: "capital-flow-series", seriesId };
   }
   if (/^\/api\/v1\/home\/?$/.test(pathname)) return { kind: "home" };
   const preview = /^\/api\/v1\/artifact-preview\/([A-Za-z0-9_.-]{20,1000})\/?$/.exec(pathname);

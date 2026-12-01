@@ -10,6 +10,7 @@ export function validatePublicResearchDraft(input: unknown, now: string): Public
   if (Date.parse(report.validUntil) <= Date.parse(report.asOf)) fail("invalid validity window");
   if (report.type === "industry" && !report.scope.industryId) fail("industry identity missing");
   if (report.type === "macro" && report.scope.industryId) fail("macro cannot claim a single industry scope");
+  if (report.type === "capital-flow" && report.scope.industryId) fail("capital-flow cannot claim a single industry scope");
   if (report.coverage === "limited" && !report.missingInputs.length) fail("limited coverage requires specific gaps");
   const unique = <T extends { id: string }>(items: T[], kind: string) => {
     const map = new Map(items.map(item => [item.id, item]));
@@ -58,7 +59,7 @@ export function validatePublicResearch(input: unknown, review: ResearchReview, n
   const fail = (message: string): never => { throw new Error(`Public research rejected: ${message}`); };
   const time = Date.parse(now);
   const claims = new Map(report.claims.map(claim => [claim.id, claim]));
-  if (review.mode === "automatic" && report.type !== "macro") fail("automatic review is permitted only for macro reports");
+  if (review.mode === "automatic" && report.type !== "macro" && report.type !== "capital-flow") fail("automatic review is permitted only for macro and capital-flow reports");
   if (review.conclusion !== "approved" || review.reviewer === report.authorRunId || review.authorRunId !== report.authorRunId || !review.reviewer.trim() || !review.notes.trim()) fail("independent review required");
   if (!Number.isFinite(Date.parse(review.reviewedAt)) || Date.parse(review.reviewedAt) < Date.parse(report.generatedAt) || Date.parse(review.reviewedAt) > time) fail("invalid review time");
   const reviewed = new Map(review.claimChecks.map(check => [check.claimId, check]));

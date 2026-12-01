@@ -27,10 +27,11 @@ export const researchClaimSchema = z.object({
 });
 export const researchDependencySchema = z.object({ reportId: id, version: id, claimId: id });
 export const publicResearchDependencySchema = researchDependencySchema.extend({ ownerClaimIds: z.array(id).min(1) });
+export const publicResearchTypeSchema = z.enum(["macro", "industry", "capital-flow"]);
 export const publicResearchDraftSchema = z.object({
-  schemaVersion: z.literal("public-research.v1"), reportId: id, type: z.enum(["macro", "industry"]),
+  schemaVersion: z.literal("public-research.v1"), reportId: id, type: publicResearchTypeSchema,
   title: text, language: z.enum(["en", "zh-CN"]),
-  scope: z.object({ regions: z.array(text).min(1), currency: z.string().regex(/^[A-Z]{3}$/), industryId: id.nullable(), description: text }),
+  scope: z.object({ regions: z.array(text).min(1), currency: z.string().regex(/^[A-Z]{3}$/), industryId: id.nullable(), flowScope: text.optional(), description: text }),
   asOf: timestamp, generatedAt: timestamp, validUntil: timestamp,
   inputFingerprint: text.regex(/^[a-f0-9]{64}$/), modelVersion: text, promptVersion: text, toolVersion: text,
   coverage: z.enum(["complete", "limited"]), missingInputs: z.array(text), changes: z.array(text).min(1),
@@ -39,6 +40,8 @@ export const publicResearchDraftSchema = z.object({
   scenarios: z.array(z.object({ name: z.enum(["downside", "base", "upside"]), assumptions: z.array(text).min(1), claimIds: z.array(id).min(1) })).min(1),
   authorRunId: text,
   sections: z.array(z.object({ id, title: text, claimIds: z.array(id).min(1) })).min(1),
+  stageSpec: z.unknown().optional(),
+  harnessConfigVersion: z.number().int().positive().optional(),
 });
 
 export const companyResearchExposureSchema = z.object({

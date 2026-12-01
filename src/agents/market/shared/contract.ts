@@ -1,4 +1,6 @@
-import type { sourceSnapshotSchema, observationSchema, researchClaimSchema, researchDependencySchema, publicResearchDraftSchema, companyResearchExposureSchema } from "./schema.ts";
+import type { sourceSnapshotSchema, observationSchema, researchClaimSchema, researchDependencySchema, publicResearchDraftSchema, companyResearchExposureSchema, publicResearchTypeSchema } from "./schema.ts";
+
+export type PublicResearchType = typeof publicResearchTypeSchema["_output"];
 
 export type SourceSnapshot = typeof sourceSnapshotSchema["_output"];
 export type Observation = typeof observationSchema["_output"];
@@ -31,5 +33,5 @@ export type PublicResearchRead = { status: "available" | "unavailable" | "withdr
 export type FrozenCompanyResearch = {
   ticker: string; asOf: string; frozenAt: string; mappingVersions: string[];
   reports: Array<{ report: PublicReportVersion; exposures: CompanyResearchExposure[]; applicability: "requires_company_review" }>;
-  gaps: Array<{ kind: "macro" | "industry"; industryId: string | null; reason: string }>;
+  gaps: Array<{ kind: "macro" | "industry" | "capital-flow"; industryId: string | null; reason: string }>;
 };

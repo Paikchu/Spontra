@@ -113,6 +113,14 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   /** "false" turns off the IR-site deck search fallback. */
   /** Alpha Vantage key for earnings-call transcripts; optional. */
   ALPHA_VANTAGE_API_KEY?: string;
+  /** Optional external capital-flow telemetry provider keys (absent keys fall back cleanly to missing/free sources). */
+  FRED_API_KEY?: string;
+  CFTC_APP_TOKEN?: string;
+  ETF_FLOW_API_KEY?: string;
+  FMP_API_KEY?: string;
+  COINGLASS_API_KEY?: string;
+  OPTIONS_FLOW_API_KEY?: string;
+  EPFR_API_KEY?: string;
   TRANSCRIPTS_ENABLED?: string;
   /** Shared daily transcript request budget; defaults to the free tier's 25 requests. */
   TRANSCRIPT_DAILY_CALLS?: string;

@@ -50,7 +50,7 @@ function isAllowedMarketSharedCrossImport(
   targetAgent: { tier: string; agent: string; rest: string },
 ): boolean {
   if (srcAgent.tier !== "market" || targetAgent.tier !== "market") return false;
-  const marketNode = (name: string) => name === "macro" || name === "industry";
+  const marketNode = (name: string) => name === "macro" || name === "industry" || name === "capital-flow";
   if ((marketNode(srcAgent.agent) && targetAgent.agent === "shared")
     || (srcAgent.agent === "shared" && marketNode(targetAgent.agent))) {
     return true;

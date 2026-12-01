@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import spontraIcon from "./spontra-icon.png";
 import { useEffect, useState } from "react";
-import { Activity, Bell, Building, ChartLine, CheckListSquare, Cpu, FileContent, FolderFiles, Menu, Moon, Search, Settings, Sun, TagPrice } from "reicon-react";
+import { Activity, Bell, Building, ChartLine, CheckListSquare, Coins, Cpu, FileContent, FolderFiles, Menu, Moon, Search, Settings, Sun, TagPrice } from "reicon-react";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/web/shared/ui/sidebar";
 import { Button } from "@/web/shared/ui/button";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/web/shared/ui/command";
@@ -13,7 +13,7 @@ import type { Section } from "./business-view-admin";
 const groups = [
   { title: "App", items: [["valuation", TagPrice], ["stream", Activity], ["business", ChartLine], ["financials", FileContent]] },
   { title: "公司工具", items: [["company", Building], ["l1", FolderFiles], ["benchmark", CheckListSquare]] },
-  { title: "全局管理", items: [["directory", Settings], ["models", Cpu], ["messages", Bell]] },
+  { title: "全局管理", items: [["directory", Settings], ["models", Cpu], ["capitalFlow", Coins], ["messages", Bell]] },
 ] as const;
 
 export function AdminMobileNavigation() {

@@ -1,6 +1,8 @@
 import { handleProfileRequest, handlePublicGatewayRequest as handlePublicSiteRequest, isPublicSitePath } from "./interface/index.ts";
 import { PROFILE_HOST } from "./lib/site.ts";
 import { handlePublicResearchAdminRequest } from "./api/admin/public-research.ts";
+import { handleCapitalFlowAdminRequest } from "./api/admin/capital-flow.ts";
+import { refreshCapitalFlowTelemetryAndSchedule } from "./agents/market/capital-flow/index.ts";
 import { refreshValuationQuotes } from "./agents/company/valuation/index.ts";
 import { handleAiModelsAdminRequest } from "./api/admin/ai-models.ts";
 import { companyPolicyEnvironment } from "./foundation/financials/data/company-policy.ts";
@@ -62,6 +64,7 @@ async function dispatchBackendAdmin(request: Request, env: AnalysisEnv): Promise
     return handleMaterialAcceptance(new Request(url, request), env);
   }
   if (path === "/admin/public-research" || path.startsWith("/admin/public-research/")) return handlePublicResearchAdminRequest(request, env);
+  if (path === "/admin/capital-flow" || path.startsWith("/admin/capital-flow/")) return handleCapitalFlowAdminRequest(request, env);
   if (path.startsWith("/admin/business-map/")) return handleBusinessMapAdminRequest(request, env);
   if (path === "/admin/ai/models" || path.startsWith("/admin/ai/models/") || path === "/admin/ai/endpoints" || path.startsWith("/admin/ai/endpoints/")) return handleAiModelsAdminRequest(request, env);
   if (path.startsWith("/admin/ai/")) return handleAiRunsAdminRequest(request, env);
@@ -139,6 +142,8 @@ const worker = {
     } finally {
       try { console.log(JSON.stringify({ event: "valuation-quotes", ...await refreshValuationQuotes(env) })); }
       catch (error) { console.error(JSON.stringify({ event: "valuation-quotes", error: error instanceof Error ? error.message : String(error) })); }
+      try { console.log(JSON.stringify({ event: "capital-flow-telemetry", ...await refreshCapitalFlowTelemetryAndSchedule(env) })); }
+      catch (error) { console.error(JSON.stringify({ event: "capital-flow-telemetry", error: error instanceof Error ? error.message : String(error) })); }
       // Filings just discovered go out now rather than at the next invocation.
       await flushOutbox(env).catch((error:unknown)=>console.error(JSON.stringify({event:"pipeline-outbox",error:error instanceof Error?error.message:String(error)})));
     }

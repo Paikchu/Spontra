@@ -58,4 +58,5 @@ export {
   type PublicResearchRunInput,
   type PublicResearchRunSpec,
   type PublicResearchSessionSpec,
+  type PublicResearchState,
 } from "./engine.ts";

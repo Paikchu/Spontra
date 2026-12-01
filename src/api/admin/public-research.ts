@@ -8,7 +8,10 @@ import { AI_MODELS } from "../../api/admin/types/ai-models-admin.ts";
 import { listEndpoints } from "../../ai/pi/endpoints.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import { withRuns } from "../../ai/durable-runs/binding.ts";
-import { publicResearchRunSchema, freezePublicResearchInput, type PublicResearchRunSpec } from "../../agents/market/shared/engine.ts";
+import { publicResearchRunSchema, freezePublicResearchInput, type MarketResearchStrategies, type PublicResearchRunSpec } from "../../agents/market/shared/engine.ts";
+import { MACRO_RESEARCH_STRATEGY } from "../../agents/market/macro/index.ts";
+import { INDUSTRY_RESEARCH_STRATEGY } from "../../agents/market/industry/index.ts";
+import { CAPITAL_FLOW_RESEARCH_STRATEGY } from "../../agents/market/capital-flow/index.ts";
 import { readPublicResearch, readPublicResearchDraft, reviewPublicResearch, publishPublicResearch, withdrawPublicResearch, restorePublicResearch, listPublicResearch, invalidatePublicResearchEvent, revisePublicResearchDraft, completeStoppedIndustryDraft } from "../../agents/market/shared/store.ts";
 import { publicResearchCheckpoint, publicResearchStageSchema, readPublicResearchCheckpoint } from "../../agents/market/shared/checkpoint.ts";
 import type { StoredPiSession } from "../../ai/pi/host.ts";
@@ -19,7 +22,13 @@ const binding=(env:AnalysisEnv)=>(withRuns(env) as AnalysisEnv & {PUBLIC_RESEARC
 const reviewSchema=z.object({mode:z.enum(["human","automatic"]).default("human"),reviewer:z.string().min(3),reviewedAt:z.string().datetime({offset:true}),authorRunId:z.string(),claimChecks:z.array(z.object({claimId:z.string(),supported:z.boolean(),notes:z.string().min(1)})),conclusion:z.enum(["approved","rejected"]),notes:z.string().min(1)});
 const stable=(v:unknown):string=>JSON.stringify(v,(_k,x)=>x&&typeof x==="object"&&!Array.isArray(x)?Object.fromEntries(Object.entries(x).sort(([a],[b])=>a.localeCompare(b))):x);
 
-/** Explicit operator runs: macro may publish after independent automatic review; industry remains human-gated. */
+const MARKET_RESEARCH_STRATEGIES: MarketResearchStrategies = {
+  macro: MACRO_RESEARCH_STRATEGY,
+  industry: INDUSTRY_RESEARCH_STRATEGY,
+  "capital-flow": CAPITAL_FLOW_RESEARCH_STRATEGY,
+};
+
+/** Explicit operator runs: macro and capital-flow may publish after independent automatic review; industry remains human-gated. */
 export async function handlePublicResearchAdminRequest(request:Request,env:AnalysisEnv):Promise<Response>{
   if(!await authenticateAdmin(request,env.REPORT_ADMIN_PASSWORD,Date.now()))return json({error:"请登录管理后台。"},401);
   if(!env.DB)return json({error:"Research database unavailable"},503);
@@ -49,13 +58,13 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
       }
       const models=new Set<string>([...AI_MODELS,...(await listEndpoints(db)).map(e=>e.name)]);
       if(!models.has(input.model))return json({error:"Unknown per-run model"},400);
-      if(input.type==="macro"&&input.scope.industryId!==null)return json({error:"Macro scope must not have industryId"},400);
+      if((input.type==="macro"||input.type==="capital-flow")&&input.scope.industryId!==null)return json({error:`${input.type} scope must not have industryId`},400);
       if(input.type==="industry"&&!input.scope.industryId)return json({error:"Industry scope requires industryId"},400);
       const runner=binding(env);if(!runner)return json({error:"Durable research runner unavailable"},503);
-      const frozen=await freezePublicResearchInput(env,input,"pending",await sha256(stable(input)));
-      const fingerprint=await sha256(stable({input,filings:frozen.frozenFilings,...(frozen.enrichmentBase?{enrichmentBase:frozen.enrichmentBase}:{})})),runId=`public-${fingerprint.slice(0,40)}`;
+      const frozen=await freezePublicResearchInput(env,input,"pending",await sha256(stable(input)),MARKET_RESEARCH_STRATEGIES);
+      const fingerprint=await sha256(stable({input,filings:frozen.frozenFilings,...(frozen.enrichmentBase?{enrichmentBase:frozen.enrichmentBase}:{}),...(frozen.frozenExtra?{frozenExtra:frozen.frozenExtra}:{})})),runId=`public-${fingerprint.slice(0,40)}`;
       const existing=await db.prepare("SELECT * FROM public_research_runs WHERE report_id=? AND input_fingerprint=?").bind(input.reportId,fingerprint).first<RunRow>();
-      if(existing)return json({runId:existing.run_id,state:existing.state,version:existing.result_version,reused:true,humanReviewRequired:input.type!=="macro"},200);
+      if(existing)return json({runId:existing.run_id,state:existing.state,version:existing.result_version,reused:true,humanReviewRequired:input.type==="industry"},200);
       const spec={...frozen,runId,inputFingerprint:fingerprint},at=new Date().toISOString();
       // Atomic admission: duplicate fingerprints join one logical task; no more than two active operator runs.
       await db.prepare("INSERT OR IGNORE INTO public_research_runs(run_id,report_id,input_fingerprint,state,params_json,max_calls,max_tokens,created_at,updated_at) SELECT ?,?,?,'queued',?,?,?,?,? WHERE (SELECT COUNT(*) FROM public_research_runs WHERE state IN ('queued','running'))<2")
@@ -64,7 +73,7 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
       if(!admitted)return json({error:"Two research runs are already active; no model call started"},409);
       try{await runner.create({id:runId,params:spec});}
       catch(error){if(!/already_exists/.test(String(error))){await db.prepare("UPDATE public_research_runs SET state='failed',error=?,updated_at=? WHERE run_id=?").bind(String(error).slice(0,1000),at,runId).run();throw error;}}
-      return json({runId,state:"queued",shadow:input.type!=="macro",humanReviewRequired:input.type!=="macro",maxCalls:input.maxCalls,maxTokens:input.maxTokens},202);
+      return json({runId,state:"queued",shadow:input.type==="industry",humanReviewRequired:input.type==="industry",maxCalls:input.maxCalls,maxTokens:input.maxTokens},202);
     }
     if(path==="/admin/public-research/runs"&&request.method==="GET")return json((await db.prepare("SELECT run_id,report_id,state,result_version,error,calls_reserved,max_calls,max_tokens,created_at,updated_at FROM public_research_runs ORDER BY created_at DESC LIMIT 40").all()).results);
     const checkpointMatch=/^\/admin\/public-research\/runs\/([^/]+)\/checkpoints\/([^/]+)$/.exec(path);
@@ -101,7 +110,7 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
       const usage=await db.prepare("SELECT model,COUNT(*) calls,SUM(input_tokens) input_tokens,SUM(cached_tokens) cached_tokens,SUM(output_tokens) output_tokens,SUM(duration_ms) duration_ms FROM ai_usage WHERE run_id=? GROUP BY model").bind(row.run_id).all();
       const review=await env.SEC_FILINGS.get(`public-research/runs/${row.run_id}/machine-review.json`);
       const draft=row.result_version?await readPublicResearchDraft(env,row.report_id,row.result_version):null;
-      return json({...row,params:JSON.parse(row.params_json),params_json:undefined,humanReviewRequired:JSON.parse(row.params_json).type!=="macro",usage:usage.results,machineReview:review?JSON.parse(await review.text()):null,draft,runner:await (await binding(env)?.get(row.run_id))?.report()});
+      return json({...row,params:JSON.parse(row.params_json),params_json:undefined,humanReviewRequired:JSON.parse(row.params_json).type==="industry",usage:usage.results,machineReview:review?JSON.parse(await review.text()):null,draft,runner:await (await binding(env)?.get(row.run_id))?.report()});
     }
     if(path==="/admin/public-research/reports"&&request.method==="GET")return json(await listPublicResearch(env));
     const report=/^\/admin\/public-research\/reports\/([a-zA-Z0-9._:-]+)(?:\/(review|publish|withdraw|restore|invalidate|revise|operator-complete))?$/.exec(path);

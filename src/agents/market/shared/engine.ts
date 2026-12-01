@@ -9,7 +9,7 @@ import type { PiLoaded } from "../../../ai/pi/host.ts";
 import { runRecipeSession } from "../../../ai/pi/runs.ts";
 import type { WorkflowStepLike } from "../../../lib/workflow-core.ts";
 import type { Recipe } from "../../../lib/recipe.ts";
-import { defineTool } from "../../../ai/tools/registry.ts";
+import { defineTool, type AnyTool } from "../../../ai/tools/registry.ts";
 import { webTools, type WebToolState } from "../../../ai/compose/tools.ts";
 import { listFilingMaterials, readMaterialSnapshot } from "../../../foundation/filing-material/store.ts";
 import { readFilingMarkdown, readFilingTable, sourceText } from "../../../foundation/filing-material/read.ts";
@@ -20,19 +20,24 @@ import { readPublicResearch, readPublicResearchDraft, savePublicResearchDraft, r
 import { publicResearchCheckpoint, readStoppedPublicResearchCheckpoint, savePublicResearchCheckpoint, type PublicResearchStage } from "./checkpoint.ts";
 
 export type MarketResearchStrategy = {
-  type: "macro" | "industry";
+  type: "macro" | "industry" | "capital-flow";
   autoPublishOnApproval: boolean;
   domainDirective: string;
   reviewerNote: string;
   enrichmentDirective?: string;
+  branchDirectives?: [string, string];
+  webBudget?: (run: PublicResearchRunSpec) => { searches: number; webReads: number };
+  extraTools?: (ctx: { env: AnalysisEnv; run: PublicResearchRunSpec; stage: PublicResearchStage; state: State }) => AnyTool<State>[];
+  freezeExtra?: (env: AnalysisEnv, input: PublicResearchRunInput) => Promise<Record<string, unknown>>;
+  onBeforeAutoPublish?: (env: AnalysisEnv, draft: PublicResearchDraft, version: string) => Promise<void>;
   validateDraft?: (draft: PublicResearchDraft) => void;
 };
 
-export type MarketResearchStrategies = Record<"macro" | "industry", MarketResearchStrategy>;
+export type MarketResearchStrategies = Record<"macro" | "industry" | "capital-flow", MarketResearchStrategy>;
 
 const stamp = z.string().datetime({ offset: true }).transform(value => new Date(value).toISOString());
 export const publicResearchRunSchema = z.object({
-  reportId: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/), type: z.enum(["macro", "industry"]),
+  reportId: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/), type: z.enum(["macro", "industry", "capital-flow"]),
   scope: publicResearchDraftSchema.shape.scope, asOf: stamp, language: z.enum(["en", "zh-CN"]).default("zh-CN"),
   question: z.string().min(10).max(12000), model: z.string().min(1).max(80).default("deepseek-v4-pro"), effort: z.enum(["high", "max"]).default("high"),
   maxCalls: z.number().int().min(24).max(120).default(96), maxTokens: z.number().int().min(200000).max(4000000).default(2000000),
@@ -51,6 +56,7 @@ export type PublicResearchRunSpec = PublicResearchRunInput & {
   enrichmentBase?: { checkpointKey: string; checkpointHash: string; evidenceRunIds: string[]; reviewCheckpointKey?: string; reviewCheckpointHash?: string };
   frozenFilings: MaterialRef[];
   frozenContext: Array<{ reportId: string; version: string; claim: ResearchClaim; authorRunId?: string; observations?: Observation[]; sources: SourceSnapshot[] }>;
+  frozenExtra?: Record<string, unknown>;
   startedAt: string;
 };
 type Evidence = { rawKey?: string; id: string; uri: string; title: string; text: string; publishedAt: string | null; revision: string; locator: string };
@@ -59,6 +65,7 @@ type MachineReview = { approved: boolean; claimChecks: ResearchReview["claimChec
 type Stage = PublicResearchStage;
 export type PublicResearchSessionSpec = { run: PublicResearchRunSpec; stage: Stage; notes?: ResearchNotes[]; draft?: PublicResearchDraft; review?: MachineReview; previousReview?: MachineReview | null };
 type State = WebToolState & { raw: Record<string, Evidence>; sources: SourceSnapshot[]; notes: ResearchNotes | null; draft: PublicResearchDraft | null; review: MachineReview | null; submitted: boolean };
+export type PublicResearchState = State;
 const PROMPT_VERSION = "public-research.discovery.v2";
 const now = () => new Date().toISOString();
 const dayStamp = (s: string) => s.includes("T") ? s : `${s.slice(0, 10)}T00:00:00.000Z`;
@@ -106,7 +113,7 @@ async function enrichmentEvidence(env: AnalysisEnv, run: PublicResearchRunSpec):
 }
 
 /** Freeze inputs once before any research starts. Reading prepared materials never queues new collection. */
-export async function freezePublicResearchInput(env: AnalysisEnv, input: PublicResearchRunInput, runId: string, inputFingerprint: string): Promise<PublicResearchRunSpec> {
+export async function freezePublicResearchInput(env: AnalysisEnv, input: PublicResearchRunInput, runId: string, inputFingerprint: string, strategies?: MarketResearchStrategies): Promise<PublicResearchRunSpec> {
   let inherited: PublicResearchRunSpec | null = null, enrichmentBase: PublicResearchRunSpec["enrichmentBase"];
   if (input.enrichment) {
     if (input.type !== "industry" || !input.dependencies.length) throw new Error("Enrichment requires industry scope and published macro dependencies");
@@ -166,8 +173,11 @@ export async function freezePublicResearchInput(env: AnalysisEnv, input: PublicR
       sources: read.report.sources.filter(source => read.report!.claims.find(claim => claim.id === dep.claimId)!.sourceIds.includes(source.id)),
     });
   }
-  const current = input.type === "macro" ? await env.DB!.prepare("SELECT current_version FROM public_research_reports WHERE report_id=?").bind(input.reportId).first<{ current_version: string | null }>() : null;
-  const frozen = { ...input, runId, inputFingerprint, ...(enrichmentBase ? { enrichmentBase } : {}), ...(input.type === "macro" ? { expectedCurrentVersion: current?.current_version ?? null } : {}), frozenFilings, frozenContext, startedAt: now() };
+  const strategy = strategies?.[input.type];
+  const frozenExtra = await strategy?.freezeExtra?.(env, input);
+  const autoPublish = strategy ? strategy.autoPublishOnApproval : (input.type === "macro" || input.type === "capital-flow");
+  const current = autoPublish ? await env.DB!.prepare("SELECT current_version FROM public_research_reports WHERE report_id=?").bind(input.reportId).first<{ current_version: string | null }>() : null;
+  const frozen: PublicResearchRunSpec = { ...input, runId, inputFingerprint, ...(enrichmentBase ? { enrichmentBase } : {}), ...(autoPublish ? { expectedCurrentVersion: current?.current_version ?? null } : {}), ...(frozenExtra ? { frozenExtra } : {}), frozenFilings, frozenContext, startedAt: now() };
   if (input.enrichment) await enrichmentEvidence(env, frozen);
   return frozen;
 }
@@ -194,7 +204,8 @@ export function createPublicResearchLoader(strategies: MarketResearchStrategies)
         held.observationPeriod.end = [held.observationPeriod.end, incoming.observationPeriod.end].sort().at(-1)!;
       }
     }
-    const web = research ? webTools<State>({ env, ticker: run.reportId, now: run.startedAt, periodEnd: run.asOf.slice(0, 10), budget: { searches: 5, webReads: 10 }, register: (state, p, publishedAt) => {
+    const budget = strategy.webBudget?.(run) ?? { searches: 5, webReads: 10 };
+    const web = research ? webTools<State>({ env, ticker: run.reportId, now: run.startedAt, periodEnd: run.asOf.slice(0, 10), budget, register: (state, p, publishedAt) => {
       const id = p.passageId;
       state.raw[id] = { id, uri: p.url, title: p.title, text: p.text, publishedAt: publishedAt ? dayStamp(publishedAt) : null, revision: "content-pending", locator: p.path.join(" / ") };
       return id;
@@ -232,7 +243,7 @@ export function createPublicResearchLoader(strategies: MarketResearchStrategies)
       }, observe: (_a, v) => JSON.stringify(v) }),
       ...(research ? [
         tool({ name: "read_web", description: "Fetch a primary source by search hit ID (h1 etc). Freeze full source content once; read_evidence paginates it. Focus does not alter source revision.", parameters: z.object({ hit: z.string().regex(/^h\d+$/) }), execute: async ({ hit }, { state }) => {
-          if (state.used.webReads >= 10) throw new Error("Web read allowance exhausted");
+          if (state.used.webReads >= budget.webReads) throw new Error("Web read allowance exhausted");
           const target = state.hits[Number(hit.slice(1)) - 1]; if (!target) throw new Error("Unknown source hit");
           if (!withinDomain(target.url, run.allowedDomains)) throw new Error("Source domain outside approved primary-source scope");
           const cached = Object.values(state.raw).find(e => e.uri === target.url && e.rawKey); if (cached) return { id: cached.id, title: cached.title, reused: true, next: "read_evidence" };
@@ -310,8 +321,8 @@ export function createPublicResearchLoader(strategies: MarketResearchStrategies)
     const enrichmentDirective = strategy.enrichmentDirective ?? "";
     const role = research
       ? (spec.stage === "research-demand"
-          ? "Investigate demand, growth, pricing, capacity, contracts, policy and industry comparisons. Read original evidence, including inconvenient counterexamples."
-          : "Independently investigate rates, credit, FX, energy, cash generation, capital expenditure, financing and downside mechanisms. Seek evidence that could contradict optimistic demand assumptions.")
+          ? (strategy.branchDirectives?.[0] ?? "Investigate demand, growth, pricing, capacity, contracts, policy and industry comparisons. Read original evidence, including inconvenient counterexamples.")
+          : (strategy.branchDirectives?.[1] ?? "Independently investigate rates, credit, FX, energy, cash generation, capital expenditure, financing and downside mechanisms. Seek evidence that could contradict optimistic demand assumptions."))
       : reviewing
         ? `You are an independent skeptical reviewer. You did not author the draft. Inspect every claim using original excerpts and frozen context; return specific issues. Do not rewrite or approve by tone. ${strategy.reviewerNote}`
         : spec.stage === "synthesis" && run.enrichment
@@ -320,15 +331,17 @@ export function createPublicResearchLoader(strategies: MarketResearchStrategies)
             ? "Repair ONLY issues in the independent review. Retain sound findings and all registered evidence. Do not restart research or invent new sources."
             : "Synthesize both independent specialist results into one coherent public report. Reconcile contradictions against original evidence. Do not concatenate specialists' prose. State concrete limitations and never manufacture missing consensus or company impacts.";
     const systemPrompt = `${CORE_SYSTEM_HEADER}\n${strategy.domainDirective}\n${CORE_SYSTEM_FOOTER}`;
+    const openState = (): State => ({ hits: run.sourceUrls.map(s => ({ url: s.url, title: s.title, snippet: "Operator-selected primary source; read before citing.", score: 1, publishedAt: s.publishedAt ?? null })), used: { searches: 0, webReads: 0 }, raw: {}, sources, notes: null, draft: null, review: null, submitted: false });
+    const extraToolNames = (strategy.extraTools?.({ env, run, stage: spec.stage, state: openState() }) ?? []).map(t => t.name);
     const recipe: Recipe<PublicResearchSessionSpec, State, State> = {
       id: `${PROMPT_VERSION}.${spec.stage}`,
       budget: { turns: research ? 18 : reviewing ? 8 : spec.stage === "repair" ? 8 : 24, wallMs: 45 * 60_000, tokens: Math.floor(run.maxTokens / (run.enrichment ? 4 : 6)) },
       resultChars: 50000,
       callsPerTurn: 4,
       system: () => `${systemPrompt}\n\n${role}${run.enrichment ? `\n${enrichmentDirective} Current budget: ${run.maxCalls} total provider calls; ${run.maxTokens} reported tokens; ${Math.floor(run.maxTokens / 4)} tokens per possible stage. Source originals and registered excerpts are available through read_evidence, with already frozen prepared filings available through read_filing; inspect them before adopting a new premise.` : ""}\nOutput language: ${run.language}. Scope: ${JSON.stringify(run.scope)}. asOf=${run.asOf}. Only approved source domains: ${run.allowedDomains.join(", ")}.`,
-      open: () => ({ hits: run.sourceUrls.map(s => ({ url: s.url, title: s.title, snippet: "Operator-selected primary source; read before citing.", score: 1, publishedAt: s.publishedAt ?? null })), used: { searches: 0, webReads: 0 }, raw: {}, sources, notes: null, draft: null, review: null, submitted: false }),
-      tools: () => tools,
-      policy: { allow: tools.map(t => t.name) },
+      open: openState,
+      tools: (state) => [...tools, ...(strategy.extraTools?.({ env, run, stage: spec.stage, state }) ?? [])],
+      policy: { allow: [...tools.map(t => t.name), ...extraToolNames] },
       settled: s => s.submitted,
       settle: s => s,
       nudge: "Continue with tools. Finish by submitting the role's structured result; state concrete gaps instead of inventing evidence.",
@@ -346,15 +359,15 @@ export function createPublicResearchLoader(strategies: MarketResearchStrategies)
 /** Two evidence branches share frozen inputs, then synthesis and independent review. At most one targeted repair. */
 export async function executePublicResearchRun(spec: PublicResearchRunSpec, step: WorkflowStepLike, env: AnalysisEnv, strategies?: MarketResearchStrategies): Promise<unknown> {
   const run = spec, db = env.DB!;
-  const autoPublish = strategies ? strategies[run.type].autoPublishOnApproval : run.type === "macro";
-  const publicationBase = run.type === "macro" ? await step.do("freeze-macro-publication-base", async () => run.expectedCurrentVersion !== undefined ? run.expectedCurrentVersion : (await db.prepare("SELECT current_version FROM public_research_reports WHERE report_id=?").bind(run.reportId).first<{ current_version: string | null }>())?.current_version ?? null) : null;
+  const autoPublish = strategies ? strategies[run.type].autoPublishOnApproval : (run.type === "macro" || run.type === "capital-flow");
+  const publicationBase = autoPublish ? await step.do(run.type === "macro" ? "freeze-macro-publication-base" : "freeze-publication-base", async () => run.expectedCurrentVersion !== undefined ? run.expectedCurrentVersion : (await db.prepare("SELECT current_version FROM public_research_reports WHERE report_id=?").bind(run.reportId).first<{ current_version: string | null }>())?.current_version ?? null) : null;
   await step.do("mark-running", () => db.prepare("UPDATE public_research_runs SET state='running',updated_at=? WHERE run_id=? AND state='queued'").bind(now(), run.runId).run());
   const session = async (stage: Stage, extra: Partial<PublicResearchSessionSpec> = {}) => {
     const input: PublicResearchSessionSpec = { run, stage, ...(run.enrichment ? { previousReview } : {}), ...extra };
     const openingExtra = run.enrichment && extra.notes ? { ...extra, notes: extra.notes.map(note => ({ conclusions: note.conclusions, gaps: note.gaps, sourceIds: note.sources.map(source => source.id) })) } : extra;
     const publicContext = run.enrichment ? run.frozenContext.map(context => ({ ...context, sources: context.sources.map(({ id, uri, title, revision, locator }) => ({ id, uri, title, revision, locator })) })) : run.frozenContext;
     const directive = strategies?.[run.type].enrichmentDirective ?? "";
-    const opening = JSON.stringify({ question: run.question, scope: run.scope, asOf: run.asOf, ...(stage.startsWith("research-") || run.enrichment ? { frozenFilings: run.frozenFilings } : {}), ...(stage.startsWith("research-") ? { seedSources: run.sourceUrls.map((source, index) => ({ id: `h${index + 1}`, ...source })) } : {}), publicContext, ...(run.enrichment ? { executionBudget: { maxCalls: run.maxCalls, maxTokens: run.maxTokens, possibleStages: 4, stageTokens: Math.floor(run.maxTokens / 4), maxTargetedRepairs: 1, researchBranches: 0 }, dependencyUpdate: directive, originalRunId: run.enrichment.sourceRunId, ...("draftVersion" in run.enrichment ? { originalDraftVersion: run.enrichment.draftVersion } : { originalCheckpointHash: run.enrichment.checkpointHash }), previousReview, originalReviewStatus: previousReview && baseDraft && baseDraft.claims.every(claim => previousReview!.claimChecks.filter(check => check.claimId === claim.id).length === 1) ? "complete" : "incomplete; independently review every claim", operatorReview: { issues: run.enrichment.operatorReviewIssues ?? [], status: "Unverified operator review hypotheses, not facts or approval. Prioritize checking these against frozen originals, resolve evidence gaps before other edits, and retain unresolved issues as review blockers." } } : {}), ...openingExtra });
+    const opening = JSON.stringify({ question: run.question, scope: run.scope, asOf: run.asOf, ...(run.frozenExtra ? { frozenExtra: run.frozenExtra } : {}), ...(stage.startsWith("research-") || run.enrichment ? { frozenFilings: run.frozenFilings } : {}), ...(stage.startsWith("research-") ? { seedSources: run.sourceUrls.map((source, index) => ({ id: `h${index + 1}`, ...source })) } : {}), publicContext, ...(run.enrichment ? { executionBudget: { maxCalls: run.maxCalls, maxTokens: run.maxTokens, possibleStages: 4, stageTokens: Math.floor(run.maxTokens / 4), maxTargetedRepairs: 1, researchBranches: 0 }, dependencyUpdate: directive, originalRunId: run.enrichment.sourceRunId, ...("draftVersion" in run.enrichment ? { originalDraftVersion: run.enrichment.draftVersion } : { originalCheckpointHash: run.enrichment.checkpointHash }), previousReview, originalReviewStatus: previousReview && baseDraft && baseDraft.claims.every(claim => previousReview!.claimChecks.filter(check => check.claimId === claim.id).length === 1) ? "complete" : "incomplete; independently review every claim", operatorReview: { issues: run.enrichment.operatorReviewIssues ?? [], status: "Unverified operator review hypotheses, not facts or approval. Prioritize checking these against frozen originals, resolve evidence gaps before other edits, and retain unresolved issues as review blockers." } } : {}), ...openingExtra });
     const result = await runRecipeSession<State, State>(env, step, "public-research", input, opening, `${run.runId}:${stage}`);
     await step.do(`archive-${stage}`, () => savePublicResearchCheckpoint(env, publicResearchCheckpoint(run, stage, result.output, input)));
     return result.output;
@@ -365,7 +378,7 @@ export async function executePublicResearchRun(spec: PublicResearchRunSpec, step
     const base = await step.do("load-enrichment-base", () => enrichmentEvidence(env, run)); notes = base.notes; baseDraft = base.draft; previousReview = base.previousReview;
   } else {
     const roles = ["research-demand", "research-financing"] as const;
-    await step.do("start-evidence-branches", () => Promise.all(roles.map(stage => env.PI!.start("public-research", { run, stage }, JSON.stringify({ question: run.question, scope: run.scope, asOf: run.asOf, frozenFilings: run.frozenFilings, seedSources: run.sourceUrls.map((source, index) => ({ id: `h${index + 1}`, ...source })), publicContext: run.frozenContext }), { operationId: `${run.runId}:${stage}` }))));
+    await step.do("start-evidence-branches", () => Promise.all(roles.map(stage => env.PI!.start("public-research", { run, stage }, JSON.stringify({ question: run.question, scope: run.scope, asOf: run.asOf, ...(run.frozenExtra ? { frozenExtra: run.frozenExtra } : {}), frozenFilings: run.frozenFilings, seedSources: run.sourceUrls.map((source, index) => ({ id: `h${index + 1}`, ...source })), publicContext: run.frozenContext }), { operationId: `${run.runId}:${stage}` }))));
     const branches = await step.waitFor("evidence-branches", async () => {
       const results = await Promise.all(roles.map(stage => env.PI!.poll<State>(`${run.runId}:${stage}`)));
       return results.every(Boolean) ? results.map(r => r!.output) : null;
@@ -392,6 +405,7 @@ export async function executePublicResearchRun(spec: PublicResearchRunSpec, step
       try {
         if (finalReview.issues.length) throw new Error("Independent review still has unresolved issues");
         await reviewPublicResearch(env, run.reportId, saved.version, { mode: "automatic", reviewer: `${run.runId}:independent`, reviewedAt: completedAt, authorRunId: finalDraft.authorRunId, claimChecks: finalReview.claimChecks, conclusion: "approved", notes: "Independent counter-evidence review of this exact draft passed; source/data/time validation enforced before publication." });
+        await strategies?.[run.type].onBeforeAutoPublish?.(env, finalDraft, saved.version);
         await publishPublicResearch(env, run.reportId, saved.version, publicationBase);
         state = "published";
       } catch (failure) { state = "review_failed"; error = failure instanceof Error ? failure.message : String(failure); }

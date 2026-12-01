@@ -137,9 +137,9 @@ export type ArtifactChart = {
 
 export type ArtifactResearchContext = {
   asOf: string; mappingVersions: string[];
-  reports: Array<{ reportId: string; version: string; title: string; asOf: string; type: "macro" | "industry"; scope: string }>;
+  reports: Array<{ reportId: string; version: string; title: string; asOf: string; type: "macro" | "industry" | "capital-flow"; scope: string }>;
   uses: Array<{ reportId: string; version: string; claimId: string; decision: "adopted" | "rejected" | "not_applicable"; reason: string; companySources: string[]; financialVariable: string }>;
-  gaps: Array<{ kind: "macro" | "industry"; industryId: string | null; reason: string }>;
+  gaps: Array<{ kind: "macro" | "industry" | "capital-flow"; industryId: string | null; reason: string }>;
 };
 
 export type ArtifactDocument = {

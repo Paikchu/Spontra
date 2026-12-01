@@ -14,6 +14,7 @@ import { PRESENTATION_TASKS } from "./presentation-task.ts";
 import { BUSINESS_TASKS } from "./business-tasks.ts";
 import { TRANSLATION_TASKS } from "./translation-tasks.ts";
 import { PEERS_VERSION, publishPeers } from "../agents/company/business/peers/projection.ts";
+import { syncInternalCorporateCapitalFlows } from "../agents/market/capital-flow/index.ts";
 import { ARCHIVE_TASKS } from "../foundation/sec-archive/task.ts";
 import { MATERIAL_TASKS } from "../foundation/filing-material/task.ts";
 import { buildPeriodExtract, EXTRACT_VERSION, periodExtractKey, readPeriodExtract } from "../agents/company/earnings/extract/period-extract.ts";
@@ -120,6 +121,13 @@ export const TASK_IMPLEMENTATIONS: Record<TaskName, TaskImplementation> = {
     async run(env, _ticker, { now }) {
       const result = await pruneSupersededArchives({ DB: env.DB!, SEC_FILINGS: env.SEC_FILINGS as R2Prunable }, now);
       return result.finished ? { status: "done", detail: result } : { status: "later", afterMs: 1000, detail: result };
+    },
+  },
+
+  "capital-flow-internal": {
+    version: "capital-flow-internal.v1",
+    async run(env) {
+      return { status: "done", detail: await syncInternalCorporateCapitalFlows(env) };
     },
   },
 };
