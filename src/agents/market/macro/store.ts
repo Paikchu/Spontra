@@ -165,6 +165,9 @@ export async function upsertMacroSeriesPoints(
 ): Promise<number> {
   let upserted = 0;
   if (points.length) {
+    await db.prepare("DELETE FROM macro_points WHERE series_id = ? AND obs_date > ?")
+      .bind(def.seriesId, now.slice(0, 10))
+      .run();
     const trimmed = points.slice(-780);
     for (let i = 0; i < trimmed.length; i += 40) {
       const chunk = trimmed.slice(i, i + 40);
@@ -285,10 +288,12 @@ export async function listMacroSeriesRows(db: D1Database): Promise<MacroSeriesRo
 }
 
 export async function readRecentPointsMap(db: D1Database, limitPerSeries = 400): Promise<Map<string, ProviderPoint[]>> {
+  const todayIso = new Date().toISOString().slice(0, 10);
   const { results } = await db.prepare(
     `SELECT series_id, obs_date, value FROM macro_points
+     WHERE obs_date <= ?
      ORDER BY series_id, obs_date DESC`,
-  ).all<Pick<MacroPointRecord, never> & { series_id: string; obs_date: string; value: number }>();
+  ).bind(todayIso).all<Pick<MacroPointRecord, never> & { series_id: string; obs_date: string; value: number }>();
 
   const out = new Map<string, ProviderPoint[]>();
   for (const row of results) {
@@ -314,12 +319,14 @@ export async function readMacroSeriesDetail(
   if (!series) return null;
 
   const days = range === "1m" ? 31 : range === "3m" ? 95 : range === "1y" ? 370 : 1110;
-  const cutoff = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+  const nowMs = Date.now();
+  const todayIso = new Date(nowMs).toISOString().slice(0, 10);
+  const cutoff = new Date(nowMs - days * 86_400_000).toISOString().slice(0, 10);
   const { results } = await db.prepare(
     `SELECT obs_date AS date, value FROM macro_points
-     WHERE series_id = ? AND obs_date >= ?
+     WHERE series_id = ? AND obs_date >= ? AND obs_date <= ?
      ORDER BY obs_date ASC`,
-  ).bind(seriesId, cutoff).all<{ date: string; value: number }>();
+  ).bind(seriesId, cutoff, todayIso).all<{ date: string; value: number }>();
 
   const values = results.map(p => p.value);
   const min = values.length ? Math.min(...values) : null;

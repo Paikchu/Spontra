@@ -79,6 +79,18 @@ export function compileMacroStage(params: {
 }): MacroStageResponse {
   const { lang, mode, ledger } = params;
   const spec = params.spec ?? defaultMacroStageSpec(ledger.snapshotId);
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const safeAsOf = ledger.asOf <= todayIso
+    ? ledger.asOf
+    : (ledger.series
+        .map(s => s.latestDate)
+        .filter((d): d is string => Boolean(d))
+        .filter(d => d <= todayIso)
+        .sort()
+        .at(-1) ?? todayIso);
+  const safeValuationPack = ledger.valuationPack.asOf <= todayIso
+    ? ledger.valuationPack
+    : { ...ledger.valuationPack, asOf: safeAsOf };
   const rowById = new Map(ledger.series.map(s => [s.seriesId, s]));
   const stances = pillarStanceMap(ledger);
   const claimsById = new Map((params.draft?.claims ?? []).map(c => [c.id, c]));
@@ -94,19 +106,21 @@ export function compileMacroStage(params: {
           id: block.id,
           title,
           subtitle: lang === "zh" ? block.subtitleZh : block.subtitleEn,
-          valuationPack: ledger.valuationPack,
+          valuationPack: safeValuationPack,
         });
       } else if (block.type === "yield_curve") {
         blocks.push({
           type: "yield_curve",
           id: block.id,
           title,
-          tenors: ledger.valuationPack.discountAnchors.yieldCurve.map(p => ({
+          tenors: safeValuationPack.discountAnchors.yieldCurve.map(p => ({
+            tenor: p.tenor,
             label: p.label,
             yieldPct: p.yieldPct,
+            decimal: p.decimal,
           })),
-          slope10y2yBps: ledger.valuationPack.discountAnchors.curveSlope10y2yBps,
-          slope10y3mBps: ledger.valuationPack.discountAnchors.curveSlope10y3mBps,
+          slope10y2yBps: safeValuationPack.discountAnchors.curveSlope10y2yBps,
+          slope10y3mBps: safeValuationPack.discountAnchors.curveSlope10y3mBps,
           note: lang === "zh" ? block.noteZh : block.noteEn,
         });
       } else if (block.type === "chart") {
@@ -231,14 +245,14 @@ export function compileMacroStage(params: {
     : REGIME_LABELS[ledger.summary.regime].en;
 
   const regimeSummary = lang === "zh"
-    ? `10Y 美债 ${ledger.valuationPack.discountAnchors.riskFree10y !== null ? (ledger.valuationPack.discountAnchors.riskFree10y * 100).toFixed(2) : "--"}% · 隐含 ERP ${(ledger.valuationPack.discountAnchors.impliedErp * 100).toFixed(2)}% · 名义增长锚 ${(ledger.valuationPack.growthAnchors.longRunNominalGrowth * 100).toFixed(2)}%`
-    : `10Y UST ${ledger.valuationPack.discountAnchors.riskFree10y !== null ? (ledger.valuationPack.discountAnchors.riskFree10y * 100).toFixed(2) : "--"}% · Implied ERP ${(ledger.valuationPack.discountAnchors.impliedErp * 100).toFixed(2)}% · Nominal Growth ${(ledger.valuationPack.growthAnchors.longRunNominalGrowth * 100).toFixed(2)}%`;
+    ? `10Y 美债 ${safeValuationPack.discountAnchors.riskFree10y !== null ? (safeValuationPack.discountAnchors.riskFree10y * 100).toFixed(2) : "--"}% · 隐含 ERP ${(safeValuationPack.discountAnchors.impliedErp * 100).toFixed(2)}% · 名义增长锚 ${(safeValuationPack.growthAnchors.longRunNominalGrowth * 100).toFixed(2)}%`
+    : `10Y UST ${safeValuationPack.discountAnchors.riskFree10y !== null ? (safeValuationPack.discountAnchors.riskFree10y * 100).toFixed(2) : "--"}% · Implied ERP ${(safeValuationPack.discountAnchors.impliedErp * 100).toFixed(2)}% · Nominal Growth ${(safeValuationPack.growthAnchors.longRunNominalGrowth * 100).toFixed(2)}%`;
 
   return {
     schemaVersion: "macro-stage.v1",
     mode,
     lang,
-    asOf: ledger.asOf,
+    asOf: safeAsOf,
     updatedAt: ledger.summary.createdAt,
     regime: {
       id: ledger.summary.regime,
@@ -249,7 +263,7 @@ export function compileMacroStage(params: {
     reportMeta: params.reportMeta ?? null,
     snapshotId: ledger.snapshotId,
     materialAnchorHash: ledger.materialAnchorHash,
-    valuationPack: ledger.valuationPack,
+    valuationPack: safeValuationPack,
     keyMetrics: buildKeyMetrics(ledger.series, lang, ledger),
     tabs: compiledTabs,
     claims: (params.draft?.claims ?? []).map(c => ({

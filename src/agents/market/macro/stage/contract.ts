@@ -27,7 +27,7 @@ export type MacroStageBlock =
     id: string;
     title: string;
     subtitle?: string;
-    tenors: Array<{ label: string; yieldPct: number }>;
+    tenors: Array<{ tenor: string; label: string; yieldPct: number; decimal: number }>;
     slope10y2yBps: number | null;
     slope10y3mBps: number | null;
     note: string;

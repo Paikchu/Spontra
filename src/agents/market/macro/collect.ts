@@ -90,13 +90,14 @@ export async function syncMacroTelemetry(
 
     const flatResults: ProviderSeriesResult[] = batchResults.flat();
     const defById = new Map(MACRO_SERIES_CATALOG.map(d => [d.seriesId, d]));
+    const todayIso = nowIso.slice(0, 10);
 
     let seriesSynced = 0;
     let pointsUpserted = 0;
     for (const res of flatResults) {
       const def = defById.get(res.seriesId);
       if (!def) continue;
-      const cleanPoints = sortAndDedupePoints(res.points);
+      const cleanPoints = sortAndDedupePoints(res.points).filter(p => p.date <= todayIso);
       const metrics = computeMacroPointMetrics(cleanPoints);
       const upserted = await upsertMacroSeriesPoints(db, def, cleanPoints, metrics, nowIso, res.error);
       if (cleanPoints.length) seriesSynced += 1;

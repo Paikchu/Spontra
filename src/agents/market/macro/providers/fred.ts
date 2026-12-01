@@ -97,6 +97,7 @@ export async function fetchFredMacroSeries(
   fredApiKey?: string,
 ): Promise<ProviderSeriesResult[]> {
   const rawStart = isoDateYearsAgo(now, 5);
+  const todayIso = now.toISOString().slice(0, 10);
   const codeCache = new Map<string, Promise<{ points: ProviderPoint[]; error?: string }>>();
 
   return Promise.all(definitions.map(async (def): Promise<ProviderSeriesResult> => {
@@ -110,9 +111,11 @@ export async function fetchFredMacroSeries(
     if (raw.error && !raw.points.length) {
       return { seriesId: def.seriesId, points: [], error: raw.error };
     }
+    // Exclude future projection horizons (e.g. CBO GDPPOT extending +10Y) from historical telemetry
+    const observed = raw.points.filter(p => p.date <= todayIso);
     let points = transform === "yoy"
-      ? computeYoYFromLevels(raw.points, def.frequency)
-      : raw.points;
+      ? computeYoYFromLevels(observed, def.frequency)
+      : observed;
 
     if (def.displayScale && def.displayScale !== 1) {
       points = points.map(p => ({ date: p.date, value: Number((p.value * def.displayScale!).toFixed(6)) }));

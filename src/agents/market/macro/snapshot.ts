@@ -57,8 +57,13 @@ export async function buildAndFreezeMacroLedger(
     harness,
   );
 
-  const asOfDates = rows.map(r => r.latestDate).filter((d): d is string => Boolean(d)).sort();
-  const asOf = asOfDates[asOfDates.length - 1] ?? now.slice(0, 10);
+  const todayIso = now.slice(0, 10);
+  const asOfDates = rows
+    .map(r => r.latestDate)
+    .filter((d): d is string => Boolean(d))
+    .filter(d => d <= todayIso)
+    .sort();
+  const asOf = asOfDates[asOfDates.length - 1] ?? todayIso;
 
   const canonicalSeriesPayload = rows.map(r => ({
     id: r.seriesId,
@@ -158,5 +163,12 @@ export async function readFrozenMacroLedger(
 
 export async function readLatestMacroValuationPack(db: D1Database): Promise<MacroValuationPack | null> {
   const latest = await readLatestMacroSnapshotRecord(db);
-  return latest?.valuationPack ?? null;
+  if (!latest) return null;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  if (latest.valuationPack.asOf <= todayIso) return latest.valuationPack;
+  const fallbackAsOf = latest.createdAt.slice(0, 10);
+  return {
+    ...latest.valuationPack,
+    asOf: fallbackAsOf <= todayIso ? fallbackAsOf : todayIso,
+  };
 }
