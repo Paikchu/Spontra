@@ -1,5 +1,6 @@
 import { requireDb } from "../../core.ts";
 import type { AnalysisEnv } from "../../operations.ts";
+import { authenticateAdmin } from "./auth.ts";
 import {
   macroHarnessConfigSchema,
   macroHarnessPatchSchema,
@@ -28,6 +29,9 @@ async function readJsonBody(request: Request): Promise<unknown> {
 }
 
 export async function handleMacroAdminRequest(request: Request, env: AnalysisEnv): Promise<Response> {
+  if (!await authenticateAdmin(request, env.REPORT_ADMIN_PASSWORD, Date.now())) {
+    return json({ error: "请登录管理后台。" }, 401);
+  }
   const db = requireDb(env);
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api(?=\/admin\/)/, "");

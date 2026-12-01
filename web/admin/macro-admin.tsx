@@ -63,7 +63,7 @@ export function MacroAdmin({
     setLoading(true);
     setError(null);
     try {
-      const res = await adminApi<MacroAdminStatusResponse>("/api/admin/macro/status");
+      const res = await adminApi<MacroAdminStatusResponse>("macro/status");
       onAuthenticated?.();
       setStatus(res);
       setDraftConfig(res.config);
@@ -87,7 +87,7 @@ export function MacroAdmin({
     setError(null);
     setBanner(null);
     try {
-      const res = await adminApi<{ snapshotId: string; seriesSynced: number; pointsUpserted: number; materialityDiff: { isMaterial: boolean } }>("/api/admin/macro/sync", {
+      const res = await adminApi<{ snapshotId: string; seriesSynced: number; pointsUpserted: number; materialityDiff: { isMaterial: boolean } }>("macro/sync", {
         method: "POST",
         body: JSON.stringify({}),
       });
@@ -105,7 +105,7 @@ export function MacroAdmin({
     setError(null);
     setBanner(null);
     try {
-      const res = await adminApi<{ reportId: string; runId: string }>("/api/admin/macro/trigger-run", {
+      const res = await adminApi<{ reportId: string; runId: string }>("macro/trigger-run", {
         method: "POST",
         body: JSON.stringify({ reason: "Admin triggered macro & valuation anchor research", force: true }),
       });
@@ -124,7 +124,7 @@ export function MacroAdmin({
     setError(null);
     setBanner(null);
     try {
-      await adminApi("/api/admin/macro/harness-config", {
+      await adminApi("macro/harness-config", {
         method: "POST",
         body: JSON.stringify(draftConfig),
       });
@@ -140,7 +140,7 @@ export function MacroAdmin({
   const handleToggleSeries = async (seriesId: string, enabled: boolean) => {
     setError(null);
     try {
-      await adminApi(`/api/admin/macro/series/${encodeURIComponent(seriesId)}/toggle`, {
+      await adminApi(`macro/series/${encodeURIComponent(seriesId)}/toggle`, {
         method: "POST",
         body: JSON.stringify({ enabled }),
       });

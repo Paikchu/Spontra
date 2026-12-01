@@ -161,10 +161,28 @@ export async function readMacroAdminStatus(env: { DB?: D1Database; SEC_FILINGS: 
     }
     : null;
 
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const safeSeriesAsOf = series
+    .map(s => s.latestDate)
+    .filter((d): d is string => Boolean(d))
+    .filter(d => d <= todayIso)
+    .sort()
+    .at(-1) ?? todayIso;
+  const latestSnapshot = latestSnapshotRec
+    ? (latestSnapshotRec.summary.asOf <= todayIso
+      ? latestSnapshotRec.summary
+      : { ...latestSnapshotRec.summary, asOf: safeSeriesAsOf })
+    : null;
+  const valuationPack = latestSnapshotRec
+    ? (latestSnapshotRec.valuationPack.asOf <= todayIso
+      ? latestSnapshotRec.valuationPack
+      : { ...latestSnapshotRec.valuationPack, asOf: safeSeriesAsOf })
+    : null;
+
   return {
     config,
-    latestSnapshot: latestSnapshotRec?.summary ?? null,
-    valuationPack: latestSnapshotRec?.valuationPack ?? null,
+    latestSnapshot,
+    valuationPack,
     series,
     recentRuns,
     latestReport,
