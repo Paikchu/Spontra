@@ -1,28 +1,21 @@
 import SwiftUI
 
-enum ResearchStageKind {
-    case macro, industry
-}
-
 struct ResearchStageView: View {
     @Environment(SpontraStore.self) private var store
-    let kind: ResearchStageKind
+    let kind: PublicResearchKind
     @State private var selectedSummary: PublicReportSummaryDTO?
 
     private var filteredReports: [PublicReportSummaryDTO] {
-        switch kind {
-        case .macro: store.researchReports.filter { $0.isMacro }
-        case .industry: store.researchReports.filter { !$0.isMacro }
-        }
+        store.researchReports.filter { $0.researchKind == kind }
     }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 10) {
                 if store.isBootstrapping && store.researchReports.isEmpty {
-                    loadingRow(kind == .macro ? "正在加载最新宏观报告..." : "正在加载最新行业报告...")
+                    loadingRow("正在加载最新\(kind.label)报告...")
                 } else if filteredReports.isEmpty {
-                    emptyRow(kind == .macro ? "暂无已发布的宏观报告" : "暂无已发布的行业报告")
+                    emptyRow("暂无已发布的\(kind.label)报告")
                 } else {
                     VStack(spacing: 0) {
                         ForEach(filteredReports) { report in
@@ -57,11 +50,16 @@ struct ResearchStageView: View {
     }
 
     private func researchRow(_ report: PublicReportSummaryDTO) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let kindColor: Color = switch report.researchKind {
+        case .macro: DesignTokens.Colors.techCyan
+        case .industry: DesignTokens.Colors.financialUp
+        case .capitalFlow: DesignTokens.Colors.techBlue
+        }
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text(report.isMacro ? "宏观" : "行业")
+                Text(report.researchKind.label)
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(report.isMacro ? DesignTokens.Colors.techCyan : DesignTokens.Colors.financialUp)
+                    .foregroundStyle(kindColor)
 
                 Text("· \(report.scopeLine)")
                     .font(.caption2)
@@ -133,9 +131,9 @@ struct ResearchStageView: View {
     }
 }
 
-// MARK: - 宏观 / 行业研报全文阅读 Sheet
+// MARK: - 宏观 / 行业 / 资金面研报全文阅读 Sheet
 
-private struct ResearchReader: View {
+struct ResearchReader: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let summary: PublicReportSummaryDTO
@@ -189,7 +187,7 @@ private struct ResearchReader: View {
             }
             .scrollPosition($position)
             .background(DesignTokens.Colors.canvas)
-            .navigationTitle(summary.isMacro ? "宏观报告" : "行业报告")
+            .navigationTitle(summary.researchKind.reportTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

@@ -108,6 +108,36 @@ struct HomeFindingDTO: Codable, Identifiable, Hashable, Sendable {
 
 // MARK: - 2. /api/business/v1/research & /api/business/v1/research/:id
 
+enum PublicResearchKind: String, Codable, Hashable, Sendable {
+    case macro
+    case industry
+    case capitalFlow = "capital-flow"
+
+    var label: String {
+        switch self {
+        case .macro: "宏观"
+        case .industry: "行业"
+        case .capitalFlow: "资金面"
+        }
+    }
+
+    var reportTitle: String {
+        switch self {
+        case .macro: "宏观报告"
+        case .industry: "行业报告"
+        case .capitalFlow: "资金面研判"
+        }
+    }
+
+    var defaultScopeLine: String {
+        switch self {
+        case .macro: "宏观基线"
+        case .industry: "行业研究"
+        case .capitalFlow: "全球资金流"
+        }
+    }
+}
+
 struct PublicResearchListResponse: Codable, Sendable {
     let status: String
     let reports: [PublicReportSummaryDTO]
@@ -118,13 +148,14 @@ struct PublicReportScopeDTO: Codable, Hashable, Sendable {
     let currency: String?
     let industryId: String?
     let description: String?
+    let flowScope: String?
 }
 
 struct PublicReportSummaryDTO: Codable, Identifiable, Hashable, Sendable {
     var id: String { "\(reportId):\(version)" }
     let reportId: String
     let version: String
-    let type: String // "macro" | "industry"
+    let type: String // "macro" | "industry" | "capital-flow"
     let title: String
     let language: String?
     let scope: PublicReportScopeDTO?
@@ -135,14 +166,18 @@ struct PublicReportSummaryDTO: Codable, Identifiable, Hashable, Sendable {
     let summary: String
     let changes: [String]?
 
-    var isMacro: Bool { type.lowercased() == "macro" }
+    var researchKind: PublicResearchKind {
+        PublicResearchKind(rawValue: type.lowercased()) ?? .industry
+    }
 
     var scopeLine: String {
         let regions = (scope?.regions ?? []).prefix(1).joined()
         let ccy = scope?.currency ?? ""
         if !regions.isEmpty && !ccy.isEmpty { return "\(regions) · \(ccy)" }
         if let ind = scope?.industryId, !ind.isEmpty { return ind.uppercased() }
-        return isMacro ? "宏观基线" : "行业研究"
+        if let desc = scope?.description, !desc.isEmpty { return desc }
+        if let flowScope = scope?.flowScope, !flowScope.isEmpty { return flowScope }
+        return researchKind.defaultScopeLine
     }
 
     var shortDate: String {
@@ -848,4 +883,577 @@ enum FinanceFormat {
     static func dotDate(_ isoDate: String) -> String {
         String(isoDate.prefix(10)).replacingOccurrences(of: "-", with: ".")
     }
+}
+
+// MARK: - 7. /api/business/v1/capital-flow/stage & /series/:seriesId
+
+enum CapitalFlowPillar: String, Codable, Hashable, Sendable, CaseIterable {
+    case liquidityPlumbing = "liquidity_plumbing"
+    case hedgeFundLeverage = "hedge_fund_leverage"
+    case equitySectorRotation = "equity_sector_rotation"
+    case commodities
+    case cryptoLiquidity = "crypto_liquidity"
+    case corporateCrossBorder = "corporate_cross_border"
+
+    var labelZh: String {
+        switch self {
+        case .liquidityPlumbing: "美元流动性管道"
+        case .hedgeFundLeverage: "对冲基金与系统性杠杆"
+        case .equitySectorRotation: "美股板块与 ETF 轮动"
+        case .commodities: "大宗商品资金流"
+        case .cryptoLiquidity: "加密流动性与稳定币"
+        case .corporateCrossBorder: "企业与跨境资本流"
+        }
+    }
+}
+
+enum FlowBasis: String, Codable, Hashable, Sendable {
+    case liquidity
+    case hfLeverage = "hf_leverage"
+    case officialFlow = "official_flow"
+    case positioning
+    case marketProxy = "market_proxy"
+    case corporateFlow = "corporate_flow"
+    case webIntel = "web_intel"
+
+    var labelZh: String {
+        switch self {
+        case .liquidity: "流动性口径"
+        case .hfLeverage: "杠杆口径"
+        case .officialFlow: "官方申报"
+        case .positioning: "持仓分位"
+        case .marketProxy: "市场代理"
+        case .corporateFlow: "公司资本"
+        case .webIntel: "机构研究"
+        }
+    }
+}
+
+enum CapitalFlowSeriesRange: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case m1 = "1m"
+    case m3 = "3m"
+    case m6 = "6m"
+    case y1 = "1y"
+    case y3 = "3y"
+    case y5 = "5y"
+
+    var id: String { rawValue }
+
+    var label: String {
+        rawValue.uppercased()
+    }
+}
+
+enum CapitalFlowStylePreset: String, Codable, Hashable, Sendable {
+    case institutionalMinimal = "institutional_minimal"
+    case macroDeskDense = "macro_desk_dense"
+    case executiveBrief = "executive_brief"
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self = CapitalFlowStylePreset(rawValue: raw) ?? .institutionalMinimal
+    }
+}
+
+enum CapitalFlowRegimeStatus: String, Codable, Hashable, Sendable {
+    case riskOnEasing = "risk_on_easing"
+    case neutralMixed = "neutral_mixed"
+    case tighteningFragile = "tightening_fragile"
+    case deleveragingStress = "deleveraging_stress"
+    case unavailable
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self = CapitalFlowRegimeStatus(rawValue: raw) ?? .unavailable
+    }
+}
+
+enum CapitalFlowChartType: String, Codable, Hashable, Sendable {
+    case line
+    case area
+    case stackedArea = "stacked_area"
+    case bar
+    case dualAxis = "dual_axis"
+    case waterfall
+    case percentileGauge = "percentile_gauge"
+    case spreadBand = "spread_band"
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self = CapitalFlowChartType(rawValue: raw) ?? .line
+    }
+}
+
+struct CapitalFlowStageResponse: Codable, Sendable {
+    let schemaVersion: String
+    let status: String // "available" | "telemetry_only" | "unavailable"
+    let reportId: String?
+    let version: String?
+    let snapshotId: String?
+    let asOf: String
+    let publishedAt: String?
+    let freshnessStatus: String
+    let stylePreset: CapitalFlowStylePreset
+    let harnessConfigVersion: Int
+    let language: String
+    let regime: CapitalFlowRegimeDTO
+    let signals: [CapitalFlowSignalDTO]
+    let blocks: [CapitalFlowBlockDTO]
+    let coverage: CapitalFlowCoverageDTO
+    let provenance: CapitalFlowProvenanceDTO
+}
+
+struct CapitalFlowRegimeDTO: Codable, Hashable, Sendable {
+    let status: CapitalFlowRegimeStatus
+    let label: String
+    let headline: String
+    let summary: String
+    let marketImpliedView: String
+    let variantPerception: String
+    let whatChanged: [String]
+    let keyTension: String
+}
+
+struct CapitalFlowSignalDTO: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let pillar: String
+    let seriesId: String
+    let label: String
+    let direction: String // "up" | "down" | "flat" | "stress"
+    let value: Double?
+    let formattedValue: String
+    let unit: String
+    let delta1w: Double?
+    let formattedDelta1w: String?
+    let pctRank3y: Double?
+    let obsDate: String?
+    let basis: FlowBasis
+    let lagDays: Int
+    let status: String // "observed" | "missing"
+    let interpretation: String
+    let sourceUrl: String
+}
+
+struct CapitalFlowAxisTickDTO: Codable, Hashable, Sendable {
+    let value: Double
+    let label: String
+}
+
+struct CapitalFlowAxisDTO: Codable, Hashable, Sendable {
+    let unit: String
+    let currency: String?
+    let min: Double
+    let max: Double
+    let ticks: [CapitalFlowAxisTickDTO]
+}
+
+struct CapitalFlowChartAxesDTO: Codable, Hashable, Sendable {
+    let left: CapitalFlowAxisDTO?
+    let right: CapitalFlowAxisDTO?
+}
+
+struct CapitalFlowChartSeriesDTO: Codable, Identifiable, Hashable, Sendable {
+    var id: String { "\(seriesId):\(axis)" }
+    let seriesId: String
+    let label: String
+    let unit: String
+    let currency: String?
+    let basis: FlowBasis
+    let axis: String // "left" | "right"
+    let colorToken: String
+    let transform: String
+    let latestValue: Double?
+    let formattedLatest: String?
+    let obsDate: String?
+    let lagDays: Int
+    let sourceUrl: String
+    let values: [Double?]
+    let normalizedValues: [Double?]
+    let formattedValues: [String?]
+}
+
+struct CapitalFlowChartBandDTO: Codable, Identifiable, Hashable, Sendable {
+    var id: String { "\(fromDate)-\(toDate)-\(label)" }
+    let fromIndex: Int
+    let toIndex: Int
+    let fromDate: String
+    let toDate: String
+    let label: String
+}
+
+struct CapitalFlowChartAnnotationDTO: Codable, Identifiable, Hashable, Sendable {
+    var id: String { "\(seriesId)-\(pointIndex)-\(obsDate)" }
+    let seriesId: String
+    let pointIndex: Int
+    let obsDate: String
+    let text: String
+}
+
+struct CapitalFlowChartBlockDTO: Codable, Hashable, Sendable {
+    let id: String
+    let pillar: String
+    let title: String
+    let subtitle: String?
+    let chartType: CapitalFlowChartType
+    let range: CapitalFlowSeriesRange
+    let span: String // "full" | "half"
+    let dates: [String]
+    let series: [CapitalFlowChartSeriesDTO]
+    let axes: CapitalFlowChartAxesDTO
+    let bands: [CapitalFlowChartBandDTO]
+    let annotations: [CapitalFlowChartAnnotationDTO]
+    let basis: FlowBasis
+    let obsDate: String?
+    let lagDays: Int
+    let sourceUrl: String
+    let footerNote: String?
+}
+
+struct CapitalFlowLeverageScorecardBlockDTO: Codable, Hashable, Sendable {
+    struct Item: Codable, Identifiable, Hashable, Sendable {
+        var id: String { "\(seriesId ?? label)-\(basis.rawValue)" }
+        let seriesId: String?
+        let label: String
+        let formattedValue: String
+        let deltaText: String?
+        let pctRank3y: Double?
+        let status: String // "elevated" | "normal" | "compressed" | "missing"
+        let basis: FlowBasis
+        let obsDate: String?
+        let lagDays: Int
+        let note: String
+        let sourceUrl: String?
+    }
+
+    let id: String
+    let pillar: String
+    let title: String
+    let subtitle: String?
+    let items: [Item]
+}
+
+struct CapitalFlowWebIntelBriefBlockDTO: Codable, Hashable, Sendable {
+    struct Card: Codable, Identifiable, Hashable, Sendable {
+        let id: String
+        let institution: String
+        let publishedAt: String
+        let topic: String
+        let metricLabel: String
+        let metricValueText: String
+        let takeaway: String
+        let basis: String
+        let sourceId: String
+        let sourceTitle: String
+        let sourceUrl: String
+    }
+
+    let id: String
+    let pillar: String
+    let title: String
+    let subtitle: String?
+    let cards: [Card]
+}
+
+struct CapitalFlowMatrixBlockDTO: Codable, Hashable, Sendable {
+    struct Row: Codable, Identifiable, Hashable, Sendable {
+        let id: String
+        let seriesId: String
+        let label: String
+        let group: String?
+        let unit: String
+        let value: Double?
+        let formattedValue: String
+        let delta1w: Double?
+        let delta4w: Double?
+        let delta13w: Double?
+        let pctRank3y: Double?
+        let zscore1y: Double?
+        let obsDate: String?
+        let basis: FlowBasis
+        let lagDays: Int
+        let status: String
+        let sourceUrl: String
+    }
+
+    let id: String
+    let pillar: String
+    let title: String
+    let subtitle: String?
+    let rows: [Row]
+}
+
+struct CapitalFlowPositioningGaugeBlockDTO: Codable, Hashable, Sendable {
+    struct Item: Codable, Identifiable, Hashable, Sendable {
+        var id: String { seriesId }
+        let seriesId: String
+        let label: String
+        let unit: String
+        let value: Double?
+        let formattedValue: String
+        let delta1w: Double?
+        let delta4w: Double?
+        let pctRank3y: Double?
+        let zscore1y: Double?
+        let extremeHighLabel: String?
+        let extremeLowLabel: String?
+        let obsDate: String?
+        let basis: FlowBasis
+        let lagDays: Int
+        let status: String
+        let sourceUrl: String
+    }
+
+    let id: String
+    let pillar: String
+    let title: String
+    let subtitle: String?
+    let items: [Item]
+}
+
+struct CapitalFlowCorporateTapeBlockDTO: Codable, Hashable, Sendable {
+    struct Item: Codable, Identifiable, Hashable, Sendable {
+        var id: String { "\(ticker)-\(eventKind)-\(eventDate)-\(headline)" }
+        let ticker: String
+        let companyName: String?
+        let eventKind: String
+        let headline: String
+        let metricText: String
+        let eventDate: String
+        let basis: FlowBasis
+        let sourceUrl: String?
+    }
+
+    let id: String
+    let pillar: String
+    let title: String
+    let subtitle: String?
+    let items: [Item]
+}
+
+struct CapitalFlowClaimBriefBlockDTO: Codable, Hashable, Sendable {
+    struct Source: Codable, Identifiable, Hashable, Sendable {
+        let id: String
+        let title: String
+        let uri: String
+        let locator: String
+    }
+
+    struct Claim: Codable, Identifiable, Hashable, Sendable {
+        let id: String
+        let kind: String // "fact" | "inference" | "scenario"
+        let title: String
+        let statement: String
+        let impactChannels: [String]
+        let counterEvidence: [String]
+        let verification: String
+        let sources: [Source]
+    }
+
+    let id: String
+    let pillar: String
+    let title: String
+    let claims: [Claim]
+}
+
+struct CapitalFlowScenarioWatchBlockDTO: Codable, Hashable, Sendable {
+    struct Scenario: Codable, Identifiable, Hashable, Sendable {
+        var id: String { "\(name)-\(triggerCondition)" }
+        let name: String // "downside" | "base" | "upside"
+        let triggerSeriesId: String?
+        let currentReading: String?
+        let triggerCondition: String
+        let probabilityText: String?
+        let transmission: String
+        let assetsAffected: [String]
+    }
+
+    let id: String
+    let pillar: String?
+    let title: String
+    let scenarios: [Scenario]
+}
+
+enum CapitalFlowBlockDTO: Codable, Identifiable, Hashable, Sendable {
+    case chart(CapitalFlowChartBlockDTO)
+    case leverageScorecard(CapitalFlowLeverageScorecardBlockDTO)
+    case webIntelBrief(CapitalFlowWebIntelBriefBlockDTO)
+    case flowMatrix(CapitalFlowMatrixBlockDTO)
+    case positioningGauge(CapitalFlowPositioningGaugeBlockDTO)
+    case corporateTape(CapitalFlowCorporateTapeBlockDTO)
+    case claimBrief(CapitalFlowClaimBriefBlockDTO)
+    case scenarioWatch(CapitalFlowScenarioWatchBlockDTO)
+    case unknown(id: String)
+
+    var id: String {
+        switch self {
+        case .chart(let block): block.id
+        case .leverageScorecard(let block): block.id
+        case .webIntelBrief(let block): block.id
+        case .flowMatrix(let block): block.id
+        case .positioningGauge(let block): block.id
+        case .corporateTape(let block): block.id
+        case .claimBrief(let block): block.id
+        case .scenarioWatch(let block): block.id
+        case .unknown(let id): id
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, id
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "chart":
+            self = .chart(try CapitalFlowChartBlockDTO(from: decoder))
+        case "leverage_scorecard":
+            self = .leverageScorecard(try CapitalFlowLeverageScorecardBlockDTO(from: decoder))
+        case "web_intel_brief":
+            self = .webIntelBrief(try CapitalFlowWebIntelBriefBlockDTO(from: decoder))
+        case "flow_matrix":
+            self = .flowMatrix(try CapitalFlowMatrixBlockDTO(from: decoder))
+        case "positioning_gauge":
+            self = .positioningGauge(try CapitalFlowPositioningGaugeBlockDTO(from: decoder))
+        case "corporate_tape":
+            self = .corporateTape(try CapitalFlowCorporateTapeBlockDTO(from: decoder))
+        case "claim_brief":
+            self = .claimBrief(try CapitalFlowClaimBriefBlockDTO(from: decoder))
+        case "scenario_watch":
+            self = .scenarioWatch(try CapitalFlowScenarioWatchBlockDTO(from: decoder))
+        default:
+            let fallbackId = (try? container.decode(String.self, forKey: .id)) ?? UUID().uuidString
+            self = .unknown(id: fallbackId)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        switch self {
+        case .chart(let block): try block.encode(to: encoder)
+        case .leverageScorecard(let block): try block.encode(to: encoder)
+        case .webIntelBrief(let block): try block.encode(to: encoder)
+        case .flowMatrix(let block): try block.encode(to: encoder)
+        case .positioningGauge(let block): try block.encode(to: encoder)
+        case .corporateTape(let block): try block.encode(to: encoder)
+        case .claimBrief(let block): try block.encode(to: encoder)
+        case .scenarioWatch(let block): try block.encode(to: encoder)
+        case .unknown: break
+        }
+    }
+}
+
+struct CapitalFlowMissingSeriesDTO: Codable, Identifiable, Hashable, Sendable {
+    var id: String { seriesId }
+    let seriesId: String
+    let label: String
+    let pillar: String
+    let provider: String
+    let reason: String
+}
+
+struct CapitalFlowPillarCoverageDTO: Codable, Identifiable, Hashable, Sendable {
+    var id: String { pillar }
+    let pillar: String
+    let label: String
+    let observedCount: Int
+    let totalCount: Int
+}
+
+struct CapitalFlowCoverageDTO: Codable, Hashable, Sendable {
+    let mode: String // "full" | "partial" | "telemetry_only"
+    let observedSeriesCount: Int
+    let missingSeriesCount: Int
+    let missingSeries: [CapitalFlowMissingSeriesDTO]
+    let pillars: [CapitalFlowPillarCoverageDTO]
+}
+
+struct CapitalFlowProvenanceSourceDTO: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let uri: String
+    let publishedAt: String
+    let usage: String
+}
+
+struct CapitalFlowProvenanceDTO: Codable, Hashable, Sendable {
+    let ledgerVersionHash: String?
+    let sources: [CapitalFlowProvenanceSourceDTO]
+}
+
+struct CapitalFlowSeriesLatestDTO: Codable, Hashable, Sendable {
+    let obsDate: String?
+    let value: Double?
+    let formattedValue: String?
+    let status: String
+    let delta1w: Double?
+    let delta4w: Double?
+    let delta13w: Double?
+    let pctRank3y: Double?
+    let zscore1y: Double?
+}
+
+struct CapitalFlowSeriesStatusDTO: Codable, Hashable, Sendable {
+    let seriesId: String
+    let pillar: String
+    let basis: FlowBasis
+    let provider: String
+    let labelZh: String
+    let labelEn: String
+    let unit: String
+    let currency: String?
+    let frequency: String
+    let lagDays: Int
+    let sourceUrl: String
+    let definition: String
+    let isPaidOptional: Bool?
+    let componentSeriesIds: [String]?
+    let enabled: Bool
+    let providerConfigured: Bool
+    let lastFetchedAt: String?
+    let lastObservationDate: String?
+    let lastError: String?
+    let updatedAt: String
+    let latest: CapitalFlowSeriesLatestDTO?
+}
+
+struct CapitalFlowSeriesPointDTO: Codable, Identifiable, Hashable, Sendable {
+    var id: String { obsDate }
+    let obsDate: String
+    let value: Double?
+    let status: String
+    let delta1w: Double?
+    let delta4w: Double?
+    let delta13w: Double?
+    let pctRank3y: Double?
+    let zscore1y: Double?
+}
+
+struct CapitalFlowSeriesComponentDTO: Codable, Identifiable, Hashable, Sendable {
+    struct Point: Codable, Identifiable, Hashable, Sendable {
+        var id: String { obsDate }
+        let obsDate: String
+        let value: Double?
+    }
+
+    var id: String { seriesId }
+    let seriesId: String
+    let labelZh: String
+    let labelEn: String
+    let unit: String
+    let basis: FlowBasis
+    let latestValue: Double?
+    let points: [Point]
+}
+
+struct CapitalFlowSeriesDetailResponse: Codable, Sendable {
+    let schemaVersion: String
+    let series: CapitalFlowSeriesStatusDTO
+    let range: CapitalFlowSeriesRange
+    let latest: CapitalFlowSeriesLatestDTO
+    let points: [CapitalFlowSeriesPointDTO]
+    let components: [CapitalFlowSeriesComponentDTO]
 }

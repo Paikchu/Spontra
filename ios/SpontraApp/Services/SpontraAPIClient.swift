@@ -50,7 +50,23 @@ actor SpontraAPIClient {
     }
 
     func fetchResearchList(ifNoneMatch: String? = nil) async throws -> ConditionalFetchResult<PublicResearchListResponse> {
-        try await requestConditional("/api/business/v1/research", ifNoneMatch: ifNoneMatch)
+        try await requestConditional("/api/business/v1/research?include=capital-flow", ifNoneMatch: ifNoneMatch)
+    }
+
+    func fetchCapitalFlowStage(ifNoneMatch: String? = nil) async throws -> ConditionalFetchResult<CapitalFlowStageResponse> {
+        try await requestConditional("/api/business/v1/capital-flow/stage?lang=\(locale)", ifNoneMatch: ifNoneMatch)
+    }
+
+    func fetchCapitalFlowSeries(
+        seriesId: String,
+        range: CapitalFlowSeriesRange = .m3,
+        ifNoneMatch: String? = nil
+    ) async throws -> ConditionalFetchResult<CapitalFlowSeriesDetailResponse> {
+        let encodedId = seriesId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? seriesId
+        return try await requestConditional(
+            "/api/business/v1/capital-flow/series/\(encodedId)?range=\(range.rawValue)",
+            ifNoneMatch: ifNoneMatch
+        )
     }
 
     func fetchResearchDetail(

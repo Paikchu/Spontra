@@ -4,10 +4,11 @@ import SwiftUI
 import UIKit
 
 enum WorkspaceDestination: String, CaseIterable, Identifiable {
-    case home       // 侧边栏固定项：主页（宏观/行业动态总览与持仓风控入口）
-    case macro      // 侧边栏固定项：宏观
-    case industry   // 侧边栏固定项：行业
-    case company    // 侧边栏自选公司
+    case home         // 侧边栏固定项：主页（宏观/行业动态总览与持仓风控入口）
+    case macro        // 侧边栏固定项：宏观
+    case industry     // 侧边栏固定项：行业
+    case capitalFlow  // 侧边栏固定项：资金面
+    case company      // 侧边栏自选公司
     var id: String { rawValue }
 }
 
@@ -125,9 +126,15 @@ final class SpontraStore {
     var watchlistTickers: [String] { account.watchlist }
     var legacyWatchlist: [String] = UserDefaults.standard.stringArray(forKey: "spontra.ios.watchlist.v1") ?? []
 
-    // MARK: 宏观 / 行业研报
+    // MARK: 宏观 / 行业 / 资金面研报与信号舞台
     var researchReports: [PublicReportSummaryDTO] = []
     var researchDetails: [String: PublicReportDetailDTO] = [:]
+    var capitalFlowStage: CapitalFlowStageResponse?
+    var flowSeriesByKey: [String: CapitalFlowSeriesDetailResponse] = [:]
+    var isLoadingCapitalFlowStage: Bool = false
+    var capitalFlowStageError: String?
+    var loadingFlowSeriesKeys: Set<String> = []
+    var flowSeriesErrors: [String: String] = [:]
 
     // MARK: 当前公司的估值与动态流缓存
     var valuationsByTicker: [String: ValuationAPIResponse] = [:]
@@ -148,7 +155,8 @@ final class SpontraStore {
     private let watchlistKey = "spontra.ios.watchlist.v1"
     private let themeKey = "spontra.ios.theme.v1"
     private let homeCacheKey = "home_zh-CN"
-    private let researchListCacheKey = "research_list"
+    private let researchListCacheKey = "research_list_v2"
+    private let capitalFlowStageCacheKey = "capital_flow_stage_zh-CN"
     private let catalogRefreshTTL: TimeInterval = 5 * 60
     private let marketDailyTTL: TimeInterval = 5 * 60
     private let revisionCheckCooldown: TimeInterval = 60
@@ -189,6 +197,14 @@ final class SpontraStore {
         streamBlocksByTicker[selectedTicker] ?? []
     }
 
+    var capitalFlowReports: [PublicReportSummaryDTO] {
+        researchReports.filter { $0.researchKind == .capitalFlow }
+    }
+
+    func flowSeriesKey(seriesId: String, range: CapitalFlowSeriesRange) -> String {
+        "\(seriesId):\(range.rawValue)"
+    }
+
     func watchlistActionLabel(ticker: String, name: String) -> String {
         isWatched(ticker) ? "将\(name)移出自选" : "将\(name)加入自选"
     }
@@ -216,6 +232,8 @@ final class SpontraStore {
                 activeDestination = .macro
             case "industry":
                 activeDestination = .industry
+            case "capitalFlow", "flows":
+                activeDestination = .capitalFlow
             case "company", "valuation":
                 activeDestination = .company
             case "stream":
@@ -316,6 +334,10 @@ final class SpontraStore {
             Task {
                 await loadCompanyBundle(ticker: selectedTicker, force: false)
             }
+        } else if destination == .capitalFlow {
+            Task {
+                await loadCapitalFlowStage(force: false)
+            }
         }
     }
 
@@ -339,6 +361,9 @@ final class SpontraStore {
     private func marketDailyCacheKey(_ ticker: String) -> String { "company_\(ticker)_market_daily" }
     private func researchDetailCacheKey(_ id: String) -> String { "research_detail_\(id)" }
     private func filingDetailCacheKey(_ ticker: String, _ accession: String) -> String { "filing_detail_\(ticker)_\(accession)" }
+    private func flowSeriesCacheKey(_ seriesId: String, range: CapitalFlowSeriesRange) -> String {
+        "capital_flow_series_\(seriesId)_\(range.rawValue)"
+    }
 
     private func sortedCompanies(_ raw: [HomeCompanyDTO]) -> [HomeCompanyDTO] {
         raw.sorted { lhs, rhs in
@@ -360,6 +385,9 @@ final class SpontraStore {
         }
         if let cachedResearch = diskCache.load(PublicResearchListResponse.self, forKey: researchListCacheKey) {
             researchReports = cachedResearch.value.reports
+        }
+        if let cachedCapitalFlow = diskCache.load(CapitalFlowStageResponse.self, forKey: capitalFlowStageCacheKey) {
+            capitalFlowStage = cachedCapitalFlow.value
         }
         if !selectedTicker.isEmpty {
             hydrateCompanyFromDisk(ticker: selectedTicker)
@@ -479,6 +507,8 @@ final class SpontraStore {
         }
         if activeDestination == .company, !selectedTicker.isEmpty {
             await loadCompanyBundle(ticker: selectedTicker, force: false)
+        } else if activeDestination == .capitalFlow {
+            await loadCapitalFlowStage(force: false)
         }
     }
 
@@ -493,12 +523,13 @@ final class SpontraStore {
 
         async let homeTask = try? api.fetchHomeDigest(ifNoneMatch: homeETag)
         async let researchTask = try? api.fetchResearchList(ifNoneMatch: researchETag)
+        async let capitalFlowTask: Void = loadCapitalFlowStage(force: true)
         async let companyTask: Void = shouldRefreshCompany
             ? loadCompanyBundle(ticker: tickerToRefresh, force: true)
             : ()
         async let accountTask: Void = account.isSignedIn ? account.reload() : ()
 
-        let (homeRes, researchRes, _, _) = await (homeTask, researchTask, companyTask, accountTask)
+        let (homeRes, researchRes, _, _, _) = await (homeTask, researchTask, capitalFlowTask, companyTask, accountTask)
         if let homeRes {
             switch homeRes {
             case .modified(let home, let data, let etag):
@@ -516,6 +547,84 @@ final class SpontraStore {
             case .notModified(let etag):
                 diskCache.touch(forKey: researchListCacheKey, etag: etag)
             }
+        }
+    }
+
+    func loadCapitalFlowStage(force: Bool = false) async {
+        if capitalFlowStage == nil,
+           let cached = diskCache.load(CapitalFlowStageResponse.self, forKey: capitalFlowStageCacheKey) {
+            capitalFlowStage = cached.value
+        }
+
+        let meta = diskCache.meta(forKey: capitalFlowStageCacheKey)
+        if !force,
+           capitalFlowStage != nil,
+           let meta,
+           Date().timeIntervalSince(meta.savedAt) < catalogRefreshTTL {
+            return
+        }
+
+        guard !isLoadingCapitalFlowStage else { return }
+        isLoadingCapitalFlowStage = true
+        capitalFlowStageError = nil
+        defer { isLoadingCapitalFlowStage = false }
+
+        do {
+            switch try await api.fetchCapitalFlowStage(ifNoneMatch: meta?.etag) {
+            case .modified(let stage, let data, let etag):
+                capitalFlowStage = stage
+                diskCache.saveRaw(data, forKey: capitalFlowStageCacheKey, etag: etag, revision: stage.snapshotId)
+            case .notModified(let etag):
+                diskCache.touch(forKey: capitalFlowStageCacheKey, etag: etag)
+            }
+        } catch {
+            if capitalFlowStage == nil {
+                capitalFlowStageError = "加载资金面数据失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    @discardableResult
+    func loadCapitalFlowSeries(
+        seriesId: String,
+        range: CapitalFlowSeriesRange = .m3,
+        force: Bool = false
+    ) async -> CapitalFlowSeriesDetailResponse? {
+        let key = flowSeriesKey(seriesId: seriesId, range: range)
+        let cacheKey = flowSeriesCacheKey(seriesId, range: range)
+
+        if flowSeriesByKey[key] == nil,
+           let cached = diskCache.load(CapitalFlowSeriesDetailResponse.self, forKey: cacheKey) {
+            flowSeriesByKey[key] = cached.value
+        }
+
+        let meta = diskCache.meta(forKey: cacheKey)
+        if !force,
+           let existing = flowSeriesByKey[key],
+           let meta,
+           Date().timeIntervalSince(meta.savedAt) < catalogRefreshTTL {
+            return existing
+        }
+
+        loadingFlowSeriesKeys.insert(key)
+        flowSeriesErrors[key] = nil
+        defer { loadingFlowSeriesKeys.remove(key) }
+
+        do {
+            switch try await api.fetchCapitalFlowSeries(seriesId: seriesId, range: range, ifNoneMatch: meta?.etag) {
+            case .modified(let detail, let data, let etag):
+                flowSeriesByKey[key] = detail
+                diskCache.saveRaw(data, forKey: cacheKey, etag: etag)
+                return detail
+            case .notModified(let etag):
+                diskCache.touch(forKey: cacheKey, etag: etag)
+                return flowSeriesByKey[key]
+            }
+        } catch {
+            if flowSeriesByKey[key] == nil {
+                flowSeriesErrors[key] = "加载序列失败：\(error.localizedDescription)"
+            }
+            return flowSeriesByKey[key]
         }
     }
 
