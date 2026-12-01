@@ -1,0 +1,122 @@
+import type { MacroSeriesDefinition } from "../contract.ts";
+import { sortAndDedupePoints, type ProviderPoint, type ProviderSeriesResult } from "./types.ts";
+
+function parseFredRef(providerRef: string): { fredCode: string; transform: "level" | "yoy" } {
+  if (providerRef.endsWith("_YOY")) {
+    return { fredCode: providerRef.slice(0, -4), transform: "yoy" };
+  }
+  return { fredCode: providerRef, transform: "level" };
+}
+
+function isoDateYearsAgo(now: Date, years: number): string {
+  const d = new Date(now.getTime());
+  d.setUTCFullYear(d.getUTCFullYear() - years);
+  return d.toISOString().slice(0, 10);
+}
+
+function parseFredCsv(csv: string): ProviderPoint[] {
+  const lines = csv.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const points: ProviderPoint[] = [];
+  for (let i = 1; i < lines.length; i += 1) {
+    const [date, rawVal] = lines[i]!.split(",");
+    if (!date || !rawVal || rawVal === ".") continue;
+    const value = Number(rawVal);
+    if (Number.isFinite(value)) points.push({ date, value });
+  }
+  return sortAndDedupePoints(points);
+}
+
+function computeYoYFromLevels(points: ProviderPoint[], frequency: MacroSeriesDefinition["frequency"]): ProviderPoint[] {
+  if (points.length < 5) return [];
+  const targetDays = 365;
+  const minGap = frequency === "quarterly" ? 300 : 330;
+  const maxGap = 400;
+  const out: ProviderPoint[] = [];
+
+  for (let i = 0; i < points.length; i += 1) {
+    const cur = points[i]!;
+    const curMs = Date.parse(cur.date);
+    let bestPrior: ProviderPoint | null = null;
+    let bestDiff = Infinity;
+    for (let j = i - 1; j >= 0; j -= 1) {
+      const prev = points[j]!;
+      const days = (curMs - Date.parse(prev.date)) / 86_400_000;
+      if (days < minGap) continue;
+      if (days > maxGap) break;
+      const diff = Math.abs(days - targetDays);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestPrior = prev;
+      }
+    }
+    if (bestPrior && bestPrior.value > 0) {
+      const yoy = ((cur.value / bestPrior.value) - 1) * 100;
+      if (Number.isFinite(yoy)) out.push({ date: cur.date, value: Number(yoy.toFixed(4)) });
+    }
+  }
+  return out;
+}
+
+async function fetchFredSingleCode(fredCode: string, startDate: string, apiKey?: string): Promise<{ points: ProviderPoint[]; error?: string }> {
+  if (apiKey?.trim()) {
+    const url = `https://api.stlouisfed.org/fred/series/observations?series_id=${encodeURIComponent(fredCode)}&api_key=${encodeURIComponent(apiKey.trim())}&file_type=json&observation_start=${startDate}`;
+    try {
+      const res = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(10000) });
+      if (res.ok) {
+        const json = (await res.json()) as { observations?: Array<{ date?: string; value?: string }> };
+        const pts: ProviderPoint[] = [];
+        for (const obs of json.observations ?? []) {
+          if (!obs.date || !obs.value || obs.value === ".") continue;
+          const num = Number(obs.value);
+          if (Number.isFinite(num)) pts.push({ date: obs.date, value: num });
+        }
+        return { points: sortAndDedupePoints(pts) };
+      }
+    } catch {
+      // Fall through to public CSV graph endpoint
+    }
+  }
+
+  const csvUrl = `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${encodeURIComponent(fredCode)}&cosd=${startDate}`;
+  try {
+    const res = await fetch(csvUrl, {
+      headers: { accept: "text/csv,text/plain,*/*", "user-agent": "Mozilla/5.0 (compatible; Spontra/1.0)" },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return { points: [], error: `FRED HTTP ${res.status}` };
+    const text = await res.text();
+    return { points: parseFredCsv(text) };
+  } catch (error) {
+    return { points: [], error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export async function fetchFredMacroSeries(
+  definitions: MacroSeriesDefinition[],
+  now: Date,
+  fredApiKey?: string,
+): Promise<ProviderSeriesResult[]> {
+  const rawStart = isoDateYearsAgo(now, 5);
+  const codeCache = new Map<string, Promise<{ points: ProviderPoint[]; error?: string }>>();
+
+  return Promise.all(definitions.map(async (def): Promise<ProviderSeriesResult> => {
+    const { fredCode, transform } = parseFredRef(def.providerRef);
+    let pending = codeCache.get(fredCode);
+    if (!pending) {
+      pending = fetchFredSingleCode(fredCode, rawStart, fredApiKey);
+      codeCache.set(fredCode, pending);
+    }
+    const raw = await pending;
+    if (raw.error && !raw.points.length) {
+      return { seriesId: def.seriesId, points: [], error: raw.error };
+    }
+    let points = transform === "yoy"
+      ? computeYoYFromLevels(raw.points, def.frequency)
+      : raw.points;
+
+    if (def.displayScale && def.displayScale !== 1) {
+      points = points.map(p => ({ date: p.date, value: Number((p.value * def.displayScale!).toFixed(6)) }));
+    }
+    return { seriesId: def.seriesId, points: sortAndDedupePoints(points) };
+  }));
+}

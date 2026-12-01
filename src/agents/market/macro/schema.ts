@@ -1,0 +1,65 @@
+import { z } from "zod";
+
+export const macroHarnessConfigSchema = z.object({
+  enabled: z.boolean(),
+  telemetrySyncIntervalMinutes: z.number().int().min(30).max(1440),
+  researchCadenceHours: z.number().int().min(24).max(720),
+  researchCooldownHours: z.number().int().min(24).max(720),
+  anomalyTrigger: z.object({
+    enabled: z.boolean(),
+    ust10y5dChangeBpsThreshold: z.number().min(10).max(150),
+    hyOas5dChangeBpsThreshold: z.number().min(20).max(400),
+    vixThreshold: z.number().min(15).max(80),
+    zScoreThreshold: z.number().min(1.5).max(5),
+    minCorroboratingPillars: z.number().int().min(1).max(6),
+  }),
+  materialityGate: z.object({
+    enabled: z.boolean(),
+    riskFree10yBps: z.number().min(10).max(200),
+    impliedErpBps: z.number().min(10).max(200),
+    hyOasBps: z.number().min(20).max(500),
+    longRunNominalGrowthBps: z.number().min(10).max(200),
+    invalidateOnRegimeFlip: z.boolean(),
+    invalidateClaimIds: z.array(z.string().min(1)).max(20),
+  }),
+  providers: z.object({
+    treasuryCurveEnabled: z.boolean(),
+    nyfedEnabled: z.boolean(),
+    fredEnabled: z.boolean(),
+    yahooFallbackEnabled: z.boolean(),
+  }),
+  webResearch: z.object({
+    maxSearches: z.number().int().min(2).max(25),
+    maxWebReads: z.number().int().min(1).max(15),
+    allowedDomains: z.array(z.string().min(3)).max(30),
+  }),
+  valuationOverrides: z.object({
+    researchedErp: z.object({
+      value: z.number().min(0.02).max(0.12),
+      asOf: z.string().min(4),
+      source: z.string().min(2),
+      rationale: z.string().min(4),
+    }).nullable(),
+  }),
+});
+
+export const macroSyncRequestSchema = z.object({
+  forceResearch: z.boolean().optional(),
+});
+
+export const macroTriggerResearchRequestSchema = z.object({
+  reason: z.string().min(2).max(200).optional(),
+  force: z.boolean().optional(),
+});
+
+export const macroSeriesToggleRequestSchema = z.object({
+  enabled: z.boolean(),
+});
+
+export const macroHarnessPatchSchema = macroHarnessConfigSchema.partial().extend({
+  anomalyTrigger: macroHarnessConfigSchema.shape.anomalyTrigger.partial().optional(),
+  materialityGate: macroHarnessConfigSchema.shape.materialityGate.partial().optional(),
+  providers: macroHarnessConfigSchema.shape.providers.partial().optional(),
+  webResearch: macroHarnessConfigSchema.shape.webResearch.partial().optional(),
+  valuationOverrides: macroHarnessConfigSchema.shape.valuationOverrides.partial().optional(),
+});

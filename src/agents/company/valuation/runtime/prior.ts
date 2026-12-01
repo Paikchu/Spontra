@@ -1,5 +1,6 @@
 import { VALUATION_HORIZON_MONTHS } from "../contract.ts";
 import type { FactorDistribution, RevenueAnchor } from "../contract.ts";
+import type { MacroValuationPack } from "../../../market/macro/index.ts";
 import { financeLeaseAmount } from "./lease-basis.ts";
 import { rpoRevenueFloor, type CalcRequest, type Lifecycle } from "./calculator.ts";
 import { resolveRpoWindows } from "../../../../foundation/financials/rpo.ts";
@@ -28,6 +29,7 @@ export type PriorInput = {
    * taper. The shape is scaled to the taper's total, so it moves when the history-derived excess is spent, not how much.
    */
   capexShape?: number[] | null;
+  macroPack?: MacroValuationPack | null;
 };
 
 /** Build: capex far above depreciation and the cash flow negative or capex above 30% of revenue. Growth: trailing revenue growth above 15%. Else mature. */
@@ -73,12 +75,14 @@ export function priorRequest(input: PriorInput): CalcRequest | null {
   const marketCap = price ? price * shares : equity ?? null;
   const equityWeight = marketCap && marketCap > 0 ? marketCap / (marketCap + debt) : 0.8;
   const interest = fact("interest_expense_ttm");
-  const costOfDebt = interest && debt > 0 ? Math.min(Math.max(interest / debt, rf), 0.15) : rf + 0.015;
-  const erp = input.equityRiskPremium ?? 0.045;
+  const macroDebtAnchor = input.macroPack?.discountAnchors.effectiveCostOfDebtAnchor ?? null;
+  const costOfDebt = interest && debt > 0 ? Math.min(Math.max(interest / debt, rf), 0.15) : macroDebtAnchor != null ? Math.min(Math.max(macroDebtAnchor, rf), 0.15) : rf + 0.015;
+  const erp = input.equityRiskPremium ?? input.macroPack?.discountAnchors.impliedErp ?? 0.045;
   const costOfEquity = rf + input.beta * erp;
   const r = equityWeight * costOfEquity + (1 - equityWeight) * costOfDebt * (1 - tax);
-  // Terminal growth: nominal growth of the economy at most, and never above 3% without a reason the prior cannot give.
-  const g = Math.min(rf, 0.03, Math.max(growth.median, 0));
+  // Terminal growth: anchored to dynamic macro long-run nominal growth ceiling (fallback 3%).
+  const nominalCeiling = input.macroPack?.growthAnchors.longRunNominalGrowth ?? 0.03;
+  const g = Math.min(rf, nominalCeiling, Math.max(growth.median, 0));
   const capexRatio = input.distributions.find(d => d.factor === "capexToRevenue")?.median ?? 0.05;
   const salesToCapital = Math.min(Math.max(1 / Math.max(capexRatio * 4, 0.05), 0.5), 6);
   const roic = input.diagnostics.find(m => m.key === "roic")?.value ?? null;

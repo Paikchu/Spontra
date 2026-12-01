@@ -13,7 +13,7 @@ import type { Section } from "./business-view-admin";
 const groups = [
   { title: "App", items: [["valuation", TagPrice], ["stream", Activity], ["business", ChartLine], ["financials", FileContent]] },
   { title: "公司工具", items: [["company", Building], ["l1", FolderFiles], ["benchmark", CheckListSquare]] },
-  { title: "全局管理", items: [["directory", Settings], ["models", Cpu], ["capitalFlow", Coins], ["messages", Bell]] },
+  { title: "全局管理", items: [["directory", Settings], ["models", Cpu], ["capitalFlow", Coins], ["macro", ChartLine], ["messages", Bell]] },
 ] as const;
 
 export function AdminMobileNavigation() {

@@ -6,6 +6,7 @@ import { getCompanyRevisions } from "./services/company/revisions.ts";
 import { getMarketDaily, getPublicValuation } from "./services/company/valuation.ts";
 import { getHomeDigest, getPublicHomeDigest } from "./services/home.ts";
 import { getPublicCapitalFlowSeries, getPublicCapitalFlowStage, type CapitalFlowSeriesRange } from "./services/market/capital-flow.ts";
+import { getPublicMacroSeries, getPublicMacroStage, getPublicMacroValuationPack, type MacroSeriesRange } from "./services/market/macro.ts";
 import { getMarketResearch, listMarketResearch } from "./services/market/research.ts";
 import { getArtifactPreview } from "./services/preview.ts";
 import { readUserProfile, updateUserDisplayName, updateUserWatchlist } from "./services/user/profile.ts";
@@ -53,6 +54,11 @@ export function createSpontraInterface(env: InterfaceReadEnv) {
       capitalFlow: {
         getStage: (locale: Locale | null = null) => getPublicCapitalFlowStage(env, locale),
         getSeries: (seriesId: string, range?: CapitalFlowSeriesRange) => getPublicCapitalFlowSeries(env, seriesId, range),
+      },
+      macro: {
+        getStage: (locale: Locale | null = null) => getPublicMacroStage(env, locale),
+        getSeries: (seriesId: string, range?: MacroSeriesRange) => getPublicMacroSeries(env, seriesId, range),
+        getValuationPack: () => getPublicMacroValuationPack(env),
       },
     },
     user: {

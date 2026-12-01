@@ -440,6 +440,40 @@ export type ValuationModelResult = {
   impliedFrontier?: ImpliedFrontierPoint[];
   sensitivityGrid?: SensitivityGrid | null;
   valuationBridge?: ValuationBridge | null;
+  /** valuation.calc.v14: frozen MacroValuationPack anchors and deterministic macro stress shocks applied to the base DCF. */
+  macroAnchors?: ValuationMacroAnchors;
+  macroStressTests?: ValuationMacroStressResult[];
+};
+
+export type ValuationMacroAnchors = {
+  snapshotId: string;
+  asOf: string;
+  regime: string;
+  materialAnchorHash: string;
+  riskFree10y: number | null;
+  realRate10y: number | null;
+  breakeven10y: number | null;
+  impliedErp: number;
+  erpSource: "deterministic_macro" | "researched_override" | "fallback";
+  igOasBps: number | null;
+  bbbOasBps: number | null;
+  hyOasBps: number | null;
+  longRunNominalGrowth: number;
+  terminalGrowthCeiling: number;
+  effectiveCostOfDebtAnchor: number | null;
+  waccSpreadSignal: "tightening" | "neutral" | "widening";
+};
+
+export type ValuationMacroStressResult = {
+  id: string;
+  labelEn: string;
+  labelZh: string;
+  rfDeltaBps: number;
+  erpDeltaBps: number;
+  growthDeltaBps: number;
+  stressedWacc: number;
+  stressedPerShare: number;
+  changePercent: number;
 };
 
 export type ValuationDimension = {

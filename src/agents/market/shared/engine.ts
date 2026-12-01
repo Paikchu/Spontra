@@ -1,7 +1,7 @@
 import { researchSearch } from "../../../ai/web-search/research-search.ts";
 import { publicSourceRevision } from "./evidence.ts";
 import { z } from "zod";
-import type { PublicResearchDraft, ResearchReview, ResearchClaim, SourceSnapshot, Observation } from "./contract.ts";
+import type { PublicReportVersion, PublicResearchDraft, ResearchReview, ResearchClaim, SourceSnapshot, Observation } from "./contract.ts";
 import { publicClaimUsable, validatePublicResearchDraft } from "./runtime.ts";
 import { publicResearchDraftSchema, researchDependencySchema, sourceSnapshotSchema } from "./schema.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
@@ -16,7 +16,7 @@ import { readFilingMarkdown, readFilingTable, sourceText } from "../../../founda
 import type { MaterialRef } from "../../../foundation/filing-material/contract.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import { withRuns, type RunStub } from "../../../ai/durable-runs/binding.ts";
-import { readPublicResearch, readPublicResearchDraft, savePublicResearchDraft, reviewPublicResearch, publishPublicResearch } from "./store.ts";
+import { affectedPublicResearchCompanies, readPublicResearch, readPublicResearchDraft, savePublicResearchDraft, reviewPublicResearch, publishPublicResearch } from "./store.ts";
 import { publicResearchCheckpoint, readStoppedPublicResearchCheckpoint, savePublicResearchCheckpoint, type PublicResearchStage } from "./checkpoint.ts";
 
 export type MarketResearchStrategy = {
@@ -30,8 +30,12 @@ export type MarketResearchStrategy = {
   extraTools?: (ctx: { env: AnalysisEnv; run: PublicResearchRunSpec; stage: PublicResearchStage; state: State }) => AnyTool<State>[];
   freezeExtra?: (env: AnalysisEnv, input: PublicResearchRunInput) => Promise<Record<string, unknown>>;
   onBeforeAutoPublish?: (env: AnalysisEnv, draft: PublicResearchDraft, version: string) => Promise<void>;
+  beforePublishPolicy?: (env: AnalysisEnv, draft: PublicResearchDraft, version: string) => Promise<{ skipDownstreamInvalidation?: boolean; invalidateClaimIds?: string[] } | void>;
+  onAfterAutoPublish?: (env: AnalysisEnv, published: PublicReportVersion, draft: PublicResearchDraft, context: { skipDownstreamInvalidation: boolean; affectedTickers: string[] }) => Promise<void>;
   validateDraft?: (draft: PublicResearchDraft) => void;
 };
+
+export type PublicResearchLoopState = State;
 
 export type MarketResearchStrategies = Record<"macro" | "industry" | "capital-flow", MarketResearchStrategy>;
 
@@ -405,8 +409,16 @@ export async function executePublicResearchRun(spec: PublicResearchRunSpec, step
       try {
         if (finalReview.issues.length) throw new Error("Independent review still has unresolved issues");
         await reviewPublicResearch(env, run.reportId, saved.version, { mode: "automatic", reviewer: `${run.runId}:independent`, reviewedAt: completedAt, authorRunId: finalDraft.authorRunId, claimChecks: finalReview.claimChecks, conclusion: "approved", notes: "Independent counter-evidence review of this exact draft passed; source/data/time validation enforced before publication." });
+        const publishPolicy = await strategies?.[run.type].beforePublishPolicy?.(env, finalDraft, saved.version);
         await strategies?.[run.type].onBeforeAutoPublish?.(env, finalDraft, saved.version);
-        await publishPublicResearch(env, run.reportId, saved.version, publicationBase);
+        const published = await publishPublicResearch(env, run.reportId, saved.version, publicationBase, completedAt, publishPolicy ?? undefined);
+        const affectedTickers = publishPolicy?.skipDownstreamInvalidation || !env.DB
+          ? []
+          : await affectedPublicResearchCompanies(env.DB, run.reportId, saved.version, publishPolicy?.invalidateClaimIds ?? []);
+        await strategies?.[run.type].onAfterAutoPublish?.(env, published, finalDraft, {
+          skipDownstreamInvalidation: Boolean(publishPolicy?.skipDownstreamInvalidation),
+          affectedTickers,
+        });
         state = "published";
       } catch (failure) { state = "review_failed"; error = failure instanceof Error ? failure.message : String(failure); }
     }

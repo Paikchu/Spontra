@@ -1,4 +1,5 @@
-import { DIMENSION_WEIGHTS, EXTENDED_SCENARIO_KEYS, SCENARIO_KEYS, VALUATION_DIMENSIONS, VALUATION_METHODS, type CapitalPlan, type DriverPath, type Confidence, type ConsensusNote, type ConsensusTarget, type DiscountRate, type ForwardRoll, type EquityBridge, type FactorDistribution, type FairValueBasis, type FairValueRange, type ImpliedFrontierPoint, type NormalCaseInput, type NormalCaseResult, type ImpliedPath, type InputCheck, type InputVerification, type Judgement, type ManagementComparison, type ManagementScenario, type ManagementTargetSet, type MethodValuation, type MethodWeightJudgement, type MethodWeights, type ModelDrivers, type MultipleQuartiles, type PeerMultiples, type PeerSelectionBasis, type RevenueAnchor, type SanityGate, type ScenarioAssumptions, type ScenarioEntry, type ScenarioKey, type ScenarioProbabilities, type ScenarioResult, type ScenarioValuation, type SegmentResult, type SegmentYearRow, type Sensitivity, type SensitivityGrid, type ShareCount, type SharePath, type Triangulation, type ValuationDimension, type ValuationMethodKey, type ValuationModelResult, type ValuationModelType, type ValuationRange, type ValuationVerdict, type YearRow } from "../contract.ts";
+import { DIMENSION_WEIGHTS, EXTENDED_SCENARIO_KEYS, SCENARIO_KEYS, VALUATION_DIMENSIONS, VALUATION_METHODS, type CapitalPlan, type DriverPath, type Confidence, type ConsensusNote, type ConsensusTarget, type DiscountRate, type ForwardRoll, type EquityBridge, type FactorDistribution, type FairValueBasis, type FairValueRange, type ImpliedFrontierPoint, type NormalCaseInput, type NormalCaseResult, type ImpliedPath, type InputCheck, type InputVerification, type Judgement, type ManagementComparison, type ManagementScenario, type ManagementTargetSet, type MethodValuation, type MethodWeightJudgement, type MethodWeights, type ModelDrivers, type MultipleQuartiles, type PeerMultiples, type PeerSelectionBasis, type RevenueAnchor, type SanityGate, type ScenarioAssumptions, type ScenarioEntry, type ScenarioKey, type ScenarioProbabilities, type ScenarioResult, type ScenarioValuation, type SegmentResult, type SegmentYearRow, type Sensitivity, type SensitivityGrid, type ShareCount, type SharePath, type Triangulation, type ValuationDimension, type ValuationMacroAnchors, type ValuationMacroStressResult, type ValuationMethodKey, type ValuationModelResult, type ValuationModelType, type ValuationRange, type ValuationVerdict, type YearRow } from "../contract.ts";
+import type { MacroValuationPack } from "../../../market/macro/index.ts";
 import { managementComparisonRows, managementDrivers, managementFactsOf, managementGate, managementRequest } from "./management.ts";
 import { weightedQuantile } from "./peers.ts";
 import { financeLeaseAmount, missingFinancingFactIds } from "./lease-basis.ts";
@@ -7,7 +8,7 @@ import { financeLeaseAmount, missingFinancingFactIds } from "./lease-basis.ts";
  * The deterministic valuation calculator. Every amount a report shows comes from here; the model supplies inputs and reasons. Nothing is rounded until it
  * is displayed. Invalid inputs are rejected with a `ValuationCalcError` rather than producing NaN, Infinity or a made-up figure.
  */
-export const CALCULATOR_VERSION = "valuation.calc.v13";
+export const CALCULATOR_VERSION = "valuation.calc.v14";
 /** The default horizon; an fcff path may run `MIN_FORECAST_YEARS`–`MAX_FORECAST_YEARS` years. */
 export const FORECAST_YEARS = 5;
 export const MIN_FORECAST_YEARS = 5, MAX_FORECAST_YEARS = 10;
@@ -99,6 +100,8 @@ export type CalcContext = {
   managementComparison?: Judgement | null;
   /** Why no consensus target could be cited, or where it came from. */
   consensusNote?: ConsensusNote | null;
+  /** Frozen macro valuation anchor pack supplying discount baseline, terminal growth ceiling & stress shocks. */
+  macroPack?: MacroValuationPack | null;
 };
 export type Lifecycle = "build" | "growth" | "mature";
 
@@ -545,12 +548,91 @@ export function calculateValuation(request: CalcRequest): ValuationModelResult {
   const judgedWeights = methodWeightJudgements(c.methodWeights ?? null);
   // The published figures are rolled to the horizon before the gates, so a consensus target (itself a 12-month figure) is compared with the published base.
   const rolled = rollForward({ ...result, scenarios: results, range: weightedRange, methods, triangulation, managementScenario: management }, request.horizonMonths ?? 0, r);
-  const gates = sanityGates({ result: rolled, riskFree: c.riskFree ?? null, anchor: c.anchor ?? null, consensus: c.consensus ?? null, consensusNote, triangulation: rolled.triangulation ?? null, methods: rolled.methods ?? null, verification, impliedMultiple, multipleHistory, peers: c.peers ?? null, management: managementGateRow });
+  const gates = sanityGates({ result: rolled, riskFree: c.riskFree ?? null, anchor: c.anchor ?? null, consensus: c.consensus ?? null, consensusNote, triangulation: rolled.triangulation ?? null, methods: rolled.methods ?? null, verification, impliedMultiple, multipleHistory, peers: c.peers ?? null, management: managementGateRow, macroPack: c.macroPack ?? null });
+  const macroAnchors = macroAnchorsOf(c.macroPack);
+  const macroStressTests = macroStressTestsOf(request, rolled.scenarios.base.result.perShare, r, shares.economic, c.macroPack);
   if (appliedMethodCount(triangulation) < 2) limitations.push("No forward-multiple cross-check: fewer than two valuation methods have usable values and positive weights.");
   if (forward.some(m => m.base != null)) limitations.push("The range weighs each scenario's DCF with the forward multiples on its own path at the judged weights; the sensitivities, the terminal share and the market-implied growth are on the base DCF alone.");
   if (request.horizonMonths) limitations.push(`Every per-share value is ${request.horizonMonths} months forward: the present value rolled at the discount rate; dividends and buybacks within the period are not deducted.`);
   return withFairValueRange(request, finiteResult({ ...rolled, limitations, gates, anchors: { revenue: c.anchor ?? null }, verification, peers: c.peers ?? null, consensus: c.consensus ?? null,
-    ...(judgedWeights ? { methodWeights: judgedWeights } : {}), ...(judged ? { scenarioProbabilities: judged } : {}), managementComparison, consensusNote }, "valuation result"));
+    ...(judgedWeights ? { methodWeights: judgedWeights } : {}), ...(judged ? { scenarioProbabilities: judged } : {}), managementComparison, consensusNote,
+    ...(macroAnchors ? { macroAnchors } : {}), ...(macroStressTests?.length ? { macroStressTests } : {}) }, "valuation result"));
+}
+
+function macroAnchorsOf(macroPack: MacroValuationPack | null | undefined): ValuationMacroAnchors | undefined {
+  if (!macroPack) return undefined;
+  return {
+    snapshotId: macroPack.snapshotId,
+    asOf: macroPack.asOf,
+    regime: macroPack.regime,
+    materialAnchorHash: macroPack.materialAnchorHash,
+    riskFree10y: macroPack.discountAnchors.riskFree10y,
+    realRate10y: macroPack.discountAnchors.realRate10y,
+    breakeven10y: macroPack.discountAnchors.breakeven10y,
+    impliedErp: macroPack.discountAnchors.impliedErp,
+    erpSource: macroPack.discountAnchors.erpSource,
+    igOasBps: macroPack.discountAnchors.igOasBps,
+    bbbOasBps: macroPack.discountAnchors.bbbOasBps,
+    hyOasBps: macroPack.discountAnchors.hyOasBps,
+    longRunNominalGrowth: macroPack.growthAnchors.longRunNominalGrowth,
+    terminalGrowthCeiling: macroPack.growthAnchors.terminalGrowthCeiling,
+    effectiveCostOfDebtAnchor: macroPack.discountAnchors.effectiveCostOfDebtAnchor,
+    waccSpreadSignal: macroPack.discountAnchors.waccSpreadSignal,
+  };
+}
+
+function macroStressTestsOf(
+  request: CalcRequest,
+  basePerShare: number,
+  r: number,
+  shares: number,
+  macroPack: MacroValuationPack | null | undefined,
+): ValuationMacroStressResult[] | undefined {
+  if (!macroPack?.stressShocks.length) return undefined;
+  const comps = request.discountRate.components;
+  const beta = comps?.beta ?? 1;
+  const eqWeight = comps?.equityWeight ?? 0.85;
+  const tax = comps?.taxRate ?? 0.21;
+  const horizonYears = (request.horizonMonths ?? 0) / 12;
+  const baseDrivers = request.scenarios.base.drivers;
+  const out: ValuationMacroStressResult[] = [];
+
+  for (const shock of macroPack.stressShocks) {
+    try {
+      const rfShift = shock.rfDeltaBps / 10_000;
+      const erpShift = shock.erpDeltaBps / 10_000;
+      const debtSpreadShift = (shock.hyOasDeltaBps * 0.4) / 10_000;
+      const keShift = rfShift + beta * erpShift;
+      const kdAfterTaxShift = (rfShift + debtSpreadShift) * (1 - tax);
+      const stressedWacc = Math.max(0.04, Math.min(0.25, r + eqWeight * keShift + (1 - eqWeight) * kdAfterTaxShift));
+
+      const stressedDrivers: ModelDrivers = "terminalGrowth" in baseDrivers
+        ? {
+          ...baseDrivers,
+          terminalGrowth: Math.max(-0.01, Math.min(stressedWacc - 0.005, baseDrivers.terminalGrowth + shock.growthDeltaBps / 10_000)),
+        }
+        : baseDrivers;
+
+      const evalResult = evaluateScenario(stressedDrivers, stressedWacc, shares, request.bridge, { midYear: request.midYear === true });
+      const rolledPerShare = horizonYears > 0 ? evalResult.perShare * Math.pow(1 + stressedWacc, horizonYears) : evalResult.perShare;
+      const changePercent = Math.abs(basePerShare) > 1e-6 ? ((rolledPerShare - basePerShare) / Math.abs(basePerShare)) * 100 : 0;
+
+      out.push({
+        id: shock.id,
+        labelEn: shock.labelEn,
+        labelZh: shock.labelZh,
+        rfDeltaBps: shock.rfDeltaBps,
+        erpDeltaBps: shock.erpDeltaBps,
+        growthDeltaBps: shock.growthDeltaBps,
+        stressedWacc: Math.round(stressedWacc * 100_000) / 100_000,
+        stressedPerShare: Math.round(rolledPerShare * 100) / 100,
+        changePercent: Math.round(changePercent * 10) / 10,
+      });
+    } catch {
+      // Skip individual shock if driver constraints disallow stress excursion
+    }
+  }
+  return out;
 }
 
 /** Evaluate the normal bounds with the same economics as the base, without adding them to the probability distribution. */
@@ -928,7 +1010,7 @@ export function verifyCitedInputs(request: CalcRequest, facts: Array<{ id: strin
 }
 
 /** The gates: fails reject the calculation inside the tool, flags annotate the report. */
-export function sanityGates(input: { result: ValuationModelResult; riskFree: number | null; anchor: RevenueAnchor | null; consensus: ConsensusTarget | null; consensusNote?: ConsensusNote | null; triangulation: Triangulation | null; methods?: MethodValuation[] | null; verification: InputVerification | null; impliedMultiple: number | null; multipleHistory: FactorDistribution | null; peers: PeerMultiples | null; management?: SanityGate | null }): SanityGate[] {
+export function sanityGates(input: { result: ValuationModelResult; riskFree: number | null; anchor: RevenueAnchor | null; consensus: ConsensusTarget | null; consensusNote?: ConsensusNote | null; triangulation: Triangulation | null; methods?: MethodValuation[] | null; verification: InputVerification | null; impliedMultiple: number | null; multipleHistory: FactorDistribution | null; peers: PeerMultiples | null; management?: SanityGate | null; macroPack?: MacroValuationPack | null }): SanityGate[] {
   const { result } = input;
   const gates: SanityGate[] = [];
   const gate = (key: string, status: SanityGate["status"], detail: string, value: number | null = null, limit: number | null = null) => gates.push({ key, status, detail, value, limit });
@@ -938,8 +1020,9 @@ export function sanityGates(input: { result: ValuationModelResult; riskFree: num
   gate("non_negative_scenarios", negative.length ? "flag" : "pass", negative.length ? `${negative.join(", ")} raw residual equity value is negative: preserve the modeled shortfall and review funding and claim coverage; this is not a negative tradable share price` : "every scenario is non-negative", negative.length ? Math.min(result.scenarios[negative[0]!].result.perShare, result.scenarios[negative[0]!].valuation?.perShare ?? 0) : null, 0);
   const g = "terminalGrowth" in result.scenarios.base.drivers ? result.scenarios.base.drivers.terminalGrowth : null;
   if (g != null) {
+    const dynamicCeiling = Math.max(TERMINAL_GROWTH_FLAG, input.macroPack?.growthAnchors.terminalGrowthCeiling ?? TERMINAL_GROWTH_FLAG);
     const aboveRf = input.riskFree != null && g > input.riskFree + 1e-9;
-    gate("terminal_growth", aboveRf ? "fail" : g > TERMINAL_GROWTH_FLAG + 1e-9 ? "flag" : "pass", aboveRf ? `terminal growth ${(g * 100).toFixed(1)}% exceeds the risk-free rate ${(input.riskFree! * 100).toFixed(1)}%` : g > TERMINAL_GROWTH_FLAG ? `terminal growth ${(g * 100).toFixed(1)}% is above the usual 2–3%; the narrative must say why` : `terminal growth ${(g * 100).toFixed(1)}%`, g, aboveRf ? input.riskFree : TERMINAL_GROWTH_FLAG);
+    gate("terminal_growth", aboveRf ? "fail" : g > dynamicCeiling + 1e-9 ? "flag" : "pass", aboveRf ? `terminal growth ${(g * 100).toFixed(1)}% exceeds the risk-free rate ${(input.riskFree! * 100).toFixed(1)}%` : g > dynamicCeiling ? `terminal growth ${(g * 100).toFixed(1)}% exceeds the macro nominal growth ceiling ${(dynamicCeiling * 100).toFixed(1)}%; the narrative must say why` : `terminal growth ${(g * 100).toFixed(1)}%`, g, aboveRf ? input.riskFree : dynamicCeiling);
   }
   if (input.verification?.checks.some(c => c.field === "lease_classification")) gate("lease_classification", "flag", input.verification.checks.find(c => c.field === "lease_classification")!.detail);
   if (input.verification) gate("cited_inputs", input.verification.ok ? (input.verification.checks.some(c => c.status === "flag") ? "flag" : "pass") : "fail", input.verification.checks.filter(c => c.status !== "pass").map(c => c.detail).join("; ") || "cited inputs match the registered facts");

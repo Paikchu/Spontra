@@ -6,6 +6,7 @@ import { BusinessSegments } from "./business-segments";
 import { AiKindPanel } from "./ai-runs";
 import { AiModels } from "./ai-models";
 import { CapitalFlowAdmin } from "./capital-flow-admin";
+import { MacroAdmin } from "./macro-admin";
 import { FinancialMaintenance } from "./financial-maintenance";
 import { AdminInbox, useInbox } from "./admin-messages";
 import { FilingMaterials } from "./filing-materials";
@@ -15,7 +16,7 @@ import { CompanyReports } from "./company-reports";
 import { AppBusiness, AppStatements, AppStream, AppValuation } from "./app-publications";
 import { addressTicker } from "./address-ticker";
 
-export type Section = "valuation" | "stream" | "business" | "financials" | "company" | "l1" | "benchmark" | "directory" | "models" | "capitalFlow" | "messages";
+export type Section = "valuation" | "stream" | "business" | "financials" | "company" | "l1" | "benchmark" | "directory" | "models" | "capitalFlow" | "macro" | "messages";
 type Page = { path: string; title: string; global?: true };
 const PAGES: Record<Section, Page> = {
   valuation: { path: "/admin/valuation", title: "估值" },
@@ -28,6 +29,7 @@ const PAGES: Record<Section, Page> = {
   directory: { path: "/admin/directory", title: "数据与生成控制", global: true },
   models: { path: "/admin/models", title: "模型配置", global: true },
   capitalFlow: { path: "/admin/capital-flow", title: "资金面与研究", global: true },
+  macro: { path: "/admin/macro", title: "宏观与估值锚", global: true },
   messages: { path: "/admin/messages", title: "消息与运维", global: true },
 };
 export const THEME_KEY = "businessview-admin-theme";
@@ -87,6 +89,7 @@ export function BusinessViewAdmin() {
       : section === "directory" ? <BusinessMapCompanies {...auth} onOpenCompany={symbol => go("company", symbol)}/>
       : section === "models" ? <AiModels {...auth}/>
       : section === "capitalFlow" ? <CapitalFlowAdmin {...auth}/>
+      : section === "macro" ? <MacroAdmin {...auth}/>
       : <AdminInbox inbox={inbox} read={read} onOpen={symbol => go("company", symbol)}/>;
   }
   return <SidebarProvider className="report-admin bg-background text-foreground" mobileBreakpoint={767} persistState={false} keyboardShortcut={null}>

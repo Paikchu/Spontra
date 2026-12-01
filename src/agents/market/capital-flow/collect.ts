@@ -2,6 +2,7 @@ import { withRuns } from "../../../ai/durable-runs/binding.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { freezePublicResearchInput, type PublicResearchRunInput } from "../shared/engine.ts";
+import { listPublicResearch, readPublicResearch } from "../shared/store.ts";
 import { getCatalogSeries } from "./catalog.ts";
 import { computePointMetrics, synthesizeDerivedSeries } from "./compute.ts";
 import type { CapitalFlowPillar, CapitalFlowSyncResult } from "./contract.ts";
@@ -270,6 +271,25 @@ export async function triggerCapitalFlowResearchRun(
     input.question ??
     `Produce an institutional 6-pillar capital-flow & liquidity research stage as of ${asOf}. Combine Track 1 frozen ledger data (liquidity plumbing, OFR FICC/Form PF, CFTC TFF, sector rotation, commodities, DefiLlama stablecoins, internal SEC corporate flows) with Track 2 live web intelligence (GS/MS Prime Book leverage, BofA FMS/Flow Show, CTA/Vol-Control positioning, FINRA margin, NAAIM, SPX dealer gamma GEX, spot crypto ETF flows, TIC/ICI flows). Render a declarative stageSpec compliant with harness config v${harness.version}.`;
 
+  let macroDependencies: PublicResearchRunInput["dependencies"] = [];
+  try {
+    const publishedMacros = await listPublicResearch(env, { type: "macro" });
+    const latestMacro = publishedMacros.reports[0];
+    if (latestMacro?.reportId && latestMacro?.version) {
+      const readMacro = await readPublicResearch(env, latestMacro.reportId, { version: latestMacro.version });
+      const claimIds = (readMacro.report?.claims ?? []).slice(0, 6).map(c => c.id);
+      if (claimIds.length) {
+        macroDependencies = claimIds.map(claimId => ({
+          reportId: latestMacro.reportId,
+          version: latestMacro.version,
+          claimId,
+        }));
+      }
+    }
+  } catch {
+    macroDependencies = [];
+  }
+
   const runInput: PublicResearchRunInput = {
     reportId: input.reportId,
     type: "capital-flow",
@@ -290,7 +310,7 @@ export async function triggerCapitalFlowResearchRun(
     sourceUrls: [],
     allowedDomains: harness.config.webResearch.allowedDomains,
     filings: [],
-    dependencies: [],
+    dependencies: macroDependencies,
   };
 
   const runner = (withRuns(env) as AnalysisEnv & { PUBLIC_RESEARCH_WORKFLOW?: WorkflowRunnerBinding }).PUBLIC_RESEARCH_WORKFLOW;

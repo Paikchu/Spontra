@@ -1,14 +1,176 @@
-import { listPublicResearch, readPublicResearch, type PublicResearchEnv } from "../shared/store.ts";
 import type { PublicResearchList, PublicResearchRead } from "../shared/contract.ts";
+import { listPublicResearch, readPublicResearch, type PublicResearchEnv } from "../shared/store.ts";
+import type {
+  MacroAdminStatusResponse,
+  MacroRegime,
+  MacroSeriesDetailResponse,
+  MacroValuationPack,
+} from "./contract.ts";
+import {
+  buildAndFreezeMacroLedger,
+  readFrozenMacroLedger,
+  readLatestMacroValuationPack,
+  type MacroSnapshotEnv,
+} from "./snapshot.ts";
+import { compileMacroStage } from "./stage/compile.ts";
+import type { MacroStageResponse, MacroStageSpec } from "./stage/contract.ts";
+import {
+  ensureMacroSeriesCatalogSeeded,
+  listMacroSeriesRows,
+  listRecentMacroSyncRuns,
+  readLatestMacroSnapshotRecord,
+  readMacroHarnessConfig,
+  readMacroSeriesDetail,
+} from "./store.ts";
 
 export async function listMacroReports(env: PublicResearchEnv, options: { asOf?: string } = {}): Promise<PublicResearchList> {
   return listPublicResearch(env, { type: "macro", asOf: options.asOf });
 }
 
-export async function readMacroReport(env: PublicResearchEnv, reportId: string, options: { version?: string; asOf?: string } = {}): Promise<PublicResearchRead> {
+export async function readMacroReport(
+  env: PublicResearchEnv,
+  reportId: string,
+  options: { version?: string; asOf?: string } = {},
+): Promise<PublicResearchRead> {
   const result = await readPublicResearch(env, reportId, options);
   if (result.report && result.report.type !== "macro") {
     return { status: "unavailable", report: null, history: [], reason: "type_mismatch" };
   }
   return result;
+}
+
+function normalizeLang(raw?: string | null): "zh" | "en" {
+  return raw?.toLowerCase().startsWith("en") ? "en" : "zh";
+}
+
+function requireSnapEnv(env: { DB?: D1Database; SEC_FILINGS: MacroSnapshotEnv["SEC_FILINGS"] }): MacroSnapshotEnv {
+  if (!env.DB) throw new Error("Macro D1 database binding is missing.");
+  return { DB: env.DB, SEC_FILINGS: env.SEC_FILINGS };
+}
+
+export async function readCompiledMacroStage(
+  env: { DB?: D1Database; SEC_FILINGS: MacroSnapshotEnv["SEC_FILINGS"] },
+  rawLang?: string | null,
+): Promise<MacroStageResponse> {
+  const lang = normalizeLang(rawLang);
+  const sEnv = requireSnapEnv(env);
+  await ensureMacroSeriesCatalogSeeded(sEnv.DB);
+
+  const publishedList = await listPublicResearch(sEnv, { type: "macro" });
+  const latestPublished = publishedList.reports[0];
+
+  let ledger = await readFrozenMacroLedger(sEnv);
+  if (!ledger) {
+    ledger = await buildAndFreezeMacroLedger(sEnv);
+  }
+
+  if (latestPublished) {
+    const readRes = await readPublicResearch(sEnv, latestPublished.reportId, {
+      version: latestPublished.version,
+    });
+    const report = readRes.report;
+
+    let boundSpec: MacroStageSpec | null = null;
+    const snapRow = await sEnv.DB.prepare(
+      `SELECT snapshot_id, stage_r2_key FROM macro_snapshots
+       WHERE stage_report_id = ? AND stage_version = ?
+       ORDER BY created_at DESC LIMIT 1`,
+    ).bind(latestPublished.reportId, latestPublished.version).first<{ snapshot_id: string; stage_r2_key: string | null }>();
+
+    if (snapRow?.stage_r2_key) {
+      const obj = await sEnv.SEC_FILINGS.get(snapRow.stage_r2_key);
+      if (obj) {
+        try {
+          const parsed = JSON.parse(await obj.text()) as { stageSpec?: MacroStageSpec; snapshotId?: string };
+          if (parsed.stageSpec) boundSpec = parsed.stageSpec;
+          if (parsed.snapshotId) {
+            const matchedLedger = await readFrozenMacroLedger(sEnv, parsed.snapshotId);
+            if (matchedLedger) ledger = matchedLedger;
+          }
+        } catch {
+          boundSpec = null;
+        }
+      }
+    }
+
+    return compileMacroStage({
+      lang,
+      mode: "compiled_report",
+      ledger,
+      spec: boundSpec,
+      draft: report,
+      reportMeta: {
+        reportId: latestPublished.reportId,
+        version: latestPublished.version,
+        publishedAt: report?.publishedAt ?? latestPublished.publishedAt ?? ledger.summary.createdAt,
+        headline: report?.title ?? latestPublished.title,
+        summary: report?.summary ?? ledger.summary.pillarScores.growth.headlineZh,
+        approvedBy: report?.review.reviewer ?? "independent-review",
+        revisionNote: report?.review.notes ?? "",
+      },
+    });
+  }
+
+  return compileMacroStage({
+    lang,
+    mode: "telemetry_only",
+    ledger,
+  });
+}
+
+export async function readMacroSeriesChartDetail(
+  env: { DB?: D1Database },
+  seriesId: string,
+  range: "1m" | "3m" | "1y" | "3y" = "3m",
+): Promise<MacroSeriesDetailResponse | null> {
+  if (!env.DB) throw new Error("Macro D1 database binding is missing.");
+  await ensureMacroSeriesCatalogSeeded(env.DB);
+  return readMacroSeriesDetail(env.DB, seriesId, range);
+}
+
+export async function readCurrentMacroValuationPack(
+  env: { DB?: D1Database; SEC_FILINGS: MacroSnapshotEnv["SEC_FILINGS"] },
+): Promise<MacroValuationPack> {
+  const sEnv = requireSnapEnv(env);
+  await ensureMacroSeriesCatalogSeeded(sEnv.DB);
+  const existing = await readLatestMacroValuationPack(sEnv.DB);
+  if (existing) return existing;
+  const frozen = await buildAndFreezeMacroLedger(sEnv);
+  return frozen.valuationPack;
+}
+
+export async function readMacroAdminStatus(env: { DB?: D1Database; SEC_FILINGS: MacroSnapshotEnv["SEC_FILINGS"] }): Promise<MacroAdminStatusResponse> {
+  const sEnv = requireSnapEnv(env);
+  await ensureMacroSeriesCatalogSeeded(sEnv.DB);
+  const [config, latestSnapshotRec, series, recentRuns, published] = await Promise.all([
+    readMacroHarnessConfig(sEnv.DB),
+    readLatestMacroSnapshotRecord(sEnv.DB),
+    listMacroSeriesRows(sEnv.DB),
+    listRecentMacroSyncRuns(sEnv.DB, 12),
+    listPublicResearch(sEnv, { type: "macro" }),
+  ]);
+
+  const firstPublished = published.reports[0];
+  const latestReport: MacroAdminStatusResponse["latestReport"] = firstPublished
+    ? {
+      reportId: firstPublished.reportId,
+      currentVersion: firstPublished.version,
+      latestVersion: firstPublished.version,
+      latestState: firstPublished.freshnessStatus,
+      updatedAt: firstPublished.publishedAt,
+    }
+    : null;
+
+  return {
+    config,
+    latestSnapshot: latestSnapshotRec?.summary ?? null,
+    valuationPack: latestSnapshotRec?.valuationPack ?? null,
+    series,
+    recentRuns,
+    latestReport,
+  };
+}
+
+export function macroRegimeOrder(): MacroRegime[] {
+  return ["goldilocks", "reflation", "stagflation", "recession_risk", "neutral_transition"];
 }

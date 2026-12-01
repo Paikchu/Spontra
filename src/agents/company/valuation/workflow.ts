@@ -1,6 +1,7 @@
 import { handPolicy } from "../../../ai/pi/hand-tools.ts";
 import { freezeCompanyResearch } from "../../market/shared/index.ts";
 import { PUBLIC_RESEARCH_GUIDE } from "../../market/shared/index.ts";
+import { readLatestMacroValuationPack } from "../../market/macro/index.ts";
 import { valuationPublicResearchTools, valuationPublicResearchGate, valuationPublicDependencies } from "./public-research.ts";
 import { z } from "zod";
 import { modelFor, reasoningFor } from "../../../ai/config.ts";
@@ -24,10 +25,10 @@ import { rpoBuckets, rpoBucketSpan } from "../../../lib/findings-runtime.ts";
 import { buildValuationInput, type ValuationInput } from "./input.ts";
 import { blumeAdjustBeta, fetchBeta, fetchPeerQuotes, fetchReferenceQuote, fetchRiskFreeRate, fetchWeeklyCloses } from "./market.ts";
 import { ValuationStore } from "./store.ts";
-import { ASSUMPTION_TOOLS, CITATION, COMPOSE_TOOLS, RESEARCH_BUDGET, RESEARCH_TOOLS, VALUATION_CASE_TOOLS, excerptOf, factLine, goingConcernOf, impliedThreshold, registerManagementEvidence, valuationTools, type RedTeam, type ValuationState, type FrozenResearchSource, type ValuationCaseKey } from "./tools.ts";
+import { ASSUMPTION_TOOLS, CITATION, COMPOSE_TOOLS, RESEARCH_BUDGET, RESEARCH_TOOLS, VALUATION_CASE_TOOLS, excerptOf, factLine, goingConcernOf, impliedThreshold, registerMacroAnchorEvidence, registerManagementEvidence, valuationTools, type RedTeam, type ValuationState, type FrozenResearchSource, type ValuationCaseKey } from "./tools.ts";
 
 /** Changing the prompts, the tools, the calculator or the publication contract reassesses every switched-on company once. */
-export const VALUATION_VERSION = "valuation.v15";
+export const VALUATION_VERSION = "valuation.v16";
 export type ValuationWorkflowParams = { ticker: string; fingerprint: string };
 const BUDGET = { research: { turns: 24, wallMs: 40 * 60_000 }, researchFinalize: { turns: 8, wallMs: 12 * 60_000 }, configure: { turns: 4, wallMs: 10 * 60_000 }, valuationCase: { turns: 8, wallMs: 15 * 60_000 }, assume: { turns: 12, wallMs: 20 * 60_000 }, revise: { turns: 6, wallMs: 10 * 60_000 }, compose: { turns: 6, wallMs: 12 * 60_000 } };
 const MODEL_BUDGET_MS = 5 * 60_000;
@@ -249,10 +250,14 @@ function openingAssume(state: ValuationState, prior: CalcRequest | null): string
   const evidence = [...state.evidence.values()].slice(0, 28).map(e => `[${e.evidenceId}] ${e.title} › ${e.path ?? ""}: ${excerptOf(e).slice(0, 120)}`).join("\n");
   const rawBeta = state.beta ? (state.beta.rawBeta ?? state.beta.beta) : null;
   const blumeBeta = state.beta ? (state.beta.blumeBeta ?? blumeAdjustBeta(rawBeta!)) : null;
+  const macroAnchorLine = state.macroPack
+    ? `Macro Valuation Pack (${state.macroPack.asOf}, regime=${state.macroPack.regime}, evidence=${state.macroEvidenceIds?.join(", ") || "registered"}): 10Y Rf=${state.macroPack.discountAnchors.riskFree10y != null ? pct(state.macroPack.discountAnchors.riskFree10y) : "n/a"}, Implied ERP=${pct(state.macroPack.discountAnchors.impliedErp)}, BBB OAS=${state.macroPack.discountAnchors.bbbOasBps ?? "n/a"}bps, HY OAS=${state.macroPack.discountAnchors.hyOasBps ?? "n/a"}bps, Long-Run Nominal Growth=${pct(state.macroPack.growthAnchors.longRunNominalGrowth)}, Terminal Ceiling=${pct(state.macroPack.growthAnchors.terminalGrowthCeiling)}.`
+    : "";
   const rates = [
     state.riskFree ? `Risk-free (${state.riskFree.label}, ${state.riskFree.date}): ${pct(state.riskFree.value)}` : "Risk-free rate: none sourced for this currency; give one with a source or treat the rate as an assumption.",
     state.beta ? `Beta: raw ${rawBeta!.toFixed(2)}, Blume-adjusted ${blumeBeta!.toFixed(2)} (0.67×raw + 0.33×1.0) from ${state.beta.observations} weekly returns ${state.beta.from} to ${state.beta.to} against ${state.beta.index}` : "Beta: not estimated (insufficient price history); use a sector beta and say where it comes from.",
-  ].join("\n");
+    macroAnchorLine,
+  ].filter(Boolean).join("\n");
   const facts = input.facts.filter(f => MODEL_FACTS.includes(f.id)).map(factLine).join("\n");
   const dist = input.distributions.filter(d => ["revenueGrowth", "operatingMargin", "capexToRevenue", "fcfMargin"].includes(d.factor)).map(d => `${d.factor}: p25 ${pct(d.p25)} · median ${pct(d.median)} · p75 ${pct(d.p75)} (${d.periods.length} years)`).join("\n");
   const anchor = prior?.context?.anchor;
@@ -380,7 +385,7 @@ export function priorRequest(state: ValuationState): CalcRequest | null {
   const rpo = input.rpo ? { asOf: input.rpo.asOf, total: Number(input.rpo.total), buckets: input.rpo.buckets.map(b => ({ start: b.start, months: b.months, share: b.share == null ? null : Number(b.share) })) } : null;
   const fact = (id: string) => input.facts.find(f => f.id === id)?.value ?? null;
   const build = (capexShape: number[] | null): CalcRequest | null => {
-    const prior = priorOf({ currency: input.currency, facts: input.facts.map(f => ({ id: f.id, value: f.value, unit: f.unit })), distributions: input.distributions, diagnostics: input.diagnostics, rpo, riskFree: state.riskFree?.value ?? null, beta: state.beta?.beta ?? null, price: state.quote?.usable ? state.quote.price : null, capexShape });
+    const prior = priorOf({ currency: input.currency, facts: input.facts.map(f => ({ id: f.id, value: f.value, unit: f.unit })), distributions: input.distributions, diagnostics: input.diagnostics, rpo, riskFree: state.riskFree?.value ?? state.macroPack?.discountAnchors.riskFree10y ?? null, beta: state.beta?.beta ?? null, price: state.quote?.usable ? state.quote.price : null, capexShape, macroPack: state.macroPack ?? null });
     return prior ? { ...prior, context: { ...prior.context, peers: state.peerMultiples, multipleHistory: state.multipleHistory, trailing: { ebitda: fact("ebitda_ttm"), da: fact("da_ttm"), interestExpense: fact("interest_expense_ttm") }, management: input.management, periodEnd: input.financialPeriodEnd } } : null;
   };
   // The cited capex plan times the prior's build capex (peak in any year) as long as the prior still passes every gate; the taper stands otherwise, and without a plan.
@@ -554,7 +559,7 @@ async function assemblePublication(state: ValuationState, now: string, methodVer
     ...[...(redTeamReview.resolutionSummary ?? "").matchAll(CITATION)].map(m => m[0]),
   ] : [];
   const stageLayoutText = (state.composed?.stageLayout?.modules ?? []).flatMap(m => [m.headline ?? "", m.lead ?? ""]).join(" ");
-  const cited = new Set<string>([...dimensions.flatMap(d => [...d.supportingEvidenceIds, ...d.counterEvidenceIds]), ...(calc ? (["bear", "base", "bull"] as const).flatMap(k => calc.scenarios[k].evidenceIds) : []), ...judgementIds, ...fairIds, ...redTeamIds, ...[...`${sections.summary} ${sections.thesis} ${sections.expectationsGap} ${sections.catalysts.join(" ")} ${sections.counterEvidence.join(" ")} ${sections.modelNotes} ${stageLayoutText}`.matchAll(CITATION)].map(m => m[0])]);
+  const cited = new Set<string>([...dimensions.flatMap(d => [...d.supportingEvidenceIds, ...d.counterEvidenceIds]), ...(calc ? (["bear", "base", "bull"] as const).flatMap(k => calc.scenarios[k].evidenceIds) : []), ...(calc?.macroAnchors ? state.macroEvidenceIds ?? [] : []), ...judgementIds, ...fairIds, ...redTeamIds, ...[...`${sections.summary} ${sections.thesis} ${sections.expectationsGap} ${sections.catalysts.join(" ")} ${sections.counterEvidence.join(" ")} ${sections.modelNotes} ${stageLayoutText}`.matchAll(CITATION)].map(m => m[0])]);
   const researchDependencies=valuationPublicDependencies(state);
   for(const dependency of researchDependencies)for(const id of dependency.companyEvidenceIds)cited.add(id);
   const evidence = [...state.evidence.values()].filter(e => cited.has(e.evidenceId)).sort((a, b) => a.evidenceId.localeCompare(b.evidenceId));
@@ -574,16 +579,17 @@ async function assemblePublication(state: ValuationState, now: string, methodVer
 }
 
 export async function researchValuation({ input, market, now, step, env, mode, generatedAt = now, fetcher = fetch, runId }: {
-  input: ValuationInput; market: Pick<ValuationState, "quote" | "riskFree" | "beta" | "peerMultiples" | "multipleHistory">;
+  input: ValuationInput; market: Pick<ValuationState, "quote" | "riskFree" | "beta" | "peerMultiples" | "multipleHistory" | "macroPack">;
   now: string; generatedAt?: string; step: WorkflowStepLike; env: AnalysisEnv; fetcher?: typeof fetch; runId?: string;
   mode: { kind: "live"; generation: number } | { kind: "snapshot"; sources: FrozenResearchSource[] };
 }) {
   const generation = mode.kind === "live" ? mode.generation : null;
   const publicResearch=await step.do("valuation-public-context",()=>freezeCompanyResearch(env,input.ticker,now));
-  const state: ValuationState = { publicResearch, ...(mode.kind === "snapshot" ? { frozenSources: mode.sources } : {}), input, researchAsOf: now, now: generatedAt, quote: market.quote, riskFree: market.riskFree, beta: market.beta, peerMultiples: market.peerMultiples, multipleHistory: market.multipleHistory, evidence: new Map(), hits: [], used: { finds: 0, reads: 0, searches: 0, webReads: 0, transcripts: 0 },
+  const state: ValuationState = { publicResearch, ...(mode.kind === "snapshot" ? { frozenSources: mode.sources } : {}), input, researchAsOf: now, now: generatedAt, quote: market.quote, riskFree: market.riskFree, beta: market.beta, macroPack: market.macroPack ?? null, peerMultiples: market.peerMultiples, multipleHistory: market.multipleHistory, evidence: new Map(), hits: [], used: { finds: 0, reads: 0, searches: 0, webReads: 0, transcripts: 0 },
     dimensions: new Map(), researchDone: false, calc: null, modelGaps: [], insufficient: null, assumptionsDone: false, redTeam: null, redTeamResolution: null, revisedAfterReview: false, composed: null, cancelled: false };
   // Management's cited targets are evidence from the first turn: the research, the scenarios and the report may cite them.
   await registerManagementEvidence(state);
+  await registerMacroAnchorEvidence(state);
   const prior = await step.do("valuation-prior", async () => {
     const request = priorRequest(state);
     if (!request) return null;
@@ -688,8 +694,8 @@ export async function executeValuationWorkflow(params: ValuationWorkflowParams, 
   if (!input || await runFingerprint(input.fingerprint) !== params.fingerprint) return { status: "superseded" as const };
   const market = await step.do("valuation-quote", async () => {
     const at = new Date(now);
-    const [quote, riskFree, beta, closes, peerQuotes] = await Promise.all([fetchReferenceQuote(params.ticker, input.currency, fetcher, at), fetchRiskFreeRate(input.currency, fetcher, at), fetchBeta(params.ticker, input.currency, fetcher, at),
-      fetchWeeklyCloses(params.ticker, fetcher, at), fetchPeerQuotes(input.peers.map(p => p.ticker), input.currency, fetcher, at)]);
+    const [quote, riskFree, beta, closes, peerQuotes, macroPack] = await Promise.all([fetchReferenceQuote(params.ticker, input.currency, fetcher, at), fetchRiskFreeRate(input.currency, fetcher, at), fetchBeta(params.ticker, input.currency, fetcher, at),
+      fetchWeeklyCloses(params.ticker, fetcher, at), fetchPeerQuotes(input.peers.map(p => p.ticker), input.currency, fetcher, at), readLatestMacroValuationPack(db).catch(() => null)]);
     // The peers' multiples at their closes (with quality spread) and the company's own two-year EV/EBITDA range, both frozen with the quote.
     const subjectQuality = {
       revenueGrowthTtm: input.diagnostics.find(d => d.key === "revenueGrowthTtm")?.value ?? null,
@@ -699,7 +705,7 @@ export async function executeValuationWorkflow(params: ValuationWorkflowParams, 
     if (peerMultiples) peerMultiples.notes.push(...input.peerNotes);
     const shares = input.facts.find(f => f.id === "shares_outstanding")?.value ?? input.facts.find(f => f.id === "shares_diluted_weighted")?.value ?? null;
     const multipleHistory = closes && shares ? multipleHistoryOf(closes, shares, input.trailingQuarters) : null;
-    return { quote, riskFree, beta, peerMultiples, multipleHistory };
+    return { quote, riskFree, beta, peerMultiples, multipleHistory, macroPack };
   });
   const researched = await researchValuation({ input, market, now, step, env, mode: { kind: "live", generation }, fetcher, runId });
   if (!researched) return { status: "superseded" as const };

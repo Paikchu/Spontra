@@ -22,6 +22,7 @@ const REVISES: Partial<Record<EventType, readonly MapResource[]>> = {
   "items.published": ["events", "filings"],
   "translations.published": ["company", "findings", "events", "filings", "valuation"],
   "valuation.published": ["valuation"],
+  "macro.published": ["valuation"],
 };
 
 /**

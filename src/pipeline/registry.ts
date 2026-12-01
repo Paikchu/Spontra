@@ -18,6 +18,7 @@ export const EVENT_TYPES = [
   "business.guide.requested", "business.tags.requested", "business.tags.published",
   "peers.published", "content.published", "translations.published",
   "valuation.published",
+  "macro.published",
   "presentation.unresolved",
   "feature.settings",
 ] as const;
@@ -159,6 +160,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   "business.guide.requested": [{ task: "business-guide" }],
   "explainer.published": [{ task: "business-guide" }],
   "tree.published": [{ task: "business-guide" }, { task: "valuation" }],
+  "macro.published": [{ task: "valuation" }],
   "presentation.unresolved": [{ task: "presentation" }],
   // A feature switch changed in the admin: the feature's first task checks whether there is something to write; the map's
   // revisions move so shown or hidden content reaches readers at once.
@@ -182,6 +184,7 @@ export const SOURCES: Record<string, readonly EventType[]> = {
   "invocation": ["task.version_changed"],
   "publication-store": ["content.published"],
   "filing-material-store": ["filing.material.requested"],
+  "public-research": ["macro.published"],
 };
 
 /** Every problem with the graph: a subscription nobody can trigger, an unknown name, or a loop between tasks. */

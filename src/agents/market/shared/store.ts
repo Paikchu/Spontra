@@ -154,7 +154,7 @@ export async function reviewPublicResearch(env: PublicResearchEnv, reportId: str
   validatePublicResearch(draft,review,now);
   await database(env).prepare("UPDATE public_research_versions SET state='reviewed' ,review_json=? WHERE report_id=? AND version=? AND state IN ('draft','reviewing','reviewed')").bind(JSON.stringify(review),reportId,version).run();
 }
-export async function publishPublicResearch(env: PublicResearchEnv, reportId: string, version: string, expectedCurrentVersion: string | null, now = new Date().toISOString()): Promise<PublicReportVersion> {
+export async function publishPublicResearch(env: PublicResearchEnv, reportId: string, version: string, expectedCurrentVersion: string | null, now = new Date().toISOString(), options?: { skipDownstreamInvalidation?: boolean; invalidateClaimIds?: string[] }): Promise<PublicReportVersion> {
   const db=database(env), row=await db.prepare("SELECT * FROM public_research_versions WHERE report_id=? AND version=?").bind(reportId,version).first<VersionRow>();
   if (!row || !row.review_json || !["reviewed","published"].includes(row.state)) throw new Error("Independent review required before publication");
   const draft=await readPublicResearchDraft(env,reportId,version);
@@ -172,7 +172,12 @@ export async function publishPublicResearch(env: PublicResearchEnv, reportId: st
     if (!allowedEdge) throw new Error("Public dependency must flow macro → industry, macro → capital-flow, or industry → capital-flow");
   }
   const previous=expectedCurrentVersion ? await readPublicResearchDraft(env,reportId,expectedCurrentVersion) : null;
-  const changed=previous ? changedPublicClaims(previous,draft) : [];
+  const rawChanged=previous ? changedPublicClaims(previous,draft) : [];
+  const changed=options?.skipDownstreamInvalidation
+    ? []
+    : options?.invalidateClaimIds?.length
+      ? rawChanged.filter(c=>options.invalidateClaimIds!.includes(c))
+      : rawChanged;
   const statements = [
     db.prepare("UPDATE public_research_reports SET current_version=?,freshness='valid',updated_at=? WHERE report_id=? AND current_version IS ?").bind(version,now,reportId,expectedCurrentVersion),
     db.prepare("UPDATE public_research_versions SET state='published',published_at=COALESCE(published_at,?),supersedes=COALESCE(supersedes,?) WHERE report_id=? AND version=? AND EXISTS(SELECT 1 FROM public_research_reports WHERE report_id=? AND current_version=?)").bind(now,expectedCurrentVersion,reportId,version,reportId,version),
@@ -275,7 +280,11 @@ export async function withdrawPublicResearch(env:PublicResearchEnv,reportId:stri
   const body=await readPublicResearchDraft(env,reportId,version);
   const db=database(env);
   const reportMeta=body?{report_type:body.type}:await db.prepare("SELECT report_type FROM public_research_reports WHERE report_id=?").bind(reportId).first<{report_type:string}>();
-  const clearSnapshot=reportMeta?.report_type==="capital-flow"?[db.prepare("UPDATE capital_flow_snapshots SET stage_report_id=NULL,stage_version=NULL,stage_r2_key=NULL WHERE stage_report_id=? AND stage_version=?").bind(reportId,version)]:[];
+  const clearSnapshot=reportMeta?.report_type==="capital-flow"
+    ? [db.prepare("UPDATE capital_flow_snapshots SET stage_report_id=NULL,stage_version=NULL,stage_r2_key=NULL WHERE stage_report_id=? AND stage_version=?").bind(reportId,version)]
+    : reportMeta?.report_type==="macro"
+      ? [db.prepare("UPDATE macro_snapshots SET stage_report_id=NULL,stage_version=NULL,stage_r2_key=NULL WHERE stage_report_id=? AND stage_version=?").bind(reportId,version)]
+      : [];
   await db.batch([
     ...invalidationStatements(db,reportId,version,body?.claims.map(claim=>claim.id)??[]),
     db.prepare("UPDATE public_research_versions SET state='withdrawn',error=? WHERE report_id=? AND version=?").bind(reason,reportId,version),
@@ -304,13 +313,15 @@ export async function invalidatePublicClaims(env:PublicResearchEnv,reportId:stri
   await db.batch(invalidationStatements(db,reportId,version,claimIds));
   return {affectedCompanies};
 }
-async function affectedPublicResearchCompanies(db:D1Database,reportId:string,version:string,claimIds:string[]):Promise<string[]>{
-  const placeholders=claimIds.map(()=>'?').join(',');
+export async function affectedPublicResearchCompanies(db:D1Database,reportId:string,version:string,claimIds:string[]):Promise<string[]>{
+  const seed = claimIds.length
+    ? `SELECT owner_id,owner_version,owner_claim_id FROM public_research_dependencies WHERE source_report_id=? AND source_version=? AND claim_id IN (${claimIds.map(()=>'?').join(',')})`
+    : `SELECT owner_id,owner_version,owner_claim_id FROM public_research_dependencies WHERE source_report_id=? AND source_version=?`;
   const cte=`WITH RECURSIVE affected(owner_id,owner_version,owner_claim_id) AS (
-    SELECT owner_id,owner_version,owner_claim_id FROM public_research_dependencies WHERE source_report_id=? AND source_version=? AND claim_id IN (${placeholders})
+    ${seed}
     UNION SELECT d.owner_id,d.owner_version,d.owner_claim_id FROM public_research_dependencies d JOIN affected a ON d.source_report_id=a.owner_id AND d.source_version=a.owner_version AND (a.owner_claim_id='*' OR d.claim_id=a.owner_claim_id)
   )`;
-  const values=[reportId,version,...claimIds];
+  const values=claimIds.length ? [reportId,version,...claimIds] : [reportId,version];
   const affected=await db.prepare(`${cte} SELECT DISTINCT d.ticker FROM public_research_dependencies d JOIN affected a ON d.owner_id=a.owner_id AND d.owner_version=a.owner_version WHERE d.ticker IS NOT NULL ORDER BY d.ticker`).bind(...values).all<{ticker:string}>();
   return affected.results.map(row=>row.ticker);
 }

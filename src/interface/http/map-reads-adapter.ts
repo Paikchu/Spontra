@@ -5,6 +5,7 @@ import type { InterfaceReadEnv } from "../types.ts";
 import { getHomeDigest } from "../services/home.ts";
 import { getArtifactPreview } from "../services/preview.ts";
 import { CAPITAL_FLOW_SERIES_RANGES, getPublicCapitalFlowSeries, getPublicCapitalFlowStage, type CapitalFlowSeriesRange } from "../services/market/capital-flow.ts";
+import { MACRO_SERIES_RANGES, getPublicMacroSeries, getPublicMacroStage, getPublicMacroValuationPack, type MacroSeriesRange } from "../services/market/macro.ts";
 import { getMarketResearch, listMarketResearch } from "../services/market/research.ts";
 import {
   getRawBusinessExplainer,
@@ -41,7 +42,10 @@ type RouteMatch =
   | { kind: "home" }
   | { kind: "public-research"; reportId?: string }
   | { kind: "capital-flow-stage" }
-  | { kind: "capital-flow-series"; seriesId: string };
+  | { kind: "capital-flow-series"; seriesId: string }
+  | { kind: "macro-stage" }
+  | { kind: "macro-series"; seriesId: string }
+  | { kind: "macro-valuation-pack" };
 
 /**
  * Strictly read-only HTTP adapter for the internal `MapReads` WorkerEntrypoint (`/api/v1/*`).
@@ -110,6 +114,29 @@ export async function handleMapRead(request: Request, env: InterfaceReadEnv): Pr
       if (!CAPITAL_FLOW_SERIES_RANGES.includes(rangeParam as CapitalFlowSeriesRange)) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
       const payload = await getPublicCapitalFlowSeries(env, route.seriesId, rangeParam as CapitalFlowSeriesRange);
       return payload ? dataResponse(request, payload, "cacheable") : errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+    }
+
+    if (route.kind === "macro-stage") {
+      if ([...url.searchParams.keys()].some(key => key !== "locale" && key !== "lang")) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+      const requested = url.searchParams.get("locale") ?? url.searchParams.get("lang");
+      if (requested != null && !isLocale(requested)) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+      const locale = isLocale(requested) && requested !== "en" ? requested : null;
+      const payload = await getPublicMacroStage(env, locale);
+      return dataResponse(request, payload, "no-store");
+    }
+
+    if (route.kind === "macro-series") {
+      if ([...url.searchParams.keys()].some(key => key !== "range")) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+      const rangeParam = url.searchParams.get("range") ?? "3m";
+      if (!MACRO_SERIES_RANGES.includes(rangeParam as MacroSeriesRange)) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+      const payload = await getPublicMacroSeries(env, route.seriesId, rangeParam as MacroSeriesRange);
+      return payload ? dataResponse(request, payload, "cacheable") : errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+    }
+
+    if (route.kind === "macro-valuation-pack") {
+      if ([...url.searchParams.keys()].length > 0) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+      const payload = await getPublicMacroValuationPack(env);
+      return dataResponse(request, payload, "no-store");
     }
 
     if (route.kind === "artifact-preview") {
@@ -199,6 +226,13 @@ function matchRoute(pathname: string): RouteMatch | null {
   if (cfSeries) {
     const seriesId = safeDecode(cfSeries[1]!);
     return seriesId === null || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(seriesId) ? null : { kind: "capital-flow-series", seriesId };
+  }
+  if (/^\/api\/v1\/macro\/stage\/?$/.test(pathname)) return { kind: "macro-stage" };
+  if (/^\/api\/v1\/macro\/valuation-pack\/?$/.test(pathname)) return { kind: "macro-valuation-pack" };
+  const macroSeriesMatch = /^\/api\/v1\/macro\/series\/([^/]+)\/?$/.exec(pathname);
+  if (macroSeriesMatch) {
+    const seriesId = safeDecode(macroSeriesMatch[1]!);
+    return seriesId === null || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(seriesId) ? null : { kind: "macro-series", seriesId };
   }
   if (/^\/api\/v1\/home\/?$/.test(pathname)) return { kind: "home" };
   const preview = /^\/api\/v1\/artifact-preview\/([A-Za-z0-9_.-]{20,1000})\/?$/.exec(pathname);

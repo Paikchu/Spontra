@@ -1,4 +1,5 @@
 import type { FrozenCompanyResearch } from "../../market/shared/contract.ts";
+import type { MacroValuationPack } from "../../market/macro/index.ts";
 import type { ResearchContextState } from "../../market/shared/company-tools.ts";
 import type { ValuationPublicEvidence } from "./public-research.ts";
 import type { MaterialRef } from "../../../foundation/filing-material/contract.ts";
@@ -62,6 +63,8 @@ export type ValuationState = {
   quote: ReferenceQuote | null;
   riskFree: RiskFreeRate | null;
   beta: BetaEstimate | null;
+  macroPack?: MacroValuationPack | null;
+  macroEvidenceIds?: string[];
   /** The ranking peers' trailing multiples at their reference closes, and the company's own EV/EBITDA history; null when the market did not answer. */
   peerMultiples: PeerMultiples | null;
   multipleHistory: FactorDistribution | null;
@@ -564,6 +567,7 @@ function calcContext(state: ValuationState, args: CalcArgs, consensus: Consensus
     trailing: { ebitda: fact("ebitda_ttm"), da: fact("da_ttm"), interestExpense: fact("interest_expense_ttm") }, forwardYears: args.forwardYears, methodWeights: args.methodWeights, lifecycle: state.input.lifecycle,
     management: state.input.management, periodEnd: state.input.financialPeriodEnd, scenarioProbabilities: args.scenarioProbabilities,
     managementComparison: args.managementComparison ? { rationale: args.managementComparison.explanation, evidenceIds: args.managementComparison.evidenceIds } : null,
+    macroPack: state.macroPack ?? null,
   };
 }
 
@@ -982,6 +986,34 @@ export async function registerManagementEvidence(state: ValuationState): Promise
     ids.push(await registerEvidence(state, { passageId: `management:${source.id}`, documentId: `management:${state.input.ticker}`, title: source.title, form: "management", filedAt: source.date, url: source.url, path: ["management targets", source.date], text, table: null }, "web", source.date));
   }
   return ids;
+}
+
+export async function registerMacroAnchorEvidence(state: ValuationState): Promise<string[]> {
+  const pack = state.macroPack;
+  if (!pack) return [];
+  const d = pack.discountAnchors;
+  const g = pack.growthAnchors;
+  const text = [
+    `Frozen MacroValuationPack ${pack.snapshotId} (${pack.asOf}, regime=${pack.regime}, confidence=${pack.regimeConfidence}):`,
+    `Risk-Free 10Y=${d.riskFree10y != null ? pct(d.riskFree10y) : "n/a"}, Real 10Y=${d.realRate10y != null ? pct(d.realRate10y) : "n/a"},`,
+    `10Y Breakeven=${d.breakeven10y != null ? pct(d.breakeven10y) : "n/a"}, Implied ERP=${pct(d.impliedErp)} (${d.erpSource}),`,
+    `IG OAS=${d.igOasBps ?? "n/a"}bps, BBB OAS=${d.bbbOasBps ?? "n/a"}bps, HY OAS=${d.hyOasBps ?? "n/a"}bps,`,
+    `Effective Cost-of-Debt Anchor=${d.effectiveCostOfDebtAnchor != null ? pct(d.effectiveCostOfDebtAnchor) : "n/a"},`,
+    `Long-run Nominal Growth=${pct(g.longRunNominalGrowth)}, Terminal Growth Ceiling=${pct(g.terminalGrowthCeiling)}, Profit Share=${g.corporateProfitShareRegime}.`,
+  ].join(" ");
+  const id = await registerEvidence(state, {
+    passageId: `macro:${pack.snapshotId}`,
+    documentId: `macro:${pack.materialAnchorHash}`,
+    title: `Spontra Macro Valuation Pack (${pack.asOf}, ${pack.regime})`,
+    form: "macro_pack",
+    filedAt: pack.asOf,
+    url: "https://home.treasury.gov/resource-center/data-chart-center/interest-rates",
+    path: ["market.macro", pack.snapshotId],
+    text,
+    table: null,
+  }, "web", pack.asOf);
+  state.macroEvidenceIds = [id];
+  return [id];
 }
 
 // Synthesize Spontra's cross-agent research layers first, then verify primary SEC filings, calls and selective web evidence.

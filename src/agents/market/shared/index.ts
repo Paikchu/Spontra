@@ -19,6 +19,7 @@ export {
   readPublicResearchDraft,
   reviewPublicResearch,
   publishPublicResearch,
+  affectedPublicResearchCompanies,
   readPublicResearch,
   listPublicResearch,
   setPublicResearchFreshness,

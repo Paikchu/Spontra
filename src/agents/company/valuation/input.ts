@@ -32,6 +32,7 @@ import { D1CacheStore } from "../../../foundation/storage/sec-cache.ts";
 import { D1SecRepository, readReportTopics, readyTranscripts } from "../earnings/index.ts";
 import { getMergedEarningsContext } from "../earnings/reader.ts";
 import type { MaterialFiling } from "../../../foundation/filing-material/contract.ts";
+import { readLatestMacroValuationPack } from "../../market/macro/index.ts";
 
 /**
  * The material pack a valuation run starts from: typed facts resolved from the same stored projections the findings verify against, the company's own history
@@ -435,6 +436,7 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
     .slice(0, 10);
   const priorPublication = priorVersions[0] ?? null;
   const postmortem = buildPostmortem(priorVersions, facts, newest.periodEnd);
+  const macroPack = await readLatestMacroValuationPack(db).catch(() => null);
   const fingerprint = await sha256(JSON.stringify({
     version: VALUATION_INPUT_VERSION, ticker, periodEnd: newest.periodEnd, currency,
     facts: facts.map(f => [f.id, f.value, f.periodEnd]), quarters: data.quarters.map(q => q.periodEnd).sort(),
@@ -443,6 +445,7 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
     management: management ? [management.asOf, management.targets.map(t => [t.metric, t.segment ?? "", t.fiscalYear, t.value])] : null,
     // The layers below it (docs/spontra-architecture-upgrade.md): a new findings set, business breakdown, business guide, memory or filing analysis is new input.
     below: await belowFingerprints(db, ticker, businessGuide, memoryItems),
+    ...(macroPack?.materialAnchorHash ? { macroAnchorHash: macroPack.materialAnchorHash } : {}),
   }));
   return {
     ticker, cik, companyName: await companyName(db, ticker) ?? ticker, currency, financialPeriodEnd: newest.periodEnd, incomeModel: newest.incomeModel ?? "unknown",
