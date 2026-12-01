@@ -5,15 +5,12 @@ struct ValuationStageView: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .largeTitle) private var priceSize: CGFloat = 36
-    private enum Tab: String, CaseIterable {
-        case core = "核心估值"
-        case scores = "五维图"
-        case scenarios = "情景经营路径检视"
-    }
-    @State private var tab: Tab = .core
     @State private var selectedDimKey: String = "businessQuality"
     @State private var pickedCaseKey: String = "base"
     @State private var openEvidence: ValuationEvidenceDTO?
+    @State private var isThesisExpanded: Bool = false
+    @State private var isWeightsExpanded: Bool = false
+    @State private var moduleExpandedState: [String: Bool] = [:]
 
     private static let orderedDimensionKeys = [
         "businessQuality",
@@ -23,55 +20,48 @@ struct ValuationStageView: View {
         "financialResilience"
     ]
 
+    private static let fallbackExpandedModuleIds = [
+        "thesis",
+        "expectations_gap",
+        "scenarios",
+        "catalysts_risks"
+    ]
+
+    private static let fallbackCollapsedModuleIds = [
+        "triangulation",
+        "sensitivity",
+        "valuation_bridge",
+        "dimensions_radar",
+        "postmortem",
+        "model_notes"
+    ]
+
+    private static let knownModuleIds: Set<String> = Set(fallbackExpandedModuleIds + fallbackCollapsedModuleIds)
+
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
-                    ForEach(Tab.allCases, id: \.self) { item in
-                        Button { tab = item } label: {
-                            Text(item.rawValue)
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(item == tab ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
-                                .fixedSize()
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 6)
-                                .background(item == tab ? DesignTokens.Colors.elevated : .clear, in: Capsule())
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(item == tab ? .isSelected : [])
-                    }
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                sharePriceHeader
+                    .padding(.bottom, 20)
+                if store.phase(.valuation) == .failed {
+                    CompanyFeedFailure(feed: .valuation)
                 }
-                .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-            }
-            .sensoryFeedback(.selection, trigger: tab)
-            ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if tab == .core {
-                        sharePriceHeader.padding(.bottom, 20)
-                    }
-                    if store.phase(.valuation) == .failed {
-                        CompanyFeedFailure(feed: .valuation)
-                    }
-                    if (store.phase(.valuation) == nil || store.phase(.valuation) == .loading) && store.currentValuation == nil {
-                        loadingState
-                    } else if let val = store.currentValuation {
-                        valuationDocument(val)
-                    } else if store.phase(.valuation) != .failed {
-                        emptyState(failed: false)
-                    }
+                if (store.phase(.valuation) == nil || store.phase(.valuation) == .loading) && store.currentValuation == nil {
+                    loadingState
+                } else if let val = store.currentValuation {
+                    valuationDocument(val)
+                } else if store.phase(.valuation) != .failed {
+                    emptyState(failed: false)
                 }
-                .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-                .padding(.top, 12)
-                .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
             }
-            .modifier(CompanyStageRefresh())
-            .id(tab)
+            .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
+            .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+            .padding(.top, DesignTokens.Layout.topSafeClearance)
+            .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
+            .frame(maxWidth: .infinity)
         }
-        .padding(.top, DesignTokens.Layout.topSafeClearance)
-        .task(id: tab == .core ? store.selectedTicker : nil) {
-            guard tab == .core else { return }
+        .modifier(CompanyStageRefresh())
+        .task(id: store.selectedTicker) {
             let ticker = store.selectedTicker
             await store.loadMarketDaily(ticker: ticker)
             while !Task.isCancelled {
@@ -80,10 +70,15 @@ struct ValuationStageView: View {
             }
         }
         .onChange(of: store.selectedTicker) { _, _ in
-            tab = .core
             selectedDimKey = "businessQuality"
             pickedCaseKey = "base"
             openEvidence = nil
+            isThesisExpanded = false
+            isWeightsExpanded = false
+            moduleExpandedState = [:]
+        }
+        .onChange(of: store.currentValuation?.report?.versionId) { _, _ in
+            moduleExpandedState = [:]
         }
         .sheet(item: $openEvidence) { evidence in
             ValuationSourceSheet(evidence: evidence)
@@ -93,42 +88,41 @@ struct ValuationStageView: View {
         }
     }
 
-    // MARK: - 文档主壳（对齐 ValuationPanel.tsx ValuationDocument）
+    // MARK: - 文档主壳（单页 Agent 编排基本面估值备忘录）
 
     @ViewBuilder
     private func valuationDocument(_ val: ValuationAPIResponse) -> some View {
         if let report = val.report {
             let guide = resolvedGuide(for: val, report: report)
             let activeModel = resolvedModel(for: val, report: report)
-            let footnotes = buildCitationOrder(report: report, model: activeModel)
+            let modules = resolvedStageModules(report: report, model: activeModel)
+            let footnotes = buildCitationOrder(report: report, model: activeModel, modules: modules)
             let evidenceMap = Dictionary(uniqueKeysWithValues: (report.evidence ?? []).map { ($0.evidenceId, $0) })
+            let currency = activeModel?.currency ?? report.currency ?? "USD"
+            let referencePrice = guide.quote?.price ?? report.quote?.price ?? activeModel?.range?.price
 
-            VStack(alignment: .leading, spacing: 0) {
-                statusBanner(val)
+            VStack(alignment: .leading, spacing: 20) {
+                topAnchorSection(
+                    val: val,
+                    report: report,
+                    model: activeModel,
+                    guide: guide,
+                    currency: currency
+                )
 
-                switch tab {
-                case .core:
-                    VStack(alignment: .leading, spacing: 16) {
-                        if !showsNormalRange(model: activeModel, guide: guide) {
-                            coreMetrics(report: report, model: activeModel, guide: guide)
-                        }
-                        if let model = activeModel {
-                            rangeCharts(report: report, model: model, guide: guide, versions: val.versions ?? [])
-                        }
-                    }
-                case .scores:
-                    scoresSection(report: report, citationOrder: footnotes, onCite: { id in openEvidence = evidenceMap[id] })
-                case .scenarios:
-                    let cases = activeModel.map(buildInspectorCases) ?? []
-                    if let model = activeModel, !cases.isEmpty {
-                        scenarioInspectorSection(report: report, model: model, cases: cases, citationOrder: footnotes,
-                                                 onCite: { id in openEvidence = evidenceMap[id] })
-                    } else {
-                        Text("暂无可用经营情景").foregroundStyle(.secondary)
-                    }
+                ForEach(modules) { module in
+                    Divider().overlay(DesignTokens.Colors.hairline)
+                    stageModuleView(
+                        module: module,
+                        report: report,
+                        model: activeModel,
+                        referencePrice: referencePrice,
+                        currency: currency,
+                        citationOrder: footnotes,
+                        onCite: { id in openEvidence = evidenceMap[id] }
+                    )
                 }
             }
-
         } else {
             emptyState(failed: val.availability == "failed")
         }
@@ -224,13 +218,12 @@ struct ValuationStageView: View {
                             .strokeBorder(tint.opacity(tone == .info ? 0.25 : 0.30), lineWidth: 1)
                     )
             )
-            .padding(.bottom, 16)
     }
 
-    // MARK: - Section 1: 五维研究评分（对齐 ValuationPanel.tsx Scores）
+    // MARK: - 模块：五维研究评分（dimensions_radar）
 
     @ViewBuilder
-    private func scoresSection(
+    private func scoresBody(
         report: ValuationReportDTO,
         citationOrder: [String: Int],
         onCite: @escaping (String) -> Void
@@ -240,8 +233,6 @@ struct ValuationStageView: View {
         let activeDim = dims.first(where: { $0.key == selectedDimKey }) ?? dims.first
 
         VStack(alignment: .leading, spacing: 16) {
-            sectionTitle(complete ? "五维研究评分" : "已获取的研究信息")
-
             if complete {
                 ValuationRadarView(
                     dimensions: dims,
@@ -349,7 +340,1460 @@ struct ValuationStageView: View {
         }
     }
 
-    // MARK: - Section 2: 核心估值与价格区间（对齐 ValuationPanel.tsx KeyMetricsStrip + DualSpectrum）
+    // MARK: - 模块：历史预测复盘校准（postmortem）
+
+    @ViewBuilder
+    private func postmortemBody(entries: [ValuationPostmortemEntryDTO], currency: String) -> some View {
+        let first = entries.first
+        VStack(alignment: .leading, spacing: 12) {
+            if let first {
+                Text("前版基准期 \(first.priorPeriodEnd) → 已实现 TTM 截至 \(first.realizedPeriodEnd)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            }
+
+            VStack(spacing: 0) {
+                ForEach(Array(entries.enumerated()), id: \.element.id) { idx, entry in
+                    postmortemRow(entry: entry, currency: currency)
+                    if idx < entries.count - 1 {
+                        Divider().overlay(DesignTokens.Colors.hairline)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(DesignTokens.Colors.surface)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(DesignTokens.Colors.border, lineWidth: 1)
+                    )
+            )
+        }
+    }
+
+    private func postmortemRow(entry: ValuationPostmortemEntryDTO, currency: String) -> some View {
+        let isMargin = entry.metric == "operating_margin"
+        let metricName: String = {
+            switch entry.metric {
+            case "revenue": "营收"
+            case "operating_margin": "营业利润率"
+            case "capex": "资本开支"
+            case "fcf": "自由现金流"
+            default: entry.metric
+            }
+        }()
+        let predictedText = isMargin
+            ? ValuationFormat.pct(entry.predicted)
+            : ValuationFormat.compactMoney(entry.predicted, currency: currency)
+        let actualText = isMargin
+            ? ValuationFormat.pct(entry.actual)
+            : ValuationFormat.compactMoney(entry.actual, currency: currency)
+
+        let (errorText, isFavorable): (String, Bool?) = {
+            if isMargin {
+                let diffPp = (entry.actual - entry.predicted) * 100
+                let sign = diffPp > 0.05 ? "+" : (diffPp < -0.05 ? ValuationFormat.minus : "")
+                let text = "\(sign)\(String(format: "%.1f", abs(diffPp)))pp"
+                return (text, abs(diffPp) < 0.05 ? nil : diffPp > 0)
+            }
+            let rel: Double = abs(entry.predicted) > 1e-6
+                ? (entry.actual - entry.predicted) / abs(entry.predicted)
+                : entry.error
+            let favorable: Bool? = {
+                if abs(rel) < 0.005 { return nil }
+                return entry.metric == "capex" ? rel <= 0 : rel >= 0
+            }()
+            return (ValuationFormat.signedPct(rel), favorable)
+        }()
+
+        let badgeColor: Color = {
+            switch isFavorable {
+            case .some(true): DesignTokens.Colors.financialUp
+            case .some(false): DesignTokens.Colors.financialDown
+            case .none: DesignTokens.Colors.textSecondary
+            }
+        }()
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(metricName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                Spacer()
+                Text("偏差 \(errorText)")
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(badgeColor)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(badgeColor.opacity(0.12), in: Capsule())
+            }
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("前版预测")
+                        .font(.caption2)
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    Text(predictedText)
+                        .font(.caption.weight(.medium).monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("已实现 TTM")
+                        .font(.caption2)
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    Text(actualText)
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if !entry.takeaway.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(ValuationProse.readerText(entry.takeaway))
+                    .font(.caption)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - 顶部固定锚点与 Agent 编排舞台流（Single-Page Stage Layout）
+
+    @ViewBuilder
+    private func topAnchorSection(
+        val: ValuationAPIResponse,
+        report: ValuationReportDTO,
+        model: ValuationModelDTO?,
+        guide: ValuationPriceGuideDTO,
+        currency: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            statusBanner(val)
+
+            if let range = model?.range {
+                decisionKpiStrip(range: range, currency: currency)
+            } else if !showsNormalRange(model: model, guide: guide) {
+                coreMetrics(report: report, model: model, guide: guide)
+            }
+
+            if let model {
+                VStack(alignment: .leading, spacing: 12) {
+                    if !showsNormalRange(model: model, guide: guide),
+                       guide.status == "unavailable" {
+                        let reason = ValuationFormat.guideReason(guide.reason)
+                        if !reason.isEmpty {
+                            Text(reason)
+                                .font(.caption2)
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        }
+                    }
+                    rangeCharts(report: report, model: model, guide: guide, versions: val.versions ?? [])
+                }
+            }
+        }
+    }
+
+    private func trimmedText(_ text: String?) -> String? {
+        guard let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    private func resolvedStageModules(
+        report: ValuationReportDTO,
+        model: ValuationModelDTO?
+    ) -> [ValuationStageModuleDTO] {
+        if let rawModules = report.stageLayout?.modules, !rawModules.isEmpty {
+            var seen: Set<String> = []
+            var resolved: [ValuationStageModuleDTO] = []
+            for mod in rawModules {
+                guard Self.knownModuleIds.contains(mod.id),
+                      !seen.contains(mod.id),
+                      isModuleAvailable(mod.id, report: report, model: model) else {
+                    continue
+                }
+                seen.insert(mod.id)
+                let presentation = mod.presentation == "expanded" ? "expanded" : "collapsed"
+                resolved.append(
+                    ValuationStageModuleDTO(
+                        id: mod.id,
+                        headline: trimmedText(mod.headline),
+                        lead: trimmedText(mod.lead),
+                        presentation: presentation,
+                        emphasis: mod.emphasis
+                    )
+                )
+            }
+            if !resolved.isEmpty {
+                return resolved
+            }
+        }
+
+        let expanded = Self.fallbackExpandedModuleIds.map { id in
+            ValuationStageModuleDTO(id: id, headline: nil, lead: nil, presentation: "expanded", emphasis: nil)
+        }
+        let collapsed = Self.fallbackCollapsedModuleIds.map { id in
+            ValuationStageModuleDTO(id: id, headline: nil, lead: nil, presentation: "collapsed", emphasis: nil)
+        }
+        return (expanded + collapsed).filter { isModuleAvailable($0.id, report: report, model: model) }
+    }
+
+    private func isModuleAvailable(
+        _ id: String,
+        report: ValuationReportDTO,
+        model: ValuationModelDTO?
+    ) -> Bool {
+        switch id {
+        case "thesis":
+            return report.sections.map(hasSummaryOrThesis) ?? false
+        case "expectations_gap":
+            return hasExpectationsGapData(sections: report.sections, model: model)
+        case "scenarios":
+            guard let model else { return false }
+            return !buildInspectorCases(model: model).isEmpty
+        case "triangulation":
+            return model.map(hasTriangulationData) ?? false
+        case "sensitivity":
+            return model.map(hasSensitivityData) ?? false
+        case "valuation_bridge":
+            return model?.valuationBridge != nil
+        case "catalysts_risks":
+            return hasCatalystsOrRedTeam(report: report)
+        case "dimensions_radar":
+            return !(report.dimensions ?? []).isEmpty
+        case "postmortem":
+            return !(report.postmortem ?? []).isEmpty
+        case "model_notes":
+            return hasModelNotesOrLimitations(sections: report.sections, model: model)
+        default:
+            return false
+        }
+    }
+
+    private func defaultModuleTitle(_ id: String, report: ValuationReportDTO) -> String {
+        switch id {
+        case "thesis": "核心摘要与投资论点"
+        case "expectations_gap": "市场预期差"
+        case "scenarios": "情景与经营路径检视"
+        case "triangulation": "多方法交叉校验"
+        case "sensitivity": "关键驱动敏感性"
+        case "valuation_bridge": "估值变动归因桥"
+        case "catalysts_risks": "催化剂 · 红队反方检视 · 证伪点"
+        case "dimensions_radar": hasCompleteScores(report) ? "五维研究评分" : "已获取的研究信息"
+        case "postmortem": "历史预测复盘校准"
+        case "model_notes": "模型说明与边界提示"
+        default: id
+        }
+    }
+
+    private func modulePreviewMetric(
+        id: String,
+        report: ValuationReportDTO,
+        model: ValuationModelDTO?,
+        currency: String
+    ) -> (text: String, tint: Color)? {
+        switch id {
+        case "dimensions_radar":
+            if hasCompleteScores(report), let ws = report.weightedScore, ws.isFinite {
+                return (String(format: "%.1f/10", ws), DesignTokens.Colors.textPrimary)
+            }
+            let count = report.dimensions?.count ?? 0
+            return count > 0 ? ("\(count)个维度", DesignTokens.Colors.textSecondary) : nil
+
+        case "triangulation":
+            let methods = model?.methods ?? []
+            let activeCount = methods.filter {
+                $0.base?.isFinite == true || ($0.low?.isFinite == true && $0.high?.isFinite == true)
+            }.count
+            let count = activeCount > 0 ? activeCount : methods.count
+            let dispersion = model?.triangulation?.dispersion.flatMap { $0.isFinite ? $0 : nil }
+            let tint = (dispersion ?? 0) > 2.0 ? DesignTokens.Colors.financialShift : DesignTokens.Colors.textSecondary
+            if count > 0, let disp = dispersion {
+                return ("\(count)种方法 · \(String(format: "%.2fx", disp))", tint)
+            }
+            if count > 0 {
+                return ("\(count)种方法", DesignTokens.Colors.textSecondary)
+            }
+            if let disp = dispersion {
+                return ("离散度 \(String(format: "%.2fx", disp))", tint)
+            }
+            return nil
+
+        case "valuation_bridge":
+            guard let bridge = model?.valuationBridge, bridge.totalDelta.isFinite else { return nil }
+            let tint: Color = bridge.totalDelta > 0.005
+                ? DesignTokens.Colors.financialUp
+                : (bridge.totalDelta < -0.005 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary)
+            return (signedPerShare(bridge.totalDelta, currency: currency), tint)
+
+        case "sensitivity":
+            if let grid = model?.sensitivityGrid, !grid.rowLabels.isEmpty, !grid.colLabels.isEmpty {
+                return ("\(grid.rowLabels.count)×\(grid.colLabels.count) 矩阵", DesignTokens.Colors.textSecondary)
+            }
+            let count = model?.sensitivities?.count ?? 0
+            return count > 0 ? ("\(count)项单因素", DesignTokens.Colors.textSecondary) : nil
+
+        case "postmortem":
+            let count = report.postmortem?.count ?? 0
+            return count > 0 ? ("\(count)项校准", DesignTokens.Colors.textSecondary) : nil
+
+        case "scenarios":
+            let cases = model.map(buildInspectorCases) ?? []
+            guard !cases.isEmpty else { return nil }
+            let segCount = model?.scenarios?.base.result.segments?.count ?? 0
+            let text = segCount > 0 ? "\(cases.count)情景/\(segCount)分部" : "\(cases.count)情景"
+            return (text, DesignTokens.Colors.textSecondary)
+
+        case "expectations_gap":
+            if let imp = model?.implied, let impliedVal = imp.implied, let baseAvg = imp.baseAverage,
+               impliedVal.isFinite, baseAvg.isFinite {
+                let gap = imp.gap ?? (impliedVal - baseAvg)
+                let tint: Color = gap < -0.002
+                    ? DesignTokens.Colors.financialUp
+                    : (gap > 0.002 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary)
+                return (ValuationFormat.signedPct(gap), tint)
+            }
+            if let count = model?.managementComparison?.rows?.count, count > 0 {
+                return ("\(count)项指引对照", DesignTokens.Colors.textSecondary)
+            }
+            if let peers = model?.peers?.peerQuality, !peers.isEmpty {
+                return ("\(peers.count)家同业", DesignTokens.Colors.textSecondary)
+            }
+            return nil
+
+        case "catalysts_risks":
+            if report.redTeamReview?.decisiveCounterEvidence == true {
+                return ("含决定性反方", DesignTokens.Colors.financialDown)
+            }
+            let cCount = (report.sections?.catalysts ?? []).compactMap(trimmedText).count
+            let rCount = (report.sections?.counterEvidence ?? []).compactMap(trimmedText).count
+                + (report.redTeamReview?.weakestAssumptions?.count ?? 0)
+            if cCount > 0 && rCount > 0 {
+                return ("\(cCount)催化 · \(rCount)风险", DesignTokens.Colors.textSecondary)
+            }
+            if cCount > 0 {
+                return ("\(cCount)项催化", DesignTokens.Colors.financialUp)
+            }
+            if rCount > 0 {
+                return ("\(rCount)项风险", DesignTokens.Colors.financialShift)
+            }
+            let nCount = (report.sections?.nextChecks ?? []).compactMap(trimmedText).count
+            return nCount > 0 ? ("\(nCount)项验证", DesignTokens.Colors.textSecondary) : nil
+
+        case "thesis":
+            let hasSummary = trimmedText(report.sections?.summary) != nil
+            let hasThesis = trimmedText(report.sections?.thesis) != nil
+            if hasSummary && hasThesis { return ("摘要与论点", DesignTokens.Colors.textSecondary) }
+            if hasSummary { return ("核心摘要", DesignTokens.Colors.textSecondary) }
+            if hasThesis { return ("投资论点", DesignTokens.Colors.textSecondary) }
+            return nil
+
+        case "model_notes":
+            let flaggedCount = (model?.gates ?? []).filter { $0.status != "pass" }.count
+            if flaggedCount > 0 {
+                return ("\(flaggedCount)项风控提示", DesignTokens.Colors.financialShift)
+            }
+            let limCount = (model?.limitations ?? []).compactMap(trimmedText).count
+            if limCount > 0 {
+                return ("\(limCount)项边界", DesignTokens.Colors.textSecondary)
+            }
+            return ("方法说明", DesignTokens.Colors.textSecondary)
+
+        default:
+            return nil
+        }
+    }
+
+    private func moduleExpandedBinding(for module: ValuationStageModuleDTO) -> Binding<Bool> {
+        let defaultExpanded = module.presentation == "expanded"
+        return Binding(
+            get: { moduleExpandedState[module.id] ?? defaultExpanded },
+            set: { newValue in
+                DesignTokens.selectionTick()
+                moduleExpandedState[module.id] = newValue
+            }
+        )
+    }
+
+    private func plainLeadText(_ text: String) -> String {
+        ValuationProse.proseParts(ValuationProse.readerText(text))
+            .compactMap { part -> String? in
+                if case .text(let chunk) = part { return chunk }
+                return nil
+            }
+            .joined()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    @ViewBuilder
+    private func stageModuleView(
+        module: ValuationStageModuleDTO,
+        report: ValuationReportDTO,
+        model: ValuationModelDTO?,
+        referencePrice: Double?,
+        currency: String,
+        citationOrder: [String: Int],
+        onCite: @escaping (String) -> Void
+    ) -> some View {
+        let headline = module.headline ?? defaultModuleTitle(module.id, report: report)
+
+        if module.presentation == "expanded" {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    sectionTitle(headline, emphasis: module.emphasis)
+                    if let lead = module.lead {
+                        ValuationCitationText(
+                            text: lead,
+                            citationOrder: citationOrder,
+                            font: .footnote,
+                            color: DesignTokens.Colors.textSecondary,
+                            onCite: onCite
+                        )
+                    }
+                }
+
+                stageModuleBody(
+                    module: module,
+                    report: report,
+                    model: model,
+                    referencePrice: referencePrice,
+                    currency: currency,
+                    citationOrder: citationOrder,
+                    onCite: onCite
+                )
+            }
+        } else {
+            let expandedBinding = moduleExpandedBinding(for: module)
+            let preview = modulePreviewMetric(id: module.id, report: report, model: model, currency: currency)
+
+            DisclosureGroup(isExpanded: expandedBinding) {
+                stageModuleBody(
+                    module: module,
+                    report: report,
+                    model: model,
+                    referencePrice: referencePrice,
+                    currency: currency,
+                    citationOrder: citationOrder,
+                    onCite: onCite
+                )
+                .padding(.top, 12)
+                .padding(.bottom, 4)
+            } label: {
+                collapsedModuleLabel(
+                    headline: headline,
+                    lead: module.lead,
+                    emphasis: module.emphasis,
+                    preview: preview,
+                    isExpanded: expandedBinding.wrappedValue
+                )
+            }
+            .tint(DesignTokens.Colors.textSecondary)
+        }
+    }
+
+    @ViewBuilder
+    private func collapsedModuleLabel(
+        headline: String,
+        lead: String?,
+        emphasis: String?,
+        preview: (text: String, tint: Color)?,
+        isExpanded: Bool
+    ) -> some View {
+        let headerLayout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        let barColor = emphasis == "supporting"
+            ? DesignTokens.Colors.textTertiary.opacity(0.45)
+            : DesignTokens.Colors.brand.opacity(0.85)
+
+        VStack(alignment: .leading, spacing: 4) {
+            headerLayout {
+                HStack(spacing: 8) {
+                    Capsule()
+                        .fill(barColor)
+                        .frame(width: 3, height: 14)
+                        .accessibilityHidden(true)
+
+                    Text(headline)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        .multilineTextAlignment(.leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let preview {
+                    Text(preview.text)
+                        .font(.caption.weight(.medium).monospacedDigit())
+                        .foregroundStyle(preview.tint)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(DesignTokens.Colors.elevated, in: Capsule())
+                        .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
+                }
+            }
+
+            if let lead {
+                let cleanLead = plainLeadText(lead)
+                if !cleanLead.isEmpty {
+                    Text(cleanLead)
+                        .font(.caption)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .lineLimit(typeSize.isAccessibilitySize || isExpanded ? nil : 1)
+                        .lineSpacing(2)
+                        .multilineTextAlignment(.leading)
+                        .padding(.leading, 11)
+                }
+            }
+        }
+        .frame(minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func stageModuleBody(
+        module: ValuationStageModuleDTO,
+        report: ValuationReportDTO,
+        model: ValuationModelDTO?,
+        referencePrice: Double?,
+        currency: String,
+        citationOrder: [String: Int],
+        onCite: @escaping (String) -> Void
+    ) -> some View {
+        switch module.id {
+        case "thesis":
+            if let sections = report.sections {
+                summaryThesisBody(
+                    sections: sections,
+                    citationOrder: citationOrder,
+                    expandThesisDirectly: module.presentation == "collapsed",
+                    onCite: onCite
+                )
+            }
+
+        case "expectations_gap":
+            expectationsGapBody(
+                sections: report.sections,
+                model: model,
+                currency: currency,
+                citationOrder: citationOrder,
+                onCite: onCite
+            )
+
+        case "scenarios":
+            if let model {
+                let cases = buildInspectorCases(model: model)
+                if !cases.isEmpty {
+                    scenarioInspectorBody(
+                        report: report,
+                        model: model,
+                        cases: cases,
+                        citationOrder: citationOrder,
+                        onCite: onCite
+                    )
+                }
+            }
+
+        case "triangulation":
+            if let model {
+                triangulationBody(
+                    model: model,
+                    referencePrice: referencePrice,
+                    currency: currency,
+                    citationOrder: citationOrder,
+                    onCite: onCite
+                )
+            }
+
+        case "sensitivity":
+            if let model {
+                ValuationSensitivityHeatmapView(
+                    grid: model.sensitivityGrid,
+                    sensitivities: model.sensitivities,
+                    baseValue: model.range?.base,
+                    referencePrice: referencePrice,
+                    currency: currency
+                )
+            }
+
+        case "valuation_bridge":
+            if let bridge = model?.valuationBridge {
+                ValuationBridgeWaterfallView(bridge: bridge, currency: currency)
+            }
+
+        case "catalysts_risks":
+            catalystsRedTeamBody(report: report, citationOrder: citationOrder, onCite: onCite)
+
+        case "dimensions_radar":
+            scoresBody(report: report, citationOrder: citationOrder, onCite: onCite)
+
+        case "postmortem":
+            if let entries = report.postmortem, !entries.isEmpty {
+                postmortemBody(entries: entries, currency: currency)
+            }
+
+        case "model_notes":
+            modelNotesBody(
+                sections: report.sections,
+                model: model,
+                citationOrder: citationOrder,
+                onCite: onCite
+            )
+
+        default:
+            EmptyView()
+        }
+    }
+
+    private func decisionKpiStrip(range: ValuationRangeDTO, currency: String) -> some View {
+        let columnCount = typeSize.isAccessibilitySize ? 1 : 3
+        let columns = Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: columnCount)
+
+        let mosColor: Color = {
+            guard let mos = range.marginOfSafety, mos.isFinite else { return DesignTokens.Colors.textPrimary }
+            return mos > 0.005 ? DesignTokens.Colors.financialUp : (mos < -0.005 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textPrimary)
+        }()
+
+        let expectedUpsideColor: Color = {
+            let up = range.expectedUpside ?? range.baseUpside
+            guard let up, up.isFinite else { return DesignTokens.Colors.textSecondary }
+            return up > 0.005 ? DesignTokens.Colors.financialUp : (up < -0.005 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary)
+        }()
+
+        let downsideColor: Color = {
+            guard let dc = range.downsideCoverage, dc.isFinite else { return DesignTokens.Colors.textPrimary }
+            if dc >= 0 { return DesignTokens.Colors.financialUp }
+            if dc >= -0.25 { return DesignTokens.Colors.financialShift }
+            return DesignTokens.Colors.financialDown
+        }()
+
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+            decisionKpiCell(
+                label: "安全边际",
+                value: ValuationFormat.signedPct(range.marginOfSafety),
+                valueColor: mosColor,
+                subtitle: "基准 \(ValuationFormat.perShare(range.base, currency: currency))"
+            )
+
+            decisionKpiCell(
+                label: "概率加权期望",
+                value: ValuationFormat.perShare(range.expected ?? range.base, currency: currency),
+                valueColor: DesignTokens.Colors.textPrimary,
+                subtitle: range.expectedUpside != nil
+                    ? "期望空间 \(ValuationFormat.signedPct(range.expectedUpside))"
+                    : "基准空间 \(ValuationFormat.signedPct(range.baseUpside))",
+                subtitleColor: expectedUpsideColor
+            )
+
+            decisionKpiCell(
+                label: "悲观情景保护",
+                value: ValuationFormat.signedPct(range.downsideCoverage),
+                valueColor: downsideColor,
+                subtitle: "悲观 \(ValuationFormat.perShare(range.low, currency: currency))"
+            )
+        }
+        .padding(.vertical, 10)
+        .overlay(alignment: .top) { Divider().overlay(DesignTokens.Colors.hairline) }
+        .overlay(alignment: .bottom) { Divider().overlay(DesignTokens.Colors.hairline) }
+    }
+
+    private func decisionKpiCell(
+        label: String,
+        value: String,
+        valueColor: Color = DesignTokens.Colors.textPrimary,
+        subtitle: String? = nil,
+        subtitleColor: Color = DesignTokens.Colors.textTertiary
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+            Text(value)
+                .font(.subheadline.weight(.bold).monospacedDigit())
+                .foregroundStyle(valueColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(subtitleColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func hasSummaryOrThesis(_ sections: ValuationSectionsDTO) -> Bool {
+        let s = sections.summary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let t = sections.thesis?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return !s.isEmpty || !t.isEmpty
+    }
+
+    @ViewBuilder
+    private func summaryThesisBody(
+        sections: ValuationSectionsDTO,
+        citationOrder: [String: Int],
+        expandThesisDirectly: Bool,
+        onCite: @escaping (String) -> Void
+    ) -> some View {
+        let summary = sections.summary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let thesis = sections.thesis?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        VStack(alignment: .leading, spacing: 12) {
+            if !summary.isEmpty {
+                ValuationCitationText(
+                    text: summary,
+                    citationOrder: citationOrder,
+                    font: .subheadline,
+                    color: DesignTokens.Colors.textPrimary,
+                    onCite: onCite
+                )
+            }
+
+            if !thesis.isEmpty {
+                let paragraphs = thesis
+                    .components(separatedBy: "\n\n")
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+
+                if !summary.isEmpty && !expandThesisDirectly {
+                    DisclosureGroup(isExpanded: $isThesisExpanded) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, para in
+                                ValuationCitationText(
+                                    text: para,
+                                    citationOrder: citationOrder,
+                                    font: .footnote,
+                                    color: DesignTokens.Colors.textSecondary,
+                                    onCite: onCite
+                                )
+                            }
+                        }
+                        .padding(.top, 8)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "doc.text.magnifyingglass")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(DesignTokens.Colors.chart2)
+                                .accessibilityHidden(true)
+                            Text(isThesisExpanded ? "收起完整投资论点" : "展开完整投资论点")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        }
+                        .frame(minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .tint(DesignTokens.Colors.textSecondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, para in
+                            ValuationCitationText(
+                                text: para,
+                                citationOrder: citationOrder,
+                                font: summary.isEmpty ? .subheadline : .footnote,
+                                color: summary.isEmpty ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary,
+                                onCite: onCite
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func hasTriangulationData(_ model: ValuationModelDTO) -> Bool {
+        if let methods = model.methods, !methods.isEmpty { return true }
+        return model.triangulation != nil
+    }
+
+    @ViewBuilder
+    private func triangulationBody(
+        model: ValuationModelDTO,
+        referencePrice: Double?,
+        currency: String,
+        citationOrder: [String: Int],
+        onCite: @escaping (String) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ValuationFootballFieldChartView(
+                methods: model.methods ?? [],
+                triangulation: model.triangulation,
+                referencePrice: referencePrice,
+                consensus: model.consensus,
+                currency: currency
+            )
+
+            // 卖方一致目标价参考
+            if let cons = model.consensus, cons.mean.isFinite {
+                let rangePart: String = {
+                    if let lo = cons.low, let hi = cons.high, lo.isFinite, hi.isFinite {
+                        return "（区间 \(ValuationFormat.range(ValuationFormat.perShare(lo, currency: currency), ValuationFormat.perShare(hi, currency: currency)))）"
+                    }
+                    return ""
+                }()
+                let countPart = cons.count.map { " · \($0) 家机构" } ?? ""
+                let datePart = cons.asOf.map { " · \(ValuationFormat.day($0))" } ?? ""
+                let line = "卖方一致目标价均值 \(ValuationFormat.perShare(cons.mean, currency: currency))\(rangePart)\(countPart)\(datePart)"
+                ValuationCitationText(
+                    text: line,
+                    trailingEvidenceIds: cons.evidenceId.map { [$0] } ?? [],
+                    citationOrder: citationOrder,
+                    font: .caption,
+                    color: DesignTokens.Colors.textSecondary,
+                    onCite: onCite
+                )
+            } else if let note = model.consensusNote, let reason = note.reason, !reason.isEmpty {
+                Text("卖方一致目标价：\(ValuationProse.readerText(reason))")
+                    .font(.caption)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+            }
+
+            // 权重理由折叠说明
+            if let mw = model.methodWeights {
+                let items: [(String, ValuationMethodWeightJudgementDTO)] = [
+                    ("dcf", mw.dcf),
+                    ("ev_ebitda_forward", mw.evEbitdaForward),
+                    ("pe_forward", mw.peForward)
+                ].compactMap { key, val in
+                    guard let val, let r = val.rationale, !r.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                    return (key, val)
+                }
+
+                if !items.isEmpty {
+                    DisclosureGroup(isExpanded: $isWeightsExpanded) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(items, id: \.0) { key, item in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(ValuationFormat.methodLabel(key))
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                        if let w = item.weight {
+                                            Text(ValuationFormat.pct(w, digits: 0))
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                        }
+                                    }
+                                    ValuationCitationText(
+                                        text: item.rationale ?? "",
+                                        trailingEvidenceIds: item.evidenceIds ?? [],
+                                        citationOrder: citationOrder,
+                                        font: .caption,
+                                        color: DesignTokens.Colors.textSecondary,
+                                        onCite: onCite
+                                    )
+                                }
+                            }
+                        }
+                        .padding(.top, 6)
+                    } label: {
+                        Text("各估值方法权重依据")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .frame(minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .tint(DesignTokens.Colors.textSecondary)
+                }
+            }
+        }
+    }
+
+    private func hasExpectationsGapData(sections: ValuationSectionsDTO?, model: ValuationModelDTO?) -> Bool {
+        if trimmedText(sections?.expectationsGap) != nil { return true }
+        if let f = model?.impliedFrontier, !f.isEmpty { return true }
+        if model?.implied?.implied != nil { return true }
+        if let mc = model?.managementComparison, !(mc.rows ?? []).isEmpty || trimmedText(mc.explanation) != nil { return true }
+        if let peers = model?.peers {
+            if peers.qualitySpread != nil || !(peers.peerQuality ?? []).isEmpty { return true }
+        }
+        return false
+    }
+
+    @ViewBuilder
+    private func expectationsGapBody(
+        sections: ValuationSectionsDTO?,
+        model: ValuationModelDTO?,
+        currency: String,
+        citationOrder: [String: Int],
+        onCite: @escaping (String) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let gapText = sections?.expectationsGap?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !gapText.isEmpty {
+                ValuationCitationText(
+                    text: gapText,
+                    citationOrder: citationOrder,
+                    font: .subheadline,
+                    color: DesignTokens.Colors.textPrimary,
+                    onCite: onCite
+                )
+            }
+
+            if (model?.impliedFrontier?.isEmpty == false) || (model?.implied?.implied != nil) {
+                ValuationImpliedFrontierView(
+                    frontier: model?.impliedFrontier,
+                    implied: model?.implied
+                )
+            }
+
+            if let mc = model?.managementComparison,
+               !(mc.rows ?? []).isEmpty || !(mc.explanation ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                managementComparisonBlock(mc, currency: currency, citationOrder: citationOrder, onCite: onCite)
+            }
+
+            if let peers = model?.peers,
+               peers.qualitySpread != nil || !(peers.peerQuality ?? []).isEmpty {
+                peerQualitySpreadBlock(peers)
+            }
+        }
+    }
+
+    private func managementComparisonBlock(
+        _ mc: ValuationManagementComparisonDTO,
+        currency: String,
+        citationOrder: [String: Int],
+        onCite: @escaping (String) -> Void
+    ) -> some View {
+        let rows = mc.rows ?? []
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("管理层公开指引对照")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+
+            if !rows.isEmpty {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("指标 / 财年")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("管理层目标")
+                            .frame(width: 78, alignment: .trailing)
+                        Text("基准模型")
+                            .frame(width: 78, alignment: .trailing)
+                        Text("差异")
+                            .frame(width: 56, alignment: .trailing)
+                    }
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .padding(.vertical, 6)
+                    .overlay(alignment: .bottom) { Divider().overlay(DesignTokens.Colors.border) }
+
+                    ForEach(rows) { row in
+                        let formatMetricVal: (Double) -> String = { v in
+                            switch row.metric {
+                            case "operating_margin": ValuationFormat.pct(v)
+                            case "eps": ValuationFormat.perShare(v, currency: currency)
+                            default: ValuationFormat.compactMoney(v, currency: currency)
+                            }
+                        }
+                        let metricTitle: String = {
+                            switch row.metric {
+                            case "revenue": "总营收"
+                            case "segment_revenue": "分部营收"
+                            case "operating_margin": "营业利润率"
+                            case "eps": "每股收益"
+                            case "capex": "资本开支"
+                            case "fcf": "自由现金流"
+                            case "rpo": "RPO"
+                            default: row.metric
+                            }
+                        }()
+                        let gapColor: Color = row.gap < -0.15
+                            ? DesignTokens.Colors.financialShift
+                            : (row.gap > 0.05 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.textSecondary)
+
+                        HStack(spacing: 4) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(metricTitle)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                Text("FY\(row.fiscalYear) · 第\(row.year)年")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Text(formatMetricVal(row.target))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(width: 78, alignment: .trailing)
+
+                            Text(formatMetricVal(row.base))
+                                .font(.caption2.weight(.medium).monospacedDigit())
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(width: 78, alignment: .trailing)
+
+                            Text(ValuationFormat.signedPct(row.gap))
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(gapColor)
+                                .frame(width: 56, alignment: .trailing)
+                        }
+                        .padding(.vertical, 7)
+                        .overlay(alignment: .bottom) { Divider().overlay(DesignTokens.Colors.hairline) }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+
+            if let explanation = mc.explanation?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !explanation.isEmpty {
+                ValuationCitationText(
+                    text: explanation,
+                    trailingEvidenceIds: mc.evidenceIds ?? [],
+                    citationOrder: citationOrder,
+                    font: .footnote,
+                    color: DesignTokens.Colors.textSecondary,
+                    onCite: onCite
+                )
+            }
+        }
+    }
+
+    private func peerQualitySpreadBlock(_ peers: ValuationPeerMultiplesDTO) -> some View {
+        let basisLabel: String? = {
+            switch peers.basis {
+            case "curated": "精选可比"
+            case "ranking": "业务标签匹配"
+            case "unit": "分部敞口加权"
+            case "category": "同业分类"
+            default: nil
+            }
+        }()
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("同业基本面质量与估值对照")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                Spacer()
+                if let basisLabel {
+                    Text(basisLabel)
+                        .font(.caption2)
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                }
+            }
+
+            if let spread = peers.qualitySpread,
+               spread.subjectGrowth != nil || spread.peerMedianGrowth != nil || spread.subjectMargin != nil || spread.peerMedianMargin != nil {
+                let cols = Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: typeSize.isAccessibilitySize ? 1 : 2)
+                LazyVGrid(columns: cols, alignment: .leading, spacing: 10) {
+                    qualitySpreadTile(
+                        title: "TTM 营收增速",
+                        subject: spread.subjectGrowth,
+                        peerMedian: spread.peerMedianGrowth
+                    )
+                    qualitySpreadTile(
+                        title: "TTM 营业利润率",
+                        subject: spread.subjectMargin,
+                        peerMedian: spread.peerMedianMargin
+                    )
+                }
+            }
+
+            if let rows = peers.peerQuality, !rows.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 8) {
+                            Text("同业")
+                                .frame(width: 58, alignment: .leading)
+                            Text("营收增速")
+                                .frame(width: 68, alignment: .trailing)
+                            Text("营业利润率")
+                                .frame(width: 72, alignment: .trailing)
+                            Text("EV/EBITDA")
+                                .frame(width: 72, alignment: .trailing)
+                            Text("P/E")
+                                .frame(width: 58, alignment: .trailing)
+                        }
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .padding(.vertical, 6)
+                        .overlay(alignment: .bottom) { Divider().overlay(DesignTokens.Colors.border) }
+
+                        ForEach(rows) { peer in
+                            HStack(spacing: 8) {
+                                Text(peer.ticker)
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                    .frame(width: 58, alignment: .leading)
+                                Text(ValuationFormat.pct(peer.revenueGrowthTtm))
+                                    .frame(width: 68, alignment: .trailing)
+                                Text(ValuationFormat.pct(peer.operatingMarginTtm))
+                                    .frame(width: 72, alignment: .trailing)
+                                Text(formatMultiple(peer.evToEbitda))
+                                    .frame(width: 72, alignment: .trailing)
+                                Text(formatMultiple(peer.peRatio))
+                                    .frame(width: 58, alignment: .trailing)
+                            }
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .padding(.vertical, 7)
+                            .overlay(alignment: .bottom) { Divider().overlay(DesignTokens.Colors.hairline) }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                    .frame(minWidth: 340)
+                }
+            }
+
+            if peers.evToEbitda != nil || peers.peRatio != nil {
+                HStack(spacing: 12) {
+                    if let ev = peers.evToEbitda {
+                        Text("同业 EV/EBITDA 中位数 \(formatMultiple(ev.median))（P25–P75: \(formatMultiple(ev.p25))–\(formatMultiple(ev.p75))）")
+                    }
+                    if let pe = peers.peRatio {
+                        Text("P/E 中位数 \(formatMultiple(pe.median))")
+                    }
+                }
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .lineLimit(2)
+            }
+        }
+    }
+
+    private func qualitySpreadTile(title: String, subject: Double?, peerMedian: Double?) -> some View {
+        let diffPp: Double? = {
+            guard let s = subject, let p = peerMedian, s.isFinite, p.isFinite else { return nil }
+            return (s - p) * 100
+        }()
+        let diffColor: Color = {
+            guard let diffPp else { return DesignTokens.Colors.textSecondary }
+            return diffPp > 0.2 ? DesignTokens.Colors.financialUp : (diffPp < -0.2 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary)
+        }()
+
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.caption2)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                Spacer()
+                if let diffPp {
+                    let sign = diffPp > 0.05 ? "+" : (diffPp < -0.05 ? ValuationFormat.minus : "")
+                    Text("\(sign)\(String(format: "%.1f", abs(diffPp)))pp")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(diffColor)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("本公司 \(ValuationFormat.pct(subject))")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                Text("同业 \(ValuationFormat.pct(peerMedian))")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(DesignTokens.Colors.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(DesignTokens.Colors.border, lineWidth: 1)
+                )
+        )
+        .accessibilityElement(children: .combine)
+    }
+
+    private func hasSensitivityData(_ model: ValuationModelDTO) -> Bool {
+        if let grid = model.sensitivityGrid, !grid.rowLabels.isEmpty, !grid.colLabels.isEmpty, !grid.values.isEmpty {
+            return true
+        }
+        return !(model.sensitivities ?? []).isEmpty
+    }
+
+    private func hasCatalystsOrRedTeam(report: ValuationReportDTO) -> Bool {
+        if (report.sections?.catalysts ?? []).contains(where: { trimmedText($0) != nil }) { return true }
+        if (report.sections?.counterEvidence ?? []).contains(where: { trimmedText($0) != nil }) { return true }
+        if (report.sections?.nextChecks ?? []).contains(where: { trimmedText($0) != nil }) { return true }
+        return report.redTeamReview != nil
+    }
+
+    @ViewBuilder
+    private func catalystsRedTeamBody(
+        report: ValuationReportDTO,
+        citationOrder: [String: Int],
+        onCite: @escaping (String) -> Void
+    ) -> some View {
+        let catalysts = (report.sections?.catalysts ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let counterEvidence = (report.sections?.counterEvidence ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let nextChecks = (report.sections?.nextChecks ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let redTeam = report.redTeamReview
+
+        VStack(alignment: .leading, spacing: 16) {
+            if !catalysts.isEmpty {
+                citedBulletGroup(
+                    title: "核心催化剂",
+                    systemImage: "arrow.up.right.circle.fill",
+                    tint: DesignTokens.Colors.financialUp,
+                    items: catalysts,
+                    citationOrder: citationOrder,
+                    onCite: onCite
+                )
+            }
+
+            if redTeam != nil || !counterEvidence.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("红队反方检视与反方证据")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+
+                    if let rt = redTeam {
+                        redTeamStatusStrip(rt)
+
+                        if let summary = rt.resolutionSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !summary.isEmpty {
+                            HStack(alignment: .top, spacing: 10) {
+                                RoundedRectangle(cornerRadius: 1.5)
+                                    .fill(rt.decisiveCounterEvidence == true ? DesignTokens.Colors.financialDown : DesignTokens.Colors.chart2)
+                                    .frame(width: 3)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("投委会复核结论")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                    ValuationCitationText(
+                                        text: summary,
+                                        trailingEvidenceIds: rt.counterEvidenceIds ?? [],
+                                        citationOrder: citationOrder,
+                                        font: .footnote,
+                                        color: DesignTokens.Colors.textPrimary,
+                                        onCite: onCite
+                                    )
+                                }
+                            }
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(DesignTokens.Colors.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+
+                        if let weakest = rt.weakestAssumptions, !weakest.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("最脆弱假设排查")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                ForEach(weakest) { item in
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(ValuationSensitivityHeatmapView.factorLabel(item.factor))
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(DesignTokens.Colors.financialShift)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(DesignTokens.Colors.financialShift.opacity(0.12), in: Capsule())
+                                        ValuationCitationText(
+                                            text: item.why,
+                                            trailingEvidenceIds: item.evidenceIds ?? [],
+                                            citationOrder: citationOrder,
+                                            font: .footnote,
+                                            color: DesignTokens.Colors.textSecondary,
+                                            onCite: onCite
+                                        )
+                                    }
+                                    .padding(.vertical, 4)
+                                }
+                            }
+                        }
+                    }
+
+                    if !counterEvidence.isEmpty {
+                        citedBulletGroup(
+                            title: redTeam == nil ? "反方证据" : "关键反方清单",
+                            systemImage: "exclamationmark.triangle.fill",
+                            tint: DesignTokens.Colors.financialDown,
+                            items: counterEvidence,
+                            citationOrder: citationOrder,
+                            onCite: onCite
+                        )
+                    }
+                }
+            }
+
+            if !nextChecks.isEmpty {
+                citedBulletGroup(
+                    title: "证伪条件与下阶段验证点",
+                    systemImage: "scope",
+                    tint: DesignTokens.Colors.techCyan,
+                    items: nextChecks,
+                    citationOrder: citationOrder,
+                    onCite: onCite
+                )
+            }
+        }
+    }
+
+    private func redTeamStatusStrip(_ rt: ValuationRedTeamReviewDTO) -> some View {
+        let revised = rt.revisedAfterReview == true
+        let decisive = rt.decisiveCounterEvidence == true
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                redTeamBadge(
+                    icon: revised ? "checkmark.shield.fill" : "shield.lefthalf.filled",
+                    text: revised ? "已按红队意见修订模型" : "红队复核后维持原假设",
+                    tint: revised ? DesignTokens.Colors.financialUp : DesignTokens.Colors.chart2
+                )
+                if decisive {
+                    redTeamBadge(
+                        icon: "exclamationmark.octagon.fill",
+                        text: "存在决定性反方证据",
+                        tint: DesignTokens.Colors.financialDown
+                    )
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                redTeamBadge(
+                    icon: revised ? "checkmark.shield.fill" : "shield.lefthalf.filled",
+                    text: revised ? "已按红队意见修订模型" : "红队复核后维持原假设",
+                    tint: revised ? DesignTokens.Colors.financialUp : DesignTokens.Colors.chart2
+                )
+                if decisive {
+                    redTeamBadge(
+                        icon: "exclamationmark.octagon.fill",
+                        text: "存在决定性反方证据",
+                        tint: DesignTokens.Colors.financialDown
+                    )
+                }
+            }
+        }
+    }
+
+    private func redTeamBadge(icon: String, text: String, tint: Color) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.caption2)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.caption2.weight(.semibold))
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(tint.opacity(0.12), in: Capsule())
+        .accessibilityElement(children: .combine)
+    }
+
+    private func citedBulletGroup(
+        title: String,
+        systemImage: String,
+        tint: Color,
+        items: [String],
+        citationOrder: [String: Int],
+        onCite: @escaping (String) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+            ForEach(Array(items.enumerated()), id: \.offset) { _, line in
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: systemImage)
+                        .font(.caption)
+                        .foregroundStyle(tint)
+                        .padding(.top, 3)
+                        .accessibilityHidden(true)
+                    ValuationCitationText(
+                        text: line,
+                        citationOrder: citationOrder,
+                        font: .footnote,
+                        color: DesignTokens.Colors.textPrimary,
+                        onCite: onCite
+                    )
+                }
+            }
+        }
+    }
+
+    private func hasModelNotesOrLimitations(sections: ValuationSectionsDTO?, model: ValuationModelDTO?) -> Bool {
+        if trimmedText(sections?.modelNotes) != nil { return true }
+        if (model?.limitations ?? []).contains(where: { trimmedText($0) != nil }) { return true }
+        if (model?.gates ?? []).contains(where: { $0.status != "pass" }) { return true }
+        return false
+    }
+
+    @ViewBuilder
+    private func modelNotesBody(
+        sections: ValuationSectionsDTO?,
+        model: ValuationModelDTO?,
+        citationOrder: [String: Int],
+        onCite: @escaping (String) -> Void
+    ) -> some View {
+        let flaggedGates = (model?.gates ?? []).filter { $0.status != "pass" }
+        let limitations = (model?.limitations ?? []).compactMap(trimmedText)
+        let modelNotes = sections?.modelNotes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        VStack(alignment: .leading, spacing: 10) {
+            if !modelNotes.isEmpty {
+                ValuationCitationText(
+                    text: modelNotes,
+                    citationOrder: citationOrder,
+                    font: .caption,
+                    color: DesignTokens.Colors.textSecondary,
+                    onCite: onCite
+                )
+            }
+
+            if !flaggedGates.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("模型风控校验提示")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(DesignTokens.Colors.financialShift)
+                    ForEach(flaggedGates) { gate in
+                        Text("· \(ValuationProse.readerText(gate.detail ?? gate.key))")
+                            .font(.caption2)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .lineSpacing(2)
+                    }
+                }
+            }
+
+            if !limitations.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("方法边界")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    ForEach(Array(limitations.enumerated()), id: \.offset) { _, line in
+                        Text("· \(ValuationProse.readerText(line))")
+                            .font(.caption2)
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            .lineSpacing(2)
+                    }
+                }
+            }
+        }
+    }
+
+    private func formatMultiple(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return "—" }
+        return String(format: "%.1fx", value)
+    }
+
+    private func formatShares(_ shares: Double?) -> String {
+        guard let shares, shares.isFinite, shares > 0 else { return "—" }
+        return "\(ValuationFormat.compactNumber(shares))股"
+    }
+
+    private func signedPerShare(_ delta: Double, currency: String) -> String {
+        guard delta.isFinite else { return "—" }
+        let prefix = delta > 0.005 ? "+" : (delta < -0.005 ? ValuationFormat.minus : "")
+        return "\(prefix)\(ValuationFormat.perShare(abs(delta), currency: currency))"
+    }
 
     @ViewBuilder
     private func coreMetrics(
@@ -415,28 +1859,91 @@ struct ValuationStageView: View {
 
     private var sharePriceHeader: some View {
         let val = store.currentValuation
+        let report = val?.report
         let market = store.marketDailyByTicker[store.selectedTicker]
         let guide = val.flatMap { response in response.report.flatMap { resolvedGuide(for: response, report: $0).quote } }
-        let quote = guide ?? val?.report?.quote
+        let quote = guide ?? report?.quote
         let marketPrice = market?.livePrice ?? market?.bars.last?.close
         let currency = marketPrice == nil ? quote?.currency : market?.currency
         let price = marketPrice ?? quote?.price
         let change = marketPrice.flatMap { close in
             market?.previousClose.flatMap { $0 > 0 ? (close - $0) / $0 : nil }
         }
+        let showVerdict = report?.reportStatus == "ready" && val?.outdated != true
 
-        return adaptiveRow(spacing: 12) {
-            Text(ValuationFormat.perShare(price, currency: currency))
-                .font(.system(size: priceSize, weight: .semibold).monospacedDigit())
-                .accessibilityLabel("股价 \(ValuationFormat.perShare(price, currency: currency))")
-            if let change {
-                Text(ValuationFormat.signedPct(change))
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(change > 0 ? DesignTokens.Colors.financialUp :
-                                     change < 0 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary)
-                    .accessibilityLabel("当日涨跌幅 \(ValuationFormat.signedPct(change))")
+        return VStack(alignment: .leading, spacing: 6) {
+            adaptiveRow(spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(ValuationFormat.perShare(price, currency: currency))
+                        .font(.system(size: priceSize, weight: .semibold).monospacedDigit())
+                        .accessibilityLabel("股价 \(ValuationFormat.perShare(price, currency: currency))")
+                    if let change {
+                        Text(ValuationFormat.signedPct(change))
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(change > 0 ? DesignTokens.Colors.financialUp :
+                                             change < 0 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary)
+                            .accessibilityLabel("当日涨跌幅 \(ValuationFormat.signedPct(change))")
+                    }
+                }
+
+                if !typeSize.isAccessibilitySize {
+                    Spacer(minLength: 8)
+                }
+
+                if showVerdict, let verdict = report?.verdict {
+                    verdictBadge(verdict)
+                }
+            }
+
+            if showVerdict, let report {
+                let metaParts: [String] = {
+                    var parts: [String] = []
+                    if let score = report.weightedScore, score.isFinite {
+                        parts.append("综合评分 \(String(format: "%.1f", score))/10")
+                    }
+                    if let conf = report.confidence, !conf.isEmpty {
+                        parts.append("置信度 \(ValuationFormat.confidenceLabel(conf))")
+                    }
+                    if let asOf = report.researchAsOf, !asOf.isEmpty {
+                        parts.append("截至 \(ValuationFormat.day(asOf))")
+                    }
+                    return parts
+                }()
+                if !metaParts.isEmpty {
+                    Text(metaParts.joined(separator: " · "))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
             }
         }
+    }
+
+    private func verdictBadge(_ verdict: String) -> some View {
+        let (label, icon, tint): (String, String, Color) = {
+            switch verdict {
+            case "supported":
+                ("支持", "checkmark.seal.fill", DesignTokens.Colors.financialUp)
+            case "not_supported":
+                ("不支持", "xmark.seal.fill", DesignTokens.Colors.financialDown)
+            default:
+                ("待定", "clock.badge.questionmark", DesignTokens.Colors.financialShift)
+            }
+        }()
+
+        return HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.caption.weight(.semibold))
+                .accessibilityHidden(true)
+            Text(label)
+                .font(.caption.weight(.bold))
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(tint.opacity(0.14), in: Capsule())
+        .overlay(Capsule().strokeBorder(tint.opacity(0.32), lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("基本面估值结论：\(label)")
     }
 
     private func kpiCell(label: String, value: String) -> some View {
@@ -482,7 +1989,7 @@ struct ValuationStageView: View {
     }
 
     @ViewBuilder
-    private func scenarioInspectorSection(
+    private func scenarioInspectorBody(
         report: ValuationReportDTO,
         model: ValuationModelDTO,
         cases: [InspectorCase],
@@ -495,8 +2002,6 @@ struct ValuationStageView: View {
             ?? cases[0]
 
         VStack(alignment: .leading, spacing: 14) {
-            sectionTitle("情景与经营路径检视")
-
             // 情景切换标签（横向滚动）
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -549,6 +2054,12 @@ struct ValuationStageView: View {
                 if let prob = activeCase.entry.probability {
                     caseMetricItem("概率", ValuationFormat.pct(prob, digits: 0))
                 }
+                if let sotp = activeCase.entry.result.sotpPerShare, sotp.isFinite, abs(sotp) > 1e-6 {
+                    caseMetricItem("SOTP 调整", signedPerShare(sotp, currency: currency))
+                }
+                if let termShares = activeCase.entry.result.terminalEconomicShares, termShares.isFinite, termShares > 0 {
+                    caseMetricItem("终期稀释股本", formatShares(termShares))
+                }
             }
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -576,6 +2087,18 @@ struct ValuationStageView: View {
                 }
             }
 
+            // SOTP 非经营项调整与终期稀释股本说明
+            if hasSotpOrShareNotes(entry: activeCase.entry) {
+                Divider().overlay(DesignTokens.Colors.hairline)
+                scenarioSotpAndSharesSection(
+                    entry: activeCase.entry,
+                    startingEconomicShares: model.shares?.economic,
+                    currency: currency,
+                    citationOrder: citationOrder,
+                    onCite: onCite
+                )
+            }
+
             // 触发信号 & 失效条件
             let triggers = activeCase.entry.triggers ?? []
             let invalidations = activeCase.entry.invalidation ?? []
@@ -588,6 +2111,18 @@ struct ValuationStageView: View {
                         conditionList(title: "失效条件", items: invalidations)
                     }
                 }
+            }
+
+            // 分部营收与 EBIT 驱动拆解
+            if let segments = activeCase.entry.result.segments, !segments.isEmpty {
+                Divider().overlay(DesignTokens.Colors.hairline)
+                ValuationSegmentBreakdownView(
+                    segments: segments,
+                    driverSegments: activeCase.entry.drivers?.segments,
+                    currency: report.currency ?? currency,
+                    citationOrder: citationOrder,
+                    onCite: onCite
+                )
             }
 
             // FCFF 逐年现金流路径图与明细表
@@ -603,6 +2138,132 @@ struct ValuationStageView: View {
                 .padding(.top, 4)
             }
         }
+    }
+
+    private func hasSotpOrShareNotes(entry: ValuationScenarioEntryDTO) -> Bool {
+        if let sotp = entry.result.sotpPerShare, sotp.isFinite, abs(sotp) > 1e-6 { return true }
+        if !(entry.drivers?.sotpAdjustments ?? []).isEmpty { return true }
+        if let shares = entry.result.terminalEconomicShares, shares.isFinite, shares > 0 { return true }
+        if entry.drivers?.sharePath != nil { return true }
+        return false
+    }
+
+    @ViewBuilder
+    private func scenarioSotpAndSharesSection(
+        entry: ValuationScenarioEntryDTO,
+        startingEconomicShares: Double?,
+        currency: String,
+        citationOrder: [String: Int],
+        onCite: @escaping (String) -> Void
+    ) -> some View {
+        let sotpItems = entry.drivers?.sotpAdjustments ?? []
+        let sotpPerShare = entry.result.sotpPerShare.flatMap { $0.isFinite && abs($0) > 1e-6 ? $0 : nil }
+        let terminalShares = entry.result.terminalEconomicShares.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        let sharePath = entry.drivers?.sharePath
+
+        VStack(alignment: .leading, spacing: 10) {
+            if !sotpItems.isEmpty || sotpPerShare != nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("SOTP 非经营项调整")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        Spacer()
+                        if let sotpPerShare {
+                            Text("\(signedPerShare(sotpPerShare, currency: currency))/股")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(sotpPerShare >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
+                        }
+                    }
+
+                    if !sotpItems.isEmpty {
+                        ForEach(sotpItems) { item in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text(item.name)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                    Text("· \(item.basis)")
+                                        .font(.caption2)
+                                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                    Spacer()
+                                    Text(ValuationFormat.compactMoney(item.equityValue, currency: currency))
+                                        .font(.caption.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(item.equityValue >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
+                                }
+                                if !item.rationale.isEmpty {
+                                    ValuationCitationText(
+                                        text: item.rationale,
+                                        trailingEvidenceIds: item.evidenceIds ?? [],
+                                        citationOrder: citationOrder,
+                                        font: .caption2,
+                                        color: DesignTokens.Colors.textSecondary,
+                                        onCite: onCite
+                                    )
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    } else if let sotpPerShare {
+                        Text("在经营性企业价值桥之外，单列经证据支持的非经营/孵化资产股权调整 \(signedPerShare(sotpPerShare, currency: currency))/股。")
+                            .font(.caption2)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .lineSpacing(2)
+                    }
+                }
+            }
+
+            if terminalShares != nil || sharePath != nil {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("终期稀释股本路径")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        Spacer()
+                        if let term = terminalShares {
+                            let pctChange: Double? = {
+                                guard let start = startingEconomicShares, start > 0 else { return nil }
+                                return (term - start) / start
+                            }()
+                            HStack(spacing: 4) {
+                                if let start = startingEconomicShares, start > 0 {
+                                    Text("\(formatShares(start)) → \(formatShares(term))")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                } else {
+                                    Text(formatShares(term))
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                }
+                                if let pctChange {
+                                    // 股本减少（回购）利好每股价值，股本扩张（稀释）承压
+                                    Text("(\(ValuationFormat.signedPct(pctChange)))")
+                                        .font(.caption2.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(pctChange < -0.005 ? DesignTokens.Colors.financialUp : (pctChange > 0.005 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary))
+                                }
+                            }
+                        }
+                    }
+
+                    if let rationale = sharePath?.rationale, !rationale.isEmpty {
+                        ValuationCitationText(
+                            text: rationale,
+                            trailingEvidenceIds: sharePath?.evidenceIds ?? [],
+                            citationOrder: citationOrder,
+                            font: .caption2,
+                            color: DesignTokens.Colors.textSecondary,
+                            onCite: onCite
+                        )
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(DesignTokens.Colors.elevated.opacity(0.45))
+        )
     }
 
     private func caseMetricItem(_ label: String, _ value: String) -> some View {
@@ -659,10 +2320,13 @@ struct ValuationStageView: View {
 
     // MARK: - 章节标题（左侧 --brand 竖条 + 粗体标题）
 
-    private func sectionTitle(_ title: String) -> some View {
-        HStack(spacing: 10) {
+    private func sectionTitle(_ title: String, emphasis: String? = nil) -> some View {
+        let barColor = emphasis == "supporting"
+            ? DesignTokens.Colors.textTertiary.opacity(0.6)
+            : DesignTokens.Colors.brand
+        return HStack(spacing: 10) {
             Capsule()
-                .fill(DesignTokens.Colors.brand)
+                .fill(barColor)
                 .frame(width: 4, height: 18)
                 .accessibilityHidden(true)
             Text(title)
@@ -673,35 +2337,110 @@ struct ValuationStageView: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    // MARK: - 引用编号计算（对齐 ValuationPanel.tsx footnotesOf）
+    // MARK: - 引用编号计算（按单页实际编排顺序从上到下编号）
 
-    private func buildCitationOrder(report: ValuationReportDTO, model: ValuationModelDTO?) -> [String: Int] {
+    private func buildCitationOrder(
+        report: ValuationReportDTO,
+        model: ValuationModelDTO?,
+        modules: [ValuationStageModuleDTO]
+    ) -> [String: Int] {
         var texts: [String] = []
-        if let fair = model?.fairValueRange, fair.status == "unavailable", let r = fair.reason {
-            texts.append(r)
-        }
-        for d in report.dimensions ?? [] {
-            if let r = d.rationale { texts.append(r) }
-            texts.append(contentsOf: d.supportingEvidenceIds ?? [])
-            texts.append(contentsOf: d.counterEvidenceIds ?? [])
-        }
-        if let model, let sc = model.scenarios {
-            var entries: [ValuationScenarioEntryDTO] = [sc.bear, sc.base, sc.bull]
-            if let mgmt = model.managementScenario { entries.append(mgmt) }
-            if let fair = model.fairValueRange, fair.status == "available" {
-                if let lo = fair.lower { entries.append(lo) }
-                if let hi = fair.upper { entries.append(hi) }
+        func appendWithIds(_ text: String?, _ ids: [String]?) {
+            let idTokens = (ids ?? []).filter(ValuationProse.isEvidenceId).map { "[\($0)]" }.joined()
+            if let text, !text.isEmpty {
+                texts.append(idTokens.isEmpty ? text : "\(text) \(idTokens)")
+            } else if !idTokens.isEmpty {
+                texts.append(idTokens)
             }
-            for e in entries {
-                texts.append(e.narrative)
-                if let a = e.assumptions {
-                    for j in [a.revenue, a.margin, a.capex] {
-                        let ids = (j.evidenceIds ?? []).filter(ValuationProse.isEvidenceId).map { "[\($0)]" }.joined()
-                        texts.append("\(j.rationale) \(ids)")
+        }
+
+        for module in modules {
+            appendWithIds(module.lead, nil)
+            switch module.id {
+            case "thesis":
+                if let sec = report.sections {
+                    appendWithIds(sec.summary, nil)
+                    appendWithIds(sec.thesis, nil)
+                }
+
+            case "expectations_gap":
+                if let sec = report.sections {
+                    appendWithIds(sec.expectationsGap, nil)
+                }
+                if let mc = model?.managementComparison {
+                    appendWithIds(mc.explanation, mc.evidenceIds)
+                }
+
+            case "scenarios":
+                if let model {
+                    for item in buildInspectorCases(model: model) {
+                        let e = item.entry
+                        texts.append(e.narrative)
+                        if let a = e.assumptions {
+                            for j in [a.revenue, a.margin, a.capex] {
+                                appendWithIds(j.rationale, j.evidenceIds)
+                            }
+                        }
+                        for sotp in e.drivers?.sotpAdjustments ?? [] {
+                            appendWithIds(sotp.rationale, sotp.evidenceIds)
+                        }
+                        if let sp = e.drivers?.sharePath {
+                            appendWithIds(sp.rationale, sp.evidenceIds)
+                        }
+                        for seg in e.drivers?.segments ?? [] {
+                            appendWithIds(seg.rationale, seg.evidenceIds)
+                        }
                     }
                 }
+
+            case "triangulation":
+                if let consId = model?.consensus?.evidenceId {
+                    appendWithIds(nil, [consId])
+                }
+                if let mw = model?.methodWeights {
+                    for item in [mw.dcf, mw.evEbitdaForward, mw.peForward].compactMap({ $0 }) {
+                        appendWithIds(item.rationale, item.evidenceIds)
+                    }
+                }
+
+            case "catalysts_risks":
+                if let sec = report.sections {
+                    for c in sec.catalysts ?? [] { appendWithIds(c, nil) }
+                }
+                if let rt = report.redTeamReview {
+                    appendWithIds(rt.resolutionSummary, rt.counterEvidenceIds)
+                    for weak in rt.weakestAssumptions ?? [] {
+                        appendWithIds(weak.why, weak.evidenceIds)
+                    }
+                }
+                if let sec = report.sections {
+                    for ce in sec.counterEvidence ?? [] { appendWithIds(ce, nil) }
+                    for nc in sec.nextChecks ?? [] { appendWithIds(nc, nil) }
+                }
+
+            case "dimensions_radar":
+                for d in report.dimensions ?? [] {
+                    if let r = d.rationale { texts.append(r) }
+                    texts.append(contentsOf: d.supportingEvidenceIds ?? [])
+                    texts.append(contentsOf: d.counterEvidenceIds ?? [])
+                }
+
+            case "postmortem":
+                for entry in report.postmortem ?? [] {
+                    appendWithIds(entry.takeaway, nil)
+                }
+
+            case "model_notes":
+                if let fair = model?.fairValueRange, fair.status == "unavailable", let r = fair.reason {
+                    texts.append(r)
+                }
+                appendWithIds(report.sections?.modelNotes, nil)
+
+            default:
+                break
             }
         }
+
         return ValuationProse.citationOrder(
             texts: texts,
             evidenceIds: (report.evidence ?? []).map(\.evidenceId)
