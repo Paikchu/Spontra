@@ -136,6 +136,13 @@ final class SpontraStore {
     var loadingFlowSeriesKeys: Set<String> = []
     var flowSeriesErrors: [String: String] = [:]
 
+    var macroStage: MacroStageResponseDTO?
+    var macroSeriesByKey: [String: MacroSeriesDetailResponseDTO] = [:]
+    var isLoadingMacroStage: Bool = false
+    var macroStageError: String?
+    var loadingMacroSeriesKeys: Set<String> = []
+    var macroSeriesErrors: [String: String] = [:]
+
     // MARK: 当前公司的估值与动态流缓存
     var valuationsByTicker: [String: ValuationAPIResponse] = [:]
     var marketDailyByTicker: [String: LiveMarketDailyDTO] = [:]
@@ -157,6 +164,7 @@ final class SpontraStore {
     private let homeCacheKey = "home_zh-CN"
     private let researchListCacheKey = "research_list_v2"
     private let capitalFlowStageCacheKey = "capital_flow_stage_zh-CN"
+    private let macroStageCacheKey = "macro_stage_zh-CN"
     private let catalogRefreshTTL: TimeInterval = 5 * 60
     private let marketDailyTTL: TimeInterval = 5 * 60
     private let revisionCheckCooldown: TimeInterval = 60
@@ -337,6 +345,10 @@ final class SpontraStore {
         } else if destination == .capitalFlow {
             Task {
                 await loadCapitalFlowStage(force: false)
+            }
+        } else if destination == .macro {
+            Task {
+                await loadMacroStage(force: false)
             }
         }
     }
@@ -524,12 +536,13 @@ final class SpontraStore {
         async let homeTask = try? api.fetchHomeDigest(ifNoneMatch: homeETag)
         async let researchTask = try? api.fetchResearchList(ifNoneMatch: researchETag)
         async let capitalFlowTask: Void = loadCapitalFlowStage(force: true)
+        async let macroTask: Void = loadMacroStage(force: true)
         async let companyTask: Void = shouldRefreshCompany
             ? loadCompanyBundle(ticker: tickerToRefresh, force: true)
             : ()
         async let accountTask: Void = account.isSignedIn ? account.reload() : ()
 
-        let (homeRes, researchRes, _, _, _) = await (homeTask, researchTask, capitalFlowTask, companyTask, accountTask)
+        let (homeRes, researchRes, _, _, _, _) = await (homeTask, researchTask, capitalFlowTask, macroTask, companyTask, accountTask)
         if let homeRes {
             switch homeRes {
             case .modified(let home, let data, let etag):
@@ -625,6 +638,88 @@ final class SpontraStore {
                 flowSeriesErrors[key] = "加载序列失败：\(error.localizedDescription)"
             }
             return flowSeriesByKey[key]
+        }
+    }
+
+    func macroSeriesKey(seriesId: String, range: MacroSeriesRange) -> String {
+        "\(seriesId)__\(range.rawValue)"
+    }
+
+    func loadMacroStage(force: Bool = false) async {
+        if macroStage == nil,
+           let cached = diskCache.load(MacroStageResponseDTO.self, forKey: macroStageCacheKey) {
+            macroStage = cached.value
+        }
+
+        let meta = diskCache.meta(forKey: macroStageCacheKey)
+        if !force,
+           macroStage != nil,
+           let meta,
+           Date().timeIntervalSince(meta.savedAt) < catalogRefreshTTL {
+            return
+        }
+
+        guard !isLoadingMacroStage else { return }
+        isLoadingMacroStage = true
+        macroStageError = nil
+        defer { isLoadingMacroStage = false }
+
+        do {
+            switch try await api.fetchMacroStage(ifNoneMatch: meta?.etag) {
+            case .modified(let stage, let data, let etag):
+                macroStage = stage
+                diskCache.saveRaw(data, forKey: macroStageCacheKey, etag: etag, revision: stage.snapshotId)
+            case .notModified(let etag):
+                diskCache.touch(forKey: macroStageCacheKey, etag: etag)
+            }
+        } catch {
+            if macroStage == nil {
+                macroStageError = "加载宏观数据失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    @discardableResult
+    func loadMacroSeries(
+        seriesId: String,
+        range: MacroSeriesRange = .m3,
+        force: Bool = false
+    ) async -> MacroSeriesDetailResponseDTO? {
+        let key = macroSeriesKey(seriesId: seriesId, range: range)
+        let cacheKey = "macro_series_\(key)"
+
+        if macroSeriesByKey[key] == nil,
+           let cached = diskCache.load(MacroSeriesDetailResponseDTO.self, forKey: cacheKey) {
+            macroSeriesByKey[key] = cached.value
+        }
+
+        let meta = diskCache.meta(forKey: cacheKey)
+        if !force,
+           let existing = macroSeriesByKey[key],
+           let meta,
+           Date().timeIntervalSince(meta.savedAt) < catalogRefreshTTL {
+            return existing
+        }
+
+        loadingMacroSeriesKeys.insert(key)
+        macroSeriesErrors[key] = nil
+        defer { loadingMacroSeriesKeys.remove(key) }
+
+        do {
+            switch try await api.fetchMacroSeries(seriesId: seriesId, range: range, ifNoneMatch: meta?.etag) {
+            case .modified(let detail, let data, let etag):
+                macroSeriesByKey[key] = detail
+                diskCache.saveRaw(data, forKey: cacheKey, etag: etag)
+                return detail
+            case .notModified(let etag):
+                diskCache.touch(forKey: cacheKey, etag: etag)
+                return macroSeriesByKey[key]
+            }
+        } catch {
+            if macroSeriesByKey[key] == nil {
+                macroSeriesErrors[key] = "加载序列失败：\(error.localizedDescription)"
+            }
+            return macroSeriesByKey[key]
         }
     }
 

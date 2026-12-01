@@ -150,7 +150,7 @@ struct ValuationStageView: View {
 
     private func resolvedModel(for val: ValuationAPIResponse, report: ValuationReportDTO) -> ValuationModelDTO? {
         if val.outdated == true { return nil }
-        if let rs = val.researchStatus, rs != "valid" { return nil }
+        if let rs = val.researchStatus, rs != "valid", rs != "review_required" { return nil }
         if val.priceImpact?.quantificationStatus == "unavailable" { return nil }
         if report.reportStatus != "ready" { return nil }
         return report.model
@@ -191,6 +191,18 @@ struct ValuationStageView: View {
             bannerBox(tone: .warn) {
                 Text("\(attemptDay) 的评估未发布。").fontWeight(.semibold).foregroundStyle(DesignTokens.Colors.textPrimary)
                 + Text(" \(reason) 沿用 \(asOfDay) 研究的报告。").foregroundStyle(DesignTokens.Colors.textSecondary)
+            }
+        } else if val.researchStatus == "review_required" {
+            bannerBox(tone: .warn) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("宏观锚发生重大变动，估值正在排队重算").fontWeight(.semibold).foregroundStyle(DesignTokens.Colors.textPrimary)
+                    + Text(" 下方仍保留上一期完整估值模型供参考。").foregroundStyle(DesignTokens.Colors.textSecondary)
+                    Button("查看最新宏观与估值锚") {
+                        store.selectDestination(.macro)
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(DesignTokens.Colors.brand)
+                }
             }
         } else if val.report?.reportStatus == "insufficient" {
             bannerBox(tone: .warn) {
@@ -495,8 +507,75 @@ struct ValuationStageView: View {
                         }
                     }
                     rangeCharts(report: report, model: model, guide: guide, versions: val.versions ?? [])
+                    macroAnchorSection(model: model, currency: currency)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func macroAnchorSection(model: ValuationModelDTO, currency: String) -> some View {
+        let anchors = model.macroAnchors
+        let stresses = model.macroStressTests ?? []
+        if anchors != nil || !stresses.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    sectionTitle("宏观定锚与压力测试")
+                    Spacer()
+                    Button("宏观舞台") {
+                        store.selectDestination(.macro)
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(DesignTokens.Colors.brand)
+                }
+
+                if let anchors {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 110), alignment: .leading)],
+                        alignment: .leading,
+                        spacing: 10
+                    ) {
+                        caseMetricItem("10Y 无风险锚", MacroFormat.decimalPct(anchors.riskFree10y))
+                        caseMetricItem("隐含 ERP", MacroFormat.decimalPct(anchors.impliedErp))
+                        caseMetricItem("HY 信用利差", MacroFormat.bps(anchors.hyOasBps))
+                        caseMetricItem("长期名义增长", MacroFormat.decimalPct(anchors.longRunNominalGrowth))
+                    }
+                }
+
+                if !stresses.isEmpty {
+                    VStack(spacing: 8) {
+                        ForEach(stresses) { stress in
+                            HStack(alignment: .firstTextBaseline) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(stress.labelZh)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                    Text("WACC \(MacroFormat.decimalPct(stress.stressedWacc))")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                }
+                                Spacer()
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text(ValuationFormat.perShare(stress.stressedPerShare, currency: currency))
+                                        .font(.caption.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                    Text(String(format: "%@%.1f%%", stress.changePercent >= 0 ? "+" : "", stress.changePercent))
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(stress.changePercent >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                            Divider().overlay(DesignTokens.Colors.hairline)
+                        }
+                    }
+                }
+            }
+            .padding(14)
+            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
+            )
         }
     }
 

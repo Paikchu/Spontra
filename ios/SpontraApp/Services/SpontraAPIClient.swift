@@ -69,6 +69,26 @@ actor SpontraAPIClient {
         )
     }
 
+    func fetchMacroStage(ifNoneMatch: String? = nil) async throws -> ConditionalFetchResult<MacroStageResponseDTO> {
+        try await requestConditional("/api/business/v1/macro/stage?lang=\(locale)", ifNoneMatch: ifNoneMatch)
+    }
+
+    func fetchMacroSeries(
+        seriesId: String,
+        range: MacroSeriesRange = .m3,
+        ifNoneMatch: String? = nil
+    ) async throws -> ConditionalFetchResult<MacroSeriesDetailResponseDTO> {
+        let encodedId = seriesId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? seriesId
+        return try await requestConditional(
+            "/api/business/v1/macro/series/\(encodedId)?range=\(range.rawValue)",
+            ifNoneMatch: ifNoneMatch
+        )
+    }
+
+    func fetchMacroValuationPack(ifNoneMatch: String? = nil) async throws -> ConditionalFetchResult<MacroValuationPackDTO> {
+        try await requestConditional("/api/business/v1/macro/valuation-pack", ifNoneMatch: ifNoneMatch)
+    }
+
     func fetchResearchDetail(
         reportId: String,
         version: String?,

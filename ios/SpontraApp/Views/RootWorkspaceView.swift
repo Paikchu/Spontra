@@ -168,7 +168,7 @@ struct RootWorkspaceView: View {
                 case .home:
                     HomeStageView()
                 case .macro:
-                    ResearchStageView(kind: .macro)
+                    MacroStageView()
                 case .industry:
                     ResearchStageView(kind: .industry)
                 case .capitalFlow:

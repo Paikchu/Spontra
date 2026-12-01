@@ -766,6 +766,37 @@ struct ValuationScenariosDTO: Codable, Sendable {
     let bull: ValuationScenarioEntryDTO
 }
 
+struct ValuationMacroAnchorsDTO: Codable, Sendable {
+    let snapshotId: String
+    let asOf: String
+    let regime: String
+    let materialAnchorHash: String
+    let riskFree10y: Double?
+    let realRate10y: Double?
+    let breakeven10y: Double?
+    let impliedErp: Double
+    let erpSource: String
+    let igOasBps: Double?
+    let bbbOasBps: Double?
+    let hyOasBps: Double?
+    let longRunNominalGrowth: Double
+    let terminalGrowthCeiling: Double
+    let effectiveCostOfDebtAnchor: Double?
+    let waccSpreadSignal: String
+}
+
+struct ValuationMacroStressResultDTO: Codable, Identifiable, Sendable {
+    let id: String
+    let labelEn: String
+    let labelZh: String
+    let rfDeltaBps: Double
+    let erpDeltaBps: Double
+    let growthDeltaBps: Double
+    let stressedWacc: Double
+    let stressedPerShare: Double
+    let changePercent: Double
+}
+
 struct ValuationModelDTO: Codable, Sendable {
     let calculatorVersion: String?
     let modelType: String?
@@ -792,6 +823,8 @@ struct ValuationModelDTO: Codable, Sendable {
     let scenarios: ValuationScenariosDTO?
     let managementScenario: ValuationScenarioEntryDTO?
     let fairValueRange: ValuationFairValueRangeDTO?
+    let macroAnchors: ValuationMacroAnchorsDTO?
+    let macroStressTests: [ValuationMacroStressResultDTO]?
 }
 
 struct ValuationRangeDTO: Codable, Sendable {
@@ -1743,4 +1776,274 @@ struct CapitalFlowSeriesDetailResponse: Codable, Sendable {
     let latest: CapitalFlowSeriesLatestDTO
     let points: [CapitalFlowSeriesPointDTO]
     let components: [CapitalFlowSeriesComponentDTO]
+}
+
+// MARK: - 11. /api/business/v1/macro/stage, /series & /valuation-pack
+
+enum MacroSeriesRange: String, CaseIterable, Identifiable, Codable, Sendable {
+    case m1 = "1m"
+    case m3 = "3m"
+    case y1 = "1y"
+    case y3 = "3y"
+
+    var id: String { rawValue }
+    var labelZh: String {
+        switch self {
+        case .m1: "1M"
+        case .m3: "3M"
+        case .y1: "1Y"
+        case .y3: "3Y"
+        }
+    }
+}
+
+struct MacroYieldCurvePointDTO: Codable, Identifiable, Hashable, Sendable {
+    var id: String { label }
+    let tenor: String
+    let label: String
+    let yieldPct: Double
+    let decimal: Double?
+}
+
+struct MacroDiscountAnchorsDTO: Codable, Sendable {
+    let riskFree10y: Double?
+    let realRate10y: Double?
+    let breakeven10y: Double?
+    let inflation5y5y: Double?
+    let curveSlope10y2yBps: Double?
+    let curveSlope10y3mBps: Double?
+    let impliedErp: Double
+    let erpSource: String
+    let igOasBps: Double?
+    let bbbOasBps: Double?
+    let hyOasBps: Double?
+    let policyRateBps: Double?
+    let effectiveCostOfDebtAnchor: Double?
+    let waccSpreadSignal: String
+    let yieldCurve: [MacroYieldCurvePointDTO]
+}
+
+struct MacroGrowthAnchorsDTO: Codable, Sendable {
+    let longRunRealGdp: Double?
+    let longRunInflation: Double?
+    let longRunNominalGrowth: Double
+    let terminalGrowthCeiling: Double
+    let corporateProfitShareRegime: String
+}
+
+struct MacroScenarioBridgeItemDTO: Codable, Identifiable, Sendable {
+    let id: String
+    let labelEn: String
+    let labelZh: String
+    let probability: Double
+    let rfDeltaBps: Double
+    let erpDeltaBps: Double
+    let growthDeltaBps: Double
+    let waccShiftBps: Double
+    let summaryEn: String
+    let summaryZh: String
+}
+
+struct MacroScenarioBridgeDTO: Codable, Sendable {
+    let upside: MacroScenarioBridgeItemDTO
+    let base: MacroScenarioBridgeItemDTO
+    let downside: MacroScenarioBridgeItemDTO
+}
+
+struct MacroStressShockDTO: Codable, Identifiable, Sendable {
+    let id: String
+    let labelEn: String
+    let labelZh: String
+    let rfDeltaBps: Double
+    let erpDeltaBps: Double
+    let hyOasDeltaBps: Double
+    let growthDeltaBps: Double
+}
+
+struct MacroValuationPackDTO: Codable, Sendable {
+    let schemaVersion: String
+    let snapshotId: String
+    let asOf: String
+    let regime: String
+    let regimeConfidence: Double
+    let materialAnchorHash: String
+    let discountAnchors: MacroDiscountAnchorsDTO
+    let growthAnchors: MacroGrowthAnchorsDTO
+    let scenarioBridge: MacroScenarioBridgeDTO
+    let stressShocks: [MacroStressShockDTO]
+}
+
+struct MacroStageRegimeDTO: Codable, Sendable {
+    let id: String
+    let label: String
+    let confidence: Double
+    let summary: String
+}
+
+struct MacroStageReportMetaDTO: Codable, Sendable {
+    let reportId: String
+    let version: String
+    let publishedAt: String
+    let headline: String
+    let summary: String
+    let approvedBy: String
+    let revisionNote: String
+}
+
+struct MacroStageMetricCardDTO: Codable, Identifiable, Sendable {
+    var id: String { seriesId }
+    let seriesId: String
+    let title: String
+    let pillar: String
+    let unit: String
+    let latestValue: Double?
+    let deltaAbs: Double?
+    let zScore3y: Double?
+    let latestDate: String?
+    let stance: String
+}
+
+struct MacroChartPointDTO: Codable, Identifiable, Hashable, Sendable {
+    var id: String { date }
+    let date: String
+    let value: Double
+}
+
+struct MacroChartSeriesDataDTO: Codable, Identifiable, Sendable {
+    var id: String { seriesId }
+    let seriesId: String
+    let label: String
+    let unit: String
+    let colorToken: String
+    let points: [MacroChartPointDTO]
+}
+
+struct MacroMatrixRowDTO: Codable, Identifiable, Sendable {
+    var id: String { seriesId }
+    let pillar: String
+    let pillarLabel: String
+    let seriesId: String
+    let title: String
+    let unit: String
+    let latestValue: Double?
+    let deltaAbs: Double?
+    let zScore3y: Double?
+    let stance: String
+}
+
+struct MacroTransmissionLinkDTO: Codable, Identifiable, Sendable {
+    var id: String { "\(macroDriver)-\(valuationParameter)" }
+    let macroDriver: String
+    let transmissionChannel: String
+    let valuationParameter: String
+    let direction: String
+    let magnitudeNote: String
+}
+
+struct MacroWebIntelItemDTO: Codable, Identifiable, Sendable {
+    var id: String { url }
+    let title: String
+    let source: String
+    let url: String
+    let publishedAt: String?
+    let takeaway: String
+    let impact: String
+}
+
+struct MacroClaimBriefItemDTO: Codable, Identifiable, Sendable {
+    var id: String { claimId }
+    let claimId: String
+    let headline: String
+    let statement: String
+    let invalidationCondition: String
+    let confidence: Double
+}
+
+struct MacroStageBlockDTO: Codable, Identifiable, Sendable {
+    let type: String
+    let id: String
+    let title: String
+    let subtitle: String?
+    let valuationPack: MacroValuationPackDTO?
+    let tenors: [MacroYieldCurvePointDTO]?
+    let slope10y2yBps: Double?
+    let slope10y3mBps: Double?
+    let note: String?
+    let chartKind: String?
+    let primarySeriesId: String?
+    let series: [MacroChartSeriesDataDTO]?
+    let rows: [MacroMatrixRowDTO]?
+    let scenarios: [MacroScenarioBridgeItemDTO]?
+    let stressShocks: [MacroStressShockDTO]?
+    let links: [MacroTransmissionLinkDTO]?
+    let items: [MacroWebIntelItemDTO]?
+    let claims: [MacroClaimBriefItemDTO]?
+}
+
+struct MacroStageTabDTO: Codable, Identifiable, Sendable {
+    let id: String
+    let title: String
+    let subtitle: String
+    let blocks: [MacroStageBlockDTO]
+}
+
+struct MacroStageClaimDTO: Codable, Identifiable, Sendable {
+    let id: String
+    let pillar: String
+    let stance: String
+    let statement: String
+    let invalidationCondition: String
+    let confidence: Double
+    let sourceUrls: [String]
+}
+
+struct MacroStageResponseDTO: Codable, Sendable {
+    let schemaVersion: String
+    let mode: String
+    let lang: String
+    let asOf: String
+    let updatedAt: String
+    let regime: MacroStageRegimeDTO
+    let reportMeta: MacroStageReportMetaDTO?
+    let snapshotId: String?
+    let materialAnchorHash: String?
+    let valuationPack: MacroValuationPackDTO?
+    let keyMetrics: [MacroStageMetricCardDTO]
+    let tabs: [MacroStageTabDTO]
+    let claims: [MacroStageClaimDTO]
+}
+
+struct MacroSeriesRowDTO: Codable, Identifiable, Sendable {
+    var id: String { seriesId }
+    let seriesId: String
+    let pillar: String
+    let tier: String
+    let titleEn: String
+    let titleZh: String
+    let unit: String
+    let frequency: String
+    let sourceName: String
+    let sourceSeriesCode: String
+    let sourceUrl: String
+    let latestDate: String?
+    let latestValue: Double?
+    let prevValue: Double?
+    let deltaAbs: Double?
+    let deltaPct: Double?
+    let zScore3y: Double?
+    let pctRank3y: Double?
+}
+
+struct MacroSeriesStatsDTO: Codable, Sendable {
+    let min: Double?
+    let max: Double?
+    let mean: Double?
+    let zScore3y: Double?
+    let pctRank3y: Double?
+}
+
+struct MacroSeriesDetailResponseDTO: Codable, Sendable {
+    let series: MacroSeriesRowDTO
+    let points: [MacroChartPointDTO]
+    let stats: MacroSeriesStatsDTO
 }
