@@ -1035,9 +1035,18 @@ struct ValuationFootballFieldChartView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let methods: [ValuationMethodDTO]
     let triangulation: ValuationTriangulationDTO?
+    var gates: [ValuationGateDTO]? = nil
     let referencePrice: Double?
     let consensus: ValuationConsensusDTO?
     let currency: String
+
+    private enum WeightPreset: String, CaseIterable, Identifiable {
+        case judged = "评审权重"
+        case pureDcf = "纯 DCF"
+        case equal = "均权对照"
+        var id: String { rawValue }
+    }
+    @State private var weightPreset: WeightPreset = .judged
 
     private static let canonicalOrder = ["dcf", "ev_ebitda_forward", "pe_forward"]
 
@@ -1056,6 +1065,55 @@ struct ValuationFootballFieldChartView: View {
         }
     }
 
+    private var applicableMethods: [ValuationMethodDTO] {
+        methods.filter { m in
+            guard let lo = m.low, let base = m.base, let hi = m.high else { return false }
+            return lo.isFinite && base.isFinite && hi.isFinite
+        }
+    }
+
+    private func previewWeight(for method: ValuationMethodDTO) -> Double? {
+        let applicable = applicableMethods
+        switch weightPreset {
+        case .judged:
+            switch method.method {
+            case "dcf": return triangulation?.weights?.dcf ?? method.weight
+            case "ev_ebitda_forward": return triangulation?.weights?.evEbitdaForward ?? method.weight
+            case "pe_forward": return triangulation?.weights?.peForward ?? method.weight
+            default: return method.weight
+            }
+        case .pureDcf:
+            guard applicable.contains(where: { $0.method == method.method }) else { return 0 }
+            if applicable.contains(where: { $0.method == "dcf" }) {
+                return method.method == "dcf" ? 1.0 : 0.0
+            }
+            return 1.0 / Double(max(applicable.count, 1))
+        case .equal:
+            guard applicable.contains(where: { $0.method == method.method }) else { return 0 }
+            return 1.0 / Double(max(applicable.count, 1))
+        }
+    }
+
+    private var previewComposite: (low: Double, base: Double, high: Double)? {
+        if weightPreset == .judged,
+           let tri = triangulation,
+           let lo = tri.low, let base = tri.base, let hi = tri.high,
+           lo.isFinite, base.isFinite, hi.isFinite {
+            return (lo, base, hi)
+        }
+        let pairs = applicableMethods.compactMap { m -> (ValuationMethodDTO, Double)? in
+            guard let w = previewWeight(for: m), w > 0 else { return nil }
+            return (m, w)
+        }
+        let total = pairs.reduce(0.0) { $0 + $1.1 }
+        guard total > 0 else { return nil }
+        let lo = pairs.reduce(0.0) { $0 + ($1.1 / total) * ($1.0.low ?? 0) }
+        let base = pairs.reduce(0.0) { $0 + ($1.1 / total) * ($1.0.base ?? 0) }
+        let hi = pairs.reduce(0.0) { $0 + ($1.1 / total) * ($1.0.high ?? 0) }
+        guard lo.isFinite, base.isFinite, hi.isFinite else { return nil }
+        return (lo, base, hi)
+    }
+
     private var orderedRows: [RowItem] {
         let sortedMethods = methods.sorted { lhs, rhs in
             let li = Self.canonicalOrder.firstIndex(of: lhs.method) ?? 99
@@ -1064,19 +1122,11 @@ struct ValuationFootballFieldChartView: View {
         }
 
         var rows: [RowItem] = sortedMethods.map { m in
-            let weight: Double? = {
-                switch m.method {
-                case "dcf": return triangulation?.weights?.dcf ?? m.weight
-                case "ev_ebitda_forward": return triangulation?.weights?.evEbitdaForward ?? m.weight
-                case "pe_forward": return triangulation?.weights?.peForward ?? m.weight
-                default: return m.weight
-                }
-            }()
             let title = ValuationFormat.methodLabel(m.method)
             return RowItem(
                 id: m.method,
                 title: title == m.method ? (m.label ?? m.method) : title,
-                weight: weight,
+                weight: previewWeight(for: m),
                 low: m.low.flatMap { $0.isFinite ? $0 : nil },
                 base: m.base.flatMap { $0.isFinite ? $0 : nil },
                 high: m.high.flatMap { $0.isFinite ? $0 : nil },
@@ -1085,23 +1135,36 @@ struct ValuationFootballFieldChartView: View {
             )
         }
 
-        if let tri = triangulation,
-           let lo = tri.low, let base = tri.base, let hi = tri.high,
-           lo.isFinite, base.isFinite, hi.isFinite {
+        if let comp = previewComposite {
             rows.append(
                 RowItem(
                     id: "__composite__",
-                    title: "多方法加权综合",
+                    title: weightPreset == .judged ? "多方法加权综合" : "本地权重预览（\(weightPreset.rawValue)）",
                     weight: 1.0,
-                    low: lo,
-                    base: base,
-                    high: hi,
+                    low: comp.low,
+                    base: comp.base,
+                    high: comp.high,
                     basis: nil,
                     isComposite: true
                 )
             )
         }
         return rows
+    }
+
+    private var buildPhaseCallout: String? {
+        if let gate = gates?.first(where: { $0.key == "build_phase_multiple_distortion" && $0.status != "pass" }),
+           let detail = gate.detail, !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return ValuationProse.readerText(detail)
+        }
+        guard let dcf = methods.first(where: { $0.method == "dcf" })?.base, dcf.isFinite, dcf > 0,
+              let ev = methods.first(where: { $0.method == "ev_ebitda_forward" })?.base, ev.isFinite, ev > 0 else {
+            return nil
+        }
+        let diffRatio = (ev - dcf) / dcf
+        guard abs(diffRatio) > 0.25 else { return nil }
+        let direction = diffRatio > 0 ? "高于" : "低于"
+        return "远期 EV/EBITDA 基准（\(ValuationFormat.perShare(ev, currency: currency))）较 DCF（\(ValuationFormat.perShare(dcf, currency: currency))）\(direction) \(ValuationFormat.pct(abs(diffRatio), digits: 0))，因未调整 EV/EBITDA 不直接扣除预测期后段的持续资本开支负担，阅读时可切换上方权重对照灵敏度。"
     }
 
     private var domainBounds: ClosedRange<Double>? {
@@ -1139,6 +1202,32 @@ struct ValuationFootballFieldChartView: View {
                     }
                 }
 
+                if applicableMethods.count >= 2 {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Picker("权重视角", selection: $weightPreset) {
+                            ForEach(WeightPreset.allCases) { preset in
+                                Text(preset.rawValue).tag(preset)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .sensoryFeedback(.selection, trigger: weightPreset)
+
+                        if weightPreset != .judged, let comp = previewComposite {
+                            let refDelta = referencePrice.flatMap { $0 > 0 ? (comp.base / $0 - 1) : nil }
+                            HStack(spacing: 6) {
+                                Text("本地权重对照预览（不改变发布基准）")
+                                    .font(.caption2)
+                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                if let refDelta {
+                                    Text("· 较参考价 \(ValuationFormat.signedPct(refDelta))")
+                                        .font(.caption2.weight(.medium).monospacedDigit())
+                                        .foregroundStyle(refDelta >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // 各方法横条
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(rows) { row in
@@ -1170,7 +1259,33 @@ struct ValuationFootballFieldChartView: View {
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                 .padding(.horizontal, 4)
 
-                // 离散度提示（>2.0x 显式标示）
+                // 离散度与建设期倍数提示
+                if let callout = buildPhaseCallout {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "info.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(DesignTokens.Colors.financialShift)
+                            .padding(.top, 2)
+                            .accessibilityHidden(true)
+                        Text(callout)
+                            .font(.caption)
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(DesignTokens.Colors.financialShift.opacity(0.09))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(DesignTokens.Colors.financialShift.opacity(0.28), lineWidth: 1)
+                            )
+                    )
+                }
+
                 if let dispersion = triangulation?.dispersion, dispersion.isFinite {
                     if dispersion > 2.0 {
                         HStack(alignment: .top, spacing: 8) {

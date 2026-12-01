@@ -1207,6 +1207,7 @@ struct ValuationStageView: View {
             ValuationFootballFieldChartView(
                 methods: model.methods ?? [],
                 triangulation: model.triangulation,
+                gates: model.gates,
                 referencePrice: referencePrice,
                 consensus: model.consensus,
                 currency: currency
@@ -1467,23 +1468,36 @@ struct ValuationStageView: View {
             }
 
             if let spread = peers.qualitySpread,
-               spread.subjectGrowth != nil || spread.peerMedianGrowth != nil || spread.subjectMargin != nil || spread.peerMedianMargin != nil {
+               spread.subjectGrowth != nil || spread.peerMedianGrowth != nil || spread.subjectMargin != nil || spread.peerMedianMargin != nil || spread.subjectCapexToEbitda != nil || spread.peerMedianCapexToEbitda != nil {
                 let cols = Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: typeSize.isAccessibilitySize ? 1 : 2)
                 LazyVGrid(columns: cols, alignment: .leading, spacing: 10) {
-                    qualitySpreadTile(
-                        title: "TTM 营收增速",
-                        subject: spread.subjectGrowth,
-                        peerMedian: spread.peerMedianGrowth
-                    )
-                    qualitySpreadTile(
-                        title: "TTM 营业利润率",
-                        subject: spread.subjectMargin,
-                        peerMedian: spread.peerMedianMargin
-                    )
+                    if spread.subjectGrowth != nil || spread.peerMedianGrowth != nil {
+                        qualitySpreadTile(
+                            title: "TTM 营收增速",
+                            subject: spread.subjectGrowth,
+                            peerMedian: spread.peerMedianGrowth
+                        )
+                    }
+                    if spread.subjectMargin != nil || spread.peerMedianMargin != nil {
+                        qualitySpreadTile(
+                            title: "TTM 营业利润率",
+                            subject: spread.subjectMargin,
+                            peerMedian: spread.peerMedianMargin
+                        )
+                    }
+                    if spread.subjectCapexToEbitda != nil || spread.peerMedianCapexToEbitda != nil {
+                        qualitySpreadTile(
+                            title: "CapEx / EBITDA 强度",
+                            subject: spread.subjectCapexToEbitda,
+                            peerMedian: spread.peerMedianCapexToEbitda,
+                            higherIsPositive: false
+                        )
+                    }
                 }
             }
 
             if let rows = peers.peerQuality, !rows.isEmpty {
+                let hasCapex = rows.contains { $0.capexToEbitdaTtm != nil }
                 ScrollView(.horizontal, showsIndicators: false) {
                     VStack(spacing: 0) {
                         HStack(spacing: 8) {
@@ -1493,6 +1507,10 @@ struct ValuationStageView: View {
                                 .frame(width: 68, alignment: .trailing)
                             Text("营业利润率")
                                 .frame(width: 72, alignment: .trailing)
+                            if hasCapex {
+                                Text("CapEx/EBITDA")
+                                    .frame(width: 84, alignment: .trailing)
+                            }
                             Text("EV/EBITDA")
                                 .frame(width: 72, alignment: .trailing)
                             Text("P/E")
@@ -1513,6 +1531,10 @@ struct ValuationStageView: View {
                                     .frame(width: 68, alignment: .trailing)
                                 Text(ValuationFormat.pct(peer.operatingMarginTtm))
                                     .frame(width: 72, alignment: .trailing)
+                                if hasCapex {
+                                    Text(ValuationFormat.pct(peer.capexToEbitdaTtm))
+                                        .frame(width: 84, alignment: .trailing)
+                                }
                                 Text(formatMultiple(peer.evToEbitda))
                                     .frame(width: 72, alignment: .trailing)
                                 Text(formatMultiple(peer.peRatio))
@@ -1525,7 +1547,7 @@ struct ValuationStageView: View {
                             .accessibilityElement(children: .combine)
                         }
                     }
-                    .frame(minWidth: 340)
+                    .frame(minWidth: hasCapex ? 430 : 340)
                 }
             }
 
@@ -1545,13 +1567,16 @@ struct ValuationStageView: View {
         }
     }
 
-    private func qualitySpreadTile(title: String, subject: Double?, peerMedian: Double?) -> some View {
+    private func qualitySpreadTile(title: String, subject: Double?, peerMedian: Double?, higherIsPositive: Bool = true) -> some View {
         let diffPp: Double? = {
             guard let s = subject, let p = peerMedian, s.isFinite, p.isFinite else { return nil }
             return (s - p) * 100
         }()
         let diffColor: Color = {
             guard let diffPp else { return DesignTokens.Colors.textSecondary }
+            if !higherIsPositive {
+                return diffPp > 5.0 ? DesignTokens.Colors.financialShift : (diffPp < -5.0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.textSecondary)
+            }
             return diffPp > 0.2 ? DesignTokens.Colors.financialUp : (diffPp < -0.2 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary)
         }()
 

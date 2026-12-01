@@ -486,6 +486,7 @@ struct ValuationPeerQualityDTO: Codable, Identifiable, Sendable {
     let ticker: String
     let revenueGrowthTtm: Double?
     let operatingMarginTtm: Double?
+    let capexToEbitdaTtm: Double?
     let evToEbitda: Double?
     let peRatio: Double?
 }
@@ -495,6 +496,8 @@ struct ValuationQualitySpreadDTO: Codable, Sendable {
     let peerMedianGrowth: Double?
     let subjectMargin: Double?
     let peerMedianMargin: Double?
+    let subjectCapexToEbitda: Double?
+    let peerMedianCapexToEbitda: Double?
 }
 
 struct ValuationPeerMultiplesDTO: Codable, Sendable {
