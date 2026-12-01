@@ -3,6 +3,8 @@ import { TASK_NAMES } from "../pipeline/registry.ts";
 import { businessAgentManifest } from "./company/business/manifest.ts";
 import { earningsAgentManifest } from "./company/earnings/manifest.ts";
 import { companyEventsAgentManifest } from "./company/events/manifest.ts";
+import { optionsAgentManifest } from "./company/options/manifest.ts";
+import { technicalsAgentManifest } from "./company/technicals/manifest.ts";
 import { valuationAgentManifest } from "./company/valuation/manifest.ts";
 import { capitalFlowAgentManifest } from "./market/capital-flow/manifest.ts";
 import { industryAgentManifest } from "./market/industry/manifest.ts";
@@ -17,6 +19,8 @@ export const AGENT_TEAM_REGISTRY: Record<AgentId, AgentManifest> = {
   "company.valuation": valuationAgentManifest,
   "company.earnings": earningsAgentManifest,
   "company.events": companyEventsAgentManifest,
+  "company.technicals": technicalsAgentManifest,
+  "company.options": optionsAgentManifest,
   "market.industry": industryAgentManifest,
   "market.macro": macroAgentManifest,
   "market.capital-flow": capitalFlowAgentManifest,

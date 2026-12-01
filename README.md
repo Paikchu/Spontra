@@ -39,11 +39,12 @@ flowchart LR
 
 | 战线 | 智能体能力域 | 解决的核心问题 | 当前仓库落点 |
 | :--- | :--- | :--- | :--- |
-| **深度投研** | **财报研究 & 宏观/行业调研** | 从 SEC 原始披露（含 8-K/Form 4）、电话会与宏观/行业信号中自主发现异动，输出可溯源的 Live Report | [`company/earnings`](src/agents/company/earnings/) · [`market/macro`](src/agents/market/macro/) · [`market/industry`](src/agents/market/industry/) · [`filing-material`](src/foundation/filing-material/) |
+| **深度投研** | **财报研究 & 宏观/行业/资金面调研** | 从 SEC 原始披露（含 8-K/Form 4）、电话会与宏观/行业/跨资产资金面信号中自主发现异动，输出可溯源的 Live Report | [`company/earnings`](src/agents/company/earnings/) · [`market/macro`](src/agents/market/macro/) · [`market/industry`](src/agents/market/industry/) · [`market/capital-flow`](src/agents/market/capital-flow/) · [`filing-material`](src/foundation/filing-material/) |
 | **商业解构** | **公司业务产品分析 Agent** | 拆解业务树、收入结构、同行分类标签与业务产品解读，并结合 [`financials`](src/foundation/financials/) 三表底座 | [`company/business`](src/agents/company/business/) · [`financials`](src/foundation/financials/) |
-| **前瞻推演** | **估值分析 Agent & 催化剂规划** | 构建动态假设树、估值隐含预期与多情景前瞻推演；[`company/events`](src/agents/company/events/) 与 [`market/capital-flow`](src/agents/market/capital-flow/) 骨架就位 | [`company/valuation`](src/agents/company/valuation/) · [`company/events`](src/agents/company/events/) · [`ai/`](src/ai/) |
+| **前瞻推演** | **估值分析 Agent & 催化剂规划** | 构建动态假设树、估值隐含预期、卖方盈利预期差与多情景前瞻推演；[`company/events`](src/agents/company/events/) 聚焦非 SEC 外部新闻与催化剂（骨架就位） | [`company/valuation`](src/agents/company/valuation/) · [`company/events`](src/agents/company/events/) · [`ai/`](src/ai/) |
+| **择时与表达** | **技术面分析 & 期权分析 Agent** | 结合多周期量价结构与期权链隐含预期/Gamma 墙寻找波段买卖点、最优工具表达并测算执行成本（骨架就位） | [`company/technicals`](src/agents/company/technicals/) · [`company/options`](src/agents/company/options/) |
 | **用户专属** | **仓位风控 & 对话 Agent** | 按用户隔离的组合敞口风控、保证金管理与投研交互对话（骨架就位，待接入用户态上下文） | [`user/portfolio-risk`](src/agents/user/portfolio-risk/) · [`user/chat`](src/agents/user/chat/) |
-| **复盘进化** | **RSI 自我进化 Agent** | 评估报告质量、汇总负反馈并驱动分析框架与 Harness 持续自我迭代（骨架就位） | [`rsi/evolution`](src/agents/rsi/evolution/) |
+| **复盘进化** | **RSI 自我进化 Agent** | 评估报告质量、回测归因并汇总负反馈，驱动分析框架与 Harness 持续自我迭代（骨架就位） | [`rsi/evolution`](src/agents/rsi/evolution/) |
 
 ---
 
@@ -76,7 +77,7 @@ flowchart LR
         AdminAPI
         Pipeline["Event Pipeline (Cron */10 + Queues + translation/)"]
         DO["TaskRunner Durable Object (Pi Runtime)"]
-        Agents["Agent Team: market -> company -> user -> rsi (10 Agents)"]
+        Agents["Agent Team: market -> company -> user -> rsi (12 Agents)"]
         Foundation["Foundation Primitives (sec-archive / filing-material / financials / publishing)"]
     end
 
@@ -90,20 +91,44 @@ flowchart LR
     Foundation -.->|"sec-archive only"| EDGAR["SEC EDGAR"]
 ```
 
-### 4 层 10-Agent 智能体矩阵
+### 4 层 12-Agent 智能体矩阵
 
 | 层级 | Agent ID | 中文角色 | 对应界面 / 用途 | 状态 | 路径 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Market** | `market/industry` | 行业调研 Agent | iOS 行业 Tab | `active` | [`src/agents/market/industry/`](src/agents/market/industry/) |
 | **Market** | `market/macro` | 宏观分析 Agent | iOS 宏观 Tab | `active` | [`src/agents/market/macro/`](src/agents/market/macro/) |
-| **Market** | `market/capital-flow` | 资金面 Agent | 资金流向与流动性 | `planned` | [`src/agents/market/capital-flow/`](src/agents/market/capital-flow/) |
+| **Market** | `market/industry` | 行业调研 Agent | iOS 行业 Tab | `active` | [`src/agents/market/industry/`](src/agents/market/industry/) |
+| **Market** | `market/capital-flow` | 资金面 Agent | iOS 资金面 Tab | `active` | [`src/agents/market/capital-flow/`](src/agents/market/capital-flow/) |
+| **Company** | `company/earnings` | 财报研究 Agent | iOS 财报分析/动态 Tab（含全量 SEC 披露、8-K / Form 4 事件） | `active` | [`src/agents/company/earnings/`](src/agents/company/earnings/) |
 | **Company** | `company/business` | 公司业务产品分析 Agent | iOS 业务 Tab | `active` | [`src/agents/company/business/`](src/agents/company/business/) |
 | **Company** | `company/valuation` | 估值分析 Agent | iOS 估值 Tab | `active` | [`src/agents/company/valuation/`](src/agents/company/valuation/) |
-| **Company** | `company/earnings` | 财报研究 Agent | iOS 财报分析/动态 Tab（含全量 SEC 披露、8-K / Form 4 事件） | `active` | [`src/agents/company/earnings/`](src/agents/company/earnings/) |
-| **Company** | `company/events` | 事件 Agent | 非 SEC 外部新闻与催化剂 | `planned` | [`src/agents/company/events/`](src/agents/company/events/) |
+| **Company** | `company/events` | 事件 Agent | 非 SEC 外部新闻、官网/社交动态与催化剂 | `planned` | [`src/agents/company/events/`](src/agents/company/events/) |
+| **Company** | `company/technicals` | 技术面分析 Agent | iOS 估值/交易视图叠加层 & 技术面（量价支撑阻力、趋势、波段 R:R） | `planned` | [`src/agents/company/technicals/`](src/agents/company/technicals/) |
+| **Company** | `company/options` | 期权分析 Agent | iOS 估值/交易视图叠加层 & 期权结构（隐含波动带、GEX、策略表达） | `planned` | [`src/agents/company/options/`](src/agents/company/options/) |
 | **User** | `user/portfolio-risk` | 仓位风控 Agent | 组合敞口与保证金风险（每用户隔离） | `planned` | [`src/agents/user/portfolio-risk/`](src/agents/user/portfolio-risk/) |
-| **User** | `user/chat` | 对话 Agent | 用户个性化投研对话（每用户隔离） | `planned` | [`src/agents/user/chat/`](src/agents/user/chat/) |
-| **RSI** | `rsi/evolution` | RSI 进化 Agent | 报告质量评估与 Harness 自主进化 | `planned` | [`src/agents/rsi/evolution/`](src/agents/rsi/evolution/) |
+| **User** | `user/chat` | 对话 Agent | 用户个性化投研对话与舞台编排（每用户隔离） | `planned` | [`src/agents/user/chat/`](src/agents/user/chat/) |
+| **RSI** | `rsi/evolution` | RSI 进化 Agent | 报告质量评估、回测归因与 Harness 自主进化 | `planned` | [`src/agents/rsi/evolution/`](src/agents/rsi/evolution/) |
+
+#### 各智能体职责详述
+
+1. **Market 层（市场与跨资产底座，无公司级反向依赖）**
+   - **`market/macro`（宏观分析 Agent）**：追踪增长、通胀、利率曲线、信用利差、汇率、能源与政策变量；经双路 Pi 调研与独立反证审查后自动发布可被下游冻结引用的宏观声明（`PublicReportVersion`），并在版本更新时触发下游行业与公司依赖失效。
+   - **`market/industry`（行业调研 Agent）**：研究行业供需、产能周期、单位经济、资本开支与融资约束；支持基于最新宏观声明做增量 Enrichment，并维护 `tag-exposure` 公司业务标签暴露映射（`CompanyResearchExposure`），发布可冻结行业结论（`FrozenCompanyResearch`）。
+   - **`market/capital-flow`（资金面 Agent）**：跟踪六维跨资产资金面与流动性账本——美元流动性管道（Net Liquidity / TGA / ON RRP / SOFR）、对冲基金杠杆与仓位、美股板块轮动、大宗商品、加密流动性以及企业资本配置与跨境资金流；经独立反证审查与确定性 Stage 编译器自动发布 `CompiledCapitalFlowStageResponse` 供 iOS 资金面舞台与下游公司决策消费。
+
+2. **Company 层（公司深度投研、定锚与择时表达）**
+   - **`company/earnings`（财报研究 Agent）**：统一负责全量 SEC 披露（10-Q/10-K/20-F、8-K/6-K、Form 4、增发与代理文件）与电话会纪要；通过 `topic-router` 归并 Living Topic（`earnings:*` / `event:*`），抽取跨期记忆与结构化账本，经语义审计与多视口视觉 QA 发布可追溯 Live Report 与事件轨（`EventsPublication`）。
+   - **`company/business`（公司业务产品分析 Agent）**：基于 `company/earnings` 跨期记忆、三表分部数据与网页存证调研，构建公司业务树（`BusinessTree`）、产品拆解（`BusinessExplainer`）、同业标签配对（`BusinessTagsView`）与买方商业利益地图（`BusinessMapDocument`，含分部 EBIT/OPM 利润池与敏感度）。
+   - **`company/valuation`（估值分析 Agent）**：专注「慢变量」基本面内在价值定锚——整合公司财务、业务地图、宏观/行业/资金面约束及管理层目标与卖方盈利预期差，经四阶段 Pi 配方、确定性估值计算器与红队反证输出五维评分、情景估值带（Bear/Base/Management/Bull）与价格指引（`ValuationResponse`）；保持价格独立性，不反向依赖短期量价或期权结构。
+   - **`company/events`（事件 Agent · `planned`）**：与全权负责 SEC 披露的 `company/earnings` 明确解耦，专注非 SEC 外部实时情报（美股新闻流、公司官网、X 平台动态、产品发布、监管与供应链突发催化）；基于 Novelty 去重与权威度分级，结合估值/业务上下文生成二阶传导归因与主动推送快讯（`CompanyEventsFeedResponse`）。
+   - **`company/technicals`（技术面分析 Agent · `planned`）**：专注「快变量」择时与波段点位——消费日线/小时线 OHLCV 与成交量结构，通过确定性量化引擎计算趋势状态、支撑/阻力位、VWAP/均线与量价背离，并结合 `company/valuation` 估值带、`company/events` 催化窗口与 `market/capital-flow` 流动性输出波段买卖区间、止损/止盈与盈亏比（`TechnicalAnalysisSnapshot`）。
+   - **`company/options`（期权分析 Agent · `planned`）**：专注「市场实时隐含预期与工具表达」——基于期权链确定性计算 7D/30D/财报日隐含波动带（Expected Move ±1σ）、IV Rank、25-Delta Skew、期限结构与做市商 Gamma 结构（GEX / Zero-Gamma Flip / Put-Call Wall），结合估值安全边际、技术关键位与事件窗口推荐最优正股/期权策略（如分批正股、Cash-Secured Put、Vertical Spread、Collar）并测算执行成本（`OptionsAnalysisSnapshot`）。
+
+3. **User 层（按用户 `cloudflare_access_jwt_sub` 严格隔离）**
+   - **`user/portfolio-risk`（仓位风控 Agent · `planned`）**：消费个人持仓与全套 Market/Company 分析（含估值安全边际、事件催化、技术关键位与期权 IV/Greeks），运行组合净/总敞口、行业与因子暴露、极端回撤压力测试、保证金安全边际（Margin Buffer）及交易差错/税务核对（`PortfolioRiskSnapshot`）。
+   - **`user/chat`（对话 Agent · `planned`）**：每用户独有的研究助手与舞台编排器——配合固定 Sider 交互承接用户追问，按权限检索并汇总 Market/Company/Portfolio-Risk 证据链生成带精确引用的回答（`UserChatTurnResponse`），并通过 `StageRenderDirective` 驱动前端 Stage 动态组合图表与研究视图。
+
+4. **RSI 层（系统全局复盘与自主进化）**
+   - **`rsi/evolution`（RSI 进化 Agent · `planned`）**：对各业务 Agent 产物执行 AI 金融分析师质检评分（含 `filing-analysis` 评测与负反馈汇总，按规范豁免 `business-map`），并对历史预测进行回测归因——将「基本面估值判断偏差」「事件归因偏差」「技术择时偏差」与「期权结构表达偏差」独立拆解，生成可审计的 Harness 与策略升级提案（`ReportQualityEvaluation` / `HarnessEvolutionProposal`）。
 
 ### 核心模块职责
 
@@ -113,7 +138,7 @@ flowchart LR
 | **统一对外接口层** | 面向 iOS 的 `/api/business/v1/*`、`/api/profile/v1/*`、`MapReads`（`/api/v1/*`）与签名预览，直连进程内读服务 | [`src/interface/`](src/interface/) |
 | **运维后台 API** | `/api/admin/*` 接口与 Cloudflare Access JWT 鉴权 | [`src/api/admin/`](src/api/admin/) |
 | **事件流水线** | 事件路由、任务注册表、防抖沉降与自动中文翻译（`translation/`） | [`src/pipeline/`](src/pipeline/) |
-| **智能体团队** | 4 层 10 个分析与进化 Agent（含公共注册表与 manifest / reader / index 出口） | [`src/agents/`](src/agents/) |
+| **智能体团队** | 4 层 12 个分析与进化 Agent（含公共注册表与 manifest / reader / index 出口） | [`src/agents/`](src/agents/) |
 | **基础设施底座** | `sec-archive` · `filing-material` · `financials` · `publishing` · `storage` · `policy` · `auth` | [`src/foundation/`](src/foundation/) |
 | **AI 与 Agent 底座** | Pi 运行时、`TaskRunner` DO、工具循环、网页搜索、独立评审 | [`src/ai/`](src/ai/) |
 | **内部前端资产** | 运维后台 SPA（`web/admin`）、签名预览壳（`web/preview`）、公共页（`web/public/spontra-ios`） | [`web/`](web/) |

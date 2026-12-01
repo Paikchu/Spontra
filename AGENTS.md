@@ -27,7 +27,7 @@
 
 本仓库只构建与部署 **1 个 Cloudflare Worker（`spontra-analysis`）**，由根目录 `wrangler.jsonc` 统一管理（同时托管 API、Cron/Queues/Durable Objects 与 `dist/` 静态资源）。iOS 客户端在独立仓库 `SpontraApp` 维护。
 
-核心代码采用 **4 层智能体团队（10 Agent：5 个活跃 + 5 个规划骨架） + 基础设施底座 + 统一对外接口层** 结构：
+核心代码采用 **4 层智能体团队（12 Agent：6 个活跃 + 6 个规划骨架） + 基础设施底座 + 统一对外接口层** 结构：
 
 ```text
 wrangler.jsonc        唯一的 Worker 配置（spontra-analysis）
@@ -40,9 +40,10 @@ src/
   api/admin/            运维后台 API（/api/admin/*）与 Cloudflare Access JWT 校验
   agents/               4 层智能体团队（registry.ts + 各 Agent manifest/reader/index）
     company/            公司层：business（活跃）、valuation（活跃）、
-                        earnings（活跃，含全量 SEC 披露/8-K/Form 4）、events（规划骨架）
+                        earnings（活跃，含全量 SEC 披露/8-K/Form 4）、
+                        events（规划骨架）、technicals（规划骨架）、options（规划骨架）
     market/             宏观与行业层：shared（共用内核）、industry（活跃）、
-                        macro（活跃）、capital-flow（规划骨架）
+                        macro（活跃）、capital-flow（活跃）
     user/               用户私有层（按用户隔离）：portfolio-risk（规划骨架）、chat（规划骨架）
     rsi/                自我进化层：evolution（规划骨架）
   foundation/           非 Agent 共享底座（storage / policy / auth / sec-archive /

@@ -12,6 +12,8 @@ export const AGENT_IDS = [
   "company.valuation",
   "company.earnings",
   "company.events",
+  "company.technicals",
+  "company.options",
   "market.industry",
   "market.macro",
   "market.capital-flow",
