@@ -1,8 +1,11 @@
 import { extractArtifactTranslation } from "../../foundation/publishing/artifact-runtime/localization.ts";
 import { readArtifactVersion } from "../../foundation/publishing/artifact/store.ts";
-import { readValuationResponse } from "../../agents/company/valuation/store.ts";
-import { valuationFingerprint } from "../../agents/company/valuation/workflow.ts";
-import { AI_RUN_KINDS, type AiCompanies, type AiCompanyDetail, type AiKindState, type AiRun, type AiRunKind, type AiRunStarted, type AiUsageDay, type AiVersion, type AiVersionDetail } from "./types/ai-runs-admin.ts";
+import { readValuationResponse, ValuationStore } from "../../agents/company/valuation/store.ts";
+import { buildValuationInput, methodChangeHeldBack, readValuationCompanyInputs, runFingerprint, VALUATION_VERSION, valuationFingerprint } from "../../agents/company/valuation/index.ts";
+import { CALCULATOR_VERSION } from "../../agents/company/valuation/runtime/calculator.ts";
+import { AI_RUN_KINDS, type AiCompanies, type AiCompanyDetail, type AiKindState, type AiRun, type AiRunKind, type AiRunStarted, type AiUsageDay, type AiVersion, type AiVersionDetail, type ValuationTriggerOutcome, type ValuationTriggerStatus } from "./types/ai-runs-admin.ts";
+import { SUBSCRIPTIONS, TASKS } from "../../pipeline/registry.ts";
+import { unsettledValuationBelow } from "../../pipeline/ai-tasks.ts";
 import { translationsAdmin } from "../../pipeline/translation/admin.ts";
 import { AiRunStore, publishedAt, summarize, TERMINAL } from "../../ai/runs/store.ts";
 import { businessExplainerFingerprint, readBusinessExplainerResponse } from "../../agents/company/business/explainer/workflow.ts";
@@ -227,6 +230,85 @@ async function startTranslation(request: Request, env: AnalysisEnv, db: D1Databa
   return json({ requestId, status: "queued", reused: written[0]!.meta.changes === 0 } satisfies TranslationStarted, 202);
 }
 
+async function readValuationTriggerStatus(env: AnalysisEnv, db: D1Database, ticker: string, nowMs: number): Promise<ValuationTriggerStatus> {
+  const now = new Date(nowMs);
+  const taskEnabled = enabled(env, "valuation", ticker);
+  const autoEnabled = automatic(env, "valuation", ticker);
+  const subscribedEvents = (Object.entries(SUBSCRIPTIONS) as Array<[string, readonly { task: string }[]]>)
+    .filter(([, subs]) => subs.some(s => s.task === "valuation"))
+    .map(([type]) => type);
+  const timing = TASKS.valuation;
+  const debounceSeconds = Math.round(timing.debounceMs / 1000);
+  const maxWaitSeconds = Math.round(timing.maxWaitMs / 1000);
+
+  const valuationStore = new ValuationStore(db);
+  const [pauses, unsettledTasks, dueRow, inputs, current, publishedFingerprint, input] = await Promise.all([
+    scheduledAnalysisPauses(db).catch(() => null),
+    unsettledValuationBelow(env, ticker, now).catch(() => [] as string[]),
+    db.prepare("SELECT due_at FROM pipeline_due WHERE ticker = ? AND task = 'valuation'").bind(ticker).first<{ due_at: string }>().catch(() => null),
+    readValuationCompanyInputs(db, ticker).catch(() => ({ ticker, peers: null, targets: null, reassess: false, updatedAt: null, fiscalYearEndMonth: null })),
+    valuationStore.current(ticker).catch(() => null),
+    valuationStore.publishedFingerprint(ticker).catch(() => null),
+    buildValuationInput(env, ticker, now.toISOString()).catch(() => null),
+  ]);
+  const scheduledPaused = pauses ? pauses.at(ticker) !== null : false;
+  const published = current?.version_id ? await valuationStore.version(ticker, current.version_id).catch(() => null) : null;
+  const currentFingerprint = input ? await runFingerprint(input.fingerprint) : null;
+  const fingerprintChanged = Boolean(currentFingerprint && currentFingerprint !== publishedFingerprint);
+  const held = input ? methodChangeHeldBack(inputs.reassess, published, { methodVersion: VALUATION_VERSION, calculatorVersion: CALCULATOR_VERSION, financialPeriodEnd: input.financialPeriodEnd }, ticker) : null;
+
+  let nextAutoOutcome: ValuationTriggerOutcome;
+  let nextAutoReason: string;
+  if (!taskEnabled || !autoEnabled) {
+    nextAutoOutcome = "disabled";
+    nextAutoReason = !taskEnabled ? "该公司的估值功能未开启，自动调度不会触发。" : "全局估值调度或工作流未启用。";
+  } else if (scheduledPaused) {
+    nextAutoOutcome = "paused";
+    nextAutoReason = "该公司的定时自动分析处于暂停状态，仅支持后台手动运行。";
+  } else if (unsettledTasks.length > 0) {
+    nextAutoOutcome = "waiting_lower_layers";
+    nextAutoReason = `等待下层任务稳定后再评估：${unsettledTasks.join("、")}。`;
+  } else if (!input) {
+    nextAutoOutcome = "missing_input";
+    nextAutoReason = "暂缺少完整的财务基期或 SEC 事实抽取，等待下层数据就绪。";
+  } else if (held) {
+    nextAutoOutcome = "held_back_method_change";
+    nextAutoReason = "仅估值方法或计算器版本升级而财报期未变，且未勾选「方法更新时自动重估」，保留当前已发布报告。";
+  } else if (fingerprintChanged) {
+    nextAutoOutcome = "ready_to_run";
+    nextAutoReason = dueRow?.due_at
+      ? `上游输入指纹已变化，已排入防抖队列（预计不早于 ${dueRow.due_at.slice(11, 19)} UTC 触发）。`
+      : "上游输入指纹已变化，下次事件或 10 分钟调度扫过时将自动启动重估。";
+  } else {
+    nextAutoOutcome = "up_to_date";
+    nextAutoReason = "当前发布版本的输入指纹与方法版本均已最新，无需重估（股价变动仅实时重算估值区间对比）。";
+  }
+
+  return {
+    enabled: taskEnabled,
+    automatic: autoEnabled,
+    scheduledPaused,
+    reassessOnMethodChange: inputs.reassess,
+    methodVersion: VALUATION_VERSION,
+    calculatorVersion: CALCULATOR_VERSION,
+    publishedMethodVersion: published?.methodVersion ?? null,
+    publishedCalculatorVersion: published?.calculatorVersion ?? null,
+    currentPeriodEnd: input?.financialPeriodEnd ?? null,
+    publishedPeriodEnd: published?.financialPeriodEnd ?? null,
+    currentFingerprint,
+    publishedFingerprint,
+    fingerprintChanged,
+    unsettledTasks,
+    heldBackReason: held?.reason ?? null,
+    pendingDueAt: dueRow?.due_at ?? null,
+    debounceSeconds,
+    maxWaitSeconds,
+    subscribedEvents,
+    nextAutoOutcome,
+    nextAutoReason,
+  };
+}
+
 export async function handleAiRunsAdminRequest(request: Request, env: AnalysisEnv, now = Date.now()): Promise<Response> {
   if (!await authenticateAdmin(request, env.REPORT_ADMIN_PASSWORD, now)) return json({ error: "请登录管理后台。" }, 401);
   if (!env.DB) return json({ error: "数据服务尚未连接。" }, 503);
@@ -270,7 +352,11 @@ export async function handleAiRunsAdminRequest(request: Request, env: AnalysisEn
       if (!stored) return json({ error: "版本不存在。" }, 404);
       return json({ kind, ticker: ticker!, version: { id: versionId, savedAt: stored.savedAt, summary: stored.summary, current: false }, publication: stored.publication } satisfies AiVersionDetail);
     }
-    const [runs, spent] = await Promise.all([settle(env, store, await store.runs(kind, ticker!), now), usage(db, kind, ticker!, now)]);
+    const [runs, spent, valuationTrigger] = await Promise.all([
+      settle(env, store, await store.runs(kind, ticker!), now),
+      usage(db, kind, ticker!, now),
+      kind === "valuation" ? readValuationTriggerStatus(env, db, ticker!, now) : Promise.resolve(undefined),
+    ]);
     const head = currentVersion(kind, current);
     // History starts with the first publication saved after versions were kept; the one served now is always listed.
     const versions = [...(head ? [head] : []), ...(await store.versions(kind, ticker!)).filter(v => v.id !== head?.id)];
@@ -280,6 +366,7 @@ export async function handleAiRunsAdminRequest(request: Request, env: AnalysisEn
       state: { enabled: enabled(env, kind, ticker!), blocked: blocked(env, kind, ticker!), automatic: automatic(env, kind, ticker!), current: head, latestRun },
       runs, versions,
       ...(spent ? { usage: spent } : {}),
+      ...(valuationTrigger ? { valuationTrigger } : {}),
     } satisfies AiCompanyDetail);
   } catch (error) {
     if (error instanceof SyntaxError || error instanceof URIError) return json({ error: "操作参数无效。" }, 400);

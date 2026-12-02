@@ -1,0 +1,226 @@
+/* Single-page valuation stage and disclosure layout aligned to admin theme tokens. */
+.val-stage {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.val-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  padding: 0.25rem 0.625rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.val-badge[data-tone="up"] {
+  border-color: color-mix(in oklab, var(--gain) 35%, transparent);
+  background: var(--gain-soft);
+  color: var(--gain);
+}
+
+.val-badge[data-tone="down"] {
+  border-color: color-mix(in oklab, var(--danger) 35%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.val-badge[data-tone="warn"] {
+  border-color: color-mix(in oklab, var(--caution) 35%, transparent);
+  background: var(--caution-soft);
+  color: var(--caution);
+}
+
+.val-badge[data-tone="neutral"] {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+.val-banner {
+  border-radius: var(--sp-radius-md);
+  border: 1px solid var(--border);
+  padding: 0.625rem 0.875rem;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+
+.val-banner[data-tone="info"] {
+  border-color: color-mix(in oklab, var(--primary) 30%, transparent);
+  background: color-mix(in oklab, var(--primary) 7%, transparent);
+}
+
+.val-banner[data-tone="warn"] {
+  border-color: color-mix(in oklab, var(--caution) 35%, transparent);
+  background: var(--caution-soft);
+}
+
+.val-section-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.val-section-bar {
+  width: 3px;
+  height: 1.05rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: var(--primary);
+}
+
+.val-section-bar[data-emphasis="supporting"] {
+  background: color-mix(in oklab, var(--muted-foreground) 55%, transparent);
+}
+
+.val-disclosure {
+  border-top: 1px solid var(--border);
+  padding-top: 0.25rem;
+}
+
+.val-disclosure > summary {
+  list-style: none;
+  display: flex;
+  min-height: 2.5rem;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  cursor: pointer;
+}
+
+.val-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.val-disclosure-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.val-disclosure-label::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  flex-shrink: 0;
+  border-right: 1.5px solid var(--muted-foreground);
+  border-bottom: 1.5px solid var(--muted-foreground);
+  transform: rotate(-45deg);
+}
+
+.val-disclosure[open] > summary .val-disclosure-label::before {
+  transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .val-disclosure-label::before {
+    transition: transform 0.18s ease;
+  }
+
+  .val-disclosure::details-content {
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    contain: layout;
+    transition: block-size 0.22s ease, content-visibility 0.22s allow-discrete;
+  }
+
+  .val-disclosure:not([open])::details-content {
+    block-size: 0;
+  }
+}
+
+.val-disclosure-body {
+  padding-top: 0.5rem;
+  padding-bottom: 0.75rem;
+}
+
+.val-cite {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-inline: 0.125rem;
+  padding: 0 0.3125rem;
+  border-radius: 4px;
+  border: 1px solid color-mix(in oklab, var(--primary) 30%, transparent);
+  background: color-mix(in oklab, var(--primary) 8%, transparent);
+  color: var(--primary);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.35;
+  vertical-align: baseline;
+  cursor: pointer;
+}
+
+.val-cite:hover {
+  background: color-mix(in oklab, var(--primary) 16%, transparent);
+}
+
+.val-table-wrap {
+  max-width: 100%;
+  max-height: min(440px, 68vh);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--sp-radius-md);
+}
+
+.val-table-wrap thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--card);
+}
+
+.val-spectrum-track {
+  position: relative;
+  height: 1.375rem;
+  display: flex;
+  align-items: center;
+}
+
+.val-spectrum-rail {
+  position: relative;
+  width: 100%;
+  height: 0.5rem;
+  border-radius: 9999px;
+  background: var(--secondary);
+}
+
+.val-spectrum-band {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--primary) 65%, transparent);
+  background: color-mix(in oklab, var(--primary) 26%, transparent);
+}
+
+.val-heatmap-cell {
+  min-height: 2.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  padding: 0.25rem;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  cursor: pointer;
+}
+
+.val-heatmap-cell[data-center="true"] {
+  border-color: var(--primary);
+  font-weight: 700;
+}
+
+.val-heatmap-cell[data-selected="true"] {
+  outline: 2px solid var(--foreground);
+  outline-offset: -1px;
+}

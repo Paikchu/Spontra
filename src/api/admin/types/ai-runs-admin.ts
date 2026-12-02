@@ -40,6 +40,40 @@ export type AiCompanies = { companies: Array<{ ticker: string; name: string; kin
 
 /** One day of the model-call ledger for a company and kind, tokens as the provider reported them. */
 export type AiUsageDay = { day: string; calls: number; inputTokens: number; cachedTokens: number; outputTokens: number; searchCalls: number };
+
+export type ValuationTriggerOutcome =
+  | "ready_to_run"
+  | "up_to_date"
+  | "waiting_lower_layers"
+  | "held_back_method_change"
+  | "paused"
+  | "disabled"
+  | "missing_input";
+
+export type ValuationTriggerStatus = {
+  enabled: boolean;
+  automatic: boolean;
+  scheduledPaused: boolean;
+  reassessOnMethodChange: boolean;
+  methodVersion: string;
+  calculatorVersion: string;
+  publishedMethodVersion: string | null;
+  publishedCalculatorVersion: string | null;
+  currentPeriodEnd: string | null;
+  publishedPeriodEnd: string | null;
+  currentFingerprint: string | null;
+  publishedFingerprint: string | null;
+  fingerprintChanged: boolean;
+  unsettledTasks: string[];
+  heldBackReason: string | null;
+  pendingDueAt: string | null;
+  debounceSeconds: number;
+  maxWaitSeconds: number;
+  subscribedEvents: string[];
+  nextAutoOutcome: ValuationTriggerOutcome;
+  nextAutoReason: string;
+};
+
 export type AiCompanyDetail = {
   ticker: string;
   name: string;
@@ -49,6 +83,8 @@ export type AiCompanyDetail = {
   versions: AiVersion[];
   /** The last 30 days of model calls, newest day first; absent when the ledger cannot be read. */
   usage?: AiUsageDay[];
+  /** Live re-valuation trigger gate evaluation when `kind === "valuation"`. */
+  valuationTrigger?: ValuationTriggerStatus;
 };
 export type AiVersionDetail = { kind: AiRunKind; ticker: string; version: AiVersion; publication: unknown };
 export type AiRunStarted = { runId: string; reused: boolean };

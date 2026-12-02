@@ -61,6 +61,11 @@ async function unsettledBelow(env: AnalysisEnv, ticker: string, layers: Readonly
 }
 const settling = (waiting: string[]): TaskOutcome => ({ status: "later", afterMs: 10 * MINUTE, detail: { waiting: "lower layers", tasks: waiting } });
 
+/** Lower-layer and supporting tasks that must settle before valuation runs for a company. */
+export function unsettledValuationBelow(env: AnalysisEnv, ticker: string, now: Date): Promise<string[]> {
+  return unsettledBelow(env, ticker, ["map", "filings"], now, ["tree", "explainer", "business-guide"]);
+}
+
 export const AI_TASKS = {
   /** Explanations of each disclosed business, rewritten when the business list changes. */
   explainer: {
@@ -97,7 +102,7 @@ export const AI_TASKS = {
     async run(env, ticker, context): Promise<TaskOutcome> {
       if (env.VALUATION_ENABLED === "false") return { status: "done", detail: { skipped: "valuation disabled" } };
       // Valuation reads every layer below it: it writes once they have all settled.
-      const below = await unsettledBelow(env, ticker, ["map", "filings"], context.now, ["tree", "explainer", "business-guide"]);
+      const below = await unsettledValuationBelow(env, ticker, context.now);
       if (below.length) return settling(below);
       const store = new ValuationStore(env.DB!);
       const input = await buildValuationInput(env, ticker, context.now.toISOString());

@@ -10,6 +10,7 @@ import { completeRequestId, pendingRequestId } from "./financial-maintenance-sta
 import "./ai-runs.css";
 import { useOnReturn, usePageActive } from "./admin-page";
 import { PLANS } from "./run-progress";
+import { ValuationReportStage } from "./valuation-stage";
 
 /** The BusinessView outputs this admin shows. */
 export type ViewKind = AiRunKind;
@@ -155,22 +156,9 @@ function Versions({ detail, onError }: { detail: AiCompanyDetail; onError: (erro
   </section>;
 }
 
-const VERDICT_ZH: Record<ValuationPublication["verdict"], string> = { supported: "有证据支持错杀", not_supported: "不支持错杀", pending: "待验证" };
-const DIMENSION_ZH: Record<ValuationPublication["dimensions"][number]["key"], string> = { businessQuality: "生意质量", growthExecution: "增长兑现", valuationSafety: "估值安全", mispricingCatalysts: "错杀与催化", financialResilience: "财务韧性" };
-/** The valuation as published: verdict, score, the five dimensions, the range against the reference close, gaps and the sources read. */
+/** The valuation as published: rendered with the single-page stage layout. */
 function ValuationView({ report }: { report: ValuationPublication }) {
-  const r = report.model?.range ?? null;
-  const pct = (v: number | null | undefined) => v == null ? "—" : `${(v * 100).toFixed(1)}%`;
-  return <div className="ai-valuation">
-    <p><b>{VERDICT_ZH[report.verdict]}</b> · 综合分 {report.weightedScore ?? "—"} · 置信度 {report.confidence} · 研究日期 {report.researchAsOf.slice(0, 10)} · 财务基期 {report.financialPeriodEnd} · {report.reportStatus === "ready" ? "完整" : "材料不足"}</p>
-    <div className="min-w-0" role="region" aria-label="估值分项评分" tabIndex={0}><Table className="min-w-[36rem] [&_td:last-child]:whitespace-normal"><TableHeader><TableRow><TableHead>维度</TableHead><TableHead>分数</TableHead><TableHead>置信度</TableHead><TableHead>理由</TableHead></TableRow></TableHeader><TableBody>
-      {report.dimensions.map(d => <TableRow key={d.key}><TableCell>{DIMENSION_ZH[d.key]}</TableCell><TableCell>{d.score ?? "—"}</TableCell><TableCell>{d.confidence}</TableCell><TableCell lang="en">{d.rationale}</TableCell></TableRow>)}
-    </TableBody></Table></div>
-    {report.model && r && <p>模型 {report.model.modelType} · 折现率 {pct(report.model.discountRate.value)} · 每股价值 {r.low.toFixed(2)} / {r.base.toFixed(2)} / {r.high.toFixed(2)}{r.expected != null ? ` · 期望 ${r.expected.toFixed(2)}` : ""} · 参考价 {r.price ?? "—"} · 安全边际 {pct(r.marginOfSafety)}{report.model.implied ? ` · 现价隐含增长 ${pct(report.model.implied.implied)}` : ""}</p>}
-    {report.gaps.length > 0 && <ul>{report.gaps.map((g, i) => <li key={i}><code>{g.code}</code> <span lang="en">{g.message}</span></li>)}</ul>}
-    <p lang="en">{report.sections.summary}</p>
-    <ol>{report.evidence.map(e => <li key={e.evidenceId}><code>{e.evidenceId}</code> {e.url ? <a href={e.url} target="_blank" rel="noreferrer">{e.title}</a> : e.title}{e.path ? ` › ${e.path}` : ""}</li>)}</ol>
-  </div>;
+  return <ValuationReportStage report={report} compact />;
 }
 function ExplainerView({ explainer }: { explainer: BusinessExplainer }) {
   return <div className="ai-cards"><p className="ai-muted">模型 {explainer.model} · {explainer.sources.length} 个来源</p>{explainer.businesses.map(b => <article key={b.nodeId} className="ai-card">

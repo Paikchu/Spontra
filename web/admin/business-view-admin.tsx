@@ -14,6 +14,7 @@ import { ReportBenchmark } from "./report-benchmark";
 import { TranslationsPanel } from "./translations";
 import { CompanyReports } from "./company-reports";
 import { AppBusiness, AppStatements, AppStream, AppValuation } from "./app-publications";
+import { ValuationInputs } from "./valuation-inputs";
 import { addressTicker } from "./address-ticker";
 
 export type Section = "valuation" | "stream" | "business" | "financials" | "company" | "l1" | "benchmark" | "directory" | "models" | "capitalFlow" | "macro" | "messages";
@@ -79,7 +80,13 @@ export function BusinessViewAdmin() {
   let content: ReactNode = null;
   if (page.global || ticker) {
     const params = new URLSearchParams(search);
-    content = section === "valuation" ? <AppValuation ticker={ticker}><AiKindPanel ticker={ticker} kind="valuation" onUnauthorized={onUnauthorized}/><details><summary className="cursor-pointer py-2 font-medium">中文译文</summary><TranslationsPanel ticker={ticker} onUnauthorized={onUnauthorized}/></details></AppValuation>
+    content = section === "valuation" ? <AppValuation ticker={ticker} onUnauthorized={onUnauthorized} onOpenMacro={() => go("macro")}>
+      <div className="flex flex-col gap-6">
+        <ValuationInputs ticker={ticker} onUnauthorized={onUnauthorized}/>
+        <AiKindPanel ticker={ticker} kind="valuation" onUnauthorized={onUnauthorized}/>
+        <details><summary className="cursor-pointer py-2 font-medium">中文译文</summary><TranslationsPanel ticker={ticker} onUnauthorized={onUnauthorized}/></details>
+      </div>
+    </AppValuation>
       : section === "stream" ? <AppStream ticker={ticker}><details><summary className="cursor-pointer py-2 font-medium">财报发布管理</summary><CompanyReports ticker={ticker} onUnauthorized={onUnauthorized}/></details></AppStream>
       : section === "business" ? <AppBusiness ticker={ticker}><BusinessSegments {...auth} companyTicker={ticker}/></AppBusiness>
       : section === "financials" ? <AppStatements ticker={ticker}><FinancialMaintenance {...auth} companyTicker={ticker}/></AppStatements>
