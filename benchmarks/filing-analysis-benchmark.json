@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "filing-benchmark.v1",
+  "schemaVersion": "filing-benchmark.v2",
   "rubricVersion": "18-subitems.v1",
   "rubric": {
     "vetoRules": [
@@ -154,6 +154,115 @@
         "dimension": "D5",
         "name": "下游 Agent 消费友好度",
         "max": 5
+      }
+    ]
+  },
+  "visualRubricVersion": "10-subitems.v1",
+  "visualRubric": {
+    "vetoRules": [
+      {
+        "id": "VV1",
+        "name": "布局崩坏 / 溢出裁切 / 文字重叠",
+        "description": "任意视口（桌面 1440 / 窄桌面 1280 / 手机 390 或 iOS 端）出现正文、卡片或图表横向溢出舞台，文字或数值被裁切不可见，或正文/图表标签严重重叠遮挡导致信息不可读"
+      },
+      {
+        "id": "VV2",
+        "name": "图表或核心组件渲染失效",
+        "description": "声明的 SVG 图表未绘制、空白或严重错位，交互组件（页签/折叠/提示框）失效或遮挡正文，或页面泄露原始 Markdown/HTML/CSS 源码及未编译样式"
+      },
+      {
+        "id": "VV3",
+        "name": "深浅色对比度失效 / 移动端不可读",
+        "description": "深色或浅色任一主题下出现严重低对比度（如黑底暗字、白底浅字、脱离设计变量的硬编码色值），或在移动端（390px）退化为极小字号、极端窄列或无法滚动阅读"
+      }
+    ],
+    "dimensions": [
+      {
+        "id": "VD1",
+        "name": "版式结构与空间节奏",
+        "max": 20
+      },
+      {
+        "id": "VD2",
+        "name": "视觉层级与扫读效率",
+        "max": 20
+      },
+      {
+        "id": "VD3",
+        "name": "图表与数据表呈现质量",
+        "max": 25
+      },
+      {
+        "id": "VD4",
+        "name": "排版细节与中文阅读舒适度",
+        "max": 20
+      },
+      {
+        "id": "VD5",
+        "name": "风格一致性与去 AI 模板感",
+        "max": 15
+      }
+    ],
+    "subItems": [
+      {
+        "id": "VS1.1",
+        "dimension": "VD1",
+        "name": "网格对齐与留白呼吸感",
+        "max": 10
+      },
+      {
+        "id": "VS1.2",
+        "dimension": "VD1",
+        "name": "多视口与移动端自适应表现",
+        "max": 10
+      },
+      {
+        "id": "VS2.1",
+        "dimension": "VD2",
+        "name": "首屏焦点与核心结论视觉引导",
+        "max": 10
+      },
+      {
+        "id": "VS2.2",
+        "dimension": "VD2",
+        "name": "模块边界与信息分组清晰度",
+        "max": 10
+      },
+      {
+        "id": "VS3.1",
+        "dimension": "VD3",
+        "name": "图表可读性与标签防碰撞",
+        "max": 13
+      },
+      {
+        "id": "VS3.2",
+        "dimension": "VD3",
+        "name": "数据表格对齐、扫描与对比表达",
+        "max": 12
+      },
+      {
+        "id": "VS4.1",
+        "dimension": "VD4",
+        "name": "信息密度与长文阅读负担控制",
+        "max": 10
+      },
+      {
+        "id": "VS4.2",
+        "dimension": "VD4",
+        "name": "字体对比度与中英数字混排整洁度",
+        "max": 10
+      },
+      {
+        "id": "VS5.1",
+        "dimension": "VD5",
+        "name": "Spontra 研报气质与设计变量一致性",
+        "max": 8
+      },
+      {
+        "id": "VS5.2",
+        "dimension": "VD5",
+        "name": "去 LLM UI 套路与零冗余装饰",
+        "max": 7
       }
     ]
   },
@@ -387,7 +496,8 @@
               ]
             }
           ],
-          "pairwiseVsPrev": null
+          "pairwiseVsPrev": null,
+          "visualReview": null
         },
         {
           "versionId": "eval_googl_10q_2026q3_v001",
@@ -609,7 +719,8 @@
               ]
             }
           ],
-          "pairwiseVsPrev": "WIN"
+          "pairwiseVsPrev": "WIN",
+          "visualReview": null
         },
         {
           "versionId": "eval_googl_10q_2026q3_v002",
@@ -839,7 +950,8 @@
           "pairwiseVsPrev": {
             "outcome": "TIE",
             "summary": "基本面深度、电话会指引压力测算与下游传导链显著胜出（D3 达 25/25 满分，S2.3/S3.1/S3.4/S5.3 均提至满分，SVG 中文标签零重叠），但因 zh-CN 金额区间本地化 bug（$195bn-2050亿美元）、第 3 条卡片要点漏译、正文泄露“冻结预期区块/本工作区”内部术语及演化重写丢失部分高重要性附注条款，净分持平 94/100（S 级）。"
-          }
+          },
+          "visualReview": null
         }
       ]
     }
