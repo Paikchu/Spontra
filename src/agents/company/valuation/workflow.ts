@@ -705,8 +705,21 @@ export async function executeValuationWorkflow(params: ValuationWorkflowParams, 
     await store.noteAttempt(params.ticker, { runId: runId ?? "", status: "running", stage: "input", updatedAt: now, reportStatus: null, gaps: [], errorCode: null }, now);
     return g;
   });
-  const input = await step.do("valuation-input", () => buildValuationInput(env, params.ticker, now));
-  if (!input || await runFingerprint(input.fingerprint) !== params.fingerprint) return { status: "superseded" as const };
+  const noteTerminalAttempt = (status: "superseded" | "failed", stage: string, errorCode: string | null) => {
+    const completedAt = new Date().toISOString();
+    return quietly(() => store.noteAttempt(
+      params.ticker,
+      { runId: runId ?? "", status, stage, updatedAt: completedAt, reportStatus: null, gaps: [], errorCode },
+      completedAt,
+      generation,
+    ));
+  };
+  try {
+    const input = await step.do("valuation-input", () => buildValuationInput(env, params.ticker, now));
+    if (!input || await runFingerprint(input.fingerprint) !== params.fingerprint) {
+      await step.do("valuation-abort-input", () => noteTerminalAttempt("superseded", "input", input ? "input_changed" : "missing_input"));
+      return { status: "superseded" as const };
+    }
   const market = await step.do("valuation-quote", async () => {
     const at = new Date(now);
     const [quote, riskFree, beta, equityRiskPremium, closes, peerQuotes, macroPack] = await Promise.all([
@@ -732,21 +745,31 @@ export async function executeValuationWorkflow(params: ValuationWorkflowParams, 
     const multipleHistory = closes && shares ? multipleHistoryOf(closes, shares, input.trailingQuarters) : null;
     return { quote, riskFree, beta, equityRiskPremium, peerMultiples, multipleHistory, macroPack };
   });
-  const researched = await researchValuation({ input, market, now, step, env, mode: { kind: "live", generation }, fetcher, runId });
-  if (!researched) return { status: "superseded" as const };
-  const { publication, evidence, turns } = researched;
-  if (!readValuationPublication(publication, params.ticker)) throw new Error("The valuation failed its public contract.");
-  const published = await step.do("valuation-publish", async () => {
-    // The input moved on while the run worked: this result is not for the current material; the next sweep runs again.
-    const fresh = await buildValuationInput(env, params.ticker, new Date().toISOString());
-    if (!fresh || await runFingerprint(fresh.fingerprint) !== params.fingerprint) return { current: false, stored: false, reason: "input changed" };
-    const outcome = await store.publish(params.ticker, publication, evidence, generation, params.fingerprint, publication.generatedAt);
-    const completedAt = new Date().toISOString();
-    const attempt: ValuationAttempt = { runId: runId ?? "", status: publication.reportStatus === "insufficient" ? "empty" : outcome.current ? "succeeded" : "superseded", stage: "publish", updatedAt: completedAt, reportStatus: publication.reportStatus, gaps: publication.gaps, errorCode: null };
-    await store.noteAttempt(params.ticker, attempt, completedAt);
-    if (outcome.current) await quietly(() => new AiRunStore(db).saveVersion("valuation", params.ticker, { ...publication, trace: turns.slice(-80) }, publication.generatedAt));
-    return { ...outcome, reason: outcome.current ? "published" : publication.reportStatus === "insufficient" ? "research incomplete; previous report retained" : "generation moved on" };
-  });
-  if (!published.current) return { status: publication.reportStatus === "insufficient" ? "empty" as const : "superseded" as const, reason: published.reason, trace: turns.slice(-24).map(t => ({ turn: t.turn, action: t.action, input: t.input.slice(0, 400), observation: t.observation.slice(0, 600) })) };
-  return { status: publication.reportStatus === "ready" ? "ready" as const : "empty" as const, reportStatus: publication.reportStatus, verdict: publication.verdict, score: publication.weightedScore, evidence: evidence.length, turns: turns.length, versionId: publication.versionId };
+    const researched = await researchValuation({ input, market, now, step, env, mode: { kind: "live", generation }, fetcher, runId });
+    if (!researched) {
+      await step.do("valuation-abort-research", () => noteTerminalAttempt("superseded", "research", "superseded"));
+      return { status: "superseded" as const };
+    }
+    const { publication, evidence, turns } = researched;
+    if (!readValuationPublication(publication, params.ticker)) throw new Error("The valuation failed its public contract.");
+    const published = await step.do("valuation-publish", async () => {
+      // The input moved on while the run worked: this result is not for the current material; the next sweep runs again.
+      const fresh = await buildValuationInput(env, params.ticker, new Date().toISOString());
+      if (!fresh || await runFingerprint(fresh.fingerprint) !== params.fingerprint) {
+        await noteTerminalAttempt("superseded", "publish", "input_changed");
+        return { current: false, stored: false, reason: "input changed" };
+      }
+      const outcome = await store.publish(params.ticker, publication, evidence, generation, params.fingerprint, publication.generatedAt);
+      const completedAt = new Date().toISOString();
+      const attempt: ValuationAttempt = { runId: runId ?? "", status: publication.reportStatus === "insufficient" ? "empty" : outcome.current ? "succeeded" : "superseded", stage: "publish", updatedAt: completedAt, reportStatus: publication.reportStatus, gaps: publication.gaps, errorCode: null };
+      await store.noteAttempt(params.ticker, attempt, completedAt, generation);
+      if (outcome.current) await quietly(() => new AiRunStore(db).saveVersion("valuation", params.ticker, { ...publication, trace: turns.slice(-80) }, publication.generatedAt));
+      return { ...outcome, reason: outcome.current ? "published" : publication.reportStatus === "insufficient" ? "research incomplete; previous report retained" : "generation moved on" };
+    });
+    if (!published.current) return { status: publication.reportStatus === "insufficient" ? "empty" as const : "superseded" as const, reason: published.reason, trace: turns.slice(-24).map(t => ({ turn: t.turn, action: t.action, input: t.input.slice(0, 400), observation: t.observation.slice(0, 600) })) };
+    return { status: publication.reportStatus === "ready" ? "ready" as const : "empty" as const, reportStatus: publication.reportStatus, verdict: publication.verdict, score: publication.weightedScore, evidence: evidence.length, turns: turns.length, versionId: publication.versionId };
+  } catch (error) {
+    await noteTerminalAttempt("failed", "workflow", "workflow_failed");
+    throw error;
+  }
 }

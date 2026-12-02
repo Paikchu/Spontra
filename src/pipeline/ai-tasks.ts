@@ -97,7 +97,7 @@ export const AI_TASKS = {
     async run(env, ticker, context): Promise<TaskOutcome> {
       if (env.VALUATION_ENABLED === "false") return { status: "done", detail: { skipped: "valuation disabled" } };
       // Valuation reads every layer below it: it writes once they have all settled.
-      const below = await unsettledBelow(env, ticker, ["map", "filings"], context.now, ["tree", "explainer"]);
+      const below = await unsettledBelow(env, ticker, ["map", "filings"], context.now, ["tree", "explainer", "business-guide"]);
       if (below.length) return settling(below);
       const store = new ValuationStore(env.DB!);
       const input = await buildValuationInput(env, ticker, context.now.toISOString());

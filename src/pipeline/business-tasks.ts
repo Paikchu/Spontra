@@ -7,6 +7,9 @@ import { BUSINESS_TAGS_VERSION, PEER_MATCH_VERSION } from "../agents/company/bus
 import { matchCompany } from "../agents/company/business/tags/match.ts";
 import { tagsCacheKey, tagsPlan, tagsSkipReason } from "../agents/company/business/tags/input.ts";
 
+import { emit } from "./outbox.ts";
+import { knownCik } from "./identity.ts";
+
 import { GUIDE_RULE_VERSION, generateBusinessGuide } from "../agents/company/business/guide/generate.ts";
 import { readBusinessMapDirectory } from "../agents/company/business/publication/store.ts";
 
@@ -14,10 +17,18 @@ export const BUSINESS_TASKS = {
   "business-guide": {
     version: GUIDE_RULE_VERSION,
     async run(env, ticker, context): Promise<TaskOutcome> {
-      if (!await readBusinessMapDirectory(env.DB!, ticker)) {
+      const before = await readBusinessMapDirectory(env.DB!, ticker);
+      if (!before) {
         return { status: "done", detail: { skipped: "guide not published for this company" } };
       }
-      return generateBusinessGuide(env, ticker, context);
+      const outcome = await generateBusinessGuide(env, ticker, context);
+      if (outcome.status === "done") {
+        const after = await readBusinessMapDirectory(env.DB!, ticker);
+        if (after && after.publicationVersion !== before.publicationVersion) {
+          await emit(env, [{ type: "business.guide.published", ticker, cik: await knownCik(env.DB!, ticker) ?? undefined }]);
+        }
+      }
+      return outcome;
     },
   },
   "business-classification": {

@@ -37,7 +37,18 @@ export class ValuationStore {
   }
 
   /** Records where the newest run stands; read beside the report so the page can say "updating" or "last attempt failed". */
-  async noteAttempt(ticker: string, attempt: ValuationAttempt, now: string): Promise<void> {
+  async noteAttempt(ticker: string, attempt: ValuationAttempt, now: string, expectedGeneration?: number): Promise<void> {
+    if (expectedGeneration !== undefined) {
+      await this.db.batch([
+        this.db.prepare(`UPDATE valuation_current SET latest_attempt_json = ?, updated_at = ?
+          WHERE ticker = ? AND request_generation = ?`).bind(JSON.stringify(attempt), now, ticker, expectedGeneration),
+        this.db.prepare(`INSERT INTO publication_revisions (ticker, resource, revision)
+          SELECT ?, 'valuation', ?
+          WHERE EXISTS (SELECT 1 FROM valuation_current WHERE ticker = ? AND request_generation = ?)
+          ON CONFLICT(ticker, resource) DO UPDATE SET revision = max(revision, excluded.revision)`).bind(ticker, now, ticker, expectedGeneration),
+      ]);
+      return;
+    }
     await this.db.batch([
       this.db.prepare(`INSERT INTO valuation_current (ticker, version_id, latest_attempt_json, request_generation, last_fingerprint, updated_at) VALUES (?, NULL, ?, 0, NULL, ?)
         ON CONFLICT (ticker) DO UPDATE SET latest_attempt_json = excluded.latest_attempt_json, updated_at = excluded.updated_at`).bind(ticker, JSON.stringify(attempt), now),
@@ -145,6 +156,8 @@ export class ValuationStore {
 }
 
 /** The public read: current report, newest attempt and version list; `hidden` answers without any of them. */
+const RUNNING_ATTEMPT_MAX_AGE_MS = 2 * 60 * 60_000;
+
 export async function readValuationResponse(db: D1Database, rawTicker: string, options: { hidden?: boolean; researchEnv?: PublicResearchEnv } = {}): Promise<ValuationResponse> {
   const ticker = rawTicker.trim().toUpperCase();
   const empty: ValuationResponse = { schemaVersion: "valuation-response.v1", ticker, availability: "hidden", report: null, latestAttempt: null, outdated: false, versions: [] };
@@ -157,7 +170,13 @@ export async function readValuationResponse(db: D1Database, rawTicker: string, o
   const availability: ValuationResponse["availability"] = report ? report.reportStatus === "ready" ? "ready" : "insufficient" : attempt?.status === "failed" ? "failed" : attempt?.reportStatus === "insufficient" ? "insufficient" : "preparing";
   // A newer attempt still in flight makes the retained report "updating"; one that finished without publishing (insufficient,
   // failed, superseded) leaves the retained report current, and the response names that attempt so the page can say so.
-  const outdated = !!report && !!attempt && ["queued", "running", "waiting"].includes(attempt.status) && attempt.updatedAt > report.generatedAt;
+  // Also guard against orphaned "running" attempts whose workflow exited unexpectedly or got superseded across restarts.
+  const attemptUpdatedMs = attempt ? Date.parse(attempt.updatedAt) : Number.NaN;
+  const attemptActive = !!attempt
+    && ["queued", "running", "waiting"].includes(attempt.status)
+    && Number.isFinite(attemptUpdatedMs)
+    && Date.now() - attemptUpdatedMs < RUNNING_ATTEMPT_MAX_AGE_MS;
+  const outdated = !!report && attemptActive && attempt.updatedAt > report.generatedAt;
   const quote = report ? await latestValuationQuote(db, ticker, report.quote) : null;
   const researchStatus = report && options.researchEnv ? (await companyResearchDependencyStatus(options.researchEnv, `valuation:${ticker}:${report.versionId}`)).status : report?.researchDependencies?.length ? "unavailable" as const : "valid" as const;
   const priceGuide = priceGuideOf({ report, quote, asOf: new Date().toISOString(), outdated: outdated || researchStatus !== "valid" });

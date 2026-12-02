@@ -15,7 +15,7 @@ export const EVENT_TYPES = [
   "task.version_changed",
   "transcript.stored", "explainer.published", "tree.published", "events.published", "items.published",
   "business.classification.requested", "business.classification.published",
-  "business.guide.requested", "business.tags.requested", "business.tags.published",
+  "business.guide.requested", "business.guide.published", "business.tags.requested", "business.tags.published",
   "peers.published", "content.published", "translations.published",
   "valuation.published",
   "macro.published",
@@ -97,7 +97,7 @@ export const TASKS: Record<TaskName, TaskMeta> = {
   // loop with the tools every analysis is composed with (Workflow; model at the reasoning tier).
   // Every filing's one path (docs/filing-analysis-design.md); the sessions it starts publish on their own.
   "filing-analysis": { emits: ["filings.indexed", "report.published", "fundamentals.updated", "content.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "filings" },
-  "business-guide": { emits: [], debounceMs: 30 * SECOND, maxWaitMs: 30 * MINUTE, scope: "tree" },
+  "business-guide": { emits: ["business.guide.published"], debounceMs: 30 * SECOND, maxWaitMs: 30 * MINUTE, scope: "tree" },
   "business-classification": { emits: ["business.classification.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "filings" },
   // Comparable units and their two levels of business tags, embedded and matched against other companies' (Workflow; model at high reasoning).
   "business-tags": { emits: ["business.tags.published"], debounceMs: 5 * MINUTE, maxWaitMs: HOUR, scope: "filings" },
@@ -158,6 +158,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   "map.derived": [{ task: "business-guide" }, { task: "extract" }, { task: "peers" }, { task: "valuation" }],
   "fundamentals.updated": [{ task: "extract" }, { task: "peers" }, { task: "valuation" }],
   "business.guide.requested": [{ task: "business-guide" }],
+  "business.guide.published": [{ task: "valuation" }],
   "explainer.published": [{ task: "business-guide" }],
   "tree.published": [{ task: "business-guide" }, { task: "valuation" }],
   "macro.published": [{ task: "valuation" }],
