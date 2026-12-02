@@ -1360,9 +1360,9 @@ struct ArtifactWebView: UIViewRepresentable {
           [data-pattern="progress-row"] > small { font-size: 12px; line-height: 1.45; color: var(--muted-foreground); }
 
           [data-pattern="disclosure-list"] { margin: 8px 0 4px; border-top: 1px solid var(--hairline); }
-          [data-pattern="disclosure-list"] [data-slot="accordion-trigger"] { padding: 11px 0; font-size: 14px; }
-          [data-pattern="disclosure-list"] [data-slot="accordion-trigger"] > span { flex: 1 1 auto; min-width: 0; }
-          [data-pattern="disclosure-list"] [data-slot="accordion-trigger"] > small { flex-shrink: 0; font-size: 12px; font-weight: 500; color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+          [data-pattern="disclosure-list"] [data-slot="accordion-trigger"] { padding: 11px 0; font-size: 14px; flex-wrap: wrap; align-items: baseline; }
+          [data-pattern="disclosure-list"] [data-slot="accordion-trigger"] > span { flex: 1 1 200px; min-width: 0; }
+          [data-pattern="disclosure-list"] [data-slot="accordion-trigger"] > small { flex: 0 1 auto; max-width: 100%; font-size: 12px; font-weight: 500; color: var(--muted-foreground); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
           [data-pattern="disclosure-list"] [data-slot="accordion-content"] { padding: 0 0 14px; font-size: 14px; line-height: 1.65; color: var(--muted-foreground); }
           [data-pattern="disclosure-list"] [data-slot="accordion-content"] :is(strong, data) { color: var(--foreground); }
 
