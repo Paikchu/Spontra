@@ -149,10 +149,13 @@ struct ValuationStageView: View {
     }
 
     private func resolvedModel(for val: ValuationAPIResponse, report: ValuationReportDTO) -> ValuationModelDTO? {
-        if val.outdated == true { return nil }
-        if let rs = val.researchStatus, rs != "valid", rs != "review_required" { return nil }
-        if val.priceImpact?.quantificationStatus == "unavailable" { return nil }
         if report.reportStatus != "ready" { return nil }
+        if let rs = val.researchStatus, rs != "valid", rs != "review_required" { return nil }
+        let refreshing = val.outdated == true
+            || val.researchStatus == "review_required"
+            || val.priceImpact?.freshnessStatus == "updating"
+            || val.priceImpact?.freshnessStatus == "review_required"
+        if val.priceImpact?.quantificationStatus == "unavailable", !refreshing { return nil }
         return report.model
     }
 
@@ -171,7 +174,7 @@ struct ValuationStageView: View {
     private func statusBanner(_ val: ValuationAPIResponse) -> some View {
         if val.report != nil, val.outdated == true {
             bannerBox(tone: .info) {
-                Text("新的评估正在进行")
+                Text("新的评估正在进行。下方仍保留上一期完整估值模型供参考。")
             }
         } else if let report = val.report,
                   let attempt = val.latestAttempt,
