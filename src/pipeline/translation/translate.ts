@@ -160,8 +160,10 @@ const SYSTEM = `你把美股财报分析网站上的英文文字翻译成简体�
  * that says nothing about the strings, so none of them is marked.
  */
 type TranslationAnswer = { text: string; preserveNames: boolean };
+const FILENAME_TOKEN = /^[A-Za-z0-9._:/-]+\.(?:htm|html|xml|xsd|csv|json|txt|pdf)$/i;
 function artifactAnswerProblems(source: string, answer: TranslationAnswer): string[] {
-  const preserved = answer.preserveNames && answer.text === source && source.length <= 200;
+  const isFilenameToken = FILENAME_TOKEN.test(source.replace(/\{[ocx]\d+\}/g, "").trim());
+  const preserved = (answer.preserveNames || isFilenameToken) && answer.text === source && source.length <= 200;
   return [...checkArtifactTranslation(source, answer.text), ...(!/[\u3400-\u9fff]/.test(answer.text) && !preserved ? ["Translate into Chinese; for an unchanged list of proper names only, return preserveNames:true"] : [])];
 }
 type TranslationPrompt = { i: number; text: string; context?: string; values?: Readonly<Record<string, string>>; problems?: string[] };

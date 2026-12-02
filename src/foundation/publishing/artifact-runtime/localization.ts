@@ -33,9 +33,11 @@ function inlineStructure(text: string): string | null {
   }
   return `${parents.sort().join("|")} / ${stack.join("|")} / ${external.join("|")}`;
 }
+const FILENAME_TOKEN = /^[A-Za-z0-9._:/-]+\.(?:htm|html|xml|xsd|csv|json|txt|pdf)$/i;
 const needsTranslation = (text: string, ticker: string) => {
   if (/^Item\s*(?:\{x\d+\}\s*)+$/i.test(text)) return false;
   const words = prose(text).trim();
+  if (FILENAME_TOKEN.test(words)) return false;
   return /[A-Za-z]{2,}/.test(words) && words !== ticker && !ORIGINAL_TERMS.has(words.toLowerCase()) && !/^(?:Q|FY)(?:\s+(?:Q|FY))*$/.test(words);
 };
 
