@@ -224,3 +224,19 @@
   outline: 2px solid var(--foreground);
   outline-offset: -1px;
 }
+
+.val-version-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--sp-radius-md);
+  background: var(--card);
+  padding: 0.75rem 0.875rem;
+}
+
+.val-table-wrap tbody tr[data-active="true"] {
+  background: color-mix(in oklab, var(--primary) 8%, transparent);
+}

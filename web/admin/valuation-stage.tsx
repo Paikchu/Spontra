@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Bar, BarChart, CartesianGrid, Cell, Line, LineChart, PolarAngleAxis, PolarGrid, PolarRadiusAxis,
   Radar, RadarChart, ReferenceLine, XAxis, YAxis,
@@ -6,6 +6,7 @@ import {
 import { Button } from "@/web/shared/ui/button";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/web/shared/ui/chart";
 import { Dialog, DialogContent, DialogTitle } from "@/web/shared/ui/dialog";
+import { NativeSelect, NativeSelectOption } from "@/web/shared/ui/native-select";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import type { LiveMarketDaily } from "@/src/foundation/financials/market-daily-contract";
 import type {
@@ -19,6 +20,7 @@ import type {
   ValuationStageModule,
   ValuationStageModuleId,
   ValuationVersionRange,
+  ValuationVersionSummary,
 } from "@/src/agents/company/valuation/contract";
 import type { ValuationPriceGuide } from "@/src/agents/company/valuation/price-guide-contract";
 import type { AiCompanyDetail, ValuationTriggerOutcome, ValuationTriggerStatus } from "@/src/api/admin/types/ai-runs-admin";
@@ -1416,6 +1418,65 @@ function modulePreview(id: ValuationStageModuleId, report: ValuationPublication,
   return null;
 }
 
+type ValuationVersionsListPayload = {
+  schemaVersion: "valuation-versions.v1";
+  ticker: string;
+  items: ValuationVersionSummary[];
+  nextCursor: string | null;
+};
+
+type ValuationVersionDetailPayload = {
+  schemaVersion: "valuation-version.v1";
+  ticker: string;
+  report: ValuationPublication;
+  researchStatus: ValuationResponse["researchStatus"];
+};
+
+const HEX_VERSION = /^[0-9a-f]{8,64}$/;
+
+function initialVersionFromUrl(): string | null {
+  try {
+    const raw = new URLSearchParams(window.location.search).get("version");
+    return raw && HEX_VERSION.test(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function syncVersionInUrl(versionId: string | null) {
+  try {
+    const url = new URL(window.location.href);
+    if (versionId) url.searchParams.set("version", versionId);
+    else url.searchParams.delete("version");
+    const next = `${url.pathname}${url.search}${url.hash}`;
+    if (next !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+      window.history.replaceState(null, "", next);
+    }
+  } catch {
+    /* ignore history failures */
+  }
+}
+
+function mergeVersionLists(...lists: ReadonlyArray<readonly ValuationVersionSummary[] | undefined>): ValuationVersionSummary[] {
+  const byId = new Map<string, ValuationVersionSummary>();
+  for (const list of lists) {
+    for (const item of list ?? []) {
+      const prev = byId.get(item.versionId);
+      if (!prev || (!prev.normalRange && item.normalRange) || (!prev.stressRange && item.stressRange)) {
+        byId.set(item.versionId, item);
+      }
+    }
+  }
+  return [...byId.values()].sort((a, b) => b.generatedAt.localeCompare(a.generatedAt) || a.versionId.localeCompare(b.versionId));
+}
+
+function versionOptionText(v: ValuationVersionSummary, currentVersionId: string | null | undefined, currency: string) {
+  const prefix = v.versionId === currentVersionId ? "[当前] " : "";
+  const rangeText = v.normalRange ? `基准 ${fmtMoney(v.normalRange.base, currency)} (${fmtMoney(v.normalRange.low, currency)}–${fmtMoney(v.normalRange.high, currency)})` : v.stressRange ? `基准 ${fmtMoney(v.stressRange.base, currency)}` : "无区间";
+  const statusTag = v.reportStatus === "ready" ? `${v.weightedScore != null ? `${v.weightedScore.toFixed(1)}分 · ` : ""}${VERDICT_BADGE[v.verdict].label}` : "材料不足";
+  return `${prefix}${fmtDateTime(v.generatedAt)} · ${rangeText} · ${statusTag}`;
+}
+
 export function ValuationReportStage({
   report,
   val,
@@ -1423,6 +1484,15 @@ export function ValuationReportStage({
   triggerStatus,
   onOpenMacro,
   compact = false,
+  isHistorical = false,
+  historicalResearchStatus,
+  versions,
+  currentVersionId,
+  selectedVersionId,
+  onSelectVersion,
+  hasMoreVersions = false,
+  loadingMoreVersions = false,
+  onLoadMoreVersions,
   children,
 }: {
   report: ValuationPublication;
@@ -1431,44 +1501,60 @@ export function ValuationReportStage({
   triggerStatus?: ValuationTriggerStatus;
   onOpenMacro?: () => void;
   compact?: boolean;
+  isHistorical?: boolean;
+  historicalResearchStatus?: ValuationResponse["researchStatus"];
+  versions?: ValuationVersionSummary[];
+  currentVersionId?: string | null;
+  selectedVersionId?: string | null;
+  onSelectVersion?: (versionId: string) => void;
+  hasMoreVersions?: boolean;
+  loadingMoreVersions?: boolean;
+  onLoadMoreVersions?: () => void;
   children?: ReactNode;
 }) {
   const [openEvidence, setOpenEvidence] = useState<ValuationEvidence | null>(null);
-  const activeModel = val ? resolvedModelOf(val, report) : (report.reportStatus === "ready" ? report.model : null);
-  const guide = resolvedGuideOf(val, report);
+  const activeModel = isHistorical
+    ? (report.reportStatus === "ready" && (!historicalResearchStatus || historicalResearchStatus === "valid" || historicalResearchStatus === "review_required") ? report.model : null)
+    : val
+      ? resolvedModelOf(val, report)
+      : (report.reportStatus === "ready" ? report.model : null);
+  const guide = isHistorical ? undefined : resolvedGuideOf(val, report);
   const currency = activeModel?.currency ?? report.currency ?? "USD";
   const modules = useMemo(() => resolveModules(report, activeModel), [report, activeModel]);
   const evidenceMap = useMemo(() => new Map(report.evidence.map(e => [e.evidenceId, e])), [report.evidence]);
   const citationOrder = useMemo(() => buildCitationOrder(report, activeModel, modules), [report, activeModel, modules]);
 
-  const quote = guide.quote ?? report.quote;
-  const livePrice = market?.livePrice ?? quote?.price ?? activeModel?.range.price ?? null;
-  const prevClose = market?.previousClose;
+  const quote = isHistorical ? report.quote : (guide?.quote ?? report.quote);
+  const livePrice = isHistorical ? (quote?.price ?? activeModel?.range.price ?? null) : (market?.livePrice ?? quote?.price ?? activeModel?.range.price ?? null);
+  const prevClose = isHistorical ? undefined : market?.previousClose;
   const dayChange = livePrice != null && prevClose != null && prevClose > 0 ? (livePrice - prevClose) / prevClose : null;
   const fair = activeModel?.fairValueRange?.status === "available" ? activeModel.fairValueRange : null;
-  const displayRange = fair && (!val || guide.status === "available" || ["no_quote", "unusable_quote", "stale_quote", "currency_mismatch"].includes(guide.reason));
-  const chartData = !compact && val && market?.bars.length
-    ? buildTimeline(market.bars, val.versions, report, displayRange ? { low: fair.low, base: fair.base, high: fair.high } : null)
+  const displayRange = Boolean(fair && (isHistorical || !val || guide?.status === "available" || ["no_quote", "unusable_quote", "stale_quote", "currency_mismatch"].includes(guide?.reason ?? "")));
+  const versionHistory = versions ?? val?.versions ?? [];
+  const chartData = !compact && market?.bars.length
+    ? buildTimeline(market.bars, versionHistory, report, displayRange ? { low: fair!.low, base: fair!.base, high: fair!.high } : null)
     : [];
   const badge = VERDICT_BADGE[report.verdict];
   const attempt = val?.latestAttempt;
+  const activeHistoryId = selectedVersionId ?? report.versionId;
+  const currentId = currentVersionId ?? val?.report?.versionId ?? null;
 
   return (
     <div className="val-stage">
-      {val?.outdated && (
+      {!isHistorical && val?.outdated && (
         <div className="val-banner" data-tone="info" role="status">
           <strong>新的评估正在进行。</strong> 下方仍保留上一期完整估值模型供参考。
         </div>
       )}
-      {!val?.outdated && attempt && attempt.updatedAt > report.generatedAt && ["failed", "empty", "superseded", "cancelled"].includes(attempt.status) && (
+      {!isHistorical && !val?.outdated && attempt && attempt.updatedAt > report.generatedAt && ["failed", "empty", "superseded", "cancelled"].includes(attempt.status) && (
         <div className="val-banner" data-tone="warn" role="status">
           <strong>{fmtDateTime(attempt.updatedAt)} 的评估未替换当前版本（{attempt.status}）。</strong>{" "}
           {attempt.errorCode ? `原因：${attempt.errorCode}。` : ""}当前沿用 {fmtDate(report.researchAsOf)} 发布版本。
         </div>
       )}
-      {val?.researchStatus === "review_required" && (
+      {((!isHistorical && val?.researchStatus === "review_required") || (isHistorical && historicalResearchStatus === "review_required")) && (
         <div className="val-banner" data-tone="warn" role="status">
-          <strong>宏观锚发生重大变动，估值正在排队重算。</strong> 下方保留上一期完整模型供参考。
+          <strong>宏观锚发生重大变动，估值正在排队重算。</strong> 下方保留该期完整模型供参考。
         </div>
       )}
 
@@ -1480,7 +1566,9 @@ export function ValuationReportStage({
               {fmtSignedPct(dayChange, 2)}
             </span>
           )}
-          <time className="text-xs text-muted-foreground">{market?.liveDate ?? quote?.priceDate ?? fmtDate(report.researchAsOf)}</time>
+          <time className="text-xs text-muted-foreground">
+            {isHistorical ? `历史快照参考价 · ${quote?.priceDate ?? fmtDate(report.researchAsOf)}` : (market?.liveDate ?? quote?.priceDate ?? fmtDate(report.researchAsOf))}
+          </time>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="val-badge" data-tone={badge.tone}>{badge.label}</span>
@@ -1516,15 +1604,15 @@ export function ValuationReportStage({
             <div>
               <dt className="text-xs text-muted-foreground">12 个月正常经营区间</dt>
               <dd className={`text-base font-bold text-foreground ${numFont}`}>
-                {displayRange ? `${fmtMoney(fair.low, currency)} – ${fmtMoney(fair.high, currency)}` : "—"}
+                {displayRange && fair ? `${fmtMoney(fair.low, currency)} – ${fmtMoney(fair.high, currency)}` : "—"}
               </dd>
               <dd className={`text-xs text-muted-foreground ${numFont}`}>
-                {guide.status === "unavailable" ? (GUIDE_REASON_LABELS[guide.reason] ?? guide.reason) : `基准 ${fmtMoney(activeModel.range.base, currency)} · 折现率 ${fmtPct(activeModel.discountRate.value)}`}
+                {guide?.status === "unavailable" ? (GUIDE_REASON_LABELS[guide.reason] ?? guide.reason) : `基准 ${fmtMoney(activeModel.range.base, currency)} · 折现率 ${fmtPct(activeModel.discountRate.value)}`}
               </dd>
             </div>
           </dl>
 
-          {displayRange && (
+          {displayRange && fair && (
             <NormalSpectrumStrip
               low={fair.low}
               base={fair.base}
@@ -1532,7 +1620,7 @@ export function ValuationReportStage({
               quotePrice={quote?.price ?? activeModel.range.price}
               quoteDate={quote?.priceDate ?? null}
               currency={currency}
-              market={market}
+              market={isHistorical ? undefined : market}
             />
           )}
 
@@ -1560,7 +1648,7 @@ export function ValuationReportStage({
                   {displayRange && (["low", "base", "high"] as const).map(key => (
                     <Line key={key} type="stepAfter" dataKey={key} dot={false} stroke={`var(--color-${key})`} strokeDasharray="4 4" isAnimationActive={false} />
                   ))}
-                  {displayRange && <ReferenceLine y={fair.base} stroke="var(--border)" strokeDasharray="2 2" />}
+                  {displayRange && fair && <ReferenceLine y={fair.base} stroke="var(--border)" strokeDasharray="2 2" />}
                 </LineChart>
               </ChartContainer>
             </section>
@@ -1742,33 +1830,66 @@ export function ValuationReportStage({
         );
       })}
 
-      {!compact && val && val.versions.length > 0 && (
-        <div className="val-table-wrap" role="region" aria-label="历史估值版本" tabIndex={0}>
-          <Table className={numFont}>
-            <TableCaption className="caption-top px-3 py-2 text-left text-sm font-semibold text-foreground">历史估值</TableCaption>
-            <TableHeader>
-              <TableRow>
-                <TableHead>发布时间</TableHead>
-                <TableHead>下限</TableHead>
-                <TableHead>基准</TableHead>
-                <TableHead>上限</TableHead>
-                <TableHead>压力区间（悲观–乐观）</TableHead>
-                <TableHead>评分 · 结论</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {val.versions.map(v => (
-                <TableRow key={v.versionId}>
-                  <TableCell>{fmtDateTime(v.generatedAt)}{v.versionId === report.versionId ? " · 当前" : ""}</TableCell>
-                  <TableCell>{fmtMoney(v.normalRange?.low, currency)}</TableCell>
-                  <TableCell className="font-semibold">{fmtMoney(v.normalRange?.base, currency)}</TableCell>
-                  <TableCell>{fmtMoney(v.normalRange?.high, currency)}</TableCell>
-                  <TableCell>{v.stressRange ? `${fmtMoney(v.stressRange.low, currency)} – ${fmtMoney(v.stressRange.high, currency)}` : "—"}</TableCell>
-                  <TableCell>{v.weightedScore != null ? `${v.weightedScore.toFixed(1)} · ` : ""}{VERDICT_BADGE[v.verdict].label}</TableCell>
+      {!compact && versionHistory.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <div className="val-table-wrap" role="region" aria-label="历史估值版本" tabIndex={0}>
+            <Table className={numFont}>
+              <TableCaption className="caption-top px-3 py-2 text-left text-sm font-semibold text-foreground">
+                历史估值（共 {versionHistory.length}{hasMoreVersions ? "+" : ""} 期）
+              </TableCaption>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>发布时间</TableHead>
+                  <TableHead>下限</TableHead>
+                  <TableHead>基准</TableHead>
+                  <TableHead>上限</TableHead>
+                  <TableHead>压力区间（悲观–乐观）</TableHead>
+                  <TableHead>评分 · 结论</TableHead>
+                  {onSelectVersion && <TableHead className="text-right">操作</TableHead>}
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {versionHistory.map(v => {
+                  const isViewing = v.versionId === activeHistoryId;
+                  const isCurrent = v.versionId === currentId;
+                  return (
+                    <TableRow key={v.versionId} data-active={isViewing ? "true" : undefined}>
+                      <TableCell>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{fmtDateTime(v.generatedAt)}</span>
+                          {isCurrent && <span className="val-badge" data-tone="up">当前线上</span>}
+                          {v.reportStatus !== "ready" && <span className="val-badge" data-tone="warn">材料不足</span>}
+                        </div>
+                      </TableCell>
+                      <TableCell>{fmtMoney(v.normalRange?.low, currency)}</TableCell>
+                      <TableCell className="font-semibold">{fmtMoney(v.normalRange?.base, currency)}</TableCell>
+                      <TableCell>{fmtMoney(v.normalRange?.high, currency)}</TableCell>
+                      <TableCell>{v.stressRange ? `${fmtMoney(v.stressRange.low, currency)} – ${fmtMoney(v.stressRange.high, currency)}` : "—"}</TableCell>
+                      <TableCell>{v.weightedScore != null ? `${v.weightedScore.toFixed(1)} · ` : ""}{VERDICT_BADGE[v.verdict].label}</TableCell>
+                      {onSelectVersion && (
+                        <TableCell className="text-right">
+                          {isViewing ? (
+                            <span className="val-badge" data-tone="neutral">查看中</span>
+                          ) : (
+                            <Button type="button" size="sm" variant="outline" onClick={() => onSelectVersion(v.versionId)}>
+                              查看
+                            </Button>
+                          )}
+                        </TableCell>
+                      )}
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+          {hasMoreVersions && onLoadMoreVersions && (
+            <div className="flex justify-start">
+              <Button type="button" size="sm" variant="outline" disabled={loadingMoreVersions} onClick={onLoadMoreVersions}>
+                {loadingMoreVersions ? "加载中…" : "加载更多历史版本"}
+              </Button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1822,8 +1943,23 @@ export function AppValuation({
   children?: ReactNode;
 }) {
   const pub = usePublicFeed<ValuationResponse>(ticker, `/valuation?${LOCALE_QUERY}`);
+  const versionsFeed = usePublicFeed<ValuationVersionsListPayload>(ticker, "/valuation/versions?limit=50");
   const market = usePublicFeed<LiveMarketDaily>(ticker, "/market-daily");
   const [adminDetail, setAdminDetail] = useState<{ ticker: string; data: AiCompanyDetail }>();
+  const [selection, setSelection] = useState<{ ticker: string; versionId: string | null }>(() => ({
+    ticker,
+    versionId: initialVersionFromUrl(),
+  }));
+  const [extraVersions, setExtraVersions] = useState<{ ticker: string; items: ValuationVersionSummary[]; cursor: string | null; loading: boolean }>({
+    ticker,
+    items: [],
+    cursor: null,
+    loading: false,
+  });
+  const [versionRecords, setVersionRecords] = useState<Record<string, ValuationVersionDetailPayload>>({});
+  const [versionError, setVersionError] = useState<{ key: string; message: string } | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const topRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -1837,15 +1973,158 @@ export function AppValuation({
   }, [ticker, onUnauthorized]);
 
   const val = pub?.data;
-  const report = val?.report;
-  const triggerStatus = adminDetail?.ticker === ticker ? adminDetail.data.valuationTrigger : undefined;
+  const liveReport = val?.report ?? null;
+  const currentVersionId = liveReport?.versionId ?? null;
+  const requestedVersionId = selection.ticker === ticker ? selection.versionId : null;
+  const versions = useMemo(
+    () => mergeVersionLists(val?.versions, versionsFeed?.data?.items, extraVersions.ticker === ticker ? extraVersions.items : undefined),
+    [val?.versions, versionsFeed?.data?.items, extraVersions, ticker],
+  );
+  const nextCursor = extraVersions.ticker === ticker
+    ? (extraVersions.items.length > 0 ? extraVersions.cursor : versionsFeed?.data?.nextCursor ?? null)
+    : (versionsFeed?.data?.nextCursor ?? null);
 
-  if (!report) {
+  const activeSelectionId = requestedVersionId ?? currentVersionId ?? versions[0]?.versionId ?? null;
+  const isHistorical = Boolean(activeSelectionId && activeSelectionId !== currentVersionId);
+  const cacheKey = isHistorical && activeSelectionId ? `${ticker}:${activeSelectionId}` : "";
+  const loadedHistorical = cacheKey ? versionRecords[cacheKey] : undefined;
+  const historicalError = cacheKey && versionError?.key === cacheKey ? versionError.message : null;
+  const historicalLoading = Boolean(cacheKey && !loadedHistorical && !historicalError);
+
+  useEffect(() => {
+    if (selection.ticker !== ticker) {
+      syncVersionInUrl(null);
+      return;
+    }
+    if (requestedVersionId && currentVersionId && requestedVersionId === currentVersionId) {
+      syncVersionInUrl(null);
+    } else if (requestedVersionId) {
+      syncVersionInUrl(requestedVersionId);
+    } else {
+      syncVersionInUrl(null);
+    }
+  }, [ticker, selection.ticker, requestedVersionId, currentVersionId]);
+
+  useEffect(() => {
+    if (!cacheKey || !activeSelectionId || loadedHistorical) return;
+    const ctrl = new AbortController();
+    void fetch(`/api/business/v1/companies/${encodeURIComponent(ticker)}/valuation/versions/${encodeURIComponent(activeSelectionId)}?${LOCALE_QUERY}`, {
+      signal: ctrl.signal,
+      credentials: "same-origin",
+    })
+      .then(async res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json() as ValuationVersionDetailPayload;
+        if (!data.report) throw new Error("版本内容为空");
+        if (!ctrl.signal.aborted) {
+          setVersionRecords(prev => ({ ...prev, [cacheKey]: data }));
+          setVersionError(cur => cur?.key === cacheKey ? null : cur);
+        }
+      })
+      .catch(err => {
+        if (ctrl.signal.aborted) return;
+        setVersionError({ key: cacheKey, message: err instanceof Error ? err.message : "读取历史估值版本失败" });
+      });
+    return () => ctrl.abort();
+  }, [ticker, cacheKey, activeSelectionId, loadedHistorical, retryNonce]);
+
+  const selectVersion = (versionId: string | null) => {
+    const nextId = versionId && versionId !== currentVersionId ? versionId : null;
+    if (nextId) {
+      const targetKey = `${ticker}:${nextId}`;
+      setVersionError(cur => cur?.key === targetKey ? null : cur);
+    }
+    setSelection({ ticker, versionId: nextId });
+    syncVersionInUrl(nextId);
+    topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  async function handleLoadMoreVersions() {
+    if (!nextCursor || (extraVersions.ticker === ticker && extraVersions.loading)) return;
+    setExtraVersions(prev => ({
+      ticker,
+      items: prev.ticker === ticker ? prev.items : [],
+      cursor: nextCursor,
+      loading: true,
+    }));
+    try {
+      const res = await fetch(
+        `/api/business/v1/companies/${encodeURIComponent(ticker)}/valuation/versions?limit=50&before=${encodeURIComponent(nextCursor)}`,
+        { credentials: "same-origin" },
+      );
+      if (!res.ok) throw new Error(String(res.status));
+      const data = await res.json() as ValuationVersionsListPayload;
+      setExtraVersions(prev => ({
+        ticker,
+        items: mergeVersionLists(prev.ticker === ticker ? prev.items : [], data.items),
+        cursor: data.nextCursor,
+        loading: false,
+      }));
+    } catch {
+      setExtraVersions(prev => ({ ...prev, ticker, loading: false }));
+    }
+  }
+
+  const triggerStatus = adminDetail?.ticker === ticker ? adminDetail.data.valuationTrigger : undefined;
+  const displayReport = isHistorical ? (loadedHistorical?.report ?? liveReport) : liveReport;
+  const viewingCurrency = displayReport?.currency ?? "USD";
+  const activeIdx = activeSelectionId ? versions.findIndex(v => v.versionId === activeSelectionId) : -1;
+  const newerVersionId = activeIdx > 0 ? versions[activeIdx - 1]?.versionId ?? null : null;
+  const olderVersionId = activeIdx >= 0 && activeIdx + 1 < versions.length ? versions[activeIdx + 1]?.versionId ?? null : null;
+  const hasDisplayOnRecord = Boolean(displayReport && (!isHistorical || displayReport.versionId === activeSelectionId));
+
+  const versionSwitcherBar = versions.length > 0 ? (
+    <div className="val-version-bar" role="region" aria-label="估值报告版本切换">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-muted-foreground">报告版本</span>
+        <div className="min-w-[260px] flex-1 max-w-2xl">
+          <NativeSelect
+            aria-label="切换估值报告版本"
+            value={activeSelectionId ?? ""}
+            onChange={e => selectVersion(e.target.value || null)}
+          >
+            {activeSelectionId && !versions.some(v => v.versionId === activeSelectionId) && (
+              <NativeSelectOption value={activeSelectionId}>指定版本 {activeSelectionId.slice(0, 8)}</NativeSelectOption>
+            )}
+            {versions.map(v => (
+              <NativeSelectOption key={v.versionId} value={v.versionId}>
+                {versionOptionText(v, currentVersionId, viewingCurrency)}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button type="button" size="sm" variant="outline" disabled={!olderVersionId} onClick={() => olderVersionId && selectVersion(olderVersionId)}>
+          上一版
+        </Button>
+        <Button type="button" size="sm" variant="outline" disabled={!newerVersionId} onClick={() => newerVersionId && selectVersion(newerVersionId)}>
+          下一版
+        </Button>
+        {isHistorical && currentVersionId && (
+          <Button type="button" size="sm" variant="default" onClick={() => selectVersion(null)}>
+            返回当前版本
+          </Button>
+        )}
+      </div>
+    </div>
+  ) : null;
+
+  if (!displayReport) {
     return (
-      <div className="val-stage">
+      <div ref={topRef} className="val-stage">
+        {versionSwitcherBar}
         {triggerStatus && <TriggerRequirementsPanel status={triggerStatus} />}
-        <p className={muted} role={pub?.failure ? "alert" : "status"}>
-          {pub?.failure ? "读取估值失败，请刷新重试" : !pub ? "加载估值中…" : val?.availability === "preparing" ? "估值准备中" : "暂无已发布估值"}
+        <p className={muted} role={pub?.failure || historicalError ? "alert" : "status"}>
+          {historicalError
+            ? `读取历史估值版本失败：${historicalError}`
+            : pub?.failure
+              ? "读取估值失败，请刷新重试"
+              : !pub || historicalLoading
+                ? "加载估值中…"
+                : val?.availability === "preparing"
+                  ? "估值准备中"
+                  : "暂无已发布估值"}
         </p>
         {children && (
           <details className="val-disclosure min-w-0" open>
@@ -1858,14 +2137,63 @@ export function AppValuation({
   }
 
   return (
-    <ValuationReportStage
-      report={report}
-      val={val}
-      market={market?.data}
-      triggerStatus={triggerStatus}
-      onOpenMacro={onOpenMacro}
-    >
-      {children}
-    </ValuationReportStage>
+    <div ref={topRef} className="val-stage">
+      {versionSwitcherBar}
+      {historicalLoading && (
+        <div className="val-banner" data-tone="info" role="status">
+          正在读取所选历史版本估值报告…
+        </div>
+      )}
+      {historicalError && (
+        <div className="val-banner flex flex-wrap items-center justify-between gap-2" data-tone="warn" role="alert">
+          <span>读取所选历史版本失败（{historicalError}）。</span>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setVersionError(null);
+                setRetryNonce(n => n + 1);
+              }}
+            >
+              重试
+            </Button>
+            {currentVersionId && <Button type="button" size="sm" variant="outline" onClick={() => selectVersion(null)}>返回当前版本</Button>}
+          </div>
+        </div>
+      )}
+      {isHistorical && hasDisplayOnRecord && !historicalLoading && (
+        <div className="val-banner flex flex-wrap items-center justify-between gap-2" data-tone="info" role="status">
+          <span>
+            当前正查看历史快照（{fmtDateTime(displayReport.generatedAt)} · 财报期 {displayReport.financialPeriodEnd} · {displayReport.methodVersion} / {displayReport.calculatorVersion}）。
+          </span>
+          {currentVersionId && (
+            <Button type="button" size="sm" variant="outline" onClick={() => selectVersion(null)}>
+              切换回当前线上版本
+            </Button>
+          )}
+        </div>
+      )}
+      <ValuationReportStage
+        key={displayReport.versionId}
+        report={displayReport}
+        val={val}
+        market={market?.data}
+        triggerStatus={triggerStatus}
+        onOpenMacro={onOpenMacro}
+        isHistorical={isHistorical && hasDisplayOnRecord}
+        historicalResearchStatus={loadedHistorical?.researchStatus}
+        versions={versions}
+        currentVersionId={currentVersionId}
+        selectedVersionId={activeSelectionId}
+        onSelectVersion={id => selectVersion(id)}
+        hasMoreVersions={Boolean(nextCursor)}
+        loadingMoreVersions={extraVersions.ticker === ticker && extraVersions.loading}
+        onLoadMoreVersions={() => void handleLoadMoreVersions()}
+      >
+        {children}
+      </ValuationReportStage>
+    </div>
   );
 }
