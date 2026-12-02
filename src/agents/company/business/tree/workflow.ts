@@ -10,7 +10,9 @@ import { readCompletePublicationForTicker } from "../../../../foundation/financi
 import { SecModelOutputError } from "../../../../ai/model-stream.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../../operations.ts";
 import type { PiLoaded } from "../../../../ai/pi/host.ts";
-import { sessionRunner } from "../../../../ai/pi/runs.ts";
+import { sessionRunner, type SessionRunner } from "../../../../ai/pi/runs.ts";
+import { auxCallsFromUsageRows, buildArticleTrace, saveArticleTrace, type AiUsageTraceRow } from "../../../../ai/runs/article-trace.ts";
+import type { TraceStep } from "../../../../ai/runs/article-trace-contract.ts";
 import { AnalysisRequestError } from "../../../../lib/errors.ts";
 import { researchSearch } from "../../../../ai/web-search/research-search.ts";
 import { D1CacheStore } from "../../../../foundation/storage/sec-cache.ts";
@@ -99,20 +101,63 @@ export async function executeBusinessTreeWorkflow(params: BusinessTreeParams, st
   const input = await step.do("tree-input", () => readInput(env, params.ticker));
   // The business list changed after scheduling; the next sweep starts a run for the new list.
   if (input.fingerprint !== params.fingerprint || !input.periodEnd) return { status: "superseded" };
+  const collectedSteps: TraceStep[] = [];
+  const baseRun = sessionRunner(env, step);
+  const trackedRun: SessionRunner = async <O, S = unknown>(kind: string, spec: unknown, opening: string, operationId: string) => {
+    const outcome = await baseRun<O, S>(kind, spec, opening, operationId);
+    const branchName = (spec as { business?: { name?: string } })?.business?.name;
+    for (const s of outcome.turnTraces ?? []) {
+      collectedSteps.push({
+        ...s,
+        step: collectedSteps.length + 1,
+        phase: branchName ? `${branchName} · ${s.phase}` : s.phase,
+      });
+    }
+    return outcome;
+  };
+  const judgeSteps: TraceStep[] = [];
   const tree = await runBusinessTree({
     ticker: params.ticker, companyName: issuerNames(await companyName(requireDb(env), params.ticker) ?? params.ticker)[0]!, periodEnd: input.periodEnd, businesses: input.businesses,
-    filings: input.filings, search: researchSearch(env), modelVersion, fingerprint: params.fingerprint, now,
+    filings: input.filings, search: researchSearch(env, runId ? { runId, kind: "tree" } : undefined), modelVersion, fingerprint: params.fingerprint, now,
     // SEC filings are read from the filing library; the web search is left for vendor pages.
     filingLibrary: treeLibrary(env, params.ticker, input.filings, { headings: true, pinKey: runId ?? params.fingerprint }),
     // A broken or stalled reply is the turn gone wrong, which the loop answers; HTTP failures and timeouts still retry the step.
     model: {
       judge: async (stage, system, payload) => {
-        try { return await callWorkerSecModel(env, fetcher, stage, system, payload, modelVersion, 5 * 60_000, tuning); }
+        const startedAt = new Date().toISOString();
+        let captured: Readonly<Record<string, unknown>> | null = null;
+        try {
+          const res = await callWorkerSecModel(env, fetcher, stage, system, payload, modelVersion, 5 * 60_000, {
+            ...tuning,
+            captureReasoning: true,
+            onMetrics: m => { captured = m; },
+          });
+          if (typeof captured?.["reasoningText"] === "string" && captured["reasoningText"]) {
+            judgeSteps.push({
+              step: judgeSteps.length + 1,
+              phase: stage,
+              kind: "aux-model",
+              model: modelVersion,
+              provider: "deepseek",
+              effort: tuning.reasoning,
+              startedAt,
+              endedAt: new Date().toISOString(),
+              llmDurationMs: Number(captured["elapsedMs"] ?? 0),
+              toolDurationMs: 0,
+              totalDurationMs: Number(captured["elapsedMs"] ?? 0),
+              usage: { inputTokens: 0, cachedTokens: 0, uncachedInputTokens: 0, outputTokens: 0, reasoningTokens: null, totalTokens: 0 },
+              thinking: captured["reasoningText"],
+              text: JSON.stringify(res).slice(0, 4000),
+              tools: [],
+            });
+          }
+          return res;
+        }
         catch (error) { if (error instanceof SecModelOutputError) return {}; throw error; }
       },
     },
     stage: (name, callback) => step.do(`tree-${name}`, callback),
-    run: sessionRunner(env, step), ...(runId ? { runId } : {}),
+    run: trackedRun, ...(runId ? { runId } : {}),
   });
   if (!readBusinessTree(tree, params.ticker, { research: true })) throw new Error("Business tree failed its public contract.");
   await step.do("tree-publish", async () => {
@@ -124,6 +169,47 @@ export async function executeBusinessTreeWorkflow(params: BusinessTreeParams, st
       ...publicationOutboxStatements(db, { type: "tree.published", ticker: params.ticker }, now),
     ]);
     await new AiRunStore(requireDb(env)).saveVersion("tree", params.ticker, tree, now);
+    const traceRunId = runId ?? `tree-${params.ticker}-${tree.generatedAt}`;
+    const usageRows = runId
+      ? (await db.prepare(
+          `SELECT at, stage, provider, model, reasoning, input_tokens, cached_tokens, output_tokens, reasoning_tokens, duration_ms, outcome, search_calls
+           FROM ai_usage WHERE run_id = ? ORDER BY at, id`,
+        ).bind(runId).all<AiUsageTraceRow>().catch(() => ({ results: [] as AiUsageTraceRow[] }))).results
+      : [];
+    const usedJudges = new Set<TraceStep>();
+    const auxCalls = auxCallsFromUsageRows(usageRows, {
+      excludeStages: [/^tree-t\d+$/],
+      excludeModels: ["search-fetch-api"],
+    }).map((call, idx) => {
+      const match = judgeSteps.find(j => j.phase === call.phase && !usedJudges.has(j));
+      if (match) {
+        usedJudges.add(match);
+        const { thinkingUnavailableReason: _drop, ...rest } = call;
+        void _drop;
+        return { ...rest, step: idx + 1, thinking: match.thinking, text: match.text };
+      }
+      return call;
+    });
+    await saveArticleTrace(env, buildArticleTrace({
+      traceId: traceRunId,
+      runId: traceRunId,
+      articleKind: "business-tree",
+      ticker: params.ticker,
+      articleKey: params.ticker,
+      articleVersion: tree.generatedAt,
+      subjectLabel: `${params.ticker} 业务脑图`,
+      profile: "business-tree",
+      mode: "rewrite",
+      status: "published",
+      settledBy: "agent",
+      model: modelVersion,
+      effort: tuning.reasoning,
+      startedAt: now,
+      endedAt: new Date().toISOString(),
+      blocks: tree.branches.length,
+      steps: collectedSteps,
+      auxCalls,
+    }));
   });
   const nodes = (list: BusinessTree["branches"][number]["children"]): number => list.reduce((sum, n) => sum + 1 + nodes(n.children), 0);
   return { status: "ready", businesses: tree.branches.length, nodes: tree.branches.reduce((sum, b) => sum + nodes(b.children), 0), sources: tree.sources.length };

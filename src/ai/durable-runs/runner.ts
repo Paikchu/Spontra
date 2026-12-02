@@ -146,6 +146,11 @@ export class TaskRunner extends Agent<Env, RunView> {
     return { runId, status: row.status, session };
   }
 
+  /** Synchronous SQL-only trace export for admin inspection; never wakes or opens PiHarness. */
+  readTraceReport() {
+    return this.pi.readTraceReport();
+  }
+
   /** Scheduled after a turn ends: a wake of its own, whose trace is live, writes the turns' spans. */
   flushPiTraces() { this.pi.flushTraces(); }
 

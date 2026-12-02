@@ -15,6 +15,8 @@ import { listEndpoints } from "./endpoints.ts";
 import { PI_PROVIDER, installPiModels, piModels, piThinkingLevel } from "./model.ts";
 import { packState, unpackState } from "./state.ts";
 import { installProviderRequestGate } from "./request-budget.ts";
+import { normalizeUsage } from "../runs/article-trace.ts";
+import type { TraceCompaction, TraceStep, TraceToolCall } from "../runs/article-trace-contract.ts";
 
 /**
  * The Pi session host: every agent run (a stage turn, an analysis) is a Pi session on `PiHarness` inside the Agent that
@@ -26,6 +28,19 @@ import { installProviderRequestGate } from "./request-budget.ts";
  * (turns, wall time, the allowance) are decided before the round's request goes out, and every call of that last round
  * terminates; a settled recipe terminates every call after the one that settled it.
  */
+
+export type PiSessionTrace = {
+  operationId: string;
+  kind: string;
+  model: string;
+  effort: string;
+  startedAt: string;
+  endedAt: string;
+  turns: number;
+  spent: number;
+  capped: boolean;
+  steps: TraceStep[];
+};
 
 /** What a host Agent rebuilds from a session's stored spec, on start and again after an eviction. */
 export type PiLoaded<S = any> = {
@@ -45,6 +60,7 @@ export type PiLoaded<S = any> = {
   refund?(state: S, reservedAt: number): Promise<void>;
   record?(entry: TurnRecord): void;
   onToolStart?(name: string, args: unknown): void;
+  onSessionTrace?(trace: PiSessionTrace, state: S): Promise<void>;
 };
 export type PiLoader = (spec: any) => Promise<PiLoaded>;
 type Env = { DB?: D1Database; DEEPSEEK_API_KEY?: string; PI_MODEL_BASE_URL?: string; PI_ACTIVE_MODEL?: string };
@@ -59,6 +75,7 @@ export type PiOutcome<O = unknown> = {
   /** The allowance, not the turn budget, ended the run. */
   capped: boolean;
   trail: TurnRecord[];
+  turnTraces?: TraceStep[];
   /** Uncached input plus output the session spent. */
   spent: number;
   /** The recipe state the run ended with. */
@@ -145,6 +162,7 @@ export class PiHost {
         quiet INTEGER NOT NULL DEFAULT 0, last_round INTEGER NOT NULL DEFAULT 0, capped INTEGER NOT NULL DEFAULT 0,
         finished INTEGER NOT NULL DEFAULT 0, asked TEXT, round TEXT, active INTEGER NOT NULL DEFAULT 1)`);
       sql.exec("CREATE TABLE IF NOT EXISTS pi_trail (conversation TEXT NOT NULL, seq INTEGER NOT NULL, entry TEXT NOT NULL, PRIMARY KEY (conversation, seq))");
+      sql.exec("CREATE TABLE IF NOT EXISTS pi_turn_traces (conversation TEXT NOT NULL, turn INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (conversation, turn))");
       // The outcome of each call of the round in progress, so a call Pi replays after an eviction is not run twice.
       sql.exec("CREATE TABLE IF NOT EXISTS pi_calls (conversation TEXT NOT NULL, call_id TEXT NOT NULL, outcome TEXT NOT NULL, PRIMARY KEY (conversation, call_id))");
       sql.exec("CREATE TABLE IF NOT EXISTS pi_trace_queue (seq INTEGER PRIMARY KEY AUTOINCREMENT, turn TEXT NOT NULL)");
@@ -191,6 +209,7 @@ export class PiHost {
       this.db().exec("INSERT OR REPLACE INTO pi_bindings (conversation, session, operation_id, kind, spec, state, started_at, startup, reserved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         conversation, session.id, options.operationId, kind, JSON.stringify(spec ?? null), packState(state), Date.now(), JSON.stringify({ phase: "prepared", opening } satisfies Startup), loaded.reserve && !loaded.strictBudget ? reservedAt : null);
       this.db().exec("DELETE FROM pi_trail WHERE conversation = ?", conversation);
+      this.db().exec("DELETE FROM pi_turn_traces WHERE conversation = ?", conversation);
       this.db().exec("DELETE FROM pi_calls WHERE conversation = ?", conversation);
       this.bind({ conversation, session: session.id, operationId: options.operationId, kind, spec, loaded, state, startedAt: Date.now(),
         turns: 0, quiet: 0, lastRound: false, capped: false, finished: false, asked: null, round: [], requestAt: 0, spent: 0, reservedAt: loaded.reserve && !loaded.strictBudget ? reservedAt : null });
@@ -333,6 +352,45 @@ export class PiHost {
     }));
   }
 
+  /** Storage-only trace read: never opens PiHarness, hydrates recipes, or schedules alarms. */
+  readTraceReport(): {
+    sessions: Array<{
+      operationId: string;
+      kind: string;
+      startedAt: number;
+      turns: number;
+      spent: number;
+      active: boolean;
+      capped: boolean;
+      turnTraces: TraceStep[];
+      trail: TurnRecord[];
+    }>;
+  } {
+    const sql = this.agent.sql;
+    const hasTable = (name: string) => sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name=?", name).toArray().length > 0;
+    if (!hasTable("pi_bindings")) return { sessions: [] };
+    const hasTurnTraces = hasTable("pi_turn_traces");
+    const hasTrail = hasTable("pi_trail");
+    const rows = sql.exec<Row & { active: number }>("SELECT * FROM pi_bindings ORDER BY started_at").toArray();
+    return {
+      sessions: rows.map(row => ({
+        operationId: row.operation_id,
+        kind: row.kind,
+        startedAt: row.started_at,
+        turns: row.turns,
+        spent: row.spent ?? 0,
+        active: !!row.active,
+        capped: !!row.capped,
+        turnTraces: hasTurnTraces
+          ? sql.exec<{ payload: string }>("SELECT payload FROM pi_turn_traces WHERE conversation = ? AND turn > 0 ORDER BY turn", row.conversation).toArray().map(r => JSON.parse(r.payload) as TraceStep)
+          : [],
+        trail: hasTrail
+          ? sql.exec<{ entry: string }>("SELECT entry FROM pi_trail WHERE conversation = ? ORDER BY seq", row.conversation).toArray().map(r => JSON.parse(r.entry) as TurnRecord)
+          : [],
+      })),
+    };
+  }
+
   /** Storage only: never opens Pi, rebuilds a recipe, settles it, or schedules a wake. */
   readEndedSession(operationId: string): StoredPiSession | null {
     const sql = this.agent.sql;
@@ -404,6 +462,9 @@ export class PiHost {
     try {
       await this.guard(async () => { await b.loaded.recipe.afterRun!(b.state); });
       this.persist(b);
+      if (b.loaded.onSessionTrace) {
+        await this.guard(async () => { await b.loaded.onSessionTrace!(this.exportSessionTrace(b), b.state); });
+      }
       await this.close(b);
       this.options.onSettled?.(b.operationId);
     } finally { this.ending.delete(b.conversation); }
@@ -450,9 +511,13 @@ export class PiHost {
       : b.lastRound ? "budget" : "failed";
     if (result.status === "unanswered") this.trail(b, { turn: b.turns, thought: "", action: "invalid", input: "", observation: `run ended: ${result.reason ?? "unanswered"}` });
     const trail = this.db().exec<{ entry: string }>("SELECT entry FROM pi_trail WHERE conversation = ? ORDER BY seq", b.conversation).toArray().map((r) => JSON.parse(r.entry) as TurnRecord);
+    const turnTraces = this.readTurnTraces(b.conversation);
     const output = b.loaded.recipe.settle(b.state, reason) as O;
+    if (b.loaded.onSessionTrace) {
+      await this.guard(async () => { await b.loaded.onSessionTrace!(this.exportSessionTrace(b), b.state); });
+    }
     await this.close(b);
-    return { output, reason, turns: b.turns, asked: b.asked, capped: b.capped, trail, spent: b.spent, state: b.state };
+    return { output, reason, turns: b.turns, asked: b.asked, capped: b.capped, trail, turnTraces, spent: b.spent, state: b.state };
   }
 
   private async close(b: Binding) {
@@ -522,6 +587,55 @@ export class PiHost {
       b.conversation, b.conversation, JSON.stringify(entry));
   }
 
+  private readTurnTraces(conversation: string): TraceStep[] {
+    return this.db().exec<{ payload: string }>("SELECT payload FROM pi_turn_traces WHERE conversation = ? AND turn > 0 ORDER BY turn", conversation)
+      .toArray().map(r => JSON.parse(r.payload) as TraceStep);
+  }
+
+  private readTurnTraceRow(conversation: string, turn: number): TraceStep | null {
+    const row = this.db().exec<{ payload: string }>("SELECT payload FROM pi_turn_traces WHERE conversation = ? AND turn = ?", conversation, turn).toArray()[0];
+    return row ? JSON.parse(row.payload) as TraceStep : null;
+  }
+
+  private saveTurnTrace(conversation: string, step: TraceStep) {
+    this.db().exec("INSERT OR REPLACE INTO pi_turn_traces (conversation, turn, payload) VALUES (?, ?, ?)", conversation, step.step, JSON.stringify(step));
+  }
+
+  private appendCompaction(b: Binding, compaction: TraceCompaction) {
+    const current = b.turns > 0 ? this.readTurnTraceRow(b.conversation, b.turns) : null;
+    if (current) {
+      current.compactions = [...(current.compactions ?? []), compaction];
+      this.saveTurnTrace(b.conversation, current);
+      return;
+    }
+    const row = this.db().exec<{ payload: string }>("SELECT payload FROM pi_turn_traces WHERE conversation = ? AND turn = 0", b.conversation).toArray()[0];
+    const pending = row ? (JSON.parse(row.payload) as { pendingCompactions?: TraceCompaction[] }).pendingCompactions ?? [] : [];
+    this.db().exec("INSERT OR REPLACE INTO pi_turn_traces (conversation, turn, payload) VALUES (?, 0, ?)",
+      b.conversation, JSON.stringify({ pendingCompactions: [...pending, compaction] }));
+  }
+
+  private drainPendingCompactions(conversation: string): TraceCompaction[] {
+    const row = this.db().exec<{ payload: string }>("SELECT payload FROM pi_turn_traces WHERE conversation = ? AND turn = 0", conversation).toArray()[0];
+    if (!row) return [];
+    this.db().exec("DELETE FROM pi_turn_traces WHERE conversation = ? AND turn = 0", conversation);
+    try { return (JSON.parse(row.payload) as { pendingCompactions?: TraceCompaction[] }).pendingCompactions ?? []; } catch { return []; }
+  }
+
+  private exportSessionTrace(b: Binding): PiSessionTrace {
+    return {
+      operationId: b.operationId,
+      kind: b.kind,
+      model: b.loaded.model,
+      effort: b.loaded.effort,
+      startedAt: new Date(b.startedAt).toISOString(),
+      endedAt: new Date().toISOString(),
+      turns: b.turns,
+      spent: b.spent,
+      capped: b.capped,
+      steps: this.readTurnTraces(b.conversation),
+    };
+  }
+
   /** The tools, prompt and hooks of every running session; Pi reads the registry at each request. */
   private install() {
     const tools = new Map<string, ToolRegistration>();
@@ -565,7 +679,10 @@ export class PiHost {
           await this.guard(() => this.rememberProviderSession(api, context));
           await this.guard(async () => {
             const b = await this.bound(String(api.conversationId));
-            if (b) this.trail(b, { turn: b.turns, thought: "", action: "compaction", input: compaction.reason, observation: `${compaction.entries.length} entries summarised.` });
+            if (b) {
+              this.trail(b, { turn: b.turns, thought: "", action: "compaction", input: compaction.reason, observation: `${compaction.entries.length} entries summarised.` });
+              this.appendCompaction(b, { reason: compaction.reason, entries: compaction.entries.length, at: new Date().toISOString() });
+            }
           });
           return undefined;
         },
@@ -603,24 +720,64 @@ export class PiHost {
     const b = await this.bound(conversation);
     if (!b) return;
     b.said = (message.content ?? []).flatMap((c) => c.type === "text" && typeof c.text === "string" ? [c.text] : []).join(" ").trim();
+    const rawThinking = (message.content ?? [])
+      .flatMap((c) => c.type === "thinking" && typeof c.thinking === "string" ? [c.thinking.trim()] : [])
+      .filter(Boolean)
+      .join("\n\n");
+    const thinkingTruncated = rawThinking.length > 40_000;
+    const thinking = thinkingTruncated ? rawThinking.slice(0, 40_000) : rawThinking;
     b.round = (message.content ?? []).flatMap((c) => c.type === "toolCall" && typeof c.id === "string" && typeof c.name === "string" ? [{ id: c.id, name: c.name, args: parseArgs(c.arguments) }] : []);
     const durationMs = b.requestAt ? Date.now() - b.requestAt : 0;
+    const endedMs = Date.now();
+    const startedAt = new Date(endedMs - durationMs).toISOString();
+    const endedAt = new Date(endedMs).toISOString();
     const u = message.usage ?? {};
     b.spent += (u.input ?? 0) + (u.cacheWrite ?? 0) + (u.output ?? 0);
     this.persist(b);
     const failed = message.stopReason === "error" || message.stopReason === "aborted";
-    this.traces.endChat(b.conversation, { inputTokens: (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0), outputTokens: u.output ?? 0, cacheReadTokens: u.cacheRead ?? 0, cacheCreationTokens: u.cacheWrite ?? 0, ...(message.stopReason ? { finishReason: String(message.stopReason) } : {}), error: failed });
+    const totalInput = (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
+    const pendingCompactions = this.drainPendingCompactions(b.conversation);
+    this.saveTurnTrace(b.conversation, {
+      step: b.turns,
+      phase: b.loaded.recipe.id,
+      kind: "pi-turn",
+      model: b.loaded.model,
+      provider: "deepseek",
+      effort: b.loaded.effort,
+      startedAt,
+      endedAt,
+      llmDurationMs: durationMs,
+      toolDurationMs: 0,
+      totalDurationMs: durationMs,
+      ...(message.stopReason ? { stopReason: String(message.stopReason) } : {}),
+      ...(failed ? { error: String(message.errorMessage ?? message.stopReason).slice(0, 1000) } : {}),
+      usage: normalizeUsage({
+        inputTokens: totalInput,
+        cachedTokens: u.cacheRead ?? 0,
+        uncachedInputTokens: (u.input ?? 0) + (u.cacheWrite ?? 0),
+        outputTokens: u.output ?? 0,
+        reasoningTokens: typeof u.reasoning === "number" ? u.reasoning : null,
+        cacheWriteTokens: u.cacheWrite ?? 0,
+        totalTokens: totalInput + (u.output ?? 0),
+      }),
+      thinking,
+      ...(thinkingTruncated ? { thinkingTruncated: true } : {}),
+      text: b.said.slice(0, 20_000),
+      tools: [],
+      ...(pendingCompactions.length ? { compactions: pendingCompactions } : {}),
+    });
+    this.traces.endChat(b.conversation, { inputTokens: totalInput, outputTokens: u.output ?? 0, cacheReadTokens: u.cacheRead ?? 0, cacheCreationTokens: u.cacheWrite ?? 0, ...(message.stopReason ? { finishReason: String(message.stopReason) } : {}), error: failed });
     if (!b.round.length) this.traces.endTurn(b.conversation);
     if (failed) this.trail(b, { turn: b.turns, thought: "", action: "invalid", input: "", observation: String(message.errorMessage ?? message.stopReason).slice(0, 1000) });
     await recordAiUsage(this.env, aiUsageFromMetrics({
       stage: `${b.loaded.ledger.kind}-t${b.turns}`, model: b.loaded.model, mode: "pi-turn", finishReason: message.stopReason,
       usage: {
-        prompt_tokens: (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0), completion_tokens: u.output ?? 0,
+        prompt_tokens: totalInput, completion_tokens: u.output ?? 0,
         prompt_tokens_details: { cached_tokens: u.cacheRead ?? 0 },
         ...(u.reasoning === undefined ? {} : { completion_tokens_details: { reasoning_tokens: u.reasoning } }),
       },
       ...(failed ? { error: String(message.errorMessage ?? message.stopReason).slice(0, 200) } : {}),
-    }, { at: new Date(Date.now() - durationMs).toISOString(), durationMs, provider: "deepseek", ...b.loaded.ledger }));
+    }, { at: startedAt, durationMs, provider: "deepseek", ...b.loaded.ledger }));
   }
 
   /** A reply that called no tool: nudged twice at most, as the loop did, unless the run has nothing left. */
@@ -661,11 +818,15 @@ export class PiHost {
     // other in the round starts at once, and each is still recorded in the round's order.
     const together = new Set(b.loaded.recipe.concurrent ?? []);
     const limit = b.loaded.recipe.callsPerTurn ?? CALLS_PER_TURN;
-    const started = new Map<string, Promise<ToolOutcome>>();
-    const run = (call: { id: string; name: string }, args: unknown) => {
+    type TimedOutcome = { outcome: ToolOutcome; startedAt: string; durationMs: number; concurrent: boolean };
+    const started = new Map<string, Promise<TimedOutcome>>();
+    const run = async (call: { id: string; name: string }, args: unknown, concurrent: boolean): Promise<TimedOutcome> => {
       b.loaded.onToolStart?.(call.name, args);
-      return this.traces.tool(b, call.name, call.id, () => call.name === WEB_SEARCH ? this.search(b, args, signal)
+      const startedMs = Date.now();
+      const startedAt = new Date(startedMs).toISOString();
+      const outcome = await this.traces.tool(b, call.name, call.id, () => call.name === WEB_SEARCH ? this.search(b, args, signal)
         : runTool(b.tools, b.loaded.recipe.policy, { name: call.name, input: args }, { state: b.state, signal, recipe: b.loaded.recipe.id, stage: (_n, work) => work() }));
+      return { outcome, startedAt, durationMs: Math.max(0, Date.now() - startedMs), concurrent };
     };
     for (const [index, call] of b.round.entries()) {
       this.assertRunning();
@@ -673,23 +834,70 @@ export class PiHost {
       if (stored.has(call.id)) continue;
       const args = own?.id === call.id ? own.args : call.args;
       if (!b.finished && together.has(call.name) && !started.has(call.id)) {
+        const batch: RoundCall[] = [];
         for (let k = index; k < b.round.length && k < limit && together.has(b.round[k]!.name); k++) {
           const next = b.round[k]!;
           if (stored.has(next.id) || started.has(next.id)) continue;
-          const work = run(next, own?.id === next.id ? own.args : next.args);
+          batch.push(next);
+        }
+        const isConcurrent = batch.length > 1;
+        for (const next of batch) {
+          const work = run(next, own?.id === next.id ? own.args : next.args, isConcurrent);
           work.catch(() => undefined);
           started.set(next.id, work);
         }
       }
-      let outcome: ToolOutcome;
-      if (b.finished) outcome = { observation: "Not run: the analysis is already settled." };
-      else if (index >= (b.loaded.recipe.callsPerTurn ?? CALLS_PER_TURN)) outcome = { observation: `Not run: at most ${b.loaded.recipe.callsPerTurn ?? CALLS_PER_TURN} calls run per turn; call it again.`, error: true };
-      else if (started.has(call.id)) outcome = await started.get(call.id)!;
-      else outcome = await run(call, args);
+      let executed: TimedOutcome;
+      if (b.finished) executed = { outcome: { observation: "Not run: the analysis is already settled." }, startedAt: new Date().toISOString(), durationMs: 0, concurrent: false };
+      else if (index >= (b.loaded.recipe.callsPerTurn ?? CALLS_PER_TURN)) executed = { outcome: { observation: `Not run: at most ${b.loaded.recipe.callsPerTurn ?? CALLS_PER_TURN} calls run per turn; call it again.`, error: true }, startedAt: new Date().toISOString(), durationMs: 0, concurrent: false };
+      else if (started.has(call.id)) executed = await started.get(call.id)!;
+      else executed = await run(call, args, false);
+      let outcome = executed.outcome;
       if (outcome.asked) { b.asked = outcome.asked; outcome = { observation: "Waiting for the reader to confirm." }; }
       if (b.asked || b.loaded.recipe.settled(b.state)) b.finished = true;
       b.quiet = 0;
-      this.trail(b, { turn: b.turns, thought: index === 0 ? b.said : "", action: call.name.slice(0, 40), input: JSON.stringify(args ?? {}).slice(0, 4000), observation: outcome.observation.slice(0, outcome.error ? 12_000 : 4000), ...(outcome.error ? { failed: true } : {}) });
+      const rawArgs = JSON.stringify(args ?? {});
+      const maxObs = outcome.error ? 10_000 : 6_000;
+      const traceTool: TraceToolCall = {
+        callId: call.id,
+        name: call.name.slice(0, 64),
+        args: rawArgs.slice(0, 4000),
+        observation: outcome.observation.slice(0, maxObs),
+        durationMs: executed.durationMs,
+        startedAt: executed.startedAt,
+        error: Boolean(outcome.error),
+        ...(executed.concurrent ? { concurrent: true } : {}),
+        ...(rawArgs.length > 4000 || outcome.observation.length > maxObs ? { truncated: true } : {}),
+      };
+      const turnRow = this.readTurnTraceRow(b.conversation, b.turns) ?? {
+        step: b.turns,
+        phase: b.loaded.recipe.id,
+        kind: "pi-turn" as const,
+        model: b.loaded.model,
+        provider: "deepseek",
+        effort: b.loaded.effort,
+        startedAt: executed.startedAt,
+        endedAt: new Date().toISOString(),
+        llmDurationMs: 0,
+        toolDurationMs: 0,
+        totalDurationMs: 0,
+        usage: normalizeUsage({}),
+        thinking: "",
+        text: index === 0 ? b.said.slice(0, 20_000) : "",
+        tools: [],
+      };
+      const nowIso = new Date().toISOString();
+      const startMs = turnRow.startedAt ? Date.parse(turnRow.startedAt) : Number.NaN;
+      const totalDurationMs = Number.isFinite(startMs)
+        ? Math.max(turnRow.llmDurationMs, Date.now() - startMs)
+        : turnRow.llmDurationMs + turnRow.tools.reduce((s, t) => s + (t.durationMs ?? 0), 0) + executed.durationMs;
+      turnRow.tools = [...turnRow.tools, traceTool];
+      turnRow.endedAt = nowIso;
+      turnRow.totalDurationMs = totalDurationMs;
+      turnRow.toolDurationMs = Math.max(0, totalDurationMs - turnRow.llmDurationMs);
+      this.saveTurnTrace(b.conversation, turnRow);
+
+      this.trail(b, { turn: b.turns, thought: index === 0 ? b.said : "", action: call.name.slice(0, 40), input: rawArgs.slice(0, 4000), observation: outcome.observation.slice(0, outcome.error ? 12_000 : 4000), ...(outcome.error ? { failed: true } : {}) });
       this.db().exec("INSERT OR REPLACE INTO pi_calls (conversation, call_id, outcome) VALUES (?, ?, ?)", b.conversation, call.id, JSON.stringify(outcome));
       this.persist(b);
       stored.set(call.id, outcome);
@@ -734,5 +942,5 @@ export class PiHost {
   }
 }
 
-type PiAssistant = { content?: Array<{ type: string; text?: unknown; id?: unknown; name?: unknown; arguments?: unknown }>; usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; reasoning?: number };
+type PiAssistant = { content?: Array<{ type: string; text?: unknown; thinking?: unknown; id?: unknown; name?: unknown; arguments?: unknown }>; usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; reasoning?: number };
   stopReason?: string; errorMessage?: string };

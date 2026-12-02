@@ -2,6 +2,9 @@ import { z } from "zod";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../../operations.ts";
 import type { TaskContext, TaskOutcome } from "../../../../pipeline/tasks.ts";
 import { modelFor, reasoningFor } from "../../../../ai/config.ts";
+import { aiUsageFromMetrics } from "../../../../ai/runs/usage.ts";
+import { buildArticleTrace, emptyUsage, normalizeUsage, saveArticleTrace } from "../../../../ai/runs/article-trace.ts";
+import type { TraceChildSummary, TraceStep, TraceToolCall } from "../../../../ai/runs/article-trace-contract.ts";
 import { EXCLUDED_HOSTS, hostOf, readWebPage } from "../../../../ai/web-search/read-page.ts";
 import { researchSearch } from "../../../../ai/web-search/research-search.ts";
 import { sha256 } from "../../../../lib/sha256.ts";
@@ -93,6 +96,115 @@ const companySynthesisSchema = z.object({
 type Model = (stage: string, task: string, payload: unknown) => Promise<Record<string, unknown>>;
 type DraftRecord = { drawn: DrawnBusiness; checkedAt: number; researchDigest: string };
 
+const GUIDE_STAGE_LABELS: Record<string, string> = {
+  questions: "规划外部检索",
+  compose: "撰写板块解读",
+  review: "反证与合规审校",
+  "company-synthesis": "公司级综合前瞻",
+};
+
+function createTrackedGuideModel(
+  env: AnalysisEnv,
+  ticker: string,
+  runId: string,
+  steps: TraceStep[],
+): Model {
+  const modelId = modelFor(env, "explainer");
+  const effort = reasoningFor(env, "explainer");
+  return async (stage, task, payload) => {
+    const startedMs = Date.now();
+    const startedAt = new Date(startedMs).toISOString();
+    let capturedMetrics: Readonly<Record<string, unknown>> | null = null;
+    try {
+      const result = await callWorkerSecModel(
+        env,
+        fetch,
+        "guide-" + stage,
+        SYSTEM + " " + task,
+        payload,
+        modelId,
+        240_000,
+        {
+          ticker,
+          kind: "explainer",
+          runId,
+          reasoning: effort,
+          captureReasoning: true,
+          onMetrics: m => { capturedMetrics = m; },
+        },
+      );
+      const endedMs = Date.now();
+      const durationMs = Math.max(0, Number(capturedMetrics?.["elapsedMs"] ?? (endedMs - startedMs)));
+      const usageRow = capturedMetrics
+        ? aiUsageFromMetrics(capturedMetrics, { at: startedAt, durationMs, provider: "deepseek", ticker, kind: "explainer", runId })
+        : null;
+      const thinking = typeof capturedMetrics?.["reasoningText"] === "string" ? capturedMetrics["reasoningText"] : "";
+      const thinkingTruncated = capturedMetrics?.["reasoningTruncated"] === true;
+      steps.push({
+        step: steps.length + 1,
+        phase: `guide-${stage}`,
+        label: GUIDE_STAGE_LABELS[stage] ?? stage,
+        kind: "model-call",
+        model: typeof capturedMetrics?.["model"] === "string" ? capturedMetrics["model"] : modelId,
+        provider: "deepseek",
+        effort: typeof capturedMetrics?.["reasoning"] === "string" ? capturedMetrics["reasoning"] : effort,
+        startedAt,
+        endedAt: new Date(endedMs).toISOString(),
+        llmDurationMs: durationMs,
+        toolDurationMs: 0,
+        totalDurationMs: durationMs,
+        stopReason: typeof capturedMetrics?.["finishReason"] === "string" ? capturedMetrics["finishReason"] : "stop",
+        usage: usageRow ? normalizeUsage({
+          inputTokens: usageRow.inputTokens,
+          cachedTokens: usageRow.cachedTokens,
+          outputTokens: usageRow.outputTokens,
+          reasoningTokens: usageRow.reasoningTokens,
+        }) : emptyUsage(),
+        thinking,
+        ...(thinkingTruncated ? { thinkingTruncated: true } : {}),
+        text: JSON.stringify(result).slice(0, 4000),
+        tools: [],
+      });
+      return result;
+    } catch (error) {
+      const endedMs = Date.now();
+      const durationMs = Math.max(0, Number(capturedMetrics?.["elapsedMs"] ?? (endedMs - startedMs)));
+      const usageRow = capturedMetrics
+        ? aiUsageFromMetrics(capturedMetrics, { at: startedAt, durationMs, provider: "deepseek", ticker, kind: "explainer", runId })
+        : null;
+      const thinking = typeof capturedMetrics?.["reasoningText"] === "string" ? capturedMetrics["reasoningText"] : "";
+      const thinkingTruncated = capturedMetrics?.["reasoningTruncated"] === true;
+      steps.push({
+        step: steps.length + 1,
+        phase: `guide-${stage}`,
+        label: GUIDE_STAGE_LABELS[stage] ?? stage,
+        kind: "model-call",
+        model: typeof capturedMetrics?.["model"] === "string" ? capturedMetrics["model"] : modelId,
+        provider: "deepseek",
+        effort: typeof capturedMetrics?.["reasoning"] === "string" ? capturedMetrics["reasoning"] : effort,
+        startedAt,
+        endedAt: new Date(endedMs).toISOString(),
+        llmDurationMs: durationMs,
+        toolDurationMs: 0,
+        totalDurationMs: durationMs,
+        stopReason: typeof capturedMetrics?.["finishReason"] === "string" ? capturedMetrics["finishReason"] : "error",
+        error: (error instanceof Error ? error.message : String(error)).slice(0, 1000),
+        usage: usageRow ? normalizeUsage({
+          inputTokens: usageRow.inputTokens,
+          cachedTokens: usageRow.cachedTokens,
+          outputTokens: usageRow.outputTokens,
+          reasoningTokens: usageRow.reasoningTokens,
+        }) : emptyUsage(),
+        thinking,
+        ...(thinkingTruncated ? { thinkingTruncated: true } : {}),
+        text: "",
+        tools: [],
+      });
+      throw error;
+    }
+  };
+}
+
 const writingTask = `Write concise, sharp, hedge-fund-grade Chinese investment analysis for institutional and serious equity investors. Eliminate filler and AI clichés (never use 值得注意的是, 展现了强劲韧性, 总体而言, 双刃剑, 综上所述).
 Always format large currency numbers in natural Chinese financial units: 亿美元 or 百万美元 (NEVER write the mechanical translation "十亿美元" or "十亿 USD").
 Prefer primary SEC evidence ("secmat-*", "figure-*", "peer-sec-*") and transcripts ("tr-*") for disclosed financials; use fresh external sources ("w*") for consensus estimates, channel checks, competitive dynamics, and industry outlook.
@@ -130,8 +242,8 @@ function isFreshForAngle(publishedAt: string | null | undefined, angle: Research
   return !Number.isFinite(ageDays) || ageDays <= ANGLE_MAX_AGE_DAYS[angle];
 }
 
-async function readResearch(env: AnalysisEnv, facts: GuideFacts, business: BusinessFacts, model: Model, now: Date) {
-  const search = researchSearch(env);
+async function readResearch(env: AnalysisEnv, facts: GuideFacts, business: BusinessFacts, model: Model, now: Date, runId: string, traceSteps: TraceStep[]) {
+  const search = researchSearch(env, { runId, kind: "explainer" });
   const policy = { scope: "business-guide:" + facts.ticker, maxAgeMs: WEEK };
   const plan = questions.parse(await model(
     "questions",
@@ -156,17 +268,44 @@ Avoid SEO market-size farms, generic blogs, and stale pre-quarter commentary. Re
     },
   ));
 
+  const fetchStartMs = Date.now();
+  const fetchStartIso = new Date(fetchStartMs).toISOString();
+  const toolCalls: TraceToolCall[] = [];
   const searchRuns = await Promise.allSettled(
     plan.questions.map(async q => {
       const lookbackDays = ANGLE_MAX_AGE_DAYS[q.angle];
       const startDate = new Date(now.getTime() - lookbackDays * 86_400_000).toISOString().slice(0, 10);
-      const res = await search.search({
-        query: q.query,
-        maxResults: 6,
-        excludeDomains: GUIDE_EXCLUDED_HOSTS,
-        ...(q.freshOnly || lookbackDays <= 180 ? { startDate } : {}),
-      }, policy);
-      return { q, hits: res.data.results };
+      const t0 = Date.now();
+      const startedAt = new Date(t0).toISOString();
+      try {
+        const res = await search.search({
+          query: q.query,
+          maxResults: 6,
+          excludeDomains: GUIDE_EXCLUDED_HOSTS,
+          ...(q.freshOnly || lookbackDays <= 180 ? { startDate } : {}),
+        }, policy);
+        toolCalls.push({
+          name: "web_search",
+          args: JSON.stringify({ angle: q.angle, query: q.query }).slice(0, 4000),
+          observation: `${res.data.results.length} hits (${res.cache})`,
+          durationMs: Math.max(0, Date.now() - t0),
+          startedAt,
+          error: false,
+          concurrent: true,
+        });
+        return { q, hits: res.data.results };
+      } catch (err) {
+        toolCalls.push({
+          name: "web_search",
+          args: JSON.stringify({ angle: q.angle, query: q.query }).slice(0, 4000),
+          observation: (err instanceof Error ? err.message : String(err)).slice(0, 1000),
+          durationMs: Math.max(0, Date.now() - t0),
+          startedAt,
+          error: true,
+          concurrent: true,
+        });
+        throw err;
+      }
     }),
   );
 
@@ -206,6 +345,8 @@ Avoid SEO market-size farms, generic blogs, and stale pre-quarter commentary. Re
       if (pass === 1 && (angleCounts.get(item.angle) ?? 0) >= 1) continue;
       if (attemptedUrls.has(item.hit.url) || sources.some(s => s.id.startsWith("w") && s.url === item.hit.url)) continue;
       attemptedUrls.add(item.hit.url);
+      const tRead = Date.now();
+      const readStartIso = new Date(tRead).toISOString();
       const read = await readWebPage(
         env,
         facts.ticker,
@@ -214,6 +355,14 @@ Avoid SEO market-size farms, generic blogs, and stale pre-quarter commentary. Re
         now.toISOString(),
         async url => (await search.fetchContent({ url }, policy)).data,
       );
+      toolCalls.push({
+        name: "read_web_page",
+        args: JSON.stringify({ angle: item.angle, url: item.hit.url }).slice(0, 4000),
+        observation: read ? `[${read.record.id}] ${read.record.title} (${read.record.excerpt.length} chars)` : "skipped or unreadable",
+        durationMs: Math.max(0, Date.now() - tRead),
+        startedAt: readStartIso,
+        error: !read,
+      });
       if (!read) continue;
       const r = read.record;
       if (sources.some(s => s.id === r.id)) continue;
@@ -232,6 +381,24 @@ Avoid SEO market-size farms, generic blogs, and stale pre-quarter commentary. Re
       });
     }
   }
+
+  const fetchEndMs = Date.now();
+  traceSteps.push({
+    step: traceSteps.length + 1,
+    phase: "research-fetch",
+    label: "外部检索与正文抽取",
+    kind: "tool-stage",
+    model: null,
+    startedAt: fetchStartIso,
+    endedAt: new Date(fetchEndMs).toISOString(),
+    llmDurationMs: 0,
+    toolDurationMs: Math.max(0, fetchEndMs - fetchStartMs),
+    totalDurationMs: Math.max(0, fetchEndMs - fetchStartMs),
+    usage: emptyUsage(),
+    thinking: "",
+    text: `检索 ${plan.questions.length} 个维度，采纳 ${sources.length - business.evidence.length} 条外部来源`,
+    tools: toolCalls,
+  });
 
   if (sources.length === business.evidence.length) {
     throw Error("No supplementary original page could be read: " + business.title);
@@ -268,17 +435,35 @@ async function prepareBusiness(
   env: AnalysisEnv,
   facts: GuideFacts,
   business: BusinessFacts,
-  model: Model,
   now: Date,
   key: string,
   prior: DraftRecord | null,
 ) {
   const repository = new D1CacheStore(env.DB!);
-  type Materials = Awaited<ReturnType<typeof readResearch>>;
-  const snapshot = (await repository.getCache<{ at: number; materials: Materials }>(key + ":research"))?.payload;
+  const segmentRunId = `guide-doc:${facts.ticker}:${business.businessId}:${now.getTime()}:${crypto.randomUUID().slice(0, 8)}`;
+  const traceStartedAt = new Date().toISOString();
+  const traceSteps: TraceStep[] = [];
+  const model = createTrackedGuideModel(env, facts.ticker, segmentRunId, traceSteps);
+  type Materials = { questions: z.infer<typeof questions>["questions"]; evidence: BusinessFacts["evidence"] };
+  const snapshot = (await repository.getCache<{ at: number; materials: Materials; traceSteps?: TraceStep[] }>(key + ":research"))?.payload;
   const reuse = snapshot && now.getTime() - snapshot.at < WEEK;
-  const research = reuse ? snapshot.materials : await readResearch(env, facts, business, model, now);
-  if (!reuse) await repository.setCache(key + ":research", { at: now.getTime(), materials: research }, now.toISOString());
+  let research: Materials;
+  if (reuse) {
+    research = snapshot.materials;
+    if (snapshot.traceSteps?.length) {
+      for (const s of snapshot.traceSteps) {
+        traceSteps.push({ ...s, step: traceSteps.length + 1, reused: true });
+      }
+    }
+  } else {
+    const freshSteps: TraceStep[] = [];
+    const trackedForResearch = createTrackedGuideModel(env, facts.ticker, segmentRunId, freshSteps);
+    research = await readResearch(env, facts, business, trackedForResearch, now, segmentRunId, freshSteps);
+    for (const s of freshSteps) {
+      traceSteps.push({ ...s, step: traceSteps.length + 1 });
+    }
+    await repository.setCache(key + ":research", { at: now.getTime(), materials: research, traceSteps: freshSteps }, now.toISOString());
+  }
 
   const researchDigest = await sha256(JSON.stringify(research.evidence.map(e => [e.id, e.url, e.passage])));
   const priorIssue = prior ? editorialIssue(prior.drawn) : null;
@@ -364,8 +549,18 @@ async function prepareBusiness(
       return { ...e, locator: quote };
     });
 
+    const qaTools: TraceToolCall[] = [];
+    const renderStartMs = Date.now();
     const accepted = await renderBusiness(facts.ticker, facts.currency, business, draft, sourceEvidence);
     const issue = editorialIssue(accepted);
+    qaTools.push({
+      name: "render_business",
+      args: JSON.stringify({ businessId: business.businessId, sections: draft.sections.length }),
+      observation: issue ? issue : `rendered ${accepted.document.html.length} chars, ${accepted.document.sources.length} sources`,
+      durationMs: Math.max(0, Date.now() - renderStartMs),
+      startedAt: new Date(renderStartMs).toISOString(),
+      error: Boolean(issue),
+    });
     if (issue) throw Error(issue);
 
     const reviewed = conformance.parse(await model(
@@ -389,7 +584,70 @@ For every rejection, quote the flawed phrase and cite the conflicting or missing
     ));
     if (!reviewed.approved) throw Error(reviewed.issues.join("; ") || "Evidence review rejected this business");
     if (!env.BROWSER) throw Error("Business guide requires browser QA before publication");
-    await inspectGuide(env.BROWSER, accepted.document);
+    const qaStartMs = Date.now();
+    try {
+      await inspectGuide(env.BROWSER, accepted.document);
+      qaTools.push({
+        name: "browser_qa",
+        args: JSON.stringify({ documentId: accepted.document.documentId }),
+        observation: "browser layout and visual inspection passed",
+        durationMs: Math.max(0, Date.now() - qaStartMs),
+        startedAt: new Date(qaStartMs).toISOString(),
+        error: false,
+      });
+    } catch (qaErr) {
+      qaTools.push({
+        name: "browser_qa",
+        args: JSON.stringify({ documentId: accepted.document.documentId }),
+        observation: (qaErr instanceof Error ? qaErr.message : String(qaErr)).slice(0, 1000),
+        durationMs: Math.max(0, Date.now() - qaStartMs),
+        startedAt: new Date(qaStartMs).toISOString(),
+        error: true,
+      });
+      throw qaErr;
+    }
+
+    const qaEndMs = Date.now();
+    const qaToolMs = qaTools.reduce((s, t) => s + (t.durationMs ?? 0), 0);
+    traceSteps.push({
+      step: traceSteps.length + 1,
+      phase: "render-and-qa",
+      label: "渲染与浏览器质检",
+      kind: "tool-stage",
+      model: null,
+      startedAt: new Date(renderStartMs).toISOString(),
+      endedAt: new Date(qaEndMs).toISOString(),
+      llmDurationMs: 0,
+      toolDurationMs: qaToolMs,
+      totalDurationMs: qaToolMs,
+      usage: emptyUsage(),
+      thinking: "",
+      text: `HTML ${accepted.document.html.length} 字符，浏览器排版检查通过`,
+      tools: qaTools,
+    });
+
+    const numberedSteps = traceSteps.map((s, idx) => ({ ...s, step: idx + 1 }));
+    await saveArticleTrace(env, buildArticleTrace({
+      traceId: segmentRunId,
+      runId: segmentRunId,
+      articleKind: "business-guide-doc",
+      ticker: facts.ticker,
+      articleKey: accepted.document.documentId,
+      articleVersion: accepted.document.documentId,
+      subjectLabel: business.title,
+      profile: "business-guide",
+      mode: repair ? "repair" : prior ? "refresh" : "initial",
+      status: "published",
+      settledBy: "harness",
+      model: modelFor(env, "explainer"),
+      effort: reasoningFor(env, "explainer"),
+      startedAt: traceStartedAt,
+      endedAt: new Date().toISOString(),
+      reviewRounds: 1,
+      renderRounds: 1,
+      blocks: accepted.entry.bookmarks.length || 1,
+      steps: numberedSteps,
+    }));
 
     await repository.setCache(key + ":evidence", { questions: research.questions, materials: sourceEvidence, draft, reviewed }, now.toISOString());
     return { drawn: accepted, checkedAt: now.getTime(), researchDigest };
@@ -413,16 +671,6 @@ export async function generateBusinessGuide(env: AnalysisEnv, ticker: string, co
   if (!facts) return { status: "done", detail: { skipped: "waiting for matching published business research" } };
 
   const repository = new D1CacheStore(db);
-  const model: Model = (stage, task, payload) => callWorkerSecModel(
-    env,
-    fetch,
-    "guide-" + stage,
-    SYSTEM + " " + task,
-    payload,
-    modelFor(env, "explainer"),
-    240_000,
-    { ticker, kind: "explainer", runId: context.causeId, reasoning: reasoningFor(env, "explainer") },
-  );
 
   const drawn: DrawnBusiness[] = [];
   for (const business of facts.businesses) {
@@ -444,7 +692,7 @@ export async function generateBusinessGuide(env: AnalysisEnv, ticker: string, co
     const key = `business-guide:draft:${ticker}:${fingerprint}`;
     const prior = (await repository.getCache<DraftRecord>(key))?.payload ?? null;
     if (!prior || editorialIssue(prior.drawn) || context.now.getTime() - prior.checkedAt >= WEEK) {
-      const accepted = await prepareBusiness(env, facts, business, model, context.now, key, prior);
+      const accepted = await prepareBusiness(env, facts, business, context.now, key, prior);
       await repository.setCache(key, accepted, context.now.toISOString());
       return { status: "later", afterMs: 1000, detail: { prepared: business.businessId } };
     }
@@ -479,8 +727,12 @@ export async function generateBusinessGuide(env: AnalysisEnv, ticker: string, co
 
   const synthesisKey = "business-guide:synthesis:" + await sha256(JSON.stringify([GUIDE_RULE_VERSION, modelFor(env, "explainer"), synthesisInput]));
   let synthesis = (await repository.getCache<z.infer<typeof companySynthesisSchema>>(synthesisKey))?.payload;
+  const overviewRunId = `guide-overview:${ticker}:${context.now.getTime()}:${crypto.randomUUID().slice(0, 8)}`;
+  let overviewSteps: TraceStep[] = [];
+  const overviewStartedAt = new Date().toISOString();
   if (!synthesis) {
-    const raw = await model(
+    const overviewModel = createTrackedGuideModel(env, ticker, overviewRunId, overviewSteps);
+    const raw = await overviewModel(
       "company-synthesis",
       `Synthesize all business segments, valuation snapshot (marketCap, enterpriseValue, multiples), multi-quarter CapEx/D&A/RPO/buybacks, earnings transcript outlook, memory items, and macro/industry context into an institutional buy-side thesis & forward judgement.
 Never write the mechanical translation "十亿美元"; use "亿美元" or "百万美元".
@@ -515,6 +767,12 @@ Return {
     };
     synthesis = companySynthesisSchema.parse(normalized);
     await repository.setCache(synthesisKey, synthesis, context.now.toISOString());
+    await repository.setCache(synthesisKey + ":trace", overviewSteps, context.now.toISOString());
+  } else {
+    const cachedSteps = (await repository.getCache<TraceStep[]>(synthesisKey + ":trace"))?.payload;
+    if (cachedSteps?.length) {
+      overviewSteps = cachedSteps.map((s, idx) => ({ ...s, step: idx + 1, reused: true }));
+    }
   }
 
   const candidate = await assembleGuide(
@@ -527,8 +785,64 @@ Return {
     drawn,
     synthesis.companyOutlook as BusinessMapDirectory["companyOutlook"],
   );
-  if (candidate.directory.publicationVersion !== current?.publicationVersion) {
+  const changed = candidate.directory.publicationVersion !== current?.publicationVersion;
+  if (changed) {
     await publishBusinessMap(db, candidate, current?.publicationVersion ?? null);
+  }
+  const existingOverviewTrace = changed
+    ? null
+    : await db.prepare("SELECT trace_id FROM agent_article_traces WHERE article_kind = 'business-guide-overview' AND ticker = ? AND article_key = ? LIMIT 1")
+        .bind(ticker, candidate.directory.publicationVersion).first<{ trace_id: string }>().catch(() => null);
+  if ((changed || !existingOverviewTrace) && overviewSteps.length) {
+    const docIds = drawn.map(d => d.document.documentId);
+    type ChildRow = { trace_id: string; article_kind: "business-guide-doc"; article_key: string; subject_label: string | null; status: string; total_duration_ms: number; total_tokens: number; turns: number; tool_calls: number; tool_errors: number; has_thinking: number; created_at: string };
+    const childRows = docIds.length
+      ? (await db.prepare(
+          `SELECT trace_id, article_kind, article_key, subject_label, status, total_duration_ms, total_tokens, turns, tool_calls, tool_errors, has_thinking, created_at
+           FROM agent_article_traces
+           WHERE article_kind = 'business-guide-doc' AND ticker = ? AND article_key IN (SELECT value FROM json_each(?))
+           ORDER BY created_at DESC`,
+        ).bind(ticker, JSON.stringify(docIds)).all<ChildRow>().catch(() => ({ results: [] as ChildRow[] }))).results
+      : [];
+    const seenChild = new Set<string>();
+    const childTraces: TraceChildSummary[] = [];
+    for (const row of childRows) {
+      if (seenChild.has(row.article_key)) continue;
+      seenChild.add(row.article_key);
+      childTraces.push({
+        traceId: row.trace_id,
+        articleKind: row.article_kind,
+        articleKey: row.article_key,
+        label: row.subject_label ?? row.article_key,
+        status: row.status,
+        totalDurationMs: row.total_duration_ms,
+        totalTokens: row.total_tokens,
+        turns: row.turns,
+        toolCalls: row.tool_calls,
+        toolErrors: row.tool_errors,
+        hasThinking: Boolean(row.has_thinking),
+      });
+    }
+    await saveArticleTrace(env, buildArticleTrace({
+      traceId: overviewRunId,
+      runId: overviewRunId,
+      articleKind: "business-guide-overview",
+      ticker,
+      articleKey: candidate.directory.publicationVersion,
+      articleVersion: candidate.directory.publicationVersion,
+      subjectLabel: `${ticker} 业务地图总览`,
+      profile: "business-guide",
+      mode: changed ? "publish" : "refresh",
+      status: "published",
+      settledBy: "harness",
+      model: modelFor(env, "explainer"),
+      effort: reasoningFor(env, "explainer"),
+      startedAt: overviewStartedAt,
+      endedAt: new Date().toISOString(),
+      blocks: drawn.length,
+      steps: overviewSteps,
+      childTraces,
+    }));
   }
   return { status: "done", detail: { publicationVersion: candidate.directory.publicationVersion, documents: drawn.length } };
 }

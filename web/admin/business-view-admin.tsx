@@ -180,10 +180,11 @@ export function BusinessViewAdmin() {
         refreshKey={stageRefresh}
         initialTab={params.get("tab") === "statements" ? "statements" : "all"}
         statements={<AppStatements ticker={ticker} refreshKey={stageRefresh}><FinancialMaintenance {...auth} onMutated={bumpStage} companyTicker={ticker}/></AppStatements>}
+        onUnauthorized={onUnauthorized}
       >
         <AdminDisclosure label="财报发布管理"><CompanyReports ticker={ticker} {...auth} onMutated={bumpStage}/></AdminDisclosure>
       </AppStream>
-      : section === "business" ? <AppBusiness ticker={ticker} refreshKey={stageRefresh}><BusinessSegments {...auth} onMutated={bumpStage} companyTicker={ticker}/></AppBusiness>
+      : section === "business" ? <AppBusiness ticker={ticker} refreshKey={stageRefresh} onUnauthorized={onUnauthorized}><BusinessSegments {...auth} onMutated={bumpStage} companyTicker={ticker}/></AppBusiness>
       : section === "events" ? <AppEvents ticker={ticker} onOpenStream={() => go("stream")}/>
       : section === "company" ? <BusinessMapCompanies {...auth} companyTicker={ticker}/>
       : section === "l1" ? <FilingMaterials {...auth} ticker={ticker} accession={params.get("accession") ?? ""} source={params.get("source") ?? undefined}/>

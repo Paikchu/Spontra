@@ -68,7 +68,11 @@ async function dispatchAdminApi(
   dispatchBackend: (request: Request, env: AnalysisEnv) => Promise<Response>,
 ): Promise<Response> {
   const checkpointRead = request.method === "GET" && path.length === 5 && /^public-research\/runs\/public-[a-f0-9]{40}\/checkpoints\/(?:research-demand|research-financing|synthesis|review|repair|review-repair)$/.test(path.join("/"));
-  if (!path.length || !/^(financials|business-map|ai|library|reports|transcripts|public-research|capital-flow|macro)$/.test(path[0]!) || (!checkpointRead && path.length > (path[0] === "financials" || path[0] === "ai" || path[0] === "library" || path[0] === "reports" ? 6 : path[0] === "business-map" || path[0] === "reports" ? 5 : 4))) return json({ error: "Not found" }, 404);
+  if (!path.length || !/^(financials|business-map|ai|library|reports|transcripts|public-research|capital-flow|macro|traces)$/.test(path[0]!) || (!checkpointRead && path.length > (path[0] === "financials" || path[0] === "ai" || path[0] === "library" || path[0] === "reports" ? 6 : path[0] === "business-map" || path[0] === "reports" ? 5 : 4))) return json({ error: "Not found" }, 404);
+  if (path[0] === "traces") {
+    const route = path.slice(1).join("/");
+    if (request.method !== "GET" || route !== "article") return json({ error: "Not found" }, 404);
+  }
   if (path[0] === "transcripts") {
     const route = path.slice(1).join("/");
     const read = request.method === "GET" && (route === "" || /^[A-Za-z0-9._:-]{1,128}$/.test(route));

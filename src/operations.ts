@@ -256,6 +256,7 @@ export async function callWorkerSecModel(
  */
 export type ModelCallTuning = {
   maxTokens?: number; reasoning?: ReasoningEffort | "off"; onMetrics?: (metrics: Readonly<Record<string, unknown>>) => void;
+  captureReasoning?: boolean;
   ticker?: string; runId?: string; kind?: string;
   /** The reader and conversation a stage call served, for the ledger. */
   userHash?: string; conversationId?: string;
@@ -269,7 +270,7 @@ async function requestWorkerSecModelContent(
   payload: unknown,
   modelOverride?: string,
   executionBudgetMs = SEC_MODEL_EXECUTION_BUDGET_MS,
-  options?: Partial<ModelRequestOptions> & Pick<ModelCallTuning, "onMetrics" | "reasoning" | "ticker" | "runId" | "kind">,
+  options?: Partial<ModelRequestOptions> & Pick<ModelCallTuning, "onMetrics" | "captureReasoning" | "reasoning" | "ticker" | "runId" | "kind">,
 ): Promise<string> {
   const started = Date.now();
   const controller = new AbortController();
@@ -330,6 +331,7 @@ async function requestWorkerSecModelContent(
   }, metrics, undefined, {
     signal: controller.signal, liveAt: () => liveAt, cancel: () => stream.controller.abort(),
     checkpoint: options?.checkpoint, heartbeat: options?.heartbeat,
+    ...(options?.captureReasoning ? { reasoningLimit: 40_000 } : {}),
   });
   } catch (error) {
     metrics.error = controller.signal.aborted ? `model-timeout:${timeoutKind}` : error instanceof SecModelHttpError ? `http:${error.status}` : error instanceof SecModelOutputError ? error.code : error instanceof Error ? error.name : "unknown";
@@ -372,8 +374,11 @@ function httpFailure(error: InstanceType<typeof OpenAI.APIError>, model: string,
 
 /** Every call, however it ended, is logged and is a row in the cost ledger; the write is bounded and never throws. */
 async function recordModelCall(env: AnalysisEnv, metrics: Record<string, unknown>, started: number, tuning: Pick<ModelCallTuning, "onMetrics" | "ticker" | "runId" | "kind" | "userHash" | "conversationId">): Promise<void> {
-  console.log(JSON.stringify({ event: "sec-model-request", ...metrics, elapsedMs: Date.now() - started }));
-  try { tuning.onMetrics?.(metrics); } catch { /* Usage accounting never fails a model call. */ }
+  const elapsedMs = Date.now() - started;
+  const { reasoningText: _rt, ...logMetrics } = metrics;
+  void _rt;
+  console.log(JSON.stringify({ event: "sec-model-request", ...logMetrics, elapsedMs }));
+  try { tuning.onMetrics?.({ ...metrics, elapsedMs }); } catch { /* Usage accounting never fails a model call. */ }
   await recordAiUsage(env, aiUsageFromMetrics(metrics, {
     at: new Date(started).toISOString(), durationMs: Date.now() - started, provider: "deepseek",
     ticker: tuning.ticker, kind: tuning.kind, runId: tuning.runId, userHash: tuning.userHash, conversationId: tuning.conversationId,

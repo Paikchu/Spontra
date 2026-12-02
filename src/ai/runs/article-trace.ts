@@ -1,0 +1,412 @@
+import type {
+  ArticleTraceDocument,
+  ArticleTraceKind,
+  TraceChildSummary,
+  TraceStep,
+  TraceTokenUsage,
+  TraceToolStat,
+} from "./article-trace-contract.ts";
+
+export type AiUsageTraceRow = {
+  at: string;
+  stage: string;
+  provider: string;
+  model: string;
+  reasoning: string | null;
+  input_tokens: number;
+  cached_tokens: number;
+  output_tokens: number;
+  reasoning_tokens: number | null;
+  duration_ms: number;
+  outcome: string;
+  search_calls: number;
+};
+
+export type BuildArticleTraceInput = {
+  traceId: string;
+  runId: string;
+  articleKind: ArticleTraceKind;
+  ticker: string | null;
+  articleKey: string;
+  articleVersion?: string | null;
+  subjectLabel?: string | null;
+  profile?: string | null;
+  mode?: string | null;
+  status: string;
+  settledBy?: string | null;
+  model?: string | null;
+  effort?: string | null;
+  startedAt?: string | null;
+  endedAt?: string | null;
+  reviewRounds?: number;
+  renderRounds?: number;
+  sectionsRead?: number;
+  charsRead?: number;
+  blocks?: number;
+  degraded?: string[];
+  fidelity?: "full" | "legacy";
+  legacyNote?: string;
+  steps: TraceStep[];
+  auxCalls?: TraceStep[];
+  childTraces?: TraceChildSummary[];
+};
+
+export const emptyUsage = (): TraceTokenUsage => ({
+  inputTokens: 0,
+  cachedTokens: 0,
+  uncachedInputTokens: 0,
+  outputTokens: 0,
+  reasoningTokens: null,
+  cacheWriteTokens: 0,
+  totalTokens: 0,
+});
+
+export function normalizeUsage(partial: Partial<TraceTokenUsage>): TraceTokenUsage {
+  const inputTokens = Math.max(0, Math.round(partial.inputTokens ?? 0));
+  const cachedTokens = Math.max(0, Math.round(partial.cachedTokens ?? 0));
+  const cacheWriteTokens = Math.max(0, Math.round(partial.cacheWriteTokens ?? 0));
+  const uncachedInputTokens = partial.uncachedInputTokens !== undefined
+    ? Math.max(0, Math.round(partial.uncachedInputTokens))
+    : Math.max(0, inputTokens - cachedTokens);
+  const outputTokens = Math.max(0, Math.round(partial.outputTokens ?? 0));
+  const reasoningTokens = partial.reasoningTokens !== undefined && partial.reasoningTokens !== null && Number.isFinite(partial.reasoningTokens)
+    ? Math.max(0, Math.round(partial.reasoningTokens))
+    : null;
+  const totalTokens = partial.totalTokens !== undefined
+    ? Math.max(0, Math.round(partial.totalTokens))
+    : inputTokens + outputTokens;
+  return {
+    inputTokens,
+    cachedTokens,
+    uncachedInputTokens,
+    outputTokens,
+    reasoningTokens,
+    ...(cacheWriteTokens ? { cacheWriteTokens } : {}),
+    totalTokens,
+  };
+}
+
+export function sumUsage(list: readonly TraceTokenUsage[]): TraceTokenUsage {
+  let inputTokens = 0;
+  let cachedTokens = 0;
+  let uncachedInputTokens = 0;
+  let outputTokens = 0;
+  let cacheWriteTokens = 0;
+  let totalTokens = 0;
+  let reasoningSum: number | null = null;
+  for (const item of list) {
+    inputTokens += item.inputTokens;
+    cachedTokens += item.cachedTokens;
+    uncachedInputTokens += item.uncachedInputTokens;
+    outputTokens += item.outputTokens;
+    cacheWriteTokens += item.cacheWriteTokens ?? 0;
+    totalTokens += item.totalTokens;
+    if (item.reasoningTokens !== null && item.reasoningTokens !== undefined) {
+      reasoningSum = (reasoningSum ?? 0) + item.reasoningTokens;
+    }
+  }
+  return {
+    inputTokens,
+    cachedTokens,
+    uncachedInputTokens,
+    outputTokens,
+    reasoningTokens: reasoningSum,
+    ...(cacheWriteTokens ? { cacheWriteTokens } : {}),
+    totalTokens,
+  };
+}
+
+export function buildToolStats(steps: readonly TraceStep[]): TraceToolStat[] {
+  const grouped = new Map<string, {
+    calls: number;
+    errors: number;
+    timedCount: number;
+    totalDurationMs: number;
+    maxDurationMs: number;
+  }>();
+  let knownTotalToolMs = 0;
+
+  for (const step of steps) {
+    for (const tool of step.tools) {
+      const current = grouped.get(tool.name) ?? {
+        calls: 0,
+        errors: 0,
+        timedCount: 0,
+        totalDurationMs: 0,
+        maxDurationMs: 0,
+      };
+      current.calls += 1;
+      if (tool.error) current.errors += 1;
+      if (typeof tool.durationMs === "number" && Number.isFinite(tool.durationMs) && tool.durationMs >= 0) {
+        const ms = Math.round(tool.durationMs);
+        current.timedCount += 1;
+        current.totalDurationMs += ms;
+        if (ms > current.maxDurationMs) current.maxDurationMs = ms;
+        knownTotalToolMs += ms;
+      }
+      grouped.set(tool.name, current);
+    }
+  }
+
+  const stats: TraceToolStat[] = [];
+  for (const [name, g] of grouped.entries()) {
+    const hasTiming = g.timedCount > 0;
+    stats.push({
+      name,
+      calls: g.calls,
+      errors: g.errors,
+      totalDurationMs: hasTiming ? g.totalDurationMs : null,
+      avgDurationMs: hasTiming ? Math.round(g.totalDurationMs / g.timedCount) : null,
+      maxDurationMs: hasTiming ? g.maxDurationMs : null,
+      shareOfToolTimePct: hasTiming && knownTotalToolMs > 0
+        ? Math.round((g.totalDurationMs / knownTotalToolMs) * 1000) / 10
+        : null,
+    });
+  }
+
+  return stats.sort((a, b) => {
+    const durDiff = (b.totalDurationMs ?? -1) - (a.totalDurationMs ?? -1);
+    if (durDiff !== 0) return durDiff;
+    const callsDiff = b.calls - a.calls;
+    return callsDiff !== 0 ? callsDiff : a.name.localeCompare(b.name);
+  });
+}
+
+export function auxCallsFromUsageRows(
+  rows: readonly AiUsageTraceRow[],
+  options: { excludeStages?: readonly RegExp[]; excludeModels?: readonly string[]; stepOffset?: number } = {},
+): TraceStep[] {
+  const excludedModels = new Set(options.excludeModels ?? []);
+  const filtered = rows.filter(row => {
+    if (excludedModels.has(row.model)) return false;
+    if (options.excludeStages?.some(pattern => pattern.test(row.stage))) return false;
+    return true;
+  });
+  const offset = options.stepOffset ?? 1;
+  return filtered.map((row, idx) => {
+    const startedMs = Date.parse(row.at);
+    const durationMs = Math.max(0, Math.round(row.duration_ms));
+    const endedAt = Number.isFinite(startedMs) ? new Date(startedMs + durationMs).toISOString() : row.at;
+    return {
+      step: offset + idx,
+      phase: row.stage,
+      label: auxStageLabel(row.stage),
+      kind: "aux-model",
+      model: row.model,
+      provider: row.provider,
+      effort: row.reasoning,
+      startedAt: row.at,
+      endedAt,
+      llmDurationMs: durationMs,
+      toolDurationMs: 0,
+      totalDurationMs: durationMs,
+      stopReason: row.outcome === "ok" ? "stop" : row.outcome,
+      ...(row.outcome !== "ok" ? { error: row.outcome } : {}),
+      usage: normalizeUsage({
+        inputTokens: row.input_tokens,
+        cachedTokens: row.cached_tokens,
+        outputTokens: row.output_tokens,
+        reasoningTokens: row.reasoning_tokens,
+      }),
+      thinking: "",
+      ...(row.provider === "openai"
+        ? { thinkingUnavailableReason: "该审校模型接口仅返回推理 Token 计数，不提供原始思维链文本" }
+        : { thinkingUnavailableReason: "该辅助调用仅记录模型用量指标，未保留原始思维链" }),
+      text: "",
+      tools: [],
+    };
+  });
+}
+
+function auxStageLabel(stage: string): string {
+  if (stage.startsWith("artifact-review-")) return `区块内容审校 (${stage.slice("artifact-review-".length)})`;
+  if (stage.startsWith("artifact-arbiter-")) return `审校裁决 (${stage.slice("artifact-arbiter-".length)})`;
+  if (stage === "filing-semantic-audit") return "全文语义与一致性审计";
+  if (stage === "topic-router") return "披露路由分类";
+  if (stage === "earnings-release-questions") return "业绩会追踪问题核验";
+  if (stage === "memory-extract") return "公司记忆抽取";
+  return stage;
+}
+
+export function buildArticleTrace(input: BuildArticleTraceInput): ArticleTraceDocument {
+  const steps = input.steps;
+  const auxCalls = input.auxCalls ?? [];
+  const allSteps = [...steps, ...auxCalls];
+  const toolStats = buildToolStats(steps);
+
+  const llmDurationMs = steps.reduce((sum, s) => sum + Math.max(0, Math.round(s.llmDurationMs)), 0);
+  const stepToolMs = steps.reduce((sum, s) => sum + Math.max(0, Math.round(s.toolDurationMs)), 0);
+  const timedToolsMs = toolStats.reduce((sum, t) => sum + (t.totalDurationMs ?? 0), 0);
+  const toolDurationMs = stepToolMs > 0 ? stepToolMs : timedToolsMs;
+  const auxDurationMs = auxCalls.reduce((sum, s) => sum + Math.max(0, Math.round(s.totalDurationMs)), 0);
+
+  const times = allSteps.flatMap(s => [s.startedAt, s.endedAt])
+    .filter((v): v is string => typeof v === "string" && Number.isFinite(Date.parse(v)));
+  const minStarted = times.length ? times.reduce((a, b) => (a < b ? a : b)) : null;
+  const maxEnded = times.length ? times.reduce((a, b) => (a > b ? a : b)) : null;
+  const startedAt = input.startedAt ?? minStarted ?? new Date().toISOString();
+  const endedAt = input.endedAt ?? maxEnded ?? startedAt;
+
+  const wallMs = Date.parse(endedAt) - Date.parse(startedAt);
+  const summedMs = steps.reduce((sum, s) => sum + Math.max(0, Math.round(s.totalDurationMs)), 0) + auxDurationMs;
+  const totalDurationMs = Number.isFinite(wallMs) && wallMs > 0
+    ? Math.round(wallMs)
+    : Math.max(summedMs, llmDurationMs + toolDurationMs + auxDurationMs);
+
+  const usage = sumUsage(allSteps.map(s => s.usage));
+  const cacheHitRatePct = usage.inputTokens > 0
+    ? Math.round((usage.cachedTokens / usage.inputTokens) * 1000) / 10
+    : null;
+  const reasoningSharePct = usage.outputTokens > 0 && usage.reasoningTokens !== null
+    ? Math.round((usage.reasoningTokens / usage.outputTokens) * 1000) / 10
+    : null;
+
+  const toolCalls = steps.reduce((sum, s) => sum + s.tools.length, 0);
+  const toolErrors = steps.reduce((sum, s) => sum + s.tools.filter(t => t.error).length, 0);
+  const compactions = steps.reduce((sum, s) => sum + (s.compactions?.length ?? 0), 0);
+  const hasThinking = steps.some(s => s.thinking.trim().length > 0) || auxCalls.some(s => s.thinking.trim().length > 0);
+  const primaryModel = input.model ?? steps.find(s => s.model)?.model ?? auxCalls.find(s => s.model)?.model ?? null;
+  const primaryEffort = input.effort ?? steps.find(s => s.effort)?.effort ?? null;
+
+  return {
+    schemaVersion: "article-trace.v1",
+    summary: {
+      traceId: input.traceId,
+      runId: input.runId,
+      articleKind: input.articleKind,
+      ticker: input.ticker,
+      articleKey: input.articleKey,
+      articleVersion: input.articleVersion ?? null,
+      subjectLabel: input.subjectLabel ?? null,
+      profile: input.profile ?? null,
+      mode: input.mode ?? null,
+      status: input.status,
+      settledBy: input.settledBy ?? null,
+      model: primaryModel,
+      effort: primaryEffort,
+      startedAt,
+      endedAt,
+      totalDurationMs,
+      llmDurationMs,
+      toolDurationMs,
+      auxDurationMs,
+      turns: steps.filter(s => s.kind === "pi-turn" || s.kind === "model-call").length || steps.length,
+      toolCalls,
+      toolErrors,
+      compactions,
+      reviewRounds: input.reviewRounds ?? 0,
+      renderRounds: input.renderRounds ?? 0,
+      ...(input.sectionsRead !== undefined ? { sectionsRead: input.sectionsRead } : {}),
+      ...(input.charsRead !== undefined ? { charsRead: input.charsRead } : {}),
+      ...(input.blocks !== undefined ? { blocks: input.blocks } : {}),
+      ...(input.degraded !== undefined ? { degraded: input.degraded } : {}),
+      usage,
+      cacheHitRatePct,
+      reasoningSharePct,
+      hasThinking,
+      fidelity: input.fidelity ?? "full",
+      ...(input.legacyNote ? { legacyNote: input.legacyNote } : {}),
+    },
+    toolStats,
+    steps,
+    auxCalls,
+    ...(input.childTraces?.length ? { childTraces: input.childTraces } : {}),
+  };
+}
+
+const safeSegment = (value: string) => value.replace(/[^A-Za-z0-9._:-]/g, "_").slice(0, 140);
+
+export type TraceStorageEnv = {
+  DB?: D1Database;
+  SEC_FILINGS?: {
+    get(key: string): Promise<{ text(): Promise<string> } | null>;
+    put(key: string, value: string, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
+  };
+};
+
+export async function saveArticleTrace(env: TraceStorageEnv, doc: ArticleTraceDocument): Promise<string | null> {
+  if (!env.DB || !env.SEC_FILINGS) return null;
+  const s = doc.summary;
+  const r2Key = `agent-traces/${safeSegment(s.articleKind)}/${safeSegment(s.ticker ?? "global")}/${safeSegment(s.traceId)}.json`;
+  const compactTools = Object.fromEntries(doc.toolStats.map(t => [t.name, {
+    calls: t.calls,
+    errors: t.errors,
+    durationMs: t.totalDurationMs,
+  }]));
+  const now = new Date().toISOString();
+  try {
+    await env.SEC_FILINGS.put(r2Key, JSON.stringify(doc), { httpMetadata: { contentType: "application/json" } });
+    await env.DB.prepare(`INSERT INTO agent_article_traces (
+      trace_id, run_id, article_kind, ticker, article_key, article_version, subject_label,
+      profile, mode, status, settled_by, model, effort, started_at, ended_at,
+      total_duration_ms, llm_duration_ms, tool_duration_ms, aux_duration_ms,
+      turns, tool_calls, tool_errors, compactions, review_rounds, render_rounds,
+      input_tokens, cached_tokens, uncached_input_tokens, output_tokens, reasoning_tokens, total_tokens,
+      has_thinking, tools_json, r2_key, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(trace_id) DO UPDATE SET
+      run_id = excluded.run_id,
+      article_kind = excluded.article_kind,
+      ticker = excluded.ticker,
+      article_key = excluded.article_key,
+      article_version = excluded.article_version,
+      subject_label = excluded.subject_label,
+      profile = excluded.profile,
+      mode = excluded.mode,
+      status = excluded.status,
+      settled_by = excluded.settled_by,
+      model = excluded.model,
+      effort = excluded.effort,
+      started_at = excluded.started_at,
+      ended_at = excluded.ended_at,
+      total_duration_ms = excluded.total_duration_ms,
+      llm_duration_ms = excluded.llm_duration_ms,
+      tool_duration_ms = excluded.tool_duration_ms,
+      aux_duration_ms = excluded.aux_duration_ms,
+      turns = excluded.turns,
+      tool_calls = excluded.tool_calls,
+      tool_errors = excluded.tool_errors,
+      compactions = excluded.compactions,
+      review_rounds = excluded.review_rounds,
+      render_rounds = excluded.render_rounds,
+      input_tokens = excluded.input_tokens,
+      cached_tokens = excluded.cached_tokens,
+      uncached_input_tokens = excluded.uncached_input_tokens,
+      output_tokens = excluded.output_tokens,
+      reasoning_tokens = excluded.reasoning_tokens,
+      total_tokens = excluded.total_tokens,
+      has_thinking = excluded.has_thinking,
+      tools_json = excluded.tools_json,
+      r2_key = excluded.r2_key,
+      created_at = excluded.created_at`).bind(
+      s.traceId, s.runId, s.articleKind, s.ticker, s.articleKey, s.articleVersion, s.subjectLabel,
+      s.profile, s.mode, s.status, s.settledBy, s.model, s.effort, s.startedAt, s.endedAt,
+      s.totalDurationMs, s.llmDurationMs, s.toolDurationMs, s.auxDurationMs,
+      s.turns, s.toolCalls, s.toolErrors, s.compactions, s.reviewRounds, s.renderRounds,
+      s.usage.inputTokens, s.usage.cachedTokens, s.usage.uncachedInputTokens, s.usage.outputTokens, s.usage.reasoningTokens, s.usage.totalTokens,
+      s.hasThinking ? 1 : 0, JSON.stringify(compactTools), r2Key, now,
+    ).run();
+    return r2Key;
+  } catch (error) {
+    console.warn(JSON.stringify({
+      event: "agent-article-trace-save",
+      traceId: s.traceId,
+      articleKind: s.articleKind,
+      error: error instanceof Error ? error.message : String(error),
+    }));
+    return null;
+  }
+}
+
+export async function readStoredArticleTrace(env: Pick<TraceStorageEnv, "SEC_FILINGS">, r2Key: string): Promise<ArticleTraceDocument | null> {
+  if (!env.SEC_FILINGS) return null;
+  try {
+    const object = await env.SEC_FILINGS.get(r2Key);
+    if (!object) return null;
+    const parsed = JSON.parse(await object.text()) as Partial<ArticleTraceDocument>;
+    if (parsed?.schemaVersion !== "article-trace.v1" || !parsed.summary || !Array.isArray(parsed.steps)) return null;
+    return parsed as ArticleTraceDocument;
+  } catch {
+    return null;
+  }
+}

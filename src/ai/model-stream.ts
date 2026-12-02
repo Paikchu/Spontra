@@ -13,6 +13,8 @@ export class SecModelOutputError extends Error {
 export type StreamOptions = {
   /** Retained output budget in bytes. */
   contentLimit?: number;
+  /** Maximum characters of reasoning/CoT to retain in metrics; unset or 0 discards reasoning text. */
+  reasoningLimit?: number;
   signal?: AbortSignal;
   /** When the connection last carried bytes, pings included; a stream silent for `idleMs` has stalled. */
   liveAt?: () => number;
@@ -24,11 +26,14 @@ export type StreamOptions = {
 };
 const meaningful = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const encoder = new TextEncoder();
-/** Reads Chat Completions chunks into their visible text. Reasoning is never retained. */
+const REASONING_FIELDS = ["reasoning_content", "reasoning", "reasoning_text"] as const;
+/** Reads Chat Completions chunks into their visible text; optionally retains reasoning text when `reasoningLimit` is set. */
 export async function readModelContent(events: AsyncIterable<ChatCompletionChunk>, stage: string, progress: () => void = () => {}, metrics: Record<string, unknown> = {}, idleMs = SEC_MODEL_STALL_MS, options: StreamOptions = {}): Promise<string> {
   const contentLimit = options.contentLimit ?? SEC_MODEL_MAX_CONTENT_BYTES;
+  const reasoningLimit = options.reasoningLimit && options.reasoningLimit > 0 ? options.reasoningLimit : 0;
   const liveAt = options.liveAt ?? (() => Date.now());
   let content = "", contentBytes = 0;
+  let reasoningText = "", reasoningChars = 0, reasoningTruncated = false;
   let stopReason: ChatCompletionChunk.Choice["finish_reason"] = null;
   let lastCheckpointAt = Date.now(), lastCheckpointLength = 0;
   let heartbeatAt = Date.now();
@@ -52,6 +57,15 @@ export async function readModelContent(events: AsyncIterable<ChatCompletionChunk
     metrics.contentBytes = contentBytes;
     if (meaningful(text)) progress();
   };
+  const appendReasoning = (delta: string) => {
+    reasoningChars += delta.length;
+    if (reasoningLimit > 0) {
+      const remaining = reasoningLimit - reasoningText.length;
+      if (remaining > 0) reasoningText += delta.slice(0, remaining);
+      if (delta.length > remaining) reasoningTruncated = true;
+    }
+    if (meaningful(delta)) progress();
+  };
   const iterator = events[Symbol.asyncIterator]();
   try {
     while (true) {
@@ -63,7 +77,14 @@ export async function readModelContent(events: AsyncIterable<ChatCompletionChunk
       const choice = event.choices[0];
       if (choice) {
         if (choice.delta.content) append(choice.delta.content);
-        if ("reasoning_content" in choice.delta && meaningful(choice.delta.reasoning_content)) progress();
+        const deltaRecord = choice.delta as Record<string, unknown>;
+        for (const field of REASONING_FIELDS) {
+          const piece = deltaRecord[field];
+          if (typeof piece === "string" && piece.length > 0) {
+            appendReasoning(piece);
+            break;
+          }
+        }
         if (choice.delta.refusal) metrics.refusal = choice.delta.refusal;
         if (choice.finish_reason) stopReason = choice.finish_reason;
       }
@@ -81,6 +102,12 @@ export async function readModelContent(events: AsyncIterable<ChatCompletionChunk
     if (error instanceof SecModelOutputError) throw new SecModelOutputError(error.code, error.message, content);
     if (options.signal?.aborted) throw error;
     throw new SecModelOutputError("stream_incomplete", `Model ${stage} stream interrupted: ${error instanceof Error ? error.message : "transport error"}`, content);
+  } finally {
+    if (reasoningChars > 0) metrics.reasoningChars = reasoningChars;
+    if (reasoningLimit > 0 && reasoningText) {
+      metrics.reasoningText = reasoningText;
+      if (reasoningTruncated) metrics.reasoningTruncated = true;
+    }
   }
 }
 

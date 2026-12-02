@@ -13,6 +13,7 @@ import type { BusinessFlowQuarter } from "@/src/foundation/financials/business-f
 import type { BusinessTree, TreeNode } from "@/src/agents/company/business/tree-contract";
 import type { BusinessMapDirectory, BusinessMapDocument } from "@/src/agents/company/business/publication/contract";
 import { ArtifactDocumentFrame } from "@/web/preview/ArtifactFrame";
+import { ArticleTracePanel } from "./article-trace";
 import "@/web/preview/article-preview.css";
 
 const locale = "lang=zh-CN&schema=artifact-i18n-v3-merged";
@@ -87,12 +88,13 @@ function stories(filings: PublicFilingDigest[], events: CompanyEvent[]): Story[]
   return result.sort((a, b) => b.date.localeCompare(a.date) || Number(Boolean(b.isEarnings)) - Number(Boolean(a.isEarnings)) || a.id.localeCompare(b.id));
 }
 
-type Scoped = { ticker: string; refreshKey?: number; children: ReactNode };
+type Scoped = { ticker: string; refreshKey?: number; onUnauthorized?: () => void; children: ReactNode };
 export function AppStream({
   ticker,
   initialTab = "all",
   refreshKey = 0,
   statements,
+  onUnauthorized,
   children,
 }: Scoped & { initialTab?: "all" | "reports" | "management" | "statements"; statements?: ReactNode }) {
   const filings = usePublication<Feed>(ticker, "/filings", true, refreshKey), events = usePublication<EventsResponse>(ticker, "/events", true, refreshKey);
@@ -154,6 +156,15 @@ export function AppStream({
               return href ? <a key={`${src.accessionNumber ?? idx}`} className="underline" href={href} target="_blank" rel="noreferrer">{src.form} · {src.filingDate}</a> : null;
             }) : safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl) && <a className="underline" href={safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl)} target="_blank" rel="noreferrer">SEC 原始文件</a>}
           </div>}
+      {!insider && detail && <ArticleTracePanel
+        kind="filing-report"
+        ticker={ticker}
+        articleKey={artifact?.subject ?? bundle?.artifactSubject ?? active.id}
+        version={artifact?.version != null ? String(artifact.version) : bundleVersion != null ? String(bundleVersion) : detail.data?.filing?.reportVersion ?? null}
+        accession={detail.data?.filing?.accessionNumber ?? active.id}
+        title={active.title}
+        onUnauthorized={onUnauthorized}
+      />}
     </article> : <>
       {(!filings || !events || filings.failure || events.failure) && status(filings?.failure ? filings : events?.failure ? events : undefined, "")}
       {!entries.length && filings?.data && events?.data && <p className={muted}>暂无已发布动态</p>}
@@ -199,7 +210,7 @@ function businessDocSrc(doc: BusinessMapDocument, dark: boolean): string {
   </style></head><body>${doc.html}</body></html>`;
 }
 
-export function AppBusiness({ ticker, refreshKey = 0, children }: Scoped) {
+export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }: Scoped) {
   const dark = useAdminDarkTheme();
   const dirFeed = usePublication<BusinessMapDirectory>(ticker, "/business-map", false, refreshKey);
   const result = usePublication<Flow>(ticker, "", true, refreshKey);
@@ -255,6 +266,14 @@ export function AppBusiness({ ticker, refreshKey = 0, children }: Scoped) {
               )}
             </>
           )}
+          <ArticleTracePanel
+            kind="business-guide-doc"
+            ticker={ticker}
+            articleKey={activeEntry.documentId}
+            version={activeEntry.documentId}
+            title={activeEntry.title}
+            onUnauthorized={onUnauthorized}
+          />
         </div>
       ) : (
         <>
@@ -314,6 +333,14 @@ export function AppBusiness({ ticker, refreshKey = 0, children }: Scoped) {
               </button>
             ))}
           </section>
+          <ArticleTracePanel
+            kind="business-guide-overview"
+            ticker={ticker}
+            articleKey={directory.publicationVersion}
+            version={directory.publicationVersion}
+            title={`${ticker} 业务地图总览`}
+            onUnauthorized={onUnauthorized}
+          />
         </>
       )}
       <AdminDisclosure label="业务地图管理">{children}</AdminDisclosure>
@@ -341,6 +368,14 @@ export function AppBusiness({ ticker, refreshKey = 0, children }: Scoped) {
       {segments.filter(s => !rendered.has(s.id)).map(s => <p key={s.id}>{s.name} <span className={muted}>{money(s.revenue?.value, quarter?.currency, quarter?.scale)}</span></p>)}
       {!!tree?.sources.length && <div className="flex flex-wrap gap-3">{tree.sources.filter(s => safeLink(s.url)).map(s => <a key={s.id} href={s.url} target="_blank" rel="noreferrer" className="underline">{s.title}</a>)}</div>}
     </> : status(dirFeed?.failure && result?.failure ? result : result, "暂无已发布业务地图")}
+    {tree && <ArticleTracePanel
+      kind="business-tree"
+      ticker={ticker}
+      articleKey={ticker}
+      version={tree.generatedAt}
+      title={`${ticker} 业务脑图`}
+      onUnauthorized={onUnauthorized}
+    />}
     <AdminDisclosure label="业务地图管理">{children}</AdminDisclosure>
   </div>;
 }

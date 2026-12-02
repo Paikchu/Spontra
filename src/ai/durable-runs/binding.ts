@@ -1,5 +1,5 @@
 import type { RunState } from "./engine.ts";
-import type { StoredPiSession } from "../pi/host.ts";
+import type { PiHost, StoredPiSession } from "../pi/host.ts";
 import type { FilingSpec } from "../../agents/company/earnings/recipe.ts";
 
 /** The run kinds, named by the env property each one is reached through. */
@@ -18,6 +18,7 @@ export type RunStub = {
   report(): Promise<unknown>;
   readPublicResearchSession(runId: string, stage: string): Promise<{ runId: string; status: "terminated"; session: StoredPiSession } | null>;
   readFilingShadowSession(runId: string, spec: FilingSpec): Promise<StoredPiSession | null>;
+  readTraceReport(): Promise<ReturnType<PiHost["readTraceReport"]>>;
   startSession(kind: string, spec: unknown, opening: string, operationId: string): Promise<void>;
 };
 type RunNamespace = { idFromName(name: string): unknown; get(id: never): unknown };
@@ -64,6 +65,7 @@ export function filingSessions(env: object) {
     report: async (id: string) => (await stub(id)).report(),
     // A checkpoint read must not initialize Pi through getAgentByName or repair a session.
     readEndedShadow: (id: string, spec: FilingSpec) => (namespace.get(namespace.idFromName(`FILING:${id}`) as never) as RunStub).readFilingShadowSession(id, spec),
+    readTrace: (id: string) => (namespace.get(namespace.idFromName(`FILING:${id}`) as never) as RunStub).readTraceReport(),
     stop: async (id: string) => (await stub(id)).terminate(),
   };
 }

@@ -14,6 +14,7 @@ import type { AnalysisEnv } from "../../../operations.ts";
 import { handPolicy, handTool, type HandResult } from "../../../ai/pi/hand-tools.ts";
 import type { PiLoaded } from "../../../ai/pi/host.ts";
 import { unpackState } from "../../../ai/pi/state.ts";
+import { auxCallsFromUsageRows, buildArticleTrace, saveArticleTrace, type AiUsageTraceRow } from "../../../ai/runs/article-trace.ts";
 import { defaultBudgetLine, type Recipe } from "../../../lib/recipe.ts";
 import { D1SecRepository } from "./sec/d1.ts";
 import { SEC_SUMMARY_VERSION, type SecFiling, type SecFilingSummary } from "./sec/sec.ts";
@@ -455,6 +456,55 @@ export async function filingLoader(spec: FilingSpec, env: AnalysisEnv): Promise<
     } } : {}),
     hydrate: (state: FilingState) => { state.composer ??= openState(spec); state.composer.publicationBases ??= publicationBases; state.web ??= {}; },
     record: entry => { void recordRunTurn(env.DB!, spec.sessionId, entry); },
+    onSessionTrace: async (sessionTrace, state: FilingState) => {
+      if (spec.shadow || !env.DB) return;
+      const subject = artifactSubjectOf(spec);
+      const publishedVersion = state.composer.published?.version ?? null;
+      const isNoRevision = Boolean(state.noRevision);
+      const status = state.composer.phase === "published" ? "published" : isNoRevision ? "no-revision" : "failed";
+      const mode = isNoRevision ? "no-revision" : spec.mode === "evolve" ? "evolve" : spec.mode === "resume" ? "resume" : spec.mode === "revise" ? "revise" : "rewrite";
+      const articleVersion = publishedVersion !== null
+        ? String(publishedVersion)
+        : (isNoRevision && spec.priorVersion != null ? `${spec.priorVersion}:check` : null);
+      const usageRows = (await env.DB.prepare(
+        `SELECT at, stage, provider, model, reasoning, input_tokens, cached_tokens, output_tokens, reasoning_tokens, duration_ms, outcome, search_calls
+         FROM ai_usage WHERE run_id = ? ORDER BY at, id`,
+      ).bind(spec.sessionId).all<AiUsageTraceRow>().catch(() => ({ results: [] as AiUsageTraceRow[] }))).results;
+      const auxCalls = auxCallsFromUsageRows(usageRows, {
+        excludeStages: [/^filing-t\d+$/],
+        excludeModels: ["search-fetch-api"],
+      });
+      const charsRead = (state.read ?? []).reduce((sum, id) => sum + (state.periodic?.texts[id]?.length ?? 0), 0);
+      const degraded = state.composer.blocks
+        .filter(b => b.state === "conservative" || b.state === "safe-layout")
+        .map(b => b.id);
+      const doc = buildArticleTrace({
+        traceId: spec.sessionId,
+        runId: spec.sessionId,
+        articleKind: "filing-report",
+        ticker: spec.ticker,
+        articleKey: subject,
+        articleVersion,
+        subjectLabel: `${spec.filing.form} ${spec.filing.reportDate || spec.filing.filingDate}`,
+        profile: spec.profile,
+        mode,
+        status,
+        settledBy: state.composer.settledBy ?? (isNoRevision ? "agent" : null),
+        model: sessionTrace.model,
+        effort: sessionTrace.effort,
+        startedAt: sessionTrace.startedAt,
+        endedAt: sessionTrace.endedAt,
+        reviewRounds: state.composer.rounds?.content ?? 0,
+        renderRounds: state.composer.rounds?.render ?? 0,
+        sectionsRead: (state.read ?? []).length,
+        charsRead,
+        blocks: state.composer.blocks.length,
+        degraded,
+        steps: sessionTrace.steps,
+        auxCalls,
+      });
+      await saveArticleTrace(env, doc);
+    },
   };
 }
 

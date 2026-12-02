@@ -25,6 +25,7 @@ import { handleFundamentalsRefreshRequest } from "./foundation/financials/fundam
 import type { AnalysisEnv } from "./operations.ts";
 import { handleReportAdminRequest } from "./api/admin/reports.ts";
 import { handleFinancialAdminRequest } from "./api/admin/financials.ts";
+import { handleTraceAdminRequest } from "./api/admin/traces.ts";
 
 /**
  * Liveness only: is this Worker running. It deliberately reports no dependency state, so a probe
@@ -75,6 +76,7 @@ async function dispatchBackendAdmin(request: Request, env: AnalysisEnv): Promise
   if (path === "/admin/pipeline" || path.startsWith("/admin/pipeline/")) return handlePipelineAdminRequest(request, env);
   if (path === "/admin/financials" || path.startsWith("/admin/financials/")) return handleFinancialAdminRequest(request, env);
   if (path === "/admin/transcripts" || path.startsWith("/admin/transcripts/")) return handleTranscriptAdminRequest(request, env);
+  if (path === "/admin/traces" || path.startsWith("/admin/traces/")) return handleTraceAdminRequest(request, env);
   return handleReportAdminRequest(request, env);
 }
 
