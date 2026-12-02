@@ -1,3 +1,4 @@
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { useEffect, useRef, useState } from "react";
 import { Refresh as LoaderCircle, Refresh as RefreshCw } from "reicon-react";
@@ -53,14 +54,31 @@ function elapsed(run: AiRun) {
 const count = (value: number) => value.toLocaleString("zh-CN");
 function storage() { try { return window.sessionStorage; } catch { return undefined; } }
 /** One company's runs and published versions of one kind, polled faster while a run is in progress. */
-export function AiKindPanel({ ticker, kind, onUnauthorized }: { ticker: string; kind: ViewKind; onUnauthorized: () => void }) {
+export function AiKindPanel({
+  ticker,
+  kind,
+  onUnauthorized,
+  onAuthenticated,
+  onMutated,
+}: {
+  ticker: string;
+  kind: ViewKind;
+  onUnauthorized: () => void;
+  onAuthenticated?: () => void;
+  onMutated?: () => void;
+}) {
   const [detail, setDetail] = useState<AiCompanyDetail | null>(null), [error, setError] = useState<{ message: string; missing: boolean } | null>(null), [refresh, setRefresh] = useState(0);
-  const unauthorized = useRef(onUnauthorized);
-  useEffect(() => { unauthorized.current = onUnauthorized; }, [onUnauthorized]);
-  const fail = (e: unknown) => { if (e instanceof AdminApiError && e.status === 401) unauthorized.current(); else setError({ message: (e as Error).message, missing: e instanceof AdminApiError && e.status === 404 }); };
+  const callbacks = useRef({ onUnauthorized, onAuthenticated, onMutated });
+  useEffect(() => { callbacks.current = { onUnauthorized, onAuthenticated, onMutated }; }, [onUnauthorized, onAuthenticated, onMutated]);
+  const fail = (e: unknown) => {
+    if (e instanceof AdminApiError && (e.status === 401 || e.status === 403)) callbacks.current.onUnauthorized();
+    else setError({ message: (e as Error).message, missing: e instanceof AdminApiError && e.status === 404 });
+  };
   useEffect(() => {
     const c = new AbortController();
-    void adminApi<AiCompanyDetail>(`ai/companies/${ticker}/${kind}`, { signal: c.signal }).then(r => { setDetail(r); setError(null); }).catch(e => { if (!c.signal.aborted) fail(e); });
+    void adminApi<AiCompanyDetail>(`ai/companies/${ticker}/${kind}`, { signal: c.signal })
+      .then(r => { setDetail(r); setError(null); callbacks.current.onAuthenticated?.(); })
+      .catch(e => { if (!c.signal.aborted) fail(e); });
     return () => c.abort();
   }, [ticker, kind, refresh]);
   const active = !!detail?.runs.some(r => ACTIVE.has(r.status));
@@ -72,7 +90,7 @@ export function AiKindPanel({ ticker, kind, onUnauthorized }: { ticker: string; 
   useOnReturn(() => setRefresh(n => n + 1));
   if (error) return error.missing ? <p className="ai-empty">{error.message}</p> : <p className="ra-error ai-pad" role="alert">{error.message}</p>;
   if (!detail) return <p className="ai-empty" role="status"><LoaderCircle size={18} strokeWidth={1.5} className="ra-spin" /> 加载中</p>;
-  return <KindDetail detail={detail} onChanged={() => setRefresh(n => n + 1)} onError={fail} />;
+  return <KindDetail detail={detail} onChanged={() => { setRefresh(n => n + 1); callbacks.current.onMutated?.(); }} onError={fail} />;
 }
 
 function KindDetail({ detail, onChanged, onError }: { detail: AiCompanyDetail; onChanged: () => void; onError: (error: unknown) => void }) {
@@ -148,7 +166,7 @@ function Versions({ detail, onError }: { detail: AiCompanyDetail; onError: (erro
     return () => c.abort();
   }, [detail.ticker, detail.kind, id]); // eslint-disable-line react-hooks/exhaustive-deps
   return <section className="ai-versions">
-    <div className="ai-versions-head"><h3>生成结果</h3>{detail.versions.length > 0 && <label>版本<select value={id} onChange={e => setId(e.target.value)}>{detail.versions.map((v, i) => <option key={v.id} value={v.id}>{v.current ? "当前 · " : `v${detail.versions.length - i} · `}{date(v.id)} · {summaryText(detail.kind, v.summary)}</option>)}</select></label>}</div>
+    <div className="ai-versions-head"><h3>生成结果</h3>{detail.versions.length > 0 && <div className="flex min-w-0 items-center gap-2"><span className="shrink-0 text-sm text-muted-foreground">版本</span><Select value={id} onValueChange={setId}><SelectTrigger aria-label="生成结果版本" className="w-80 max-w-full"><SelectValue /></SelectTrigger><SelectContent>{detail.versions.map((v, i) => <SelectItem key={v.id} value={v.id}>{v.current ? "当前 · " : `v${detail.versions.length - i} · `}{date(v.id)} · {summaryText(detail.kind, v.summary)}</SelectItem>)}</SelectContent></Select></div>}</div>
     {!detail.versions.length ? <p className="ai-muted">无已发布结果</p> : error ? <p className="ra-error">{error}</p> : !version || version.version.id !== id ? <p className="ai-muted"><LoaderCircle size={18} strokeWidth={1.5} className="ra-spin" /> 加载中</p>
       : <>{!version.version.current && <p className="ai-hint">历史版本</p>}
         {detail.kind === "explainer" ? <ExplainerView explainer={version.publication as BusinessExplainer} /> : detail.kind === "valuation" ? <ValuationView report={version.publication as ValuationPublication} /> : <TreeView tree={version.publication as BusinessTree} />}

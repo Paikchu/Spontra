@@ -1,17 +1,51 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Play, Refresh as RefreshCw } from "reicon-react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Play, Refresh as RefreshCw, Undo, Warning as AlertTriangle } from "reicon-react";
 import { Button } from "@/web/shared/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/web/shared/ui/dialog";
 import { Input } from "@/web/shared/ui/input";
 import { Switch } from "@/web/shared/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
+import { Textarea } from "@/web/shared/ui/textarea";
 import type {
   MacroAdminStatusResponse,
   MacroHarnessConfig,
   MacroPillar,
 } from "@/src/agents/market/macro/contract";
+import type { PublicReportSummary, PublicResearchList } from "@/src/agents/market/shared/contract";
 import { adminApi, AdminApiError } from "./admin-api";
 import { useOnReturn, usePageActive } from "./admin-page";
+
+type MacroPublicRunRow = {
+  run_id: string;
+  report_id: string;
+  state: string;
+  result_version: string | null;
+  error: string | null;
+  calls_reserved: number;
+  max_calls: number;
+  updated_at: string;
+};
+
+const RESEARCH_RUN_STATE: Record<string, { label: string; badge: string }> = {
+  queued: { label: "排队中", badge: "processing" },
+  running: { label: "运行中", badge: "processing" },
+  waiting: { label: "等待中", badge: "processing" },
+  succeeded: { label: "已完成", badge: "reviewed" },
+  completed: { label: "已完成", badge: "reviewed" },
+  published: { label: "已发布", badge: "reviewed" },
+  failed: { label: "失败", badge: "failed" },
+  review_failed: { label: "复核未通过", badge: "failed" },
+  stopped: { label: "已停止", badge: "" },
+};
+
+const MACRO_FRESHNESS_LABEL: Record<string, { label: string; badge: string }> = {
+  valid: { label: "有效", badge: "reviewed" },
+  updating: { label: "更新中", badge: "processing" },
+  review_required: { label: "待复核", badge: "caution" },
+  stale: { label: "已过期", badge: "caution" },
+  unavailable: { label: "不可用", badge: "failed" },
+};
 
 const PILLARS: Array<{ id: "all" | MacroPillar; label: string }> = [
   { id: "all", label: "全部支柱" },
@@ -31,26 +65,30 @@ const REGIME_ZH: Record<string, string> = {
   neutral_transition: "中性换挡",
 };
 
-const fmtPct = (v: number | null | undefined, digits = 2) =>
-  typeof v === "number" && Number.isFinite(v) ? `${(v * 100).toFixed(digits)}%` : "--";
-
 export function MacroAdmin({
   onUnauthorized,
   onAuthenticated,
+  onMutated,
 }: {
   onUnauthorized?: () => void;
   onAuthenticated?: () => void;
+  onMutated?: () => void;
 }) {
   const activeRef = usePageActive();
   const [status, setStatus] = useState<MacroAdminStatusResponse | null>(null);
+  const [researchRuns, setResearchRuns] = useState<MacroPublicRunRow[]>([]);
+  const [researchReports, setResearchReports] = useState<PublicReportSummary[]>([]);
   const [draftConfig, setDraftConfig] = useState<MacroHarnessConfig | null>(null);
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [triggering, setTriggering] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
+  const [actionBusy, setActionBusy] = useState("");
   const [pillarFilter, setPillarFilter] = useState<"all" | MacroPillar>("all");
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
+  const [withdrawTarget, setWithdrawTarget] = useState<PublicReportSummary | null>(null);
+  const [withdrawReason, setWithdrawReason] = useState("");
 
   const handleApiError = useCallback((err: unknown) => {
     if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) {
@@ -63,9 +101,15 @@ export function MacroAdmin({
     setLoading(true);
     setError(null);
     try {
-      const res = await adminApi<MacroAdminStatusResponse>("macro/status");
+      const [res, runsRes, reportsRes] = await Promise.all([
+        adminApi<MacroAdminStatusResponse>("macro/status"),
+        adminApi<MacroPublicRunRow[]>("public-research/runs?type=macro&limit=30").catch(() => []),
+        adminApi<PublicResearchList>("public-research/reports?type=macro&history=all").catch(() => ({ status: "unavailable" as const, reports: [] })),
+      ]);
       onAuthenticated?.();
       setStatus(res);
+      setResearchRuns(runsRes);
+      setResearchReports(reportsRes.reports);
       setDraftConfig(res.config);
     } catch (err) {
       handleApiError(err);
@@ -93,6 +137,7 @@ export function MacroAdmin({
       });
       setBanner(`同步完成：${res.seriesSynced} 项序列，更新 ${res.pointsUpserted} 条点位，快照 ${res.snapshotId}（${res.materialityDiff.isMaterial ? "重大变动" : "非重大漂移"}）`);
       await loadStatus();
+      onMutated?.();
     } catch (err) {
       handleApiError(err);
     } finally {
@@ -111,6 +156,7 @@ export function MacroAdmin({
       });
       setBanner(`已触发双路宏观研究：${res.reportId} (${res.runId})`);
       await loadStatus();
+      onMutated?.();
     } catch (err) {
       handleApiError(err);
     } finally {
@@ -130,6 +176,7 @@ export function MacroAdmin({
       });
       setBanner("已保存偏克制宏观策略与重要度阈值配置。");
       await loadStatus();
+      onMutated?.();
     } catch (err) {
       handleApiError(err);
     } finally {
@@ -145,8 +192,70 @@ export function MacroAdmin({
         body: JSON.stringify({ enabled }),
       });
       await loadStatus();
+      onMutated?.();
     } catch (err) {
       handleApiError(err);
+    }
+  };
+
+  const handleStopResearchRun = async (runId: string) => {
+    setActionBusy(`stop:${runId}`);
+    setError(null);
+    setBanner(null);
+    try {
+      await adminApi(`public-research/runs/${encodeURIComponent(runId)}/stop`, { method: "POST", body: "{}" });
+      setBanner(`已停止宏观研判任务 ${runId}`);
+      await loadStatus();
+      onMutated?.();
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setActionBusy("");
+    }
+  };
+
+  const handleRestoreReport = async (reportId: string, version: string) => {
+    setActionBusy(`restore:${reportId}:${version}`);
+    setError(null);
+    setBanner(null);
+    try {
+      await adminApi(`public-research/reports/${encodeURIComponent(reportId)}/restore`, {
+        method: "POST",
+        body: JSON.stringify({ version }),
+      });
+      setBanner(`已恢复宏观报告 ${reportId} 至版本 ${version.slice(0, 10)}`);
+      await loadStatus();
+      onMutated?.();
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setActionBusy("");
+    }
+  };
+
+  const submitWithdraw = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!withdrawTarget) return;
+    const reason = withdrawReason.trim();
+    if (!reason) return;
+    setActionBusy(`withdraw:${withdrawTarget.reportId}`);
+    setError(null);
+    setBanner(null);
+    try {
+      await adminApi(`public-research/reports/${encodeURIComponent(withdrawTarget.reportId)}/withdraw`, {
+        method: "POST",
+        body: JSON.stringify({ version: withdrawTarget.version, reason }),
+      });
+      const label = `${withdrawTarget.reportId} (${withdrawTarget.version.slice(0, 10)})`;
+      setWithdrawTarget(null);
+      setWithdrawReason("");
+      setBanner(`已撤回宏观报告 ${label}`);
+      await loadStatus();
+      onMutated?.();
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setActionBusy("");
     }
   };
 
@@ -156,8 +265,14 @@ export function MacroAdmin({
     return items.filter(s => s.pillar === pillarFilter);
   }, [status, pillarFilter]);
 
-  const pack = status?.valuationPack ?? null;
   const snap = status?.latestSnapshot ?? null;
+  const currentVersionByReport = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of researchReports) {
+      if (!map.has(r.reportId)) map.set(r.reportId, r.version);
+    }
+    return map;
+  }, [researchReports]);
 
   return (
     <div className="space-y-6">
@@ -183,45 +298,26 @@ export function MacroAdmin({
         </div>
       </div>
 
-      {error ? <div className="rounded-md border border-red-500/40 bg-red-500/10 px-4 py-2 text-sm text-red-600">{error}</div> : null}
-      {banner ? <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-sm text-emerald-700">{banner}</div> : null}
-
-      {pack ? (
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-muted-foreground">10Y 无风险锚</div>
-            <div className="mt-1 text-lg font-semibold tabular-nums">{fmtPct(pack.discountAnchors.riskFree10y)}</div>
-          </div>
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-muted-foreground">10Y TIPS 实际利率</div>
-            <div className="mt-1 text-lg font-semibold tabular-nums">{fmtPct(pack.discountAnchors.realRate10y)}</div>
-          </div>
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-muted-foreground">隐含 ERP ({pack.discountAnchors.erpSource})</div>
-            <div className="mt-1 text-lg font-semibold tabular-nums">{fmtPct(pack.discountAnchors.impliedErp)}</div>
-          </div>
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-muted-foreground">HY / BBB 信用利差</div>
-            <div className="mt-1 text-lg font-semibold tabular-nums">
-              {pack.discountAnchors.hyOasBps != null ? `${Math.round(pack.discountAnchors.hyOasBps)}` : "--"} / {pack.discountAnchors.bbbOasBps != null ? `${Math.round(pack.discountAnchors.bbbOasBps)}` : "--"} bps
-            </div>
-          </div>
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-muted-foreground">长期名义增长锚</div>
-            <div className="mt-1 text-lg font-semibold tabular-nums">{fmtPct(pack.growthAnchors.longRunNominalGrowth)}</div>
-          </div>
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-muted-foreground">永续增长护栏上限</div>
-            <div className="mt-1 text-lg font-semibold tabular-nums">{fmtPct(pack.growthAnchors.terminalGrowthCeiling)}</div>
-          </div>
+      {error ? (
+        <div className="ra-error ra-error-banner" role="alert">
+          <AlertTriangle size={16} strokeWidth={1.5} aria-hidden="true" />
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)}>关闭</button>
+        </div>
+      ) : null}
+      {banner ? (
+        <div className="ra-notice" role="status">
+          <span>{banner}</span>
+          <button type="button" onClick={() => setBanner(null)} aria-label="关闭提示">关闭</button>
         </div>
       ) : null}
 
       <Tabs defaultValue="series">
-        <TabsList>
+        <TabsList className="w-full justify-start overflow-x-auto overflow-y-hidden no-scrollbar sm:w-fit">
           <TabsTrigger value="series">确定性序列账本 ({status?.series.length ?? 0})</TabsTrigger>
           <TabsTrigger value="gate">偏克制阈值与调度策略</TabsTrigger>
           <TabsTrigger value="runs">同步与调度记录 ({status?.recentRuns.length ?? 0})</TabsTrigger>
+          <TabsTrigger value="research">研判任务与版本 ({researchRuns.length})</TabsTrigger>
         </TabsList>
 
         <TabsContent value="series" className="space-y-3 pt-3">
@@ -237,7 +333,7 @@ export function MacroAdmin({
               </Button>
             ))}
           </div>
-          <div className="rounded-lg border">
+          <div className="min-w-0 overflow-x-auto rounded-lg border" tabIndex={0}>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -372,7 +468,7 @@ export function MacroAdmin({
         </TabsContent>
 
         <TabsContent value="runs" className="pt-3">
-          <div className="rounded-lg border">
+          <div className="min-w-0 overflow-x-auto rounded-lg border" tabIndex={0}>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -401,7 +497,167 @@ export function MacroAdmin({
             </Table>
           </div>
         </TabsContent>
+
+        <TabsContent value="research" className="space-y-6 pt-3">
+          <section className="flex flex-col gap-3" aria-label="宏观公开发研判任务">
+            <h3 className="text-sm font-semibold">宏观公开发研判任务 ({researchRuns.length})</h3>
+            {researchRuns.length === 0 ? (
+              <p className="text-sm text-muted-foreground">暂无宏观研判运行记录</p>
+            ) : (
+              <div className="min-w-0 overflow-x-auto rounded-lg border" tabIndex={0}>
+                <Table className="min-w-[46rem] tabular-nums">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead scope="col">run_id</TableHead>
+                      <TableHead scope="col">状态</TableHead>
+                      <TableHead scope="col">calls</TableHead>
+                      <TableHead scope="col">结果版本</TableHead>
+                      <TableHead scope="col">错误</TableHead>
+                      <TableHead scope="col">更新时间</TableHead>
+                      <TableHead scope="col">操作</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {researchRuns.map(run => {
+                      const st = RESEARCH_RUN_STATE[run.state] ?? { label: run.state, badge: "" };
+                      const active = run.state === "queued" || run.state === "running";
+                      return (
+                        <TableRow key={run.run_id}>
+                          <TableCell>
+                            <div className="flex flex-col">
+                              <code className="ra-mono text-xs">{run.run_id}</code>
+                              <span className="text-xs text-muted-foreground">{run.report_id}</span>
+                            </div>
+                          </TableCell>
+                          <TableCell><span className="ra-badge" data-status={st.badge}>{st.label}</span></TableCell>
+                          <TableCell>{run.calls_reserved} / {run.max_calls}</TableCell>
+                          <TableCell>{run.result_version ? <code className="ra-mono text-xs">{run.result_version.slice(0, 12)}</code> : "—"}</TableCell>
+                          <TableCell className="max-w-xs">{run.error ? <span className="ra-error break-words text-xs">{run.error}</span> : "—"}</TableCell>
+                          <TableCell className="text-xs">{run.updated_at.slice(0, 19).replace("T", " ")}</TableCell>
+                          <TableCell>
+                            {active ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={Boolean(actionBusy)}
+                                onClick={() => void handleStopResearchRun(run.run_id)}
+                              >
+                                {actionBusy === `stop:${run.run_id}` ? "停止中…" : "停止"}
+                              </Button>
+                            ) : "—"}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </section>
+
+          <section className="flex flex-col gap-3 border-t pt-4" aria-label="宏观历史版本管理">
+            <h3 className="text-sm font-semibold">宏观报告版本与撤回恢复 ({researchReports.length})</h3>
+            {researchReports.length === 0 ? (
+              <p className="text-sm text-muted-foreground">暂无已发布宏观研究版本</p>
+            ) : (
+              <div className="min-w-0 overflow-x-auto rounded-lg border" tabIndex={0}>
+                <Table className="min-w-[48rem] tabular-nums">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead scope="col">报告 ID / 版本</TableHead>
+                      <TableHead scope="col">标题</TableHead>
+                      <TableHead scope="col">状态</TableHead>
+                      <TableHead scope="col">发布时间</TableHead>
+                      <TableHead scope="col">操作</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {researchReports.map(report => {
+                      const isCurrent = currentVersionByReport.get(report.reportId) === report.version;
+                      const fresh = MACRO_FRESHNESS_LABEL[report.freshnessStatus] ?? { label: report.freshnessStatus, badge: "" };
+                      return (
+                        <TableRow key={`${report.reportId}:${report.version}`}>
+                          <TableCell>
+                            <div className="flex flex-col">
+                              <code className="ra-mono text-xs font-semibold">{report.reportId}</code>
+                              <code className="ra-mono text-xs text-muted-foreground">{report.version.slice(0, 12)}</code>
+                            </div>
+                          </TableCell>
+                          <TableCell className="max-w-sm">
+                            <span className="line-clamp-2 text-xs text-foreground">{report.title}</span>
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex items-center gap-1.5">
+                              <span className="ra-badge" data-status={fresh.badge}>{fresh.label}</span>
+                              {isCurrent && <span className="ra-badge" data-status="reviewed">当前线上</span>}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-xs">{report.publishedAt ? report.publishedAt.slice(0, 16).replace("T", " ") : "—"}</TableCell>
+                          <TableCell>
+                            <div className="flex items-center gap-2">
+                              {!isCurrent && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={Boolean(actionBusy)}
+                                  onClick={() => void handleRestoreReport(report.reportId, report.version)}
+                                >
+                                  {actionBusy === `restore:${report.reportId}:${report.version}` ? "恢复中…" : "恢复"}
+                                </Button>
+                              )}
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={Boolean(actionBusy)}
+                                onClick={() => { setWithdrawTarget(report); setWithdrawReason(""); }}
+                              >
+                                <Undo size={14} strokeWidth={1.5} aria-hidden="true" />
+                                撤回
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </section>
+        </TabsContent>
       </Tabs>
+
+      <Dialog open={Boolean(withdrawTarget)} onOpenChange={open => { if (!open) { setWithdrawTarget(null); setWithdrawReason(""); } }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>撤回已发布宏观报告</DialogTitle>
+            <DialogDescription>
+              {withdrawTarget ? `即将撤回 ${withdrawTarget.reportId} 版本 ${withdrawTarget.version.slice(0, 12)}。请填写撤回原因，提交后将立即下线。` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <form className="flex flex-col gap-4" onSubmit={e => void submitWithdraw(e)}>
+            <label className="flex flex-col gap-1.5 text-sm font-medium">
+              撤回原因
+              <Textarea
+                rows={3}
+                required
+                value={withdrawReason}
+                onChange={e => setWithdrawReason(e.target.value)}
+                placeholder="例如：硬数据口径修正，需重算后重新发布"
+              />
+            </label>
+            <DialogFooter>
+              <Button variant="outline" type="button" onClick={() => { setWithdrawTarget(null); setWithdrawReason(""); }}>取消</Button>
+              <Button variant="destructive" type="submit" disabled={!withdrawReason.trim() || Boolean(actionBusy)}>
+                {actionBusy.startsWith("withdraw:") ? "撤回中…" : "确认撤回"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

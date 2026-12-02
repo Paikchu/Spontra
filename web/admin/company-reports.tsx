@@ -9,7 +9,17 @@ type State = { status: 'loading' } | { status: 'ready'; reports: ReportAdminItem
 const STATUS: Record<ReportAdminStatus, string> = { unreviewed: '已生成', reviewed: '已检查', processing: '生成中', failed: '失败', pending: '未生成' };
 
 /** The company's SEC filings, each with its report's state and a regenerate action. */
-export function CompanyReports({ ticker, onUnauthorized }: { ticker: string; onUnauthorized: () => void }) {
+export function CompanyReports({
+  ticker,
+  onUnauthorized,
+  onAuthenticated,
+  onMutated,
+}: {
+  ticker: string;
+  onUnauthorized: () => void;
+  onAuthenticated?: () => void;
+  onMutated?: () => void;
+}) {
   const [state, setState] = useState<State>({ status: 'loading' });
   const [refresh, setRefresh] = useState(0);
   const [sent, setSent] = useState<Record<string, string>>({});
@@ -20,14 +30,14 @@ export function CompanyReports({ ticker, onUnauthorized }: { ticker: string; onU
   useEffect(() => {
     const controller = new AbortController();
     void adminApi<ReportAdminPage>(`reports?ticker=${encodeURIComponent(ticker)}`, { signal: controller.signal })
-      .then(page => setState({ status: 'ready', reports: page.reports }))
+      .then(page => { setState({ status: 'ready', reports: page.reports }); onAuthenticated?.(); })
       .catch(error => {
         if (controller.signal.aborted) return;
-        if (error instanceof AdminApiError && error.status === 401) onUnauthorized();
+        if (error instanceof AdminApiError && (error.status === 401 || error.status === 403)) onUnauthorized();
         setState({ status: 'error' });
       });
     return () => controller.abort();
-  }, [ticker, refresh, onUnauthorized]);
+  }, [ticker, refresh, onUnauthorized, onAuthenticated]);
   useEffect(() => {
     const timer = setInterval(() => { if (!document.hidden && active.current) setRefresh(n => n + 1); }, 30_000);
     return () => clearInterval(timer);
@@ -63,8 +73,9 @@ export function CompanyReports({ ticker, onUnauthorized }: { ticker: string; onU
       const arrow = result.overallSignal ? `${result.overallSignal.direction === 'up' ? '↑' : '↓'}${result.overallSignal.strength}` : '中性';
       setSent(s => ({ ...s, [key]: `${arrow} · ${result.highlights.length} 要点` }));
       setRefresh(n => n + 1);
+      onMutated?.();
     } catch (error) {
-      if (error instanceof AdminApiError && error.status === 401) onUnauthorized();
+      if (error instanceof AdminApiError && (error.status === 401 || error.status === 403)) onUnauthorized();
       setSent(s => ({ ...s, [key]: error instanceof Error ? error.message : '抽取失败' }));
     }
   }
@@ -76,8 +87,9 @@ export function CompanyReports({ ticker, onUnauthorized }: { ticker: string; onU
       await adminApi(`reports/${report.ticker}/${report.accessionNumber}/${mode}`, { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: '{}' });
       setSent(s => ({ ...s, [key]: '已提交' }));
       setRefresh(n => n + 1);
+      onMutated?.();
     } catch (error) {
-      if (error instanceof AdminApiError && error.status === 401) onUnauthorized();
+      if (error instanceof AdminApiError && (error.status === 401 || error.status === 403)) onUnauthorized();
       setSent(s => ({ ...s, [key]: error instanceof Error ? error.message : '提交失败' }));
     }
   }

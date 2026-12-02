@@ -1,5 +1,5 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
-import { NativeSelect, NativeSelectOption } from "@/web/shared/ui/native-select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { Fragment, useMemo, useState } from "react";
 
 import rawDataset from "@/benchmarks/filing-analysis-benchmark.json";
@@ -157,9 +157,18 @@ export function ReportBenchmark({ ticker }: { ticker: string }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      {benchmarks.length > 0 && <NativeSelect aria-label="选择评测报告" value={activeEntry?.benchmarkKey ?? ""} onChange={e => selectEntry(e.target.value)}>
-        {benchmarks.map(entry => <NativeSelectOption key={entry.benchmarkKey} value={entry.benchmarkKey}>{entry.form} · {entry.periodEnd}</NativeSelectOption>)}
-      </NativeSelect>}
+      {benchmarks.length > 0 && activeEntry && (
+        <div className="max-w-xs">
+          <Select value={activeEntry.benchmarkKey} onValueChange={selectEntry}>
+            <SelectTrigger aria-label="选择评测报告" className="w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {benchmarks.map(entry => (
+                <SelectItem key={entry.benchmarkKey} value={entry.benchmarkKey}>{entry.form} · {entry.periodEnd}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
       <section className="ra-detail" aria-label="报告评测详情">
         {!activeEntry || !activeVersion ? (
           <div className="rb-empty-guide">
@@ -283,20 +292,23 @@ export function ReportBenchmark({ ticker }: { ticker: string }) {
                 ))}
               </div>
               {versions.length > 1 && (
-                <label className="rb-compare-control">
+                <div className="rb-compare-control">
                   <span>对照版本</span>
-                  <select value={compareVersionId} onChange={e => setCompareVersionId(e.target.value)}>
-                    <option value="auto">上一版本（自动）</option>
-                    <option value="none">不对照</option>
-                    {versions
-                      .filter(v => v.versionId !== activeVersion.versionId)
-                      .map(v => (
-                        <option key={v.versionId} value={v.versionId}>
-                          v{v.versionNumber}{v.isBaseline ? " (Baseline)" : ""} · {v.totalScore} 分
-                        </option>
-                      ))}
-                  </select>
-                </label>
+                  <Select value={compareVersionId} onValueChange={setCompareVersionId}>
+                    <SelectTrigger aria-label="对照版本" className="w-48 max-w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">上一版本（自动）</SelectItem>
+                      <SelectItem value="none">不对照</SelectItem>
+                      {versions
+                        .filter(v => v.versionId !== activeVersion.versionId)
+                        .map(v => (
+                          <SelectItem key={v.versionId} value={v.versionId}>
+                            v{v.versionNumber}{v.isBaseline ? " (Baseline)" : ""} · {v.totalScore} 分
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               )}
             </div>
 

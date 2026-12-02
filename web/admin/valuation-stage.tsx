@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Bar, BarChart, CartesianGrid, Cell, Line, LineChart, PolarAngleAxis, PolarGrid, PolarRadiusAxis,
   Radar, RadarChart, ReferenceLine, XAxis, YAxis,
@@ -6,7 +6,7 @@ import {
 import { Button } from "@/web/shared/ui/button";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/web/shared/ui/chart";
 import { Dialog, DialogContent, DialogTitle } from "@/web/shared/ui/dialog";
-import { NativeSelect, NativeSelectOption } from "@/web/shared/ui/native-select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import type { LiveMarketDaily } from "@/src/foundation/financials/market-daily-contract";
 import type {
@@ -25,6 +25,7 @@ import type {
 import type { ValuationPriceGuide } from "@/src/agents/company/valuation/price-guide-contract";
 import type { AiCompanyDetail, ValuationTriggerOutcome, ValuationTriggerStatus } from "@/src/api/admin/types/ai-runs-admin";
 import { adminApi, AdminApiError } from "./admin-api";
+import { AdminDisclosure } from "./admin-disclosure";
 import "./valuation-stage.css";
 
 const LOCALE_QUERY = "lang=zh-CN&schema=artifact-i18n-v3-merged";
@@ -123,13 +124,17 @@ const MODULE_TITLES: Record<ValuationStageModuleId, string> = {
 const muted = "text-sm text-muted-foreground";
 const numFont = "tabular-nums";
 
-function usePublicFeed<T>(ticker: string, subpath: string) {
+function usePublicFeed<T>(ticker: string, subpath: string, refreshKey = 0) {
   const url = ticker ? `/api/business/v1/companies/${encodeURIComponent(ticker)}${subpath}` : "";
   const [state, setState] = useState<{ url: string; data?: T; failure?: boolean }>();
   useEffect(() => {
     if (!url) return;
     const ctrl = new AbortController();
-    void fetch(url, { signal: ctrl.signal, credentials: "same-origin" })
+    void fetch(url, {
+      signal: ctrl.signal,
+      credentials: "same-origin",
+      cache: refreshKey > 0 ? "no-store" : "default",
+    })
       .then(async res => {
         if (!res.ok) throw new Error(String(res.status));
         const data = await res.json() as T;
@@ -139,7 +144,7 @@ function usePublicFeed<T>(ticker: string, subpath: string) {
         if (!ctrl.signal.aborted) setState({ url, failure: true });
       });
     return () => ctrl.abort();
-  }, [url]);
+  }, [url, refreshKey]);
   return state?.url === url ? state : undefined;
 }
 
@@ -1443,14 +1448,15 @@ function initialVersionFromUrl(): string | null {
   }
 }
 
-function syncVersionInUrl(versionId: string | null) {
+function syncVersionInUrl(versionId: string | null, push = false) {
   try {
     const url = new URL(window.location.href);
     if (versionId) url.searchParams.set("version", versionId);
     else url.searchParams.delete("version");
     const next = `${url.pathname}${url.search}${url.hash}`;
     if (next !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
-      window.history.replaceState(null, "", next);
+      if (push) window.history.pushState(null, "", next);
+      else window.history.replaceState(null, "", next);
     }
   } catch {
     /* ignore history failures */
@@ -1910,12 +1916,7 @@ export function ValuationReportStage({
         </details>
       )}
 
-      {children && (
-        <details className="val-disclosure min-w-0">
-          <summary><span className="val-disclosure-label">估值管理</span></summary>
-          <div className="val-disclosure-body">{children}</div>
-        </details>
-      )}
+      {children && <AdminDisclosure label="估值管理">{children}</AdminDisclosure>}
 
       <Dialog open={!!openEvidence} onOpenChange={open => { if (!open) setOpenEvidence(null); }}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
@@ -1933,18 +1934,23 @@ export function ValuationReportStage({
 
 export function AppValuation({
   ticker,
+  refreshKey = 0,
   onUnauthorized,
+  onAuthenticated,
   onOpenMacro,
   children,
 }: {
   ticker: string;
+  refreshKey?: number;
   onUnauthorized?: () => void;
+  onAuthenticated?: () => void;
   onOpenMacro?: () => void;
   children?: ReactNode;
 }) {
-  const pub = usePublicFeed<ValuationResponse>(ticker, `/valuation?${LOCALE_QUERY}`);
-  const versionsFeed = usePublicFeed<ValuationVersionsListPayload>(ticker, "/valuation/versions?limit=50");
-  const market = usePublicFeed<LiveMarketDaily>(ticker, "/market-daily");
+  const versionSelectId = useId();
+  const pub = usePublicFeed<ValuationResponse>(ticker, `/valuation?${LOCALE_QUERY}`, refreshKey);
+  const versionsFeed = usePublicFeed<ValuationVersionsListPayload>(ticker, "/valuation/versions?limit=50", refreshKey);
+  const market = usePublicFeed<LiveMarketDaily>(ticker, "/market-daily", refreshKey);
   const [adminDetail, setAdminDetail] = useState<{ ticker: string; data: AiCompanyDetail }>();
   const [selection, setSelection] = useState<{ ticker: string; versionId: string | null }>(() => ({
     ticker,
@@ -1962,15 +1968,27 @@ export function AppValuation({
   const topRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const onPopState = () => {
+      setSelection({ ticker, versionId: initialVersionFromUrl() });
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [ticker]);
+
+  useEffect(() => {
     const ctrl = new AbortController();
     void adminApi<AiCompanyDetail>(`ai/companies/${encodeURIComponent(ticker)}/valuation`, { signal: ctrl.signal })
-      .then(data => { if (!ctrl.signal.aborted) setAdminDetail({ ticker, data }); })
+      .then(data => {
+        if (ctrl.signal.aborted) return;
+        setAdminDetail({ ticker, data });
+        onAuthenticated?.();
+      })
       .catch(err => {
         if (ctrl.signal.aborted) return;
-        if (err instanceof AdminApiError && err.status === 401) onUnauthorized?.();
+        if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) onUnauthorized?.();
       });
     return () => ctrl.abort();
-  }, [ticker, onUnauthorized]);
+  }, [ticker, refreshKey, onUnauthorized, onAuthenticated]);
 
   const val = pub?.data;
   const liveReport = val?.report ?? null;
@@ -2035,7 +2053,7 @@ export function AppValuation({
       setVersionError(cur => cur?.key === targetKey ? null : cur);
     }
     setSelection({ ticker, versionId: nextId });
-    syncVersionInUrl(nextId);
+    syncVersionInUrl(nextId, true);
     topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
@@ -2068,45 +2086,37 @@ export function AppValuation({
   const triggerStatus = adminDetail?.ticker === ticker ? adminDetail.data.valuationTrigger : undefined;
   const displayReport = isHistorical ? (loadedHistorical?.report ?? liveReport) : liveReport;
   const viewingCurrency = displayReport?.currency ?? "USD";
-  const activeIdx = activeSelectionId ? versions.findIndex(v => v.versionId === activeSelectionId) : -1;
-  const newerVersionId = activeIdx > 0 ? versions[activeIdx - 1]?.versionId ?? null : null;
-  const olderVersionId = activeIdx >= 0 && activeIdx + 1 < versions.length ? versions[activeIdx + 1]?.versionId ?? null : null;
   const hasDisplayOnRecord = Boolean(displayReport && (!isHistorical || displayReport.versionId === activeSelectionId));
+
+  const selectedVersionValue = activeSelectionId ?? versions[0]?.versionId ?? "";
 
   const versionSwitcherBar = versions.length > 0 ? (
     <div className="val-version-bar" role="region" aria-label="估值报告版本切换">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-        <span className="text-xs font-semibold text-muted-foreground">报告版本</span>
-        <div className="min-w-[260px] flex-1 max-w-2xl">
-          <NativeSelect
-            aria-label="切换估值报告版本"
-            value={activeSelectionId ?? ""}
-            onChange={e => selectVersion(e.target.value || null)}
-          >
-            {activeSelectionId && !versions.some(v => v.versionId === activeSelectionId) && (
-              <NativeSelectOption value={activeSelectionId}>指定版本 {activeSelectionId.slice(0, 8)}</NativeSelectOption>
-            )}
-            {versions.map(v => (
-              <NativeSelectOption key={v.versionId} value={v.versionId}>
-                {versionOptionText(v, currentVersionId, viewingCurrency)}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
+        <label htmlFor={versionSelectId} className="shrink-0 text-xs font-semibold text-muted-foreground">报告版本</label>
+        <div className="min-w-0 max-w-2xl flex-1">
+          <Select value={selectedVersionValue} onValueChange={val => selectVersion(val || null)}>
+            <SelectTrigger id={versionSelectId} className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {activeSelectionId && !versions.some(v => v.versionId === activeSelectionId) && (
+                <SelectItem value={activeSelectionId}>指定版本 {activeSelectionId.slice(0, 8)}</SelectItem>
+              )}
+              {versions.map(v => (
+                <SelectItem key={v.versionId} value={v.versionId}>
+                  {versionOptionText(v, currentVersionId, viewingCurrency)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button type="button" size="sm" variant="outline" disabled={!olderVersionId} onClick={() => olderVersionId && selectVersion(olderVersionId)}>
-          上一版
+      {isHistorical && currentVersionId && (
+        <Button type="button" size="sm" variant="default" onClick={() => selectVersion(null)}>
+          返回当前版本
         </Button>
-        <Button type="button" size="sm" variant="outline" disabled={!newerVersionId} onClick={() => newerVersionId && selectVersion(newerVersionId)}>
-          下一版
-        </Button>
-        {isHistorical && currentVersionId && (
-          <Button type="button" size="sm" variant="default" onClick={() => selectVersion(null)}>
-            返回当前版本
-          </Button>
-        )}
-      </div>
+      )}
     </div>
   ) : null;
 
@@ -2126,12 +2136,7 @@ export function AppValuation({
                   ? "估值准备中"
                   : "暂无已发布估值"}
         </p>
-        {children && (
-          <details className="val-disclosure min-w-0" open>
-            <summary><span className="val-disclosure-label">估值管理</span></summary>
-            <div className="val-disclosure-body">{children}</div>
-          </details>
-        )}
+        {children && <AdminDisclosure label="估值管理" defaultOpen={Boolean(pub)}>{children}</AdminDisclosure>}
       </div>
     );
   }

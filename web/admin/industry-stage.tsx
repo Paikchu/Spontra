@@ -1,26 +1,26 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/web/shared/ui/button";
 import type { PublicReportSummary, PublicResearchList, PublicResearchRead } from "@/src/agents/market/shared/contract";
+import { AdminDisclosure } from "./admin-disclosure";
 import {
   fmtDate,
   fmtDateTime,
   FRESHNESS_BADGE,
-  initialMarketTargetFromUrl,
   MarketReportHistoryTable,
   MarketVersionBar,
   reportKey,
   ResearchMarkdownBody,
   safeHttps,
-  syncMarketTargetInUrl,
+  useMarketUrlTarget,
   usePublicMarketFeed,
 } from "./market-research-common";
 
-export function AppIndustry({ children }: { children?: ReactNode }) {
+export function AppIndustry({ refreshKey = 0, children }: { refreshKey?: number; children?: ReactNode }) {
   const topRef = useRef<HTMLDivElement>(null);
-  const [selectedTarget, setSelectedTarget] = useState<{ reportId: string; version: string } | null>(initialMarketTargetFromUrl);
+  const [selectedTarget, setSelectedTarget] = useMarketUrlTarget();
   const [industryFilter, setIndustryFilter] = useState<string>("all");
 
-  const listFeed = usePublicMarketFeed<PublicResearchList>("/api/business/v1/research?type=industry&history=all");
+  const listFeed = usePublicMarketFeed<PublicResearchList>("/api/business/v1/research?type=industry&history=all", refreshKey);
   const allReports = useMemo(() => listFeed?.data?.reports ?? [], [listFeed?.data?.reports]);
 
   const industries = useMemo(() => {
@@ -62,17 +62,14 @@ export function AppIndustry({ children }: { children?: ReactNode }) {
   const detailUrl = activeSummary
     ? `/api/business/v1/research/${encodeURIComponent(activeSummary.reportId)}?version=${encodeURIComponent(activeSummary.version)}`
     : null;
-  const detailFeed = usePublicMarketFeed<PublicResearchRead>(detailUrl);
+  const detailFeed = usePublicMarketFeed<PublicResearchRead>(detailUrl, refreshKey);
   const fullReport = detailFeed?.data?.report ?? null;
 
   function selectReport(next: PublicReportSummary | null) {
     if (!next) {
       setSelectedTarget(null);
-      syncMarketTargetInUrl(null);
     } else {
-      const target = { reportId: next.reportId, version: next.version };
-      setSelectedTarget(target);
-      syncMarketTargetInUrl(target);
+      setSelectedTarget({ reportId: next.reportId, version: next.version });
     }
     topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -88,7 +85,6 @@ export function AppIndustry({ children }: { children?: ReactNode }) {
             onClick={() => {
               setIndustryFilter("all");
               setSelectedTarget(null);
-              syncMarketTargetInUrl(null);
             }}
           >
             全部行业
@@ -102,7 +98,6 @@ export function AppIndustry({ children }: { children?: ReactNode }) {
               onClick={() => {
                 setIndustryFilter(id);
                 setSelectedTarget(null);
-                syncMarketTargetInUrl(null);
               }}
             >
               {id}
@@ -246,12 +241,7 @@ export function AppIndustry({ children }: { children?: ReactNode }) {
         onSelect={selectReport}
       />
 
-      {children && (
-        <details className="val-disclosure min-w-0">
-          <summary><span className="val-disclosure-label">行业管理</span></summary>
-          <div className="val-disclosure-body">{children}</div>
-        </details>
-      )}
+      {children && <AdminDisclosure label="行业管理">{children}</AdminDisclosure>}
     </div>
   );
 }

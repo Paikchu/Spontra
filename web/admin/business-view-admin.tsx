@@ -1,25 +1,31 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
 import { SidebarInset, SidebarProvider } from "@/web/shared/ui/sidebar";
-import { AppSidebar, AdminMobileNavigation } from "./app-sidebar";
-import { BusinessMapCompanies } from "./business-map-companies";
-import { BusinessSegments } from "./business-segments";
-import { AiKindPanel } from "./ai-runs";
-import { AiModels } from "./ai-models";
-import { CapitalFlowAdmin } from "./capital-flow-admin";
-import { IndustryAdmin } from "./industry-admin";
-import { MacroAdmin } from "./macro-admin";
-import { FinancialMaintenance } from "./financial-maintenance";
+import { AppSidebar, AdminSidebarToggle } from "./app-sidebar";
+import { AdminDisclosure, CompanyEmptyPicker } from "./admin-disclosure";
 import { AdminInbox, useInbox } from "./admin-messages";
-import { FilingMaterials } from "./filing-materials";
-import { ReportBenchmark } from "./report-benchmark";
-import { TranslationsPanel } from "./translations";
-import { CompanyReports } from "./company-reports";
-import { AppBusiness, AppEvents, AppStatements, AppStream, AppValuation } from "./app-publications";
-import { AppCapitalFlow } from "./capital-flow-stage";
-import { AppIndustry } from "./industry-stage";
-import { AppMacro } from "./macro-stage";
-import { ValuationInputs } from "./valuation-inputs";
 import { addressTicker } from "./address-ticker";
+
+const AppMacro = lazy(() => import("./macro-stage").then(m => ({ default: m.AppMacro })));
+const MacroAdmin = lazy(() => import("./macro-admin").then(m => ({ default: m.MacroAdmin })));
+const AppIndustry = lazy(() => import("./industry-stage").then(m => ({ default: m.AppIndustry })));
+const IndustryAdmin = lazy(() => import("./industry-admin").then(m => ({ default: m.IndustryAdmin })));
+const AppCapitalFlow = lazy(() => import("./capital-flow-stage").then(m => ({ default: m.AppCapitalFlow })));
+const CapitalFlowAdmin = lazy(() => import("./capital-flow-admin").then(m => ({ default: m.CapitalFlowAdmin })));
+const AppValuation = lazy(() => import("./valuation-stage").then(m => ({ default: m.AppValuation })));
+const ValuationInputs = lazy(() => import("./valuation-inputs").then(m => ({ default: m.ValuationInputs })));
+const AiKindPanel = lazy(() => import("./ai-runs").then(m => ({ default: m.AiKindPanel })));
+const TranslationsPanel = lazy(() => import("./translations").then(m => ({ default: m.TranslationsPanel })));
+const AppStream = lazy(() => import("./app-publications").then(m => ({ default: m.AppStream })));
+const AppStatements = lazy(() => import("./app-publications").then(m => ({ default: m.AppStatements })));
+const AppBusiness = lazy(() => import("./app-publications").then(m => ({ default: m.AppBusiness })));
+const AppEvents = lazy(() => import("./app-publications").then(m => ({ default: m.AppEvents })));
+const FinancialMaintenance = lazy(() => import("./financial-maintenance").then(m => ({ default: m.FinancialMaintenance })));
+const CompanyReports = lazy(() => import("./company-reports").then(m => ({ default: m.CompanyReports })));
+const BusinessSegments = lazy(() => import("./business-segments").then(m => ({ default: m.BusinessSegments })));
+const BusinessMapCompanies = lazy(() => import("./business-map-companies").then(m => ({ default: m.BusinessMapCompanies })));
+const FilingMaterials = lazy(() => import("./filing-materials").then(m => ({ default: m.FilingMaterials })));
+const ReportBenchmark = lazy(() => import("./report-benchmark").then(m => ({ default: m.ReportBenchmark })));
+const AiModels = lazy(() => import("./ai-models").then(m => ({ default: m.AiModels })));
 
 export type Section =
   | "macro"
@@ -52,6 +58,8 @@ const PAGES: Record<Section, Page> = {
   messages: { path: "/admin/messages", title: "消息与运维", global: true },
 };
 export const THEME_KEY = "businessview-admin-theme";
+const SIDEBAR_KEY = "businessview-admin-sidebar";
+const RECENT_TICKERS_KEY = "businessview-admin-recent-tickers";
 const legacy: Record<string, Section> = {
   "/admin/business-map": "company",
   "/admin/whitelist": "directory",
@@ -62,6 +70,25 @@ const legacy: Record<string, Section> = {
   "/admin/findings": "valuation",
   "/admin/financials": "stream",
 };
+
+function loadRecentTickers(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_TICKERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string" && x.length > 0).slice(0, 8) : [];
+  } catch {
+    return [];
+  }
+}
+
+function recordRecentTicker(prev: string[], symbol: string): string[] {
+  if (!symbol) return prev;
+  const next = [symbol, ...prev.filter(item => item !== symbol)].slice(0, 8);
+  if (next.length === prev.length && next.every((v, i) => v === prev[i])) return prev;
+  try { localStorage.setItem(RECENT_TICKERS_KEY, JSON.stringify(next)); } catch { /* private storage */ }
+  return next;
+}
 
 function fromLocation() {
   const { pathname, search } = window.location;
@@ -83,10 +110,20 @@ function fromLocation() {
 export function BusinessViewAdmin() {
   const [address, setAddress] = useState(fromLocation), [error, setError] = useState("");
   const [light, setLight] = useState(() => !document.documentElement.classList.contains("dark"));
+  const [stageRefresh, setStageRefresh] = useState(0);
+  const [recentTickers, setRecentTickers] = useState<string[]>(() => recordRecentTicker(loadRecentTickers(), fromLocation().ticker));
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    try { return localStorage.getItem(SIDEBAR_KEY) !== "collapsed"; } catch { return true; }
+  });
   const { section, ticker, search } = address, page = PAGES[section];
   const { inbox, read } = useInbox(true);
   useEffect(() => {
-    const loadAddress = () => { setAddress(fromLocation()); setError(""); };
+    const loadAddress = () => {
+      const next = fromLocation();
+      setAddress(next);
+      setError("");
+      if (next.ticker) setRecentTickers(prev => recordRecentTicker(prev, next.ticker));
+    };
     const initial = fromLocation();
     if (window.location.pathname !== PAGES[initial.section].path || window.location.search !== initial.search) {
       window.history.replaceState(null, "", PAGES[initial.section].path + initial.search);
@@ -98,7 +135,10 @@ export function BusinessViewAdmin() {
     document.title = page.global || !ticker ? `${page.title} · Spontra` : `${ticker} · ${page.title} · Spontra`;
   }, [page.global, page.title, ticker]);
   function go(next: Section, symbol = ticker, params = new URLSearchParams()) {
-    if (symbol) params.set("ticker", symbol);
+    if (symbol) {
+      params.set("ticker", symbol);
+      setRecentTickers(prev => recordRecentTicker(prev, symbol));
+    }
     const query = params.size ? `?${params}` : "";
     const url = PAGES[next].path + query;
     if (url === window.location.pathname + window.location.search) return;
@@ -106,6 +146,10 @@ export function BusinessViewAdmin() {
     setAddress({ section: next, ticker: symbol, search: query });
     setError("");
     window.scrollTo(0, 0);
+  }
+  function handleSidebarOpenChange(next: boolean) {
+    setSidebarOpen(next);
+    try { localStorage.setItem(SIDEBAR_KEY, next ? "expanded" : "collapsed"); } catch { /* private storage */ }
   }
   function toggleTheme() {
     const next = !light;
@@ -116,37 +160,40 @@ export function BusinessViewAdmin() {
   }
   const onUnauthorized = useCallback(() => setError("管理接口拒绝访问"), []);
   const onAuthenticated = useCallback(() => setError(""), []);
+  const bumpStage = useCallback(() => setStageRefresh(n => n + 1), []);
   const auth = { onUnauthorized, onAuthenticated };
   const params = new URLSearchParams(search);
   let content: ReactNode = null;
   if (page.global || ticker) {
-    content = section === "macro" ? <AppMacro><MacroAdmin {...auth}/></AppMacro>
-      : section === "industry" ? <AppIndustry><IndustryAdmin {...auth}/></AppIndustry>
-      : section === "capitalFlow" ? <AppCapitalFlow onOpenCompany={symbol => go("valuation", symbol)}><CapitalFlowAdmin {...auth}/></AppCapitalFlow>
-      : section === "valuation" ? <AppValuation ticker={ticker} onUnauthorized={onUnauthorized} onOpenMacro={() => go("macro")}>
+    content = section === "macro" ? <AppMacro refreshKey={stageRefresh}><MacroAdmin {...auth} onMutated={bumpStage}/></AppMacro>
+      : section === "industry" ? <AppIndustry refreshKey={stageRefresh}><IndustryAdmin {...auth} onMutated={bumpStage}/></AppIndustry>
+      : section === "capitalFlow" ? <AppCapitalFlow refreshKey={stageRefresh} onOpenCompany={symbol => go("valuation", symbol)}><CapitalFlowAdmin {...auth} onMutated={bumpStage}/></AppCapitalFlow>
+      : section === "valuation" ? <AppValuation ticker={ticker} refreshKey={stageRefresh} {...auth} onOpenMacro={() => go("macro")}>
         <div className="flex flex-col gap-6">
-          <ValuationInputs ticker={ticker} onUnauthorized={onUnauthorized}/>
-          <AiKindPanel ticker={ticker} kind="valuation" onUnauthorized={onUnauthorized}/>
-          <details><summary className="cursor-pointer py-2 font-medium">中文译文</summary><TranslationsPanel ticker={ticker} onUnauthorized={onUnauthorized}/></details>
+          <ValuationInputs ticker={ticker} {...auth} onMutated={bumpStage}/>
+          <AiKindPanel ticker={ticker} kind="valuation" {...auth} onMutated={bumpStage}/>
+          <AdminDisclosure label="中文译文"><TranslationsPanel ticker={ticker} {...auth}/></AdminDisclosure>
         </div>
       </AppValuation>
       : section === "stream" ? <AppStream
         ticker={ticker}
+        refreshKey={stageRefresh}
         initialTab={params.get("tab") === "statements" ? "statements" : "all"}
-        statements={<AppStatements ticker={ticker}><FinancialMaintenance {...auth} companyTicker={ticker}/></AppStatements>}
+        statements={<AppStatements ticker={ticker} refreshKey={stageRefresh}><FinancialMaintenance {...auth} onMutated={bumpStage} companyTicker={ticker}/></AppStatements>}
       >
-        <details><summary className="cursor-pointer py-2 font-medium">财报发布管理</summary><CompanyReports ticker={ticker} onUnauthorized={onUnauthorized}/></details>
+        <AdminDisclosure label="财报发布管理"><CompanyReports ticker={ticker} {...auth} onMutated={bumpStage}/></AdminDisclosure>
       </AppStream>
-      : section === "business" ? <AppBusiness ticker={ticker}><BusinessSegments {...auth} companyTicker={ticker}/></AppBusiness>
-      : section === "events" ? <AppEvents ticker={ticker}/>
+      : section === "business" ? <AppBusiness ticker={ticker} refreshKey={stageRefresh}><BusinessSegments {...auth} onMutated={bumpStage} companyTicker={ticker}/></AppBusiness>
+      : section === "events" ? <AppEvents ticker={ticker} onOpenStream={() => go("stream")}/>
       : section === "company" ? <BusinessMapCompanies {...auth} companyTicker={ticker}/>
       : section === "l1" ? <FilingMaterials {...auth} ticker={ticker} accession={params.get("accession") ?? ""} source={params.get("source") ?? undefined}/>
       : section === "benchmark" ? <ReportBenchmark ticker={ticker}/>
       : section === "directory" ? <BusinessMapCompanies {...auth} onOpenCompany={symbol => go("company", symbol)}/>
       : section === "models" ? <AiModels {...auth}/>
-      : <AdminInbox inbox={inbox} read={read} onOpen={symbol => go("company", symbol)}/>;
+      : <AdminInbox inbox={inbox} read={read} onOpen={symbol => go("company", symbol)} onOpenMarket={target => go(target)}/>;
   }
-  return <SidebarProvider className="report-admin bg-background text-foreground" mobileBreakpoint={767} persistState={false} keyboardShortcut={null}>
+  const badgeCount = (inbox?.unread ?? 0) + (inbox?.marketAlerts?.length ?? 0);
+  return <SidebarProvider className="report-admin bg-background text-foreground" open={sidebarOpen} onOpenChange={handleSidebarOpenChange} mobileBreakpoint={767} persistState={false}>
     <AppSidebar
       section={section}
       ticker={ticker}
@@ -156,20 +203,22 @@ export function BusinessViewAdmin() {
         if (page.global) go("valuation", symbol);
         else if (symbol !== ticker) go(section, symbol);
       }}
-      unread={inbox?.unread ?? 0}
+      unread={badgeCount}
       light={light}
       toggleTheme={toggleTheme}
     />
     <SidebarInset className="min-w-0 bg-background" aria-label={page.title}>
       <div className="min-w-0 px-4 py-6 md:px-8 md:py-8 xl:px-12">
-        <header className="mb-6 flex min-w-0 items-center gap-3"><AdminMobileNavigation/><h1 className="text-lg! leading-7! font-semibold! tracking-normal!">{page.global || !ticker ? page.title : `${ticker} · ${page.title}`}</h1></header>
+        <header className="mb-6 flex min-w-0 items-center gap-3"><AdminSidebarToggle/><h1 className="text-lg! leading-7! font-semibold! tracking-normal!">{page.global || !ticker ? page.title : `${ticker} · ${page.title}`}</h1></header>
         {error && <p role="alert" className="mb-4 text-sm">{error}</p>}
         <div
           key={`${section}:${page.global ? "" : ticker}:${section === "l1" ? search : section === "stream" ? params.get("tab") ?? "" : ""}`}
           className="ra-main"
           data-section={section}
         >
-          {content ?? <p className="text-sm text-muted-foreground">请选择公司</p>}
+          <Suspense fallback={<p className="text-sm text-muted-foreground" role="status">正在加载页面模块…</p>}>
+            {content ?? <CompanyEmptyPicker sectionTitle={page.title} recentTickers={recentTickers} onSelect={symbol => go(section, symbol)} {...auth} />}
+          </Suspense>
         </div>
       </div>
     </SidebarInset>

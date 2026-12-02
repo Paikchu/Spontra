@@ -17,16 +17,16 @@ import type {
   CompiledFlowChartSeries,
 } from "@/src/agents/market/capital-flow/stage/contract";
 import type { PublicReportSummary, PublicResearchList } from "@/src/agents/market/shared/contract";
+import { AdminDisclosure } from "./admin-disclosure";
 import {
   fmtDate,
   fmtDateTime,
-  initialMarketTargetFromUrl,
   MarketReportHistoryTable,
   MarketVersionBar,
   reportKey,
   ResearchReportDialog,
   safeHttps,
-  syncMarketTargetInUrl,
+  useMarketUrlTarget,
   usePublicMarketFeed,
 } from "./market-research-common";
 
@@ -94,18 +94,20 @@ function fmtSigned(value: number | null | undefined, digits = 2): string {
 }
 
 export function AppCapitalFlow({
+  refreshKey = 0,
   onOpenCompany,
   children,
 }: {
+  refreshKey?: number;
   onOpenCompany?: (ticker: string) => void;
   children?: ReactNode;
 }) {
   const topRef = useRef<HTMLDivElement>(null);
-  const [selectedTarget, setSelectedTarget] = useState<{ reportId: string; version: string } | null>(initialMarketTargetFromUrl);
+  const [selectedTarget, setSelectedTarget] = useMarketUrlTarget();
   const [drilldown, setDrilldown] = useState<{ seriesId: string; range: CapitalFlowSeriesRange; title?: string } | null>(null);
   const [readerTarget, setReaderTarget] = useState<{ reportId: string; version: string; title?: string } | null>(null);
 
-  const listFeed = usePublicMarketFeed<PublicResearchList>("/api/business/v1/research?type=capital-flow&history=all");
+  const listFeed = usePublicMarketFeed<PublicResearchList>("/api/business/v1/research?type=capital-flow&history=all", refreshKey);
   const reports = useMemo(() => listFeed?.data?.reports ?? [], [listFeed?.data?.reports]);
 
   const liveStageUrl = "/api/business/v1/capital-flow/stage?lang=zh-CN";
@@ -113,8 +115,8 @@ export function AppCapitalFlow({
     ? `/api/business/v1/capital-flow/stage?lang=zh-CN&reportId=${encodeURIComponent(selectedTarget.reportId)}&version=${encodeURIComponent(selectedTarget.version)}`
     : liveStageUrl;
 
-  const liveFeed = usePublicMarketFeed<CompiledCapitalFlowStageResponse>(liveStageUrl);
-  const selectedFeed = usePublicMarketFeed<CompiledCapitalFlowStageResponse>(selectedTarget ? stageUrl : null);
+  const liveFeed = usePublicMarketFeed<CompiledCapitalFlowStageResponse>(liveStageUrl, refreshKey);
+  const selectedFeed = usePublicMarketFeed<CompiledCapitalFlowStageResponse>(selectedTarget ? stageUrl : null, refreshKey);
   const stage = selectedTarget ? (selectedFeed?.data ?? liveFeed?.data) : liveFeed?.data;
   const stageLoading = selectedTarget ? !selectedFeed : !liveFeed;
   const stageFailed = selectedTarget ? Boolean(selectedFeed?.failure) : Boolean(liveFeed?.failure);
@@ -149,11 +151,8 @@ export function AppCapitalFlow({
   function selectReport(next: PublicReportSummary | null) {
     if (!next || currentKeySet.has(reportKey(next))) {
       setSelectedTarget(null);
-      syncMarketTargetInUrl(null);
     } else {
-      const target = { reportId: next.reportId, version: next.version };
-      setSelectedTarget(target);
-      syncMarketTargetInUrl(target);
+      setSelectedTarget({ reportId: next.reportId, version: next.version });
     }
     topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -237,25 +236,27 @@ export function AppCapitalFlow({
                 <p className="mt-0.5 text-xs leading-relaxed text-foreground">{stage.regime.keyTension}</p>
               </div>
             )}
-            <details className="val-disclosure">
-              <summary><span className="val-disclosure-label">市场共识、非共识背离与边际变化</span></summary>
-              <div className="val-disclosure-body space-y-2.5 text-xs">
-                {stage.regime.marketImpliedView && (
-                  <div><strong className="text-foreground">市场共识：</strong><span className="text-muted-foreground">{stage.regime.marketImpliedView}</span></div>
-                )}
-                {stage.regime.variantPerception && (
-                  <div><strong className="text-foreground">非共识背离：</strong><span className="text-muted-foreground">{stage.regime.variantPerception}</span></div>
-                )}
-                {stage.regime.whatChanged.length > 0 && (
-                  <div>
-                    <strong className="text-foreground">本期边际变化：</strong>
-                    <ul className="mt-1 list-disc space-y-1 pl-4 text-muted-foreground">
-                      {stage.regime.whatChanged.map((item, idx) => <li key={idx}>{item}</li>)}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            </details>
+            {(stage.regime.marketImpliedView || stage.regime.variantPerception || stage.regime.whatChanged.length > 0) && (
+              <details className="val-disclosure">
+                <summary><span className="val-disclosure-label">市场共识、非共识背离与边际变化</span></summary>
+                <div className="val-disclosure-body space-y-2.5 text-xs">
+                  {stage.regime.marketImpliedView && (
+                    <div><strong className="text-foreground">市场共识：</strong><span className="text-muted-foreground">{stage.regime.marketImpliedView}</span></div>
+                  )}
+                  {stage.regime.variantPerception && (
+                    <div><strong className="text-foreground">非共识背离：</strong><span className="text-muted-foreground">{stage.regime.variantPerception}</span></div>
+                  )}
+                  {stage.regime.whatChanged.length > 0 && (
+                    <div>
+                      <strong className="text-foreground">本期边际变化：</strong>
+                      <ul className="mt-1 list-disc space-y-1 pl-4 text-muted-foreground">
+                        {stage.regime.whatChanged.map((item, idx) => <li key={idx}>{item}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              </details>
+            )}
           </section>
 
           {stage.signals.length > 0 && (
@@ -356,12 +357,7 @@ export function AppCapitalFlow({
         onOpenReader={r => setReaderTarget({ reportId: r.reportId, version: r.version, title: r.title })}
       />
 
-      {children && (
-        <details className="val-disclosure min-w-0">
-          <summary><span className="val-disclosure-label">资金面管理</span></summary>
-          <div className="val-disclosure-body">{children}</div>
-        </details>
-      )}
+      {children && <AdminDisclosure label="资金面管理">{children}</AdminDisclosure>}
 
       <CapitalFlowSeriesDialog target={drilldown} onClose={() => setDrilldown(null)} />
       <ResearchReportDialog target={readerTarget} onClose={() => setReaderTarget(null)} />
@@ -643,7 +639,7 @@ function CapitalFlowBlockCard({
           {block.claims.map(claim => (
             <div key={claim.id} className="flex flex-col gap-1.5 rounded-md border bg-secondary/30 p-3 text-xs">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="ra-badge">{claim.kind}</span>
+                <span className="ra-badge">{({ fact: "事实", inference: "推断", scenario: "情景" } as Record<string, string>)[claim.kind] ?? claim.kind}</span>
                 <span className="text-sm font-medium text-foreground">{claim.title}</span>
               </div>
               <p className="text-sm leading-relaxed text-foreground">{claim.statement}</p>

@@ -4,10 +4,10 @@
 
 Admin 是 Spontra 唯一的 Web 管理端。侧边栏按当前 4 层智能体结构与 iOS 端对齐，分为上中下三段：顶部为市场层控制面（`宏观`、`行业`、`资金面`），中间为公司选择器及公司作用域页面，底部为`全局管理`。页面地址的 `ticker` 是整个公司区的范围；公司内容与工具不自行选择或回退到另一家公司。旧 Admin 地址（含 `/admin/financials?ticker=` → `/admin/stream?ticker=&tab=statements`）仍可打开相应的新入口。
 
-- 顶部市场层：`宏观`（`/admin/macro`）、`行业`（`/admin/industry`）、`资金面`（`/admin/capital-flow`），直接呈现与线上 iOS 端一致的公开舞台内容（`/api/business/v1/macro/stage`、`/api/business/v1/research?history=all`、`/api/business/v1/capital-flow/stage`），提供版本切换条与历史全部报告清单，并将对应的运维控制面折叠在下方管理区中。
-- 公司选择器与 iOS 公司 Dock 对照（SpontraApp `CompanySubView`）：`估值`、`动态`（内含`财务报表`标签页，完整保留财务报表阅读与维护入口）、`业务地图`（优先展示 v4 业务地图目录与沙箱板块解读，无目录时回退展示业务脑图/分部，并折叠保留业务地图管理）、`事件流`。构建使用保留的 iOS AppIcon 资产。
+- 顶部市场层：`宏观`（`/admin/macro`）、`行业`（`/admin/industry`）、`资金面`（`/admin/capital-flow`），直接呈现与线上 iOS 端一致的公开舞台内容（`/api/business/v1/macro/stage`、`/api/business/v1/research?history=all`、`/api/business/v1/capital-flow/stage`），提供统一单行 Radix `Select` 版本切换条、历史全部报告清单与 `popstate` 前进后退同步；下方控制面通过懒挂载 `AdminDisclosure` 折叠，展开后按需加载，支持行业研究发起/人工复核/发布闭环与宏观研判任务/版本撤回恢复。
+- 公司选择器与 iOS 公司 Dock 对照（SpontraApp `CompanySubView`）：`估值`、`动态`（内含`财务报表`标签页，完整保留财务报表阅读与维护入口）、`业务地图`（优先展示 v4 业务地图目录与随 Admin 亮暗切换同步的沙箱板块解读，无目录时回退展示业务脑图/分部，并懒挂载保留业务地图管理）、`事件流`（标注规划中并提供跳转动态入口）。未选公司时提供内联搜索与最近访问选择器；全站统一采用 Radix `Select`。
 - 公司工具（按当前公司作用域）：`公司`、`原始文件`、`报告评测`。
-- 全局管理（底部去重后保留）：`数据与生成控制`、`模型配置`、`消息与运维`。公司名单保留不展开的跨公司简表。通过「查看公司」进入单公司页；单公司页直接显示操作与详情，不再重复展示一行表格。
+- 全局管理（底部去重后保留）：`数据与生成控制`、`模型配置`、`消息与运维`（聚合公司流水线消息及市场研究异常/待复核提醒）。侧边栏支持桌面端收起/展开（`⌘B`）与状态持久化，Admin 外壳按路由模块 `React.lazy` 拆包加载。构建使用保留的 iOS AppIcon 资产。
 
 ## 发布边界
 

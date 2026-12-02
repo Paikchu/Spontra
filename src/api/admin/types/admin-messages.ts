@@ -10,4 +10,15 @@ export type AdminMessage = {
   detail: string | null;
   count: number; createdAt: string; updatedAt: string; readAt: string | null;
 };
-export type AdminMessages = { messages: AdminMessage[]; unread: number };
+export type MarketAlert = {
+  id: string;
+  reportType: 'macro' | 'industry' | 'capital-flow';
+  reportId: string;
+  industryId: string | null;
+  kind: 'failed' | 'pending_review' | 'ready_to_publish';
+  state: string;
+  version: string | null;
+  detail: string | null;
+  updatedAt: string;
+};
+export type AdminMessages = { messages: AdminMessage[]; unread: number; marketAlerts?: MarketAlert[] };

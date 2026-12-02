@@ -5,7 +5,6 @@ html:has(.report-admin) { scrollbar-gutter: stable; }
 html body[data-scroll-locked]:has(.report-admin) { margin-right: 0 !important; }
 html body:has(.report-admin) { padding: 0; }
 .report-admin { --header-top: 0px; min-height: 100svh; background: var(--canvas); color: var(--ink); font-family: var(--sans); font-size: 14px; line-height: 1.5; font-variant-numeric: tabular-nums lining-nums; }
-:where(.ra-main) :where(button, select, input, textarea) { font: inherit; color: inherit; }
 .report-admin :where(button) { cursor: pointer; }
 .report-admin :where(button:disabled) { cursor: not-allowed; opacity: .5; }
 .report-admin :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }

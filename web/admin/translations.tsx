@@ -17,33 +17,41 @@ const date = (value?: string | null) => value ? new Date(value).toLocaleString("
 const label = (resource: TranslatedResource, scope: string) => scope ? `${RESOURCE[resource]} ${scope}` : RESOURCE[resource];
 
 /** One company's Chinese: coverage per resource and every string beside its translation. */
-export function TranslationsPanel({ ticker, onUnauthorized }: { ticker: string; onUnauthorized: () => void }) {
+export function TranslationsPanel({
+  ticker,
+  onUnauthorized,
+  onAuthenticated,
+}: {
+  ticker: string;
+  onUnauthorized: () => void;
+  onAuthenticated?: () => void;
+}) {
   const [data, setData] = useState<TranslationsAdmin | null>(null), [error, setError] = useState(""), [refresh, setRefresh] = useState(0);
   const [filter, setFilter] = useState<Filter>("all"), [resource, setResource] = useState(""), [search, setSearch] = useState("");
-  const [submitting, setSubmitting] = useState(false), [queued, setQueued] = useState(false), [triggerError, setTriggerError] = useState("");
-  const requestId = useRef<string | null>(null);
-  const unauthorized = useRef(onUnauthorized);
-  useEffect(() => { unauthorized.current = onUnauthorized; }, [onUnauthorized]);
+  const [submitting, setSubmitting] = useState(false), [queuedTicker, setQueuedTicker] = useState<string | null>(null), [triggerError, setTriggerError] = useState<{ ticker: string; message: string } | null>(null);
+  const requestId = useRef<{ ticker: string; id: string } | null>(null);
+  const callbacks = useRef({ onUnauthorized, onAuthenticated });
+  useEffect(() => { callbacks.current = { onUnauthorized, onAuthenticated }; }, [onUnauthorized, onAuthenticated]);
   useEffect(() => {
     const c = new AbortController();
-    void adminApi<TranslationsAdmin>(`ai/companies/${ticker}/translations`, { signal: c.signal }).then(r => { if (!c.signal.aborted) { setData(r); setError(""); } })
-      .catch(e => { if (c.signal.aborted) return; if (e instanceof AdminApiError && e.status === 401) unauthorized.current(); else setError((e as Error).message); });
+    void adminApi<TranslationsAdmin>(`ai/companies/${ticker}/translations`, { signal: c.signal }).then(r => { if (!c.signal.aborted) { setData(r); setError(""); callbacks.current.onAuthenticated?.(); } })
+      .catch(e => { if (c.signal.aborted) return; if (e instanceof AdminApiError && (e.status === 401 || e.status === 403)) callbacks.current.onUnauthorized(); else setError((e as Error).message); });
     return () => c.abort();
   }, [ticker, refresh]);
+  const queued = queuedTicker === ticker && !data?.run;
+  const activeTriggerError = triggerError?.ticker === ticker ? triggerError.message : "";
   const shown = usePageActive();
   useEffect(() => { const timer = setInterval(() => { if (!document.hidden && shown.current) setRefresh(n => n + 1); }, data?.run || queued ? 10000 : 300000); return () => clearInterval(timer); }, [data?.run, queued, shown]);
-  useEffect(() => { if (data?.run) setQueued(false); }, [data?.run]);
-  useEffect(() => { requestId.current = null; setQueued(false); setTriggerError(""); }, [ticker]);
   const translate = async () => {
-    setSubmitting(true); setTriggerError("");
-    requestId.current ??= crypto.randomUUID();
+    setSubmitting(true); setTriggerError(null);
+    if (!requestId.current || requestId.current.ticker !== ticker) requestId.current = { ticker, id: crypto.randomUUID() };
     try {
-      await adminApi<TranslationStarted>(`ai/companies/${ticker}/translations`, { method: "POST", body: JSON.stringify({ requestId: requestId.current }) });
+      await adminApi<TranslationStarted>(`ai/companies/${ticker}/translations`, { method: "POST", body: JSON.stringify({ requestId: requestId.current.id }) });
       requestId.current = null;
-      setQueued(true); setRefresh(n => n + 1);
+      setQueuedTicker(ticker); setRefresh(n => n + 1);
     } catch (error) {
-      if (error instanceof AdminApiError && error.status === 401) unauthorized.current();
-      else setTriggerError(error instanceof Error ? error.message : "翻译任务未能提交");
+      if (error instanceof AdminApiError && (error.status === 401 || error.status === 403)) callbacks.current.onUnauthorized();
+      else setTriggerError({ ticker, message: error instanceof Error ? error.message : "翻译任务未能提交" });
     } finally { setSubmitting(false); }
   };
   const entries = useMemo(() => (data?.entries ?? []).filter(e => (filter === "all" || e.status === filter) && (!resource || `${e.resource}:${e.scope}` === resource)
@@ -66,7 +74,7 @@ export function TranslationsPanel({ ticker, onUnauthorized }: { ticker: string; 
       </div>
     </header>
     {queued && <p className="ai-hint" role="status">翻译任务已加入队列</p>}
-    {triggerError && <p className="ra-error" role="alert">{triggerError}</p>}
+    {activeTriggerError && <p className="ra-error" role="alert">{activeTriggerError}</p>}
     <h3>译文覆盖</h3>
     <div className="min-w-0" role="region" aria-label="译文覆盖表" tabIndex={0}><Table className="min-w-[42rem]">
       <TableHeader><TableRow><TableHead>资源</TableHead><TableHead>已翻译</TableHead><TableHead>未通过</TableHead><TableHead>待翻译</TableHead><TableHead>发布状态</TableHead><TableHead>译文表更新</TableHead><TableHead>预览</TableHead></TableRow></TableHeader>

@@ -13,7 +13,17 @@ function parsePeerField(text: string): string[] | null {
  * first, management's cited targets as JSON, and whether a method change alone reassesses the company. An empty field
  * clears that input; the service validates both.
  */
-export function ValuationInputs({ ticker, onUnauthorized }: { ticker: string; onUnauthorized: () => void }) {
+export function ValuationInputs({
+  ticker,
+  onUnauthorized,
+  onAuthenticated,
+  onMutated,
+}: {
+  ticker: string;
+  onUnauthorized: () => void;
+  onAuthenticated?: () => void;
+  onMutated?: () => void;
+}) {
   const [inputs, setInputs] = useState<ValuationCompanyInputs | null>(null);
   const [peers, setPeers] = useState(''), [targets, setTargets] = useState(''), [reassess, setReassess] = useState(false);
   const [error, setError] = useState(''), [saving, setSaving] = useState(false), [saved, setSaved] = useState(false);
@@ -21,10 +31,10 @@ export function ValuationInputs({ ticker, onUnauthorized }: { ticker: string; on
   useEffect(() => {
     let live = true;
     adminApi<ValuationCompanyInputs>(`business-map/companies/${encodeURIComponent(ticker)}/valuation-inputs`)
-      .then(value => { if (live) show(value); })
-      .catch(e => { if (!live) return; if (e instanceof AdminApiError && e.status === 401) onUnauthorized(); else setError(e instanceof Error ? e.message : '读取失败'); });
+      .then(value => { if (live) { show(value); onAuthenticated?.(); } })
+      .catch(e => { if (!live) return; if (e instanceof AdminApiError && (e.status === 401 || e.status === 403)) onUnauthorized(); else setError(e instanceof Error ? e.message : '读取失败'); });
     return () => { live = false; };
-  }, [ticker, onUnauthorized]);
+  }, [ticker, onUnauthorized, onAuthenticated]);
   async function save(event: FormEvent) {
     event.preventDefault();
     setError(''); setSaved(false);
@@ -34,7 +44,8 @@ export function ValuationInputs({ ticker, onUnauthorized }: { ticker: string; on
     try {
       show(await adminApi<ValuationCompanyInputs>(`business-map/companies/${encodeURIComponent(ticker)}/valuation-inputs`, { method: 'POST', body: JSON.stringify({ peers: parsePeerField(peers), targets: parsed, reassess }) }));
       setSaved(true);
-    } catch (e) { if (e instanceof AdminApiError && e.status === 401) onUnauthorized(); else setError(e instanceof Error ? e.message : '保存失败'); }
+      onMutated?.();
+    } catch (e) { if (e instanceof AdminApiError && (e.status === 401 || e.status === 403)) onUnauthorized(); else setError(e instanceof Error ? e.message : '保存失败'); }
     finally { setSaving(false); }
   }
   if (!inputs) return <section className="bm-valuation" aria-label={`${ticker} 估值输入`}><h4>估值输入</h4>{error ? <p role="alert" className="ra-error">{error}</p> : <p className="bm-empty">读取中</p>}</section>;

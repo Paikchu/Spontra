@@ -1,5 +1,6 @@
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Search } from "reicon-react";
 import type { FinancialMaintenanceMetric, FinancialMaintenancePeriod } from "@/src/foundation/financials/maintenance-contract";
 import { displayFinancialValue } from "./financial-maintenance-state";
@@ -82,16 +83,45 @@ export function FinancialQuarterSummary({ periods }: { periods: FinancialMainten
   }));
   const firstUnit = shownMetrics[0]?.unit;
   const commonCurrency = firstUnit && currencies[firstUnit] && shownMetrics.every(metric => metric.unit === firstUnit && scaleExponent(metric.scale) !== null && decimalPattern.test(metric.value!)) ? firstUnit : null;
+  const periodSelectId = useId();
+  const compareSelectId = useId();
+  const unitSelectId = useId();
 
   return <section className="fqs-summary" aria-label="季度摘要">
     {!current ? <p className="fqs-empty">无季度数据</p> : <>
       <div className="fqs-controls">
-        <label><span>查看季度</span><select aria-label="季度摘要查看季度" value={current.periodEnd} onChange={event => {
-          setChosenPeriod(event.target.value);
-          if (chosenComparison === event.target.value) setChosenComparison("");
-        }}>{ordered.map(period => <option key={period.periodEnd} value={period.periodEnd}>{periodLabel(period)}</option>)}</select></label>
-        <label><span>对比季度</span><select aria-label="季度摘要对比季度" value={comparison?.periodEnd ?? "none"} onChange={event => setChosenComparison(event.target.value)}><option value="none">不对比</option>{ordered.filter(period => period.periodEnd !== current.periodEnd).map(period => <option key={period.periodEnd} value={period.periodEnd}>{periodLabel(period)}</option>)}</select></label>
-        {commonCurrency && <label className="fqs-unit-control"><span>金额显示</span><select aria-label="季度摘要金额单位" value={millions ? "million" : "base"} onChange={event => setMillions(event.target.value === "million")}><option value="million">百万{currencies[commonCurrency]}</option><option value="base">{currencies[commonCurrency]}</option></select></label>}
+        <div className="flex flex-col gap-1">
+          <label htmlFor={periodSelectId}><span>查看季度</span></label>
+          <Select value={current.periodEnd} onValueChange={value => {
+            setChosenPeriod(value);
+            if (chosenComparison === value) setChosenComparison("");
+          }}>
+            <SelectTrigger id={periodSelectId} aria-label="季度摘要查看季度" className="w-52 max-w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>{ordered.map(period => <SelectItem key={period.periodEnd} value={period.periodEnd}>{periodLabel(period)}</SelectItem>)}</SelectContent>
+          </Select>
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor={compareSelectId}><span>对比季度</span></label>
+          <Select value={comparison?.periodEnd ?? "none"} onValueChange={setChosenComparison}>
+            <SelectTrigger id={compareSelectId} aria-label="季度摘要对比季度" className="w-52 max-w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">不对比</SelectItem>
+              {ordered.filter(period => period.periodEnd !== current.periodEnd).map(period => <SelectItem key={period.periodEnd} value={period.periodEnd}>{periodLabel(period)}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        {commonCurrency && (
+          <div className="fqs-unit-control flex flex-col gap-1">
+            <label htmlFor={unitSelectId}><span>金额显示</span></label>
+            <Select value={millions ? "million" : "base"} onValueChange={value => setMillions(value === "million")}>
+              <SelectTrigger id={unitSelectId} aria-label="季度摘要金额单位" className="w-36 max-w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="million">百万{currencies[commonCurrency]}</SelectItem>
+                <SelectItem value="base">{currencies[commonCurrency]}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        )}
       </div>
       <div className="fqs-filters">
         <div className="fqs-groups" role="group" aria-label="季度摘要内容"><button type="button" aria-pressed={group === "income"} onClick={() => setGroup("income")}>利润与费用</button><button type="button" aria-pressed={group === "business"} onClick={() => setGroup("business")}>业务收入</button></div>

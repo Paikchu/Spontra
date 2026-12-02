@@ -2,9 +2,10 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { Button } from "@/web/shared/ui/button";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/web/shared/ui/chart";
-import { NativeSelect, NativeSelectOption } from "@/web/shared/ui/native-select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
+import { AdminDisclosure } from "./admin-disclosure";
 import type { PublicFilingDigest, PublicFilingDetail } from "@/src/agents/company/earnings/filings-contract";
 import type { CompanyEvent, EventsResponse } from "@/src/agents/company/earnings/sec-events/events-contract";
 import type { CapitalResponse } from "@/src/foundation/financials/capital-structure-contract";
@@ -15,19 +16,23 @@ import { ArtifactDocumentFrame } from "@/web/preview/ArtifactFrame";
 import "@/web/preview/article-preview.css";
 
 const locale = "lang=zh-CN&schema=artifact-i18n-v3-merged";
-function usePublication<T>(ticker: string, path: string | null, lang = true) {
+function usePublication<T>(ticker: string, path: string | null, lang = true, refreshKey = 0) {
   const url = path === null ? "" : `/api/business/v1/companies/${encodeURIComponent(ticker)}${path}${lang ? `?${locale}` : ""}`;
   const [result, setResult] = useState<{ url: string; data?: T; failure?: boolean }>();
   useEffect(() => {
     if (!url) return;
     const controller = new AbortController();
-    void fetch(url, { signal: controller.signal, credentials: "same-origin" }).then(async response => {
+    void fetch(url, {
+      signal: controller.signal,
+      credentials: "same-origin",
+      cache: refreshKey > 0 ? "no-store" : "default",
+    }).then(async response => {
       if (!response.ok) throw new Error(String(response.status));
       const data = await response.json() as T;
       if (!controller.signal.aborted) setResult({ url, data });
     }).catch(() => { if (!controller.signal.aborted) setResult({ url, failure: true }); });
     return () => controller.abort();
-  }, [url]);
+  }, [url, refreshKey]);
   return result?.url === url ? result : undefined;
 }
 const caption = "caption-top mb-3 text-left text-base font-semibold text-foreground";
@@ -82,16 +87,17 @@ function stories(filings: PublicFilingDigest[], events: CompanyEvent[]): Story[]
   return result.sort((a, b) => b.date.localeCompare(a.date) || Number(Boolean(b.isEarnings)) - Number(Boolean(a.isEarnings)) || a.id.localeCompare(b.id));
 }
 
-type Scoped = { ticker: string; children: ReactNode };
+type Scoped = { ticker: string; refreshKey?: number; children: ReactNode };
 export function AppStream({
   ticker,
   initialTab = "all",
+  refreshKey = 0,
   statements,
   children,
 }: Scoped & { initialTab?: "all" | "reports" | "management" | "statements"; statements?: ReactNode }) {
-  const filings = usePublication<Feed>(ticker, "/filings"), events = usePublication<EventsResponse>(ticker, "/events");
+  const filings = usePublication<Feed>(ticker, "/filings", true, refreshKey), events = usePublication<EventsResponse>(ticker, "/events", true, refreshKey);
   const [mode, setMode] = useState<string>(initialTab), [active, setActive] = useState<Story>();
-  const detail = usePublication<PublicFilingDetail>(ticker, active && !active.event?.insider ? `/filings/${active.id}` : null);
+  const detail = usePublication<PublicFilingDetail>(ticker, active && !active.event?.insider ? `/filings/${active.id}` : null, true, refreshKey);
   const entries = stories(filings?.data?.filings?.filings ?? [], events?.data?.events?.events ?? []).filter(item => mode === "all" || mode === item.category);
   const blocks = new Map<string, Story[]>();
   for (const item of entries) {
@@ -170,18 +176,33 @@ function businessNode(node: TreeNode) {
     {node.children.length > 0 && <ul className="ml-4 flex flex-col gap-3">{node.children.map(businessNode)}</ul>}
   </li>;
 }
-function businessDocSrc(doc: BusinessMapDocument): string {
-  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
-    :root { color-scheme: light dark; --guide-ink: #181818; --guide-secondary: #666; --guide-rule: rgba(0,0,0,.12); --guide-raised: rgba(0,0,0,.04); --guide-accent: #264ba9; --guide-up: #15803d; --guide-down: #b91c1c; --guide-shift: #b45309; --guide-track: rgba(0,0,0,.1); --guide-bar: #264ba9; }
-    @media (prefers-color-scheme: dark) { :root { --guide-ink: #f4f4f5; --guide-secondary: #a1a1aa; --guide-rule: rgba(255,255,255,.14); --guide-raised: rgba(255,255,255,.06); --guide-accent: #a1b5ff; --guide-up: #4ade80; --guide-down: #f87171; --guide-shift: #fbbf24; --guide-track: rgba(255,255,255,.12); --guide-bar: #a1b5ff; } }
+function useAdminDarkTheme() {
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
+  useEffect(() => {
+    const sync = () => setDark(document.documentElement.classList.contains("dark"));
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, []);
+  return dark;
+}
+
+function businessDocSrc(doc: BusinessMapDocument, dark: boolean): string {
+  const vars = dark
+    ? "--guide-ink: #f4f4f5; --guide-secondary: #a1a1aa; --guide-rule: rgba(255,255,255,.14); --guide-raised: rgba(255,255,255,.06); --guide-accent: #a1b5ff; --guide-up: #4ade80; --guide-down: #f87171; --guide-shift: #fbbf24; --guide-track: rgba(255,255,255,.12); --guide-bar: #a1b5ff;"
+    : "--guide-ink: #181818; --guide-secondary: #666; --guide-rule: rgba(0,0,0,.12); --guide-raised: rgba(0,0,0,.04); --guide-accent: #264ba9; --guide-up: #15803d; --guide-down: #b91c1c; --guide-shift: #b45309; --guide-track: rgba(0,0,0,.1); --guide-bar: #264ba9;";
+  return `<!DOCTYPE html><html lang="zh-CN"${dark ? ' class="dark"' : ""}><head><meta charset="utf-8"><style>
+    :root { color-scheme: ${dark ? "dark" : "light"}; ${vars} }
     body { margin: 0; padding: 20px; font-family: system-ui, -apple-system, "PingFang SC", sans-serif; color: var(--guide-ink); background: transparent; }
     ${doc.css}
   </style></head><body>${doc.html}</body></html>`;
 }
 
-export function AppBusiness({ ticker, children }: Scoped) {
-  const dirFeed = usePublication<BusinessMapDirectory>(ticker, "/business-map", false);
-  const result = usePublication<Flow>(ticker, "");
+export function AppBusiness({ ticker, refreshKey = 0, children }: Scoped) {
+  const dark = useAdminDarkTheme();
+  const dirFeed = usePublication<BusinessMapDirectory>(ticker, "/business-map", false, refreshKey);
+  const result = usePublication<Flow>(ticker, "", true, refreshKey);
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
   const directory = dirFeed?.data;
   const businesses = directory?.businesses ?? [];
@@ -192,6 +213,7 @@ export function AppBusiness({ ticker, children }: Scoped) {
     ticker,
     directory && activeDocId ? `/business-map/${encodeURIComponent(directory.publicationVersion)}/${encodeURIComponent(activeDocId)}` : null,
     false,
+    refreshKey,
   );
   const activeEntry = activeDocId ? businesses.find(b => b.documentId === activeDocId) ?? null : null;
 
@@ -212,8 +234,8 @@ export function AppBusiness({ ticker, children }: Scoped) {
               <iframe
                 sandbox=""
                 title={activeEntry.title}
-                srcDoc={businessDocSrc(doc)}
-                className="min-h-[36rem] w-full rounded-lg border bg-card"
+                srcDoc={businessDocSrc(doc, dark)}
+                className="h-[72vh] min-h-[40rem] w-full resize-y rounded-lg border bg-card"
               />
               {doc.sources.length > 0 && (
                 <details className="min-w-0">
@@ -294,7 +316,7 @@ export function AppBusiness({ ticker, children }: Scoped) {
           </section>
         </>
       )}
-      <details className="min-w-0"><summary className="cursor-pointer py-2 font-medium">业务地图管理</summary>{children}</details>
+      <AdminDisclosure label="业务地图管理">{children}</AdminDisclosure>
     </div>;
   }
 
@@ -319,7 +341,7 @@ export function AppBusiness({ ticker, children }: Scoped) {
       {segments.filter(s => !rendered.has(s.id)).map(s => <p key={s.id}>{s.name} <span className={muted}>{money(s.revenue?.value, quarter?.currency, quarter?.scale)}</span></p>)}
       {!!tree?.sources.length && <div className="flex flex-wrap gap-3">{tree.sources.filter(s => safeLink(s.url)).map(s => <a key={s.id} href={s.url} target="_blank" rel="noreferrer" className="underline">{s.title}</a>)}</div>}
     </> : status(dirFeed?.failure && result?.failure ? result : result, "暂无已发布业务地图")}
-    <details className="min-w-0"><summary className="cursor-pointer py-2 font-medium">业务地图管理</summary>{children}</details>
+    <AdminDisclosure label="业务地图管理">{children}</AdminDisclosure>
   </div>;
 }
 
@@ -330,8 +352,8 @@ function financialTable(title: string, rows: LineItem[], currency?: string, scal
     <TableBody>{rows.map(([name, value], index) => <TableRow key={`${name}:${index}`}><TableCell>{name}</TableCell><TableCell className="text-right tabular-nums">{money(value, currency, scale)}</TableCell></TableRow>)}</TableBody></Table> : <p className={muted}>暂无{title}</p>;
 }
 
-export function AppStatements({ ticker, children }: Scoped) {
-  const flow = usePublication<Flow>(ticker, ""), capital = usePublication<CapitalResponse>(ticker, "/capital");
+export function AppStatements({ ticker, refreshKey = 0, children }: Scoped) {
+  const flow = usePublication<Flow>(ticker, "", true, refreshKey), capital = usePublication<CapitalResponse>(ticker, "/capital", true, refreshKey);
   const [period, setPeriod] = useState(""), [comparison, setComparison] = useState("qoq");
   const quarters = flow?.data?.flow?.quarters ?? [];
   const caps = capital?.data?.capital?.quarters ?? [];
@@ -356,7 +378,18 @@ export function AppStatements({ ticker, children }: Scoped) {
   const cashRows: LineItem[] = cash ? ([["经营活动现金流", cash.operating], ["投资活动现金流", cash.investing], ["融资活动现金流", cash.financing]] as const).flatMap(([label, group]) => [[label, group?.total], ...(group?.lines ?? []).map(row => [row.label, row.value] as LineItem)]) : [];
   const balanceRows: LineItem[] = balance ? [...balance.assets, ...balance.liabilities, ...balance.equity].map(row => [row.label, row.value]) : [];
   return <div className="flex min-w-0 flex-col gap-6">
-    {!!periods.length && <div className="flex flex-wrap items-center gap-3"><NativeSelect aria-label="选择财季" value={active} onChange={e => setPeriod(e.target.value)}>{periods.map(date => <NativeSelectOption key={date} value={date}>{date}</NativeSelectOption>)}</NativeSelect><NativeSelect aria-label="增长比较基准" value={comparison} onChange={e => setComparison(e.target.value)}><NativeSelectOption value="qoq">环比</NativeSelectOption><NativeSelectOption value="yoy">同比</NativeSelectOption></NativeSelect></div>}
+    {!!periods.length && (
+      <div className="flex flex-wrap items-center gap-3">
+        <Select value={active} onValueChange={setPeriod}>
+          <SelectTrigger aria-label="选择财季" className="w-36"><SelectValue /></SelectTrigger>
+          <SelectContent>{periods.map(date => <SelectItem key={date} value={date}>{date}</SelectItem>)}</SelectContent>
+        </Select>
+        <Select value={comparison} onValueChange={setComparison}>
+          <SelectTrigger aria-label="增长比较基准" className="w-24"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="qoq">环比</SelectItem><SelectItem value="yoy">同比</SelectItem></SelectContent>
+        </Select>
+      </div>
+    )}
     {periods.length ? <Tabs defaultValue="income">
       <TabsList><TabsTrigger value="income">利润表</TabsTrigger><TabsTrigger value="cash">现金流</TabsTrigger><TabsTrigger value="balance">资产负债表</TabsTrigger></TabsList>
       <TabsContent value="income" className="flex flex-col gap-6">
@@ -375,15 +408,28 @@ export function AppStatements({ ticker, children }: Scoped) {
       </TabsContent>
       <TabsContent value="balance">{financialTable("资产负债表", balanceRows, balance?.currency)}</TabsContent>
     </Tabs> : status(flow?.failure ? flow : capital?.failure ? capital : flow && capital ? flow : undefined, "暂无财务报表")}
-    <details className="min-w-0"><summary className="cursor-pointer py-2 font-medium">财务数据管理</summary>{children}</details>
+    <AdminDisclosure label="财务数据管理">{children}</AdminDisclosure>
   </div>;
 }
 
-export function AppEvents({ ticker }: { ticker: string }) {
+export function AppEvents({ ticker, onOpenStream }: { ticker: string; onOpenStream?: () => void }) {
   return (
-    <div className="flex min-w-0 flex-col gap-4" data-ticker={ticker}>
-      <p className={muted} role="status">暂无外部事件流数据（事件 Agent 待接入）。</p>
-    </div>
+    <section className="flex max-w-2xl flex-col gap-3 rounded-lg border bg-card p-5" data-ticker={ticker} aria-label="事件流">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold text-foreground">{ticker} · 外部事件流</h2>
+        <span className="val-badge" data-tone="neutral">规划中</span>
+      </div>
+      <p className="text-sm leading-relaxed text-muted-foreground">
+        公司级外部催化剂与行业/产品事件 Agent 尚未接入发布链路；已入库的 8-K 重大公告与 Form 4 内部人交易请前往「动态」查看。
+      </p>
+      {onOpenStream && (
+        <div>
+          <Button type="button" size="sm" variant="outline" onClick={onOpenStream}>
+            查看 SEC 财报与内部人动态
+          </Button>
+        </div>
+      )}
+    </section>
   );
 }
 

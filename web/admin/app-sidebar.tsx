@@ -1,8 +1,8 @@
 /// <reference types="vite/client" />
 import spontraIcon from "./spontra-icon.png";
 import { useEffect, useState } from "react";
-import { Activity, Bell, Building, CalendarDate, ChartLine, CheckListSquare, Coins, Cpu, FolderFiles, Globe, Grid2, Menu, Moon, Search, Settings, Sun, TagPrice } from "reicon-react";
-import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarSeparator, useSidebar } from "@/web/shared/ui/sidebar";
+import { Activity, Bell, Building, CalendarDate, ChartLine, CheckListSquare, Coins, Cpu, FolderFiles, Globe, Grid2, Menu, Moon, Search, Settings, SidebarLeft, Sun, TagPrice } from "reicon-react";
+import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail, SidebarSeparator, useSidebar } from "@/web/shared/ui/sidebar";
 import { Button } from "@/web/shared/ui/button";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/web/shared/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/web/shared/ui/popover";
@@ -35,11 +35,27 @@ const GLOBAL_ITEMS = [
   ["messages", Bell],
 ] as const;
 
-export function AdminMobileNavigation() {
-  const { setOpenMobile } = useSidebar();
-  return <div className="md:hidden">
-    <Button variant="ghost" size="icon" aria-label="打开管理导航" onClick={() => setOpenMobile(true)}><Menu size={18} strokeWidth={1.5} aria-hidden="true"/></Button>
-  </div>;
+export function AdminSidebarToggle() {
+  const { open, openMobile, isMobile, toggleSidebar } = useSidebar();
+  const expanded = isMobile ? openMobile : open;
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="size-8 shrink-0"
+      aria-label="切换侧边栏"
+      aria-expanded={expanded}
+      title={expanded ? "收起侧边栏 (⌘B)" : "展开侧边栏 (⌘B)"}
+      onClick={toggleSidebar}
+    >
+      {isMobile ? (
+        <Menu size={18} strokeWidth={1.5} aria-hidden="true" />
+      ) : (
+        <SidebarLeft size={18} strokeWidth={1.5} aria-hidden="true" />
+      )}
+    </Button>
+  );
 }
 
 type Props = {
@@ -49,7 +65,8 @@ type Props = {
 };
 
 export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unread, light, toggleTheme }: Props) {
-  const { setOpenMobile } = useSidebar();
+  const { state, isMobile, setOpenMobile } = useSidebar();
+  const collapsed = !isMobile && state === "collapsed";
   const [open, setOpen] = useState(false), [query, setQuery] = useState("");
   const [result, setResult] = useState<{ query: string; rows: IssuerSuggestion[]; failed: boolean }>();
   useEffect(() => {
@@ -74,16 +91,17 @@ export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unr
           <span className="grid size-6 shrink-0 place-items-center"><Icon size={18} strokeWidth={1.5} aria-hidden="true"/></span><span>{pages[key].title}</span>
         </SidebarMenuButton>
         {key === "messages" && unread > 0 && <SidebarMenuBadge aria-label={`${unread} 条未读`}>{unread > 99 ? "99+" : unread}</SidebarMenuBadge>}
+        {key === "events" && <SidebarMenuBadge className="text-[11px] font-normal text-muted-foreground">规划</SidebarMenuBadge>}
       </SidebarMenuItem>)}
     </SidebarMenu>;
   }
 
-  return <Sidebar>
-    <SidebarHeader className="px-4 pt-6 pb-2">
+  return <Sidebar collapsible="offcanvas">
+    <SidebarHeader className="px-4 pt-6 pb-2" inert={collapsed}>
       <div className="flex items-center gap-3"><img src={spontraIcon} width="32" height="32" alt="" className="size-8 rounded-lg"/><strong className="text-lg font-semibold">Spontra</strong></div>
     </SidebarHeader>
     <SidebarContent asChild>
-      <nav className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto px-2 group-data-[collapsible=icon]:overflow-hidden" aria-label="管理后台">
+      <nav className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto px-2 group-data-[collapsible=icon]:overflow-hidden" aria-label="管理后台" inert={collapsed}>
         <SidebarGroup>
           <SidebarGroupLabel className="text-sm!">市场</SidebarGroupLabel>
           {renderItems(MARKET_ITEMS)}
@@ -118,10 +136,11 @@ export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unr
         </SidebarGroup>
       </nav>
     </SidebarContent>
-    <SidebarFooter className="px-4 pb-4">
+    <SidebarFooter className="px-4 pb-4" inert={collapsed}>
       <Button variant="ghost" className="justify-start" onClick={toggleTheme}>
         <span className="grid size-6 place-items-center">{light ? <Moon size={18} strokeWidth={1.5} aria-hidden="true"/> : <Sun size={18} strokeWidth={1.5} aria-hidden="true"/>}</span>{light ? "深色外观" : "浅色外观"}
       </Button>
     </SidebarFooter>
+    <SidebarRail aria-label="切换侧边栏" title="收起或展开侧边栏" />
   </Sidebar>;
 }

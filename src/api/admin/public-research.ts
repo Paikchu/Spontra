@@ -1,4 +1,4 @@
-import { companyResearchExposureSchema, publicResearchDraftSchema } from "../../agents/market/shared/schema.ts";
+import { companyResearchExposureSchema, publicResearchDraftSchema, publicResearchTypeSchema } from "../../agents/market/shared/schema.ts";
 import { saveCompanyResearchExposure, freezeCompanyResearch, bindCompanyExposureFromTag } from "../../agents/market/shared/context.ts";
 import { z } from "zod";
 import type { AnalysisEnv } from "../../operations.ts";
@@ -75,7 +75,14 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
       catch(error){if(!/already_exists/.test(String(error))){await db.prepare("UPDATE public_research_runs SET state='failed',error=?,updated_at=? WHERE run_id=?").bind(String(error).slice(0,1000),at,runId).run();throw error;}}
       return json({runId,state:"queued",shadow:input.type==="industry",humanReviewRequired:input.type==="industry",maxCalls:input.maxCalls,maxTokens:input.maxTokens},202);
     }
-    if(path==="/admin/public-research/runs"&&request.method==="GET")return json((await db.prepare("SELECT run_id,report_id,json_extract(params_json,'$.type') AS report_type,json_extract(params_json,'$.scope.industryId') AS industry_id,state,result_version,error,calls_reserved,max_calls,max_tokens,created_at,updated_at FROM public_research_runs ORDER BY created_at DESC LIMIT 40").all()).results);
+    if(path==="/admin/public-research/runs"&&request.method==="GET"){
+      const params=new URL(request.url).searchParams;
+      const type=publicResearchTypeSchema.safeParse(params.get("type"));
+      const rawLimit=Number.parseInt(params.get("limit")??"40",10);
+      const limit=Number.isFinite(rawLimit)?Math.min(100,Math.max(1,rawLimit)):40;
+      const reportType=type.success?type.data:null;
+      return json((await db.prepare("SELECT run_id,report_id,json_extract(params_json,'$.type') AS report_type,json_extract(params_json,'$.scope.industryId') AS industry_id,state,result_version,error,calls_reserved,max_calls,max_tokens,created_at,updated_at FROM public_research_runs WHERE (? IS NULL OR json_extract(params_json,'$.type')=?) ORDER BY created_at DESC LIMIT ?").bind(reportType,reportType,limit).all()).results);
+    }
     const checkpointMatch=/^\/admin\/public-research\/runs\/([^/]+)\/checkpoints\/([^/]+)$/.exec(path);
     if(checkpointMatch){
       if(request.method!=="GET")return json({error:"Method not allowed"},405);
@@ -110,9 +117,20 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
       const usage=await db.prepare("SELECT model,COUNT(*) calls,SUM(input_tokens) input_tokens,SUM(cached_tokens) cached_tokens,SUM(output_tokens) output_tokens,SUM(duration_ms) duration_ms FROM ai_usage WHERE run_id=? GROUP BY model").bind(row.run_id).all();
       const review=await env.SEC_FILINGS.get(`public-research/runs/${row.run_id}/machine-review.json`);
       const draft=row.result_version?await readPublicResearchDraft(env,row.report_id,row.result_version):null;
-      return json({...row,params:JSON.parse(row.params_json),params_json:undefined,humanReviewRequired:JSON.parse(row.params_json).type==="industry",usage:usage.results,machineReview:review?JSON.parse(await review.text()):null,draft,runner:await (await binding(env)?.get(row.run_id))?.report()});
+      const [versionRow,reportRow]=await Promise.all([
+        row.result_version
+          ? db.prepare("SELECT state,review_json,published_at FROM public_research_versions WHERE report_id=? AND version=?").bind(row.report_id,row.result_version).first<{state:string;review_json:string|null;published_at:string|null}>()
+          : Promise.resolve(null),
+        db.prepare("SELECT current_version FROM public_research_reports WHERE report_id=?").bind(row.report_id).first<{current_version:string|null}>(),
+      ]);
+      return json({...row,params:JSON.parse(row.params_json),params_json:undefined,humanReviewRequired:JSON.parse(row.params_json).type==="industry",usage:usage.results,machineReview:review?JSON.parse(await review.text()):null,draft,versionState:versionRow?.state??null,humanReview:versionRow?.review_json?JSON.parse(versionRow.review_json):null,publishedAt:versionRow?.published_at??null,currentReportVersion:reportRow?.current_version??null,runner:await (await binding(env)?.get(row.run_id))?.report()});
     }
-    if(path==="/admin/public-research/reports"&&request.method==="GET")return json(await listPublicResearch(env));
+    if(path==="/admin/public-research/reports"&&request.method==="GET"){
+      const params=new URL(request.url).searchParams;
+      const type=publicResearchTypeSchema.safeParse(params.get("type"));
+      const allVersions=params.get("history")==="all";
+      return json(await listPublicResearch(env,{...(type.success?{type:type.data}:{}),...(allVersions?{allVersions:true}:{})}));
+    }
     const report=/^\/admin\/public-research\/reports\/([a-zA-Z0-9._:-]+)(?:\/(review|publish|withdraw|restore|invalidate|revise|operator-complete))?$/.exec(path);
     if(!report)return json({error:"Not found"},404);
     const id=report[1]!,action=report[2];

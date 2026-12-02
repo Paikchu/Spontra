@@ -8,16 +8,16 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
 import type { MacroSeriesDetailResponse, MacroValuationPack } from "@/src/agents/market/macro/contract";
 import type { MacroChartSeriesData, MacroStageBlock, MacroStageResponse } from "@/src/agents/market/macro/stage/contract";
 import type { PublicReportSummary, PublicResearchList } from "@/src/agents/market/shared/contract";
+import { AdminDisclosure } from "./admin-disclosure";
 import {
   fmtDate,
   fmtDateTime,
-  initialMarketTargetFromUrl,
   MarketReportHistoryTable,
   MarketVersionBar,
   reportKey,
   ResearchReportDialog,
   safeHttps,
-  syncMarketTargetInUrl,
+  useMarketUrlTarget,
   usePublicMarketFeed,
 } from "./market-research-common";
 
@@ -81,14 +81,14 @@ function mergeChartSeries(series: MacroChartSeriesData[]) {
   return [...byDate.values()].sort((a, b) => String(a.date).localeCompare(String(b.date)));
 }
 
-export function AppMacro({ children }: { children?: ReactNode }) {
+export function AppMacro({ refreshKey = 0, children }: { refreshKey?: number; children?: ReactNode }) {
   const topRef = useRef<HTMLDivElement>(null);
-  const [selectedTarget, setSelectedTarget] = useState<{ reportId: string; version: string } | null>(initialMarketTargetFromUrl);
+  const [selectedTarget, setSelectedTarget] = useMarketUrlTarget();
   const [activeTabId, setActiveTabId] = useState("overview");
   const [inspectSeries, setInspectSeries] = useState<{ id: string; title: string } | null>(null);
   const [readerTarget, setReaderTarget] = useState<{ reportId: string; version: string; title?: string } | null>(null);
 
-  const listFeed = usePublicMarketFeed<PublicResearchList>("/api/business/v1/research?type=macro&history=all");
+  const listFeed = usePublicMarketFeed<PublicResearchList>("/api/business/v1/research?type=macro&history=all", refreshKey);
   const reports = useMemo(() => listFeed?.data?.reports ?? [], [listFeed?.data?.reports]);
 
   const liveStageUrl = "/api/business/v1/macro/stage?lang=zh-CN";
@@ -96,8 +96,8 @@ export function AppMacro({ children }: { children?: ReactNode }) {
     ? `/api/business/v1/macro/stage?lang=zh-CN&reportId=${encodeURIComponent(selectedTarget.reportId)}&version=${encodeURIComponent(selectedTarget.version)}`
     : liveStageUrl;
 
-  const liveFeed = usePublicMarketFeed<MacroStageResponse>(liveStageUrl);
-  const selectedFeed = usePublicMarketFeed<MacroStageResponse>(selectedTarget ? stageUrl : null);
+  const liveFeed = usePublicMarketFeed<MacroStageResponse>(liveStageUrl, refreshKey);
+  const selectedFeed = usePublicMarketFeed<MacroStageResponse>(selectedTarget ? stageUrl : null, refreshKey);
   const stage = selectedTarget ? (selectedFeed?.data ?? liveFeed?.data) : liveFeed?.data;
   const stageLoading = selectedTarget ? !selectedFeed : !liveFeed;
   const stageFailed = selectedTarget ? Boolean(selectedFeed?.failure) : Boolean(liveFeed?.failure);
@@ -132,11 +132,8 @@ export function AppMacro({ children }: { children?: ReactNode }) {
   function selectReport(next: PublicReportSummary | null) {
     if (!next || currentKeySet.has(reportKey(next))) {
       setSelectedTarget(null);
-      syncMarketTargetInUrl(null);
     } else {
-      const target = { reportId: next.reportId, version: next.version };
-      setSelectedTarget(target);
-      syncMarketTargetInUrl(target);
+      setSelectedTarget({ reportId: next.reportId, version: next.version });
     }
     topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -248,7 +245,7 @@ export function AppMacro({ children }: { children?: ReactNode }) {
 
           {stage.tabs.length > 0 && (
             <Tabs value={activeTab?.id ?? stage.tabs[0]!.id} onValueChange={setActiveTabId} className="gap-4">
-              <TabsList className="w-full justify-start overflow-x-auto sm:w-fit">
+              <TabsList className="w-full justify-start overflow-x-auto overflow-y-hidden no-scrollbar sm:w-fit">
                 {stage.tabs.map(t => (
                   <TabsTrigger key={t.id} value={t.id}>{t.title}</TabsTrigger>
                 ))}
@@ -279,12 +276,7 @@ export function AppMacro({ children }: { children?: ReactNode }) {
         onOpenReader={r => setReaderTarget({ reportId: r.reportId, version: r.version, title: r.title })}
       />
 
-      {children && (
-        <details className="val-disclosure min-w-0">
-          <summary><span className="val-disclosure-label">宏观管理</span></summary>
-          <div className="val-disclosure-body">{children}</div>
-        </details>
-      )}
+      {children && <AdminDisclosure label="宏观管理">{children}</AdminDisclosure>}
 
       <MacroSeriesDialog series={inspectSeries} onClose={() => setInspectSeries(null)} />
       <ResearchReportDialog target={readerTarget} onClose={() => setReaderTarget(null)} />

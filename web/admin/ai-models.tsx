@@ -1,8 +1,8 @@
 import { Button } from "@/web/shared/ui/button";
 import { Input } from "@/web/shared/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/web/shared/ui/native-select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from "@/web/shared/ui/table";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Refresh as RefreshCw } from "reicon-react";
 import type { AiEffort, AiEndpointInput, AiModel, AiModelSettings, AiToolModelRow, AiToolModelUpdate } from "@/src/api/admin/types/ai-models-admin";
 import { adminApi, AdminApiError } from "./admin-api";
@@ -16,6 +16,7 @@ const modelName = (model: string) => MODEL_LABEL[model as AiModel] ?? model;
 
 /** The model and effort of every AI tool in Spontra Analysis; an empty choice follows the deployment default. */
 export function AiModels({ onUnauthorized, onAuthenticated }: { onUnauthorized: () => void; onAuthenticated: () => void }) {
+  const thinkingId = useId();
   const [data, setData] = useState<AiModelSettings | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(""), [refresh, setRefresh] = useState(0);
   const [draft, setDraft] = useState<AiEndpointInput>({ name: "", url: "", apiKey: "", thinkingLevel: "high" });
   const callbacks = useRef({ onUnauthorized, onAuthenticated });
@@ -63,9 +64,15 @@ export function AiModels({ onUnauthorized, onAuthenticated }: { onUnauthorized: 
       <label className="flex min-w-0 flex-col gap-2 text-sm font-medium">API 地址<Input name="url" type="url" value={draft.url} placeholder="https://" required onChange={e => setDraft(d => ({ ...d, url: e.target.value }))} /></label>
       <label className="flex min-w-0 flex-col gap-2 text-sm font-medium">API 密钥<Input name="apiKey" type="password" value={draft.apiKey} autoComplete="off" required={editingEndpoint === false}
         aria-describedby={editingEndpoint ? "am-key-hint" : undefined} onChange={e => setDraft(d => ({ ...d, apiKey: e.target.value }))} /></label>
-      <label className="flex min-w-0 flex-col gap-2 text-sm font-medium">推理强度<NativeSelect name="thinkingLevel" value={draft.thinkingLevel} onChange={e => setDraft(d => ({ ...d, thinkingLevel: e.target.value as AiEffort }))}>
-        {(data?.efforts ?? ["low", "medium", "high", "xhigh", "max"]).map(effort => <NativeSelectOption key={effort} value={effort}>{EFFORT_LABEL[effort]}</NativeSelectOption>)}
-      </NativeSelect></label>
+      <div className="flex min-w-0 flex-col gap-2 text-sm font-medium">
+        <label htmlFor={thinkingId}>推理强度</label>
+        <Select value={draft.thinkingLevel} onValueChange={value => setDraft(d => ({ ...d, thinkingLevel: value as AiEffort }))}>
+          <SelectTrigger id={thinkingId} className="w-full"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {(data?.efforts ?? ["low", "medium", "high", "xhigh", "max"]).map(effort => <SelectItem key={effort} value={effort}>{EFFORT_LABEL[effort]}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
       <Button variant="outline" type="submit" disabled={busy === "endpoint"}>{busy === "endpoint" ? "保存中" : "保存接入配置"}</Button>
       {editingEndpoint && <small id="am-key-hint">留空可保留已保存的密钥。</small>}
     </form>
@@ -83,16 +90,36 @@ export function AiModels({ onUnauthorized, onAuthenticated }: { onUnauthorized: 
       <TableHeader><TableRow><TableHead scope="col">功能</TableHead><TableHead scope="col">模型</TableHead><TableHead scope="col">推理强度</TableHead><TableHead scope="col">更新时间</TableHead><TableHead scope="col">操作</TableHead></TableRow></TableHeader>
       <TableBody>{data.tools.map(row => <TableRow key={row.tool} aria-busy={busy === row.tool}>
         <TableHead scope="row"><strong>{row.label}</strong></TableHead>
-        <TableCell><NativeSelect aria-label={`${row.label}的模型`} value={row.model ?? ""} disabled={busy === row.tool}
-          onChange={e => void save(row, { model: (e.target.value || null) as AiModel | null, effort: row.effort })}>
-          <NativeSelectOption value="">默认 · {modelName(row.defaultModel)}</NativeSelectOption>
-          {choices.map(m => <NativeSelectOption key={m} value={m}>{modelName(m)}</NativeSelectOption>)}
-        </NativeSelect></TableCell>
-        <TableCell><NativeSelect aria-label={`${row.label}的推理强度`} value={row.effort ?? ""} disabled={busy === row.tool}
-          onChange={e => void save(row, { model: row.model, effort: (e.target.value || null) as AiEffort | null })}>
-          <NativeSelectOption value="">默认 · {EFFORT_LABEL[row.defaultEffort]}</NativeSelectOption>
-          {data.efforts.map(effort => <NativeSelectOption key={effort} value={effort}>{EFFORT_LABEL[effort]}</NativeSelectOption>)}
-        </NativeSelect></TableCell>
+        <TableCell>
+          <Select
+            value={row.model ?? "__default__"}
+            disabled={busy === row.tool}
+            onValueChange={value => void save(row, { model: value === "__default__" ? null : value as AiModel, effort: row.effort })}
+          >
+            <SelectTrigger aria-label={`${row.label}的模型`} className="w-56 max-w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__default__">默认 · {modelName(row.defaultModel)}</SelectItem>
+              {choices.map(m => <SelectItem key={m} value={m}>{modelName(m)}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </TableCell>
+        <TableCell>
+          <Select
+            value={row.effort ?? "__default__"}
+            disabled={busy === row.tool}
+            onValueChange={value => void save(row, { model: row.model, effort: value === "__default__" ? null : value as AiEffort })}
+          >
+            <SelectTrigger aria-label={`${row.label}的推理强度`} className="w-40 max-w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__default__">默认 · {EFFORT_LABEL[row.defaultEffort]}</SelectItem>
+              {data.efforts.map(effort => <SelectItem key={effort} value={effort}>{EFFORT_LABEL[effort]}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </TableCell>
         <TableCell className="am-date">{row.updatedAt ? financialDate(row.updatedAt) : "—"}</TableCell>
         <TableCell>{(row.model || row.effort) && <Button variant="outline" type="button" disabled={busy === row.tool} onClick={() => void save(row, { model: null, effort: null })} aria-label={`恢复默认（${row.label}）`}>恢复默认</Button>}</TableCell>
       </TableRow>)}</TableBody>

@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Button } from "@/web/shared/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/web/shared/ui/dialog";
-import { NativeSelect, NativeSelectOption } from "@/web/shared/ui/native-select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import type {
   PublicReportSummary,
@@ -49,12 +49,16 @@ export function safeHttps(url: string | null | undefined): string | undefined {
   return url && url.startsWith("https://") ? url : undefined;
 }
 
-export function usePublicMarketFeed<T>(url: string | null) {
+export function usePublicMarketFeed<T>(url: string | null, refreshKey = 0) {
   const [state, setState] = useState<{ url: string; data?: T; failure?: boolean }>();
   useEffect(() => {
     if (!url) return;
     const ctrl = new AbortController();
-    void fetch(url, { signal: ctrl.signal, credentials: "same-origin" })
+    void fetch(url, {
+      signal: ctrl.signal,
+      credentials: "same-origin",
+      cache: refreshKey > 0 ? "no-store" : "default",
+    })
       .then(async res => {
         if (!res.ok) throw new Error(String(res.status));
         const data = await res.json() as T;
@@ -64,7 +68,7 @@ export function usePublicMarketFeed<T>(url: string | null) {
         if (!ctrl.signal.aborted) setState({ url, failure: true });
       });
     return () => ctrl.abort();
-  }, [url]);
+  }, [url, refreshKey]);
   return url && state?.url === url ? state : undefined;
 }
 
@@ -82,7 +86,7 @@ export function initialMarketTargetFromUrl(): { reportId: string; version: strin
   }
 }
 
-export function syncMarketTargetInUrl(target: { reportId: string; version: string } | null) {
+export function syncMarketTargetInUrl(target: { reportId: string; version: string } | null, push = false) {
   try {
     const url = new URL(window.location.href);
     if (target) {
@@ -94,11 +98,26 @@ export function syncMarketTargetInUrl(target: { reportId: string; version: strin
     }
     const next = `${url.pathname}${url.search}${url.hash}`;
     if (next !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
-      window.history.replaceState(null, "", next);
+      if (push) window.history.pushState(null, "", next);
+      else window.history.replaceState(null, "", next);
     }
   } catch {
     /* ignore history errors */
   }
+}
+
+export function useMarketUrlTarget() {
+  const [selectedTarget, setSelectedTarget] = useState<{ reportId: string; version: string } | null>(initialMarketTargetFromUrl);
+  useEffect(() => {
+    const onPopState = () => setSelectedTarget(initialMarketTargetFromUrl());
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+  const updateTarget = (target: { reportId: string; version: string } | null, push = true) => {
+    setSelectedTarget(target);
+    syncMarketTargetInUrl(target, push);
+  };
+  return [selectedTarget, updateTarget] as const;
 }
 
 function optionText(r: PublicReportSummary, isCurrent: boolean): string {
@@ -125,51 +144,43 @@ export function MarketVersionBar({
   onSelect: (report: PublicReportSummary | null) => void;
   onResetCurrent?: () => void;
 }) {
+  const selectId = useId();
   if (!reports.length) return null;
-  const activeIdx = activeKey ? reports.findIndex(r => reportKey(r) === activeKey) : 0;
-  const newerReport = activeIdx > 0 ? reports[activeIdx - 1] ?? null : null;
-  const olderReport = activeIdx >= 0 && activeIdx + 1 < reports.length ? reports[activeIdx + 1] ?? null : null;
   const byKey = new Map(reports.map(r => [reportKey(r), r]));
+  const selectedKey = activeKey && byKey.has(activeKey) ? activeKey : reportKey(reports[0]!);
 
   return (
     <div className="val-version-bar" role="region" aria-label={`${label}版本切换`}>
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-        <span className="text-xs font-semibold text-muted-foreground">{label}版本</span>
-        <div className="min-w-[260px] max-w-2xl flex-1">
-          <NativeSelect
-            aria-label={`切换${label}版本`}
-            value={activeKey ?? ""}
-            onChange={e => onSelect(byKey.get(e.target.value) ?? null)}
-          >
-            {reports.map(r => {
-              const key = reportKey(r);
-              return (
-                <NativeSelectOption key={key} value={key}>
-                  {optionText(r, currentKeySet.has(key))}
-                </NativeSelectOption>
-              );
-            })}
-          </NativeSelect>
+        <label htmlFor={selectId} className="shrink-0 text-xs font-semibold text-muted-foreground">{label}版本</label>
+        <div className="min-w-0 max-w-2xl flex-1">
+          <Select value={selectedKey} onValueChange={val => onSelect(byKey.get(val) ?? null)}>
+            <SelectTrigger id={selectId} className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {reports.map(r => {
+                const key = reportKey(r);
+                return (
+                  <SelectItem key={key} value={key}>
+                    {optionText(r, currentKeySet.has(key))}
+                  </SelectItem>
+                );
+              })}
+            </SelectContent>
+          </Select>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button type="button" size="sm" variant="outline" disabled={!olderReport} onClick={() => olderReport && onSelect(olderReport)}>
-          上一版
+      {isHistorical && (
+        <Button
+          type="button"
+          size="sm"
+          variant="default"
+          onClick={() => (onResetCurrent ? onResetCurrent() : onSelect(null))}
+        >
+          返回当前版本
         </Button>
-        <Button type="button" size="sm" variant="outline" disabled={!newerReport} onClick={() => newerReport && onSelect(newerReport)}>
-          下一版
-        </Button>
-        {isHistorical && (
-          <Button
-            type="button"
-            size="sm"
-            variant="default"
-            onClick={() => (onResetCurrent ? onResetCurrent() : onSelect(null))}
-          >
-            返回当前版本
-          </Button>
-        )}
-      </div>
+      )}
     </div>
   );
 }

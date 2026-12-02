@@ -3,7 +3,7 @@ import { Play, Refresh as RefreshCw, Sliders, Undo, Warning as AlertTriangle } f
 import { Button } from "@/web/shared/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/web/shared/ui/dialog";
 import { Input } from "@/web/shared/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/web/shared/ui/native-select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { Switch } from "@/web/shared/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
@@ -145,7 +145,15 @@ function clampFloat(raw: string, fallback: number, min: number, max: number): nu
 type AdminReportRow = CapitalFlowAdminStatus["reports"][number];
 
 /** 资金面六维数据源监控、Harness 配置与研判版本控制台。 */
-export function CapitalFlowAdmin({ onUnauthorized, onAuthenticated }: { onUnauthorized: () => void; onAuthenticated: () => void }) {
+export function CapitalFlowAdmin({
+  onUnauthorized,
+  onAuthenticated,
+  onMutated,
+}: {
+  onUnauthorized: () => void;
+  onAuthenticated: () => void;
+  onMutated?: () => void;
+}) {
   const [tab, setTab] = useState("telemetry");
   const [status, setStatus] = useState<CapitalFlowAdminStatus | null>(null);
   const [harnessRecord, setHarnessRecord] = useState<CapitalFlowHarnessConfigRecord | null>(null);
@@ -153,14 +161,14 @@ export function CapitalFlowAdmin({ onUnauthorized, onAuthenticated }: { onUnauth
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const callbacks = useRef({ onUnauthorized, onAuthenticated });
+  const callbacks = useRef({ onUnauthorized, onAuthenticated, onMutated });
 
   useEffect(() => {
-    callbacks.current = { onUnauthorized, onAuthenticated };
-  }, [onUnauthorized, onAuthenticated]);
+    callbacks.current = { onUnauthorized, onAuthenticated, onMutated };
+  }, [onUnauthorized, onAuthenticated, onMutated]);
 
   const fail = (err: unknown) => {
-    if (err instanceof AdminApiError && err.status === 401) {
+    if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) {
       callbacks.current.onUnauthorized();
     } else {
       setError(err instanceof Error ? err.message : "操作失败");
@@ -257,7 +265,7 @@ export function CapitalFlowAdmin({ onUnauthorized, onAuthenticated }: { onUnauth
 
       {status && (
         <Tabs value={tab} onValueChange={setTab} className="gap-5">
-          <TabsList className="w-full justify-start overflow-x-auto sm:w-fit">
+          <TabsList className="w-full justify-start overflow-x-auto overflow-y-hidden no-scrollbar sm:w-fit">
             <TabsTrigger value="telemetry">六维数据源健康与同步台</TabsTrigger>
             <TabsTrigger value="harness">Harness 参数与联网白名单控制台</TabsTrigger>
             <TabsTrigger value="runs">自动研判与版本管理台</TabsTrigger>
@@ -268,7 +276,7 @@ export function CapitalFlowAdmin({ onUnauthorized, onAuthenticated }: { onUnauth
               status={status}
               busy={busy}
               setBusy={setBusy}
-              onSuccess={msg => { setError(""); setNotice(msg); setRefresh(n => n + 1); }}
+              onSuccess={msg => { setError(""); setNotice(msg); setRefresh(n => n + 1); callbacks.current.onMutated?.(); }}
               onError={err => { setNotice(""); fail(err); }}
             />
           </TabsContent>
@@ -285,6 +293,7 @@ export function CapitalFlowAdmin({ onUnauthorized, onAuthenticated }: { onUnauth
                   setError("");
                   setNotice(`已保存为 Harness v${saved.version}`);
                   setRefresh(n => n + 1);
+                  callbacks.current.onMutated?.();
                 }}
                 onError={err => { setNotice(""); fail(err); }}
               />
@@ -296,7 +305,7 @@ export function CapitalFlowAdmin({ onUnauthorized, onAuthenticated }: { onUnauth
               status={status}
               busy={busy}
               setBusy={setBusy}
-              onSuccess={msg => { setError(""); setNotice(msg); setRefresh(n => n + 1); }}
+              onSuccess={msg => { setError(""); setNotice(msg); setRefresh(n => n + 1); callbacks.current.onMutated?.(); }}
               onError={err => { setNotice(""); fail(err); }}
             />
           </TabsContent>
@@ -689,18 +698,22 @@ function HarnessPanel({
       <div className="grid gap-6 lg:grid-cols-2">
         <fieldset className="flex flex-col gap-4 rounded-lg border p-4">
           <legend className="px-1 text-sm font-semibold">舞台版式与预算 (Layout & Style)</legend>
-          <label className="flex flex-col gap-1.5 text-sm font-medium">
-            版式预设 (stylePreset)
-            <NativeSelect
-              className="w-full"
+          <div className="flex flex-col gap-1.5 text-sm font-medium">
+            <span>版式预设 (stylePreset)</span>
+            <Select
               value={draft.stylePreset}
-              onChange={e => setDraft(d => ({ ...d, stylePreset: e.target.value as CapitalFlowStylePreset }))}
+              onValueChange={value => setDraft(d => ({ ...d, stylePreset: value as CapitalFlowStylePreset }))}
             >
-              {STYLE_PRESETS.map(p => (
-                <NativeSelectOption key={p.value} value={p.value}>{p.label}</NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </label>
+              <SelectTrigger aria-label="版式预设" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {STYLE_PRESETS.map(p => (
+                  <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <label className="flex flex-col gap-1 text-xs font-medium">
               最少区块 (minBlocks)
@@ -864,17 +877,22 @@ function HarnessPanel({
               />
               开启自动发布 (autoPublishEnabled)
             </label>
-            <label className="flex items-center gap-2 text-xs font-medium">
-              定投节奏
-              <NativeSelect
+            <div className="flex items-center gap-2 text-xs font-medium">
+              <span>定投节奏</span>
+              <Select
                 value={draft.publishing.scheduleCadence}
-                onChange={e => setDraft(d => ({ ...d, publishing: { ...d.publishing, scheduleCadence: e.target.value as CapitalFlowHarnessConfig["publishing"]["scheduleCadence"] } }))}
+                onValueChange={value => setDraft(d => ({ ...d, publishing: { ...d.publishing, scheduleCadence: value as CapitalFlowHarnessConfig["publishing"]["scheduleCadence"] } }))}
               >
-                {CADENCE_OPTIONS.map(opt => (
-                  <NativeSelectOption key={opt.value} value={opt.value}>{opt.label}</NativeSelectOption>
-                ))}
-              </NativeSelect>
-            </label>
+                <SelectTrigger aria-label="定投节奏" className="w-44">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {CADENCE_OPTIONS.map(opt => (
+                    <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             <label className="flex items-center gap-1.5 text-xs font-medium">
               冷却时间 (小时)
               <Input className="w-20" type="number" min={1} max={336} value={draft.publishing.cooldownHours}
@@ -1030,24 +1048,34 @@ function RunsAndVersionsPanel({
             报告 ID (reportId)
             <Input value={reportId} onChange={e => setReportId(e.target.value)} required />
           </label>
-          <label className="flex flex-col gap-1 text-xs font-medium">
-            语言
-            <NativeSelect className="w-full" value={language} onChange={e => setLanguage(e.target.value as "zh-CN" | "en")}>
-              <NativeSelectOption value="zh-CN">中文 (zh-CN)</NativeSelectOption>
-              <NativeSelectOption value="en">English (en)</NativeSelectOption>
-            </NativeSelect>
-          </label>
+          <div className="flex flex-col gap-1 text-xs font-medium">
+            <span>语言</span>
+            <Select value={language} onValueChange={value => setLanguage(value as "zh-CN" | "en")}>
+              <SelectTrigger aria-label="研判语言" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="zh-CN">中文 (zh-CN)</SelectItem>
+                <SelectItem value="en">English (en)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
           <label className="flex flex-col gap-1 text-xs font-medium">
             模型
             <Input value={model} onChange={e => setModel(e.target.value)} required />
           </label>
-          <label className="flex flex-col gap-1 text-xs font-medium">
-            推理强度
-            <NativeSelect className="w-full" value={effort} onChange={e => setEffort(e.target.value as "high" | "max")}>
-              <NativeSelectOption value="high">高 (high)</NativeSelectOption>
-              <NativeSelectOption value="max">最高 (max)</NativeSelectOption>
-            </NativeSelect>
-          </label>
+          <div className="flex flex-col gap-1 text-xs font-medium">
+            <span>推理强度</span>
+            <Select value={effort} onValueChange={value => setEffort(value as "high" | "max")}>
+              <SelectTrigger aria-label="推理强度" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="high">高 (high)</SelectItem>
+                <SelectItem value="max">最高 (max)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
         <label className="flex flex-col gap-1 text-xs font-medium">
           补充研判指令（可选，至少 10 字符生效）

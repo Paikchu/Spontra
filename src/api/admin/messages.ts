@@ -1,4 +1,4 @@
-import type { AdminMessage, AdminMessages } from './types/admin-messages.ts';
+import type { AdminMessage, AdminMessages, MarketAlert } from './types/admin-messages.ts';
 import type { Feature } from '../../foundation/policy/features-contract.ts';
 import { layersAbove } from '../../foundation/policy/features-runtime.ts';
 import type { EventMessage } from '../../pipeline/messages.ts';
@@ -70,12 +70,41 @@ export async function latestOutcomes(db: D1Database): Promise<Map<string, Pick<A
 }
 
 export async function listMessages(db: D1Database): Promise<AdminMessages> {
-  const [rows, unread] = await Promise.all([
+  const cutoff = new Date(Date.now() - RETENTION_MS).toISOString();
+  type MarketAlertRow = {
+    id: string; reportType: string | null; reportId: string; industryId: string | null;
+    state: string; versionState: string | null; version: string | null; detail: string | null; updatedAt: string;
+  };
+  const [rows, unread, marketRows] = await Promise.all([
     db.prepare(`SELECT id, ticker, feature, outcome, detail, count, created_at createdAt, updated_at updatedAt, read_at readAt FROM admin_messages
       ORDER BY read_at IS NOT NULL, updated_at DESC LIMIT ?`).bind(LIST_LIMIT).all<AdminMessage>(),
     db.prepare('SELECT count(*) n FROM admin_messages WHERE read_at IS NULL').bind().first<{ n: number }>(),
+    db.prepare(`SELECT r.run_id AS id, json_extract(r.params_json, '$.type') AS reportType, r.report_id AS reportId,
+      json_extract(r.params_json, '$.scope.industryId') AS industryId, r.state AS state, v.state AS versionState,
+      r.result_version AS version, r.error AS detail, r.updated_at AS updatedAt
+      FROM public_research_runs r
+      LEFT JOIN public_research_versions v ON v.report_id = r.report_id AND v.version = r.result_version
+      WHERE r.updated_at >= ? AND (
+        r.state IN ('failed', 'review_failed')
+        OR (json_extract(r.params_json, '$.type') = 'industry' AND r.result_version IS NOT NULL AND v.state IN ('draft', 'reviewed') AND v.published_at IS NULL)
+      )
+      ORDER BY r.updated_at DESC LIMIT 30`).bind(cutoff).all<MarketAlertRow>().catch(() => ({ results: [] })),
   ]);
-  return { messages: rows.results, unread: unread?.n ?? 0 };
+  const marketAlerts: MarketAlert[] = marketRows.results.flatMap(r => {
+    if (r.reportType !== 'macro' && r.reportType !== 'industry' && r.reportType !== 'capital-flow') return [];
+    return [{
+      id: r.id,
+      reportType: r.reportType,
+      reportId: r.reportId,
+      industryId: r.industryId,
+      kind: (r.state === 'failed' || r.state === 'review_failed') ? 'failed' : r.versionState === 'reviewed' ? 'ready_to_publish' : 'pending_review',
+      state: r.state,
+      version: r.version,
+      detail: r.detail,
+      updatedAt: r.updatedAt,
+    }];
+  });
+  return { messages: rows.results, unread: unread?.n ?? 0, marketAlerts };
 }
 
 /** Marks entries read: the ones named, or every unread one. */

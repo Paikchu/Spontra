@@ -1,4 +1,5 @@
 import { Button } from "@/web/shared/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { FinancialStatementsInspector } from "./financial-statements-inspector";
 import { useEffect, useRef, useState } from "react";
 import { Check, ArrowDown2 as ChevronDown, Database, SearchNormal as FileSearch, History, Refresh as LoaderCircle, Refresh as RefreshCw, Xmark as X } from "reicon-react";
@@ -27,7 +28,17 @@ const filingLabel = (filing: Filing) => `${filing.filedAt} · ${filing.form}${fi
 const activeStatuses = new Set(["queued", "running", "cancel_requested"]);
 function storage(): Storage | undefined { try { return window.sessionStorage; } catch { return undefined; } }
 
-export function FinancialMaintenance({ onUnauthorized, onAuthenticated, companyTicker }: { onUnauthorized: () => void; onAuthenticated: () => void; companyTicker: string }) {
+export function FinancialMaintenance({
+  onUnauthorized,
+  onAuthenticated,
+  onMutated,
+  companyTicker,
+}: {
+  onUnauthorized: () => void;
+  onAuthenticated: () => void;
+  onMutated?: () => void;
+  companyTicker: string;
+}) {
   const [list, setList] = useState<FinancialMaintenanceCompanyList | null>(null);
   const [ticker, setTicker] = useState(companyTicker);
   const [detail, setDetail] = useState<FinancialMaintenanceCompanyDetail | null>(null);
@@ -120,6 +131,7 @@ export function FinancialMaintenance({ onUnauthorized, onAuthenticated, companyT
       else setDetail(previous => previous ? { ...previous, tasks: [result.task, ...previous.tasks.filter(task => task.id !== result.task.id)] } : previous);
       setNotice(result.reused ? "更新进行中" : "更新已开始");
       setRefresh(value => value + 1); setListRefresh(value => value + 1);
+      onMutated?.();
     } catch (err) {
       if (!mounted.current) return;
       if (err instanceof AdminApiError && err.status === 401) unauthorized.current();
@@ -144,6 +156,7 @@ export function FinancialMaintenance({ onUnauthorized, onAuthenticated, companyT
       setDetail(previous => previous ? { ...previous, tasks: previous.tasks.map(item => item.id === task.id ? result.task : item) } : previous);
       setNotice(result.task.status === "cancelled" ? "已停止" : "停止中");
       setRefresh(value => value + 1);
+      onMutated?.();
     } catch (err) {
       if (!mounted.current) return;
       if (err instanceof AdminApiError && err.status === 401) unauthorized.current();
@@ -171,7 +184,7 @@ export function FinancialMaintenance({ onUnauthorized, onAuthenticated, companyT
             </div>
           </header>
           <FinancialStatementsInspector key={`statements:${ticker}`} ticker={ticker} documents={detail.documents} onUnauthorized={() => unauthorized.current()} onRequestUpdate={activeTask || mutation ? undefined : () => setOperation({ ticker, action: "extract" })} />
-          {filings.length > 0 && <div className="fm-reread"><label htmlFor="fm-reread-filing">重新读取单份报告</label><select id="fm-reread-filing" value={rereadFiling?.accession ?? ""} onChange={event => setRereadAccession(event.target.value)}>{filings.map(filing => <option key={filing.accession} value={filing.accession}>{filingLabel(filing)}</option>)}</select><button className="fm-button" disabled={!!mutation || !!activeTask || !rereadFiling} onClick={() => rereadFiling && setOperation({ ticker, action: "reread", accessionNumber: rereadFiling.accession })}><RefreshCw size={18} strokeWidth={1.5} />重新读取</button></div>}
+          {filings.length > 0 && <div className="fm-reread"><label htmlFor="fm-reread-filing">重新读取单份报告</label><Select value={rereadFiling?.accession ?? ""} onValueChange={setRereadAccession}><SelectTrigger id="fm-reread-filing" className="min-w-0 max-w-md"><SelectValue /></SelectTrigger><SelectContent>{filings.map(filing => <SelectItem key={filing.accession} value={filing.accession}>{filingLabel(filing)}</SelectItem>)}</SelectContent></Select><button className="fm-button" disabled={!!mutation || !!activeTask || !rereadFiling} onClick={() => rereadFiling && setOperation({ ticker, action: "reread", accessionNumber: rereadFiling.accession })}><RefreshCw size={18} strokeWidth={1.5} />重新读取</button></div>}
           <details className="fm-summary" key={`summary:${ticker}`}><summary><span>季度摘要</span><ChevronDown size={18} strokeWidth={1.5} /></summary><FinancialQuarterSummary periods={detail.periods} /></details>
           {canAnalyze && <div className="fm-analysis-action"><button className="ra-text-button" disabled={!!mutation || !!activeTask} onClick={() => setOperation({ ticker, action: "analyze" })}><FileSearch size={18} strokeWidth={1.5} />生成财报分析</button></div>}
           <FinancialUpdateHistory open={historyOpen} onClose={() => setHistoryOpen(false)} tasks={detail.tasks} ticker={ticker} busy={!!mutation} hasActiveTask={!!activeTask} onRetry={task => setOperation({ ticker, action: "retry", retryTaskId: task.id })} onCancel={task => void cancelTask(task)} />

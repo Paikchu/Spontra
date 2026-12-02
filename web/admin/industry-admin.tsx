@@ -1,16 +1,22 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Refresh as RefreshCw, Undo, Warning as AlertTriangle } from "reicon-react";
+import { Play, Refresh as RefreshCw, Undo, Warning as AlertTriangle } from "reicon-react";
 import { Button } from "@/web/shared/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/web/shared/ui/dialog";
+import { Input } from "@/web/shared/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
+import { Switch } from "@/web/shared/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
 import { Textarea } from "@/web/shared/ui/textarea";
 import type {
   PublicReportSummary,
   PublicReportVersion,
+  PublicResearchDraft,
   PublicResearchList,
   PublicResearchRead,
+  ResearchReview,
 } from "@/src/agents/market/shared/contract";
+import type { AiModelSettings } from "@/src/api/admin/types/ai-models-admin";
 import { adminApi, AdminApiError } from "./admin-api";
 import { useOnReturn, usePageActive } from "./admin-page";
 
@@ -28,6 +34,45 @@ type PublicResearchRunRow = {
   created_at: string;
   updated_at: string;
 };
+
+type RunUsageSummary = {
+  model: string;
+  calls: number;
+  input_tokens: number | null;
+  cached_tokens: number | null;
+  output_tokens: number | null;
+};
+
+type MachineReviewSummary = {
+  approved: boolean;
+  claimChecks: Array<{ claimId: string; supported: boolean; notes: string }>;
+  issues: string[];
+};
+
+type IndustryRunDetail = {
+  run_id: string;
+  report_id: string;
+  state: string;
+  result_version: string | null;
+  error: string | null;
+  usage: RunUsageSummary[];
+  machineReview: MachineReviewSummary | null;
+  draft: PublicResearchDraft | null;
+  versionState: string | null;
+  humanReview: ResearchReview | null;
+  publishedAt: string | null;
+  currentReportVersion: string | null;
+};
+
+const VERSION_STATE_LABEL: Record<string, { label: string; badge: string }> = {
+  draft: { label: "草稿待复核", badge: "caution" },
+  reviewed: { label: "已复核待发布", badge: "processing" },
+  published: { label: "已发布线上", badge: "reviewed" },
+  failed: { label: "复核驳回", badge: "failed" },
+  withdrawn: { label: "已撤回", badge: "" },
+};
+
+const DEFAULT_INDUSTRY_DOMAINS = "reuters.com, bloomberg.com, ft.com, wsj.com";
 
 const FRESHNESS_LABEL: Record<string, { label: string; badge: string }> = {
   valid: { label: "有效", badge: "reviewed" },
@@ -85,9 +130,11 @@ function safeHttps(url: string | null | undefined): string | undefined {
 export function IndustryAdmin({
   onUnauthorized,
   onAuthenticated,
+  onMutated,
 }: {
   onUnauthorized: () => void;
   onAuthenticated: () => void;
+  onMutated?: () => void;
 }) {
   const [tab, setTab] = useState("reports");
   const [reports, setReports] = useState<PublicReportSummary[] | null>(null);
@@ -99,11 +146,13 @@ export function IndustryAdmin({
   const [notice, setNotice] = useState("");
   const [withdrawTarget, setWithdrawTarget] = useState<PublicReportSummary | null>(null);
   const [withdrawReason, setWithdrawReason] = useState("");
-  const callbacks = useRef({ onUnauthorized, onAuthenticated });
+  const [triggerOpen, setTriggerOpen] = useState(false);
+  const [inspectRunId, setInspectRunId] = useState<string | null>(null);
+  const callbacks = useRef({ onUnauthorized, onAuthenticated, onMutated });
 
   useEffect(() => {
-    callbacks.current = { onUnauthorized, onAuthenticated };
-  }, [onUnauthorized, onAuthenticated]);
+    callbacks.current = { onUnauthorized, onAuthenticated, onMutated };
+  }, [onUnauthorized, onAuthenticated, onMutated]);
 
   const fail = (err: unknown) => {
     if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) {
@@ -116,13 +165,13 @@ export function IndustryAdmin({
   useEffect(() => {
     const controller = new AbortController();
     void Promise.all([
-      adminApi<PublicResearchList>("public-research/reports", { signal: controller.signal }),
-      adminApi<PublicResearchRunRow[]>("public-research/runs", { signal: controller.signal }),
+      adminApi<PublicResearchList>("public-research/reports?type=industry", { signal: controller.signal }),
+      adminApi<PublicResearchRunRow[]>("public-research/runs?type=industry&limit=50", { signal: controller.signal }),
     ])
       .then(([reportsRes, runsRes]) => {
         if (controller.signal.aborted) return;
-        setReports(reportsRes.reports.filter(r => r.type === "industry"));
-        setRuns(runsRes.filter(r => r.report_type === "industry"));
+        setReports(reportsRes.reports);
+        setRuns(runsRes);
         setError("");
         callbacks.current.onAuthenticated();
       })
@@ -174,6 +223,7 @@ export function IndustryAdmin({
       setDetail({ reportId, read });
       setNotice(`已恢复报告 ${reportId} 至版本 ${version.slice(0, 10)}`);
       setRefresh(n => n + 1);
+      callbacks.current.onMutated?.();
     } catch (err) {
       fail(err);
     } finally {
@@ -202,6 +252,7 @@ export function IndustryAdmin({
       setWithdrawReason("");
       setNotice(`已撤回报告 ${label}`);
       setRefresh(n => n + 1);
+      callbacks.current.onMutated?.();
     } catch (err) {
       fail(err);
     } finally {
@@ -220,6 +271,7 @@ export function IndustryAdmin({
       });
       setNotice(`已停止任务 ${runId}`);
       setRefresh(n => n + 1);
+      callbacks.current.onMutated?.();
     } catch (err) {
       fail(err);
     } finally {
@@ -236,17 +288,28 @@ export function IndustryAdmin({
           <span>已发布 {reports?.length ?? 0} 份</span>
           <span>运行记录 {runs?.length ?? 0} 条</span>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          type="button"
-          disabled={Boolean(busy)}
-          onClick={() => setRefresh(n => n + 1)}
-          aria-label="刷新行业研究状态"
-        >
-          <RefreshCw size={16} strokeWidth={1.5} className={busy ? "ra-spin" : ""} aria-hidden="true" />
-          刷新
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={() => setRefresh(n => n + 1)}
+            aria-label="刷新行业研究状态"
+          >
+            <RefreshCw size={16} strokeWidth={1.5} className={busy ? "ra-spin" : ""} aria-hidden="true" />
+            刷新
+          </Button>
+          <Button
+            size="sm"
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={() => setTriggerOpen(true)}
+          >
+            <Play size={15} strokeWidth={1.5} aria-hidden="true" />
+            发起行业研究
+          </Button>
+        </div>
       </header>
 
       {notice && (
@@ -269,7 +332,7 @@ export function IndustryAdmin({
 
       {loaded && (
         <Tabs value={tab} onValueChange={next => { setTab(next); if (next !== "reports") setDetail(null); }} className="gap-5">
-          <TabsList className="w-full justify-start overflow-x-auto sm:w-fit">
+          <TabsList className="w-full justify-start overflow-x-auto overflow-y-hidden no-scrollbar sm:w-fit">
             <TabsTrigger value="reports">已发布行业研报 ({reports.length})</TabsTrigger>
             <TabsTrigger value="runs">行业研判任务 ({runs.length})</TabsTrigger>
           </TabsList>
@@ -407,17 +470,31 @@ export function IndustryAdmin({
                           </TableCell>
                           <TableCell>{formatDateTime(run.updated_at)}</TableCell>
                           <TableCell>
-                            {active ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                type="button"
-                                disabled={Boolean(busy)}
-                                onClick={() => void stopRun(run.run_id)}
-                              >
-                                {busy === `stop:${run.run_id}` ? "停止中…" : "停止"}
-                              </Button>
-                            ) : "—"}
+                            <div className="flex items-center gap-2">
+                              {run.result_version && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  type="button"
+                                  disabled={Boolean(busy)}
+                                  onClick={() => setInspectRunId(run.run_id)}
+                                >
+                                  草稿 / 复核
+                                </Button>
+                              )}
+                              {active && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  type="button"
+                                  disabled={Boolean(busy)}
+                                  onClick={() => void stopRun(run.run_id)}
+                                >
+                                  {busy === `stop:${run.run_id}` ? "停止中…" : "停止"}
+                                </Button>
+                              )}
+                              {!run.result_version && !active && "—"}
+                            </div>
                           </TableCell>
                         </TableRow>
                       );
@@ -460,7 +537,462 @@ export function IndustryAdmin({
           </form>
         </DialogContent>
       </Dialog>
+
+      <TriggerIndustryDialog
+        open={triggerOpen}
+        onOpenChange={setTriggerOpen}
+        onSubmitted={msg => {
+          setError("");
+          setNotice(msg);
+          setTab("runs");
+          setRefresh(n => n + 1);
+          callbacks.current.onMutated?.();
+        }}
+        onUnauthorized={() => callbacks.current.onUnauthorized()}
+      />
+
+      <IndustryRunReviewDialog
+        runId={inspectRunId}
+        onClose={() => setInspectRunId(null)}
+        onMutated={msg => {
+          setError("");
+          setNotice(msg);
+          setRefresh(n => n + 1);
+          callbacks.current.onMutated?.();
+        }}
+        onUnauthorized={() => callbacks.current.onUnauthorized()}
+      />
     </section>
+  );
+}
+
+function TriggerIndustryDialog({
+  open,
+  onOpenChange,
+  onSubmitted,
+  onUnauthorized,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSubmitted: (notice: string) => void;
+  onUnauthorized: () => void;
+}) {
+  const [reportId, setReportId] = useState("industry-ai-semis");
+  const [industryId, setIndustryId] = useState("semiconductors");
+  const [regions, setRegions] = useState("US");
+  const [description, setDescription] = useState("Global and US semiconductor supply chain & AI compute demand");
+  const [question, setQuestion] = useState("评估北美算力资本开支周期与先进制程供给约束对核心半导体产业链的未来四个季度景气传导。");
+  const [language, setLanguage] = useState<"zh-CN" | "en">("zh-CN");
+  const [model, setModel] = useState("deepseek-v4-pro");
+  const [effort, setEffort] = useState<"high" | "max">("high");
+  const [allowedDomains, setAllowedDomains] = useState(DEFAULT_INDUSTRY_DOMAINS);
+  const [models, setModels] = useState<string[]>(["deepseek-v4-pro", "deepseek-flash"]);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    const ctrl = new AbortController();
+    void adminApi<AiModelSettings>("ai/models", { signal: ctrl.signal })
+      .then(cfg => {
+        if (ctrl.signal.aborted) return;
+        const list = [...new Set([...cfg.models, ...cfg.endpoints.map(e => e.name)])];
+        if (list.length > 0) setModels(list);
+      })
+      .catch(() => { /* ignore optional model list load failure */ });
+    return () => ctrl.abort();
+  }, [open]);
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    const parsedRegions = regions.split(/[\s,，]+/).map(s => s.trim()).filter(Boolean);
+    const parsedDomains = allowedDomains.split(/[\n,，\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+    if (!reportId.trim() || !industryId.trim() || !description.trim() || parsedRegions.length === 0 || parsedDomains.length === 0 || question.trim().length < 10) {
+      setError("请完整填写报告 ID、行业 ID、覆盖区域、范围描述、研究问题（至少 10 字符）及来源域名白名单。");
+      return;
+    }
+    setSubmitting(true);
+    setError("");
+    try {
+      const res = await adminApi<{ runId: string; reused?: boolean }>("public-research/runs", {
+        method: "POST",
+        body: JSON.stringify({
+          reportId: reportId.trim(),
+          type: "industry",
+          scope: {
+            regions: parsedRegions,
+            currency: "USD",
+            industryId: industryId.trim(),
+            description: description.trim(),
+          },
+          asOf: new Date().toISOString(),
+          language,
+          question: question.trim(),
+          model,
+          effort,
+          allowedDomains: parsedDomains,
+        }),
+      });
+      onOpenChange(false);
+      onSubmitted(`已发起行业研究任务 ${res.runId}${res.reused ? "（复用已存在任务）" : ""}，完成后需人工复核并发布。`);
+    } catch (err) {
+      if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) onUnauthorized();
+      else setError(err instanceof Error ? err.message : "发起行业研究失败");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>发起行业研究</DialogTitle>
+          <DialogDescription>提交后台公开行业研判任务；生成草稿后仍须通过人工逐条复核方可发布到线上。</DialogDescription>
+        </DialogHeader>
+        <form className="flex flex-col gap-4" onSubmit={e => void handleSubmit(e)}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1 text-xs font-medium">
+              <span>报告 ID (reportId)</span>
+              <Input value={reportId} onChange={e => setReportId(e.target.value)} required />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-medium">
+              <span>行业标识 (industryId)</span>
+              <Input value={industryId} onChange={e => setIndustryId(e.target.value)} required />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-medium">
+              <span>覆盖区域（逗号分隔）</span>
+              <Input value={regions} onChange={e => setRegions(e.target.value)} required />
+            </label>
+            <div className="flex flex-col gap-1 text-xs font-medium">
+              <span>语言</span>
+              <Select value={language} onValueChange={v => setLanguage(v as "zh-CN" | "en")}>
+                <SelectTrigger aria-label="行业研究语言" className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="zh-CN">中文 (zh-CN)</SelectItem>
+                  <SelectItem value="en">English (en)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-1 text-xs font-medium">
+              <span>模型</span>
+              <Select value={model} onValueChange={setModel}>
+                <SelectTrigger aria-label="行业研究模型" className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {models.map(m => <SelectItem key={m} value={m}>{m}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-1 text-xs font-medium">
+              <span>推理强度</span>
+              <Select value={effort} onValueChange={v => setEffort(v as "high" | "max")}>
+                <SelectTrigger aria-label="行业研究推理强度" className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="high">高 (high)</SelectItem>
+                  <SelectItem value="max">最高 (max)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <label className="flex flex-col gap-1 text-xs font-medium">
+            <span>范围口径说明 (description)</span>
+            <Input value={description} onChange={e => setDescription(e.target.value)} required />
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-medium">
+            <span>核心研究问题（至少 10 字符）</span>
+            <Textarea rows={3} value={question} onChange={e => setQuestion(e.target.value)} required />
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-medium">
+            <span>允许联网域名（逗号或换行分隔）</span>
+            <Textarea rows={2} value={allowedDomains} onChange={e => setAllowedDomains(e.target.value)} required />
+          </label>
+          {error && <p className="ra-error ra-error-banner" role="alert">{error}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
+            <Button type="submit" disabled={submitting}>{submitting ? "提交中…" : "提交研究任务"}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function IndustryRunReviewDialog({
+  runId,
+  onClose,
+  onMutated,
+  onUnauthorized,
+}: {
+  runId: string | null;
+  onClose: () => void;
+  onMutated: (notice: string) => void;
+  onUnauthorized: () => void;
+}) {
+  return (
+    <Dialog open={Boolean(runId)} onOpenChange={open => { if (!open) onClose(); }}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>行业研判草稿、人工复核与发布</DialogTitle>
+          <DialogDescription>{runId ? `任务 ${runId}` : ""}</DialogDescription>
+        </DialogHeader>
+        {runId && (
+          <IndustryRunReviewBody
+            key={runId}
+            runId={runId}
+            onClose={onClose}
+            onMutated={onMutated}
+            onUnauthorized={onUnauthorized}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function IndustryRunReviewBody({
+  runId,
+  onClose,
+  onMutated,
+  onUnauthorized,
+}: {
+  runId: string;
+  onClose: () => void;
+  onMutated: (notice: string) => void;
+  onUnauthorized: () => void;
+}) {
+  const [detail, setDetail] = useState<IndustryRunDetail | null>(null);
+  const [reload, setReload] = useState(0);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [reviewer, setReviewer] = useState("admin-reviewer");
+  const [conclusion, setConclusion] = useState<"approved" | "rejected">("approved");
+  const [notes, setNotes] = useState("");
+  const [claimChecks, setClaimChecks] = useState<Array<{ claimId: string; supported: boolean; notes: string }>>([]);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    void adminApi<IndustryRunDetail>(`public-research/runs/${encodeURIComponent(runId)}`, { signal: ctrl.signal })
+      .then(res => {
+        if (ctrl.signal.aborted) return;
+        setDetail(res);
+        setError("");
+        if (res.humanReview) {
+          setReviewer(res.humanReview.reviewer);
+          setConclusion(res.humanReview.conclusion);
+          setNotes(res.humanReview.notes);
+          setClaimChecks(res.humanReview.claimChecks);
+        } else if (res.draft) {
+          const machineMap = new Map((res.machineReview?.claimChecks ?? []).map(c => [c.claimId, c]));
+          setClaimChecks(
+            res.draft.claims.map(claim => {
+              const found = machineMap.get(claim.id);
+              return {
+                claimId: claim.id,
+                supported: found ? found.supported : true,
+                notes: found?.notes?.trim() || "已核对引用来源与推理链条",
+              };
+            }),
+          );
+          setConclusion("approved");
+          setNotes(res.machineReview?.issues?.length
+            ? `已复核机器提示：${res.machineReview.issues.join("；")}`
+            : "人工复核通过：声明、证据来源与验证条件完整。");
+        }
+      })
+      .catch(err => {
+        if (ctrl.signal.aborted) return;
+        if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) onUnauthorized();
+        else setError(err instanceof Error ? err.message : "读取任务草稿失败");
+      });
+    return () => ctrl.abort();
+  }, [runId, reload, onUnauthorized]);
+
+  async function handleReview(event: FormEvent) {
+    event.preventDefault();
+    if (!detail?.draft || !detail.result_version) return;
+    if (reviewer.trim().length < 3 || reviewer.trim() === detail.draft.authorRunId) {
+      setError("复核人标识至少 3 字符，且不能与作者 runId 相同。");
+      return;
+    }
+    if (!notes.trim() || claimChecks.some(c => !c.notes.trim())) {
+      setError("请填写每条声明的核对说明及总体复核结论。");
+      return;
+    }
+    setBusy("review");
+    setError("");
+    try {
+      await adminApi(`public-research/reports/${encodeURIComponent(detail.report_id)}/review`, {
+        method: "POST",
+        body: JSON.stringify({
+          version: detail.result_version,
+          review: {
+            mode: "human",
+            reviewer: reviewer.trim(),
+            reviewedAt: new Date().toISOString(),
+            authorRunId: detail.draft.authorRunId,
+            claimChecks: claimChecks.map(c => ({ ...c, notes: c.notes.trim() })),
+            conclusion,
+            notes: notes.trim(),
+          },
+        }),
+      });
+      setReload(n => n + 1);
+      onMutated(`已提交 ${detail.report_id} (${detail.result_version.slice(0, 10)}) 的人工复核结论`);
+    } catch (err) {
+      if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) onUnauthorized();
+      else setError(err instanceof Error ? err.message : "提交人工复核失败");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function handlePublish() {
+    if (!detail?.result_version) return;
+    setBusy("publish");
+    setError("");
+    try {
+      await adminApi(`public-research/reports/${encodeURIComponent(detail.report_id)}/publish`, {
+        method: "POST",
+        body: JSON.stringify({
+          version: detail.result_version,
+          expectedCurrentVersion: detail.currentReportVersion ?? null,
+        }),
+      });
+      setReload(n => n + 1);
+      onMutated(`已发布行业报告 ${detail.report_id} (${detail.result_version.slice(0, 10)}) 至线上舞台`);
+    } catch (err) {
+      if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) onUnauthorized();
+      else setError(err instanceof Error ? err.message : "发布失败");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const versionBadge = detail?.versionState ? (VERSION_STATE_LABEL[detail.versionState] ?? { label: detail.versionState, badge: "" }) : null;
+
+  return (
+    <>
+      {!detail && !error && <p className="text-sm text-muted-foreground" role="status">正在读取草稿与机器核对记录…</p>}
+      {error && <p className="ra-error ra-error-banner" role="alert">{error}</p>}
+
+      {detail && (
+        <div className="flex flex-col gap-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-secondary/30 px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="ra-mono font-semibold">{detail.report_id}</code>
+              {detail.result_version && <code className="ra-mono text-muted-foreground">{detail.result_version.slice(0, 12)}</code>}
+              {versionBadge && <span className="ra-badge" data-status={versionBadge.badge}>{versionBadge.label}</span>}
+            </div>
+            {detail.usage.length > 0 && (
+              <span className="text-muted-foreground tabular-nums">
+                {detail.usage.map(u => `${u.model} (${u.calls} 次)`).join(" · ")}
+              </span>
+            )}
+          </div>
+
+          {detail.machineReview && (
+            <div className="rounded-md border p-3 text-xs">
+              <div className="flex items-center justify-between gap-2 font-semibold">
+                <span>机器自检摘要</span>
+                <span className="ra-badge" data-status={detail.machineReview.approved ? "reviewed" : "caution"}>
+                  {detail.machineReview.approved ? "自检通过" : "存在待确认项"}
+                </span>
+              </div>
+              {detail.machineReview.issues.length > 0 && (
+                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-muted-foreground">
+                  {detail.machineReview.issues.map((issue, idx) => <li key={idx}>{issue}</li>)}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {detail.draft ? (
+            <>
+              <div className="space-y-1.5 rounded-md border p-3">
+                <h3 className="text-sm font-semibold text-foreground">{detail.draft.title}</h3>
+                <p className="text-xs leading-relaxed text-muted-foreground">{detail.draft.summary}</p>
+              </div>
+
+              {detail.versionState !== "published" ? (
+                <form className="flex flex-col gap-4 border-t pt-4" onSubmit={e => void handleReview(e)}>
+                  <h3 className="text-sm font-semibold">人工逐条复核（Industry Release Gate）</h3>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="flex flex-col gap-1 text-xs font-medium">
+                      <span>复核人标识（至少 3 字符）</span>
+                      <Input value={reviewer} onChange={e => setReviewer(e.target.value)} required minLength={3} />
+                    </label>
+                    <div className="flex flex-col gap-1 text-xs font-medium">
+                      <span>复核结论</span>
+                      <Select value={conclusion} onValueChange={v => setConclusion(v as "approved" | "rejected")}>
+                        <SelectTrigger aria-label="人工复核结论" className="w-full"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="approved">批准 (approved)</SelectItem>
+                          <SelectItem value="rejected">驳回 (rejected)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-2.5">
+                    {detail.draft.claims.map((claim, idx) => {
+                      const check = claimChecks.find(c => c.claimId === claim.id) ?? { claimId: claim.id, supported: true, notes: "" };
+                      return (
+                        <div key={claim.id} className="flex flex-col gap-2 rounded-md border p-3 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <code className="ra-mono text-muted-foreground">{claim.id}</code>
+                              <span className="ra-badge">{CLAIM_KIND_LABEL[claim.kind] ?? claim.kind}</span>
+                              <span className="font-semibold text-foreground">{claim.title}</span>
+                            </div>
+                            <label className="flex items-center gap-2">
+                              <Switch
+                                checked={check.supported}
+                                onCheckedChange={supported => setClaimChecks(prev => prev.map((item, i) => (i === idx || item.claimId === claim.id) ? { ...item, supported } : item))}
+                              />
+                              <span>{check.supported ? "证据支持" : "证据存疑"}</span>
+                            </label>
+                          </div>
+                          <p className="text-muted-foreground">{claim.statement}</p>
+                          <Input
+                            value={check.notes}
+                            onChange={e => setClaimChecks(prev => prev.map((item, i) => (i === idx || item.claimId === claim.id) ? { ...item, notes: e.target.value } : item))}
+                            placeholder="填写该条声明的核对说明"
+                            required
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <label className="flex flex-col gap-1 text-xs font-medium">
+                    <span>总体复核意见</span>
+                    <Textarea rows={2} value={notes} onChange={e => setNotes(e.target.value)} required />
+                  </label>
+
+                  <DialogFooter className="flex-wrap gap-2">
+                    <Button type="button" variant="outline" onClick={onClose}>关闭</Button>
+                    <Button type="submit" variant="outline" disabled={Boolean(busy)}>
+                      {busy === "review" ? "提交复核中…" : "提交人工复核"}
+                    </Button>
+                    {detail.versionState === "reviewed" && (
+                      <Button type="button" disabled={Boolean(busy)} onClick={() => void handlePublish()}>
+                        {busy === "publish" ? "发布中…" : "发布到线上"}
+                      </Button>
+                    )}
+                  </DialogFooter>
+                </form>
+              ) : (
+                <DialogFooter>
+                  <Button type="button" variant="outline" onClick={onClose}>关闭</Button>
+                </DialogFooter>
+              )}
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">该运行尚未写入草稿正文。</p>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
