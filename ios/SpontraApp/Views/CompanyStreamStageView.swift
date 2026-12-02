@@ -444,6 +444,7 @@ struct EarningsReportFullScreenView: View {
     @State private var statement: CompanyStatement = .profit
     @State private var selectedPeriodEnd: String?
     @State private var fallbackToLatest = false
+    @State private var showImpactSheet = false
 
     init(
         ticker: String,
@@ -527,6 +528,38 @@ struct EarningsReportFullScreenView: View {
                     .labelsHidden()
                     .frame(maxWidth: 220)
                     .sensoryFeedback(.selection, trigger: activeTab)
+                }
+
+                if activeTab == .report,
+                   let artifact = detail?.artifact,
+                   let chains = artifact.filingImpact?.chains,
+                   !chains.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            DesignTokens.selectionTick()
+                            showImpactSheet = true
+                        } label: {
+                            Text("传导链 \(chains.count)")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .frame(minHeight: 32)
+                                .background(DesignTokens.Colors.surfaceRaised, in: Capsule())
+                                .overlay(Capsule().strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1))
+                        }
+                        .accessibilityLabel("查看 \(chains.count) 条投资传导链")
+                    }
+                }
+            }
+            .sheet(isPresented: $showImpactSheet) {
+                if let artifact = detail?.artifact,
+                   let chains = artifact.filingImpact?.chains,
+                   !chains.isEmpty {
+                    FilingImpactChainsSheet(artifact: artifact, chains: chains)
+                        .presentationDetents([.medium, .large])
+                        .presentationDragIndicator(.visible)
+                        .presentationBackground(DesignTokens.Colors.surfaceRaised)
                 }
             }
         }
@@ -675,6 +708,22 @@ private struct FilingReportBodyView: View {
     let topPadding: CGFloat
     let bodyFontSize: CGFloat
 
+    @State private var jumpTargetBlock: String?
+    @State private var jumpNonce: Int = 0
+
+    private static let orderedSections: [(id: String, label: String)] = [
+        ("summary", "总览"),
+        ("highlights", "亮点"),
+        ("risks", "风险"),
+        ("versus-prior", "跨期"),
+        ("overlooked", "附注"),
+        ("what-to-watch", "追踪")
+    ]
+
+    private func availableSections(in html: String) -> [(id: String, label: String)] {
+        Self.orderedSections.filter { html.contains("data-block=\"\($0.id)\"") }
+    }
+
     var body: some View {
         if isLoadingArticle {
             VStack(spacing: 10) {
@@ -686,19 +735,61 @@ private struct FilingReportBodyView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let artifact = detail?.artifact, let html = artifact.html, !html.isEmpty {
             let sources = detail?.filing?.reportBundle?.sources ?? []
-            ArtifactWebView(
-                html: html,
-                css: artifact.css ?? "",
-                lang: artifact.lang ?? "zh-CN",
-                metaLine: item.metaLine,
-                edgarUrl: detail?.filing?.edgarUrl ?? item.edgarUrl,
-                sources: sources,
-                reportVersionNumber: detail?.filing?.reportBundle?.version,
-                isDark: colorScheme == .dark,
-                topPadding: topPadding,
-                bodyFontSize: bodyFontSize
-            )
-            .ignoresSafeArea(edges: .bottom)
+            let sections = availableSections(in: html)
+            VStack(spacing: 0) {
+                if sections.count >= 2 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(sections, id: \.id) { section in
+                                let selected = jumpTargetBlock == section.id
+                                Button {
+                                    DesignTokens.selectionTick()
+                                    jumpTargetBlock = section.id
+                                    jumpNonce += 1
+                                } label: {
+                                    Text(section.label)
+                                        .font(.caption.weight(selected ? .semibold : .medium))
+                                        .foregroundStyle(selected ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .frame(minHeight: 32)
+                                        .background(
+                                            selected ? DesignTokens.Colors.surfaceRaised : Color.clear,
+                                            in: Capsule()
+                                        )
+                                        .overlay(
+                                            Capsule().strokeBorder(selected ? DesignTokens.Colors.border : DesignTokens.Colors.hairline, lineWidth: 1)
+                                        )
+                                        .frame(minHeight: 40)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 4)
+                    }
+                    .background(DesignTokens.Colors.canvas)
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(DesignTokens.Colors.hairline).frame(height: 1)
+                    }
+                }
+                ArtifactWebView(
+                    html: html,
+                    css: artifact.css ?? "",
+                    lang: artifact.lang ?? "zh-CN",
+                    metaLine: item.metaLine,
+                    edgarUrl: detail?.filing?.edgarUrl ?? item.edgarUrl,
+                    sources: sources,
+                    reportVersionNumber: detail?.filing?.reportBundle?.version,
+                    isDark: colorScheme == .dark,
+                    topPadding: sections.count >= 2 ? max(8, topPadding - 4) : topPadding,
+                    bodyFontSize: bodyFontSize,
+                    jumpTargetBlock: jumpTargetBlock,
+                    jumpNonce: jumpNonce
+                )
+                .ignoresSafeArea(edges: .bottom)
+            }
         } else {
             fallbackScrollContent
         }
@@ -812,6 +903,8 @@ struct ArtifactWebView: UIViewRepresentable {
     let isDark: Bool
     let topPadding: CGFloat
     let bodyFontSize: CGFloat
+    var jumpTargetBlock: String? = nil
+    var jumpNonce: Int = 0
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -867,6 +960,7 @@ struct ArtifactWebView: UIViewRepresentable {
             topPadding: topPadding,
             bodyFontSize: bodyFontSize
         )
+        context.coordinator.jumpIfNeeded(webView: webView, blockId: jumpTargetBlock, nonce: jumpNonce)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
@@ -874,6 +968,7 @@ struct ArtifactWebView: UIViewRepresentable {
         private var lastIsDark: Bool?
         private var lastTopPadding: CGFloat?
         private var lastBodyFontSize: CGFloat?
+        private var lastJumpNonce: Int = 0
 
         func loadIfNeeded(
             webView: WKWebView,
@@ -923,6 +1018,14 @@ struct ArtifactWebView: UIViewRepresentable {
               document.documentElement.style.setProperty('--ios-body-size', '\(Int(bodyFontSize.rounded()))px');
             })();
             """
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+
+        func jumpIfNeeded(webView: WKWebView, blockId: String?, nonce: Int) {
+            guard nonce != lastJumpNonce, let blockId, !blockId.isEmpty else { return }
+            lastJumpNonce = nonce
+            let escaped = blockId.replacingOccurrences(of: "\"", with: "")
+            let js = "window.__spontraJumpToBlock && window.__spontraJumpToBlock(\"\(escaped)\");"
             webView.evaluateJavaScript(js, completionHandler: nil)
         }
 
@@ -1182,6 +1285,10 @@ struct ArtifactWebView: UIViewRepresentable {
           article[data-artifact] { container-type: inline-size; display: flex; flex-direction: column; gap: 24px; padding: 0 0 12px; }
           article[data-artifact] > section { min-width: 0; width: 100%; }
           article[data-artifact] > section + section { border-top: 1px solid var(--hairline); padding-top: 22px; }
+          article[data-artifact] > section[data-block="summary"] { padding-bottom: 4px; }
+          article[data-artifact] > section[data-block="summary"] > h2 { font: 650 20.5px/1.3 var(--sans); letter-spacing: -0.015em; margin-bottom: 12px; }
+          article[data-artifact] > section[data-block="summary"] + section { border-top-color: var(--border); padding-top: 24px; }
+          article[data-artifact] > section[data-block="overlooked"] > h2 { font-size: 16px; color: var(--foreground); }
           article[data-artifact] h2 { font: 600 19px/1.35 var(--sans); letter-spacing: -0.01em; margin: 0 0 10px; color: var(--foreground); }
           article[data-artifact] h3 { font: 600 15.5px/1.4 var(--sans); margin: 16px 0 6px; color: var(--foreground); }
           article[data-artifact] h4 { font: 600 14px/1.4 var(--sans); margin: 14px 0 4px; color: var(--muted-foreground); }
@@ -1218,12 +1325,12 @@ struct ArtifactWebView: UIViewRepresentable {
           article[data-artifact] [data-slot="separator"] { height: 1px; background: var(--hairline); margin: 16px 0; }
           :where(article[data-artifact] button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
 
-          [data-slot="tabs-list"] { display: flex; gap: 4px; border-bottom: 1px solid var(--hairline); margin-bottom: 12px; overflow-x: auto; scrollbar-width: none; }
-          [data-slot="tabs-trigger"] { padding: 6px 10px; color: var(--muted-foreground); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+          [data-slot="tabs-list"] { display: flex; gap: 6px; border-bottom: 1px solid var(--hairline); margin-bottom: 14px; overflow-x: auto; scrollbar-width: none; }
+          [data-slot="tabs-trigger"] { min-height: 36px; padding: 7px 12px; font-size: 13.5px; font-weight: 500; color: var(--muted-foreground); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
           [data-slot="tabs-trigger"][aria-selected="true"] { color: var(--foreground); border-bottom-color: var(--foreground); }
           [data-slot="accordion-item"] { border-bottom: 1px solid var(--hairline); }
-          [data-slot="accordion-trigger"], [data-slot="collapsible-trigger"] { display: flex; width: 100%; justify-content: space-between; gap: 12px; padding: 10px 0; font-weight: 500; }
-          [data-slot="accordion-trigger"]::after, [data-slot="collapsible-trigger"]::after { content: "+"; color: var(--muted-foreground); }
+          [data-slot="accordion-trigger"], [data-slot="collapsible-trigger"] { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 10px 0; font-weight: 500; }
+          [data-slot="accordion-trigger"]::after, [data-slot="collapsible-trigger"]::after { content: "+"; color: var(--muted-foreground); flex-shrink: 0; font-variant-numeric: tabular-nums; }
           [data-slot="accordion-trigger"][aria-expanded="true"]::after, [data-slot="collapsible-trigger"][aria-expanded="true"]::after { content: "−"; }
           [data-slot="progress"] { position: relative; height: 6px; border-radius: 999px; background: var(--fill); overflow: hidden; }
           [data-slot="carousel-content"] { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 12px; }
@@ -1236,6 +1343,28 @@ struct ArtifactWebView: UIViewRepresentable {
           [data-pattern="metrics"] dt + dd { margin-top: 2px; font: 600 19px/1.25 var(--sans); letter-spacing: -0.01em; color: var(--foreground); font-variant-numeric: tabular-nums; }
           @container (min-width: 520px) { [data-pattern="metrics"] { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
           @container (min-width: 700px) { [data-pattern="metrics"]:has(> div:nth-child(4)) { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+          [data-pattern="focus-grid"] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 20px; margin: 12px 0 8px; padding: 12px 0; border-bottom: 1px solid var(--hairline); }
+          [data-pattern="focus-grid"] > div { min-width: 0; }
+          [data-pattern="focus-grid"] h3 { font: 600 12px/1.35 var(--sans); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted-foreground); margin: 0 0 8px; }
+          [data-pattern="focus-grid"] ul { margin: 0; padding-left: 1.15em; font-size: 14px; line-height: 1.55; }
+          [data-pattern="focus-grid"] li + li { margin-top: 6px; }
+          @container (min-width: 600px) {
+            [data-pattern="focus-grid"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            [data-pattern="focus-grid"] > div + div { border-left: 1px solid var(--hairline); padding-left: 20px; }
+          }
+
+          [data-pattern="progress-row"] { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 14px; padding: 10px 0; border-bottom: 1px solid var(--hairline); }
+          [data-pattern="progress-row"] > div:first-child { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13.5px; font-weight: 500; }
+          [data-pattern="progress-row"] > div:first-child data { font: 600 13.5px/1.3 var(--sans); font-variant-numeric: tabular-nums; color: var(--foreground); white-space: nowrap; }
+          [data-pattern="progress-row"] > small { font-size: 12px; line-height: 1.45; color: var(--muted-foreground); }
+
+          [data-pattern="disclosure-list"] { margin: 8px 0 4px; border-top: 1px solid var(--hairline); }
+          [data-pattern="disclosure-list"] [data-slot="accordion-trigger"] { padding: 11px 0; font-size: 14px; }
+          [data-pattern="disclosure-list"] [data-slot="accordion-trigger"] > span { flex: 1 1 auto; min-width: 0; }
+          [data-pattern="disclosure-list"] [data-slot="accordion-trigger"] > small { flex-shrink: 0; font-size: 12px; font-weight: 500; color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+          [data-pattern="disclosure-list"] [data-slot="accordion-content"] { padding: 0 0 14px; font-size: 14px; line-height: 1.65; color: var(--muted-foreground); }
+          [data-pattern="disclosure-list"] [data-slot="accordion-content"] :is(strong, data) { color: var(--foreground); }
 
           [data-pattern="compare"] th:not(:first-child), [data-pattern="compare"] td:not(:first-child) { text-align: right; white-space: nowrap; }
           [data-pattern="compare"] td:first-child { color: var(--foreground); }
@@ -1361,8 +1490,114 @@ struct ArtifactWebView: UIViewRepresentable {
             fill.setAttribute('data-artifact-progress', '');
             fill.style.width = Math.max(0, Math.min(100, (value / max) * 100)) + '%';
           }
+
+          // 5. Section jump helper
+          window.__spontraJumpToBlock = (id) => {
+            const target = document.querySelector('section[data-block="' + id + '"]');
+            if (!target) return;
+            target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          };
         })();
         """
+    }
+}
+
+private struct FilingImpactChainsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let artifact: PublishedArtifactDTO
+    let chains: [FilingInvestmentChainDTO]
+
+    private func t(_ text: String) -> String {
+        artifact.localizedImpactText(text)
+    }
+
+    @ViewBuilder
+    private func chainCard(_ chain: FilingInvestmentChainDTO) -> some View {
+        let isQuantifiable = chain.quantificationStatus == "quantifiable"
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(chain.id)
+                    .font(.caption.monospaced().weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                Spacer()
+                Text(chain.statusLabelZh)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(isQuantifiable ? DesignTokens.Colors.financialUp : DesignTokens.Colors.textSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(DesignTokens.Colors.canvas, in: Capsule())
+                    .overlay(Capsule().strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1))
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("修正假设")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                Text(t(chain.revisedAssumption))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("财务与估值传导")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                Text(t(chain.financialEffect))
+                    .font(.footnote)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(t(chain.valuationEffect))
+                    .font(.footnote)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            DisclosureGroup("新增证据、反证与验证窗口") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("旧假设：\(t(chain.priorAssumption))")
+                        .font(.caption)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    Text("当期证据：\(t(chain.newEvidence))")
+                        .font(.caption)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    Text("反证边界：\(t(chain.counterEvidence))")
+                        .font(.caption)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    Text("下期验证（\(t(chain.window))）：\(t(chain.verification))")
+                        .font(.caption)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                }
+                .padding(.top, 6)
+            }
+            .font(.caption.weight(.medium))
+            .tint(DesignTokens.Colors.textSecondary)
+        }
+        .padding(14)
+        .background(DesignTokens.Colors.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1))
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ForEach(chains) { chain in
+                        chainCard(chain)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+            }
+            .background(DesignTokens.Colors.surfaceRaised.ignoresSafeArea())
+            .navigationTitle("投资传导链 (\(chains.count))")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
     }
 }
 

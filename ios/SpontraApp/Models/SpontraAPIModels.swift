@@ -962,6 +962,9 @@ struct FilingReportBundleDetailDTO: Codable, Hashable, Sendable {
     let periodEnd: String?
     let fiscalPeriod: String?
     let canonicalAccession: String?
+    let headline: String?
+    let overallSignal: FilingOverallSignalDTO?
+    let highlights: [FilingHighlightDTO]?
     let sources: [FilingReportSourceDTO]?
 }
 
@@ -971,6 +974,39 @@ struct FilingDetailSummaryDTO: Codable, Sendable {
     let report: String?
 }
 
+struct FilingInvestmentChainDTO: Codable, Hashable, Sendable, Identifiable {
+    let id: String
+    let priorAssumption: String
+    let newEvidence: String
+    let revisedAssumption: String
+    let financialEffect: String
+    let valuationEffect: String
+    let quantificationStatus: String
+    let sourceIds: [String]?
+    let computationRefs: [String]?
+    let missingInputs: [String]?
+    let counterEvidence: String
+    let verification: String
+    let window: String
+
+    var statusLabelZh: String {
+        switch quantificationStatus {
+        case "quantifiable": "可量化"
+        case "sensitivity_only": "敏感性边界"
+        default: "待披露"
+        }
+    }
+}
+
+struct FilingImpactPublicationDTO: Codable, Sendable {
+    let schemaVersion: String?
+    let resultId: String?
+    let title: String?
+    let financialPeriodEnd: String?
+    let generatedAt: String?
+    let chains: [FilingInvestmentChainDTO]?
+}
+
 struct PublishedArtifactDTO: Codable, Sendable {
     let id: String?
     let title: String?
@@ -978,6 +1014,13 @@ struct PublishedArtifactDTO: Codable, Sendable {
     let css: String?
     let publishedAt: String?
     let lang: String?
+    let filingImpact: FilingImpactPublicationDTO?
+    let filingImpactTranslations: [String: String]?
+
+    func localizedImpactText(_ english: String) -> String {
+        guard !english.isEmpty else { return english }
+        return filingImpactTranslations?[english] ?? english
+    }
 }
 
 struct FilingDigestsPayload: Codable, Sendable {
