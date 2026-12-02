@@ -135,10 +135,25 @@ function encodeRich(nodes: HtmlNode[], sourceIds: readonly string[]): RichText {
         return literal({ type: "text", value, formatted: period ? `${period[2] ? `${period[2]}年` : ""}前${period[1]}个月` : null });
       }
       const scaled = /(?:trillion|billion|million|thousand|bn|mn|[BMK])$/i.test(value);
-      // A prose "to $980m" is not a range. Only preserve a shared scale
-      // when a second numeric endpoint is actually present.
-      const range = /\d\s*(?:[–—-]|\bto)\s*$/i.test(text.slice(0, offset)) || /^\s*(?:[–—-]|to\b)\s*[$€£]?\d/i.test(text.slice(offset + value.length));
-      return literal({ type: "text", value, formatted: !range && (scaled || /^\d+M\s+20\d{2}$/.test(value) || /[$€£]/.test(value)) ? localizeFinancialLabel(value) : null });
+      const hasCurrency = /[$€£]/.test(value);
+      const before = text.slice(0, offset), after = text.slice(offset + value.length);
+      let formatted: string | null = null;
+      if (scaled) {
+        const inheritedCurrency = !hasCurrency
+          ? /(HK\$|NT\$|[$€£])\s*[\d,.]+(?:\s*(?:trillion|billion|million|thousand|bn|mn|[BMK]))?\s*(?:[-–—~]|\bto)\s*$/i.exec(before)?.[1]
+          : undefined;
+        formatted = localizeFinancialLabel(inheritedCurrency ? `${inheritedCurrency}${value}` : value);
+      } else {
+        const rightRange = /^\s*(?:[-–—~]|to\b)\s*(HK\$|NT\$|[$€£])?\d[\d,]*(?:\.\d+)?\s*(trillion|billion|million|thousand|bn|mn|[BMK])(?![A-Za-z])/i.exec(after);
+        const yearToken = /^(?:19|20)\d{2}$/.test(value);
+        const identifierPrefix = /\b(?:FY|Q\d|Item|Rule|Note|Form|Section|Part|Series)\s*$/i.test(before);
+        if (rightRange && (hasCurrency || (!rightRange[1] && !yearToken && !identifierPrefix))) {
+          formatted = localizeFinancialLabel(`${value} ${rightRange[2]}`);
+        } else if (/^\d+M\s+20\d{2}$/.test(value) || hasCurrency) {
+          formatted = localizeFinancialLabel(value);
+        }
+      }
+      return literal({ type: "text", value, formatted });
     });
     if (PROTECTED.has(node.tag) || node.tag === "br") return literal({ type: "node", value: node });
     const id = elements.size;

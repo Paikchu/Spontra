@@ -28,8 +28,8 @@ import { requireTranslationScheduled, TranslationPaused } from "./scheduling.ts"
  * source, and writes one table per resource for the read API to apply. Strings are remembered across publications,
  * so a regenerated finding that kept a sentence costs nothing to translate again.
  */
-/** v2: the checker compares full values and accepts digits kept verbatim; v4: a range's unit scales both ends ($90–95B). Each bump retries the earlier false rejections. */
-export const TRANSLATION_VERSION = "translate.v11";
+/** v2: the checker compares full values and accepts digits kept verbatim; v4: a range's unit scales both ends ($90–95B); v12: dual/shared-scale money ranges and 4-digit Chinese ranges (1950-2050亿美元) are localized and validated without skipping. Each bump retries earlier rejections/stale artifacts. */
+export const TRANSLATION_VERSION = "translate.v12";
 const LOCALE: Locale = "zh-CN";
 /** Model input per call; long report paragraphs travel alone. */
 const BATCH_CHARS = 6_000, BATCH_ITEMS = 40;

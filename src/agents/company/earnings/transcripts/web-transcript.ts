@@ -66,8 +66,56 @@ function isExcludedUrl(url: string): boolean {
   }
 }
 
+const HEADER_ANCHOR = /^#{1,4}\s*(?:DATE|CALL PARTICIPANTS|PARTICIPANTS|TAKEAWAYS|PREPARED REMARKS|PRESENTATION|FULL (?:CONFERENCE )?CALL TRANSCRIPT|EARNINGS CALL TRANSCRIPT|CONFERENCE CALL PARTICIPANTS)\b/im;
+const SPEAKER_OPEN_ANCHOR = /^(?:\*\*|#{1,4}\s*)?(?:Operator|Prepared Remarks|Call Participants|Presentation)\s*(?:\*\*)?\s*:/im;
+const NAV_CHROME_SIGNALS = /Accessibility|Skip to|Arrow up|Arrow down|Free Article|Explore Premium|Image source:|Sign in|Log in|Create a free account/i;
+
+/** Strip leading media ticker/nav chrome and trailing related-articles / JSON-LD blocks from fetched web transcripts. */
+export function cleanWebTranscriptText(rawText: string): string {
+  let text = rawText.replace(/\r\n/g, "\n").trim();
+  let frontmatterTitle = "";
+  const fmMatch = /^---\n([\s\S]*?)\n---\s*/.exec(text);
+  if (fmMatch) {
+    const titleMatch = /^title:\s*(.+)$/im.exec(fmMatch[1]!);
+    if (titleMatch) {
+      frontmatterTitle = titleMatch[1]!.trim().replace(/^["']|["']$/g, "");
+    }
+    text = text.slice(fmMatch[0].length).trimStart();
+  }
+
+  // Drop trailing schema.org JSON-LD blocks emitted by financial media pages.
+  text = text.replace(/\n*```json\s*\{[\s\S]*?"@context"[\s\S]*?```\s*$/i, "").trimEnd();
+
+  // Drop trailing article recommendation / promo blocks in the lower half of the document.
+  const halfAt = Math.floor(text.length * 0.5);
+  const footerMatch = /\n#{1,3}\s*(?:Read Next|Related Articles|Stocks Mentioned|Recommended Articles|Premium Investing Services|More from|Should you invest)\b/i.exec(text.slice(halfAt));
+  if (footerMatch) {
+    text = text.slice(0, halfAt + footerMatch.index).trimEnd();
+  }
+
+  // Trim leading navigation / quote-strip boilerplate when a genuine transcript anchor appears near the top.
+  const headSlice = text.slice(0, 6000);
+  const headerHit = HEADER_ANCHOR.exec(headSlice);
+  const speakerHit = SPEAKER_OPEN_ANCHOR.exec(headSlice);
+  const anchorIndex = [headerHit?.index, speakerHit?.index]
+    .filter((idx): idx is number => typeof idx === "number" && idx > 0)
+    .sort((a, b) => a - b)[0];
+  if (anchorIndex !== undefined) {
+    const prefix = headSlice.slice(0, anchorIndex);
+    const linkCount = prefix.match(/\]\(https?:\/\//g)?.length ?? 0;
+    if (linkCount >= 3 || NAV_CHROME_SIGNALS.test(prefix)) {
+      text = text.slice(anchorIndex).trimStart();
+      if (frontmatterTitle && !text.startsWith(`# ${frontmatterTitle}`)) {
+        text = `# ${frontmatterTitle}\n\n${text}`;
+      }
+    }
+  }
+
+  return text.replace(/\n{3,}/g, "\n\n").trim();
+}
+
 export function validateWebTranscript(rawText: string, req: WebTranscriptRequest): string | null {
-  const text = rawText.replace(/\r\n/g, "\n").trim();
+  const text = cleanWebTranscriptText(rawText);
   if (text.length < 2500) return null;
 
   const head = text.slice(0, 4000);
