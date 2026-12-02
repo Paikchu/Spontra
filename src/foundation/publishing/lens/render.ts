@@ -56,6 +56,51 @@ export function renderChartSvg(chart: CompiledChart, size: LensFrameSize, option
   let hy = 4;
   if (chart.title) { text(0, hy + 15, chart.title, "title", "start"); hy += TITLE_H; }
   if (chart.subtitle) { text(0, hy + 13, chart.subtitle, "sub", "start"); hy += SUBTITLE_H; }
+
+  const diverging = chart.marks.find(m => m.type === "diverging_bar");
+  if (diverging && chart.axes.left && n > 0) {
+    const s = bySeries.get(diverging.series[0]!);
+    if (s) {
+      const axis = chart.axes.left;
+      const topY = hy + 6, bottomY = H - PERIOD_H;
+      const maxCatW = Math.max(...chart.periods.map(p => textW(p.label)));
+      const catW = Math.min(Math.max(88, Math.ceil(maxCatW) + 12), Math.floor(W * 0.38));
+      const maxValW = Math.max(44, ...s.text.map(t => textW(t ?? "") + 14));
+      const xLeft = catW + (axis.min < 0 ? maxValW : 8);
+      const xRight = W - 4 - (axis.max > 0 ? maxValW : 8);
+      const spanW = Math.max(40, xRight - xLeft);
+      const sx = (v: number) => xLeft + (v - axis.min) / (axis.max - axis.min || 1) * spanW;
+      const xZero = sx(Math.max(axis.min, Math.min(axis.max, 0)));
+      const fitLabel = (label: string, maxW: number) => {
+        if (textW(label) <= maxW) return label;
+        let sText = label;
+        while (sText.length > 2 && textW(`${sText}…`) > maxW) sText = sText.slice(0, -1);
+        return `${sText}…`;
+      };
+      for (const t of axis.ticks) {
+        const x = sx(t.value);
+        out.push(`<line class="grid" x1="${n2(x)}" x2="${n2(x)}" y1="${n2(topY)}" y2="${n2(bottomY)}"/>`);
+        text(x, H - 7, t.label, "tick", "middle");
+      }
+      out.push(`<line class="zero" x1="${n2(xZero)}" x2="${n2(xZero)}" y1="${n2(topY)}" y2="${n2(bottomY)}"/>`);
+      const rowH = (bottomY - topY) / n, barH = Math.min(20, Math.max(8, rowH * 0.54));
+      chart.periods.forEach((p, i) => {
+        const v = s.values[i], cy = topY + rowH * (i + 0.5);
+        text(catW - 8, cy + 4, fitLabel(p.label, catW - 10), focusCols.has(i) ? "period current" : "period", "end");
+        if (v == null) {
+          out.push(`<g class="col" data-col="${i}" data-focus=""><rect class="bar missing" x="${n2(xZero - 2)}" y="${n2(cy - 1)}" width="4" height="2"/></g>`);
+          return;
+        }
+        const vx = sx(v), bx = Math.min(vx, xZero), bw = Math.max(2, Math.abs(vx - xZero));
+        const fill = v < 0 ? "var(--loss)" : "var(--up)";
+        out.push(`<g class="col" data-col="${i}" data-focus=""><rect x="${n2(bx)}" y="${n2(cy - barH / 2)}" width="${n2(bw)}" height="${n2(barH)}" rx="2" fill="${fill}"/></g>`);
+        out.push(`<text class="val" data-col="${i}" data-focus="" data-show="" x="${n2(v >= 0 ? vx + 6 : vx - 6)}" y="${n2(cy + 4)}" text-anchor="${v >= 0 ? "start" : "end"}">${esc(s.text[i]!)}</text>`);
+      });
+      chart.periods.forEach((_, i) => out.push(`<rect class="hit" data-col="${i}" x="0" y="${n2(topY + rowH * i)}" width="${W}" height="${n2(rowH)}"/>`));
+      return `<svg class="lens-svg"${options.still ? ' data-still=""' : ""} data-labels="all" data-solo="" xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(chart.summary)}"><style>${CSS}</style>${out.join("")}</svg>`;
+    }
+  }
+
   if (legendRows.length) hy += 6;
   for (const row of legendRows) {
     let lx = 0;

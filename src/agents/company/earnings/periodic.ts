@@ -438,11 +438,12 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
         registerSource(state.composer, id, { title: `Computed: ${label}`, url: null, kind: "data" });
         return ok(JSON.stringify(s.computed[id]));
       }),
-    handTool<S>({ name: "chart_facts", description: "Draw a chart from this company's own filed figures. Each series is either factId, a tagged fact followed through the earlier filings (same line, same period length; up to `periods` of them, 8 by default), or points, a list of {period: \"YYYY-MM-DD\", ref} where ref is a fact id or a result of compute (a margin or growth rate per period). All series of one chart share a unit. type is bar (amounts) or line (rates, trends). On success place it in a block with <figure data-chart=\"id\"></figure>; the reply lists every point drawn, which you may quote as figures citing the same fact or result ids.",
-      input_schema: object({ id: { type: "string" }, title: { type: "string" }, type: { type: "string", enum: ["bar", "line"] }, aspect: { type: "string", enum: ["wide", "square"] },
-        series: { type: "array", items: object({ label: { type: "string" }, factId: { type: "string" }, periods: { type: "number" }, points: { type: "array", items: object({ period: { type: "string" }, ref: { type: "string" } }, ["ref"]) } }, ["label"]) } }, ["id", "title", "series"]) },
+    handTool<S>({ name: "chart_facts", description: "Draw a chart from verified facts or computed results. Each series is either factId (a tagged fact followed across earlier filings) or points ([{period: \"YYYY-MM-DD\" | undefined, label: \"Segment\" | undefined, ref}] where ref is a fact id or compute id). All series share one unit. type is bar (grouped period bars), line (rates/trends), stacked_bar (2+ series composition), waterfall (1 series step bridge), or diverging_bar (1 series horizontal variance/comparison bars across periods or categories). Place in a block with <figure data-chart=\"id\"></figure>.",
+      input_schema: object({ id: { type: "string" }, title: { type: "string" }, type: { type: "string", enum: ["bar", "line", "stacked_bar", "waterfall", "diverging_bar"] }, aspect: { type: "string", enum: ["wide", "square"] },
+        series: { type: "array", items: object({ label: { type: "string" }, factId: { type: "string" }, periods: { type: "number" }, points: { type: "array", items: object({ period: { type: "string" }, label: { type: "string" }, ref: { type: "string" } }, ["ref"]) } }, ["label"]) } }, ["id", "title", "series"]) },
       async (args, state) => {
         const id = str(args.id), title = str(args.title).slice(0, 120);
+        const markType = (["bar", "line", "stacked_bar", "waterfall", "diverging_bar"].includes(str(args.type)) ? str(args.type) : "bar") as "bar" | "line" | "stacked_bar" | "waterfall" | "diverging_bar";
         if (!ARTIFACT_BLOCK_ID.test(id) || !title) return fail("A chart needs an id (lowercase slug) and a title.");
         const unitOf = (unit: string): ValueUnit | null => { try { const typed = arithmeticUnit(unit); return unit === "percent" ? "percent" : typed.baseUnit === "USD" ? "USD" : typed.baseUnit === "shares" ? "shares" : typed.baseUnit === "USD/shares" ? "per_share" : typed.baseUnit === "ratio" ? "ratio" : null; } catch { return null; } };
         const chartValue = (value: number, from: string, to: ValueUnit) => arithmeticValueInUnit({ value, unit: from }, to === "per_share" ? "USD/shares" : to);
@@ -470,33 +471,36 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
               lines.push(`${label} | ${h.periodEnd} | ${factText(h)} | ${h.factId}`);
             }
           } else {
-            for (const point of (list(raw?.points) as Array<Record<string, unknown>>).slice(0, 16)) {
+            const rawPoints = list(raw?.points) as Array<Record<string, unknown>>;
+            for (const [pi, point] of rawPoints.slice(0, 16).entries()) {
               const ref = str(point?.ref);
               const value = await valueOf(ref, state);
               if (value === undefined) return fail(`${label}: "${ref}" is not a fact or a result of this session.`);
               const computed = s.computed[ref];
               const fact = computed ? null : indexedFacts.get(ref) ?? null;
-              const end = /^\d{4}-\d{2}-\d{2}$/.test(str(point?.period)) ? str(point.period) : fact?.periodEnd ?? "";
-              if (!end) return fail(`${label}: the point ${ref} needs its period, as YYYY-MM-DD.`);
+              const explicitPeriod = /^\d{4}-\d{2}-\d{2}$/.test(str(point?.period)) ? str(point.period) : "";
+              const catLabel = str(point?.label).trim().slice(0, 36);
+              const end = catLabel ? `cat:${pi}:${catLabel}` : explicitPeriod || fact?.periodEnd || "";
+              if (!end) return fail(`${label}: point ${ref} needs period (YYYY-MM-DD) or label.`);
               const pointUnit = unitOf(computed ? computed.unit : fact?.unit ?? "");
               if (!pointUnit) return fail(`${label}: ${ref} is in ${computed ? computed.unit : fact?.unit}, which a chart cannot draw; use USD, shares, percent, ratio or x.`);
               if (unit && unit !== pointUnit) return fail(`${label}: its points are in different units (${unit}, ${pointUnit}).`);
               unit = pointUnit;
-              points.push({ end, value: chartValue(value, computed ? computed.unit : fact!.unit, pointUnit) });
+              points.push({ end, ...(catLabel ? { label: catLabel } : {}), value: chartValue(value, computed ? computed.unit : fact!.unit, pointUnit) });
               refs.push(ref);
-              lines.push(`${label} | ${end} | ${Number(value.toPrecision(6))} ${computed ? computed.unit : fact?.unit ?? ""} | ${ref}`);
+              lines.push(`${label} | ${catLabel || end} | ${Number(value.toPrecision(6))} ${computed ? computed.unit : fact?.unit ?? ""} | ${ref}`);
             }
           }
-          if (points.length < 2 || !unit) return fail(`${label}: fewer than two periods could be drawn${str(raw?.factId) ? "; the earlier filings do not report this line the same way" : ""}.`);
+          if (points.length < 2 || !unit) return fail(`${label}: fewer than two periods or categories could be drawn${str(raw?.factId) ? "; the earlier filings do not report this line the same way" : ""}.`);
           series.push({ id: `s${i + 1}`, label, unit, currency: unit === "USD" || unit === "per_share" ? "USD" : null, points });
         }
-        const result = compilePoints({ id, title, aspect: args.aspect === "square" ? "square" : "wide", span: months === 12 ? "fiscal_year" : "quarter", mark: args.type === "line" ? "line" : "bar", series });
+        const result = compilePoints({ id, title, aspect: args.aspect === "square" ? "square" : "wide", span: months === 12 ? "fiscal_year" : "quarter", mark: markType, series });
         if (!result.chart) return fail(`The chart did not compile:\n${result.errors.map(e => `- ${e}`).join("\n")}`);
         const width = 720;
         state.composer.charts[id] = { id, title: result.chart.title ?? title, svg: renderChartSvg(result.chart, { width, height: chartHeight(width, result.chart.aspect) }, { still: true }), points: [], compiled: result.chart };
         (s.chartRefs ??= {})[id] = [...new Set(refs)];
         (s.charted ??= []).push(id);
-        return ok(`Chart "${id}" compiled. Place it with <figure data-chart="${id}"></figure>. Points drawn (series | period | value | cite as):\n${lines.join("\n")}`);
+        return ok(`Chart "${id}" compiled. Place it with <figure data-chart="${id}"></figure>. Points drawn (series | period/category | value | cite as):\n${lines.join("\n")}`);
       }),
     handTool<S>({ name: "read_transcript", description: "An earnings call around the terms you give. Without a periodEnd: the calls on file. The excerpt becomes a source you can cite.",
       input_schema: object({ periodEnd: { type: "string" }, focus: strings }) },

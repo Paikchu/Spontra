@@ -43,7 +43,7 @@ export function chartPeriods(periodEnd: string, span: FindingSpan, count: number
 }
 
 const STACKED = new Set(["stacked_bar", "stacked_area"]);
-const FROM_ZERO = new Set(["bar", "area", "stacked_bar", "stacked_area", "waterfall"]);
+const FROM_ZERO = new Set(["bar", "area", "stacked_bar", "stacked_area", "waterfall", "diverging_bar"]);
 
 type Resolved = { value: number | null; text: string | null; unit: ValueUnit | null; currency: string | null };
 
@@ -193,17 +193,24 @@ export function compileChart(chart: LensChart, data: FindingData, periodEnd: str
   };
 }
 
-export type PointSeries = { id: string; label: string; unit: ValueUnit; currency: string | null; points: Array<{ end: string; value: number }> };
+export type PointSeries = { id: string; label: string; unit: ValueUnit; currency: string | null; points: Array<{ end: string; label?: string; value: number }> };
 /**
  * A chart of figures given point by point (docs/filing-analysis-optimization.md §4.5): a filing's own facts through its
- * earlier filings, or figures worked out from them. The periods are the points' own period ends, oldest first.
+ * earlier filings, or figures worked out from them. Time-series periods are sorted oldest first; categorical breakdowns
+ * preserve their input order.
  */
-export function compilePoints(chart: { id: string; title: string; aspect: keyof typeof LENS_ASPECT; span: FindingSpan; mark: "bar" | "line"; series: PointSeries[] }, locale: Locale = "en"): CompileResult {
+export function compilePoints(chart: { id: string; title: string; aspect: keyof typeof LENS_ASPECT; span: FindingSpan; mark: "bar" | "line" | "stacked_bar" | "waterfall" | "diverging_bar"; series: PointSeries[] }, locale: Locale = "en"): CompileResult {
   const errors: string[] = [];
-  const ends = [...new Set(chart.series.flatMap(s => s.points.map(p => p.end)))].sort();
+  const rawEnds = chart.series.flatMap(s => s.points.map(p => p.end));
+  const categorical = chart.series.some(s => s.points.some(p => p.label || !/^\d{4}-\d{2}-\d{2}$/.test(p.end)));
+  const ends = categorical ? [...new Set(rawEnds)] : [...new Set(rawEnds)].sort();
+  const labelsByEnd = new Map<string, string>();
+  for (const s of chart.series) for (const p of s.points) if (p.label && !labelsByEnd.has(p.end)) labelsByEnd.set(p.end, p.label);
   if (!chart.series.length) errors.push("a chart needs at least one series");
-  if (ends.length < 2) errors.push("a chart needs at least two periods");
-  if (ends.length > 16) errors.push("a chart draws at most 16 periods");
+  if ((chart.mark === "waterfall" || chart.mark === "diverging_bar") && chart.series.length !== 1) errors.push(`a ${chart.mark} chart takes exactly one series`);
+  if (chart.mark === "stacked_bar" && chart.series.length < 2) errors.push("a stacked_bar chart needs at least two series");
+  if (ends.length < 2) errors.push("a chart needs at least two periods or categories");
+  if (ends.length > 16) errors.push("a chart draws at most 16 periods or categories");
   if (new Set(chart.series.map(s => s.unit)).size > 1) errors.push(`the series are in different units (${[...new Set(chart.series.map(s => s.unit))].join(", ")}); draw one unit per chart`);
   if (errors.length) return { chart: null, errors, notes: [] };
   const tokens = ["biz-3", "biz-4", "biz-2", "biz-0", "biz-1"] as const;
@@ -215,13 +222,20 @@ export function compilePoints(chart: { id: string; title: string; aspect: keyof 
   const marks: LensMark[] = [{ type: chart.mark, series: series.map(s => s.id) }];
   const left = axisFor(series, marks, new Map(), locale);
   if (left.error || !left.axis) return { chart: null, errors: [left.error ?? "no value to draw"], notes: [] };
-  const periods = ends.map((end, i) => ({ end, label: periodLabel(end, chart.span, locale), current: i === ends.length - 1 }));
+  const periods = ends.map((end, i) => ({
+    end,
+    label: labelsByEnd.get(end) ?? (/^\d{4}-\d{2}-\d{2}$/.test(end) ? periodLabel(end, chart.span, locale) : end),
+    current: i === ends.length - 1,
+  }));
   const latest = periods.length - 1;
+  const focusPeriods = categorical || chart.mark === "diverging_bar" ? periods.map((_, i) => i) : [latest];
   return {
     chart: {
-      id: chart.id, title: chart.title, subtitle: null, focus: { periods: [latest], series: series.map(s => s.id) }, periodNote: null, aspect: chart.aspect, span: chart.span, periods, series,
+      id: chart.id, title: chart.title, subtitle: null, focus: { periods: focusPeriods, series: series.map(s => s.id) }, periodNote: null, aspect: chart.aspect, span: chart.span, periods, series,
       marks: marks.map(m => ({ type: m.type, series: m.series })), axes: { left: left.axis, right: null }, annotations: [], bands: [], periodLabels: periods.length > 8 ? "sparse" : "all", legend: series.length > 1 ? "top" : "none",
-      summary: `${chart.title} over ${periods.length} periods to ${periods[latest]!.label}: ${series.map(s => `${s.label} ${s.text[latest] ?? "not disclosed"}`).join("; ")}.`,
+      summary: categorical
+        ? `${chart.title}: ${periods.map((p, i) => `${p.label} ${series.map(s => s.text[i] ?? "not disclosed").join("/")}`).join("; ")}.`
+        : `${chart.title} over ${periods.length} periods to ${periods[latest]!.label}: ${series.map(s => `${s.label} ${s.text[latest] ?? "not disclosed"}`).join("; ")}.`,
     }, errors: [], notes: [],
   };
 }

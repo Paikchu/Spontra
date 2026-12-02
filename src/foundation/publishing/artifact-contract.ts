@@ -87,8 +87,11 @@ export const ARTIFACT_SLOTS: Record<string, ArtifactSlot> = {
  */
 export const ARTIFACT_PATTERNS: Record<string, { on: readonly string[]; markup: string }> = {
   "metrics": { on: ["dl"], markup: '<dl data-pattern="metrics"><div><dt>label</dt><dd>figure</dd><dd>change or note</dd></div>…</dl> — two to six key figures in a row' },
+  "focus-grid": { on: ["div"], markup: '<div data-pattern="focus-grid"><div><h3>Positive</h3><ul>…</ul></div><div><h3>Risks</h3><ul>…</ul></div></div> — compact two-column Highlights vs Risks scan strip below top metrics' },
   "compare": { on: ["div"], markup: '<div data-slot="table-container" data-pattern="compare"><table data-slot="table">…</table></div> — a table of figures: first column labels, the rest right-aligned numbers' },
   "figure-note": { on: ["div"], markup: '<div data-pattern="figure-note"><figure data-chart="id"></figure><div><p>what the chart shows…</p></div></div> — a chart with its reading beside it' },
+  "progress-row": { on: ["div"], markup: '<div data-pattern="progress-row"><div><span>label</span><data value="67.7" data-ref="c1">67.7%</data></div><div data-slot="progress" data-value="67.7" data-max="100"></div><small>note</small></div> — guidance or backlog completion meter' },
+  "disclosure-list": { on: ["div"], markup: '<div data-slot="accordion" data-type="multiple" data-pattern="disclosure-list"><div data-slot="accordion-item" data-value="k1"><button data-slot="accordion-trigger"><span>finding title</span><small>key figure</small></button><div data-slot="accordion-content">…</div></div>…</div> — default-collapsed footnote/detail drawer with scannable quantified header' },
   "timeline": { on: ["ol"], markup: '<ol data-pattern="timeline"><li><strong>date or period</strong><p>what happened</p></li>…</ol> — dated events in order' },
   "qa": { on: ["dl"], markup: '<dl data-pattern="qa"><dt>question or item to check</dt><dd>answer, level to watch, what it would mean</dd>…</dl> — questions with answers, or items with their reading' },
 };

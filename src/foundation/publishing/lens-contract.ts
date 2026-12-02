@@ -28,8 +28,8 @@ export type LensSeries = {
   label?: string;
 };
 
-export type LensMarkType = "bar" | "line" | "area" | "step" | "dot" | "stacked_bar" | "stacked_area" | "waterfall" | "rule";
-export const LENS_MARK_TYPES = ["bar", "line", "area", "step", "dot", "stacked_bar", "stacked_area", "waterfall", "rule"] as const;
+export type LensMarkType = "bar" | "line" | "area" | "step" | "dot" | "stacked_bar" | "stacked_area" | "waterfall" | "diverging_bar" | "rule";
+export const LENS_MARK_TYPES = ["bar", "line", "area", "step", "dot", "stacked_bar", "stacked_area", "waterfall", "diverging_bar", "rule"] as const;
 export type LensMark = {
   type: LensMarkType;
   /** Series ids the mark draws; a waterfall takes exactly one. */

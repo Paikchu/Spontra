@@ -141,6 +141,22 @@ const MEASURE = `(async () => {
     else if (r.right > W + 1 || r.left < -1) push(t, "major", "interaction", "the tooltip on \\"" + t.textContent.trim().slice(0, 30) + "\\" runs outside the stage");
     t.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true })); t.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
   });
+  Array.prototype.slice.call(article.querySelectorAll("section[data-block]")).forEach(function (sec) {
+    var bid = sec.getAttribute("data-block");
+    if (bid === "summary") {
+      var directP = Array.prototype.filter.call(sec.children, function (c) { return c.tagName === "P"; }).length;
+      if (directP >= 4 && !sec.querySelector('[data-pattern="metrics"],[data-pattern="focus-grid"]')) {
+        push(sec, "major", "render", "summary stacks " + directP + " narrative paragraphs with no metrics strip or focus-grid; open with 1 concise verdict paragraph, <dl data-pattern=\\"metrics\\">, and <div data-pattern=\\"focus-grid\\">");
+      }
+    }
+    if (bid === "overlooked") {
+      var hasInteractive = !!sec.querySelector('[data-slot="accordion"],[data-slot="collapsible"],[data-slot="tabs"],table,figure[data-chart]');
+      var directItems = Array.prototype.filter.call(sec.querySelectorAll("p, li"), function (el) { return !el.closest('[data-slot="accordion-content"],[data-slot="collapsible-content"]'); });
+      if (!hasInteractive && directItems.length >= 5) {
+        push(sec, "major", "render", "overlooked renders " + directItems.length + " uncollapsed prose items; group detailed footnotes into <div data-slot=\\"accordion\\" data-type=\\"multiple\\" data-pattern=\\"disclosure-list\\"> so non-core detail stays progressive");
+      }
+    }
+  });
   var blocks = Array.prototype.slice.call(article.querySelectorAll("section[data-block]")).map(function (s) { var r = s.getBoundingClientRect(); return { id: s.getAttribute("data-block"), x: r.left, y: r.top + window.scrollY, width: r.width, height: r.height }; });
   return { stageWidth: W, blocks: blocks, problems: problems.slice(0, 60) };
 })()`;
@@ -202,7 +218,7 @@ async function renderPass(browser: Browser, url: string, viewport: Viewport, err
 
 const VISUAL_SYSTEM = `You are the design reviewer of an equity research platform. You see screenshots of one research report as readers see it, rendered at several widths: each screenshot is one section (block) of the report at one width, or one part of a tall section, and the map names the block and width of every screenshot. Judge the design only, never the investment view or the figures.
 The house style: a research report, not a dashboard. Sections are separated by headings, body text, thin rules and space; data is shown with tables, charts, tabs and other components wherever they make the point clearer. Avoid piles of rounded, bordered boxes, decorative badges, gradients and large colour fills; the highlight colour and gain/loss colours are used sparingly.
-Score each dimension from 0 to 10: layout (grid, alignment, white space, balance), hierarchy (headings, key figures and charts read in the right order), density (neither cramped nor wasteful), consistency (house style: components serve the content, few bordered boxes, restrained colour), readability (type size, line length, contrast).
+Score each dimension from 0 to 10: layout (grid, alignment, white space, balance), hierarchy (top verdict, KPI metrics strip, focus-grid Highlights vs Risks, visual middle, and collapsed appendix read in clear priority order without a flat wall of bottom prose), density (neither cramped nor an uncollapsed wall of text), consistency (house style: components serve the content, few bordered boxes, restrained colour), readability (type size, line length, contrast).
 List concrete problems, each tied to the block id of the screenshot where it appears, with a fix that can be made with the report's components and classes, such as "show these four figures as one two-column table" or "drop the border around these paragraphs". Do not report a problem you cannot point to.`;
 export const visualReviewSchema = (blocks: readonly string[]) => ({
   type: "object", additionalProperties: false, required: ["scores", "issues"],

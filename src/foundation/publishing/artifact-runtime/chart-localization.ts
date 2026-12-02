@@ -80,6 +80,7 @@ export function chartTranslationUnits(chart: ArtifactChart): ChartTranslationUni
     const compiled = chart.compiled;
     add("compiled:title", compiled.title); add("compiled:subtitle", compiled.subtitle);
     compiled.series.forEach(series => add(`series:${series.id}:label`, series.label));
+    compiled.periods.forEach((period, i) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(period.end)) add(`compiled:period:${i}`, period.label); });
     compiled.annotations.forEach((annotation, i) => add(`annotation:${i}`, annotation.text));
     compiled.bands.forEach((band, i) => add(`band:${i}`, band.label));
   } else for (const part of svgTexts(chart.svg)) add(part.id, part.text);
@@ -116,7 +117,11 @@ export function localizeArtifactChart(chart: ArtifactChart, translations: Readon
     ...sourceAxis, ticks: sourceAxis.ticks.map(tick => ({ ...tick, label: tick.label.endsWith("%") ? tick.label : tickLabel(tick.value, sourceAxis.unit, sourceAxis.currency, undefined, "zh-CN") })),
   });
   const series = source.series.map(s => ({ ...s, label: text(`series:${s.id}:label`, s.label), text: s.values.map((v, i) => v === null ? null : numeric(v, s.unit, s.currency, s.text[i] ?? null)) }));
-  const periods = source.periods.map(period => ({ ...period, label: periodLabel(period.end, source.span, "zh-CN") }));
+  const categorical = source.periods.some(period => !/^\d{4}-\d{2}-\d{2}$/.test(period.end));
+  const periods = source.periods.map((period, i) => ({
+    ...period,
+    label: /^\d{4}-\d{2}-\d{2}$/.test(period.end) ? periodLabel(period.end, source.span, "zh-CN") : text(`compiled:period:${i}`, period.label),
+  }));
   const latest = source.periods.length - 1;
   const compiled: CompiledChart = {
     ...source,
@@ -127,7 +132,9 @@ export function localizeArtifactChart(chart: ArtifactChart, translations: Readon
     axes: { left: axis(source.axes.left), right: axis(source.axes.right) },
     annotations: source.annotations.map((annotation, i) => ({ ...annotation, text: text(`annotation:${i}`, annotation.text) })),
     bands: source.bands.map((band, i) => ({ ...band, label: band.label === null ? null : text(`band:${i}`, band.label) })),
-    summary: `${title}，截至 ${periods[latest]?.label ?? ""} 的 ${periods.length} 个${source.span === "quarter" ? "季度" : "财年"}：${series.map(s => `${s.label} ${s.text[latest] ?? "未披露"}`).join("；")}。`,
+    summary: categorical
+      ? `${title}：${periods.map((p, i) => `${p.label} ${series.map(s => s.text[i] ?? "未披露").join("/")}`).join("；")}。`
+      : `${title}，截至 ${periods[latest]?.label ?? ""} 的 ${periods.length} 个${source.span === "quarter" ? "季度" : "财年"}：${series.map(s => `${s.label} ${s.text[latest] ?? "未披露"}`).join("；")}。`,
   };
   const width = 720;
   return { ...chart, title, points, compiled, svg: renderChartSvg(compiled, { width, height: chartHeight(width, compiled.aspect) }, { still: true, locale: "zh-CN" }) };

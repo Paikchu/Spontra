@@ -66,10 +66,10 @@ function tabs(root: Element) {
     };
     triggers.forEach((t, i) => {
       t.setAttribute("role", "tab");
-      t.addEventListener("click", () => select(t.dataset.value ?? ""));
+      t.addEventListener("click", () => { select(t.dataset.value ?? ""); post({ type: "artifact:size", height: height() }); });
       t.addEventListener("keydown", e => {
         const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-        if (step) { e.preventDefault(); select(triggers[(i + step + triggers.length) % triggers.length]!.dataset.value ?? "", true); }
+        if (step) { e.preventDefault(); select(triggers[(i + step + triggers.length) % triggers.length]!.dataset.value ?? "", true); post({ type: "artifact:size", height: height() }); }
       });
     });
     panels.forEach(p => p.setAttribute("role", "tabpanel"));
