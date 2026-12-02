@@ -22,8 +22,9 @@ function requireMacroStores(env: InterfaceReadEnv): MacroSnapshotEnv {
 export async function getPublicMacroStage(
   env: InterfaceReadEnv,
   locale: string | null = null,
+  target?: { reportId?: string; version?: string },
 ): Promise<MacroStageResponse> {
-  return readCompiledMacroStage(requireMacroStores(env), locale);
+  return readCompiledMacroStage(requireMacroStores(env), locale, target);
 }
 
 export async function getPublicMacroSeries(

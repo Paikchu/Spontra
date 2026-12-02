@@ -16,9 +16,14 @@ export { CAPITAL_FLOW_SERIES_RANGES, type CapitalFlowSeriesRange };
 export async function getPublicCapitalFlowStage(
   env: InterfaceReadEnv,
   locale: Locale | null = null,
+  target?: { reportId?: string; version?: string },
 ): Promise<CompiledCapitalFlowStageResponse> {
   const lang = locale === "zh-CN" ? "zh-CN" : "en";
-  return readCompiledCapitalFlowStage(env as unknown as PublicResearchEnv, { lang });
+  return readCompiledCapitalFlowStage(env as unknown as PublicResearchEnv, {
+    lang,
+    reportId: target?.reportId,
+    version: target?.version,
+  });
 }
 
 /** Read a single capital-flow series detail and its decomposed components. */

@@ -18,7 +18,16 @@ import { dataResponse, errorResponse } from "./http.ts";
 import { handleMapRead } from "./map-reads-adapter.ts";
 
 const ANALYSIS_ORIGIN = "https://spontra-analysis.internal";
+const RESEARCH_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
 const inLocale = (path: string, locale: Locale | null) => locale && locale !== "en" ? `${path}${path.includes("?") ? "&" : "?"}locale=${locale}` : path;
+function withStageQuery(path: string, locale: Locale | null, reportId: string | null, version: string | null): string {
+  const params = new URLSearchParams();
+  if (locale && locale !== "en") params.set("locale", locale);
+  if (reportId) params.set("reportId", reportId);
+  if (version) params.set("version", version);
+  const query = params.toString();
+  return query ? `${path}?${query}` : path;
+}
 const HOME_EDGE_SECONDS = 30;
 
 const security = {
@@ -200,7 +209,7 @@ export async function handlePublicGatewayRequest(
         return json({ error: "Not found" }, 404);
       }
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-      if (url.href.length > 2048 || [...url.searchParams.keys()].some(k => !["type", "industryId", "version", "include"].includes(k))) return json({ error: "Not found" }, 404);
+      if (url.href.length > 2048 || [...url.searchParams.keys()].some(k => !["type", "industryId", "version", "include", "history"].includes(k))) return json({ error: "Not found" }, 404);
       try {
         if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success) {
           return json({ error: "Too many requests" }, 429);
@@ -222,19 +231,21 @@ export async function handlePublicGatewayRequest(
           }
           const typeParam = url.searchParams.get("type");
           const includeParam = url.searchParams.get("include");
+          const historyParam = url.searchParams.get("history");
           const industryId = url.searchParams.get("industryId") ?? undefined;
           const version = url.searchParams.get("version") ?? undefined;
           if ((typeParam !== null && typeParam !== "macro" && typeParam !== "industry" && typeParam !== "capital-flow") ||
             (includeParam !== null && includeParam !== "capital-flow") ||
-            [industryId, version].some(v => v !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(v)) ||
-            (research[1] ? typeParam !== null || industryId !== undefined || includeParam !== null : version !== undefined)) {
+            (historyParam !== null && historyParam !== "all") ||
+            [industryId, version].some(v => v !== undefined && !RESEARCH_ID_RE.test(v)) ||
+            (research[1] ? typeParam !== null || industryId !== undefined || includeParam !== null || historyParam !== null : version !== undefined)) {
             const out = json({ error: "Research unavailable" }, 404);
             out.headers.set("cache-control", "private, no-store");
             return out;
           }
           body = research[1]
             ? await getMarketResearch(env, research[1], { version })
-            : await listMarketResearch(env, { type: (typeParam as PublicResearchType | null) ?? undefined, industryId, includeCapitalFlow: includeParam === "capital-flow" });
+            : await listMarketResearch(env, { type: (typeParam as PublicResearchType | null) ?? undefined, industryId, includeCapitalFlow: includeParam === "capital-flow", allVersions: historyParam === "all" });
         }
         const parsed = research[1] ? verifyPublicResearchRead(body) : verifyPublicResearchList(body);
         const out = parsed.success ? json(parsed.data) : json({ error: "Research response could not be verified" }, 503);
@@ -248,9 +259,12 @@ export async function handlePublicGatewayRequest(
     // 2b. Capital flow stage & series detail — read-only.
     if (url.pathname === "/api/business/v1/capital-flow/stage" || url.pathname === "/api/business/v1/capital-flow/stage/") {
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-      if (url.href.length > 2048 || [...url.searchParams.keys()].some(k => k !== "lang")) return json({ error: "Not found" }, 404);
+      if (url.href.length > 2048 || [...url.searchParams.keys()].some(k => !["lang", "reportId", "version"].includes(k))) return json({ error: "Not found" }, 404);
       const lang = url.searchParams.get("lang");
       if (lang != null && !isLocale(lang)) return json({ error: "Not found" }, 404);
+      const reportId = url.searchParams.get("reportId");
+      const version = url.searchParams.get("version");
+      if ((version !== null && !reportId) || [reportId, version].some(v => v !== null && !RESEARCH_ID_RE.test(v))) return json({ error: "Not found" }, 404);
       const locale: Locale | null = isLocale(lang) && lang !== "en" ? lang : null;
       try {
         if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success) {
@@ -258,7 +272,7 @@ export async function handlePublicGatewayRequest(
         }
         let body: unknown;
         if (remote) {
-          const response = await remote(ANALYSIS_ORIGIN + inLocale("/api/v1/capital-flow/stage", locale), { signal: AbortSignal.timeout(12000), headers: { accept: "application/json" } });
+          const response = await remote(ANALYSIS_ORIGIN + withStageQuery("/api/v1/capital-flow/stage", locale, reportId, version), { signal: AbortSignal.timeout(12000), headers: { accept: "application/json" } });
           if (!response.ok) {
             const out = json({ error: "Capital flow stage unavailable" }, response.status);
             out.headers.set("cache-control", "private, no-store");
@@ -271,7 +285,7 @@ export async function handlePublicGatewayRequest(
             out.headers.set("cache-control", "private, no-store");
             return out;
           }
-          body = await getPublicCapitalFlowStage(env, locale);
+          body = await getPublicCapitalFlowStage(env, locale, reportId ? { reportId, version: version ?? undefined } : undefined);
         }
         const out = json(body);
         out.headers.set("cache-control", "private, no-store");
@@ -336,9 +350,12 @@ export async function handlePublicGatewayRequest(
     // 2c. Macro stage, series detail & valuation anchor pack — read-only.
     if (url.pathname === "/api/business/v1/macro/stage" || url.pathname === "/api/business/v1/macro/stage/") {
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-      if (url.href.length > 2048 || [...url.searchParams.keys()].some(k => k !== "lang")) return json({ error: "Not found" }, 404);
+      if (url.href.length > 2048 || [...url.searchParams.keys()].some(k => !["lang", "reportId", "version"].includes(k))) return json({ error: "Not found" }, 404);
       const lang = url.searchParams.get("lang");
       if (lang != null && !isLocale(lang)) return json({ error: "Not found" }, 404);
+      const reportId = url.searchParams.get("reportId");
+      const version = url.searchParams.get("version");
+      if ((version !== null && !reportId) || [reportId, version].some(v => v !== null && !RESEARCH_ID_RE.test(v))) return json({ error: "Not found" }, 404);
       const locale: Locale | null = isLocale(lang) && lang !== "en" ? lang : null;
       try {
         if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success) {
@@ -346,7 +363,7 @@ export async function handlePublicGatewayRequest(
         }
         let body: unknown;
         if (remote) {
-          const response = await remote(ANALYSIS_ORIGIN + inLocale("/api/v1/macro/stage", locale), { signal: AbortSignal.timeout(12000), headers: { accept: "application/json" } });
+          const response = await remote(ANALYSIS_ORIGIN + withStageQuery("/api/v1/macro/stage", locale, reportId, version), { signal: AbortSignal.timeout(12000), headers: { accept: "application/json" } });
           if (!response.ok) {
             const out = json({ error: "Macro stage unavailable" }, response.status);
             out.headers.set("cache-control", "private, no-store");
@@ -359,7 +376,7 @@ export async function handlePublicGatewayRequest(
             out.headers.set("cache-control", "private, no-store");
             return out;
           }
-          body = await getPublicMacroStage(env, locale);
+          body = await getPublicMacroStage(env, locale, reportId ? { reportId, version: version ?? undefined } : undefined);
         }
         const out = json(body);
         out.headers.set("cache-control", "private, no-store");

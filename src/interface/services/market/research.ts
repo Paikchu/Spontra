@@ -15,14 +15,15 @@ import type { InterfaceReadEnv } from "../../types.ts";
 
 export async function listMarketResearch(
   env: InterfaceReadEnv,
-  filter: { type?: PublicResearchType; industryId?: string; includeCapitalFlow?: boolean } = {},
+  filter: { type?: PublicResearchType; industryId?: string; includeCapitalFlow?: boolean; allVersions?: boolean } = {},
 ): Promise<PublicResearchList> {
   const researchEnv = env as unknown as PublicResearchEnv;
-  if (filter.type === "macro") return listMacroReports(researchEnv);
-  if (filter.type === "industry") return listIndustryReports(researchEnv, { industryId: filter.industryId });
-  if (filter.type === "capital-flow") return listCapitalFlowReports(researchEnv);
+  if (filter.type === "macro") return listMacroReports(researchEnv, { allVersions: filter.allVersions });
+  if (filter.type === "industry") return listIndustryReports(researchEnv, { industryId: filter.industryId, allVersions: filter.allVersions });
+  if (filter.type === "capital-flow") return listCapitalFlowReports(researchEnv, { allVersions: filter.allVersions });
   return listPublicResearch(researchEnv, {
     industryId: filter.industryId,
+    allVersions: filter.allVersions,
     ...(filter.includeCapitalFlow ? {} : { excludeTypes: ["capital-flow"] }),
   });
 }

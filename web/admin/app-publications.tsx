@@ -10,6 +10,7 @@ import type { CompanyEvent, EventsResponse } from "@/src/agents/company/earnings
 import type { CapitalResponse } from "@/src/foundation/financials/capital-structure-contract";
 import type { BusinessFlowQuarter } from "@/src/foundation/financials/business-flow-contract";
 import type { BusinessTree, TreeNode } from "@/src/agents/company/business/tree-contract";
+import type { BusinessMapDirectory, BusinessMapDocument } from "@/src/agents/company/business/publication/contract";
 import { ArtifactDocumentFrame } from "@/web/preview/ArtifactFrame";
 import "@/web/preview/article-preview.css";
 
@@ -82,9 +83,14 @@ function stories(filings: PublicFilingDigest[], events: CompanyEvent[]): Story[]
 }
 
 type Scoped = { ticker: string; children: ReactNode };
-export function AppStream({ ticker, children }: Scoped) {
+export function AppStream({
+  ticker,
+  initialTab = "all",
+  statements,
+  children,
+}: Scoped & { initialTab?: "all" | "reports" | "management" | "statements"; statements?: ReactNode }) {
   const filings = usePublication<Feed>(ticker, "/filings"), events = usePublication<EventsResponse>(ticker, "/events");
-  const [mode, setMode] = useState("all"), [active, setActive] = useState<Story>();
+  const [mode, setMode] = useState<string>(initialTab), [active, setActive] = useState<Story>();
   const detail = usePublication<PublicFilingDetail>(ticker, active && !active.event?.insider ? `/filings/${active.id}` : null);
   const entries = stories(filings?.data?.filings?.filings ?? [], events?.data?.events?.events ?? []).filter(item => mode === "all" || mode === item.category);
   const blocks = new Map<string, Story[]>();
@@ -101,9 +107,14 @@ export function AppStream({ ticker, children }: Scoped) {
   const insider = active?.event?.insider;
   return <div className="flex min-w-0 flex-col gap-6">
     {!active && <Tabs value={mode} onValueChange={setMode}>
-      <TabsList><TabsTrigger value="all">全部</TabsTrigger><TabsTrigger value="reports">财报</TabsTrigger><TabsTrigger value="management">管理层动态</TabsTrigger></TabsList>
+      <TabsList>
+        <TabsTrigger value="all">全部</TabsTrigger>
+        <TabsTrigger value="reports">财报</TabsTrigger>
+        <TabsTrigger value="management">管理层动态</TabsTrigger>
+        {statements && <TabsTrigger value="statements">财务报表</TabsTrigger>}
+      </TabsList>
     </Tabs>}
-    {active ? <article className="flex min-w-0 flex-col gap-4">
+    {!active && mode === "statements" && statements ? statements : active ? <article className="flex min-w-0 flex-col gap-4">
       <div><Button variant="ghost" onClick={() => setActive(undefined)}>返回动态</Button></div>
       {!artifact && <h2 className="text-lg! font-semibold">{active.title}</h2>}
       <p className={muted}>{active.date} · {active.isEarnings ? ["财报研读", active.periodLabel].filter(Boolean).join(" · ") : active.form}</p>
@@ -147,7 +158,7 @@ export function AppStream({ ticker, children }: Scoped) {
         </Button>)}
       </section>)}
     </>}
-    {!active && children}
+    {!active && mode !== "statements" && children}
   </div>;
 }
 
@@ -159,8 +170,135 @@ function businessNode(node: TreeNode) {
     {node.children.length > 0 && <ul className="ml-4 flex flex-col gap-3">{node.children.map(businessNode)}</ul>}
   </li>;
 }
+function businessDocSrc(doc: BusinessMapDocument): string {
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+    :root { color-scheme: light dark; --guide-ink: #181818; --guide-secondary: #666; --guide-rule: rgba(0,0,0,.12); --guide-raised: rgba(0,0,0,.04); --guide-accent: #264ba9; --guide-up: #15803d; --guide-down: #b91c1c; --guide-shift: #b45309; --guide-track: rgba(0,0,0,.1); --guide-bar: #264ba9; }
+    @media (prefers-color-scheme: dark) { :root { --guide-ink: #f4f4f5; --guide-secondary: #a1a1aa; --guide-rule: rgba(255,255,255,.14); --guide-raised: rgba(255,255,255,.06); --guide-accent: #a1b5ff; --guide-up: #4ade80; --guide-down: #f87171; --guide-shift: #fbbf24; --guide-track: rgba(255,255,255,.12); --guide-bar: #a1b5ff; } }
+    body { margin: 0; padding: 20px; font-family: system-ui, -apple-system, "PingFang SC", sans-serif; color: var(--guide-ink); background: transparent; }
+    ${doc.css}
+  </style></head><body>${doc.html}</body></html>`;
+}
+
 export function AppBusiness({ ticker, children }: Scoped) {
-  const result = usePublication<Flow>(ticker, ""), publication = result?.data;
+  const dirFeed = usePublication<BusinessMapDirectory>(ticker, "/business-map", false);
+  const result = usePublication<Flow>(ticker, "");
+  const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
+  const directory = dirFeed?.data;
+  const businesses = directory?.businesses ?? [];
+  const activeDocId = selectedDocId && businesses.some(b => b.documentId === selectedDocId)
+    ? selectedDocId
+    : null;
+  const docFeed = usePublication<BusinessMapDocument>(
+    ticker,
+    directory && activeDocId ? `/business-map/${encodeURIComponent(directory.publicationVersion)}/${encodeURIComponent(activeDocId)}` : null,
+    false,
+  );
+  const activeEntry = activeDocId ? businesses.find(b => b.documentId === activeDocId) ?? null : null;
+
+  if (directory && businesses.length > 0) {
+    const outlook = directory.companyOutlook;
+    const doc = docFeed?.data;
+    return <div className="flex min-w-0 flex-col gap-6">
+      {activeEntry ? (
+        <div className="flex min-w-0 flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setSelectedDocId(null)}>返回业务地图总览</Button>
+            <span className={muted}>截至 {directory.periodEnd} · {activeEntry.title}</span>
+          </div>
+          {!docFeed && <p className={muted} role="status">正在加载业务详情…</p>}
+          {docFeed?.failure && <p className={muted} role="alert">读取业务详情失败，请刷新重试。</p>}
+          {doc && (
+            <>
+              <iframe
+                sandbox=""
+                title={activeEntry.title}
+                srcDoc={businessDocSrc(doc)}
+                className="min-h-[36rem] w-full rounded-lg border bg-card"
+              />
+              {doc.sources.length > 0 && (
+                <details className="min-w-0">
+                  <summary className="cursor-pointer py-2 text-sm font-medium">参考来源（{doc.sources.length} 项）</summary>
+                  <ul className="mt-2 flex flex-col gap-1.5 text-xs">
+                    {doc.sources.map(src => {
+                      const href = safeLink(src.url);
+                      return (
+                        <li key={src.id} className="flex flex-wrap items-baseline gap-2">
+                          {href ? <a href={href} target="_blank" rel="noreferrer" className="underline">{src.title}</a> : <span>{src.title}</span>}
+                          <span className={muted}>{src.date} · {src.locator}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </details>
+              )}
+            </>
+          )}
+        </div>
+      ) : (
+        <>
+          <section className="flex flex-col gap-3 rounded-lg border bg-card p-4" aria-label="业务地图总览">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-lg font-semibold">业务地图</h2>
+              <time className={muted}>截至 {directory.periodEnd}</time>
+            </div>
+            <div className="flex flex-wrap gap-6 text-sm tabular-nums">
+              {directory.totalRevenue != null && (
+                <span>总营收 <strong>{money(directory.totalRevenue, directory.currency)}</strong></span>
+              )}
+              {directory.totalOperatingIncome != null && (
+                <span>营业利润 <strong>{money(directory.totalOperatingIncome, directory.currency)}</strong></span>
+              )}
+            </div>
+            <p className="max-w-[78ch] text-sm leading-relaxed text-muted-foreground">{directory.overview}</p>
+            {outlook && (
+              <details className="border-t pt-3">
+                <summary className="cursor-pointer text-sm font-medium">
+                  综合前瞻：{outlook.signalLabel} · {outlook.verdict}
+                </summary>
+                <div className="mt-3 space-y-2 text-xs text-muted-foreground">
+                  {outlook.marketImpliedView && <p><strong className="text-foreground">市场共识：</strong>{outlook.marketImpliedView}</p>}
+                  {outlook.variantPerception && <p><strong className="text-foreground">非共识：</strong>{outlook.variantPerception}</p>}
+                  {outlook.whatChanged?.length ? <p><strong className="text-foreground">近期变化：</strong>{outlook.whatChanged.join("；")}</p> : null}
+                  <p><strong className="text-foreground">核心驱动：</strong>{outlook.keyDrivers.join("；")}</p>
+                  <p><strong className="text-foreground">核心风险：</strong>{outlook.keyRisks.join("；")}</p>
+                  <p><strong className="text-foreground">追踪要点：</strong>{outlook.watchItems.join("；")}</p>
+                </div>
+              </details>
+            )}
+          </section>
+
+          <section className="grid gap-3 md:grid-cols-2" aria-label="业务板块">
+            {businesses.map(biz => (
+              <button
+                key={biz.businessId}
+                type="button"
+                onClick={() => setSelectedDocId(biz.documentId)}
+                className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-left transition-colors hover:bg-muted/50"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="text-base font-semibold text-foreground">{biz.title}</span>
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    {biz.outlookLabel && <span className="ra-badge">{biz.outlookLabel}</span>}
+                    {biz.momentumLabel && <span className="ra-badge">{biz.momentumLabel}</span>}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-4 text-xs text-muted-foreground tabular-nums">
+                  {biz.revenue != null && <span>营收 <strong className="text-foreground">{money(biz.revenue, directory.currency)}</strong></span>}
+                  {biz.revenueSharePct != null && <span>占比 {biz.revenueSharePct.toFixed(1)}%</span>}
+                  {biz.yoyGrowthPct != null && <span>同比 {biz.yoyGrowthPct >= 0 ? "+" : ""}{biz.yoyGrowthPct.toFixed(1)}%</span>}
+                  {biz.operatingMarginPct != null && <span>营业利润率 {biz.operatingMarginPct.toFixed(1)}%</span>}
+                </div>
+                <p className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">{biz.summary}</p>
+              </button>
+            ))}
+          </section>
+        </>
+      )}
+      <details className="min-w-0"><summary className="cursor-pointer py-2 font-medium">业务地图管理</summary>{children}</details>
+    </div>;
+  }
+
+  const publication = result?.data;
   const tree = publication?.layers?.tree === false ? undefined : publication?.tree;
   const quarters = [...(publication?.flow?.quarters ?? []), ...(publication?.reports?.quarters ?? [])];
   const quarter = tree ? quarters.find(row => row.periodEnd === tree.periodEnd) : quarters.sort((a, b) => b.periodEnd.localeCompare(a.periodEnd))[0];
@@ -180,7 +318,7 @@ export function AppBusiness({ ticker, children }: Scoped) {
       </details>)}
       {segments.filter(s => !rendered.has(s.id)).map(s => <p key={s.id}>{s.name} <span className={muted}>{money(s.revenue?.value, quarter?.currency, quarter?.scale)}</span></p>)}
       {!!tree?.sources.length && <div className="flex flex-wrap gap-3">{tree.sources.filter(s => safeLink(s.url)).map(s => <a key={s.id} href={s.url} target="_blank" rel="noreferrer" className="underline">{s.title}</a>)}</div>}
-    </> : status(result, "暂无已发布业务地图")}
+    </> : status(dirFeed?.failure && result?.failure ? result : result, "暂无已发布业务地图")}
     <details className="min-w-0"><summary className="cursor-pointer py-2 font-medium">业务地图管理</summary>{children}</details>
   </div>;
 }
@@ -239,6 +377,14 @@ export function AppStatements({ ticker, children }: Scoped) {
     </Tabs> : status(flow?.failure ? flow : capital?.failure ? capital : flow && capital ? flow : undefined, "暂无财务报表")}
     <details className="min-w-0"><summary className="cursor-pointer py-2 font-medium">财务数据管理</summary>{children}</details>
   </div>;
+}
+
+export function AppEvents({ ticker }: { ticker: string }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-4" data-ticker={ticker}>
+      <p className={muted} role="status">暂无外部事件流数据（事件 Agent 待接入）。</p>
+    </div>
+  );
 }
 
 export { AppValuation } from "./valuation-stage";

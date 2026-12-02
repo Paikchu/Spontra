@@ -81,30 +81,35 @@ export async function handleMapRead(request: Request, env: InterfaceReadEnv): Pr
     }
 
     if (route.kind === "public-research") {
-      const allowed = new Set(["type", "industryId", "version", "include"]);
+      const allowed = new Set(["type", "industryId", "version", "include", "history"]);
       const type = url.searchParams.get("type");
       const include = url.searchParams.get("include");
+      const history = url.searchParams.get("history");
       const industryId = url.searchParams.get("industryId");
       const version = url.searchParams.get("version");
       if ([...url.searchParams.keys()].some(key => !allowed.has(key)) ||
         (type !== null && type !== "macro" && type !== "industry" && type !== "capital-flow") ||
         (include !== null && include !== "capital-flow") ||
+        (history !== null && history !== "all") ||
         [industryId, version].some(value => value !== null && !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(value)) ||
-        (route.reportId ? type !== null || industryId !== null || include !== null : version !== null)) {
+        (route.reportId ? type !== null || industryId !== null || include !== null || history !== null : version !== null)) {
         return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
       }
       const result = route.reportId
         ? await getMarketResearch(env, route.reportId, { version: version ?? undefined })
-        : await listMarketResearch(env, { type: (type as PublicResearchType | null) ?? undefined, industryId: industryId ?? undefined, includeCapitalFlow: include === "capital-flow" });
+        : await listMarketResearch(env, { type: (type as PublicResearchType | null) ?? undefined, industryId: industryId ?? undefined, includeCapitalFlow: include === "capital-flow", allVersions: history === "all" });
       return dataResponse(request, result, "no-store");
     }
 
     if (route.kind === "capital-flow-stage") {
-      if ([...url.searchParams.keys()].some(key => key !== "locale" && key !== "lang")) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+      if ([...url.searchParams.keys()].some(key => !["locale", "lang", "reportId", "version"].includes(key))) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
       const requested = url.searchParams.get("locale") ?? url.searchParams.get("lang");
       if (requested != null && !isLocale(requested)) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+      const reportId = url.searchParams.get("reportId");
+      const version = url.searchParams.get("version");
+      if ((version !== null && !reportId) || [reportId, version].some(v => v !== null && !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(v))) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
       const locale = isLocale(requested) && requested !== "en" ? requested : null;
-      const payload = await getPublicCapitalFlowStage(env, locale);
+      const payload = await getPublicCapitalFlowStage(env, locale, reportId ? { reportId, version: version ?? undefined } : undefined);
       return dataResponse(request, payload, "no-store");
     }
 
@@ -117,11 +122,14 @@ export async function handleMapRead(request: Request, env: InterfaceReadEnv): Pr
     }
 
     if (route.kind === "macro-stage") {
-      if ([...url.searchParams.keys()].some(key => key !== "locale" && key !== "lang")) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+      if ([...url.searchParams.keys()].some(key => !["locale", "lang", "reportId", "version"].includes(key))) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
       const requested = url.searchParams.get("locale") ?? url.searchParams.get("lang");
       if (requested != null && !isLocale(requested)) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+      const reportId = url.searchParams.get("reportId");
+      const version = url.searchParams.get("version");
+      if ((version !== null && !reportId) || [reportId, version].some(v => v !== null && !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(v))) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
       const locale = isLocale(requested) && requested !== "en" ? requested : null;
-      const payload = await getPublicMacroStage(env, locale);
+      const payload = await getPublicMacroStage(env, locale, reportId ? { reportId, version: version ?? undefined } : undefined);
       return dataResponse(request, payload, "no-store");
     }
 

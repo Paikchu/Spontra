@@ -49,14 +49,14 @@ export function createSpontraInterface(env: InterfaceReadEnv) {
       },
     },
     market: {
-      list: (filter?: { type?: PublicResearchType; industryId?: string; includeCapitalFlow?: boolean }) => listMarketResearch(env, filter),
+      list: (filter?: { type?: PublicResearchType; industryId?: string; includeCapitalFlow?: boolean; allVersions?: boolean }) => listMarketResearch(env, filter),
       get: (reportId: string, options?: { type?: PublicResearchType; version?: string }) => getMarketResearch(env, reportId, options),
       capitalFlow: {
-        getStage: (locale: Locale | null = null) => getPublicCapitalFlowStage(env, locale),
+        getStage: (locale: Locale | null = null, target?: { reportId?: string; version?: string }) => getPublicCapitalFlowStage(env, locale, target),
         getSeries: (seriesId: string, range?: CapitalFlowSeriesRange) => getPublicCapitalFlowSeries(env, seriesId, range),
       },
       macro: {
-        getStage: (locale: Locale | null = null) => getPublicMacroStage(env, locale),
+        getStage: (locale: Locale | null = null, target?: { reportId?: string; version?: string }) => getPublicMacroStage(env, locale, target),
         getSeries: (seriesId: string, range?: MacroSeriesRange) => getPublicMacroSeries(env, seriesId, range),
         getValuationPack: () => getPublicMacroValuationPack(env),
       },

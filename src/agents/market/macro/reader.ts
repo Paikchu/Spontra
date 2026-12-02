@@ -23,8 +23,8 @@ import {
   readMacroSeriesDetail,
 } from "./store.ts";
 
-export async function listMacroReports(env: PublicResearchEnv, options: { asOf?: string } = {}): Promise<PublicResearchList> {
-  return listPublicResearch(env, { type: "macro", asOf: options.asOf });
+export async function listMacroReports(env: PublicResearchEnv, options: { asOf?: string; allVersions?: boolean } = {}): Promise<PublicResearchList> {
+  return listPublicResearch(env, { type: "macro", asOf: options.asOf, allVersions: options.allVersions });
 }
 
 export async function readMacroReport(
@@ -51,31 +51,54 @@ function requireSnapEnv(env: { DB?: D1Database; SEC_FILINGS: MacroSnapshotEnv["S
 export async function readCompiledMacroStage(
   env: { DB?: D1Database; SEC_FILINGS: MacroSnapshotEnv["SEC_FILINGS"] },
   rawLang?: string | null,
+  target?: { reportId?: string; version?: string },
 ): Promise<MacroStageResponse> {
   const lang = normalizeLang(rawLang);
   const sEnv = requireSnapEnv(env);
   await ensureMacroSeriesCatalogSeeded(sEnv.DB);
-
-  const publishedList = await listPublicResearch(sEnv, { type: "macro" });
-  const latestPublished = publishedList.reports[0];
 
   let ledger = await readFrozenMacroLedger(sEnv);
   if (!ledger) {
     ledger = await buildAndFreezeMacroLedger(sEnv);
   }
 
-  if (latestPublished) {
-    const readRes = await readPublicResearch(sEnv, latestPublished.reportId, {
-      version: latestPublished.version,
-    });
-    const report = readRes.report;
+  let targetReportId: string | null = null;
+  let targetVersion: string | null = null;
+  let targetTitle: string | null = null;
+  let targetPublishedAt: string | null = null;
+  let report: Awaited<ReturnType<typeof readPublicResearch>>["report"] = null;
 
-    let boundSpec: MacroStageSpec | null = null;
+  if (target?.reportId) {
+    const readRes = await readPublicResearch(sEnv, target.reportId, { version: target.version });
+    if (readRes.report && readRes.report.type === "macro") {
+      report = readRes.report;
+      targetReportId = report.reportId;
+      targetVersion = report.version;
+      targetTitle = report.title;
+      targetPublishedAt = report.publishedAt;
+    }
+  } else {
+    const publishedList = await listPublicResearch(sEnv, { type: "macro" });
+    const latestPublished = publishedList.reports[0];
+    if (latestPublished) {
+      const readRes = await readPublicResearch(sEnv, latestPublished.reportId, {
+        version: latestPublished.version,
+      });
+      report = readRes.report;
+      targetReportId = latestPublished.reportId;
+      targetVersion = latestPublished.version;
+      targetTitle = report?.title ?? latestPublished.title;
+      targetPublishedAt = report?.publishedAt ?? latestPublished.publishedAt ?? null;
+    }
+  }
+
+  if (targetReportId && targetVersion) {
+    let boundSpec: MacroStageSpec | null = (report?.stageSpec as MacroStageSpec | undefined) ?? null;
     const snapRow = await sEnv.DB.prepare(
       `SELECT snapshot_id, stage_r2_key FROM macro_snapshots
        WHERE stage_report_id = ? AND stage_version = ?
        ORDER BY created_at DESC LIMIT 1`,
-    ).bind(latestPublished.reportId, latestPublished.version).first<{ snapshot_id: string; stage_r2_key: string | null }>();
+    ).bind(targetReportId, targetVersion).first<{ snapshot_id: string; stage_r2_key: string | null }>();
 
     if (snapRow?.stage_r2_key) {
       const obj = await sEnv.SEC_FILINGS.get(snapRow.stage_r2_key);
@@ -88,9 +111,12 @@ export async function readCompiledMacroStage(
             if (matchedLedger) ledger = matchedLedger;
           }
         } catch {
-          boundSpec = null;
+          boundSpec = (report?.stageSpec as MacroStageSpec | undefined) ?? null;
         }
       }
+    } else if (snapRow?.snapshot_id) {
+      const matchedLedger = await readFrozenMacroLedger(sEnv, snapRow.snapshot_id);
+      if (matchedLedger) ledger = matchedLedger;
     }
 
     return compileMacroStage({
@@ -100,10 +126,10 @@ export async function readCompiledMacroStage(
       spec: boundSpec,
       draft: report,
       reportMeta: {
-        reportId: latestPublished.reportId,
-        version: latestPublished.version,
-        publishedAt: report?.publishedAt ?? latestPublished.publishedAt ?? ledger.summary.createdAt,
-        headline: report?.title ?? latestPublished.title,
+        reportId: targetReportId,
+        version: targetVersion,
+        publishedAt: targetPublishedAt ?? ledger.summary.createdAt,
+        headline: targetTitle ?? ledger.summary.pillarScores.growth.headlineZh,
         summary: report?.summary ?? ledger.summary.pillarScores.growth.headlineZh,
         approvedBy: report?.review.reviewer ?? "independent-review",
         revisionNote: report?.review.notes ?? "",

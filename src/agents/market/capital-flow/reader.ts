@@ -24,9 +24,9 @@ export { readCapitalFlowSeries };
 
 export async function listCapitalFlowReports(
   env: PublicResearchEnv,
-  options: { asOf?: string } = {},
+  options: { asOf?: string; allVersions?: boolean } = {},
 ): Promise<PublicResearchList> {
-  return listPublicResearch(env, { type: "capital-flow", asOf: options.asOf });
+  return listPublicResearch(env, { type: "capital-flow", asOf: options.asOf, allVersions: options.allVersions });
 }
 
 export async function readCapitalFlowReport(
@@ -54,19 +54,71 @@ export async function readLatestCapitalFlowReport(
 
 export async function readCompiledCapitalFlowStage(
   env: PublicResearchEnv,
-  options: { lang?: "zh-CN" | "en"; asOf?: string } = {},
+  options: { lang?: "zh-CN" | "en"; asOf?: string; reportId?: string; version?: string } = {},
 ): Promise<CompiledCapitalFlowStageResponse> {
   const lang = options.lang ?? "zh-CN";
   const dbEnv = env as unknown as CapitalFlowDbEnv;
   const harness = await readActiveCapitalFlowHarnessConfig(dbEnv.DB);
   const latestSnap = await readLatestSnapshot(dbEnv.DB);
-  const ledger = await readFrozenLedger(dbEnv, latestSnap?.snapshotId);
 
-  const report = await readLatestCapitalFlowReport(env, { asOf: options.asOf });
+  let report: PublicReportVersion | null = null;
+  if (options.reportId) {
+    const read = await readCapitalFlowReport(env, options.reportId, { version: options.version, asOf: options.asOf });
+    report = read.status === "available" ? read.report : null;
+  } else {
+    report = await readLatestCapitalFlowReport(env, { asOf: options.asOf });
+  }
+
+  let targetSnap = latestSnap;
+  if (report && dbEnv.DB) {
+    const matched = await dbEnv.DB.prepare(
+      `SELECT snapshot_id, stage_report_id, stage_version, stage_r2_key
+       FROM capital_flow_snapshots
+       WHERE stage_report_id = ? AND stage_version = ?
+       ORDER BY created_at DESC LIMIT 1`,
+    ).bind(report.reportId, report.version).first<{
+      snapshot_id: string;
+      stage_report_id: string | null;
+      stage_version: string | null;
+      stage_r2_key: string | null;
+    }>();
+    if (matched) {
+      targetSnap = {
+        ...(latestSnap ?? {
+          snapshotId: matched.snapshot_id,
+          asOf: report.asOf,
+          versionHash: "",
+          regime: "unavailable",
+          ledgerR2Key: "",
+          stageReportId: matched.stage_report_id,
+          stageVersion: matched.stage_version,
+          stageR2Key: matched.stage_r2_key,
+          harnessConfigVersion: harness.version,
+          freshness: report.freshnessStatus,
+          summary: {
+            observedCount: 0,
+            missingCount: 0,
+            anomalyTriggersHit: [],
+            netLiquidityUsdBn: null,
+            sofrIorbBps: null,
+            stablecoinMcapUsdBn: null,
+          },
+          publishedAt: report.publishedAt,
+          createdAt: report.generatedAt,
+        }),
+        snapshotId: matched.snapshot_id,
+        stageReportId: matched.stage_report_id,
+        stageVersion: matched.stage_version,
+        stageR2Key: matched.stage_r2_key,
+      };
+    }
+  }
+
+  const ledger = await readFrozenLedger(dbEnv, targetSnap?.snapshotId);
 
   // 1. Try compiled R2 stage if matching a valid published capital-flow report
-  if (report && latestSnap?.stageReportId === report.reportId && latestSnap.stageVersion === report.version && latestSnap.stageR2Key) {
-    const obj = await env.SEC_FILINGS.get(latestSnap.stageR2Key);
+  if (report && targetSnap?.stageReportId === report.reportId && targetSnap?.stageVersion === report.version && targetSnap?.stageR2Key) {
+    const obj = await env.SEC_FILINGS.get(targetSnap.stageR2Key);
     if (obj && ledger) {
       try {
         const compiled = JSON.parse(await obj.text()) as {
@@ -83,7 +135,7 @@ export async function readCompiledCapitalFlowStage(
           status: "available",
           reportId: report.reportId,
           version: report.version,
-          snapshotId: latestSnap.snapshotId,
+          snapshotId: targetSnap.snapshotId,
           asOf: report.asOf,
           publishedAt: report.publishedAt,
           freshnessStatus: report.freshnessStatus,

@@ -75,7 +75,7 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
       catch(error){if(!/already_exists/.test(String(error))){await db.prepare("UPDATE public_research_runs SET state='failed',error=?,updated_at=? WHERE run_id=?").bind(String(error).slice(0,1000),at,runId).run();throw error;}}
       return json({runId,state:"queued",shadow:input.type==="industry",humanReviewRequired:input.type==="industry",maxCalls:input.maxCalls,maxTokens:input.maxTokens},202);
     }
-    if(path==="/admin/public-research/runs"&&request.method==="GET")return json((await db.prepare("SELECT run_id,report_id,state,result_version,error,calls_reserved,max_calls,max_tokens,created_at,updated_at FROM public_research_runs ORDER BY created_at DESC LIMIT 40").all()).results);
+    if(path==="/admin/public-research/runs"&&request.method==="GET")return json((await db.prepare("SELECT run_id,report_id,json_extract(params_json,'$.type') AS report_type,json_extract(params_json,'$.scope.industryId') AS industry_id,state,result_version,error,calls_reserved,max_calls,max_tokens,created_at,updated_at FROM public_research_runs ORDER BY created_at DESC LIMIT 40").all()).results);
     const checkpointMatch=/^\/admin\/public-research\/runs\/([^/]+)\/checkpoints\/([^/]+)$/.exec(path);
     if(checkpointMatch){
       if(request.method!=="GET")return json({error:"Method not allowed"},405);

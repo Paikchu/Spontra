@@ -224,9 +224,10 @@ export async function readPublicResearch(env: PublicResearchEnv, reportId: strin
   const report=await materializePublished(env,row,now);
   return report?{status:"available",report,history}:{status:"unavailable",report:null,history,reason:"body_missing"};
 }
-export async function listPublicResearch(env: PublicResearchEnv, options: { type?: "macro" | "industry" | "capital-flow"; excludeTypes?: Array<"macro" | "industry" | "capital-flow">; industryId?: string; asOf?: string } = {}): Promise<PublicResearchList> {
+export async function listPublicResearch(env: PublicResearchEnv, options: { type?: "macro" | "industry" | "capital-flow"; excludeTypes?: Array<"macro" | "industry" | "capital-flow">; industryId?: string; asOf?: string; allVersions?: boolean } = {}): Promise<PublicResearchList> {
   if (!env.DB) return { status: "unavailable", reports: [], reason: "storage_unavailable" };
   const now = new Date(options.asOf ?? Date.now()).toISOString();
+  const includeAllVersions = Boolean(options.allVersions || options.asOf);
   const { results } = await env.DB.prepare(`
     WITH candidates AS (
       SELECT v.report_id, v.version, v.published_at, v.valid_until, v.summary_json, v.state, r.updated_at,
@@ -257,11 +258,11 @@ export async function listPublicResearch(env: PublicResearchEnv, options: { type
             OR (v.version = r.current_version AND r.freshness IN ('stale', 'unavailable'))
             OR (julianday(v.valid_until) <= julianday(?) AND NOT (v.version IS r.current_version AND r.freshness IN ('updating', 'review_required'))))
       )) AS needs_review
-    FROM candidates p WHERE p.position = 1 ORDER BY p.updated_at DESC, p.report_id
+    FROM candidates p WHERE (? = 1 OR p.position = 1) ORDER BY ${options.allVersions ? "p.published_at DESC, p.report_id" : "p.updated_at DESC, p.report_id"}
   `).bind(options.type ?? null, options.type ?? null,
     options.excludeTypes?.length ? 1 : 0, JSON.stringify(options.excludeTypes ?? []),
     options.industryId ?? null, options.industryId ?? null,
-    now, Number(!!options.asOf), Number(!!options.asOf), now, now)
+    now, Number(includeAllVersions), Number(includeAllVersions), now, now, Number(Boolean(options.allVersions)))
     .all<{ summary_json: string; published_at: string; valid_until: string; freshness: ResearchFreshness; needs_review: number }>();
   const reports = results.map(row => {
     const freshness = researchFreshness({ validUntil: row.valid_until, freshnessStatus: row.freshness }, now);
