@@ -112,8 +112,8 @@ function KindDetail({ detail, onChanged, onError }: { detail: AiCompanyDetail; o
   }
   return <div className="ai-pad">
     <header className="ai-head">
-      <div><h2>{detail.ticker} · {label}</h2>
-        <p>{detail.state.current ? `当前版本 ${date(detail.state.current.id)} · ${summaryText(detail.kind, detail.state.current.summary)}` : "未发布"}{" · "}{detail.state.automatic ? "自动生成已开启" : "自动生成未开启"}</p></div>
+      <div><h2 className="text-base font-semibold">{label}</h2>
+        <p>{detail.state.current ? `当前版本 ${date(detail.state.current.id)} · ${summaryText(detail.kind, detail.state.current.summary)}` : "未发布"}{" · "}{detail.state.automatic ? "自动开启" : "手动"}</p></div>
       <div className="ai-trigger">
         {!confirming ? <button className="ra-primary" disabled={!!detail.state.blocked || !!running || busy} onClick={() => setConfirming(true)} title={detail.state.blocked ?? undefined}><RefreshCw size={18} strokeWidth={1.5} />{running ? "运行中" : "重新生成"}</button>
           : <span className="ai-confirm"><button className="ra-primary" disabled={busy} onClick={() => void start()}>{busy && <LoaderCircle size={18} strokeWidth={1.5} className="ra-spin" />}确认生成</button><button className="fm-button" disabled={busy} onClick={() => setConfirming(false)}>取消</button></span>}

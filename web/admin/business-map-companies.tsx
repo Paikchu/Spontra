@@ -57,7 +57,6 @@ const errors: Record<string,string> = {
 const active = new Set(['queued','running','cancel_requested']);
 /** The five analysis layers, lowest first (docs/spontra-architecture-upgrade.md). */
 const LAYER_LABEL: Record<Layer,string> = {map:'财务报表',filings:'财报',findings:'要点',tree:'公司业务',valuation:'估值评估'};
-const LAYER_LOCATION: Record<Layer,string> = {map:'利润、现金流、资产负债表与原始文件',filings:'侧栏财报的摘要、解读与报告',findings:'侧栏要点、公司分析与分析师文章',tree:'业务脑图与业务详情；营收金额来自财务报表',valuation:'公司页估值评估'};
 const FEATURE_LABEL: Record<Feature,string> = LAYER_LABEL;
 /** One problem per code: a filing's code (`<accession>:<code>`) joins the others of the same code, with its filing listed. */
 function groupIssues(codes:string[]):Array<{code:string;label:string;filings:string[]}> {
@@ -311,7 +310,7 @@ function LayerSelect({ticker,layers,features,disabled,onSelect}:{ticker:string;l
     <div className="bm-layer-menu" role="listbox" aria-label={`${ticker} 选择分析层级`}>
       <button role="option" aria-selected={depth===0} className="bm-layer-option" data-active={depth===0||undefined} onClick={()=>{setOpen(false);onSelect(0);}}>
         <span className="bm-layer-mark">{depth===0?<Check size={18} strokeWidth={1.5}/>:null}</span>
-        <span className="bm-layer-option-text"><strong>未开启</strong><small>关闭全部 5 层分析</small></span>
+        <span className="bm-layer-option-text"><strong>未开启</strong></span>
         <span className="bm-layer-step ra-mono">0/5</span>
       </button>
       {LAYERS.map((l,i)=>{
@@ -321,8 +320,7 @@ function LayerSelect({ticker,layers,features,disabled,onSelect}:{ticker:string;l
         return <button key={l} role="option" aria-selected={selected} className="bm-layer-option" data-active={selected||undefined} data-included={included||undefined} data-failed={isFailed||undefined} onClick={()=>{setOpen(false);onSelect(level);}}>
           <span className="bm-layer-mark">{selected?<Check size={18} strokeWidth={1.5}/>:included?<i className="bm-layer-dot"/>:null}</span>
           <span className="bm-layer-option-text">
-            <strong>{LAYER_LABEL[l]}{isFailed&&<em>失败 · 点击重试</em>}{!isFailed&&isRunning&&<em data-tone="run">运行中</em>}</strong>
-            <small>{LAYER_LOCATION[l]}</small>
+            <strong>{LAYER_LABEL[l]}{isFailed&&<em>失败</em>}{!isFailed&&isRunning&&<em data-tone="run">运行中</em>}</strong>
           </span>
           <span className="bm-layer-step ra-mono">{level}/5</span>
         </button>;

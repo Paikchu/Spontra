@@ -65,9 +65,9 @@ export function TranslationsPanel({
   for (const e of data.entries) counts[e.status]++;
   return <div className="ai-pad">
     <header className="ai-head">
-      <div><h2>{data.ticker} · 中文译文</h2>
-        <p>已翻译 {translated} / {total} 条 · 未通过 {rejected} · {data.run ? `翻译中 · ${date(data.run.startedAt)} 开始 · ` : ""}
-          {!data.scheduled ? "定时翻译已暂停" : data.enabled ? "自动翻译已开启" : "自动翻译未开启"} · {data.version}</p></div>
+      <div>
+        <p className="tabular-nums">已翻译 {translated} / {total} · 未通过 {rejected}{data.run ? ` · 翻译中 ${date(data.run.startedAt)}` : ""} · {!data.scheduled ? "已暂停" : data.enabled ? "自动开启" : "手动"}</p>
+      </div>
       <div className="ai-trigger">
         <button type="button" className="fm-button" disabled={submitting || !!data.run || !data.enabled} onClick={() => void translate()}>{submitting ? "提交中" : "翻译已发布内容"}</button>
         <button className="fm-button" onClick={() => setRefresh(n => n + 1)}><RefreshCw size={18} strokeWidth={1.5} />刷新</button>
@@ -75,7 +75,6 @@ export function TranslationsPanel({
     </header>
     {queued && <p className="ai-hint" role="status">翻译任务已加入队列</p>}
     {activeTriggerError && <p className="ra-error" role="alert">{activeTriggerError}</p>}
-    <h3>译文覆盖</h3>
     <div className="min-w-0" role="region" aria-label="译文覆盖表" tabIndex={0}><Table className="min-w-[42rem]">
       <TableHeader><TableRow><TableHead>资源</TableHead><TableHead>已翻译</TableHead><TableHead>未通过</TableHead><TableHead>待翻译</TableHead><TableHead>发布状态</TableHead><TableHead>译文表更新</TableHead><TableHead>预览</TableHead></TableRow></TableHeader>
       <TableBody>{data.resources.map(r => <TableRow key={`${r.resource}:${r.scope}`}>

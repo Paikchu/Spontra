@@ -496,8 +496,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
 
   return (
     <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[15rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:gap-x-6">
-      <nav aria-label="财报文件" className="min-w-0 border-b border-border pb-3 lg:sticky lg:top-6 lg:row-span-2 lg:border-r lg:border-b-0 lg:pr-4 lg:pb-0">
-        <h2 className="px-2 pb-2 text-sm font-semibold">财报文件</h2>
+      <nav aria-label="财报文件" className="min-w-0 pb-3 lg:sticky lg:top-6 lg:row-span-2 lg:pr-4 lg:pb-0">
         <ul ref={filingListRef} className="flex gap-1 overflow-x-auto p-1 lg:max-h-[calc(100dvh-6rem)] lg:flex-col lg:overflow-y-auto">
           {reports.map(({ filing }) => {
             const active = filing.accession === selectedAccession;
@@ -630,7 +629,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
             {tab === "tables" && (
               <div className="fm2-panel">
                 {currentMaterial.status !== "ready" ? (
-                  renderExtractionTodo(currentMaterial, `当前材料状态为「${STATUS_LABEL[currentMaterial.status]}」，L1 提取完成后将展示结构化数据表格。`)
+                  renderExtractionTodo(currentMaterial)
                 ) : (
                   <div className="flex min-w-0 flex-col gap-4">
                     <details className="min-w-0" aria-label="表格列表" open><summary>表格列表</summary>

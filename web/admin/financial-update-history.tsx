@@ -33,7 +33,7 @@ export function FinancialUpdateHistory({ open, onClose, tasks, ticker, busy, has
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { if (open) dialog.current?.showModal(); else dialog.current?.close(); }, [open]);
   return <dialog ref={dialog} className="fm-history-dialog" onCancel={onClose} onClose={onClose} aria-labelledby="fm-history-title">
-    <div className="fm-dialog-heading"><div><h2 id="fm-history-title">更新记录</h2><p>{ticker}</p></div><button className="fm-icon-button" aria-label="关闭" onClick={onClose}><X size={18} strokeWidth={1.5} /></button></div>
+    <div className="fm-dialog-heading"><h2 id="fm-history-title">更新记录 · {ticker}</h2><button className="fm-icon-button" aria-label="关闭" onClick={onClose}><X size={18} strokeWidth={1.5} /></button></div>
     {tasks.length ? <ol className="fm-history-list">{tasks.map(task => {
       const active = activeStatuses.has(task.status);
       const needsAttention = task.status === "failed" || task.status === "partial";

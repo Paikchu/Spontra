@@ -173,7 +173,7 @@ export function FinancialStatementsInspector({ ticker, documents, onUnauthorized
     const headingId = `${titleId}-${isExpanded ? "expanded" : "inline"}`;
     return <div className="fs-reader data-[density=compact]:[&_td]:py-1 data-[density=compact]:[&_th]:h-auto data-[density=compact]:[&_th]:py-1 data-[density=compact]:[&_td]:text-xs data-[density=compact]:[&_th]:text-xs" data-density={dense ? "compact" : "comfortable"}>
       <div className="fs-reader-heading">
-        <div className="fs-heading-copy"><h3 id={headingId} lang={title === originalTitle ? "en" : undefined}>{title}</h3>{originalTitle && title !== originalTitle && <p className="fs-original-title" lang="en">{originalTitle}</p>}</div>
+        <div className="fs-heading-copy"><h3 id={headingId} lang={title === originalTitle ? "en" : undefined} title={originalTitle && title !== originalTitle ? originalTitle : undefined}>{title}</h3></div>
         <div className="fs-reader-tools">
           <label className="fs-search"><Search size={18} strokeWidth={1.5} aria-hidden="true" /><input aria-label="搜索表内项目" placeholder="搜索项目" value={query} onChange={event => { setQuery(event.target.value); setMatchIndex(0); }} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); moveMatch(event.shiftKey ? -1 : 1); } }} />{query && <button type="button" aria-label="清除搜索" onClick={() => { setQuery(""); setMatchIndex(0); }}><X size={18} strokeWidth={1.5} /></button>}</label>
           {search && <span className="fs-match-count" role="status">{matches.length ? `${activeMatch + 1} / ${matches.length}` : "无匹配"}</span>}

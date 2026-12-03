@@ -348,16 +348,14 @@ export function ResearchReportDialog({
           <div className="flex min-w-0 flex-col gap-4">
             <p className="text-sm leading-relaxed text-muted-foreground">{report.summary}</p>
             {report.changes.length > 0 && (
-              <div className="rounded-md border bg-secondary/40 p-3">
+              <div>
                 <div className="text-xs font-semibold text-foreground">本期边际变化</div>
                 <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-muted-foreground">
                   {report.changes.map((c, idx) => <li key={idx}>{c}</li>)}
                 </ul>
               </div>
             )}
-            <div className="border-t pt-2">
-              <ResearchMarkdownBody markdown={report.bodyMarkdown} />
-            </div>
+            <ResearchMarkdownBody markdown={report.bodyMarkdown} />
             {report.sources.length > 0 && (
               <details className="val-disclosure">
                 <summary><span className="val-disclosure-label">引用来源（{report.sources.length} 项）</span></summary>

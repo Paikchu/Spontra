@@ -2,7 +2,8 @@
 import spontraIcon from "./spontra-icon.png";
 import { useEffect, useState } from "react";
 import { Activity, Bell, Building, CalendarDate, ChartLine, Coins, Cpu, FolderFiles, Globe, Grid2, Menu, Moon, Search, Settings, SidebarLeft, Sun, TagPrice } from "reicon-react";
-import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail, SidebarSeparator, useSidebar } from "@/web/shared/ui/sidebar";
+import { cn } from "cn";
+import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from "@/web/shared/ui/sidebar";
 import { Button } from "@/web/shared/ui/button";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/web/shared/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/web/shared/ui/popover";
@@ -34,21 +35,22 @@ const GLOBAL_ITEMS = [
   ["messages", Bell],
 ] as const;
 
-export function AdminSidebarToggle() {
+export function AdminSidebarToggle({ mobileOnly = false, className }: { mobileOnly?: boolean; className?: string }) {
   const { open, openMobile, isMobile, toggleSidebar } = useSidebar();
+  if (mobileOnly && !isMobile) return null;
   const expanded = isMobile ? openMobile : open;
   return (
     <Button
       type="button"
       variant="ghost"
       size="icon"
-      className="size-8 shrink-0"
+      className={cn("ra-sidebar-toggle size-8 shrink-0", !mobileOnly && "group-data-[collapsible=icon]:size-9", className)}
       aria-label="切换侧边栏"
       aria-expanded={expanded}
       title={expanded ? "收起侧边栏 (⌘B)" : "展开侧边栏 (⌘B)"}
       onClick={toggleSidebar}
     >
-      {isMobile ? (
+      {mobileOnly ? (
         <Menu size={18} strokeWidth={1.5} aria-hidden="true" />
       ) : (
         <SidebarLeft size={18} strokeWidth={1.5} aria-hidden="true" />
@@ -85,32 +87,55 @@ export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unr
 
   function renderItems(items: ReadonlyArray<readonly [Section, typeof Globe]>) {
     return <SidebarMenu className="gap-1">
-      {items.map(([key, Icon]) => <SidebarMenuItem key={key}>
-        <SidebarMenuButton className="h-9 rounded-lg text-sm" isActive={section === key} aria-current={section === key ? "page" : undefined} onClick={() => { navigate(key); setOpenMobile(false); }}>
-          <span className="grid size-6 shrink-0 place-items-center"><Icon size={18} strokeWidth={1.5} aria-hidden="true"/></span><span>{pages[key].title}</span>
-        </SidebarMenuButton>
-        {key === "messages" && unread > 0 && <SidebarMenuBadge aria-label={`${unread} 条未读`}>{unread > 99 ? "99+" : unread}</SidebarMenuBadge>}
-        {key === "events" && <SidebarMenuBadge className="text-[11px] font-normal text-muted-foreground">规划</SidebarMenuBadge>}
-      </SidebarMenuItem>)}
+      {items.map(([key, Icon]) => {
+        const label = key === "messages" && unread > 0 ? `${pages[key].title} (${unread})` : pages[key].title;
+        return <SidebarMenuItem key={key}>
+          <SidebarMenuButton
+            className="h-9 text-sm"
+            tooltip={label}
+            isActive={section === key}
+            aria-current={section === key ? "page" : undefined}
+            aria-label={label}
+            onClick={() => { navigate(key); setOpenMobile(false); }}
+          >
+            <span className="grid size-6 shrink-0 place-items-center"><Icon size={18} strokeWidth={1.5} aria-hidden="true"/></span>
+            <span className="truncate group-data-[collapsible=icon]:hidden">{pages[key].title}</span>
+          </SidebarMenuButton>
+          {key === "messages" && unread > 0 && <SidebarMenuBadge aria-label={`${unread} 条未读`}>{unread > 99 ? "99+" : unread}</SidebarMenuBadge>}
+        </SidebarMenuItem>;
+      })}
     </SidebarMenu>;
   }
 
-  return <Sidebar collapsible="offcanvas">
-    <SidebarHeader className="px-4 pt-6 pb-2" inert={collapsed}>
-      <div className="flex items-center gap-3"><img src={spontraIcon} width="32" height="32" alt="" className="size-8 rounded-lg"/><strong className="text-lg font-semibold">Spontra</strong></div>
+  return <Sidebar collapsible="icon">
+    <SidebarHeader className="px-3 pt-4 pb-2">
+      <div className="flex items-center justify-between gap-2 group-data-[collapsible=icon]:justify-center">
+        <div className="flex min-w-0 items-center gap-2.5 group-data-[collapsible=icon]:hidden">
+          <img src={spontraIcon} width="28" height="28" alt="" className="size-7 shrink-0 rounded-md"/>
+          <strong className="truncate text-base font-semibold">Spontra</strong>
+        </div>
+        <AdminSidebarToggle />
+      </div>
     </SidebarHeader>
     <SidebarContent asChild>
-      <nav className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto px-2 group-data-[collapsible=icon]:overflow-hidden" aria-label="管理后台" inert={collapsed}>
+      <nav className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-2 group-data-[collapsible=icon]:overflow-y-auto group-data-[collapsible=icon]:overflow-x-hidden" aria-label="管理后台">
         <SidebarGroup>
-          <SidebarGroupLabel className="text-sm!">市场</SidebarGroupLabel>
+          <SidebarGroupLabel className="text-xs!">市场</SidebarGroupLabel>
           {renderItems(MARKET_ITEMS)}
         </SidebarGroup>
-        <SidebarSeparator />
         <SidebarGroup className="gap-2">
           <Popover open={open} onOpenChange={value => { setOpen(value); if (!value) setQuery(""); }}>
-            <PopoverTrigger asChild><Button variant="outline" className="w-full justify-start gap-2 rounded-lg" aria-label="搜索股票代码">
-              <span className="grid size-6 place-items-center"><Search size={18} strokeWidth={1.5} aria-hidden="true"/></span>{ticker || "搜索公司"}
-            </Button></PopoverTrigger>
+            <PopoverTrigger asChild>
+              <Button
+                variant="outline"
+                className="h-9 w-full justify-start gap-2 px-2 group-data-[collapsible=icon]:size-9 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:border-transparent group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:dark:bg-transparent group-data-[collapsible=icon]:px-0"
+                aria-label="搜索股票代码"
+                title={collapsed ? (ticker ? `切换公司 (${ticker})` : "搜索公司") : undefined}
+              >
+                <span className="grid size-6 shrink-0 place-items-center"><Search size={18} strokeWidth={1.5} aria-hidden="true"/></span>
+                <span className="truncate group-data-[collapsible=icon]:hidden">{ticker || "搜索公司"}</span>
+              </Button>
+            </PopoverTrigger>
             <PopoverContent className="w-76 max-w-[calc(100vw-2rem)] p-0 shadow-none" align="start">
               <Command shouldFilter={false}>
                 <CommandInput aria-label="输入 Ticker 或公司名" placeholder="Ticker 或公司名" value={query} onValueChange={setQuery}/>
@@ -126,19 +151,29 @@ export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unr
           {renderItems(COMPANY_TABS)}
         </SidebarGroup>
         <SidebarGroup>
-          <SidebarGroupLabel className="text-sm!">公司工具</SidebarGroupLabel>
+          <SidebarGroupLabel className="text-xs!">公司工具</SidebarGroupLabel>
           {renderItems(COMPANY_TOOLS)}
         </SidebarGroup>
         <SidebarGroup className="mt-auto">
-          <SidebarGroupLabel className="text-sm!">全局管理</SidebarGroupLabel>
+          <SidebarGroupLabel className="text-xs!">全局管理</SidebarGroupLabel>
           {renderItems(GLOBAL_ITEMS)}
         </SidebarGroup>
       </nav>
     </SidebarContent>
-    <SidebarFooter className="px-4 pb-4" inert={collapsed}>
-      <Button variant="ghost" className="justify-start" onClick={toggleTheme}>
-        <span className="grid size-6 place-items-center">{light ? <Moon size={18} strokeWidth={1.5} aria-hidden="true"/> : <Sun size={18} strokeWidth={1.5} aria-hidden="true"/>}</span>{light ? "深色外观" : "浅色外观"}
-      </Button>
+    <SidebarFooter className="px-2 pb-4">
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            className="h-9 text-sm"
+            tooltip={light ? "深色外观" : "浅色外观"}
+            aria-label={light ? "深色外观" : "浅色外观"}
+            onClick={toggleTheme}
+          >
+            <span className="grid size-6 shrink-0 place-items-center">{light ? <Moon size={18} strokeWidth={1.5} aria-hidden="true"/> : <Sun size={18} strokeWidth={1.5} aria-hidden="true"/>}</span>
+            <span className="truncate group-data-[collapsible=icon]:hidden">{light ? "深色外观" : "浅色外观"}</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
     </SidebarFooter>
     <SidebarRail aria-label="切换侧边栏" title="收起或展开侧边栏" />
   </Sidebar>;

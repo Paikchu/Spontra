@@ -89,6 +89,23 @@ function formatDelta(delta: number | null | undefined): { text: string; cls: "up
   return { text: "0", cls: "flat" };
 }
 
+function fmtShortDateTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return value;
+  const parts = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date(ms));
+  const get = (t: Intl.DateTimeFormatPartTypes) => parts.find(p => p.type === t)?.value ?? "";
+  return `${get("year")}.${get("month")}.${get("day")} ${get("hour")}:${get("minute")}`;
+}
+
 function gradeStatus(grade: string, vetoTriggered: boolean): string {
   if (vetoTriggered || grade === "C") return "failed";
   if (grade === "S" || grade === "A") return "reviewed";
@@ -136,14 +153,12 @@ function RubricTables({
   rubricDef,
   rubricVersion,
   vetoTitle,
-  vetoHint,
   itemsTitle,
   ariaPrefix,
 }: {
   rubricDef: RubricDef;
   rubricVersion: string;
   vetoTitle: string;
-  vetoHint: string;
   itemsTitle: string;
   ariaPrefix: string;
 }) {
@@ -152,7 +167,6 @@ function RubricTables({
       <div>
         <div className="rb-title-row">
           <h2>{vetoTitle}</h2>
-          <span className="rb-meta">{vetoHint}</span>
         </div>
         <div className="min-w-0 overflow-x-auto" role="region" aria-label={`${ariaPrefix}评分红线`} tabIndex={0}>
           <Table className="min-w-[34rem] [&_td]:whitespace-normal [&_td]:align-top">
@@ -472,11 +486,11 @@ export function ReportBenchmark({
     setJudgeState({ versionKey, reviewId });
   }
 
-  function renderAggregatedVetoBadges(
+  function summarizeVetos(
     rules: RubricDef["vetoRules"],
     entries: ReadonlyArray<{ review: BenchmarkJudgeReview; data: ContentReview | VisualReview }>,
   ) {
-    return rules.map(rule => {
+    const items = rules.map(rule => {
       const key = rule.id.toLowerCase();
       const checks = entries.map(e => {
         const raw = e.data.veto?.[key];
@@ -488,25 +502,41 @@ export function ReportBenchmark({
         };
       });
       const failed = checks.filter(c => !c.pass);
-      const pass = failed.length === 0;
-      const tooltip = checks
-        .map(c => `${c.judgeName}: ${c.pass ? "通过" : "触发"}${c.note ? ` (${c.note})` : ""}`)
-        .join("\n") || rule.description;
+      return {
+        rule,
+        pass: failed.length === 0,
+        failedCount: failed.length,
+        totalCount: entries.length,
+        checks,
+      };
+    });
+    const failedItems = items.filter(i => !i.pass);
+    const tooltip = items
+      .map(i => `${i.rule.id} ${i.rule.name}: ${i.pass ? "通过" : `触发 ${i.failedCount}/${i.totalCount}`}`)
+      .join("\n");
+    return { items, failedItems, allPassed: failedItems.length === 0, tooltip };
+  }
+
+  function renderCompactVetoSummary(
+    rules: RubricDef["vetoRules"],
+    entries: ReadonlyArray<{ review: BenchmarkJudgeReview; data: ContentReview | VisualReview }>,
+  ) {
+    const { failedItems, allPassed, tooltip } = summarizeVetos(rules, entries);
+    if (allPassed) {
+      const first = rules[0]?.id ?? "V1";
+      const last = rules[rules.length - 1]?.id ?? first;
+      const rangeLabel = rules.length > 1 ? `${first}–${last}` : first;
       return (
-        <span
-          key={rule.id}
-          className="ra-badge"
-          data-status={pass ? "reviewed" : "failed"}
-          title={tooltip}
-        >
-          {rule.id} {rule.name}: {pass
-            ? "通过"
-            : entries.length > 1
-              ? `触发 ${failed.length}/${entries.length}`
-              : `触发${failed[0]?.note ? ` (${failed[0].note})` : ""}`}
+        <span className="rb-veto-summary is-pass" title={tooltip}>
+          {rangeLabel} 全部通过
         </span>
       );
-    });
+    }
+    return (
+      <span className="rb-veto-summary is-fail" title={tooltip}>
+        触发红线：{failedItems.map(i => `${i.rule.id} ${i.rule.name}${i.totalCount > 1 ? ` (${i.failedCount}/${i.totalCount})` : ""}`).join(" · ")}
+      </span>
+    );
   }
 
   function renderScreenshotFigure(shot: VisualScreenshot, versionNumber: number, prefixLabel?: string) {
@@ -608,23 +638,12 @@ export function ReportBenchmark({
         {!activeEntry || !activeVersion ? (
           <div className="rb-empty-guide">
             <header className="rb-empty-intro">
-              <h1>当前报告暂无评测记录</h1>
-              <p>
-                完成内容与视觉友好度双轨质检后，将基线与多评委评审结果写入{" "}
-                <code>benchmarks/filing-analysis-benchmark.json</code>（<code>filing-benchmark.v3</code>）。
-              </p>
+              <h2>当前报告暂无评测记录</h2>
               {benchmarks.length > 0 && (
-                <p className="mt-1">
-                  当前公司已有其他报告期评测：{benchmarks.map(b => `${b.form} · ${b.periodEnd}`).join("、")}。
+                <p className="mt-1 text-xs text-muted-foreground">
+                  已评测：{benchmarks.map(b => `${b.form} · ${b.periodEnd}`).join("、")}
                 </p>
               )}
-              <details>
-                <summary>记录字段与多评委双轨评分指引</summary>
-                <p>
-                  <code>docs/filing-analysis-eval-guide.md</code> 说明如何写入原文、多评委 <code>reviews[]</code>、
-                  内容 18 小项、视觉 10 小项、多视口截图与分歧处理规则。
-                </p>
-              </details>
             </header>
 
             {visualRubric && (
@@ -645,7 +664,6 @@ export function ReportBenchmark({
                 rubricDef={visualRubric}
                 rubricVersion={visualRubricVersion}
                 vetoTitle="视觉评分红线"
-                vetoHint="触发任一项时视觉总分上限为 59 分"
                 itemsTitle="视觉友好度评分项目"
                 ariaPrefix="视觉"
               />
@@ -654,7 +672,6 @@ export function ReportBenchmark({
                 rubricDef={rubric}
                 rubricVersion={BENCHMARK_DATASET.rubricVersion}
                 vetoTitle="内容评分红线"
-                vetoHint="触发任一项时内容总分上限为 59 分"
                 itemsTitle="内容评分项目"
                 ariaPrefix="内容"
               />
@@ -662,343 +679,377 @@ export function ReportBenchmark({
           </div>
         ) : (
           <>
-            <header className="rb-head">
-              <div className="rb-title-group">
+            <div className="rb-band-top">
+              <header className="rb-head">
                 <div className="rb-title-row">
                   <h1>{activeEntry.ticker} · {activeEntry.form} · {activeEntry.periodEnd}</h1>
-                  {contentSummary ? (
-                    <span className="ra-badge" data-status={gradeStatus(contentSummary.grade, contentSummary.anyVetoTriggered)}>
-                      {contentSummary.anyVetoTriggered
-                        ? contentSummary.count > 1
-                          ? `内容红线 (${contentSummary.vetoCount}/${contentSummary.count})`
-                          : "内容红线 · FAIL"
-                        : `内容 ${contentSummary.grade}`}
-                    </span>
-                  ) : (
-                    <span className="ra-badge">内容未评</span>
-                  )}
-                  {visualSummary ? (
-                    <span className="ra-badge" data-status={gradeStatus(visualSummary.grade, visualSummary.anyVetoTriggered)}>
-                      {visualSummary.anyVetoTriggered
-                        ? visualSummary.count > 1
-                          ? `视觉红线 (${visualSummary.vetoCount}/${visualSummary.count})`
-                          : "视觉红线 · FAIL"
-                        : `视觉 ${visualSummary.grade}`}
-                    </span>
-                  ) : (
-                    <span className="ra-badge">视觉未评</span>
-                  )}
-                  {activeVersion.isBaseline && <span className="ra-badge">基线</span>}
-                </div>
-                <div className="rb-meta">
-                  <span>版本 <code className="ra-mono">v{activeVersion.versionNumber}</code></span>
-                  <span>{allReviews.length} 位评委</span>
-                  {activeVersion.gitCommit && <span>Commit <code className="ra-mono">{activeVersion.gitCommit}</code></span>}
-                  {activeVersion.generatorModel && <span>生成 {activeVersion.generatorModel}</span>}
-                  <span>{activeVersion.createdAt}</span>
-                </div>
-              </div>
-
-              <dl className="rb-score-pair" aria-label="双轨总分">
-                <div className="rb-score">
-                  <dt>内容分析{contentSummary && contentSummary.count > 1 ? "均值" : ""}</dt>
-                  <dd>
-                    {contentSummary ? (
-                      <>
-                        <strong>{formatScore(contentSummary.meanScore)}</strong>
-                        <span className="rb-score-max">/ 100</span>
-                        {contentSummary.count > 1 && (
-                          <span className="rb-score-range ra-mono">
-                            {contentSummary.minScore}–{contentSummary.maxScore} · {contentSummary.count} 评
-                          </span>
-                        )}
-                        {contentDelta != null && (() => {
-                          const d = formatDelta(contentDelta);
-                          const refLabel = compareVersion ? `较 v${compareVersion.versionNumber}` : "较上版";
-                          return <span className={`rb-delta ${d.cls}`}>{refLabel} {d.text}</span>;
-                        })()}
-                      </>
-                    ) : (
-                      <span className="rb-score-unrated">未评</span>
-                    )}
-                  </dd>
-                </div>
-                <div className="rb-score">
-                  <dt>视觉友好度{visualSummary && visualSummary.count > 1 ? "均值" : ""}</dt>
-                  <dd>
-                    {visualSummary ? (
-                      <>
-                        <strong>{formatScore(visualSummary.meanScore)}</strong>
-                        <span className="rb-score-max">/ 100</span>
-                        {visualSummary.count > 1 && (
-                          <span className="rb-score-range ra-mono">
-                            {visualSummary.minScore}–{visualSummary.maxScore} · {visualSummary.count} 评
-                          </span>
-                        )}
-                        {visualDelta != null && (() => {
-                          const d = formatDelta(visualDelta);
-                          const refLabel = compareVisualSummary && compareVersion ? `较 v${compareVersion.versionNumber}` : "较上版";
-                          return <span className={`rb-delta ${d.cls}`}>{refLabel} {d.text}</span>;
-                        })()}
-                      </>
-                    ) : (
-                      <span className="rb-score-unrated">未评</span>
-                    )}
-                  </dd>
-                </div>
-              </dl>
-            </header>
-
-            <div className="rb-version-bar">
-              <div className="rb-version-pills" role="group" aria-label="切换评测版本">
-                {versions.map(v => {
-                  const vReviews = getVersionReviews(v);
-                  const vContent = summarizeTrack(vReviews, "content");
-                  const vVisual = summarizeTrack(vReviews, "visual");
-                  return (
-                    <button
-                      key={v.versionId}
-                      type="button"
-                      className="rb-version-pill"
-                      aria-pressed={v.versionId === activeVersion.versionId}
-                      onClick={() => handleSelectVersion(v.versionId)}
-                    >
-                      <span className="ra-mono">v{v.versionNumber}</span>
-                      {v.isBaseline && <span>基线</span>}
-                      {vContent && <span className="ra-mono">内 {formatScore(vContent.meanScore)}</span>}
-                      {vVisual && <span className="ra-mono">视 {formatScore(vVisual.meanScore)}</span>}
-                      {vReviews.length > 1 && <span className="rb-pill-sub">{vReviews.length}评</span>}
-                    </button>
-                  );
-                })}
-              </div>
-              {versions.length > 1 && (
-                <div className="rb-compare-control">
-                  <span>对照版本</span>
-                  <Select value={compareVersionId} onValueChange={handleCompareChange}>
-                    <SelectTrigger aria-label="对照版本" className="min-w-44 max-w-full"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="auto">上一版本（自动）</SelectItem>
-                      <SelectItem value="none">不对照</SelectItem>
-                      {versions
-                        .filter(v => v.versionId !== activeVersion.versionId)
-                        .map(v => {
-                          const vReviews = getVersionReviews(v);
-                          const vc = summarizeTrack(vReviews, "content");
-                          const vv = summarizeTrack(vReviews, "visual");
-                          return (
-                            <SelectItem key={v.versionId} value={v.versionId}>
-                              v{v.versionNumber}{v.isBaseline ? " (基线)" : ""}
-                              {vc ? ` · 内 ${formatScore(vc.meanScore)}` : ""}
-                              {vv ? ` · 视 ${formatScore(vv.meanScore)}` : ""}
-                            </SelectItem>
-                          );
-                        })}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-            </div>
-
-            {allReviews.length > 0 && (
-              <div className="rb-judge-bar" role="region" aria-label="切换评委视角">
-                <span className="rb-track-title">评委视角</span>
-                <div className="rb-version-pills" role="group" aria-label="评委筛选">
-                  {allReviews.length > 1 && (
-                    <button
-                      type="button"
-                      className="rb-version-pill"
-                      aria-pressed={activeJudgeId === "all"}
-                      onClick={() => handleSelectJudge("all")}
-                    >
-                      全部评委 ({allReviews.length})
-                    </button>
-                  )}
-                  {allReviews.map(review => (
-                    <button
-                      key={review.reviewId}
-                      type="button"
-                      className="rb-version-pill"
-                      aria-pressed={activeJudgeId === review.reviewId}
-                      onClick={() => handleSelectJudge(review.reviewId)}
-                      title={`${review.judgeName} (${review.judgeModel})`}
-                    >
-                      <span>{review.judgeName}</span>
-                      {review.contentReview && <span className="ra-mono">内 {review.contentReview.totalScore}</span>}
-                      {review.visualReview && <span className="ra-mono">视 {review.visualReview.totalScore}</span>}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {visibleReviews.length > 0 && (
-              <div className="rb-judge-comments" aria-label="评委总评">
-                {visibleReviews.map(review => {
-                  const cPair = normalizePairwise(review.contentReview?.pairwiseVsPrev);
-                  const vPair = normalizePairwise(review.visualReview?.pairwiseVsPrev);
-                  return (
-                    <div key={review.reviewId} className="rb-judge-row">
-                      <div className="rb-judge-row-head">
-                        <button
-                          type="button"
-                          className="rb-judge-name"
-                          onClick={() => handleSelectJudge(activeJudgeId === review.reviewId && allReviews.length > 1 ? "all" : review.reviewId)}
-                        >
-                          {review.judgeName}
-                        </button>
-                        <code className="ra-mono text-xs text-muted-foreground">{review.judgeModel}</code>
-                        {review.contentReview && (
-                          <span className="ra-badge" data-status={gradeStatus(review.contentReview.grade, review.contentReview.veto.triggered)}>
-                            内容 {review.contentReview.totalScore} · {review.contentReview.grade}
-                          </span>
-                        )}
-                        {review.visualReview && (
-                          <span className="ra-badge" data-status={gradeStatus(review.visualReview.grade, review.visualReview.veto.triggered)}>
-                            视觉 {review.visualReview.totalScore} · {review.visualReview.grade}
-                          </span>
-                        )}
-                        {cPair && (
-                          <span className="ra-badge" data-status={pairwiseStatus(cPair.outcome)} title={cPair.summary}>
-                            内容 A/B: {cPair.outcome}
-                          </span>
-                        )}
-                        {vPair && (
-                          <span className="ra-badge" data-status={pairwiseStatus(vPair.outcome)} title={vPair.summary}>
-                            视觉 A/B: {vPair.outcome}
-                          </span>
-                        )}
-                        <span className="rb-judge-time">{review.evaluatedAt}</span>
-                      </div>
-                      {review.overallComment && <p className="rb-judge-comment-text">{review.overallComment}</p>}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="rb-goal-strip">
-              <div><strong>本次修改目标</strong>{activeVersion.goal}</div>
-              {(activeContentPairwise?.summary || activeVisualPairwise?.summary) && (
-                <div className="rb-pairwise-note">
-                  {activeContentPairwise?.summary && <span>内容盲评：{activeContentPairwise.summary}</span>}
-                  {activeVisualPairwise?.summary && <span>视觉盲评：{activeVisualPairwise.summary}</span>}
-                </div>
-              )}
-            </div>
-
-            {contentSummary && (
-              <div className="rb-track-section">
-                <div className="rb-track-head">
-                  <span className="rb-track-title">
-                    内容维度{contentSummary.count > 1 ? `（${contentSummary.count} 位评委均值）` : ""}
-                  </span>
-                  <div className="rb-veto-row">
-                    {renderAggregatedVetoBadges(rubric.vetoRules, contentSummary.entries)}
+                  <div className="rb-head-stamp">
+                    <span className="ra-mono">v{activeVersion.versionNumber}</span>
+                    {activeVersion.isBaseline && <span>基线</span>}
+                    <span className="tabular-nums">{fmtShortDateTime(activeVersion.createdAt)}</span>
                   </div>
                 </div>
-                <dl className="rb-dim-grid">
-                  {rubric.dimensions.map(dim => {
-                    const cur = computeDimensionConsensus(rubric, contentSummary.entries, dim.id);
-                    const prev = compareContentSummary
-                      ? computeDimensionConsensus(rubric, compareContentSummary.entries, dim.id)
-                      : null;
-                    const singleCompare = contentSummary.count === 1 && compareVersion
-                      ? findMatchingJudgeData<ContentReview>(compareAllReviews, contentSummary.entries[0]!.review.judgeModel, "content")
-                      : null;
-                    const prevScore = singleCompare
-                      ? computeSingleDimensionScore(rubric, dim.id, singleCompare)
-                      : (prev?.mean ?? null);
-                    const d = formatDelta(cur && prevScore != null ? cur.mean - prevScore : null);
+              </header>
+
+              <dl className="rb-score-hero" aria-label="双轨总分">
+                {([
+                  {
+                    key: "content",
+                    label: `内容分析${contentSummary && contentSummary.count > 1 ? "均值" : ""}`,
+                    summary: contentSummary,
+                    delta: contentDelta,
+                    compareRef: compareVersion ? `较 v${compareVersion.versionNumber}` : "较上版",
+                    pairwise: activeContentPairwise,
+                    veto: contentSummary ? summarizeVetos(rubric.vetoRules, contentSummary.entries) : null,
+                    ruleCount: rubric.vetoRules.length,
+                  },
+                  {
+                    key: "visual",
+                    label: `视觉友好度${visualSummary && visualSummary.count > 1 ? "均值" : ""}`,
+                    summary: visualSummary,
+                    delta: visualDelta,
+                    compareRef: compareVisualSummary && compareVersion ? `较 v${compareVersion.versionNumber}` : "较上版",
+                    pairwise: activeVisualPairwise,
+                    veto: visualSummary && visualRubric ? summarizeVetos(visualRubric.vetoRules, visualSummary.entries) : null,
+                    ruleCount: visualRubric?.vetoRules.length ?? 0,
+                  },
+                ] as const).map(item => (
+                  <div key={item.key} className="rb-hero-cell">
+                    <dt className="rb-hero-head">
+                      <span className="rb-hero-label">{item.label}</span>
+                      {item.summary && (
+                        <span className="rb-hero-grade" data-status={gradeStatus(item.summary.grade, item.summary.anyVetoTriggered)}>
+                          {item.summary.grade}
+                        </span>
+                      )}
+                      {item.pairwise && (
+                        <span className="rb-hero-ab" data-status={pairwiseStatus(item.pairwise.outcome)} title={item.pairwise.summary}>
+                          A/B {item.pairwise.outcome}
+                        </span>
+                      )}
+                    </dt>
+                    <dd className="rb-hero-body">
+                      {item.summary ? (
+                        <>
+                          <div className="rb-hero-num-row">
+                            <strong className="rb-hero-num">{formatScore(item.summary.meanScore)}</strong>
+                            <span className="rb-score-max">/ 100</span>
+                            {item.delta != null && (() => {
+                              const d = formatDelta(item.delta);
+                              return <span className={`rb-delta ${d.cls}`}>{item.compareRef} {d.text}</span>;
+                            })()}
+                          </div>
+                          <div className="rb-hero-sub" title={item.veto?.tooltip}>
+                            {item.veto && (
+                              <span className={item.veto.allPassed ? "rb-veto-ok" : "rb-veto-fail"}>
+                                {item.veto.allPassed
+                                  ? `红线 ${item.ruleCount}/${item.ruleCount} 通过`
+                                  : `红线触发：${item.veto.failedItems.map(i => `${i.rule.id} ${i.rule.name}`).join("、")}`}
+                              </span>
+                            )}
+                            {item.summary.count > 1 && (
+                              <span className="tabular-nums">
+                                区间 {item.summary.minScore}–{item.summary.maxScore} · {item.summary.count} 评
+                              </span>
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        <span className="rb-score-unrated">未评</span>
+                      )}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+
+            <div className="rb-band-controls">
+              <div className="rb-version-bar">
+                <div className="rb-version-pills" role="group" aria-label="切换评测版本">
+                  {versions.map(v => {
+                    const vReviews = getVersionReviews(v);
+                    const vContent = summarizeTrack(vReviews, "content");
+                    const vVisual = summarizeTrack(vReviews, "visual");
+                    const scores = [
+                      vContent ? formatScore(vContent.meanScore) : null,
+                      vVisual ? formatScore(vVisual.meanScore) : null,
+                    ].filter(Boolean).join(" / ");
                     return (
-                      <div key={dim.id} className="rb-dim-cell">
-                        <dt className="rb-dim-label">{dim.name}</dt>
-                        <dd className="rb-dim-value">
-                          <span>{cur ? formatScore(cur.mean) : "—"}</span>
-                          <small>/ {dim.max}</small>
-                          {cur && cur.perJudge.length > 1 && cur.spread > 0 && (
-                            <small className="ra-mono">({cur.min}–{cur.max})</small>
-                          )}
-                          {prevScore != null && <span className={`rb-delta ${d.cls}`}>{d.text}</span>}
-                        </dd>
-                      </div>
+                      <button
+                        key={v.versionId}
+                        type="button"
+                        className="rb-version-pill"
+                        aria-pressed={v.versionId === activeVersion.versionId}
+                        onClick={() => handleSelectVersion(v.versionId)}
+                      >
+                        <span className="ra-mono">v{v.versionNumber}</span>
+                        {v.isBaseline && <span className="rb-pill-sub">基线</span>}
+                        {scores && <span className="rb-pill-sub tabular-nums">{scores}</span>}
+                      </button>
                     );
                   })}
-                </dl>
+                </div>
+                {versions.length > 1 && (
+                  <div className="rb-compare-control">
+                    <span>对照</span>
+                    <Select value={compareVersionId} onValueChange={handleCompareChange}>
+                      <SelectTrigger aria-label="对照版本" className="h-7 w-auto min-w-36 max-w-full text-xs"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="auto">上一版本（自动）</SelectItem>
+                        <SelectItem value="none">不对照</SelectItem>
+                        {versions
+                          .filter(v => v.versionId !== activeVersion.versionId)
+                          .map(v => {
+                            const vReviews = getVersionReviews(v);
+                            const vc = summarizeTrack(vReviews, "content");
+                            const vv = summarizeTrack(vReviews, "visual");
+                            return (
+                              <SelectItem key={v.versionId} value={v.versionId}>
+                                v{v.versionNumber}{v.isBaseline ? " (基线)" : ""}
+                                {vc ? ` · 内 ${formatScore(vc.meanScore)}` : ""}
+                                {vv ? ` · 视 ${formatScore(vv.meanScore)}` : ""}
+                              </SelectItem>
+                            );
+                          })}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
               </div>
-            )}
 
-            <div className="rb-track-section">
-              {visualSummary && visualRubric ? (
-                <>
+              <div className="rb-goal-block">
+                <div className="rb-goal-label">变更目标</div>
+                <p className="rb-goal-text">{activeVersion.goal}</p>
+                {(activeVersion.gitCommit || activeVersion.generatorModel) && (
+                  <div className="rb-goal-provenance">
+                    {activeVersion.gitCommit && <span>Commit <code className="ra-mono">{activeVersion.gitCommit}</code></span>}
+                    {activeVersion.generatorModel && <span>{activeVersion.generatorModel}</span>}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="rb-dim-tracks">
+              {contentSummary && (
+                <section className="rb-dim-track" aria-label="内容维度评分">
                   <div className="rb-track-head">
-                    <span className="rb-track-title">
-                      视觉友好度维度{visualSummary.count > 1 ? `（${visualSummary.count} 位评委均值）` : ""}
-                    </span>
-                    <div className="rb-veto-row">
-                      {renderAggregatedVetoBadges(visualRubric.vetoRules, visualSummary.entries)}
-                      {[...new Set(visualSummary.entries.flatMap(e => e.data.viewports ?? []))].map(vp => (
-                        <span key={vp} className="ra-badge ra-mono">{vp}</span>
-                      ))}
+                    <h2 className="rb-track-title">
+                      内容维度{contentSummary.count > 1 ? <small>（{contentSummary.count} 评均值）</small> : null}
+                    </h2>
+                    <div className="rb-track-meta">
+                      {renderCompactVetoSummary(rubric.vetoRules, contentSummary.entries)}
                     </div>
                   </div>
-                  <dl className="rb-dim-grid">
-                    {visualRubric.dimensions.map(dim => {
-                      const cur = computeDimensionConsensus(visualRubric, visualSummary.entries, dim.id);
-                      const prev = compareVisualSummary
-                        ? computeDimensionConsensus(visualRubric, compareVisualSummary.entries, dim.id)
+                  <dl className="rb-dim-list">
+                    {rubric.dimensions.map(dim => {
+                      const cur = computeDimensionConsensus(rubric, contentSummary.entries, dim.id);
+                      const prev = compareContentSummary
+                        ? computeDimensionConsensus(rubric, compareContentSummary.entries, dim.id)
                         : null;
-                      const singleCompare = visualSummary.count === 1 && compareVersion
-                        ? findMatchingJudgeData<VisualReview>(compareAllReviews, visualSummary.entries[0]!.review.judgeModel, "visual")
+                      const singleCompare = contentSummary.count === 1 && compareVersion
+                        ? findMatchingJudgeData<ContentReview>(compareAllReviews, contentSummary.entries[0]!.review.judgeModel, "content")
                         : null;
                       const prevScore = singleCompare
-                        ? computeSingleDimensionScore(visualRubric, dim.id, singleCompare)
+                        ? computeSingleDimensionScore(rubric, dim.id, singleCompare)
                         : (prev?.mean ?? null);
-                      const d = formatDelta(cur && prevScore != null ? cur.mean - prevScore : null);
+                      const deltaVal = cur && prevScore != null ? cur.mean - prevScore : null;
+                      const d = formatDelta(deltaVal);
+                      const ratio = cur && dim.max > 0 ? Math.max(0, Math.min(1, cur.mean / dim.max)) : 0;
+                      const tone = (deltaVal != null && deltaVal < 0) || ratio < 0.75 ? "warn" : cur && cur.mean >= dim.max ? "full" : "ok";
                       return (
-                        <div key={dim.id} className="rb-dim-cell">
-                          <dt className="rb-dim-label">{dim.name}</dt>
-                          <dd className="rb-dim-value">
-                            <span>{cur ? formatScore(cur.mean) : "—"}</span>
-                            <small>/ {dim.max}</small>
-                            {cur && cur.perJudge.length > 1 && cur.spread > 0 && (
-                              <small className="ra-mono">({cur.min}–{cur.max})</small>
-                            )}
-                            {prevScore != null && <span className={`rb-delta ${d.cls}`}>{d.text}</span>}
+                        <div key={dim.id} className="rb-dim-row">
+                          <dt className="rb-dim-key">
+                            <span className="rb-dim-id ra-mono">{dim.id}</span>
+                            <span className="rb-dim-name">{dim.name}</span>
+                          </dt>
+                          <dd className="rb-dim-metrics">
+                            <div className="rb-dim-bar" aria-hidden="true">
+                              <div className="rb-dim-bar-fill" data-tone={tone} style={{ width: `${ratio * 100}%` }} />
+                            </div>
+                            <span className="rb-dim-score tabular-nums">
+                              <strong>{cur ? formatScore(cur.mean) : "—"}</strong>
+                              <small>/ {dim.max}</small>
+                            </span>
+                            <span className={`rb-dim-delta rb-delta ${d.cls}`}>{prevScore != null ? d.text : ""}</span>
                           </dd>
                         </div>
                       );
                     })}
                   </dl>
-                </>
-              ) : (
-                <p className="rb-visual-unrated">
-                  视觉友好度：{activeJudgeId !== "all" ? "该评委未提交视觉评分" : "该版本尚未录入视觉评分"}，可切至「视觉明细」查看 10 项视觉基准。
-                </p>
+                </section>
               )}
+
+              <section className="rb-dim-track" aria-label="视觉友好度维度评分">
+                {visualSummary && visualRubric ? (
+                  <>
+                    <div className="rb-track-head">
+                      <h2 className="rb-track-title">
+                        视觉友好度维度{visualSummary.count > 1 ? <small>（{visualSummary.count} 评均值）</small> : null}
+                      </h2>
+                      <div className="rb-track-meta">
+                        {renderCompactVetoSummary(visualRubric.vetoRules, visualSummary.entries)}
+                        {(() => {
+                          const vps = [...new Set(visualSummary.entries.flatMap(e => e.data.viewports ?? []))];
+                          return vps.length > 0 ? <span className="rb-track-vps ra-mono">{vps.join(" · ")}</span> : null;
+                        })()}
+                      </div>
+                    </div>
+                    <dl className="rb-dim-list">
+                      {visualRubric.dimensions.map(dim => {
+                        const cur = computeDimensionConsensus(visualRubric, visualSummary.entries, dim.id);
+                        const prev = compareVisualSummary
+                          ? computeDimensionConsensus(visualRubric, compareVisualSummary.entries, dim.id)
+                          : null;
+                        const singleCompare = visualSummary.count === 1 && compareVersion
+                          ? findMatchingJudgeData<VisualReview>(compareAllReviews, visualSummary.entries[0]!.review.judgeModel, "visual")
+                          : null;
+                        const prevScore = singleCompare
+                          ? computeSingleDimensionScore(visualRubric, dim.id, singleCompare)
+                          : (prev?.mean ?? null);
+                        const deltaVal = cur && prevScore != null ? cur.mean - prevScore : null;
+                        const d = formatDelta(deltaVal);
+                        const ratio = cur && dim.max > 0 ? Math.max(0, Math.min(1, cur.mean / dim.max)) : 0;
+                        const tone = (deltaVal != null && deltaVal < 0) || ratio < 0.75 ? "warn" : cur && cur.mean >= dim.max ? "full" : "ok";
+                        return (
+                          <div key={dim.id} className="rb-dim-row">
+                            <dt className="rb-dim-key">
+                              <span className="rb-dim-id ra-mono">{dim.id}</span>
+                              <span className="rb-dim-name">{dim.name}</span>
+                            </dt>
+                            <dd className="rb-dim-metrics">
+                              <div className="rb-dim-bar" aria-hidden="true">
+                                <div className="rb-dim-bar-fill" data-tone={tone} style={{ width: `${ratio * 100}%` }} />
+                              </div>
+                              <span className="rb-dim-score tabular-nums">
+                                <strong>{cur ? formatScore(cur.mean) : "—"}</strong>
+                                <small>/ {dim.max}</small>
+                              </span>
+                              <span className={`rb-dim-delta rb-delta ${d.cls}`}>{prevScore != null ? d.text : ""}</span>
+                            </dd>
+                          </div>
+                        );
+                      })}
+                    </dl>
+                  </>
+                ) : (
+                  <p className="rb-visual-unrated">
+                    视觉友好度：{activeJudgeId !== "all" ? "该评委未提交视觉评分" : "该版本尚未录入视觉评分"}，可切至「视觉明细」查看 10 项视觉基准。
+                  </p>
+                )}
+              </section>
             </div>
 
-            <div className="ra-tabbar rb-views">
-              <div className="ra-segmented" role="group" aria-label="评测视图">
-                <button type="button" aria-pressed={effectiveTab === "subitems"} onClick={() => setTab("subitems")}>
-                  内容明细{contentSummary && contentSummary.count > 1 ? ` · ${contentSummary.count}评` : ""}
-                </button>
-                <button type="button" aria-pressed={effectiveTab === "visual"} onClick={() => setTab("visual")}>
-                  视觉明细{visualSummary ? ` · ${formatScore(visualSummary.meanScore)}` : ""}
-                </button>
-                <button type="button" aria-pressed={effectiveTab === "history"} onClick={() => setTab("history")}>
-                  历史版本 ({versions.length})
-                </button>
-                {!embedded && (
-                  <button type="button" aria-pressed={effectiveTab === "article"} onClick={() => setTab("article")}>
-                    原文对照
+            {allReviews.length > 0 && (
+              <section className="rb-judges-section" aria-label="评委评审">
+                <div className="rb-section-head">
+                  <h2 className="rb-track-title">评委评审</h2>
+                  {allReviews.length > 1 && (
+                    <div className="rb-judge-filter" role="group" aria-label="切换评委视角">
+                      <button
+                        type="button"
+                        className="rb-filter-chip"
+                        aria-pressed={activeJudgeId === "all"}
+                        onClick={() => handleSelectJudge("all")}
+                      >
+                        全部 ({allReviews.length})
+                      </button>
+                      {allReviews.map(review => (
+                        <button
+                          key={review.reviewId}
+                          type="button"
+                          className="rb-filter-chip"
+                          aria-pressed={activeJudgeId === review.reviewId}
+                          onClick={() => handleSelectJudge(review.reviewId)}
+                          title={`${review.judgeName} (${review.judgeModel})`}
+                        >
+                          {review.judgeName}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rb-judge-comments">
+                  {visibleReviews.map(review => {
+                    const cPair = normalizePairwise(review.contentReview?.pairwiseVsPrev);
+                    const vPair = normalizePairwise(review.visualReview?.pairwiseVsPrev);
+                    const cSummaryNote = cPair?.summary?.trim();
+                    const vSummaryNote = vPair?.summary?.trim();
+                    const commentText = review.overallComment?.trim() ?? "";
+                    const isDupOfComment = (note: string | undefined) => {
+                      if (!note) return true;
+                      if (note === commentText) return true;
+                      return commentText.length >= 20 && note.startsWith(commentText.slice(0, 20));
+                    };
+                    const showCPairNote = !isDupOfComment(cSummaryNote);
+                    const showVPairNote = Boolean(vSummaryNote && !isDupOfComment(vSummaryNote) && vSummaryNote !== cSummaryNote);
+                    return (
+                      <article key={review.reviewId} className="rb-judge-row">
+                        <div className="rb-judge-row-head">
+                          <button
+                            type="button"
+                            className="rb-judge-name"
+                            title={review.judgeModel}
+                            onClick={() => handleSelectJudge(activeJudgeId === review.reviewId && allReviews.length > 1 ? "all" : review.reviewId)}
+                          >
+                            {review.judgeName}
+                          </button>
+                          <div className="rb-judge-scores">
+                            {review.contentReview && (
+                              <span className="ra-badge" data-status={gradeStatus(review.contentReview.grade, review.contentReview.veto.triggered)}>
+                                内容 {review.contentReview.totalScore} · {review.contentReview.grade}
+                              </span>
+                            )}
+                            {review.visualReview && (
+                              <span className="ra-badge" data-status={gradeStatus(review.visualReview.grade, review.visualReview.veto.triggered)}>
+                                视觉 {review.visualReview.totalScore} · {review.visualReview.grade}
+                              </span>
+                            )}
+                            {cPair && (
+                              <span className="ra-badge" data-status={pairwiseStatus(cPair.outcome)}>
+                                A/B {cPair.outcome}
+                              </span>
+                            )}
+                            {vPair && (
+                              <span className="ra-badge" data-status={pairwiseStatus(vPair.outcome)}>
+                                视觉 A/B {vPair.outcome}
+                              </span>
+                            )}
+                          </div>
+                          <span className="rb-judge-time tabular-nums">{fmtShortDateTime(review.evaluatedAt)}</span>
+                        </div>
+                        {commentText && <p className="rb-judge-comment-text">{commentText}</p>}
+                        {showCPairNote && <p className="rb-judge-pair-note">盲评对比：{cSummaryNote}</p>}
+                        {showVPairNote && <p className="rb-judge-pair-note">视觉盲评：{vSummaryNote}</p>}
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            <div className="rb-deep-dive">
+              <div className="ra-tabbar rb-views">
+                <div className="ra-segmented" role="group" aria-label="评测视图">
+                  <button type="button" aria-pressed={effectiveTab === "subitems"} onClick={() => setTab("subitems")}>
+                    内容明细{contentSummary && contentSummary.count > 1 ? ` · ${contentSummary.count}评` : ""}
                   </button>
-                )}
-                <button type="button" aria-pressed={effectiveTab === "feedback"} onClick={() => setTab("feedback")}>
-                  负反馈{mergedFeedback.length ? ` (${mergedFeedback.length})` : ""}
-                </button>
+                  <button type="button" aria-pressed={effectiveTab === "visual"} onClick={() => setTab("visual")}>
+                    视觉明细{visualSummary ? ` · ${formatScore(visualSummary.meanScore)}` : ""}
+                  </button>
+                  <button type="button" aria-pressed={effectiveTab === "feedback"} onClick={() => setTab("feedback")}>
+                    负反馈{mergedFeedback.length ? ` (${mergedFeedback.length})` : ""}
+                  </button>
+                  <button type="button" aria-pressed={effectiveTab === "history"} onClick={() => setTab("history")}>
+                    历史版本 ({versions.length})
+                  </button>
+                  {!embedded && (
+                    <button type="button" aria-pressed={effectiveTab === "article"} onClick={() => setTab("article")}>
+                      原文对照
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
 
             {effectiveTab === "subitems" && (
               !contentSummary ? (
@@ -1087,17 +1138,11 @@ export function ReportBenchmark({
                   )
                 ) : (
                   <div className="rb-visual-fallback">
-                    <p className="rb-empty-state">
-                      {activeJudgeId !== "all"
-                        ? "当前选中的评委未提交视觉友好度评分；可切换「全部评委」查看其他视觉评委。"
-                        : "该历史版本仅记录了内容分析评分，尚未执行视觉友好度评分。下方展示视觉评分红线与 10 小项基准。"}
-                    </p>
                     {visualRubric && (
                       <RubricTables
                         rubricDef={visualRubric}
                         rubricVersion={visualRubricVersion}
                         vetoTitle="视觉评分红线"
-                        vetoHint="触发任一项时视觉总分上限为 59 分"
                         itemsTitle="视觉友好度评分项目"
                         ariaPrefix="视觉"
                       />
@@ -1108,18 +1153,14 @@ export function ReportBenchmark({
             )}
 
             {effectiveTab === "history" && (
-              <div className="min-w-0 overflow-x-auto" role="region" aria-label="版本历史" tabIndex={0}>
-                <Table className="min-w-[44rem] [&_td]:whitespace-normal [&_td]:align-top">
+              <div className="min-w-0" role="region" aria-label="版本历史">
+                <Table className="w-full table-fixed [&_td]:whitespace-normal [&_td]:align-top">
                   <TableHeader>
                     <TableRow>
-                      <TableHead>版本</TableHead>
-                      <TableHead>修改目标</TableHead>
-                      <TableHead style={{ textAlign: "right" }}>内容均分</TableHead>
-                      <TableHead style={{ textAlign: "right" }}>内容 Δ</TableHead>
-                      <TableHead style={{ textAlign: "right" }}>视觉均分</TableHead>
-                      <TableHead style={{ textAlign: "right" }}>视觉 Δ</TableHead>
-                      <TableHead>评级 / 评委</TableHead>
-                      <TableHead>Commit / 时间</TableHead>
+                      <TableHead className="w-[4.75rem]">版本</TableHead>
+                      <TableHead>变更目标</TableHead>
+                      <TableHead className="w-[8.5rem] text-right">双轨评分</TableHead>
+                      <TableHead className="w-[6.75rem] text-right">时间</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -1146,47 +1187,47 @@ export function ReportBenchmark({
                           onClick={() => handleSelectVersion(v.versionId)}
                         >
                           <TableCell>
-                            <button type="button" className="rb-history-select ra-mono" aria-pressed={v.versionId === activeVersion.versionId}>
-                              v{v.versionNumber}{v.isBaseline ? "（基线）" : ""}
-                            </button>
-                          </TableCell>
-                          <TableCell>{v.goal}</TableCell>
-                          <TableCell className="text-right tabular-nums">
-                            {vc ? (
-                              <>
-                                {formatScore(vc.meanScore)}
-                                {vc.count > 1 && <small className="ml-1 text-muted-foreground">({vc.count})</small>}
-                              </>
-                            ) : "未评"}
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums"><span className={`rb-delta ${contentD.cls}`}>{contentD.text}</span></TableCell>
-                          <TableCell className="text-right tabular-nums">
-                            {vv ? (
-                              <>
-                                {formatScore(vv.meanScore)}
-                                {vv.count > 1 && <small className="ml-1 text-muted-foreground">({vv.count})</small>}
-                              </>
-                            ) : "未评"}
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums"><span className={`rb-delta ${visualD.cls}`}>{visualD.text}</span></TableCell>
-                          <TableCell>
-                            <div className="rb-history-badges">
-                              {vc && (
-                                <span className="ra-badge" data-status={gradeStatus(vc.grade, vc.anyVetoTriggered)}>
-                                  {vc.anyVetoTriggered ? "内容红线" : `内 ${vc.grade}`}
-                                </span>
-                              )}
-                              {vv && (
-                                <span className="ra-badge" data-status={gradeStatus(vv.grade, vv.anyVetoTriggered)}>
-                                  {vv.anyVetoTriggered ? "视觉红线" : `视 ${vv.grade}`}
-                                </span>
-                              )}
-                              <span className="ra-badge">{vReviews.length} 评</span>
+                            <div className="flex flex-col items-start gap-0.5">
+                              <button type="button" className="rb-history-select ra-mono" aria-pressed={v.versionId === activeVersion.versionId}>
+                                v{v.versionNumber}
+                              </button>
+                              <span className="text-[11px] text-muted-foreground tabular-nums">
+                                {v.isBaseline ? "基线 · " : ""}{vReviews.length} 评
+                              </span>
                             </div>
                           </TableCell>
-                          <TableCell className="rb-evidence">
-                            {v.gitCommit && <code className="ra-mono" style={{ marginRight: 8 }}>{v.gitCommit}</code>}
-                            {v.createdAt}
+                          <TableCell>
+                            <p className="rb-history-goal" title={v.goal}>{v.goal}</p>
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">
+                            <div className="rb-history-scores">
+                              <div className="rb-history-score-line">
+                                <span className="text-muted-foreground">内</span>
+                                {vc ? (
+                                  <>
+                                    <strong>{formatScore(vc.meanScore)}</strong>
+                                    <span className="ra-badge" data-status={gradeStatus(vc.grade, vc.anyVetoTriggered)}>{vc.anyVetoTriggered ? "红线" : vc.grade}</span>
+                                    {contentD.text !== "—" && <span className={`rb-delta ${contentD.cls}`}>{contentD.text}</span>}
+                                  </>
+                                ) : <span className="text-muted-foreground">—</span>}
+                              </div>
+                              <div className="rb-history-score-line">
+                                <span className="text-muted-foreground">视</span>
+                                {vv ? (
+                                  <>
+                                    <strong>{formatScore(vv.meanScore)}</strong>
+                                    <span className="ra-badge" data-status={gradeStatus(vv.grade, vv.anyVetoTriggered)}>{vv.anyVetoTriggered ? "红线" : vv.grade}</span>
+                                    {visualD.text !== "—" && <span className={`rb-delta ${visualD.cls}`}>{visualD.text}</span>}
+                                  </>
+                                ) : <span className="text-muted-foreground">—</span>}
+                              </div>
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">
+                            <div className="rb-history-time">
+                              <span>{fmtShortDateTime(v.createdAt)}</span>
+                              {v.gitCommit && <code className="ra-mono text-[11px] text-muted-foreground">{v.gitCommit}</code>}
+                            </div>
                           </TableCell>
                         </TableRow>
                       );
@@ -1256,14 +1297,14 @@ export function ReportBenchmark({
             {effectiveTab === "feedback" && (
               <div>
                 <div className="rb-feedback-toolbar">
-                  <div className="ra-segmented" role="group" aria-label="筛选负反馈轨道">
-                    <button type="button" aria-pressed={feedbackFilter === "all"} onClick={() => setFeedbackFilter("all")}>
+                  <div className="rb-judge-filter" role="group" aria-label="筛选负反馈轨道">
+                    <button type="button" className="rb-filter-chip" aria-pressed={feedbackFilter === "all"} onClick={() => setFeedbackFilter("all")}>
                       全部 ({mergedFeedback.length})
                     </button>
-                    <button type="button" aria-pressed={feedbackFilter === "content"} onClick={() => setFeedbackFilter("content")}>
+                    <button type="button" className="rb-filter-chip" aria-pressed={feedbackFilter === "content"} onClick={() => setFeedbackFilter("content")}>
                       内容 ({contentFeedback.length})
                     </button>
-                    <button type="button" aria-pressed={feedbackFilter === "visual"} onClick={() => setFeedbackFilter("visual")}>
+                    <button type="button" className="rb-filter-chip" aria-pressed={feedbackFilter === "visual"} onClick={() => setFeedbackFilter("visual")}>
                       视觉 ({visualFeedback.length})
                     </button>
                   </div>
@@ -1275,13 +1316,15 @@ export function ReportBenchmark({
                     visibleFeedback.map((fb, idx) => (
                       <article key={`${fb.reviewId}-${fb.track}-${fb.priority}-${fb.rootCause}-${idx}`} className="rb-feedback-item">
                         <div className="rb-feedback-head">
-                          <span className="ra-badge" data-status="caution">
-                            {fb.track === "visual" ? "视觉" : "内容"} · P{fb.priority} · {fb.rootCause}
+                          <span className="rb-feedback-priority ra-mono" data-level={fb.priority <= 1 ? "p1" : fb.priority === 2 ? "p2" : "other"}>
+                            P{fb.priority}
                           </span>
-                          <span className="ra-badge" title={fb.judgeModel}>{fb.judgeName}</span>
-                          {(fb.targetSubItems ?? []).map(id => (
-                            <span key={id} className="ra-badge ra-mono">{id}</span>
-                          ))}
+                          <span className="rb-feedback-track">{fb.track === "visual" ? "视觉" : "内容"}</span>
+                          <span className="rb-feedback-rc ra-mono">{fb.rootCause}</span>
+                          {(fb.targetSubItems ?? []).length > 0 && (
+                            <span className="rb-feedback-targets ra-mono">{(fb.targetSubItems ?? []).join(" · ")}</span>
+                          )}
+                          <span className="rb-feedback-judge" title={fb.judgeModel}>{fb.judgeName}</span>
                         </div>
                         <p>{fb.suggestion}</p>
                         {(fb.targetFiles ?? []).length > 0 && (
@@ -1295,6 +1338,7 @@ export function ReportBenchmark({
                 </div>
               </div>
             )}
+            </div>
           </>
         )}
       </section>
@@ -1337,6 +1381,142 @@ export function ReportBenchmark({
   );
 }
 
+type SingleSubItemData = ContentReview["subItems"][number] & { viewport?: string | null };
+
+function SingleTrackSubItemsTable<T extends ContentReview | VisualReview>({
+  rubric,
+  entry,
+  track,
+  compareVersion,
+  compareAllReviews,
+  compareSummary,
+}: {
+  rubric: RubricDef;
+  entry: { review: BenchmarkJudgeReview; data: T };
+  track: "content" | "visual";
+  compareVersion: BenchmarkVersion | null;
+  compareAllReviews: readonly BenchmarkJudgeReview[];
+  compareSummary: TrackSummary<T> | null;
+}) {
+  const [onlyDeducted, setOnlyDeducted] = useState(false);
+
+  const curMap = useMemo(
+    () => new Map((entry.data.subItems as ReadonlyArray<SingleSubItemData>).map(i => [i.id, i])),
+    [entry.data.subItems],
+  );
+
+  const deductedCount = useMemo(
+    () => rubric.subItems.filter(sub => {
+      const cur = curMap.get(sub.id);
+      return Boolean(cur && cur.score < sub.max);
+    }).length,
+    [rubric.subItems, curMap],
+  );
+
+  const prevConsensusMap = useMemo(() => {
+    if (!compareVersion || !compareSummary) return null;
+    const matchedJudge = findMatchingJudgeData<T>(compareAllReviews, entry.review.judgeModel, track);
+    if (matchedJudge) {
+      return new Map(matchedJudge.subItems.map(i => [i.id, i.score]));
+    }
+    const map = new Map<string, number>();
+    for (const sub of rubric.subItems) {
+      const c = computeSubItemConsensus(compareSummary.entries, sub.id, track);
+      if (c) map.set(sub.id, c.mean);
+    }
+    return map;
+  }, [compareVersion, compareSummary, compareAllReviews, entry.review.judgeModel, rubric.subItems, track]);
+
+  const showDeductedOnly = onlyDeducted && deductedCount > 0;
+  const visibleDimensions = rubric.dimensions
+    .map(dim => {
+      const dimSubs = rubric.subItems.filter(s => s.dimension === dim.id);
+      const shownSubs = showDeductedOnly
+        ? dimSubs.filter(s => {
+            const cur = curMap.get(s.id);
+            return Boolean(cur && cur.score < s.max);
+          })
+        : dimSubs;
+      return { dim, dimSubs, shownSubs };
+    })
+    .filter(group => group.shownSubs.length > 0);
+
+  return (
+    <div className="rb-table-wrap" role="region" aria-label={track === "visual" ? "视觉分项评分" : "内容分项评分"}>
+      {deductedCount > 0 && (
+        <div className="rb-table-filter">
+          <div className="rb-judge-filter" role="group" aria-label="筛选评分项">
+            <button type="button" className="rb-filter-chip" aria-pressed={!showDeductedOnly} onClick={() => setOnlyDeducted(false)}>
+              全部 ({rubric.subItems.length})
+            </button>
+            <button type="button" className="rb-filter-chip" aria-pressed={showDeductedOnly} onClick={() => setOnlyDeducted(true)}>
+              仅看扣分项 ({deductedCount})
+            </button>
+          </div>
+        </div>
+      )}
+      <Table className="w-full table-fixed [&_td]:whitespace-normal [&_td]:align-top">
+        <TableHeader>
+          <TableRow>
+            <TableHead className="w-[34%]">评分项</TableHead>
+            <TableHead className="w-[5.75rem] text-right">得分</TableHead>
+            <TableHead>依据与扣分说明</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {visibleDimensions.map(({ dim, shownSubs }) => {
+            const dimScore = computeSingleDimensionScore(rubric, dim.id, entry.data);
+            return (
+              <Fragment key={dim.id}>
+                <TableRow className="bg-muted/35 font-semibold">
+                  <TableCell colSpan={2} className="text-xs">
+                    {dim.id} · {dim.name}
+                  </TableCell>
+                  <TableCell className="text-right text-xs tabular-nums text-muted-foreground">
+                    {formatScore(dimScore)} / {dim.max}
+                  </TableCell>
+                </TableRow>
+                {shownSubs.map(sub => {
+                  const cur = curMap.get(sub.id);
+                  const prevScore = prevConsensusMap?.get(sub.id);
+                  const delta = cur && prevScore != null ? cur.score - prevScore : cur?.delta ?? null;
+                  const d = formatDelta(delta);
+                  const deducted = Boolean(cur && cur.score < sub.max);
+                  return (
+                    <TableRow key={sub.id} className={deducted ? "rb-row-deducted" : undefined}>
+                      <TableCell>
+                        <div className="rb-subitem-cell">
+                          <div className="rb-subitem-name">
+                            <span className="rb-subitem-id ra-mono">{sub.id}</span>
+                            <span>{sub.name}</span>
+                          </div>
+                          {cur?.viewport && <span className="rb-subitem-vp ra-mono">{cur.viewport}</span>}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        <div className="rb-subitem-score">
+                          <span className={deducted ? "font-semibold text-foreground" : "text-muted-foreground"}>
+                            {cur ? `${cur.score} / ${sub.max}` : `— / ${sub.max}`}
+                          </span>
+                          {d.text !== "—" && <span className={`rb-delta ${d.cls}`}>{d.text}</span>}
+                        </div>
+                      </TableCell>
+                      <TableCell className="rb-evidence">
+                        {cur?.rootCause && <span className="rb-inline-rc ra-mono">{cur.rootCause}</span>}
+                        <span>{cur?.evidence || "—"}</span>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </Fragment>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
 function SubItemsSingleTable({
   rubric,
   entry,
@@ -1350,61 +1530,15 @@ function SubItemsSingleTable({
   compareAllReviews: readonly BenchmarkJudgeReview[];
   compareSummary: TrackSummary<ContentReview> | null;
 }) {
-  const curMap = useMemo(() => new Map(entry.data.subItems.map(i => [i.id, i])), [entry.data.subItems]);
-  const prevConsensusMap = useMemo(() => {
-    if (!compareVersion || !compareSummary) return null;
-    const matchedJudge = findMatchingJudgeData<ContentReview>(compareAllReviews, entry.review.judgeModel, "content");
-    if (matchedJudge) {
-      return new Map(matchedJudge.subItems.map(i => [i.id, i.score]));
-    }
-    const map = new Map<string, number>();
-    for (const sub of rubric.subItems) {
-      const c = computeSubItemConsensus(compareSummary.entries, sub.id, "content");
-      if (c) map.set(sub.id, c.mean);
-    }
-    return map;
-  }, [compareVersion, compareSummary, compareAllReviews, entry.review.judgeModel, rubric.subItems]);
-
   return (
-    <div className="min-w-0 overflow-x-auto" role="region" aria-label="内容分项评分" tabIndex={0}>
-      <Table className="min-w-[36rem] [&_td]:whitespace-normal [&_td]:align-top">
-        <TableHeader>
-          <TableRow>
-            <TableHead>编号</TableHead>
-            <TableHead>小项名称</TableHead>
-            <TableHead style={{ textAlign: "right" }}>得分</TableHead>
-            <TableHead style={{ textAlign: "right" }}>较对照 Δ</TableHead>
-            <TableHead>根因</TableHead>
-            <TableHead>证据与扣分说明</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rubric.dimensions.map(dim => (
-            <Fragment key={dim.id}>
-              <TableRow className="bg-muted/40 font-semibold">
-                <TableCell colSpan={6}>{dim.id} · {dim.name}（满分 {dim.max}）</TableCell>
-              </TableRow>
-              {rubric.subItems.filter(s => s.dimension === dim.id).map(sub => {
-                const cur = curMap.get(sub.id);
-                const prevScore = prevConsensusMap?.get(sub.id);
-                const delta = cur && prevScore != null ? cur.score - prevScore : cur?.delta ?? null;
-                const d = formatDelta(delta);
-                return (
-                  <TableRow key={sub.id}>
-                    <TableCell className="ra-mono">{sub.id}</TableCell>
-                    <TableCell style={{ whiteSpace: "nowrap" }}>{sub.name}</TableCell>
-                    <TableCell className="text-right tabular-nums">{cur ? `${cur.score} / ${sub.max}` : `— / ${sub.max}`}</TableCell>
-                    <TableCell className="text-right tabular-nums"><span className={`rb-delta ${d.cls}`}>{d.text}</span></TableCell>
-                    <TableCell>{cur?.rootCause ? <span className="ra-badge" data-status="caution">{cur.rootCause}</span> : <span style={{ color: "var(--ink-muted)" }}>—</span>}</TableCell>
-                    <TableCell className="rb-evidence">{cur?.evidence || "—"}</TableCell>
-                  </TableRow>
-                );
-              })}
-            </Fragment>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+    <SingleTrackSubItemsTable
+      rubric={rubric}
+      entry={entry}
+      track="content"
+      compareVersion={compareVersion}
+      compareAllReviews={compareAllReviews}
+      compareSummary={compareSummary}
+    />
   );
 }
 
@@ -1421,63 +1555,15 @@ function VisualSingleTable({
   compareAllReviews: readonly BenchmarkJudgeReview[];
   compareSummary: TrackSummary<VisualReview> | null;
 }) {
-  const curMap = useMemo(() => new Map(entry.data.subItems.map(i => [i.id, i])), [entry.data.subItems]);
-  const prevConsensusMap = useMemo(() => {
-    if (!compareVersion || !compareSummary) return null;
-    const matchedJudge = findMatchingJudgeData<VisualReview>(compareAllReviews, entry.review.judgeModel, "visual");
-    if (matchedJudge) {
-      return new Map(matchedJudge.subItems.map(i => [i.id, i.score]));
-    }
-    const map = new Map<string, number>();
-    for (const sub of rubric.subItems) {
-      const c = computeSubItemConsensus(compareSummary.entries, sub.id, "visual");
-      if (c) map.set(sub.id, c.mean);
-    }
-    return map;
-  }, [compareVersion, compareSummary, compareAllReviews, entry.review.judgeModel, rubric.subItems]);
-
   return (
-    <div className="min-w-0 overflow-x-auto" role="region" aria-label="视觉分项评分" tabIndex={0}>
-      <Table className="min-w-[40rem] [&_td]:whitespace-normal [&_td]:align-top">
-        <TableHeader>
-          <TableRow>
-            <TableHead>编号</TableHead>
-            <TableHead>小项名称</TableHead>
-            <TableHead style={{ textAlign: "right" }}>得分</TableHead>
-            <TableHead style={{ textAlign: "right" }}>较对照 Δ</TableHead>
-            <TableHead>视口</TableHead>
-            <TableHead>根因</TableHead>
-            <TableHead>视觉证据与扣分说明</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rubric.dimensions.map(dim => (
-            <Fragment key={dim.id}>
-              <TableRow className="bg-muted/40 font-semibold">
-                <TableCell colSpan={7}>{dim.id} · {dim.name}（满分 {dim.max}）</TableCell>
-              </TableRow>
-              {rubric.subItems.filter(s => s.dimension === dim.id).map(sub => {
-                const cur = curMap.get(sub.id);
-                const prevScore = prevConsensusMap?.get(sub.id);
-                const delta = cur && prevScore != null ? cur.score - prevScore : cur?.delta ?? null;
-                const d = formatDelta(delta);
-                return (
-                  <TableRow key={sub.id}>
-                    <TableCell className="ra-mono">{sub.id}</TableCell>
-                    <TableCell style={{ whiteSpace: "nowrap" }}>{sub.name}</TableCell>
-                    <TableCell className="text-right tabular-nums">{cur ? `${cur.score} / ${sub.max}` : `— / ${sub.max}`}</TableCell>
-                    <TableCell className="text-right tabular-nums"><span className={`rb-delta ${d.cls}`}>{d.text}</span></TableCell>
-                    <TableCell>{cur?.viewport ? <span className="ra-badge ra-mono">{cur.viewport}</span> : <span style={{ color: "var(--ink-muted)" }}>—</span>}</TableCell>
-                    <TableCell>{cur?.rootCause ? <span className="ra-badge" data-status="caution">{cur.rootCause}</span> : <span style={{ color: "var(--ink-muted)" }}>—</span>}</TableCell>
-                    <TableCell className="rb-evidence">{cur?.evidence || "—"}</TableCell>
-                  </TableRow>
-                );
-              })}
-            </Fragment>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+    <SingleTrackSubItemsTable
+      rubric={rubric}
+      entry={entry}
+      track="visual"
+      compareVersion={compareVersion}
+      compareAllReviews={compareAllReviews}
+      compareSummary={compareSummary}
+    />
   );
 }
 
@@ -1492,19 +1578,17 @@ function SubItemsMultiTable({
   track: "content" | "visual";
   ariaLabel: string;
 }) {
-  const totalCols = 5 + entries.length;
+  const totalCols = 3 + entries.length;
   return (
     <div className="min-w-0 overflow-x-auto" role="region" aria-label={ariaLabel} tabIndex={0}>
-      <Table className="min-w-[46rem] [&_td]:whitespace-normal [&_td]:align-top">
+      <Table className="w-full min-w-[32rem] [&_td]:whitespace-normal [&_td]:align-top">
         <TableHeader>
           <TableRow>
-            <TableHead>编号</TableHead>
-            <TableHead>小项名称</TableHead>
-            <TableHead style={{ textAlign: "right" }}>均分</TableHead>
-            <TableHead>差值</TableHead>
+            <TableHead className="w-[28%]">评分项</TableHead>
+            <TableHead className="w-[5.25rem] text-right">均分</TableHead>
             {entries.map(e => (
-              <TableHead key={e.review.reviewId} style={{ textAlign: "right" }} title={e.review.judgeModel}>
-                {e.review.judgeName}
+              <TableHead key={e.review.reviewId} className="w-[4.5rem] text-right" title={e.review.judgeModel}>
+                {e.review.judgeName.split(" ")[0]}
               </TableHead>
             ))}
             <TableHead>各评委依据</TableHead>
@@ -1513,29 +1597,31 @@ function SubItemsMultiTable({
         <TableBody>
           {rubric.dimensions.map(dim => (
             <Fragment key={dim.id}>
-              <TableRow className="bg-muted/40 font-semibold">
-                <TableCell colSpan={totalCols}>{dim.id} · {dim.name}（满分 {dim.max}）</TableCell>
+              <TableRow className="bg-muted/35 font-semibold">
+                <TableCell colSpan={totalCols} className="text-xs">{dim.id} · {dim.name}（满分 {dim.max}）</TableCell>
               </TableRow>
               {rubric.subItems.filter(s => s.dimension === dim.id).map(sub => {
                 const consensus = computeSubItemConsensus(entries, sub.id, track);
                 const byJudge = new Map(consensus?.perJudge.map(p => [p.reviewId, p]) ?? []);
                 return (
                   <TableRow key={sub.id}>
-                    <TableCell className="ra-mono">{sub.id}</TableCell>
-                    <TableCell style={{ whiteSpace: "nowrap" }}>{sub.name}</TableCell>
-                    <TableCell className="text-right tabular-nums font-semibold">
-                      {consensus ? `${formatScore(consensus.mean)} / ${sub.max}` : `— / ${sub.max}`}
-                    </TableCell>
                     <TableCell>
-                      {consensus ? (
-                        consensus.isDisagreement ? (
-                          <span className="ra-badge" data-status="caution">分歧 Δ{formatScore(consensus.spread)}</span>
-                        ) : consensus.spread > 0 ? (
-                          <span className="ra-mono text-xs text-muted-foreground">Δ{formatScore(consensus.spread)}</span>
-                        ) : (
-                          <span className="ra-mono text-xs text-muted-foreground">一致</span>
-                        )
-                      ) : "—"}
+                      <div className="rb-subitem-name">
+                        <span className="rb-subitem-id ra-mono">{sub.id}</span>
+                        <span>{sub.name}</span>
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      <div className="rb-subitem-score">
+                        <span className="font-semibold">
+                          {consensus ? `${formatScore(consensus.mean)} / ${sub.max}` : `— / ${sub.max}`}
+                        </span>
+                        {consensus && consensus.spread > 0 && (
+                          <span className={consensus.isDisagreement ? "text-[11px] font-medium text-[var(--caution)]" : "text-[11px] text-muted-foreground"}>
+                            Δ{formatScore(consensus.spread)}
+                          </span>
+                        )}
+                      </div>
                     </TableCell>
                     {entries.map(e => {
                       const p = byJudge.get(e.review.reviewId);
@@ -1543,8 +1629,8 @@ function SubItemsMultiTable({
                         <TableCell key={e.review.reviewId} className="text-right tabular-nums">
                           {p ? (
                             <div className="inline-flex flex-col items-end gap-0.5">
-                              <span>{p.score} / {sub.max}</span>
-                              {p.rootCause && <span className="ra-badge" data-status="caution">{p.rootCause}</span>}
+                              <span>{p.score}</span>
+                              {p.rootCause && <span className="rb-inline-rc ra-mono">{p.rootCause}</span>}
                             </div>
                           ) : "—"}
                         </TableCell>

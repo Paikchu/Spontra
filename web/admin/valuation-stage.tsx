@@ -381,10 +381,9 @@ function CitedText({
   );
 }
 
-function SectionHeading({ title, emphasis }: { title: string; emphasis?: ValuationStageModule["emphasis"] }) {
+function SectionHeading({ title }: { title: string; emphasis?: ValuationStageModule["emphasis"] }) {
   return (
     <div className="val-section-head">
-      <span className="val-section-bar" data-emphasis={emphasis} aria-hidden="true" />
       <h2 className="text-base font-semibold tracking-tight text-foreground">{title}</h2>
     </div>
   );
@@ -476,21 +475,20 @@ function TriggerRequirementsPanel({ status }: { status: ValuationTriggerStatus }
     },
   ];
   return (
-    <section className="rounded-lg border bg-card p-4" aria-label="估值重估触发要求">
+    <section className="flex flex-col gap-3" aria-label="估值重估触发要求">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-sm font-semibold text-foreground">重估触发要求与实时门禁</h3>
+          <h3 className="text-sm font-semibold text-foreground">重估门禁</h3>
           <span className="val-badge" data-tone={outcome.tone}>{outcome.label}</span>
         </div>
         <div className={`flex flex-wrap gap-3 text-xs text-muted-foreground ${numFont}`}>
-          <span>当前版本 {status.methodVersion} / {status.calculatorVersion}</span>
+          <span>版本 {status.methodVersion} / {status.calculatorVersion}</span>
           <span>防抖 {fmtDuration(status.debounceSeconds)} · 最长等待 {fmtDuration(status.maxWaitSeconds)}</span>
         </div>
       </div>
-      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{status.nextAutoReason}</p>
-      <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {gates.map(gate => (
-          <div key={gate.label} className="rounded-md border bg-secondary/40 px-3 py-2">
+          <div key={gate.label}>
             <div className="flex items-center justify-between gap-2 text-xs font-medium text-foreground">
               <span>{gate.label}</span>
               <span className={numFont}>{gate.ok ? "满足" : "未满足"}</span>
@@ -499,7 +497,7 @@ function TriggerRequirementsPanel({ status }: { status: ValuationTriggerStatus }
           </div>
         ))}
       </div>
-      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t pt-2.5 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
         <span className={numFont}>
           财报基期：{status.currentPeriodEnd ?? "—"}（已发布：{status.publishedPeriodEnd ?? "—"}）
         </span>
@@ -507,15 +505,11 @@ function TriggerRequirementsPanel({ status }: { status: ValuationTriggerStatus }
           待运行队列：{status.pendingDueAt ? fmtDateTime(status.pendingDueAt) : "暂无排队"}
         </span>
       </div>
-      <details className="mt-2 text-xs text-muted-foreground">
+      <details className="text-xs text-muted-foreground">
         <summary className="cursor-pointer font-medium text-foreground">订阅上游事件（{status.subscribedEvents.length} 类）</summary>
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {status.subscribedEvents.map(ev => (
-            <span key={ev} className="rounded border bg-secondary/50 px-2 py-0.5 text-xs text-foreground" title={ev}>
-              {EVENT_LABELS[ev] ?? ev}
-            </span>
-          ))}
-        </div>
+        <p className="mt-2 leading-relaxed">
+          {status.subscribedEvents.map(ev => EVENT_LABELS[ev] ?? ev).join(" · ")}
+        </p>
       </details>
     </section>
   );
@@ -554,7 +548,7 @@ function NormalSpectrumStrip({
   const leftPct = Math.min(100, Math.max(0, ((valLow - axisLow) / span) * 100));
   const rightPct = Math.min(100, Math.max(0, ((valHigh - axisLow) / span) * 100));
   return (
-    <section className="rounded-lg border bg-card p-4" aria-label="12 个月正常经营区间光谱">
+    <section aria-label="12 个月正常经营区间光谱">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-sm font-semibold text-foreground">12 个月正常经营区间（{currency}）</span>
         <span className={`text-xs text-muted-foreground ${numFont}`}>
@@ -599,7 +593,7 @@ function MacroAnchorsSection({ model, currency, onOpenMacro }: { model: Valuatio
   const stresses = model.macroStressTests ?? [];
   if (!anchors && !stresses.length) return null;
   return (
-    <section className="rounded-lg border bg-card p-4" aria-label="宏观定锚与压力测试">
+    <section className="flex flex-col gap-3" aria-label="宏观定锚与压力测试">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-semibold text-foreground">宏观定锚与压力测试</span>
@@ -612,20 +606,20 @@ function MacroAnchorsSection({ model, currency, onOpenMacro }: { model: Valuatio
         )}
       </div>
       {anchors && (
-        <dl className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-md bg-secondary/40 px-3 py-2">
+        <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
             <dt className="text-xs text-muted-foreground">10Y 无风险锚</dt>
             <dd className={`mt-0.5 text-sm font-semibold ${numFont}`}>{fmtPct(anchors.riskFree10y, 2)}</dd>
           </div>
-          <div className="rounded-md bg-secondary/40 px-3 py-2">
+          <div>
             <dt className="text-xs text-muted-foreground">隐含 ERP</dt>
             <dd className={`mt-0.5 text-sm font-semibold ${numFont}`}>{fmtPct(anchors.impliedErp, 2)}</dd>
           </div>
-          <div className="rounded-md bg-secondary/40 px-3 py-2">
+          <div>
             <dt className="text-xs text-muted-foreground">HY 信用利差</dt>
             <dd className={`mt-0.5 text-sm font-semibold ${numFont}`}>{anchors.hyOasBps != null ? `${Math.round(anchors.hyOasBps)} bps` : "—"}</dd>
           </div>
-          <div className="rounded-md bg-secondary/40 px-3 py-2">
+          <div>
             <dt className="text-xs text-muted-foreground">长期名义增长</dt>
             <dd className={`mt-0.5 text-sm font-semibold ${numFont}`}>{fmtPct(anchors.longRunNominalGrowth, 2)}</dd>
           </div>
@@ -756,7 +750,7 @@ function ExpectationsGapModule({
           </div>
         </div>
       ) : implied && (
-        <dl className="grid gap-3 rounded-lg border bg-secondary/30 p-3 sm:grid-cols-3">
+        <dl className="grid gap-4 sm:grid-cols-3">
           <div><dt className="text-xs text-muted-foreground">当前股价隐含营收增速</dt><dd className={`text-sm font-semibold ${numFont}`}>{fmtPct(implied.implied)}</dd></div>
           <div><dt className="text-xs text-muted-foreground">基准假设均值</dt><dd className={`text-sm font-semibold ${numFont}`}>{fmtPct(implied.baseAverage)}</dd></div>
           <div><dt className="text-xs text-muted-foreground">预期差</dt><dd className={`text-sm font-semibold ${numFont}`}>{fmtSignedPct(implied.gap)}</dd></div>
@@ -805,13 +799,13 @@ function ExpectationsGapModule({
             {peers.basis && <span className="text-xs text-muted-foreground">口径：{peers.basis}</span>}
           </div>
           {peers.qualitySpread && (
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-3">
               {[
                 { label: "TTM 营收增速", s: peers.qualitySpread.subjectGrowth, p: peers.qualitySpread.peerMedianGrowth },
                 { label: "TTM 营业利润率", s: peers.qualitySpread.subjectMargin, p: peers.qualitySpread.peerMedianMargin },
                 { label: "CapEx / EBITDA", s: peers.qualitySpread.subjectCapexToEbitda, p: peers.qualitySpread.peerMedianCapexToEbitda },
               ].map(item => (item.s != null || item.p != null) ? (
-                <div key={item.label} className="rounded-md border bg-secondary/30 px-3 py-2">
+                <div key={item.label}>
                   <div className="text-xs text-muted-foreground">{item.label}</div>
                   <div className={`mt-1 flex items-baseline gap-2 text-xs ${numFont}`}>
                     <span className="font-semibold text-foreground">本公司 {fmtPct(item.s)}</span>
@@ -908,7 +902,7 @@ function ScenarioInspectorModule({
         })}
       </div>
 
-      <dl className="grid gap-3 border-y py-3 sm:grid-cols-3 lg:grid-cols-6">
+      <dl className="grid gap-4 py-1 sm:grid-cols-3 lg:grid-cols-6">
         <div><dt className="text-xs text-muted-foreground">加权价值</dt><dd className={`text-sm font-semibold ${numFont}`}>{fmtMoney(activeCase.perShare, currency)}</dd></div>
         <div><dt className="text-xs text-muted-foreground">DCF 每股值</dt><dd className={`text-sm font-semibold ${numFont}`}>{fmtMoney(entry.result.perShare, currency)}</dd></div>
         <div><dt className="text-xs text-muted-foreground">终值占比</dt><dd className={`text-sm font-semibold ${numFont}`}>{fmtPct(entry.result.terminalShare, 0)}</dd></div>
@@ -930,9 +924,9 @@ function ScenarioInspectorModule({
       )}
 
       {entry.assumptions && (
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-4 md:grid-cols-3">
           {([["营收路径", entry.assumptions.revenue], ["利润率路径", entry.assumptions.margin], ["资本开支路径", entry.assumptions.capex]] as const).map(([label, judge]) => (
-            <div key={label} className="rounded-md border bg-secondary/30 p-3">
+            <div key={label}>
               <h4 className="text-xs font-semibold text-foreground">{label}</h4>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                 <CitedText text={judge.rationale} trailingIds={judge.evidenceIds} citationOrder={citationOrder} evidenceMap={evidenceMap} onCite={onCite} />
@@ -945,7 +939,7 @@ function ScenarioInspectorModule({
       {(entry.triggers.length > 0 || entry.invalidation.length > 0) && (
         <div className="grid gap-4 md:grid-cols-2">
           {entry.triggers.length > 0 && (
-            <div className="rounded-md border p-3">
+            <div>
               <h4 className="text-xs font-semibold text-foreground">情景触发信号</h4>
               <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-relaxed text-foreground">
                 {entry.triggers.map((line, i) => <li key={i}>{line}</li>)}
@@ -953,7 +947,7 @@ function ScenarioInspectorModule({
             </div>
           )}
           {entry.invalidation.length > 0 && (
-            <div className="rounded-md border p-3">
+            <div>
               <h4 className="text-xs font-semibold text-foreground">情景失效条件</h4>
               <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-relaxed text-muted-foreground">
                 {entry.invalidation.map((line, i) => <li key={i}>{line}</li>)}
@@ -964,7 +958,7 @@ function ScenarioInspectorModule({
       )}
 
       {fcffDrivers && ((fcffDrivers.sotpAdjustments?.length ?? 0) > 0 || fcffDrivers.sharePath) && (
-        <div className="grid gap-3 rounded-md border bg-secondary/20 p-3 md:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-2">
           {(fcffDrivers.sotpAdjustments?.length ?? 0) > 0 && (
             <div>
               <h4 className="text-xs font-semibold text-foreground">SOTP 非经营项调整</h4>
@@ -1020,13 +1014,13 @@ function ScenarioInspectorModule({
               ) : null;
             })}
           </div>
-          <div className="grid gap-3 md:grid-cols-3">
+          <div className="grid gap-4 md:grid-cols-3">
             {segments.map(seg => {
               const last = seg.yearly.at(-1);
               const drv = driverSegMap.get(seg.id);
               const cagr = last && seg.revenue0 > 0 && last.revenue > 0 ? Math.pow(last.revenue / seg.revenue0, 1 / seg.yearly.length) - 1 : null;
               return (
-                <div key={seg.id} className="rounded-md border p-3 text-xs">
+                <div key={seg.id} className="text-xs">
                   <div className="flex items-baseline justify-between gap-2 font-semibold text-foreground">
                     <span>{seg.name}</span>
                     {cagr != null && <span className={numFont}>CAGR {fmtSignedPct(cagr)}</span>}
@@ -1164,9 +1158,9 @@ function TriangulationModule({
           <Button type="button" size="sm" variant={preset === "equal" ? "default" : "outline"} onClick={() => setPreset("equal")}>均权对照</Button>
         </div>
       )}
-      <div className="space-y-3 rounded-lg border p-3">
+      <div className="space-y-3">
         {rows.map(row => (
-          <div key={row.id} className={row.isComp ? "border-t pt-3" : ""}>
+          <div key={row.id} className={row.isComp ? "pt-2" : ""}>
             <div className={`flex flex-wrap items-baseline justify-between gap-2 text-xs ${numFont}`}>
               <span className="font-semibold text-foreground">{row.title} · 权重 {fmtPct(row.weight, 0)}</span>
               <span className="text-muted-foreground">
@@ -1295,7 +1289,7 @@ function SensitivityModule({ model, referencePrice, currency }: { model: Valuati
         ))}
       </div>
       {selected && (
-        <div className={`rounded-md bg-secondary/40 px-3 py-2 text-xs ${numFont}`}>
+        <div className={`text-xs ${numFont}`}>
           {(FACTOR_LABELS[grid.rowFactor] ?? grid.rowFactor)} {grid.rowLabels[selected.r]} × {(FACTOR_LABELS[grid.colFactor] ?? grid.colFactor)} {grid.colLabels[selected.c]}：
           <strong>{selVal != null ? ` ${fmtMoney(selVal, currency)}` : " 触发约束无解"}</strong>
           {selVal != null && anchor > 0 ? `（较锚点 ${fmtSignedPct((selVal - anchor) / anchor)}）` : ""}
@@ -1350,7 +1344,7 @@ function DimensionsRadarModule({
         </div>
       </div>
       {activeDim && (
-        <div className="flex flex-col gap-2 rounded-lg border p-4">
+        <div className="flex flex-col gap-2">
           <div className={`flex flex-wrap items-baseline justify-between gap-2 ${numFont}`}>
             <span className="font-semibold text-foreground">
               {DIMENSION_LABELS[activeDim.key]?.label ?? activeDim.key}
@@ -1586,8 +1580,8 @@ export function ValuationReportStage({
       </header>
 
       {activeModel && (
-        <div className="grid gap-4">
-          <dl className="grid gap-4 border-y py-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-6">
+          <dl className="grid gap-4 py-1 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <dt className="text-xs text-muted-foreground">安全边际</dt>
               <dd className={`text-base font-bold ${numFont}`} style={{ color: (activeModel.range.marginOfSafety ?? 0) >= 0 ? "var(--gain)" : "var(--danger)" }}>
@@ -1631,7 +1625,7 @@ export function ValuationReportStage({
           )}
 
           {chartData.length > 0 && (
-            <section className="rounded-lg border bg-card p-4" aria-label="实时股价与估值走廊日线图">
+            <section aria-label="实时股价与估值走廊日线图">
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-sm font-semibold text-foreground">股价与 12 个月合理估值走廊</span>
                 <span className={`text-xs text-muted-foreground ${numFont}`}>最近 {chartData.length} 个交易日</span>
@@ -1684,8 +1678,8 @@ export function ValuationReportStage({
                   </p>
                 )}
                 {trimmed(report.sections.thesis) && (
-                  <details className="rounded-md border px-3 py-2" open={mod.presentation === "collapsed"}>
-                    <summary className="cursor-pointer text-xs font-semibold text-foreground">完整投资论点全文</summary>
+                  <details open={mod.presentation === "collapsed"}>
+                    <summary className="cursor-pointer py-1 text-xs font-semibold text-foreground">完整投资论点全文</summary>
                     <div className="mt-2 space-y-2.5 text-sm leading-relaxed text-muted-foreground">
                       {report.sections.thesis.split("\n\n").map(p => p.trim()).filter(Boolean).map((para, idx) => (
                         <p key={idx} className="max-w-[75ch]">
@@ -1715,9 +1709,9 @@ export function ValuationReportStage({
                   较前版 {fmtDate(activeModel.valuationBridge.priorResearchAsOf)}（财报期 {activeModel.valuationBridge.priorPeriodEnd}）：
                   {fmtMoney(activeModel.valuationBridge.priorBase, currency)} → {fmtMoney(activeModel.valuationBridge.currentBase, currency)}（{fmtSignedPerShare(activeModel.valuationBridge.totalDelta, currency)}）
                 </p>
-                <div className="space-y-2 rounded-lg border p-3">
+                <div className="space-y-3">
                   {activeModel.valuationBridge.steps.map(step => (
-                    <details key={step.key} className="border-b pb-2 last:border-b-0 last:pb-0">
+                    <details key={step.key}>
                       <summary className={`flex cursor-pointer justify-between gap-2 text-xs font-medium ${numFont}`}>
                         <span>{BRIDGE_STEP_LABELS[step.key] ?? step.label}</span>
                         <span style={{ color: step.deltaPerShare > 0.005 ? "var(--gain)" : step.deltaPerShare < -0.005 ? "var(--danger)" : "var(--muted-foreground)" }}>
@@ -1743,7 +1737,7 @@ export function ValuationReportStage({
                   </div>
                 )}
                 {report.redTeamReview && (
-                  <div className="rounded-lg border p-3 text-xs">
+                  <div className="text-xs">
                     <div className="flex flex-wrap gap-2">
                       <span className="val-badge" data-tone={report.redTeamReview.revisedAfterReview ? "up" : "neutral"}>
                         {report.redTeamReview.revisedAfterReview ? "已按红队意见修订模型" : "红队复核后维持原假设"}
@@ -1819,7 +1813,7 @@ export function ValuationReportStage({
         );
         if (mod.presentation === "expanded") {
           return (
-            <section key={mod.id} className="flex flex-col gap-3 border-t pt-5">
+            <section key={mod.id} className="flex flex-col gap-3 pt-2">
               <SectionHeading title={headline} emphasis={mod.emphasis} />
               {body}
             </section>

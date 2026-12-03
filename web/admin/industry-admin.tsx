@@ -283,7 +283,7 @@ export function IndustryAdmin({
 
   return (
     <section className="flex min-w-0 flex-col gap-5" aria-label="行业研究管理">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
           <span>已发布 {reports?.length ?? 0} 份</span>
           <span>运行记录 {runs?.length ?? 0} 条</span>
@@ -510,9 +510,9 @@ export function IndustryAdmin({
       <Dialog open={Boolean(withdrawTarget)} onOpenChange={open => { if (!open) { setWithdrawTarget(null); setWithdrawReason(""); } }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>撤回已发布行业报告</DialogTitle>
+            <DialogTitle>撤回行业报告</DialogTitle>
             <DialogDescription>
-              {withdrawTarget ? `即将撤回 ${withdrawTarget.reportId} 版本 ${withdrawTarget.version.slice(0, 12)}。请填写撤回原因，提交后将立即下线。` : ""}
+              {withdrawTarget ? `${withdrawTarget.reportId} · ${withdrawTarget.version.slice(0, 12)}` : ""}
             </DialogDescription>
           </DialogHeader>
           <form className="flex flex-col gap-4" onSubmit={e => void submitWithdraw(e)}>
@@ -648,20 +648,19 @@ function TriggerIndustryDialog({
       <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>发起行业研究</DialogTitle>
-          <DialogDescription>提交后台公开行业研判任务；生成草稿后仍须通过人工逐条复核方可发布到线上。</DialogDescription>
         </DialogHeader>
         <form className="flex flex-col gap-4" onSubmit={e => void handleSubmit(e)}>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1 text-xs font-medium">
-              <span>报告 ID (reportId)</span>
+              <span>报告 ID</span>
               <Input value={reportId} onChange={e => setReportId(e.target.value)} required />
             </label>
             <label className="flex flex-col gap-1 text-xs font-medium">
-              <span>行业标识 (industryId)</span>
+              <span>行业标识</span>
               <Input value={industryId} onChange={e => setIndustryId(e.target.value)} required />
             </label>
             <label className="flex flex-col gap-1 text-xs font-medium">
-              <span>覆盖区域（逗号分隔）</span>
+              <span>覆盖区域</span>
               <Input value={regions} onChange={e => setRegions(e.target.value)} required />
             </label>
             <div className="flex flex-col gap-1 text-xs font-medium">
@@ -669,8 +668,8 @@ function TriggerIndustryDialog({
               <Select value={language} onValueChange={v => setLanguage(v as "zh-CN" | "en")}>
                 <SelectTrigger aria-label="行业研究语言" className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="zh-CN">中文 (zh-CN)</SelectItem>
-                  <SelectItem value="en">English (en)</SelectItem>
+                  <SelectItem value="zh-CN">中文</SelectItem>
+                  <SelectItem value="en">English</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -688,22 +687,22 @@ function TriggerIndustryDialog({
               <Select value={effort} onValueChange={v => setEffort(v as "high" | "max")}>
                 <SelectTrigger aria-label="行业研究推理强度" className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="high">高 (high)</SelectItem>
-                  <SelectItem value="max">最高 (max)</SelectItem>
+                  <SelectItem value="high">高</SelectItem>
+                  <SelectItem value="max">最高</SelectItem>
                 </SelectContent>
               </Select>
             </div>
           </div>
           <label className="flex flex-col gap-1 text-xs font-medium">
-            <span>范围口径说明 (description)</span>
+            <span>范围说明</span>
             <Input value={description} onChange={e => setDescription(e.target.value)} required />
           </label>
           <label className="flex flex-col gap-1 text-xs font-medium">
-            <span>核心研究问题（至少 10 字符）</span>
+            <span>研究问题</span>
             <Textarea rows={3} value={question} onChange={e => setQuestion(e.target.value)} required />
           </label>
           <label className="flex flex-col gap-1 text-xs font-medium">
-            <span>允许联网域名（逗号或换行分隔）</span>
+            <span>联网域名白名单</span>
             <Textarea rows={2} value={allowedDomains} onChange={e => setAllowedDomains(e.target.value)} required />
           </label>
           {error && <p className="ra-error ra-error-banner" role="alert">{error}</p>}
@@ -877,7 +876,7 @@ function IndustryRunReviewBody({
 
       {detail && (
         <div className="flex flex-col gap-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-secondary/30 px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <code className="ra-mono font-semibold">{detail.report_id}</code>
               {detail.result_version && <code className="ra-mono text-muted-foreground">{detail.result_version.slice(0, 12)}</code>}
@@ -891,7 +890,7 @@ function IndustryRunReviewBody({
           </div>
 
           {detail.machineReview && (
-            <div className="rounded-md border p-3 text-xs">
+            <div className="text-xs">
               <div className="flex items-center justify-between gap-2 font-semibold">
                 <span>机器自检摘要</span>
                 <span className="ra-badge" data-status={detail.machineReview.approved ? "reviewed" : "caution"}>
@@ -908,17 +907,17 @@ function IndustryRunReviewBody({
 
           {detail.draft ? (
             <>
-              <div className="space-y-1.5 rounded-md border p-3">
+              <div className="space-y-1.5">
                 <h3 className="text-sm font-semibold text-foreground">{detail.draft.title}</h3>
                 <p className="text-xs leading-relaxed text-muted-foreground">{detail.draft.summary}</p>
               </div>
 
               {detail.versionState !== "published" ? (
-                <form className="flex flex-col gap-4 border-t pt-4" onSubmit={e => void handleReview(e)}>
-                  <h3 className="text-sm font-semibold">人工逐条复核（Industry Release Gate）</h3>
+                <form className="flex flex-col gap-4 pt-2" onSubmit={e => void handleReview(e)}>
+                  <h3 className="text-sm font-semibold">人工复核</h3>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <label className="flex flex-col gap-1 text-xs font-medium">
-                      <span>复核人标识（至少 3 字符）</span>
+                      <span>复核人</span>
                       <Input value={reviewer} onChange={e => setReviewer(e.target.value)} required minLength={3} />
                     </label>
                     <div className="flex flex-col gap-1 text-xs font-medium">
@@ -926,18 +925,18 @@ function IndustryRunReviewBody({
                       <Select value={conclusion} onValueChange={v => setConclusion(v as "approved" | "rejected")}>
                         <SelectTrigger aria-label="人工复核结论" className="w-full"><SelectValue /></SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="approved">批准 (approved)</SelectItem>
-                          <SelectItem value="rejected">驳回 (rejected)</SelectItem>
+                          <SelectItem value="approved">批准</SelectItem>
+                          <SelectItem value="rejected">驳回</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
                   </div>
 
-                  <div className="flex flex-col gap-2.5">
+                  <div className="flex flex-col gap-4">
                     {detail.draft.claims.map((claim, idx) => {
                       const check = claimChecks.find(c => c.claimId === claim.id) ?? { claimId: claim.id, supported: true, notes: "" };
                       return (
-                        <div key={claim.id} className="flex flex-col gap-2 rounded-md border p-3 text-xs">
+                        <div key={claim.id} className="flex flex-col gap-2 text-xs">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
                               <code className="ra-mono text-muted-foreground">{claim.id}</code>
@@ -1023,7 +1022,7 @@ function IndustryReportDetailView({
 
       {report ? (
         <>
-          <section className="flex flex-col gap-2 rounded-lg border p-4">
+          <section className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-semibold text-foreground">{report.title}</h2>
               <span className="ra-badge" data-status={(FRESHNESS_LABEL[report.freshnessStatus] ?? { badge: "" }).badge}>
@@ -1037,7 +1036,7 @@ function IndustryReportDetailView({
               <span>复核：{report.review.mode === "automatic" ? "自动复核" : "人工复核"} · {report.review.reviewer} · {formatDateTime(report.review.reviewedAt)}</span>
             </div>
             {report.changes.length > 0 && (
-              <div className="border-t pt-2">
+              <div className="pt-2">
                 <div className="text-xs font-medium text-muted-foreground">本期变动</div>
                 <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-foreground">
                   {report.changes.map((item, idx) => <li key={idx}>{item}</li>)}
@@ -1048,12 +1047,12 @@ function IndustryReportDetailView({
 
           <section className="flex flex-col gap-3" aria-label="行业声明清单">
             <h3 className="text-sm font-semibold">核心声明 ({report.claims.length})</h3>
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-4">
               {report.claims.map(claim => {
                 const stateKey = report.claimStates[claim.id] ?? "valid";
                 const stateMeta = CLAIM_STATE_LABEL[stateKey] ?? { label: stateKey, badge: "" };
                 return (
-                  <div key={claim.id} className="flex flex-col gap-1.5 rounded-lg border p-3 text-sm">
+                  <div key={claim.id} className="flex flex-col gap-1.5 text-sm">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <code className="ra-mono text-xs text-muted-foreground">{claim.id}</code>
@@ -1097,7 +1096,7 @@ function IndustryReportDetailView({
       )}
 
       {read.history.length > 0 && (
-        <section className="flex flex-col gap-3 border-t pt-4" aria-label="历史版本">
+        <section className="flex flex-col gap-3" aria-label="历史版本">
           <h3 className="text-sm font-semibold">历史版本 ({read.history.length})</h3>
           <div className="min-w-0" tabIndex={0}>
             <Table className="min-w-[44rem] tabular-nums">

@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { ArrowDown, ArrowDownRightCircle, ArrowLeft, ArrowUp, ArrowUpRightCircle, Docs, FileText, User } from "reicon-react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { Button } from "@/web/shared/ui/button";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/web/shared/ui/chart";
@@ -21,7 +22,6 @@ import {
   findBenchmarksForTicker,
   formatScore,
   getVersionReviews,
-  latestBenchmarkSummary,
   summarizeTrack,
   type BenchmarkVersion,
 } from "./report-benchmark-model";
@@ -165,7 +165,54 @@ function BenchmarkArticleBody({
 }
 
 type Feed = { status?: string; filings?: { filings: PublicFilingDigest[] } };
-type Story = { id: string; date: string; title: string; form: string; category: "reports" | "management"; isEarnings?: boolean; periodLabel?: string | null; filing?: PublicFilingDigest; event?: CompanyEvent; purchase?: boolean };
+type StoryIconKind = "earnings" | "insiderSell" | "insiderBuy" | "executive" | "doc";
+type Story = {
+  id: string;
+  date: string;
+  title: string;
+  metaLine: string;
+  form: string;
+  category: "reports" | "management";
+  kind: "earningsReport" | "insiderPurchase" | "other";
+  iconKind: StoryIconKind;
+  isNegativeSignal?: boolean;
+  isEarnings?: boolean;
+  periodLabel?: string | null;
+  overallSignal?: PublicFilingDigest["overallSignal"];
+  highlights?: NonNullable<PublicFilingDigest["highlights"]>;
+  fallbackHeadline?: string | null;
+  filing?: PublicFilingDigest;
+  event?: CompanyEvent;
+  purchase?: boolean;
+};
+
+const EVENT_CLASS_LABEL: Record<string, string> = {
+  earnings: "业绩",
+  guidance: "指引",
+  executive: "高管变动",
+  financing: "融资",
+  deal: "交易合作",
+  capital_return: "资本回报",
+  legal: "法律事项",
+};
+
+function shortMonthDay(iso: string): string {
+  return iso.length >= 10 ? iso.slice(5, 10).replaceAll("-", ".") : iso;
+}
+
+function dotDate(iso: string): string {
+  return iso.slice(0, 10).replaceAll("-", ".");
+}
+
+function inferQuarterHeading(iso: string): string {
+  if (iso.length < 7) return "近期动态";
+  const year = Number.parseInt(iso.slice(0, 4), 10);
+  const month = Number.parseInt(iso.slice(5, 7), 10);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) return "近期动态";
+  const quarter = Math.floor((month - 1) / 3) + 1;
+  return `${year} 财年 Q${quarter}`;
+}
+
 function shiftQuarter(period: string, quarters: number) {
   const source = new Date(`${period}T00:00:00Z`);
   const year = source.getUTCFullYear(), month = source.getUTCMonth(), day = source.getUTCDate();
@@ -173,36 +220,163 @@ function shiftQuarter(period: string, quarters: number) {
   const max = new Date(Date.UTC(year, month + quarters * 3 + 1, 0)).getUTCDate();
   return new Date(Date.UTC(year, month + quarters * 3, day === last ? max : Math.min(day, max))).toISOString().slice(0, 10);
 }
-function stories(filings: PublicFilingDigest[], events: CompanyEvent[]): Story[] {
+
+function stories(filings: PublicFilingDigest[], events: CompanyEvent[], ticker: string): Story[] {
   const result: Story[] = [];
-  const indexed = new Map(filings.map(f => [f.accessionNumber, f]));
-  for (const f of filings.filter(f => f.isEarningsReport || f.periodEnd).slice(0, 40)) {
+  const seen = new Set<string>();
+  const earningsFilings = filings.filter(f => f.isEarningsReport || Boolean(f.periodEnd?.trim()));
+  const standaloneByAcc = new Map<string, PublicFilingDigest>();
+  for (const f of filings) {
+    if (!f.isEarningsReport && !f.periodEnd?.trim()) standaloneByAcc.set(f.accessionNumber, f);
+  }
+
+  for (const f of earningsFilings.slice(0, 40)) {
+    seen.add(f.accessionNumber);
+    const periodEnd = f.periodEnd || f.reportDate || f.filingDate;
+    const date = f.date ?? f.filingDate;
+    const quarter = f.periodLabel?.trim() || inferQuarterHeading(periodEnd);
+    const title = f.reportTitle?.trim() || `${ticker} ${quarter} 财报研读`;
+    const metaLine = [shortMonthDay(date), "财报研读", quarter].filter(Boolean).join(" · ");
+    const highlights = f.highlights?.length ? f.highlights : (f.reportBundle?.highlights ?? []);
+    const overallSignal = f.overallSignal ?? f.reportBundle?.overallSignal ?? null;
     result.push({
       id: f.accessionNumber,
-      date: f.date ?? f.filingDate,
-      title: f.reportTitle?.trim() || f.headline?.trim() || `${f.periodLabel || ""} 财报研读`.trim(),
+      date,
+      title,
+      metaLine,
+      form: f.form,
       category: "reports",
+      kind: "earningsReport",
+      iconKind: "earnings",
       isEarnings: true,
       periodLabel: f.periodLabel,
-      form: f.form,
+      overallSignal,
+      highlights,
+      fallbackHeadline: f.headline?.trim() || null,
       filing: f,
     });
-    indexed.delete(f.accessionNumber);
   }
+
   for (const e of events.slice(0, 120)) {
-    if (result.some(s => s.id === e.id)) continue;
-    const filing = indexed.get(e.id), insider = e.insider;
-    const sold = insider?.sold?.shares ?? 0, bought = insider?.bought?.shares ?? 0;
-    if (insider && sold <= 0 && bought <= 0) continue;
-    const title = insider ? `${insider.ownerName} ${sold >= bought ? "卖出" : "买入"}` : e.summary?.headline?.trim() || filing?.headline?.trim() || null;
-    if (!title) continue;
-    result.push({ id: e.id, date: e.filedAt, title, category: insider || e.class === "executive" ? "management" : "reports", purchase: insider != null && sold === 0, form: e.form, filing, event: e });
-    indexed.delete(e.id);
+    const insider = e.insider;
+    if (insider) {
+      const sold = insider.sold?.shares ?? 0;
+      const bought = insider.bought?.shares ?? 0;
+      if (sold <= 0 && bought <= 0) continue;
+      const isSell = sold >= bought;
+      const roleText = insider.title || (insider.isDirector ? "董事" : "内部人");
+      const title = `${insider.ownerName} ${isSell ? "卖出" : "买入"}`;
+      const metaLine = `${shortMonthDay(e.filedAt)} · 内部人交易 · ${roleText} · Form ${e.form}`;
+      result.push({
+        id: e.id,
+        date: e.filedAt,
+        title,
+        metaLine,
+        form: e.form,
+        category: "management",
+        kind: sold === 0 ? "insiderPurchase" : "other",
+        iconKind: isSell ? "insiderSell" : "insiderBuy",
+        isNegativeSignal: isSell,
+        purchase: sold === 0,
+        event: e,
+      });
+    } else if (!seen.has(e.id)) {
+      const matchingFiling = standaloneByAcc.get(e.id);
+      const headline = e.summary?.headline?.trim() || matchingFiling?.headline?.trim() || null;
+      if (!headline) continue;
+      seen.add(e.id);
+      const isMgmt = e.class === "executive";
+      const classWord = EVENT_CLASS_LABEL[e.class ?? ""] ?? "公告";
+      result.push({
+        id: e.id,
+        date: e.filedAt,
+        title: headline,
+        metaLine: `${shortMonthDay(e.filedAt)} · ${classWord} · ${e.form}`,
+        form: e.form,
+        category: isMgmt ? "management" : "reports",
+        kind: "other",
+        iconKind: isMgmt ? "executive" : "doc",
+        filing: matchingFiling,
+        event: e,
+      });
+    }
   }
-  for (const f of indexed.values()) if (f.headline?.trim()) result.push({
-    id: f.accessionNumber, title: f.headline.trim(), date: f.date ?? f.filingDate, form: f.form, category: "reports", filing: f,
-  });
+
+  for (const f of filings) {
+    if (seen.has(f.accessionNumber)) continue;
+    const headline = f.headline?.trim();
+    if (!headline) continue;
+    seen.add(f.accessionNumber);
+    const date = f.date ?? f.filingDate;
+    result.push({
+      id: f.accessionNumber,
+      date,
+      title: headline,
+      metaLine: `${shortMonthDay(date)} · 公告 · ${f.form}`,
+      form: f.form,
+      category: "reports",
+      kind: "other",
+      iconKind: "doc",
+      filing: f,
+    });
+  }
+
   return result.sort((a, b) => b.date.localeCompare(a.date) || Number(Boolean(b.isEarnings)) - Number(Boolean(a.isEarnings)) || a.id.localeCompare(b.id));
+}
+
+function StreamItemIcon({ iconKind, negative }: { iconKind: StoryIconKind; negative?: boolean }) {
+  const cls = negative ? "stream-row-icon is-muted" : "stream-row-icon";
+  const Icon = iconKind === "earnings"
+    ? Docs
+    : iconKind === "insiderSell"
+      ? ArrowDownRightCircle
+      : iconKind === "insiderBuy"
+        ? ArrowUpRightCircle
+        : iconKind === "executive"
+          ? User
+          : FileText;
+  return <span className={cls} aria-hidden="true"><Icon size={16} strokeWidth={1.5} /></span>;
+}
+
+function StreamOverallSignal({ signal }: { signal: NonNullable<Story["overallSignal"]> }) {
+  const isUp = signal.direction !== "down";
+  const count = Math.min(Math.max(signal.strength, 1), 3);
+  const label = isUp ? `整体偏正向，强度 ${count}` : `整体偏承压，强度 ${count}`;
+  const ArrowIcon = isUp ? ArrowUp : ArrowDown;
+  return (
+    <span className="stream-row-signal" data-dir={isUp ? "up" : "down"} aria-label={label} title={label}>
+      {Array.from({ length: count }, (_, idx) => (
+        <ArrowIcon key={idx} size={12} strokeWidth={2.2} aria-hidden="true" />
+      ))}
+    </span>
+  );
+}
+
+function StreamHighlightMarker({ signal }: { signal: "positive" | "negative" | "risk" | "neutral" }) {
+  if (signal === "positive") {
+    return (
+      <span className="stream-highlight-marker" data-signal="positive" aria-hidden="true">
+        <ArrowUp size={10} strokeWidth={2.2} />
+      </span>
+    );
+  }
+  if (signal === "negative") {
+    return (
+      <span className="stream-highlight-marker" data-signal="negative" aria-hidden="true">
+        <ArrowDown size={10} strokeWidth={2.2} />
+      </span>
+    );
+  }
+  if (signal === "risk") {
+    return (
+      <span className="stream-highlight-marker" data-signal="risk" aria-hidden="true">!</span>
+    );
+  }
+  return (
+    <span className="stream-highlight-marker" data-signal="neutral" aria-hidden="true">
+      <span className="stream-highlight-dot" />
+    </span>
+  );
 }
 
 type Scoped = { ticker: string; refreshKey?: number; onUnauthorized?: () => void; children: ReactNode };
@@ -233,8 +407,8 @@ export function AppStream({
   }, []);
 
   const allEntries = useMemo(
-    () => stories(filings?.data?.filings?.filings ?? [], events?.data?.events?.events ?? []),
-    [filings?.data?.filings?.filings, events?.data?.events?.events],
+    () => stories(filings?.data?.filings?.filings ?? [], events?.data?.events?.events ?? [], ticker),
+    [filings?.data?.filings?.filings, events?.data?.events?.events, ticker],
   );
   const entries = useMemo(
     () => allEntries.filter(item => mode === "all" || mode === item.category),
@@ -273,7 +447,7 @@ export function AppStream({
 
   const blocks = new Map<string, Story[]>();
   for (const item of entries) {
-    const key = item.purchase ? `trade:${item.date}` : item.id;
+    const key = item.purchase ? `trade:${item.date.slice(0, 10)}` : item.id;
     const group = blocks.get(key);
     if (group) group.push(item);
     else blocks.set(key, [item]);
@@ -453,18 +627,23 @@ export function AppStream({
     && tickerBenchmarks.length > 0;
 
   return <div className="stream-stage">
-    {!active && <Tabs value={mode} onValueChange={setMode}>
-      <TabsList>
-        <TabsTrigger value="all">全部</TabsTrigger>
-        <TabsTrigger value="reports">财报</TabsTrigger>
-        <TabsTrigger value="management">管理层动态</TabsTrigger>
-        {statements && <TabsTrigger value="statements">财务报表</TabsTrigger>}
-      </TabsList>
-    </Tabs>}
+    {!active && <div className="stream-tabs-bar">
+      <Tabs value={mode} onValueChange={setMode}>
+        <TabsList>
+          <TabsTrigger value="all">全部</TabsTrigger>
+          <TabsTrigger value="reports">财报</TabsTrigger>
+          <TabsTrigger value="management">管理层动态</TabsTrigger>
+          {statements && <TabsTrigger value="statements">财务报表</TabsTrigger>}
+        </TabsList>
+      </Tabs>
+    </div>}
     {!active && mode === "statements" && statements ? statements : active ? <article className="flex min-w-0 flex-col gap-4">
       <div className="stream-detail-bar">
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={closeStory}>返回动态</Button>
+          <Button type="button" variant="outline" size="sm" onClick={closeStory}>
+            <ArrowLeft size={15} strokeWidth={1.75} aria-hidden="true" />
+            返回动态
+          </Button>
           <span className={muted}>
             {active.date} · {active.isEarnings ? ["财报研读", active.periodLabel].filter(Boolean).join(" · ") : active.form}
           </span>
@@ -552,7 +731,6 @@ export function AppStream({
           {!isInsider && (displayedArtifact || leftBenchmarkVersion) && (
             <div className="stream-pane-head">
               <div className="stream-pane-title">
-                <span className="text-sm font-semibold text-foreground">研报原文</span>
                 {leftBenchmarkVersion ? (
                   <span className="ra-badge" data-status="caution">
                     评测快照 v{leftBenchmarkVersion.versionNumber}{leftBenchmarkVersion.isBaseline ? " · 基线" : ""} ({leftBenchmarkVersion.rawArticle.format})
@@ -661,7 +839,12 @@ export function AppStream({
             )
           ) : (
             <>
-              {!displayedArtifact && <h2 className="text-lg! font-semibold">{active.title}</h2>}
+              {!displayedArtifact && (
+                <div className="stream-fallback-head">
+                  <h2 className="stream-fallback-title">{active.title}</h2>
+                  {active.overallSignal && <StreamOverallSignal signal={active.overallSignal} />}
+                </div>
+              )}
               {displayedArtifact ? (
                 <>
                   <div className="stream-viewport-stage">
@@ -669,7 +852,7 @@ export function AppStream({
                       <ArtifactDocumentFrame key={displayedArtifact.hash} artifact={displayedArtifact} hostTitle={active.title}/>
                     </div>
                   </div>
-                  {bundleSources.length > 0 && <div className="flex flex-col gap-1 border-t pt-3 text-sm">
+                  {bundleSources.length > 0 && <div className="stream-sources-block">
                     <span className={muted}>数据来源{bundleVersion ? ` · v${bundleVersion}` : ""}</span>
                     {bundleSources.map((src, idx) => {
                       const href = safeLink(src.edgarUrl ?? src.url);
@@ -680,23 +863,75 @@ export function AppStream({
                   </div>}
                 </>
               ) : (
-                <div className="flex flex-col gap-3">
+                <div className="stream-fallback-body">
                   {(!detail || detail.failure) && !insider && status(detail, "")}
-                  {active.filing?.highlights?.map((h, i) => <p key={i} className="text-sm">{h.text}</p>)}
-                  {active.event?.summary?.analystView && <p className="whitespace-pre-line">{active.event.summary.analystView}</p>}
-                  {active.filing?.analystView && !active.event?.summary?.analystView && <p className="whitespace-pre-line">{active.filing.analystView}</p>}
-                  {active.filing?.bullets.map(line => <p key={line.label}><strong>{line.label}</strong> {line.detail}</p>)}
-                  {active.filing?.risks?.map(line => <p key={line}>{line}</p>)}
-                  {insider && <div className="flex flex-col gap-2">
-                    <p>{insider.ownerName} · {insider.title ?? "内部人"}</p>
-                    {insider.sold && <p>公开市场卖出：{insider.sold.shares.toLocaleString()} 股 · {money(insider.sold.averagePrice)} / 股 · {money(insider.sold.proceeds)}</p>}
-                    {insider.bought && <p>公开市场买入：{insider.bought.shares.toLocaleString()} 股 · {money(insider.bought.averagePrice)} / 股 · {money(insider.bought.cost)}</p>}
-                    {insider.rule10b51 && <p>依据 Rule 10b5-1 预设交易计划执行</p>}
-                  </div>}
-                  {bundleSources.length > 0 ? bundleSources.map((src, idx) => {
-                    const href = safeLink(src.edgarUrl ?? src.url);
-                    return href ? <a key={`${src.accessionNumber ?? idx}`} className="underline" href={href} target="_blank" rel="noreferrer">{src.form} · {src.filingDate}</a> : null;
-                  }) : safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl) && <a className="underline" href={safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl)} target="_blank" rel="noreferrer">SEC 原始文件</a>}
+                  {(active.filing?.highlights?.length ?? 0) > 0 && (
+                    <div className="stream-highlights stream-highlights-full">
+                      {active.filing!.highlights!.map((point, idx) => (
+                        <div key={idx} className="stream-highlight-item" data-has-next={idx < active.filing!.highlights!.length - 1 ? "true" : undefined}>
+                          <StreamHighlightMarker signal={point.signal} />
+                          <span className="stream-highlight-text">{point.text}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {active.event?.summary?.analystView && <p className="stream-fallback-lead">{active.event.summary.analystView}</p>}
+                  {active.filing?.analystView && !active.event?.summary?.analystView && <p className="stream-fallback-lead">{active.filing.analystView}</p>}
+                  {(active.filing?.bullets.length ?? 0) > 0 && (
+                    <dl className="stream-fallback-bullets">
+                      {active.filing!.bullets.map(line => (
+                        <div key={line.label} className="stream-fallback-bullet-row">
+                          <dt>{line.label}</dt>
+                          <dd>{line.detail}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
+                  {(active.filing?.risks?.length ?? 0) > 0 && (
+                    <div className="stream-fallback-section">
+                      <h3>风险提示</h3>
+                      <ul className="stream-fallback-risks">
+                        {active.filing!.risks!.map(line => <li key={line}>{line}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                  {insider && (
+                    <dl className="stream-insider-dl">
+                      <div>
+                        <dt>交易方</dt>
+                        <dd>{insider.ownerName} · {insider.title ?? "内部人"}</dd>
+                      </div>
+                      {insider.sold && (
+                        <div>
+                          <dt>公开市场卖出</dt>
+                          <dd>{insider.sold.shares.toLocaleString()} 股 · {money(insider.sold.averagePrice)} / 股 · {money(insider.sold.proceeds)}</dd>
+                        </div>
+                      )}
+                      {insider.bought && (
+                        <div>
+                          <dt>公开市场买入</dt>
+                          <dd>{insider.bought.shares.toLocaleString()} 股 · {money(insider.bought.averagePrice)} / 股 · {money(insider.bought.cost)}</dd>
+                        </div>
+                      )}
+                      {insider.rule10b51 && (
+                        <div>
+                          <dt>交易计划</dt>
+                          <dd>依据 Rule 10b5-1 预设交易计划执行</dd>
+                        </div>
+                      )}
+                    </dl>
+                  )}
+                  {(bundleSources.length > 0 || safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl)) && (
+                    <div className="stream-sources-block">
+                      <span className={muted}>数据来源{bundleVersion ? ` · v${bundleVersion}` : ""}</span>
+                      {bundleSources.length > 0 ? bundleSources.map((src, idx) => {
+                        const href = safeLink(src.edgarUrl ?? src.url);
+                        return href ? <a key={`${src.accessionNumber ?? idx}`} className="underline" href={href} target="_blank" rel="noreferrer">{src.form} · {src.filingDate}</a> : null;
+                      }) : (
+                        <a className="underline" href={safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl)} target="_blank" rel="noreferrer">SEC 原始文件</a>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </>
@@ -733,9 +968,9 @@ export function AppStream({
       {(!filings || !events || filings.failure || events.failure) && status(filings?.failure ? filings : events?.failure ? events : undefined, "")}
       {!entries.length && filings?.data && events?.data && <p className={muted}>暂无已发布动态</p>}
       {showStandaloneBenchmarkFallback && (
-        <section className="rounded-lg border bg-card p-4" aria-label="离线报告评测档案">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm font-medium">当前尚未匹配到已发布财报条目，展示本地评测档案</span>
+        <section className="flex flex-col gap-3" aria-label="本地评测档案">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-medium">本地评测档案</span>
             <Button type="button" size="sm" variant="ghost" onClick={closeStory}>关闭</Button>
           </div>
           <Suspense fallback={<p className={muted} role="status">正在加载报告评测…</p>}>
@@ -743,27 +978,73 @@ export function AppStream({
           </Suspense>
         </section>
       )}
-      {[...blocks].map(([key, rows]) => <section key={key} className="flex flex-col gap-2">
-        {key.startsWith("trade:") && rows.length > 1 && <h2 className="text-base font-semibold">{rows[0].date} · {rows.length} 条内部人买入</h2>}
-        {rows.map(item => {
-          const bench = matchEntryBenchmark(item);
-          const benchSummary = bench ? latestBenchmarkSummary(bench) : null;
-          return (
-            <Button variant="ghost" key={item.id} className="h-auto min-h-12 justify-start gap-4 px-2 py-2 text-left whitespace-normal" onClick={() => openStory(item)}>
-              <time className="shrink-0 text-muted-foreground">{item.date}</time>
-              <span className="min-w-0 flex-1">{item.title}</span>
-              {benchSummary && (
-                <span className="ra-mono shrink-0 text-xs text-muted-foreground">
-                  评测 v{benchSummary.versionNumber}
-                  {benchSummary.contentMean != null ? ` · 内 ${formatScore(benchSummary.contentMean)}` : ""}
-                  {benchSummary.visualMean != null ? ` · 视 ${formatScore(benchSummary.visualMean)}` : ""}
-                  {benchSummary.judgeCount > 1 ? ` · ${benchSummary.judgeCount}评` : ""}
-                </span>
-              )}
-            </Button>
-          );
+      <div className="stream-feed">
+        {[...blocks].map(([key, rows]) => {
+          const renderRow = (item: Story) => {
+            if (item.kind === "earningsReport") {
+              const points = item.highlights ?? [];
+              return (
+                <button
+                  type="button"
+                  key={item.id}
+                  className="stream-row stream-row-earnings"
+                  onClick={() => openStory(item)}
+                >
+                  <StreamItemIcon iconKind={item.iconKind} />
+                  <div className="stream-row-body">
+                    <div className="stream-row-title-row">
+                      <span className="stream-row-title stream-row-title-earnings">{item.title}</span>
+                      {item.overallSignal && <StreamOverallSignal signal={item.overallSignal} />}
+                    </div>
+                    {points.length > 0 ? (
+                      <div className="stream-highlights">
+                        {points.map((point, idx) => (
+                          <div key={idx} className="stream-highlight-item" data-has-next={idx < points.length - 1 ? "true" : undefined}>
+                            <StreamHighlightMarker signal={point.signal} />
+                            <span className="stream-highlight-text">{point.text}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : item.fallbackHeadline ? (
+                      <p className="stream-row-fallback">{item.fallbackHeadline}</p>
+                    ) : null}
+                    <span className="stream-row-meta">{item.metaLine}</span>
+                  </div>
+                </button>
+              );
+            }
+            return (
+              <button
+                type="button"
+                key={item.id}
+                className="stream-row"
+                onClick={() => openStory(item)}
+              >
+                <StreamItemIcon iconKind={item.iconKind} negative={item.isNegativeSignal} />
+                <div className="stream-row-body">
+                  <span className="stream-row-title">{item.title}</span>
+                  <span className="stream-row-meta">{item.metaLine}</span>
+                </div>
+              </button>
+            );
+          };
+
+          if (key.startsWith("trade:") && rows.length > 1) {
+            return (
+              <details key={key} className="stream-insider-day">
+                <summary className="stream-insider-day-summary">
+                  {dotDate(rows[0].date)} · {rows.length} 条内部人买入
+                </summary>
+                <div className="stream-insider-day-list">
+                  {rows.map(renderRow)}
+                </div>
+              </details>
+            );
+          }
+
+          return <div key={key} className="stream-block">{rows.map(renderRow)}</div>;
         })}
-      </section>)}
+      </div>
     </>}
     {!active && mode !== "statements" && children}
   </div>;
@@ -825,7 +1106,10 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
       {activeEntry ? (
         <div className="flex min-w-0 flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setSelectedDocId(null)}>返回业务地图总览</Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => setSelectedDocId(null)}>
+              <ArrowLeft size={15} strokeWidth={1.75} aria-hidden="true" />
+              返回业务地图
+            </Button>
             <span className={muted}>截至 {directory.periodEnd} · {activeEntry.title}</span>
           </div>
           {!docFeed && <p className={muted} role="status">正在加载业务详情…</p>}
@@ -836,7 +1120,7 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
                 sandbox=""
                 title={activeEntry.title}
                 srcDoc={businessDocSrc(doc, dark)}
-                className="h-[72vh] min-h-[40rem] w-full resize-y rounded-lg border bg-card"
+                className="h-[72vh] min-h-[40rem] w-full resize-y border-0 bg-transparent"
               />
               {doc.sources.length > 0 && (
                 <details className="min-w-0">
@@ -867,11 +1151,8 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
         </div>
       ) : (
         <>
-          <section className="flex flex-col gap-3 rounded-lg border bg-card p-4" aria-label="业务地图总览">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-lg font-semibold">业务地图</h2>
-              <time className={muted}>截至 {directory.periodEnd}</time>
-            </div>
+          <section className="flex flex-col gap-3" aria-label="业务地图总览">
+            <time className={muted}>截至 {directory.periodEnd}</time>
             <div className="flex flex-wrap gap-6 text-sm tabular-nums">
               {directory.totalRevenue != null && (
                 <span>总营收 <strong>{money(directory.totalRevenue, directory.currency)}</strong></span>
@@ -882,7 +1163,7 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
             </div>
             <p className="max-w-[78ch] text-sm leading-relaxed text-muted-foreground">{directory.overview}</p>
             {outlook && (
-              <details className="border-t pt-3">
+              <details className="pt-2">
                 <summary className="cursor-pointer text-sm font-medium">
                   综合前瞻：{outlook.signalLabel} · {outlook.verdict}
                 </summary>
@@ -898,30 +1179,30 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
             )}
           </section>
 
-          <section className="grid gap-3 md:grid-cols-2" aria-label="业务板块">
-            {businesses.map(biz => (
-              <button
-                key={biz.businessId}
-                type="button"
-                onClick={() => setSelectedDocId(biz.documentId)}
-                className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-left transition-colors hover:bg-muted/50"
-              >
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className="text-base font-semibold text-foreground">{biz.title}</span>
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    {biz.outlookLabel && <span className="ra-badge">{biz.outlookLabel}</span>}
-                    {biz.momentumLabel && <span className="ra-badge">{biz.momentumLabel}</span>}
+          <section className="grid gap-6 md:grid-cols-2" aria-label="业务板块">
+            {businesses.map(biz => {
+              const tags = [biz.outlookLabel, biz.momentumLabel].filter(Boolean).join(" · ");
+              return (
+                <button
+                  key={biz.businessId}
+                  type="button"
+                  onClick={() => setSelectedDocId(biz.documentId)}
+                  className="-mx-3 flex flex-col gap-2 rounded-md p-3 text-left transition-colors hover:bg-muted/45"
+                >
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="text-base font-semibold text-foreground">{biz.title}</span>
+                    {tags && <span className="text-xs text-muted-foreground">{tags}</span>}
                   </div>
-                </div>
-                <div className="flex flex-wrap gap-4 text-xs text-muted-foreground tabular-nums">
-                  {biz.revenue != null && <span>营收 <strong className="text-foreground">{money(biz.revenue, directory.currency)}</strong></span>}
-                  {biz.revenueSharePct != null && <span>占比 {biz.revenueSharePct.toFixed(1)}%</span>}
-                  {biz.yoyGrowthPct != null && <span>同比 {biz.yoyGrowthPct >= 0 ? "+" : ""}{biz.yoyGrowthPct.toFixed(1)}%</span>}
-                  {biz.operatingMarginPct != null && <span>营业利润率 {biz.operatingMarginPct.toFixed(1)}%</span>}
-                </div>
-                <p className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">{biz.summary}</p>
-              </button>
-            ))}
+                  <div className="flex flex-wrap gap-4 text-xs text-muted-foreground tabular-nums">
+                    {biz.revenue != null && <span>营收 <strong className="text-foreground">{money(biz.revenue, directory.currency)}</strong></span>}
+                    {biz.revenueSharePct != null && <span>占比 {biz.revenueSharePct.toFixed(1)}%</span>}
+                    {biz.yoyGrowthPct != null && <span>同比 {biz.yoyGrowthPct >= 0 ? "+" : ""}{biz.yoyGrowthPct.toFixed(1)}%</span>}
+                    {biz.operatingMarginPct != null && <span>营业利润率 {biz.operatingMarginPct.toFixed(1)}%</span>}
+                  </div>
+                  <p className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">{biz.summary}</p>
+                </button>
+              );
+            })}
           </section>
           <ArticleTracePanel
             kind="business-guide-overview"
@@ -1039,20 +1320,12 @@ export function AppStatements({ ticker, refreshKey = 0, children }: Scoped) {
 
 export function AppEvents({ ticker, onOpenStream }: { ticker: string; onOpenStream?: () => void }) {
   return (
-    <section className="flex max-w-2xl flex-col gap-3 rounded-lg border bg-card p-5" data-ticker={ticker} aria-label="事件流">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold text-foreground">{ticker} · 外部事件流</h2>
-        <span className="val-badge" data-tone="neutral">规划中</span>
-      </div>
-      <p className="text-sm leading-relaxed text-muted-foreground">
-        公司级外部催化剂与行业/产品事件 Agent 尚未接入发布链路；已入库的 8-K 重大公告与 Form 4 内部人交易请前往「动态」查看。
-      </p>
+    <section className="flex flex-col items-start gap-3" data-ticker={ticker} aria-label="事件流">
+      <p className={muted}>暂无外部事件</p>
       {onOpenStream && (
-        <div>
-          <Button type="button" size="sm" variant="outline" onClick={onOpenStream}>
-            查看 SEC 财报与内部人动态
-          </Button>
-        </div>
+        <Button type="button" size="sm" variant="outline" onClick={onOpenStream}>
+          前往动态
+        </Button>
       )}
     </section>
   );

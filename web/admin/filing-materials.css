@@ -55,34 +55,31 @@
 .fm2-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
-  background: var(--fill);
-  color: var(--ink);
+  color: var(--ink-muted);
 }
-.fm2-badge.ready { background: var(--gain-soft); color: var(--gain); }
-.fm2-badge.preparing { background: var(--fill); color: var(--ink-muted); }
-.fm2-badge.blocked { background: var(--danger-soft); color: var(--danger); }
+.fm2-badge.ready { color: var(--gain); }
+.fm2-badge.preparing { color: var(--ink-muted); }
+.fm2-badge.blocked { color: var(--danger); }
 .fm2-filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   padding: 0 var(--space-3) var(--space-2);
 }
 .fm2-filter-pill {
-  padding: 3px 9px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--sp-radius-xs);
   background: transparent;
   color: var(--ink-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .fm2-filter-pill[aria-pressed="true"] {
-  background: var(--brand);
-  border-color: var(--brand);
-  color: var(--on-brand);
+  background: var(--fill);
+  color: var(--ink);
+  font-weight: 600;
 }
 .fm2-panel {
   flex: 1;
@@ -101,11 +98,8 @@
 }
 .fm2-toc,
 .fm2-content {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface, var(--paper));
   overflow: auto;
-  padding: var(--space-3);
+  padding: var(--space-1) 0;
 }
 .fm2-toc-btn {
   display: block;
@@ -181,18 +175,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-bottom: 8px;
   margin-bottom: 8px;
-  border-bottom: 1px solid var(--line);
 }
 .fm2-card {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: var(--space-4);
-  background: var(--surface, var(--paper));
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 .fm2-actions {
   display: flex;
@@ -313,20 +301,14 @@
   padding: 0;
   max-height: 420px;
   overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: 8px;
 }
 .fm2-todo-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 7px 10px;
-  border-bottom: 1px solid var(--line);
+  padding: 6px 0;
   font-size: 12.5px;
   line-height: 1.4;
-}
-.fm2-todo-item:last-child {
-  border-bottom: 0;
 }
 .fm2-todo-check {
   flex: none;

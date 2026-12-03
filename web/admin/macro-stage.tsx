@@ -178,13 +178,13 @@ export function AppMacro({ refreshKey = 0, children }: { refreshKey?: number; ch
 
       {stage && (
         <>
-          <section className="rounded-lg border bg-card p-4" aria-label="宏观体制总览">
+          <section aria-label="宏观体制总览">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex flex-col gap-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-base font-semibold text-foreground">{stage.regime.label}</h2>
                   <span className="val-badge" data-tone={stage.mode === "compiled_report" ? "up" : "neutral"}>
-                    {stage.mode === "compiled_report" ? "双路反证已发布" : "确定性硬数据遥测"}
+                    {stage.mode === "compiled_report" ? "双路反证已发布" : "遥测"}
                   </span>
                   <span className="val-badge" data-tone="neutral">
                     置信度 {Math.round(stage.regime.confidence * 100)}%
@@ -207,8 +207,8 @@ export function AppMacro({ refreshKey = 0, children }: { refreshKey?: number; ch
                 </Button>
               )}
             </div>
-            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t pt-2.5 text-xs text-muted-foreground tabular-nums">
-              <span>数据截至 {fmtDate(stage.asOf)}</span>
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
+              <span>截至 {fmtDate(stage.asOf)}</span>
               {stage.materialAnchorHash && <span>锚点 <code className="ra-mono">{stage.materialAnchorHash.slice(0, 12)}</code></span>}
               {stage.reportMeta && <span>发布 {fmtDateTime(stage.reportMeta.publishedAt)}</span>}
               {stage.reportMeta && <span>版本 <code className="ra-mono">{stage.reportMeta.version.slice(0, 12)}</code></span>}
@@ -216,7 +216,7 @@ export function AppMacro({ refreshKey = 0, children }: { refreshKey?: number; ch
           </section>
 
           {stage.keyMetrics.length > 0 && (
-            <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6" aria-label="核心宏观指标">
+            <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6" aria-label="核心宏观指标">
               {stage.keyMetrics.map(item => {
                 const stance = STANCE_LABEL[item.stance] ?? STANCE_LABEL.neutral!;
                 return (
@@ -224,7 +224,7 @@ export function AppMacro({ refreshKey = 0, children }: { refreshKey?: number; ch
                     key={item.seriesId}
                     type="button"
                     onClick={() => setInspectSeries({ id: item.seriesId, title: item.title })}
-                    className="flex flex-col gap-1 rounded-lg border bg-card p-3 text-left transition-colors hover:bg-muted/50"
+                    className="-mx-2 flex flex-col gap-1 rounded-sm p-2 text-left transition-colors hover:bg-muted/45"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-xs text-muted-foreground">{item.title}</span>
@@ -251,8 +251,7 @@ export function AppMacro({ refreshKey = 0, children }: { refreshKey?: number; ch
                 ))}
               </TabsList>
               {stage.tabs.map(t => (
-                <TabsContent key={t.id} value={t.id} className="flex flex-col gap-4">
-                  {t.subtitle && <p className="text-xs text-muted-foreground">{t.subtitle}</p>}
+                <TabsContent key={t.id} value={t.id} className="flex flex-col gap-6">
                   {t.blocks.map(block => (
                     <MacroBlockCard
                       key={block.id}
@@ -299,9 +298,9 @@ function MacroValuationAnchors({ pack }: { pack: MacroValuationPack }) {
   ] as const;
 
   return (
-    <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       {cells.map(([label, val]) => (
-        <div key={label} className="rounded-md bg-secondary/40 px-3 py-2">
+        <div key={label}>
           <dt className="text-xs text-muted-foreground">{label}</dt>
           <dd className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">{val}</dd>
         </div>
@@ -318,11 +317,8 @@ function MacroBlockCard({
   onInspectSeries: (seriesId: string, title: string) => void;
 }) {
   return (
-    <section className="flex flex-col gap-3 rounded-lg border bg-card p-4">
-      <div>
-        <h3 className="text-sm font-semibold text-foreground">{block.title}</h3>
-        {block.subtitle && <p className="mt-0.5 text-xs text-muted-foreground">{block.subtitle}</p>}
-      </div>
+    <section className="flex flex-col gap-3">
+      <h3 className="text-sm font-semibold text-foreground">{block.title}</h3>
 
       {block.type === "valuation_anchors" && <MacroValuationAnchors pack={block.valuationPack} />}
 
@@ -432,9 +428,9 @@ function MacroBlockCard({
 
       {block.type === "scenario_watch" && (
         <div className="flex flex-col gap-4">
-          <div className="grid gap-3 md:grid-cols-3">
+          <div className="grid gap-4 md:grid-cols-3">
             {block.scenarios.map(sc => (
-              <div key={sc.id} className="flex flex-col gap-1.5 rounded-md border bg-secondary/30 p-3">
+              <div key={sc.id} className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-2 text-xs font-semibold text-foreground">
                   <span>{sc.labelZh}</span>
                   <span className="tabular-nums text-muted-foreground">
@@ -475,11 +471,11 @@ function MacroBlockCard({
       )}
 
       {block.type === "transmission_map" && (
-        <div className="flex flex-col divide-y">
+        <div className="flex flex-col gap-3">
           {block.links.map((link, idx) => {
             const dir = DIRECTION_LABEL[link.direction] ?? { text: link.direction, tone: "warn" as const };
             return (
-              <div key={idx} className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0">
+              <div key={idx} className="flex flex-col gap-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-sm font-medium text-foreground">{link.macroDriver}</span>
                   <div className="flex items-center gap-2">
@@ -495,11 +491,11 @@ function MacroBlockCard({
       )}
 
       {block.type === "web_intel_brief" && (
-        <div className="flex flex-col divide-y">
+        <div className="flex flex-col gap-3">
           {block.items.map((item, idx) => {
             const href = safeHttps(item.url);
             return (
-              <div key={idx} className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0">
+              <div key={idx} className="flex flex-col gap-1">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   {href ? (
                     <a href={href} target="_blank" rel="noreferrer" className="text-sm font-medium underline underline-offset-2">{item.title}</a>
@@ -517,9 +513,9 @@ function MacroBlockCard({
       )}
 
       {block.type === "claim_brief" && (
-        <div className="flex flex-col gap-2.5">
+        <div className="flex flex-col gap-3">
           {block.claims.map(c => (
-            <div key={c.claimId} className="flex flex-col gap-1 rounded-md border bg-secondary/30 p-3">
+            <div key={c.claimId} className="flex flex-col gap-1">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-medium text-foreground">{c.headline}</span>
                 <span className="text-xs text-muted-foreground tabular-nums">置信度 {Math.round(c.confidence * 100)}%</span>
@@ -583,7 +579,7 @@ function MacroSeriesDialog({
                 </LineChart>
               </ChartContainer>
             )}
-            <dl className="grid grid-cols-2 gap-3 rounded-lg border p-3 text-xs sm:grid-cols-5 tabular-nums">
+            <dl className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-5 tabular-nums">
               <div><dt className="text-muted-foreground">区间最低</dt><dd className="font-semibold">{fmtMetric(detail.stats.min, detail.series.unit)}</dd></div>
               <div><dt className="text-muted-foreground">区间均值</dt><dd className="font-semibold">{fmtMetric(detail.stats.mean, detail.series.unit)}</dd></div>
               <div><dt className="text-muted-foreground">区间最高</dt><dd className="font-semibold">{fmtMetric(detail.stats.max, detail.series.unit)}</dd></div>

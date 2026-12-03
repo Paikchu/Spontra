@@ -197,16 +197,16 @@ export function AppCapitalFlow({
         <>
           {stage.status === "telemetry_only" && (
             <div className="val-banner" data-tone="info" role="status">
-              <strong>当前展示实时遥测底座（研判文本更新中）。</strong> 已同步 {stage.coverage.observedSeriesCount} 条官方与市场资金面序列；AI 深度研判与编排完成后将自动升级舞台布局。
+              实时遥测 · {stage.coverage.observedSeriesCount} 条序列
             </div>
           )}
           {stage.status === "unavailable" && (
             <div className="val-banner" data-tone="warn" role="status">
-              资金面舞台当前暂无可用快照，请在下方「资金面管理」同步数据源。
+              暂无可用资金面快照
             </div>
           )}
 
-          <section className="flex flex-col gap-3 rounded-lg border bg-card p-4" aria-label="资金面体制研判">
+          <section className="flex flex-col gap-3" aria-label="资金面体制研判">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
                 <span>截至 {fmtDate(stage.asOf)}</span>
@@ -231,7 +231,7 @@ export function AppCapitalFlow({
             <h2 className="text-base font-semibold text-foreground">{stage.regime.headline}</h2>
             <p className="max-w-[78ch] text-sm leading-relaxed text-muted-foreground">{stage.regime.summary}</p>
             {stage.regime.keyTension && (
-              <div className="rounded-md border-l-2 border-primary bg-secondary/40 px-3 py-2">
+              <div className="border-l-2 border-primary pl-3">
                 <div className="text-xs font-semibold text-primary">核心流动性张力</div>
                 <p className="mt-0.5 text-xs leading-relaxed text-foreground">{stage.regime.keyTension}</p>
               </div>
@@ -260,13 +260,13 @@ export function AppCapitalFlow({
           </section>
 
           {stage.signals.length > 0 && (
-            <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-label="资金面高频信号">
+            <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-label="资金面高频信号">
               {stage.signals.map(sig => (
                 <button
                   key={sig.id}
                   type="button"
                   onClick={() => setDrilldown({ seriesId: sig.seriesId, range: "3m", title: sig.label })}
-                  className="flex flex-col gap-1 rounded-lg border bg-card p-3 text-left transition-colors hover:bg-muted/50"
+                  className="-mx-2 flex flex-col gap-1 rounded-sm p-2 text-left transition-colors hover:bg-muted/45"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-xs font-medium text-muted-foreground">{sig.label}</span>
@@ -285,7 +285,7 @@ export function AppCapitalFlow({
           )}
 
           {stage.blocks.length > 0 && (
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-6">
               {stage.blocks.map(block => (
                 <CapitalFlowBlockCard
                   key={block.id}
@@ -304,9 +304,9 @@ export function AppCapitalFlow({
               </span>
             </summary>
             <div className="val-disclosure-body space-y-4 text-xs">
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {stage.coverage.pillars.map(p => (
-                  <div key={p.pillar} className="flex items-center justify-between rounded-md border px-3 py-2">
+                  <div key={p.pillar} className="flex items-center justify-between gap-2">
                     <span className="font-medium text-foreground">{p.label}</span>
                     <span className="tabular-nums text-muted-foreground">{p.observedCount} / {p.totalCount}</span>
                   </div>
@@ -316,7 +316,7 @@ export function AppCapitalFlow({
                 <div className="space-y-1.5">
                   <div className="font-semibold text-foreground">缺失序列原因</div>
                   {stage.coverage.missingSeries.map(m => (
-                    <div key={m.seriesId} className="rounded-md bg-secondary/40 px-3 py-1.5">
+                    <div key={m.seriesId}>
                       <span className="font-medium text-foreground">{m.label}</span>
                       <span className="ml-2 text-muted-foreground">({m.provider.toUpperCase()}) · {m.reason}</span>
                     </div>
@@ -487,18 +487,15 @@ function CapitalFlowBlockCard({
   onOpenCompany?: (ticker: string) => void;
 }) {
   return (
-    <section className="flex flex-col gap-3 rounded-lg border bg-card p-4">
-      <div>
-        <h3 className="text-sm font-semibold text-foreground">{block.title}</h3>
-        {"subtitle" in block && block.subtitle && <p className="mt-0.5 text-xs text-muted-foreground">{block.subtitle}</p>}
-      </div>
+    <section className="flex flex-col gap-3">
+      <h3 className="text-sm font-semibold text-foreground">{block.title}</h3>
 
       {block.kind === "chart" && <CapitalFlowChartView block={block} onDrilldown={onDrilldown} />}
 
       {block.kind === "leverage_scorecard" && (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {block.items.map((item, idx) => (
-            <div key={idx} className="flex flex-col gap-1 rounded-md border bg-secondary/30 p-3">
+            <div key={idx} className="flex flex-col gap-1">
               <div className="flex items-center justify-between gap-2">
                 {item.seriesId ? (
                   <button
@@ -528,11 +525,11 @@ function CapitalFlowBlockCard({
       )}
 
       {block.kind === "web_intel_brief" && (
-        <div className="flex flex-col divide-y">
+        <div className="flex flex-col gap-3">
           {block.cards.map(card => {
             const href = safeHttps(card.sourceUrl);
             return (
-              <div key={card.id} className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0">
+              <div key={card.id} className="flex flex-col gap-1">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <span className="text-sm font-medium text-foreground">{card.institution} · {card.topic}</span>
                   <span className="text-xs text-muted-foreground">{fmtDate(card.publishedAt)}</span>
@@ -580,7 +577,7 @@ function CapitalFlowBlockCard({
       )}
 
       {block.kind === "positioning_gauge" && (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2">
           {block.items.map(item => {
             const pct = item.pctRank3y != null ? Math.min(100, Math.max(0, Math.round(item.pctRank3y * 100))) : null;
             return (
@@ -588,7 +585,7 @@ function CapitalFlowBlockCard({
                 key={item.seriesId}
                 type="button"
                 onClick={() => onDrilldown(item.seriesId, "1y", item.label)}
-                className="flex flex-col gap-1.5 rounded-md border bg-secondary/30 p-3 text-left transition-colors hover:bg-muted/50"
+                className="-mx-2 flex flex-col gap-1.5 rounded-sm p-2 text-left transition-colors hover:bg-muted/45"
               >
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="font-medium text-foreground">{item.label}</span>
@@ -611,9 +608,9 @@ function CapitalFlowBlockCard({
       )}
 
       {block.kind === "corporate_tape" && (
-        <div className="flex flex-col divide-y">
+        <div className="flex flex-col gap-2">
           {block.items.map((item, idx) => (
-            <div key={idx} className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0 text-xs">
+            <div key={idx} className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 {onOpenCompany ? (
                   <Button type="button" size="sm" variant="link" className="h-auto p-0 font-mono font-semibold" onClick={() => onOpenCompany(item.ticker)}>
@@ -637,7 +634,7 @@ function CapitalFlowBlockCard({
       {block.kind === "claim_brief" && (
         <div className="flex flex-col gap-3">
           {block.claims.map(claim => (
-            <div key={claim.id} className="flex flex-col gap-1.5 rounded-md border bg-secondary/30 p-3 text-xs">
+            <div key={claim.id} className="flex flex-col gap-1.5 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="ra-badge">{({ fact: "事实", inference: "推断", scenario: "情景" } as Record<string, string>)[claim.kind] ?? claim.kind}</span>
                 <span className="text-sm font-medium text-foreground">{claim.title}</span>
@@ -656,9 +653,9 @@ function CapitalFlowBlockCard({
       )}
 
       {block.kind === "scenario_watch" && (
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-4 md:grid-cols-3">
           {block.scenarios.map((sc, idx) => (
-            <div key={idx} className="flex flex-col gap-1.5 rounded-md border bg-secondary/30 p-3 text-xs">
+            <div key={idx} className="flex flex-col gap-1.5 text-xs">
               <div className="flex items-center justify-between gap-2 font-semibold text-foreground">
                 <span>{SCENARIO_NAME_LABEL[sc.name] ?? sc.name}</span>
                 {sc.probabilityText && <span className="text-muted-foreground">{sc.probabilityText}</span>}
@@ -740,7 +737,7 @@ function CapitalFlowSeriesDialog({
                 </LineChart>
               </ChartContainer>
             )}
-            <dl className="grid grid-cols-2 gap-3 rounded-lg border p-3 text-xs sm:grid-cols-4 tabular-nums">
+            <dl className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4 tabular-nums">
               <div><dt className="text-muted-foreground">最新值</dt><dd className="font-semibold">{detail.latest.formattedValue ?? "—"}</dd></div>
               <div><dt className="text-muted-foreground">1W 变动</dt><dd className="font-semibold">{fmtSigned(detail.latest.delta1w)}</dd></div>
               <div><dt className="text-muted-foreground">3Y 分位</dt><dd className="font-semibold">{detail.latest.pctRank3y != null ? `${Math.round(detail.latest.pctRank3y * 100)}%` : "—"}</dd></div>
@@ -751,7 +748,7 @@ function CapitalFlowSeriesDialog({
                 <div className="text-xs font-semibold text-foreground">构成子序列</div>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {detail.components.map(c => (
-                    <div key={c.seriesId} className="flex items-center justify-between rounded-md border px-3 py-2 text-xs tabular-nums">
+                    <div key={c.seriesId} className="flex items-center justify-between gap-2 text-xs tabular-nums">
                       <span>{c.labelZh}</span>
                       <span className="font-semibold">{c.latestValue != null ? `${c.latestValue.toFixed(2)} ${c.unit}` : "—"}</span>
                     </div>

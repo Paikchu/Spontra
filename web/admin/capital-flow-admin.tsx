@@ -60,26 +60,26 @@ const REGIME_LABEL: Record<CapitalFlowRegimeStatus, { text: string; status: stri
 };
 
 const STYLE_PRESETS: Array<{ value: CapitalFlowStylePreset; label: string }> = [
-  { value: "institutional_minimal", label: "机构极简 (institutional_minimal)" },
-  { value: "macro_desk_dense", label: "宏观交易台高密度 (macro_desk_dense)" },
-  { value: "executive_brief", label: "管理层简报 (executive_brief)" },
+  { value: "institutional_minimal", label: "机构极简" },
+  { value: "macro_desk_dense", label: "宏观交易台高密度" },
+  { value: "executive_brief", label: "管理层简报" },
 ];
 
 const CHART_TYPES: Array<{ value: CapitalFlowChartType; label: string }> = [
-  { value: "line", label: "折线图 (line)" },
-  { value: "area", label: "面积图 (area)" },
-  { value: "stacked_area", label: "堆叠面积 (stacked_area)" },
-  { value: "bar", label: "柱状图 (bar)" },
-  { value: "dual_axis", label: "双轴对比 (dual_axis)" },
-  { value: "waterfall", label: "瀑布拆解 (waterfall)" },
-  { value: "percentile_gauge", label: "分位标尺 (percentile_gauge)" },
-  { value: "spread_band", label: "利差通道 (spread_band)" },
+  { value: "line", label: "折线图" },
+  { value: "area", label: "面积图" },
+  { value: "stacked_area", label: "堆叠面积" },
+  { value: "bar", label: "柱状图" },
+  { value: "dual_axis", label: "双轴对比" },
+  { value: "waterfall", label: "瀑布拆解" },
+  { value: "percentile_gauge", label: "分位标尺" },
+  { value: "spread_band", label: "利差通道" },
 ];
 
 const CADENCE_OPTIONS: Array<{ value: CapitalFlowHarnessConfig["publishing"]["scheduleCadence"]; label: string }> = [
-  { value: "daily", label: "每日 (daily)" },
-  { value: "twice_weekly", label: "每周两次 (twice_weekly)" },
-  { value: "weekly", label: "每周 (weekly)" },
+  { value: "daily", label: "每日" },
+  { value: "twice_weekly", label: "每周两次" },
+  { value: "weekly", label: "每周" },
 ];
 
 const SYNC_STATUS: Record<string, { label: string; badge: string }> = {
@@ -219,7 +219,7 @@ export function CapitalFlowAdmin({
 
   return (
     <section className="flex min-w-0 flex-col gap-5" aria-label="资金面与研究">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <span className="ra-badge" data-status={latestRegime.status}>体制状态 · {latestRegime.text}</span>
           <span className="text-muted-foreground">
@@ -266,9 +266,9 @@ export function CapitalFlowAdmin({
       {status && (
         <Tabs value={tab} onValueChange={setTab} className="gap-5">
           <TabsList className="w-full justify-start overflow-x-auto overflow-y-hidden no-scrollbar sm:w-fit">
-            <TabsTrigger value="telemetry">六维数据源健康与同步台</TabsTrigger>
-            <TabsTrigger value="harness">Harness 参数与联网白名单控制台</TabsTrigger>
-            <TabsTrigger value="runs">自动研判与版本管理台</TabsTrigger>
+            <TabsTrigger value="telemetry">数据源与同步</TabsTrigger>
+            <TabsTrigger value="harness">Harness 参数</TabsTrigger>
+            <TabsTrigger value="runs">研判与版本</TabsTrigger>
           </TabsList>
 
           <TabsContent value="telemetry">
@@ -402,10 +402,9 @@ function TelemetryPanel({
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span className="font-medium text-foreground">可选凭据配置：</span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           {envList.map(item => (
-            <span key={item.label} className="ra-badge" data-status={item.configured ? "reviewed" : ""}>
+            <span key={item.label} className={item.configured ? "text-foreground" : "text-muted-foreground"}>
               {item.label} · {item.configured ? "已配置" : "未配置"}
             </span>
           ))}
@@ -427,7 +426,7 @@ function TelemetryPanel({
         </div>
       </div>
 
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6" role="group" aria-label="六维资金面筛选">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6" role="group" aria-label="六维资金面筛选">
         {pillarStats.map(p => {
           const active = pillarFilter === p.pillar;
           return (
@@ -436,8 +435,8 @@ function TelemetryPanel({
               type="button"
               onClick={() => setPillarFilter(cur => cur === p.pillar ? "all" : p.pillar)}
               aria-pressed={active}
-              className={`flex flex-col gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors ${
-                active ? "border-foreground bg-secondary" : "border-border bg-card hover:bg-muted/50"
+              className={`-mx-2 flex flex-col gap-1 rounded-sm p-2 text-left transition-colors ${
+                active ? "bg-muted font-semibold" : "hover:bg-muted/45"
               }`}
             >
               <span className="text-xs font-medium text-foreground">{p.labelZh || p.label}</span>
@@ -532,7 +531,7 @@ function TelemetryPanel({
         </Table>
       </div>
 
-      <section className="flex flex-col gap-3 border-t pt-5" aria-label="近期同步记录">
+      <section className="flex flex-col gap-3" aria-label="近期同步记录">
         <h3 className="text-sm font-semibold">近期同步记录</h3>
         {status.syncRuns.length === 0 ? (
           <p className="text-sm text-muted-foreground">暂无同步记录</p>
@@ -672,11 +671,11 @@ function HarnessPanel({
 
   return (
     <form className="flex min-w-0 flex-col gap-6" onSubmit={e => void submit(e)}>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
           <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
             <Sliders size={16} strokeWidth={1.5} aria-hidden="true" />
-            当前生效版本 v{record.version}
+            v{record.version}
           </span>
           <span>更新人：{record.updatedBy}</span>
           <span>更新时间：{formatDateTime(record.updatedAt)}</span>
@@ -695,11 +694,11 @@ function HarnessPanel({
         <p className="ra-error ra-error-banner" role="alert">{validationError}</p>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <fieldset className="flex flex-col gap-4 rounded-lg border p-4">
-          <legend className="px-1 text-sm font-semibold">舞台版式与预算 (Layout & Style)</legend>
+      <div className="grid gap-8 lg:grid-cols-2">
+        <fieldset className="flex flex-col gap-4 border-0 p-0">
+          <legend className="mb-2 text-sm font-semibold">舞台版式与预算</legend>
           <div className="flex flex-col gap-1.5 text-sm font-medium">
-            <span>版式预设 (stylePreset)</span>
+            <span>版式预设</span>
             <Select
               value={draft.stylePreset}
               onValueChange={value => setDraft(d => ({ ...d, stylePreset: value as CapitalFlowStylePreset }))}
@@ -716,52 +715,52 @@ function HarnessPanel({
           </div>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <label className="flex flex-col gap-1 text-xs font-medium">
-              最少区块 (minBlocks)
+              最少区块
               <Input type="number" min={2} max={16} value={draft.layout.minBlocks}
                 onChange={e => setDraft(d => ({ ...d, layout: { ...d.layout, minBlocks: clampInt(e.target.value, d.layout.minBlocks, 2, 16) } }))} />
             </label>
             <label className="flex flex-col gap-1 text-xs font-medium">
-              最多区块 (maxBlocks)
+              最多区块
               <Input type="number" min={3} max={20} value={draft.layout.maxBlocks}
                 onChange={e => setDraft(d => ({ ...d, layout: { ...d.layout, maxBlocks: clampInt(e.target.value, d.layout.maxBlocks, 3, 20) } }))} />
             </label>
             <label className="flex flex-col gap-1 text-xs font-medium">
-              最少图表 (minCharts)
+              最少图表
               <Input type="number" min={1} max={8} value={draft.layout.minCharts}
                 onChange={e => setDraft(d => ({ ...d, layout: { ...d.layout, minCharts: clampInt(e.target.value, d.layout.minCharts, 1, 8) } }))} />
             </label>
             <label className="flex flex-col gap-1 text-xs font-medium">
-              最多图表 (maxCharts)
+              最多图表
               <Input type="number" min={1} max={10} value={draft.layout.maxCharts}
                 onChange={e => setDraft(d => ({ ...d, layout: { ...d.layout, maxCharts: clampInt(e.target.value, d.layout.maxCharts, 1, 10) } }))} />
             </label>
             <label className="flex flex-col gap-1 text-xs font-medium">
-              信号条上限 (maxSignals)
+              信号条上限
               <Input type="number" min={2} max={12} value={draft.layout.maxSignals}
                 onChange={e => setDraft(d => ({ ...d, layout: { ...d.layout, maxSignals: clampInt(e.target.value, d.layout.maxSignals, 2, 12) } }))} />
             </label>
             <label className="flex flex-col gap-1 text-xs font-medium">
-              情报卡上限 (maxWebIntelCards)
+              情报卡上限
               <Input type="number" min={1} max={12} value={draft.layout.maxWebIntelCards}
                 onChange={e => setDraft(d => ({ ...d, layout: { ...d.layout, maxWebIntelCards: clampInt(e.target.value, d.layout.maxWebIntelCards, 1, 12) } }))} />
             </label>
             <label className="flex flex-col gap-1 text-xs font-medium">
-              单图序列上限 (maxSeriesPerChart)
+              单图序列上限
               <Input type="number" min={1} max={6} value={draft.layout.maxSeriesPerChart}
                 onChange={e => setDraft(d => ({ ...d, layout: { ...d.layout, maxSeriesPerChart: clampInt(e.target.value, d.layout.maxSeriesPerChart, 1, 6) } }))} />
             </label>
             <label className="flex flex-col gap-1 text-xs font-medium">
-              单图标注上限 (maxAnnotationsPerChart)
+              单图标注上限
               <Input type="number" min={0} max={8} value={draft.layout.maxAnnotationsPerChart}
                 onChange={e => setDraft(d => ({ ...d, layout: { ...d.layout, maxAnnotationsPerChart: clampInt(e.target.value, d.layout.maxAnnotationsPerChart, 0, 8) } }))} />
             </label>
           </div>
         </fieldset>
 
-        <fieldset className="flex flex-col gap-4 rounded-lg border p-4">
-          <legend className="px-1 text-sm font-semibold">维度覆盖与图表约束 (Pillars & Charts)</legend>
+        <fieldset className="flex flex-col gap-4 border-0 p-0">
+          <legend className="mb-2 text-sm font-semibold">维度覆盖与图表约束</legend>
           <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium text-muted-foreground">必选维度 (requiredPillars)</span>
+            <span className="text-xs font-medium text-muted-foreground">必选维度</span>
             <div className="flex flex-wrap gap-2">
               {PILLAR_LIST.map(p => {
                 const selected = draft.requiredPillars.includes(p.id);
@@ -771,8 +770,8 @@ function HarnessPanel({
                     type="button"
                     aria-pressed={selected}
                     onClick={() => togglePillar(p.id)}
-                    className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                      selected ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-foreground hover:bg-muted"
+                    className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors ${
+                      selected ? "bg-primary text-primary-foreground" : "bg-muted/50 text-foreground hover:bg-muted"
                     }`}
                   >
                     {p.label}
@@ -783,7 +782,7 @@ function HarnessPanel({
           </div>
 
           <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium text-muted-foreground">允许图表类型 (charts.allowedTypes)</span>
+            <span className="text-xs font-medium text-muted-foreground">允许图表类型</span>
             <div className="flex flex-wrap gap-2">
               {CHART_TYPES.map(ct => {
                 const selected = draft.charts.allowedTypes.includes(ct.value);
@@ -793,8 +792,8 @@ function HarnessPanel({
                     type="button"
                     aria-pressed={selected}
                     onClick={() => toggleChartType(ct.value)}
-                    className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                      selected ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-foreground hover:bg-muted"
+                    className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors ${
+                      selected ? "bg-primary text-primary-foreground" : "bg-muted/50 text-foreground hover:bg-muted"
                     }`}
                   >
                     {ct.label}
@@ -810,27 +809,27 @@ function HarnessPanel({
                 checked={draft.requireCrossAssetLinkage}
                 onCheckedChange={checked => setDraft(d => ({ ...d, requireCrossAssetLinkage: checked }))}
               />
-              强制跨资产传导链论证 (requireCrossAssetLinkage)
+              强制跨资产传导链论证
             </label>
             <label className="flex items-center gap-2 text-sm">
               <Switch
                 checked={draft.charts.forbidLiteralNumbersInTitles}
                 onCheckedChange={checked => setDraft(d => ({ ...d, charts: { ...d.charts, forbidLiteralNumbersInTitles: checked } }))}
               />
-              禁止图表标题硬编码数值 (forbidLiteralNumbersInTitles)
+              禁止图表标题硬编码数值
             </label>
           </div>
         </fieldset>
 
-        <fieldset className="flex flex-col gap-4 rounded-lg border p-4">
-          <legend className="px-1 text-sm font-semibold">联网研究与域名白名单 (Web Research)</legend>
+        <fieldset className="flex flex-col gap-4 border-0 p-0">
+          <legend className="mb-2 text-sm font-semibold">联网研究与域名白名单</legend>
           <div className="flex flex-wrap items-center justify-between gap-4">
             <label className="flex items-center gap-2 text-sm font-medium">
               <Switch
                 checked={draft.webResearch.enabled}
                 onCheckedChange={checked => setDraft(d => ({ ...d, webResearch: { ...d.webResearch, enabled: checked } }))}
               />
-              启用实时联网机构研究 (webResearch.enabled)
+              启用实时联网研究
             </label>
             <div className="flex items-center gap-3">
               <label className="flex items-center gap-1.5 text-xs font-medium">
@@ -847,7 +846,7 @@ function HarnessPanel({
           </div>
 
           <label className="flex flex-col gap-1.5 text-xs font-medium">
-            白名单域名 (allowedDomains，每行一个域名)
+            白名单域名
             <Textarea
               rows={5}
               value={domainsText}
@@ -857,7 +856,7 @@ function HarnessPanel({
           </label>
 
           <label className="flex flex-col gap-1.5 text-xs font-medium">
-            强制追踪研究主题 (mandatoryTopics，每行一条)
+            强制追踪主题
             <Textarea
               rows={5}
               value={topicsText}
@@ -867,15 +866,15 @@ function HarnessPanel({
           </label>
         </fieldset>
 
-        <fieldset className="flex flex-col gap-4 rounded-lg border p-4">
-          <legend className="px-1 text-sm font-semibold">自动发布与异动触发阈值 (Publishing & Anomaly Triggers)</legend>
+        <fieldset className="flex flex-col gap-4 border-0 p-0">
+          <legend className="mb-2 text-sm font-semibold">自动发布与异动触发阈值</legend>
           <div className="flex flex-wrap items-center gap-4">
             <label className="flex items-center gap-2 text-sm font-medium">
               <Switch
                 checked={draft.publishing.autoPublishEnabled}
                 onCheckedChange={checked => setDraft(d => ({ ...d, publishing: { ...d.publishing, autoPublishEnabled: checked } }))}
               />
-              开启自动发布 (autoPublishEnabled)
+              开启自动发布
             </label>
             <div className="flex items-center gap-2 text-xs font-medium">
               <span>定投节奏</span>
@@ -1032,12 +1031,9 @@ function RunsAndVersionsPanel({
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <form className="flex flex-col gap-4 rounded-lg border p-4" onSubmit={e => void triggerRun(e)}>
+      <form className="flex flex-col gap-4" onSubmit={e => void triggerRun(e)}>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold">触发资金面自动研判</h3>
-            <p className="text-xs text-muted-foreground">基于当前冻结六维台账与 Harness 参数启动公开资金面研究流水线。</p>
-          </div>
+          <h3 className="text-sm font-semibold">触发资金面自动研判</h3>
           <Button type="submit" size="sm" disabled={Boolean(busy)}>
             <Play size={15} strokeWidth={1.5} aria-hidden="true" />
             {busy === "trigger-run" ? "提交中…" : "立即触发资金面研判"}
@@ -1045,7 +1041,7 @@ function RunsAndVersionsPanel({
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="flex flex-col gap-1 text-xs font-medium">
-            报告 ID (reportId)
+            报告 ID
             <Input value={reportId} onChange={e => setReportId(e.target.value)} required />
           </label>
           <div className="flex flex-col gap-1 text-xs font-medium">
@@ -1055,8 +1051,8 @@ function RunsAndVersionsPanel({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="zh-CN">中文 (zh-CN)</SelectItem>
-                <SelectItem value="en">English (en)</SelectItem>
+                <SelectItem value="zh-CN">中文</SelectItem>
+                <SelectItem value="en">English</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -1071,18 +1067,18 @@ function RunsAndVersionsPanel({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="high">高 (high)</SelectItem>
-                <SelectItem value="max">最高 (max)</SelectItem>
+                <SelectItem value="high">高</SelectItem>
+                <SelectItem value="max">最高</SelectItem>
               </SelectContent>
             </Select>
           </div>
         </div>
         <label className="flex flex-col gap-1 text-xs font-medium">
-          补充研判指令（可选，至少 10 字符生效）
+          补充研判指令
           <Input
             value={question}
             onChange={e => setQuestion(e.target.value)}
-            placeholder="例如：重点核查 FICC Sponsored Repo 扩张与 SOFR-IORB 利差对美股科技拥挤度的边际约束"
+            placeholder="可选，至少 10 字符生效"
           />
         </label>
       </form>
@@ -1131,7 +1127,7 @@ function RunsAndVersionsPanel({
         )}
       </section>
 
-      <section className="flex flex-col gap-3 border-t pt-5" aria-label="已发布资金面报告">
+      <section className="flex flex-col gap-3" aria-label="已发布资金面报告">
         <h3 className="text-sm font-semibold">已发布资金面研究版本</h3>
         {status.reports.length === 0 ? (
           <p className="text-sm text-muted-foreground">暂无已发布的资金面研究报告</p>
@@ -1191,8 +1187,8 @@ function RunsAndVersionsPanel({
         )}
       </section>
 
-      <section className="flex flex-col gap-3 border-t pt-5" aria-label="冻结台账快照">
-        <h3 className="text-sm font-semibold">冻结台账快照 (Snapshots)</h3>
+      <section className="flex flex-col gap-3" aria-label="冻结台账快照">
+        <h3 className="text-sm font-semibold">冻结台账快照</h3>
         {status.snapshots.length === 0 ? (
           <p className="text-sm text-muted-foreground">暂无冻结快照</p>
         ) : (
@@ -1201,7 +1197,7 @@ function RunsAndVersionsPanel({
               <TableHeader>
                 <TableRow>
                   <TableHead scope="col">快照 ID</TableHead>
-                  <TableHead scope="col">基准日 (asOf)</TableHead>
+                  <TableHead scope="col">基准日</TableHead>
                   <TableHead scope="col">体制</TableHead>
                   <TableHead scope="col">观测 / 缺失</TableHead>
                   <TableHead scope="col">关联舞台版本</TableHead>
@@ -1237,9 +1233,9 @@ function RunsAndVersionsPanel({
       <Dialog open={Boolean(withdrawTarget)} onOpenChange={open => { if (!open) { setWithdrawTarget(null); setWithdrawReason(""); } }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>撤回已发布资金面报告</DialogTitle>
+            <DialogTitle>撤回资金面报告</DialogTitle>
             <DialogDescription>
-              {withdrawTarget ? `即将撤回 ${withdrawTarget.reportId} 版本 ${withdrawTarget.version}。请填写撤回原因，提交后将立即从对外舞台下线。` : ""}
+              {withdrawTarget ? `${withdrawTarget.reportId} · ${withdrawTarget.version}` : ""}
             </DialogDescription>
           </DialogHeader>
           <form className="flex flex-col gap-4" onSubmit={e => void submitWithdraw(e)}>

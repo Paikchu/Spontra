@@ -64,12 +64,12 @@ export function AdminInbox({
               <li key={alert.id}>
                 <Button
                   variant="ghost"
-                  className="grid h-auto min-h-12 w-full items-start justify-start gap-2 rounded-lg border px-3 py-3 text-left whitespace-normal sm:grid-cols-[minmax(10rem,1fr)_auto_minmax(0,2fr)_auto]"
+                  className="grid h-auto min-h-12 w-full items-start justify-start gap-2 px-2 py-2.5 text-left whitespace-normal sm:grid-cols-[minmax(10rem,1fr)_auto_minmax(0,2fr)_auto]"
                   type="button"
                   onClick={() => onOpenMarket?.(target)}
                 >
                   <span className="flex flex-wrap items-center gap-2">
-                    <span className="ra-badge">{MARKET_TYPE_LABEL[alert.reportType]}</span>
+                    <span className="text-xs font-medium text-muted-foreground">{MARKET_TYPE_LABEL[alert.reportType]}</span>
                     <code className="ra-mono text-xs font-semibold">{alert.reportId}</code>
                     {alert.industryId && <span className="text-xs text-muted-foreground">· {alert.industryId}</span>}
                   </span>

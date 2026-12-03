@@ -37,7 +37,7 @@ export function AdminDisclosure({
       <summary>
         <span className="val-disclosure-label flex items-center gap-2">
           <span>{label}</span>
-          {badge && <span className="val-badge" data-tone="neutral">{badge}</span>}
+          {badge && <span className="text-xs font-normal text-muted-foreground">{badge}</span>}
         </span>
       </summary>
       {isMounted && <div className="val-disclosure-body">{children}</div>}
@@ -99,21 +99,15 @@ export function CompanyEmptyPicker({
   const current = result?.query === trimmedQuery ? result : null;
 
   return (
-    <section className="flex max-w-3xl flex-col gap-5 rounded-lg border bg-card p-6" aria-label={`选择公司以查看${sectionTitle}`}>
-      <div className="space-y-1">
-        <h2 className="text-base font-semibold text-foreground">请选择公司以查看「{sectionTitle}」</h2>
-        <p className="text-sm text-muted-foreground">可以从最近访问或已开启公司中选择，或直接按代码/名称搜索。</p>
-      </div>
-
+    <section className="flex max-w-3xl flex-col gap-5" aria-label={`选择公司以查看${sectionTitle}`}>
       {recentTickers.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-muted-foreground">最近访问</span>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           {recentTickers.map(symbol => (
             <button
               key={symbol}
               type="button"
               onClick={() => onSelect(symbol)}
-              className="rounded-full border bg-secondary/40 px-3 py-1 font-mono text-xs font-semibold text-foreground transition-colors hover:bg-secondary"
+              className="font-mono text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground"
             >
               {symbol}
             </button>
@@ -121,12 +115,12 @@ export function CompanyEmptyPicker({
         </div>
       )}
 
-      <div className="relative">
+      <div className="relative max-w-sm">
         <Search size={16} strokeWidth={1.5} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
         <Input
           value={query}
           onChange={e => setQuery(e.target.value)}
-          placeholder="输入 Ticker 或公司名快速切换…"
+          placeholder="搜索 Ticker 或公司名"
           aria-label="搜索公司 Ticker 或公司名"
           className="pl-9"
         />
@@ -139,13 +133,13 @@ export function CompanyEmptyPicker({
       ) : current.rows.length === 0 ? (
         <p className="text-sm text-muted-foreground" role="status">未找到匹配的公司。</p>
       ) : (
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
           {current.rows.slice(0, 18).map(company => (
             <button
               key={company.ticker}
               type="button"
               onClick={() => onSelect(company.ticker)}
-              className="flex min-w-0 flex-col gap-0.5 rounded-md border bg-background px-3 py-2.5 text-left transition-colors hover:bg-muted/60"
+              className="-mx-2 flex min-w-0 flex-col gap-0.5 rounded-sm px-2 py-2 text-left transition-colors hover:bg-muted/50"
             >
               <span className="font-mono text-sm font-semibold text-foreground">{company.ticker}</span>
               <span className="truncate text-xs text-muted-foreground">{company.name}</span>

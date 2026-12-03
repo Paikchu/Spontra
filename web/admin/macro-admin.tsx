@@ -314,13 +314,13 @@ export function MacroAdmin({
 
       <Tabs defaultValue="series">
         <TabsList className="w-full justify-start overflow-x-auto overflow-y-hidden no-scrollbar sm:w-fit">
-          <TabsTrigger value="series">确定性序列账本 ({status?.series.length ?? 0})</TabsTrigger>
-          <TabsTrigger value="gate">偏克制阈值与调度策略</TabsTrigger>
-          <TabsTrigger value="runs">同步与调度记录 ({status?.recentRuns.length ?? 0})</TabsTrigger>
-          <TabsTrigger value="research">研判任务与版本 ({researchRuns.length})</TabsTrigger>
+          <TabsTrigger value="series">序列账本 ({status?.series.length ?? 0})</TabsTrigger>
+          <TabsTrigger value="gate">调度与阈值</TabsTrigger>
+          <TabsTrigger value="runs">同步记录 ({status?.recentRuns.length ?? 0})</TabsTrigger>
+          <TabsTrigger value="research">研判与版本 ({researchRuns.length})</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="series" className="space-y-3 pt-3">
+        <TabsContent value="series" className="space-y-4 pt-3">
           <div className="flex flex-wrap gap-2">
             {PILLARS.map(p => (
               <Button
@@ -333,7 +333,7 @@ export function MacroAdmin({
               </Button>
             ))}
           </div>
-          <div className="min-w-0 overflow-x-auto rounded-lg border" tabIndex={0}>
+          <div className="min-w-0 overflow-x-auto" tabIndex={0}>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -380,9 +380,9 @@ export function MacroAdmin({
 
         <TabsContent value="gate" className="space-y-4 pt-3">
           {draftConfig ? (
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="space-y-3 rounded-lg border p-4">
-                <h3 className="font-medium">克制调度与冷却窗口</h3>
+            <div className="grid gap-8 md:grid-cols-2">
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold">调度与冷却</h3>
                 <div className="flex items-center justify-between">
                   <span className="text-sm">启用宏观自动同步与调度</span>
                   <Switch
@@ -391,7 +391,7 @@ export function MacroAdmin({
                   />
                 </div>
                 <label className="block space-y-1 text-sm">
-                  <span>Telemetry 同步间隔（分钟）</span>
+                  <span>遥测同步间隔（分钟）</span>
                   <Input
                     type="number"
                     value={draftConfig.telemetrySyncIntervalMinutes}
@@ -416,10 +416,10 @@ export function MacroAdmin({
                 </label>
               </div>
 
-              <div className="space-y-3 rounded-lg border p-4">
-                <h3 className="font-medium">估值级联失效重要度闸门 (Materiality Gate)</h3>
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold">重要度阈值</h3>
                 <div className="flex items-center justify-between">
-                  <span className="text-sm">启用重要度过滤（微小漂移不触发估值重算）</span>
+                  <span className="text-sm">启用重要度过滤</span>
                   <Switch
                     checked={draftConfig.materialityGate.enabled}
                     onCheckedChange={v => setDraftConfig({ ...draftConfig, materialityGate: { ...draftConfig.materialityGate, enabled: v } })}
@@ -468,7 +468,7 @@ export function MacroAdmin({
         </TabsContent>
 
         <TabsContent value="runs" className="pt-3">
-          <div className="min-w-0 overflow-x-auto rounded-lg border" tabIndex={0}>
+          <div className="min-w-0 overflow-x-auto" tabIndex={0}>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -504,7 +504,7 @@ export function MacroAdmin({
             {researchRuns.length === 0 ? (
               <p className="text-sm text-muted-foreground">暂无宏观研判运行记录</p>
             ) : (
-              <div className="min-w-0 overflow-x-auto rounded-lg border" tabIndex={0}>
+              <div className="min-w-0 overflow-x-auto" tabIndex={0}>
                 <Table className="min-w-[46rem] tabular-nums">
                   <TableHeader>
                     <TableRow>
@@ -556,12 +556,12 @@ export function MacroAdmin({
             )}
           </section>
 
-          <section className="flex flex-col gap-3 border-t pt-4" aria-label="宏观历史版本管理">
-            <h3 className="text-sm font-semibold">宏观报告版本与撤回恢复 ({researchReports.length})</h3>
+          <section className="flex flex-col gap-3" aria-label="宏观历史版本管理">
+            <h3 className="text-sm font-semibold">报告版本 ({researchReports.length})</h3>
             {researchReports.length === 0 ? (
               <p className="text-sm text-muted-foreground">暂无已发布宏观研究版本</p>
             ) : (
-              <div className="min-w-0 overflow-x-auto rounded-lg border" tabIndex={0}>
+              <div className="min-w-0 overflow-x-auto" tabIndex={0}>
                 <Table className="min-w-[48rem] tabular-nums">
                   <TableHeader>
                     <TableRow>
@@ -633,9 +633,9 @@ export function MacroAdmin({
       <Dialog open={Boolean(withdrawTarget)} onOpenChange={open => { if (!open) { setWithdrawTarget(null); setWithdrawReason(""); } }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>撤回已发布宏观报告</DialogTitle>
+            <DialogTitle>撤回宏观报告</DialogTitle>
             <DialogDescription>
-              {withdrawTarget ? `即将撤回 ${withdrawTarget.reportId} 版本 ${withdrawTarget.version.slice(0, 12)}。请填写撤回原因，提交后将立即下线。` : ""}
+              {withdrawTarget ? `${withdrawTarget.reportId} · ${withdrawTarget.version.slice(0, 12)}` : ""}
             </DialogDescription>
           </DialogHeader>
           <form className="flex flex-col gap-4" onSubmit={e => void submitWithdraw(e)}>

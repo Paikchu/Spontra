@@ -62,8 +62,8 @@ export function AiModels({ onUnauthorized, onAuthenticated }: { onUnauthorized: 
     <form className="grid items-end gap-4 sm:grid-cols-2 xl:grid-cols-5" aria-label="模型接入" aria-busy={busy === "endpoint"} onSubmit={e => void connect(e)}>
       <label className="flex min-w-0 flex-col gap-2 text-sm font-medium">模型名称<Input name="name" value={draft.name} autoComplete="off" required onChange={e => setDraft(d => ({ ...d, name: e.target.value }))} /></label>
       <label className="flex min-w-0 flex-col gap-2 text-sm font-medium">API 地址<Input name="url" type="url" value={draft.url} placeholder="https://" required onChange={e => setDraft(d => ({ ...d, url: e.target.value }))} /></label>
-      <label className="flex min-w-0 flex-col gap-2 text-sm font-medium">API 密钥<Input name="apiKey" type="password" value={draft.apiKey} autoComplete="off" required={editingEndpoint === false}
-        aria-describedby={editingEndpoint ? "am-key-hint" : undefined} onChange={e => setDraft(d => ({ ...d, apiKey: e.target.value }))} /></label>
+      <label className="flex min-w-0 flex-col gap-2 text-sm font-medium">API 密钥<Input name="apiKey" type="password" value={draft.apiKey} autoComplete="off" placeholder={editingEndpoint ? "留空则保留已保存密钥" : undefined} required={editingEndpoint === false}
+        onChange={e => setDraft(d => ({ ...d, apiKey: e.target.value }))} /></label>
       <div className="flex min-w-0 flex-col gap-2 text-sm font-medium">
         <label htmlFor={thinkingId}>推理强度</label>
         <Select value={draft.thinkingLevel} onValueChange={value => setDraft(d => ({ ...d, thinkingLevel: value as AiEffort }))}>
@@ -74,7 +74,6 @@ export function AiModels({ onUnauthorized, onAuthenticated }: { onUnauthorized: 
         </Select>
       </div>
       <Button variant="outline" type="submit" disabled={busy === "endpoint"}>{busy === "endpoint" ? "保存中" : "保存接入配置"}</Button>
-      {editingEndpoint && <small id="am-key-hint">留空可保留已保存的密钥。</small>}
     </form>
     {data && data.endpoints.length > 0 && <ul className="flex flex-col gap-2" aria-label="已接入的模型">{data.endpoints.map(endpoint => <li className="flex flex-wrap items-center gap-3 py-2 text-sm" key={endpoint.name}>
       <strong>{endpoint.name}</strong>

@@ -200,7 +200,19 @@ export function BusinessViewAdmin() {
       section={section}
       ticker={ticker}
       pages={PAGES}
-      navigate={next => { if (section !== next) go(next); }}
+      navigate={next => {
+        if (section !== next) {
+          go(next);
+          return;
+        }
+        if (next === "stream") {
+          const currentParams = new URLSearchParams(window.location.search);
+          if (currentParams.has("filing") || currentParams.has("benchmark") || currentParams.has("bm") || currentParams.has("av") || currentParams.has("bv")) {
+            go("stream");
+            window.dispatchEvent(new PopStateEvent("popstate"));
+          }
+        }
+      }}
       selectTicker={symbol => {
         if (page.global) go("valuation", symbol);
         else if (symbol !== ticker) go(section, symbol);
@@ -211,7 +223,7 @@ export function BusinessViewAdmin() {
     />
     <SidebarInset className="min-w-0 bg-background" aria-label={page.title}>
       <div className="min-w-0 px-4 py-6 md:px-8 md:py-8 xl:px-12">
-        <header className="mb-6 flex min-w-0 items-center gap-3"><AdminSidebarToggle/><h1 className="text-lg! leading-7! font-semibold! tracking-normal!">{page.global || !ticker ? page.title : `${ticker} · ${page.title}`}</h1></header>
+        <header className="mb-6 flex min-w-0 items-center gap-3"><AdminSidebarToggle mobileOnly/><h1 className="text-lg! leading-7! font-semibold! tracking-normal!">{page.global || !ticker ? page.title : `${ticker} · ${page.title}`}</h1></header>
         {error && <p role="alert" className="mb-4 text-sm">{error}</p>}
         <div
           key={`${section}:${page.global ? "" : ticker}:${section === "l1" ? search : section === "stream" ? params.get("tab") ?? "" : ""}`}

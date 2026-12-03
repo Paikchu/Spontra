@@ -147,8 +147,8 @@ export function AppIndustry({ refreshKey = 0, children }: { refreshKey?: number;
       )}
 
       {activeSummary && (
-        <article className="flex min-w-0 flex-col gap-5 rounded-lg border bg-card p-5">
-          <header className="flex flex-col gap-2 border-b pb-4">
+        <article className="flex min-w-0 flex-col gap-5">
+          <header className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 {activeSummary.scope.industryId && (
@@ -176,7 +176,7 @@ export function AppIndustry({ refreshKey = 0, children }: { refreshKey?: number;
           </header>
 
           {(fullReport?.changes ?? activeSummary.changes).length > 0 && (
-            <div className="rounded-md border bg-secondary/40 p-3">
+            <div>
               <div className="text-xs font-semibold text-foreground">本期边际变化</div>
               <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-muted-foreground">
                 {(fullReport?.changes ?? activeSummary.changes).map((item, idx) => <li key={idx}>{item}</li>)}
