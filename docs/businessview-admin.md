@@ -23,9 +23,9 @@
 
 ## 访问
 
-后台由 Cloudflare Access 保护。为 `spontra-analysis` 配置变量 `ACCESS_TEAM_DOMAIN`（如 `myteam.cloudflareaccess.com`）与 `ACCESS_AUD`（Access 应用的 AUD 标签）都设置后，Admin Worker 用团队域名 `/cdn-cgi/access/certs` 的公钥（RS256，缓存 10 分钟）校验每个 `/api/admin/*` 请求的 `Cf-Access-Jwt-Assertion`，核对签名、`iss`、`aud`、`exp`/`nbf`；缺少或无效令牌返回 401 `{"error":"需要登录"}`，取不到公钥返回 503，均不转发。缺少任何一项配置时，`/api/admin/*` 返回 503。两项均为公开标识。本地开发可在 `.dev.vars` 设置 `ADMIN_LOCAL_DEV=true`，通过回环地址访问后台，所用的本地 `REPORT_ADMIN_PASSWORD` 由开发者自行设置。
+Cloudflare Access 对 Spontra Admin 的拦截当前已为方便开发临时关闭：`wrangler.jsonc` 移除了 `ACCESS_AUD`（保留 `ACCESS_TEAM_DOMAIN` 与 `PROFILE_ACCESS_AUD` 供 `SpontraApp` 使用），Zero Trust 中的 `Spontra Admin` 应用亦已移除。当未同时配置 `ACCESS_TEAM_DOMAIN` 与 `ACCESS_AUD` 时，`/api/admin/*` 允许直接访问并在响应头返回 `x-admin-auth: unconfigured`。若需重新启用后台保护，只要重新配置 `ACCESS_TEAM_DOMAIN`（如 `myteam.cloudflareaccess.com`）与 `ACCESS_AUD`（Access 应用的 AUD 标签），Admin Worker 即会恢复使用团队域名 `/cdn-cgi/access/certs` 的公钥（RS256，缓存 10 分钟）校验每个 `/api/admin/*` 请求的 `Cf-Access-Jwt-Assertion`，核对签名、`iss`、`aud`、`exp`/`nbf`（缺少或无效令牌返回 401 `{"error":"需要登录"}`，取不到公钥返回 503）。本地开发可在 `.dev.vars` 设置 `REPORT_ADMIN_PASSWORD`（与可选 `ADMIN_LOCAL_DEV=true`），通过回环地址访问后台。
 
-生产使用 Zero Trust 的 `Spontra Admin` 应用，覆盖 `businessview.info` 和 `www.businessview.info` 的 `/admin`、`/api/admin` 及其子路径。通过 Access 策略授权的邮箱使用一次性验证码登录。应用的团队域名和 AUD 由 `wrangler.jsonc` 随发布设置。
+重新启用生产保护时，可在 Zero Trust 创建 `Spontra Admin` 应用，覆盖 `businessview.info` 和 `www.businessview.info` 的 `/admin`、`/api/admin` 及其子路径，并在 `wrangler.jsonc` 恢复 `ACCESS_AUD`。
 
 直接调用后台服务的脚本可以使用 `spontra-analysis.max-zhangyuchen.workers.dev` 上的 `/admin/*`。先通过 `POST /admin/session` 用 `x-report-admin-password` 换取 8 小时签名会话，再带上 Bearer 会话调用接口。`REPORT_ADMIN_RATE_LIMIT` 限制登录尝试次数。
 
