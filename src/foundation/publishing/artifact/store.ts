@@ -1,4 +1,4 @@
-import type { ArtifactDocument, ArtifactKind, PublishedArtifact } from "../artifact-contract.ts";
+import type { ArtifactDocument, ArtifactKind, PublishedArtifact, PublishedArtifactVersionSummary } from "../artifact-contract.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import { documentHtml } from "./document.ts";
 import { isLocale, type Locale } from "../../../lib/locale.ts";
@@ -152,6 +152,64 @@ export async function readArtifactEdition(env: ArtifactStoreEnv, id: string, ver
   const stored = await readArtifactVersion(env, id, version);
   if (!stored || stored.hash !== row.hash || options.requirePublicationProof && await sha256(`${stored.html}\n${stored.css}`) !== row.hash) return null;
   return localizedEdition(env, id, stored, row.published_at, locale, options.enricher);
+}
+
+/** Lists published and superseded artifact editions across candidate subjects for historical inspection. */
+export async function listPublishedArtifactEditions(
+  env: Pick<ArtifactStoreEnv, "DB">,
+  kind: ArtifactKind,
+  ticker: string,
+  subjects: readonly string[],
+  options: { requirePublicationProof?: boolean; limit?: number } = {},
+): Promise<PublishedArtifactVersionSummary[]> {
+  const uniqueSubjects = [...new Set(subjects.map(s => s.trim()).filter(Boolean))];
+  if (!env.DB || !uniqueSubjects.length) return [];
+  const ids = uniqueSubjects.map(subject => artifactId(kind, ticker, subject));
+  const placeholders = ids.map(() => "?").join(", ");
+  const requireProof = options.requirePublicationProof !== false;
+  const limit = Math.min(100, Math.max(1, Math.trunc(options.limit ?? 50)));
+  const proof = requireProof
+    ? ` AND ((a.published_version = v.version AND a.published_hash = v.hash) OR EXISTS(
+        SELECT 1 FROM analysis_artifact_checks p
+        WHERE p.artifact_id = v.artifact_id AND p.version = v.version
+          AND p.stage = 'publication' AND json_extract(p.result, '$.hash') = v.hash
+      ))`
+    : "";
+  const sql = `SELECT a.subject AS subject, v.version AS version, v.hash AS hash,
+      CASE WHEN a.published_version = v.version AND a.published_hash = v.hash THEN 1 ELSE 0 END AS is_head,
+      COALESCE(
+        CASE WHEN a.published_version = v.version AND a.published_hash = v.hash THEN a.published_at END,
+        (SELECT MAX(p.created_at) FROM analysis_artifact_checks p
+          WHERE p.artifact_id = v.artifact_id AND p.version = v.version
+            AND p.stage = 'publication' AND json_extract(p.result, '$.hash') = v.hash),
+        v.created_at
+      ) AS published_at
+    FROM analysis_artifact_versions v
+    JOIN analysis_artifacts a ON a.artifact_id = v.artifact_id
+    WHERE v.artifact_id IN (${placeholders})
+      AND v.status IN ('published', 'superseded')${proof}
+    ORDER BY published_at DESC, v.version DESC
+    LIMIT ?`;
+  const rows = await env.DB.prepare(sql)
+    .bind(...ids, limit)
+    .all<{ subject: string; version: number; hash: string; is_head: number; published_at: string }>()
+    .catch(() => ({ results: [] as Array<{ subject: string; version: number; hash: string; is_head: number; published_at: string }> }));
+
+  const seen = new Set<string>();
+  const out: PublishedArtifactVersionSummary[] = [];
+  for (const row of rows.results) {
+    const key = `${row.subject}:${row.version}:${row.hash}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      subject: row.subject,
+      version: row.version,
+      hash: row.hash,
+      publishedAt: row.published_at,
+      isCurrent: Boolean(row.is_head),
+    });
+  }
+  return out;
 }
 
 export async function localizedEdition(env: ArtifactStoreEnv, id: string, stored: StoredArtifact, at: string, locale?: Locale | null, enricher?: ArtifactEnricher): Promise<PublishedArtifact> {

@@ -4,6 +4,7 @@ import { readEventsPublication, trimEventsForRail } from "./sec-events/events-ru
 import { readFilingImpact } from "./impact-publication.ts";
 import {
   filingArtifactEnricher,
+  listFilingArtifactEditions,
   readEnrichedArtifactPreview,
   readEnrichedFilingArtifact,
   readEnrichedFilingArtifactEdition,
@@ -18,6 +19,7 @@ export const earningsAgentReader = {
   trimEventsForRail,
   readFilingImpact,
   filingArtifactEnricher,
+  listFilingArtifactEditions,
   readEnrichedFilingArtifact,
   readEnrichedFilingArtifactEdition,
   readEnrichedArtifactPreview,
@@ -32,6 +34,7 @@ export {
   trimEventsForRail,
   readFilingImpact,
   filingArtifactEnricher,
+  listFilingArtifactEditions,
   readEnrichedFilingArtifact,
   readEnrichedFilingArtifactEdition,
   readEnrichedArtifactPreview,

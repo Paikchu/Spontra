@@ -189,6 +189,14 @@ export type PublishedArtifact = {
   degraded: string[];
 };
 
+export type PublishedArtifactVersionSummary = {
+  subject: string;
+  version: number;
+  hash: string;
+  publishedAt: string;
+  isCurrent: boolean;
+};
+
 /** One problem a check found, addressed to a block. */
 export type ArtifactIssue = {
   block: string;

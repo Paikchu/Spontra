@@ -130,6 +130,8 @@ export type PublicFilingDetail = {
   filing: PublicSecFiling;
   /** The filing's report as a composed artifact, when there is one (docs/analysis-html-artifact.md). */
   artifact?: import("../../../foundation/publishing/artifact-contract.ts").PublishedArtifact | null;
+  /** Published and superseded artifact editions available for historical inspection. */
+  artifactVersions?: import("../../../foundation/publishing/artifact-contract.ts").PublishedArtifactVersionSummary[];
 };
 
 /** Bounds the backend enforces on a filing page request. Published so consumers can page safely. */

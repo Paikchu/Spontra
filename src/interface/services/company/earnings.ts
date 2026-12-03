@@ -3,6 +3,7 @@ import {
   getMergedEarningsContext,
   getPublicFiling,
   getPublicFilingPage,
+  listFilingArtifactEditions,
   readEnrichedFilingArtifact,
   readEnrichedFilingArtifactEdition,
   readEventsPublication,
@@ -114,7 +115,7 @@ export async function getRawFilingDetail(
   const { fiscalYearEndMonth } = await readIssuerCalendar(database, detail.ticker);
   if (!showReports) {
     return {
-      payload: { ...detail, artifact: null, filing: { ...withoutSummary(detail.filing), fiscalYearEndMonth } },
+      payload: { ...detail, artifact: null, artifactVersions: [], filing: { ...withoutSummary(detail.filing), fiscalYearEndMonth } },
       cachePolicy: "no-store",
     };
   }
@@ -133,26 +134,58 @@ export async function getRawFilingDetail(
     return "invalid_edition";
   }
   const primarySubject = detail.filing.reportBundle?.artifactSubject ?? detail.filing.accessionNumber;
+  const candidateSubjects = [...new Set([
+    detail.filing.reportBundle?.artifactSubject,
+    detail.filing.reportBundle?.topicId,
+    detail.filing.reportBundle?.canonicalAccession,
+    detail.filing.accessionNumber,
+    ...(detail.filing.reportBundle?.sources ?? []).map(s => s.accessionNumber),
+  ].filter((s): s is string => typeof s === "string" && s.length > 0))];
   const storeEnv = env as unknown as ArtifactStoreEnv;
-  const artifact = exactEdition
-    ? (await readEnrichedFilingArtifactEdition(storeEnv, artifactId("filing-report", detail.ticker, primarySubject), Number(edition), locale, { requirePublicationProof: true }))
-        ?? (primarySubject !== detail.filing.accessionNumber
-          ? await readEnrichedFilingArtifactEdition(storeEnv, artifactId("filing-report", detail.ticker, detail.filing.accessionNumber), Number(edition), locale, { requirePublicationProof: true })
-          : null)
-    : hasSnapshot
-      ? null
-      : (await readEnrichedFilingArtifact(storeEnv, "filing-report", detail.ticker, primarySubject, locale))
-          ?? (primarySubject !== detail.filing.accessionNumber
-            ? await readEnrichedFilingArtifact(storeEnv, "filing-report", detail.ticker, detail.filing.accessionNumber, locale)
-            : null);
-  if (exactEdition && (!artifact || (artifact.sourceHash ?? artifact.hash) !== editionHash)) {
-    return "invalid_edition";
+  let artifact: PublishedArtifact | null = null;
+  if (exactEdition) {
+    for (const subject of candidateSubjects) {
+      const candidate = await readEnrichedFilingArtifactEdition(
+        storeEnv,
+        artifactId("filing-report", detail.ticker, subject),
+        Number(edition),
+        locale,
+        { requirePublicationProof: true },
+      );
+      if (candidate && (candidate.sourceHash ?? candidate.hash) === editionHash) {
+        artifact = candidate;
+        break;
+      }
+    }
+    if (!artifact) return "invalid_edition";
+  } else if (!hasSnapshot) {
+    artifact = (await readEnrichedFilingArtifact(storeEnv, "filing-report", detail.ticker, primarySubject, locale))
+      ?? (primarySubject !== detail.filing.accessionNumber
+        ? await readEnrichedFilingArtifact(storeEnv, "filing-report", detail.ticker, detail.filing.accessionNumber, locale)
+        : null);
   }
+  const rawVersions = await listFilingArtifactEditions(storeEnv, detail.ticker, candidateSubjects, { requirePublicationProof: true }).catch(() => []);
+  let currentKey: string | null = null;
+  if (!exactEdition && artifact) {
+    currentKey = `${artifact.subject}:${artifact.version}:${artifact.sourceHash ?? artifact.hash}`;
+  } else {
+    for (const subject of candidateSubjects) {
+      const head = rawVersions.find(v => v.subject === subject && v.isCurrent);
+      if (head) {
+        currentKey = `${head.subject}:${head.version}:${head.hash}`;
+        break;
+      }
+    }
+  }
+  const artifactVersions = rawVersions
+    .map(v => ({ ...v, isCurrent: currentKey === `${v.subject}:${v.version}:${v.hash}` }))
+    .sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent) || b.publishedAt.localeCompare(a.publishedAt) || b.version - a.version);
   const localizedArtifact = artifact ? await withFilingImpactTranslations(database, artifact, locale) : null;
   return {
     payload: {
       ...detail,
       artifact: localizedArtifact,
+      artifactVersions,
       filing: {
         ...detail.filing,
         summary: report.summary,
@@ -193,6 +226,7 @@ export async function getPublicFilingDetail(
     company: detail.company ? { ticker: detail.company.ticker, name: detail.company.name, cik: detail.company.cik } : null,
     filing: detail.filing,
     artifact,
+    artifactVersions: detail.artifactVersions ?? [],
   };
   const cacheable = !normalized.artifact || artifactSettled(normalized.artifact);
   return { detail: normalized, cacheable };

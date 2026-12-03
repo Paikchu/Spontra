@@ -1,6 +1,7 @@
 import type { ArtifactKind, PublishedArtifact } from "../../../foundation/publishing/artifact-contract.ts";
 import {
   artifactId,
+  listPublishedArtifactEditions,
   readArtifactEdition,
   readPreview,
   readPublishedArtifact,
@@ -68,6 +69,15 @@ export function readEnrichedArtifactPreview(
   now = Date.now(),
 ): Promise<PublishedArtifact | null> {
   return readPreview(env, token, now, filingArtifactEnricher);
+}
+
+export function listFilingArtifactEditions(
+  env: Pick<ArtifactStoreEnv, "DB">,
+  ticker: string,
+  subjects: readonly string[],
+  options: { requirePublicationProof?: boolean; limit?: number } = {},
+) {
+  return listPublishedArtifactEditions(env, "filing-report", ticker, subjects, options);
 }
 
 export { artifactId, type ArtifactStoreEnv };

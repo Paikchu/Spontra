@@ -24,7 +24,6 @@ const CompanyReports = lazy(() => import("./company-reports").then(m => ({ defau
 const BusinessSegments = lazy(() => import("./business-segments").then(m => ({ default: m.BusinessSegments })));
 const BusinessMapCompanies = lazy(() => import("./business-map-companies").then(m => ({ default: m.BusinessMapCompanies })));
 const FilingMaterials = lazy(() => import("./filing-materials").then(m => ({ default: m.FilingMaterials })));
-const ReportBenchmark = lazy(() => import("./report-benchmark").then(m => ({ default: m.ReportBenchmark })));
 const AiModels = lazy(() => import("./ai-models").then(m => ({ default: m.AiModels })));
 
 export type Section =
@@ -37,7 +36,6 @@ export type Section =
   | "events"
   | "company"
   | "l1"
-  | "benchmark"
   | "directory"
   | "models"
   | "messages";
@@ -52,7 +50,6 @@ const PAGES: Record<Section, Page> = {
   events: { path: "/admin/events", title: "事件流" },
   company: { path: "/admin/company", title: "公司" },
   l1: { path: "/admin/l1", title: "原始文件" },
-  benchmark: { path: "/admin/benchmark", title: "报告评测" },
   directory: { path: "/admin/directory", title: "数据与生成控制", global: true },
   models: { path: "/admin/models", title: "模型配置", global: true },
   messages: { path: "/admin/messages", title: "消息与运维", global: true },
@@ -69,6 +66,7 @@ const legacy: Record<string, Section> = {
   "/admin/l2": "l1",
   "/admin/findings": "valuation",
   "/admin/financials": "stream",
+  "/admin/benchmark": "stream",
 };
 
 function loadRecentTickers(): string[] {
@@ -102,6 +100,10 @@ function fromLocation() {
   if (path === "/admin/financials") {
     const params = new URLSearchParams(search);
     if (!params.get("tab")) params.set("tab", "statements");
+    normalizedSearch = params.size ? `?${params}` : "";
+  } else if (path === "/admin/benchmark") {
+    const params = new URLSearchParams(search);
+    if (!params.get("benchmark")) params.set("benchmark", "1");
     normalizedSearch = params.size ? `?${params}` : "";
   }
   return { section, ticker, search: normalizedSearch };
@@ -188,7 +190,6 @@ export function BusinessViewAdmin() {
       : section === "events" ? <AppEvents ticker={ticker} onOpenStream={() => go("stream")}/>
       : section === "company" ? <BusinessMapCompanies {...auth} companyTicker={ticker}/>
       : section === "l1" ? <FilingMaterials {...auth} ticker={ticker} accession={params.get("accession") ?? ""} source={params.get("source") ?? undefined}/>
-      : section === "benchmark" ? <ReportBenchmark ticker={ticker}/>
       : section === "directory" ? <BusinessMapCompanies {...auth} onOpenCompany={symbol => go("company", symbol)}/>
       : section === "models" ? <AiModels {...auth}/>
       : <AdminInbox inbox={inbox} read={read} onOpen={symbol => go("company", symbol)} onOpenMarket={target => go(target)}/>;

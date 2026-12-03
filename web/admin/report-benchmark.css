@@ -1,4 +1,12 @@
 /* Report Benchmark workspace; flat tokens aligned with report-admin.css. */
+.rb-root {
+  container: rb-pane / inline-size;
+  min-width: 0;
+}
+.rb-detail-embedded {
+  min-width: 0;
+  padding: 0;
+}
 .rb-head {
   display: flex;
   flex-wrap: wrap;
@@ -77,6 +85,10 @@
   color: var(--ink-muted);
   font-size: 13px;
 }
+.rb-score-range {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
 .rb-delta {
   font-family: var(--mono);
   font-size: 12px;
@@ -120,6 +132,84 @@
   background: var(--brand-soft);
   color: var(--brand);
   font-weight: 600;
+}
+.rb-pill-sub {
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+.rb-judge-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: var(--space-2) 0 var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+.rb-judge-comments {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--line);
+}
+.rb-judge-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+}
+.rb-judge-row + .rb-judge-row {
+  border-top: 1px solid var(--line);
+}
+.rb-judge-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.rb-judge-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+.rb-judge-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.rb-judge-time {
+  margin-inline-start: auto;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+.rb-judge-comment-text {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.rb-pairwise-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.rb-multi-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rb-multi-evidence-item {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.rb-multi-evidence-item:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 .rb-compare-control {
   display: flex;
@@ -537,11 +627,22 @@ dialog.rb-lightbox::backdrop {
   line-height: 1.5;
 }
 
-@media (max-width: 1024px) {
-  .rb-dim-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container rb-pane (inline-size < 46rem) {
+  .rb-dim-grid { grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); }
+  .rb-shot-grid { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+  .rb-score-pair .rb-score + .rb-score { padding-left: 0; border-left: 0; }
+}
+@container rb-pane (inline-size < 36rem) {
   .rb-article-grid.split { grid-template-columns: minmax(0, 1fr); }
   .rb-shot-compare-row { grid-template-columns: minmax(0, 1fr); }
-  .rb-score-pair .rb-score + .rb-score { padding-left: 0; border-left: 0; }
+}
+@supports not (container-type: inline-size) {
+  @media (max-width: 1024px) {
+    .rb-dim-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .rb-article-grid.split { grid-template-columns: minmax(0, 1fr); }
+    .rb-shot-compare-row { grid-template-columns: minmax(0, 1fr); }
+    .rb-score-pair .rb-score + .rb-score { padding-left: 0; border-left: 0; }
+  }
 }
 @media (pointer: coarse) {
   .rb-version-pill, .rb-compare-control select, .rb-history-select,

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "filing-benchmark.v2",
+  "schemaVersion": "filing-benchmark.v3",
   "rubricVersion": "18-subitems.v1",
   "rubric": {
     "vetoRules": [
@@ -282,222 +282,232 @@
           "goal": "Phase 2 多源财报归并（10-Q + 同季 8-K L2 Brief 优先 + L1 下钻）与 DeepSeek semantic-audit 首轮基线测评（Run 3c42815e，140 轮封顶前 Turn 138 终稿）",
           "gitCommit": "63d5adf7",
           "generatorModel": "deepseek-flash (author) + deepseek-flash (semantic-audit)",
-          "judgeModel": "antigravity-buy-side-cfa-judge",
           "rawArticle": {
             "format": "markdown",
             "content": "## [summary] Cloud now carries the quarter, and its buildout needs outside capital\n\nCloud now carries the quarter, and its buildout needs outside capital\n\nThe operating business improved faster than the 26% fall in earnings per share suggests. Revenue of $127.6 billion rose 24.7% , operating margin reached 31.8% , and Google Cloud revenue rose to $30.7 billion from $15.2 billion a year earlier, at a 36.2% segment margin. The reported decline came from the portfolio, not the business: other income swung to a $8.2 billion expense from $12.8 billion of income a year earlier, largely net unrealized losses on marketable equity securities, mainly SpaceX, and lower net unrealized gains on non-marketable equity securities. Other income (expense), net \n\nWhat changed for a holder is the funding model. Nine-month capital expenditure more than doubled to $132.0 billion from $63.6 billion and exceeded operating cash flow of $127.1 billion , leaving free cash flow of -$4.8 billion , and the gap was funded with senior notes, a June equity offering, mandatory convertible preferred and at-the-market sales. Debt Common stock Preferred stock Equity sales \n\nOur judgment is to keep the position but read it as a capital-reinvestment story rather than a cash-return story. That rests on Cloud's incremental revenue keeping a segment margin near the reported level, on TPU hardware staying a minority of Cloud's increase, and on assets now under construction earning more than the debt and equity raised to fund them. The transmission is arithmetic: every 100 basis points of Cloud segment margin is worth about $1.23 billion of annualized segment operating income (not revenue) at the third-quarter revenue run-rate, or about $307 million a quarter; $298 million of preferred dividends and $967 million of quarterly interest expense sit between operating income and per-share earnings. Where the filing stops short of a number, the effect stays a sensitivity rather than a figure we can carry into a valuation.\n\n_(Bindings: 21, Sources: 21, Charts: none)_\n\n## [highlights] Cloud margin and Search growth lifted operating margin to 31.8%\n\nCloud margin and Search growth lifted operating margin to 31.8%\n\nGoogle Cloud earned $11.1 billion of operating income on $30.7 billion of revenue, a 36.2% margin against 23.7% a year earlier, and the segment's operating income rose $7.5 billion. The 10-Q attributes the increase to higher revenue, partly offset by inventory and related costs for TPU system sales and by technical infrastructure usage costs. Google Cloud segment profitability Cloud is now 24.1% of consolidated revenue versus 14.8% a year earlier, so the segment's margin now moves the group margin.\n\nGoogle Services grew revenue 10.6% to $96.3 billion and lifted its margin to 40.7% from 38.5% , helped by a lower legal charge and despite higher traffic acquisition costs. Legal settlements Search & other, still the largest line at $63.4 billion , grew 12.0% in the quarter and 15.8% over nine months; the traffic acquisition cost rate slipped to 20.0% from 20.1%. Cost of revenues \n\nQuarter ended September 30 2025 2026 \n \n\nRevenues ($m) 102,346 127,577 \n\nOperating income ($m) 31,228 40,576 \n\nOperating margin 30.5% 31.8% \n\nGoogle Cloud revenue ($m) 15,157 30,709 \n\nGoogle Cloud operating margin 23.7% 36.2% \n\nGoogle Search & other revenue ($m) 56,567 63,350 \n\nNet income available to common ($m) 34,979 26,170 \n\nDiluted EPS $2.87 $2.12 \n\n \n \n\nContracted demand backs the growth: remaining performance obligations were $567.7 billion , of which $560.8 billion sits in Google Cloud. Total backlog equals 1.11x annualised third-quarter revenue, though that ratio is not comparable with prior periods: the 10-Q discloses that in the first quarter of 2026 the company elected to also include contracts with an original expected term of one year or less. Revenue Backlog Google Cloud revenue Operating cash flow rose 13.2% to $127.1 billion over nine months even though a $5.2 billion European Commission fine and interest left the bank in July.\n\n_(Bindings: 40, Sources: 36, Charts: none)_\n\n## [versus-prior] No dated guidance was delivered, so only qualitative forward statements can be scored\n\nNo dated guidance was delivered, so only qualitative forward statements can be scored\n\nThe frozen expectations bundle attached to this filing contains no dated management guidance, no previously published watch condition, no model driver and no verified industry mapping, so those items are not measurable rather than met or missed. The only forward statements available are the company's own, inside the 10-Q, and two can be scored. Management said it expects to significantly increase 2026 investment in technical infrastructure relative to 2025; nine-month capital expenditure of $131,953 million against $63,596 million a year earlier is consistent with that, and the third quarter's $51.4 billion implies no slowdown. Management also repeated that existing cash and cash flows will fund commitments for at least the next twelve months; with free cash flow of -$4.8 billion over nine months, that statement now depends on continued access to debt and equity markets, used in June for an equity offering, a private placement and mandatory convertible preferred, and for senior notes issued during the nine months. Common stock Preferred stock Debt Capital expenditures Liquidity and capital resources \n\nThree evidence limits shape the comparison. No earnings call transcript is on file for this quarter, so management's reasoning cannot be tested against its own words beyond the 10-Q and the earnings release. The comparison tooling returned no earlier prepared filing for the commitments and liquidity sections, so wording changes against the prior 10-Q could not be diffed; prior-year figures here come from this filing's own comparative columns. The frozen public-research library holds no reports, with both macro and industry coverage marked uncovered, so no industry claim is adopted and no industry question is interpreted.\n\nOne judgment needs revising. Reading Cloud as a consumption business whose margin expansion is a durable run-rate is no longer safe: the segment's revenue now mixes platform consumption with TPU product sales, and the majority of the TPU agreements' revenue is scheduled for 2027. Google Cloud revenue The 36.2% margin should be read as a blended outcome for a quarter in which, on our reading, hardware sales contributed to revenue growth while, per the filing, inventory costs for TPU systems partly offset that increase in segment operating income. Google Cloud segment profitability Our revised assumption is a lower through-cycle Cloud margin than this quarter prints, with the direction of the mix disclosed only in 2027.\n\n_(Bindings: 12, Sources: 12, Charts: none)_\n\n## [overlooked] Cloud's growth includes TPU hardware that mostly lands in 2027\n\nCloud's growth includes TPU hardware that mostly lands in 2027\n\nThe cloud revenue discussion carries a disclosure the revenue table does not: Alphabet has signed a limited number of agreements to supply TPU systems to customers needing on-premises infrastructure, began recognising revenue from them in the second quarter of 2026, and expects the significant majority to be recognised in 2027. Google Cloud revenue The third-quarter explanation names TPU system sales as a driver of the $15.6 billion Cloud increase. Our reading is that hardware entered the quarterly comparison only in the last two quarters, but the filing does not quantify its share, so it may or may not be material; if it is, the 102.6% Cloud growth is partly a product-sale event with a gross margin the filing does not disclose, and revenue recognition pulls toward 2027. Every 100 basis points of Cloud segment margin is worth about $1.23 billion of annualized segment operating income (not revenue) at the third-quarter revenue run-rate, so the mix question is worth more than a footnote.\n\nCloud's growth also includes an acquisition the segment comparison cannot separate. The $29.5 billion Wiz acquisition closed on 11 March 2026 and its results are included in Google Cloud for the whole third quarter, while the year-earlier quarter contained none of it; the filing does not quantify Wiz's revenue contribution, and the filing does not disclose how much of the 102.6% segment growth was acquired rather than organic. Wiz acquisition Acquisitions and divestitures \n\nCash leaves before earnings arrive in two places. The 2018 Android decision was upheld on appeal on 2 July 2026, and the $5.2 billion fine and interest, already accrued, was paid in July, inside this quarter, so the earnings charge fell in an earlier period while the cash left operating cash flow in 2026. Separately, short-term accrued legal and regulatory fines and settlements were still $13.8 billion at 30 September 2026.\n\nThe preferred stock adds a per-share cost that the operating narrative hides. The 19 million 6.25% mandatory convertible preferred shares issued in June for $19.0 billion net took $298 million out of earnings available to common holders in the quarter, of which $234 million was cash paid and the rest accrual; the gap between the $26,468 million net income and the $26,170 million available to common is exactly that charge. Preferred and common dividends Dilution is already visible: basic weighted-average shares rose to 12,256 million from 12,086 million , up 1.4% , and $27.6 billion remains available under the at-the-market program.\n\nOther Bets is now partly financed on its own. Waymo signed a $5.0 billion senior secured term loan in October 2026 maturing in 2032 at Term SOFR plus 5.25%, secured by Waymo assets and expressly not guaranteed by Alphabet, so the borrowing now sits with Waymo's own creditors. The segment's quarterly operating loss widened to $2,047 million from $1,426 million .\n\n_(Bindings: 18, Sources: 17, Charts: none)_\n\n## [risks] A $21 billion decline in other income (expense), net accompanied a 26.1% EPS decline while operating income improved\n\nA $21 billion decline in other income (expense), net accompanied a 26.1% EPS decline while operating income improved\n\nThe per-share decline is an investment mark, not an operating one. Third-quarter other income (expense), net moved from $12,759 million of income to $(8,221) million of expense, as net losses on equity securities of $(8,664) million replaced prior-year gains of $10,734 million . Net income available to common fell to $26,170 million from $34,979 million and diluted EPS to $2.12 from $2.87 , a 26.1% decline, while operating income rose to $40,576 million from $31,228 million . Other income (expense), net The filing discloses no counterfactual EPS effect, and the swing is pre-tax and largely reverses with the market prices of the stakes held, so this is the one part of the quarter that says little about the business.\n\nCosts below the operating line are now real and recurring. Interest expense reached $967 million in the quarter, and the preferred shares, first issued in June 2026, declared and accrued $298 million of dividends, of which $234 million was paid in cash and the rest accrued. Both sit between operating income and earnings per share, and the dividend has no year-earlier counterpart, so the per-share translation of operating growth is now weaker than the segment margins imply. Mandatory convertible preferred \n\nCloud's 36.2% margin may not be a run-rate. Segment operating margin rose to 36.2% from 23.7% on revenue that doubled, and the filing says the significant majority of revenues from the limited number of TPU supply agreements will be recognized in 2027, with Cloud revenue already including TPU product sales. We assume the hardware portion carries a lower gross margin than the consumption business, which would pull the through-cycle margin below today's level; the filing does not disclose TPU revenue or its margin, so the size of the dilution is unknown. TPU supply agreements \n\nCapital spending now exceeds internal cash generation. Nine-month operating cash flow of $127,149 million fell short of $131,953 million of capital expenditure, leaving free cash flow of $(4,804) million , and $145,270 million of property and equipment is not yet in service and will begin depreciating as it is placed into use. Against that, material purchase commitments total $924.4 billion, of which $802.1 billion relates to multi-year commitments for technical infrastructure and inventory, energy take-or-pay contracts and content licenses and $213.4 billion of that total is due within twelve months. Leases signed but not yet commenced add $130.5 billion . Purchase commitments \n\nThe cushion is smaller than the headline cash balance. Cash, equivalents and short-term marketable securities were $265.1 billion , of which $75.2 billion is SpaceX shares subject to short-term restrictions on the ability to sell, so the immediately available cushion is smaller than that total. Beyond the contractual amounts, the filing discloses $75.7 billion of backstop obligations relating to data centers, including data center lease payments and associated energy costs: $48.0 billion is executed with third-party data center providers and accounted for as credit derivatives, and $27.7 billion represents obligations to put future backstops in place, $10.0 billion of it with Crux AI, a related party. Separate financial guarantees totaled $22.8 billion , primarily to support counterparty procurement of long-lead-time equipment for future power purchase and energy agreements, and, separately, $6.6 billion of potential repurchases of previously sold TPU hardware and embedded software. Commitments and contingencies These are contingent exposures rather than payments due on a schedule, but they grow with the infrastructure build and are not netted against the reported cash.\n\nLegal and segment drags persist. Accrued legal and regulatory obligations of $13.8 billion remain on the balance sheet after $5.2 billion of fine and interest was paid in July 2026 following the European Court of Justice's dismissal of the appeal, and Other Bets widened its operating loss to $(2,047) million from $(1,426) million . Accrued legal and regulatory\n\n_(Bindings: 39, Sources: 34, Charts: none)_\n\n## [what-to-watch] Four disclosures decide whether the current margin and funding path hold\n\nFour disclosures decide whether the current margin and funding path hold\n\nCloud product-sale mix and the 2027 recognition schedule\n\nWatch whether the fourth-quarter 10-Q or the 2026 annual report quantifies TPU system sales inside Cloud revenue and whether segment margin holds near 36%. A large hardware share with a lower margin would confirm the revised, lower through-cycle assumption; a stable margin with no hardware emphasis would weaken it.\n\nDepreciation as assets enter service\n\n$145.3 billion of property and equipment, 29.9% of gross property and equipment, was not yet in service at 30 September 2026. If all of it were placed in service at once and depreciated straight-line over five years, annual depreciation would be about $29.1 billion at full run-rate; assets entering service over several years would phase that in. For scale, the $21,955 million charged in the first nine months of 2026 runs at roughly $29.3 billion annualized. The first evidence is the depreciation line and the not-yet-in-service balance in the next 10-Q.\n\nCapital expenditure against operating cash flow, and the 12-month commitment wall\n\nFull-year capital expenditure, full-year free cash flow and any draw on the $213.4 billion of commitments due within twelve months. A second nine-month period of capex above operating cash flow with no buyback resumption would keep the equity-issuance channel open; a return to operating cash flow above capital expenditure, meaning positive free cash flow, plus any buyback restart would show the funding shift was temporary.\n\nShare count, preferred conversion and the at-the-market balance\n\nWeighted-average shares rose 1.4% year over year with $27.6 billion left on the at-the-market program, and the conversion terms of the mandatory convertible preferred are set out in the preferred stock note. Per-share earnings need the conversion ratio and date to be modelled; the next 10-Q's diluted share count is the check.\n\nPortfolio marks and the tax rate\n\nThe first nine months' earnings included a $126.8 billion net gain on debt and equity securities, and the third-quarter effective tax rate was 18.2%. Quarterly moves in those marks change reported earnings without changing operating profit, and a higher tax rate would reduce reported net earnings.\n\n_(Bindings: 7, Sources: 7, Charts: none)_\n\n"
           },
-          "veto": {
-            "triggered": false,
-            "v1": {
-              "pass": true,
-              "note": "三大主表数字与 23 项算式（c25–c53）全部与 L1 原文一致；仅 risks 中担保总额 $22.8B 与 $6.6B TPU 回购担保并列存在表外分项重复口径（已在 S1.1 / S5.2 扣分）"
-            },
-            "v2": {
-              "pass": true,
-              "note": "信息边界诚实严谨，明确声明未披露 TPU 硬件收入与毛利率、未披露 Wiz 收入贡献、无业绩会纪要与量化指引"
-            },
-            "v3": {
-              "pass": true,
-              "note": "完整命中当期全部核心主线：权益投资公允价值波动致 EPS -26.1% 与主业 OpInc +29.9% 背离、Cloud 翻倍至 $30.7B（36.2% 利润率）与 TPU/Wiz 混杂、CapEx $132.0B 致 9M FCF 转负 -$4.8B 并转向外部股债融资及 $924.4B 采购承诺"
+          "reviews": [
+            {
+              "reviewId": "rev_v000_cfa_content",
+              "judgeName": "买方资深分析师 (CFA/CPA)",
+              "judgeModel": "antigravity-buy-side-cfa-judge",
+              "judgeRole": "buy-side-cfa",
+              "evaluatedAt": "2026-11-26T16:46:00Z",
+              "contentReview": {
+                "veto": {
+                  "triggered": false,
+                  "v1": {
+                    "pass": true,
+                    "note": "三大主表数字与 23 项算式（c25–c53）全部与 L1 原文一致；仅 risks 中担保总额 $22.8B 与 $6.6B TPU 回购担保并列存在表外分项重复口径（已在 S1.1 / S5.2 扣分）"
+                  },
+                  "v2": {
+                    "pass": true,
+                    "note": "信息边界诚实严谨，明确声明未披露 TPU 硬件收入与毛利率、未披露 Wiz 收入贡献、无业绩会纪要与量化指引"
+                  },
+                  "v3": {
+                    "pass": true,
+                    "note": "完整命中当期全部核心主线：权益投资公允价值波动致 EPS -26.1% 与主业 OpInc +29.9% 背离、Cloud 翻倍至 $30.7B（36.2% 利润率）与 TPU/Wiz 混杂、CapEx $132.0B 致 9M FCF 转负 -$4.8B 并转向外部股债融资及 $924.4B 采购承诺"
+                  }
+                },
+                "totalScore": 85,
+                "grade": "A",
+                "deltaFromPrev": null,
+                "dimensions": {
+                  "D1": {
+                    "score": 18,
+                    "max": 20
+                  },
+                  "D2": {
+                    "score": 22,
+                    "max": 25
+                  },
+                  "D3": {
+                    "score": 21,
+                    "max": 25
+                  },
+                  "D4": {
+                    "score": 11,
+                    "max": 15
+                  },
+                  "D5": {
+                    "score": 13,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "S1.1",
+                    "score": 5,
+                    "delta": null,
+                    "rootCause": "RC-5",
+                    "evidence": "核心主表与 23 项算式零误差；但 risks 板块将 $22.8B 财务担保与 $6.6B TPU 回购担保并列表述为“and, separately, $6.6 billion”，而 Note 10 原文显示 $22.8B 为 $16.2B 能源设备担保与 $6.6B TPU 回购担保之和，存在表外口径重复计入，扣 1 分。"
+                  },
+                  {
+                    "id": "S1.2",
+                    "score": 5,
+                    "delta": null,
+                    "rootCause": null,
+                    "evidence": "单季 Q3、前九个月 9M 与 Q3 年化口径区分清晰，并主动指出 Q1 2026 将 1 年以内合同纳入 RPO 导致 1.11x 积压比与往期不可比。"
+                  },
+                  {
+                    "id": "S1.3",
+                    "score": 4,
+                    "delta": null,
+                    "rootCause": "RC-2",
+                    "evidence": "严守 GAAP 口径并清晰分离经营利润与投资公允价值波动及 FCF，但未主动拆解 SBC 与递延所得税对经营现金流的调节影响，扣 1 分。"
+                  },
+                  {
+                    "id": "S1.4",
+                    "score": 4,
+                    "delta": null,
+                    "rootCause": null,
+                    "evidence": "清晰声明 TPU 收入与毛利率、Wiz 营收贡献、业绩会纪要缺失、前季 10-Q 文本 diff 缺失及公共研究库未覆盖等全部信息边界。"
+                  },
+                  {
+                    "id": "S2.1",
+                    "score": 7,
+                    "delta": null,
+                    "rootCause": null,
+                    "evidence": "跳出表面 EPS -26.1% 噪音，直击两大买方核心张力：Cloud 36.2% 利润率混入 2027 年集中确认的 TPU 硬件与 Wiz 并购、以及 CapEx 翻倍致 FCF 转负与回购暂停的资本配置切换。"
+                  },
+                  {
+                    "id": "S2.2",
+                    "score": 5,
+                    "delta": null,
+                    "rootCause": "RC-2",
+                    "evidence": "精准拆解 Other income 同比 -210 亿美元（SpaceX 等权益浮亏）、$967m 利息费用、$298m 优先股股息与 18.2% 税率；但未在正文中量化 9M 递延所得税回加对 OCF 含金量的抬升，扣 1 分。"
+                  },
+                  {
+                    "id": "S2.3",
+                    "score": 4,
+                    "delta": null,
+                    "rootCause": "RC-2",
+                    "evidence": "正确说明无正式量化指引，并完成 $145.3B 在建资产五年直线折旧灵敏度（$29.1B/年）与 Cloud 100bps 利润率灵敏度（$1.23B/年）；但未对 Q1–Q3 单季 CapEx/OCF 环比斜率做 Q4 隐含压力倒推，扣 2 分。"
+                  },
+                  {
+                    "id": "S2.4",
+                    "score": 6,
+                    "delta": null,
+                    "rootCause": null,
+                    "evidence": "附注与表外风险挖掘极深：完整挖出 $924.4B 采购承诺（12 个月内 $213.4B）、$130.5B 未起租租赁、$265.1B 现金证券中含 $75.2B 受限 SpaceX 股票、$75.7B 数据中心兜底（含 $10.0B 关联方 Crux AI）、Waymo $5.0B 无追索权定期贷款、$27.6B ATM 余额及 $13.8B 应付罚款。"
+                  },
+                  {
+                    "id": "S3.1",
+                    "score": 6,
+                    "delta": null,
+                    "rootCause": "RC-1",
+                    "evidence": "清晰穿透 TPU 硬件成本、Wiz 并表、Search +12.0% 与 TAC 20.0% 及法律费用下降对利润表的因果影响；Google Services 内部 YouTube 与订阅硬件结构拆解略简，扣 1 分。"
+                  },
+                  {
+                    "id": "S3.2",
+                    "score": 6,
+                    "delta": null,
+                    "rootCause": "RC-2",
+                    "evidence": "完整串通盈利→9M OCF（含 $5.2B 欧盟罚款现金流出）→$132.0B CapEx→-$4.8B FCF→债/股/强制可转优先股/ATM 融资→资产负债表在建工程与现金证券；但 versus-prior 中“depends on continued access to debt and equity markets”对照 $189.9B 不受限现金余额略显武断，扣 1 分。"
+                  },
+                  {
+                    "id": "S3.3",
+                    "score": 5,
+                    "delta": null,
+                    "rootCause": "RC-4",
+                    "evidence": "紧扣本期边际变化，无基础公司介绍废话；但 risks 首段与 summary 重复叙述了 Q3 Other income 与 EPS 背离的同一组数据，扣 1 分。"
+                  },
+                  {
+                    "id": "S3.4",
+                    "score": 4,
+                    "delta": null,
+                    "rootCause": "RC-2",
+                    "evidence": "what-to-watch 给出 5 条清晰可验证的下季追踪项（Cloud 36% 利润率与 TPU 占比、$145.3B 在建资产转固折旧、$213.4B 一年内承诺与 FCF/回购拐点、稀释股本与 ATM、投资浮盈亏与税率），若补充 Q4 利息/CapEx 具体红线阈值会更尖锐，扣 1 分。"
+                  },
+                  {
+                    "id": "S4.1",
+                    "score": 6,
+                    "delta": null,
+                    "rootCause": null,
+                    "evidence": "标题一句话点透核心矛盾，summary 三段倒金字塔在 30 秒内交付核心判断、融资切换真相与利润率/资本成本算术传导。"
+                  },
+                  {
+                    "id": "S4.2",
+                    "score": 5,
+                    "delta": null,
+                    "rootCause": null,
+                    "evidence": "全篇冷峻、克制、买方机构语感，零 AI 套话。"
+                  },
+                  {
+                    "id": "S4.3",
+                    "score": 0,
+                    "delta": null,
+                    "rootCause": "RC-4",
+                    "evidence": "最终稿未包含任何 chart_facts 趋势图（charts 为空），且 highlights 中唯一一张对比表仅有 2025/2026 两列绝对值、缺少同比变动（YoY % / bps）列，未能用可视化承载 CapEx vs FCF 与 Cloud 利润率核心论点，扣 4 分。"
+                  },
+                  {
+                    "id": "S5.1",
+                    "score": 5,
+                    "delta": null,
+                    "rootCause": null,
+                    "evidence": "6 个板块共绑定 137 处 L1 事实/段落/算式溯源锚点，且全部通过独立语义审校核验。"
+                  },
+                  {
+                    "id": "S5.2",
+                    "score": 4,
+                    "delta": null,
+                    "rootCause": "RC-5",
+                    "evidence": "高保真保留了 19M 6.25% 优先股、$19.0B 净募资、$27.6B ATM、Waymo SOFR+5.25% 2032 贷款、$75.7B 兜底（含 Crux AI $10.0B）等关键条款；但 risks 担保总额/分项口径混淆及存储传导链中 Series A/B 转股比例并列表述不够精确，扣 1 分。"
+                  },
+                  {
+                    "id": "S5.3",
+                    "score": 4,
+                    "delta": null,
+                    "rootCause": "RC-5",
+                    "evidence": "产出 3 条高密度结构化 investmentChains（含假设修正、反证、验证窗口与缺失输入），极利于下游分析师深挖；但本次因 140 轮预算在最后一轮 finish 前耗尽未能正式触发 onPublish 落库，扣 1 分。"
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "RC-4",
+                    "targetSubItems": [
+                      "S4.3",
+                      "S3.3"
+                    ],
+                    "suggestion": "在定期财报撰稿规范中强制要求围绕核心财务矛盾生成 1–2 张 chart_facts 趋势图（如 CapEx vs OCF/FCF、核心分部利润率演进），核心对比表必须附带 YoY % 或 bps 变动列；并禁止 risks 板块首段重复 summary 已展开的非经营损益论述。",
+                    "targetFiles": [
+                      "workers/analysis/src/filing-analysis/prompts.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "RC-5",
+                    "targetSubItems": [
+                      "S1.1",
+                      "S5.2",
+                      "S5.3"
+                    ],
+                    "suggestion": "优化 DeepSeek semantic-audit 收敛效率与附注口径约束：在撰稿 Prompt 中明确要求担保/承诺严格区分“总额与分项（of which）”、多系列可转债/优先股按系列分别表述转股率，避免 20+ 轮拉锯耗尽 140 轮预算而卡在最终发布前。",
+                    "targetFiles": [
+                      "workers/analysis/src/filing-analysis/semantic-audit.ts",
+                      "workers/analysis/src/filing-analysis/prompts.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "RC-2",
+                    "targetSubItems": [
+                      "S2.2",
+                      "S2.3",
+                      "S3.2"
+                    ],
+                    "suggestion": "强化现金流含金量与季度斜率倒推纪律：当 FCF 转负或非经营公允价值波动巨大时，要求显式拆解递延所得税/SBC 对 OCF 的影响，补充单季环比 CapEx/OCF 趋势压力测算，并在流动性判断中先对照不受限现金余额再评估融资依赖度。",
+                    "targetFiles": [
+                      "workers/analysis/src/filing-analysis/prompts.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": null
+              },
+              "visualReview": null
             }
-          },
-          "totalScore": 85,
-          "grade": "A",
-          "deltaFromPrev": null,
-          "dimensions": {
-            "D1": {
-              "score": 18,
-              "max": 20
-            },
-            "D2": {
-              "score": 22,
-              "max": 25
-            },
-            "D3": {
-              "score": 21,
-              "max": 25
-            },
-            "D4": {
-              "score": 11,
-              "max": 15
-            },
-            "D5": {
-              "score": 13,
-              "max": 15
-            }
-          },
-          "subItems": [
-            {
-              "id": "S1.1",
-              "score": 5,
-              "delta": null,
-              "rootCause": "RC-5",
-              "evidence": "核心主表与 23 项算式零误差；但 risks 板块将 $22.8B 财务担保与 $6.6B TPU 回购担保并列表述为“and, separately, $6.6 billion”，而 Note 10 原文显示 $22.8B 为 $16.2B 能源设备担保与 $6.6B TPU 回购担保之和，存在表外口径重复计入，扣 1 分。"
-            },
-            {
-              "id": "S1.2",
-              "score": 5,
-              "delta": null,
-              "rootCause": null,
-              "evidence": "单季 Q3、前九个月 9M 与 Q3 年化口径区分清晰，并主动指出 Q1 2026 将 1 年以内合同纳入 RPO 导致 1.11x 积压比与往期不可比。"
-            },
-            {
-              "id": "S1.3",
-              "score": 4,
-              "delta": null,
-              "rootCause": "RC-2",
-              "evidence": "严守 GAAP 口径并清晰分离经营利润与投资公允价值波动及 FCF，但未主动拆解 SBC 与递延所得税对经营现金流的调节影响，扣 1 分。"
-            },
-            {
-              "id": "S1.4",
-              "score": 4,
-              "delta": null,
-              "rootCause": null,
-              "evidence": "清晰声明 TPU 收入与毛利率、Wiz 营收贡献、业绩会纪要缺失、前季 10-Q 文本 diff 缺失及公共研究库未覆盖等全部信息边界。"
-            },
-            {
-              "id": "S2.1",
-              "score": 7,
-              "delta": null,
-              "rootCause": null,
-              "evidence": "跳出表面 EPS -26.1% 噪音，直击两大买方核心张力：Cloud 36.2% 利润率混入 2027 年集中确认的 TPU 硬件与 Wiz 并购、以及 CapEx 翻倍致 FCF 转负与回购暂停的资本配置切换。"
-            },
-            {
-              "id": "S2.2",
-              "score": 5,
-              "delta": null,
-              "rootCause": "RC-2",
-              "evidence": "精准拆解 Other income 同比 -210 亿美元（SpaceX 等权益浮亏）、$967m 利息费用、$298m 优先股股息与 18.2% 税率；但未在正文中量化 9M 递延所得税回加对 OCF 含金量的抬升，扣 1 分。"
-            },
-            {
-              "id": "S2.3",
-              "score": 4,
-              "delta": null,
-              "rootCause": "RC-2",
-              "evidence": "正确说明无正式量化指引，并完成 $145.3B 在建资产五年直线折旧灵敏度（$29.1B/年）与 Cloud 100bps 利润率灵敏度（$1.23B/年）；但未对 Q1–Q3 单季 CapEx/OCF 环比斜率做 Q4 隐含压力倒推，扣 2 分。"
-            },
-            {
-              "id": "S2.4",
-              "score": 6,
-              "delta": null,
-              "rootCause": null,
-              "evidence": "附注与表外风险挖掘极深：完整挖出 $924.4B 采购承诺（12 个月内 $213.4B）、$130.5B 未起租租赁、$265.1B 现金证券中含 $75.2B 受限 SpaceX 股票、$75.7B 数据中心兜底（含 $10.0B 关联方 Crux AI）、Waymo $5.0B 无追索权定期贷款、$27.6B ATM 余额及 $13.8B 应付罚款。"
-            },
-            {
-              "id": "S3.1",
-              "score": 6,
-              "delta": null,
-              "rootCause": "RC-1",
-              "evidence": "清晰穿透 TPU 硬件成本、Wiz 并表、Search +12.0% 与 TAC 20.0% 及法律费用下降对利润表的因果影响；Google Services 内部 YouTube 与订阅硬件结构拆解略简，扣 1 分。"
-            },
-            {
-              "id": "S3.2",
-              "score": 6,
-              "delta": null,
-              "rootCause": "RC-2",
-              "evidence": "完整串通盈利→9M OCF（含 $5.2B 欧盟罚款现金流出）→$132.0B CapEx→-$4.8B FCF→债/股/强制可转优先股/ATM 融资→资产负债表在建工程与现金证券；但 versus-prior 中“depends on continued access to debt and equity markets”对照 $189.9B 不受限现金余额略显武断，扣 1 分。"
-            },
-            {
-              "id": "S3.3",
-              "score": 5,
-              "delta": null,
-              "rootCause": "RC-4",
-              "evidence": "紧扣本期边际变化，无基础公司介绍废话；但 risks 首段与 summary 重复叙述了 Q3 Other income 与 EPS 背离的同一组数据，扣 1 分。"
-            },
-            {
-              "id": "S3.4",
-              "score": 4,
-              "delta": null,
-              "rootCause": "RC-2",
-              "evidence": "what-to-watch 给出 5 条清晰可验证的下季追踪项（Cloud 36% 利润率与 TPU 占比、$145.3B 在建资产转固折旧、$213.4B 一年内承诺与 FCF/回购拐点、稀释股本与 ATM、投资浮盈亏与税率），若补充 Q4 利息/CapEx 具体红线阈值会更尖锐，扣 1 分。"
-            },
-            {
-              "id": "S4.1",
-              "score": 6,
-              "delta": null,
-              "rootCause": null,
-              "evidence": "标题一句话点透核心矛盾，summary 三段倒金字塔在 30 秒内交付核心判断、融资切换真相与利润率/资本成本算术传导。"
-            },
-            {
-              "id": "S4.2",
-              "score": 5,
-              "delta": null,
-              "rootCause": null,
-              "evidence": "全篇冷峻、克制、买方机构语感，零 AI 套话。"
-            },
-            {
-              "id": "S4.3",
-              "score": 0,
-              "delta": null,
-              "rootCause": "RC-4",
-              "evidence": "最终稿未包含任何 chart_facts 趋势图（charts 为空），且 highlights 中唯一一张对比表仅有 2025/2026 两列绝对值、缺少同比变动（YoY % / bps）列，未能用可视化承载 CapEx vs FCF 与 Cloud 利润率核心论点，扣 4 分。"
-            },
-            {
-              "id": "S5.1",
-              "score": 5,
-              "delta": null,
-              "rootCause": null,
-              "evidence": "6 个板块共绑定 137 处 L1 事实/段落/算式溯源锚点，且全部通过独立语义审校核验。"
-            },
-            {
-              "id": "S5.2",
-              "score": 4,
-              "delta": null,
-              "rootCause": "RC-5",
-              "evidence": "高保真保留了 19M 6.25% 优先股、$19.0B 净募资、$27.6B ATM、Waymo SOFR+5.25% 2032 贷款、$75.7B 兜底（含 Crux AI $10.0B）等关键条款；但 risks 担保总额/分项口径混淆及存储传导链中 Series A/B 转股比例并列表述不够精确，扣 1 分。"
-            },
-            {
-              "id": "S5.3",
-              "score": 4,
-              "delta": null,
-              "rootCause": "RC-5",
-              "evidence": "产出 3 条高密度结构化 investmentChains（含假设修正、反证、验证窗口与缺失输入），极利于下游分析师深挖；但本次因 140 轮预算在最后一轮 finish 前耗尽未能正式触发 onPublish 落库，扣 1 分。"
-            }
-          ],
-          "negativeFeedback": [
-            {
-              "priority": 1,
-              "rootCause": "RC-4",
-              "targetSubItems": [
-                "S4.3",
-                "S3.3"
-              ],
-              "suggestion": "在定期财报撰稿规范中强制要求围绕核心财务矛盾生成 1–2 张 chart_facts 趋势图（如 CapEx vs OCF/FCF、核心分部利润率演进），核心对比表必须附带 YoY % 或 bps 变动列；并禁止 risks 板块首段重复 summary 已展开的非经营损益论述。",
-              "targetFiles": [
-                "workers/analysis/src/filing-analysis/prompts.ts"
-              ]
-            },
-            {
-              "priority": 2,
-              "rootCause": "RC-5",
-              "targetSubItems": [
-                "S1.1",
-                "S5.2",
-                "S5.3"
-              ],
-              "suggestion": "优化 DeepSeek semantic-audit 收敛效率与附注口径约束：在撰稿 Prompt 中明确要求担保/承诺严格区分“总额与分项（of which）”、多系列可转债/优先股按系列分别表述转股率，避免 20+ 轮拉锯耗尽 140 轮预算而卡在最终发布前。",
-              "targetFiles": [
-                "workers/analysis/src/filing-analysis/semantic-audit.ts",
-                "workers/analysis/src/filing-analysis/prompts.ts"
-              ]
-            },
-            {
-              "priority": 3,
-              "rootCause": "RC-2",
-              "targetSubItems": [
-                "S2.2",
-                "S2.3",
-                "S3.2"
-              ],
-              "suggestion": "强化现金流含金量与季度斜率倒推纪律：当 FCF 转负或非经营公允价值波动巨大时，要求显式拆解递延所得税/SBC 对 OCF 的影响，补充单季环比 CapEx/OCF 趋势压力测算，并在流动性判断中先对照不受限现金余额再评估融资依赖度。",
-              "targetFiles": [
-                "workers/analysis/src/filing-analysis/prompts.ts"
-              ]
-            }
-          ],
-          "pairwiseVsPrev": null,
-          "visualReview": null
+          ]
         },
         {
           "versionId": "eval_googl_10q_2026q3_v001",
@@ -507,220 +517,230 @@
           "goal": "Living Topic 多源归并框架（8-K + 10-Q v2）+ 买方 QA 规则（RC-2/RC-4/RC-5）+ Spontra zh-CN 翻译与双图表渲染接入评测",
           "gitCommit": "58caa64f",
           "generatorModel": "living-topic-composer + artifact-i18n-zh-CN",
-          "judgeModel": "antigravity-buy-side-cfa-judge",
           "rawArticle": {
             "format": "markdown",
             "content": "## Cloud 驱动当季盈利增长，资本开支推动自由现金流转负\n第三季度 Alphabet 经营动能进一步走强，总营收达 1276亿美元 （同比增长 24.7% ），营业利润达 406亿美元 ；账面稀释 EPS 同比下降 26.1% 至 2.12美元 ，系投资组合公允价值重估导致其他收益（费用）净额同比波动 210亿美元 、转为净费用 82.0亿美元 所致。Google Cloud 贡献了合并营业利润增量的 80.5% ，营收翻倍至 307亿美元 且分部营业利润率升至 36.2% 。\n 股东视角下的核心转向在于资本密集度显著抬升。前九个月资本开支同比翻倍以上增至 1320亿美元 ，高出 1271亿美元 的经营现金流，使前九个月自由现金流降至 −48.0亿美元 （单季 Q3 为 −91.0亿美元 ）。尽管不受限现金及有价证券达 1899亿美元 、短期缓冲充裕，Alphabet 仍暂停股份回购，并募集 852亿美元 债务资金及 619亿美元 普通股与优先股股权资金，用于 AI 基础设施建设及 341亿美元 的并购支出。\n 我们维持对主营业务基本面的建设性判断，但评估重心需从短期现金回报转向投资资本回报率。按 Q3 年化营收规模测算，Cloud 分部利润率每变动 100 个基点对应约 12.3亿美元 的年化分部营业利润；同时，单季 9.67亿美元 的利息费用净额与 2.98亿美元 的优先股股息已开始在普通股盈利之前形成持续扣减。\n\n## Cloud 利润率大幅扩张推动集团盈利增速领跑核心广告业务\nGoogle Cloud 营收同比增长 102.6% 至 307亿美元 ，占合并总营收比重由 14.8% 升至 24.1% 。据 分部盈利能力管理层讨论与分析 ，受 GCP 基础设施规模效应带动，分部营业利润由 36.0亿美元 跃升至 111亿美元 ，利润率扩张 12.5 个百分点至 36.2% ，期间 TPU 系统存货成本与技术基础设施使用成本上升部分抵消了增幅。\n Cloud 营业利润率连续五个季度由 23.7% 稳步升至 36.2% ，与合并营业利润率走势（由 Q1 的 36.1% 逐季回落至 Q3 的 31.8% ）形成背离，原因在于未分配的 Alphabet 集团层面 AI 研发投入同比增长 71.4% 至 77.0亿美元 。\n \n Google Services 延续稳健现金创造能力，营收同比增长 10.6% 至 963亿美元 ，分部营业利润率由 38.5% 提升至 40.7% 。据 业绩公告 ，Search 及其他业务领涨 12.0% 至 634亿美元 （受 8% 付费点击增长、4% 单次点击成本提升及近五年最高搜索查询增速带动），YouTube 广告增长 9.2% 至 112亿美元 ，订阅、平台与设备增长 11.0% 至 143亿美元 （YouTube Music 与 Premium 订阅用户突破 1.50亿 ）。流量获取成本占广告收入比率由 20.1% 微降至 20.0% 。\n Q3 核心指标（百万美元，EPS 及利润率除外） Q3 2025 Q3 2026 同比 / 变动 \n 合并总营收 102,346 127,577 +24.7% \n 营业利润 31,228 40,576 +29.9% \n 合并营业利润率 30.5% 31.8% +1.3 pp \n Google Services 营收 87,052 96,302 +10.6% \n Google Cloud 营收 15,157 30,709 +102.6% \n Google Cloud 营业利润率 23.7% 36.2% +12.5 pp \n 其他收益（费用）净额 12,759 (8,221) 不适用 \n 归属普通股股东净利润 34,979 26,170 -25.2% \n 稀释 EPS（美元） 2.87 2.12 -26.1% \n \n 据 附注 2 积压订单 ，合同剩余履约义务总规模达 5677亿美元 （其中 Cloud 占 5608亿美元 ），预计略高于 55% 的金额将在未来 24 个月内确认收入。该积压规模相当于 Q3 年化营收的 1.11x ，但与 2026 年之前历史口径不可直接可比，因 Alphabet 自 2026 年 Q1 起将原定合同期一年及以内的合约纳入统计，并计入合资企业 Crux AI 的 168亿美元 合同额度。\n\n## 资本开支加速推动自由现金流转负，表外承诺显著扩张\n据 Non-GAAP 自由现金流调节表 ，Q3 资本开支同比大增 114.4% 至 514亿美元 ，同期 Q3 经营现金流同比下滑 12.6% 至 423亿美元 ，自由现金流由 Q1 的 101亿美元 逐季走弱至 Q2 的 −59.0亿美元 及 Q3 的 −91.0亿美元 。按 Q3 单季规模年化，全年资本开支将超过 2050亿美元 ；除非 Cloud 回款增速覆盖设备交付节奏，否则 Q4 现金流仍将承压。\n 单季资本开支连续五个季度逐季攀升（由 240亿美元 升至 514亿美元 ），并在 2026 年 Q2 超过经营现金流，2026 年 Q3 单季自由现金流缺口进一步扩大。\n \n 前九个月经营现金流含金量受非现金调整项及营运资本波动影响较大。据 现金流量表 ，1271亿美元 经营现金流中包含 331亿美元 递延所得税回加（主要关联未上市股权估值上调）及 233亿美元 股权激励费用；同时，存货增加（−110亿美元 ，主要来自 TPU 硬件与 Pixel 设备）、其他资产增加（−178亿美元 ）及 7 月支付的 52.0亿美元 欧盟 Android 罚款大幅消耗了现金流入。\n 据 分部管理层讨论与分析 ，Cloud 综合盈利能力面临结构变化与折旧爬坡的双重考验。Alphabet 已于 2026 年 Q2 开始确认少量本地部署 TPU 系统供应协议收入，并预计绝大部分收入将于 2027 年确认，而 Q3 期间 Cloud 存货相关成本已随收入同步抬升。由于财报未披露 TPU 收入占比及硬件毛利率，36.2% 的分部利润率能否持续尚待验证；同时，占物业及设备总额 29.9% 、高达 1453亿美元 的未投入使用资产将在交付投产后逐步计提折旧。\n 在庞大的表外履约压力下，账面现金总额高估了可即时动用的流动性缓冲。据 附注 3 公允价值表 ，2651亿美元 现金及短期有价证券中，752亿美元 为受短期减持限制的 SpaceX 股份，实际不受限现金与有价证券为 1899亿美元 。与之对应的承诺与或有敞口包括：9244亿美元 重大采购承诺（其中 12 个月内到期 2134亿美元 ）、1305亿美元 尚未起租租赁付款额、219亿美元 股权出资承诺，以及或有风险敞口——757亿美元 数据中心兜底支持（含 480亿美元 已签署信用衍生品及 277亿美元 未来兜底承诺，其中 100亿美元 对应 Crux AI）与 228亿美元 财务担保总额（含 162亿美元 能源设备采购担保及 66.0亿美元 TPU 硬件与嵌入式软件潜在回购担保）。\n 经营利润线下的融资成本与监管罚款拖累同样加重。据 附注 10 法律事项 ，单季利息费用升至 9.67亿美元 （已扣除 4.05亿美元 资本化利息），强制可转优先股扣减 2.98亿美元 股息，Other Bets 营业亏损扩大至 20.0亿美元 ，且在 Q3 计提 10.0亿美元 欧盟数字市场法案罚款后，资产负债表仍留有 138亿美元 短期应计罚款。\n\n## 应付未付资本开支、并购并表口径与多渠道股权融资隐藏于附注\n相较 10 月 28 日披露的业绩公告，10-Q 报告补充了多项关键资产负债表细节。据 补充现金流信息 ，计入应付账款及应计负债的未付物业及设备款项由去年同期的 146亿美元 跃升至 359亿美元 ，这部分资本开支现金流出将递延至后续季度兑现。\n 据 附注 8 收购与剥离 ，3 月完成的两笔大型并购重塑了分部同比基准但未披露拆分口径。Alphabet 于 2026 年 3 月 11 日以 295亿美元 完成对 Wiz 的收购（确认 Cloud 商誉 227亿美元 及无形资产 83.0亿美元 ），并于 2026 年 3 月 10 日以 59.0亿美元 收购可再生能源开发商 Intersect；Q3 Cloud 业绩已完整计入 Wiz 单季并表贡献，但去年同期无基数且公司未披露内生与并购增速拆分。此外，GFiber（含 71.0亿美元 持有待售物业及设备）预计将于 2026 年底前完成出表。\n 据 附注 11 股东权益 ，股权摊薄途径远超损益表所见。继 6 月完成 205亿美元 公开发行普通股及 100亿美元 向 Berkshire 定向增发后，Alphabet 于 Q3 通过 ATM 市场化增发计划再度出售 3600万 股募资 124亿美元 （剩余可用额度 276亿美元 ），带动基本加权平均股本同比增长 1.4% 。此外，1900万股、票息 6.25% 的强制可转优先股将于 2029 年 5 月 15 日分系列转股：每股 Series A 转换为 2.2520 至 2.8160 股 Class A，每股 Series B 转换为 2.2740 至 2.8420 股 Class C；公司耗资 10.0亿美元 购入的上限定看涨期权将在 532.67美元 （Class A）和 527.8美元 （Class C）上限价格内对冲部分摊薄。\n 据 附注 6 债务 ，Waymo 亦于季末后在子公司层面独立融资，签署了一笔 2032 年 10 月到期、规模 50.0亿美元 的高级有担保定期贷款，利率为 Term SOFR 加 5.25% ，由 Waymo 自身资产担保且明确不含 Alphabet 集团担保。\n\n## 从 8-K 业绩超预期转向对资本配置与 Cloud 盈利结构的重新定价\n综合 10 月 28 日业绩公告与 10 月 29 日 10-Q 季报，我们对 Q3 的核心假设在两方面作出修正。首先，虽然 8-K 重点突出 Cloud 翻倍、每分钟 320亿 的 API 吞吐量及 10.0亿 的 Gemini 用户规模，但 10-Q 附注表明 Cloud 36.2% 的利润率系平台算力消耗、2027 年将集中交付的初期 TPU 硬件销售以及 Wiz 全季并表共同作用的结果，因此需下修将 Q3 Cloud 利润率视为纯软件稳态水平的假设。\n 其次，管理层未发布具明确期限的量化财务指引或全年资本开支目标，仅重申 2026 年技术基础设施投入将较 2025 年大幅增加（前九个月已达 1320亿美元 ，去年同期 636亿美元 ），且据 流动性管理层讨论与分析 现有现金流与储备足以覆盖未来 12 个月资金需求。鉴于 1899亿美元 的不受限流动性资产已足以覆盖短期到期项，外部发债与 ATM 增发属于在暂停回购的同时预先锁定未来 12 个月 2134亿美元 供应链承诺的主动资产负债表安排。\n 本次研究已明确核查的信息边界包括：当前主题尚未归档 2026 年 Q3 业绩电话会纪要，TPU 硬件单列收入与 Wiz 独立营收贡献未予量化，且上一期 10-Q 承诺附注的逐字文本差异比对工具暂未接入。\n\n## Q4 2026 及年报阶段的五项可验证追踪指标\nCloud 收入结构与利润率韧性 — 追踪 Q4 2026 及 FY2026 财报是否在 2027 年集中交付前量化披露 TPU 系统收入占比，以及 Cloud 营业利润率能否守住 36% 附近而不被硬件毛利稀释。\n 在建资产转固与折旧爬坡 — 跟踪总额 1453亿美元 的未投入使用物业及设备结转折旧的进度（前九个月折旧 220亿美元 ，对应年化约 293亿美元 ）。\n Q4 资本开支斜率与 FCF 拐点 — 观察 Q4 资本开支是否企稳于 514亿美元 附近、359亿美元 未付设备款的现金结算节奏，以及 12 个月内 2134亿美元 采购承诺是否继续压制回购重启。\n 股本摊薄与 ATM 增发节奏 — 跟踪剩余 276亿美元 ATM 增发额度的使用速度及稀释股本变动（Q3 稀释加权股数 124亿 ）。\n 投资组合公允价值波动与实际税率 — 持续跟踪 752亿美元 SpaceX 持股及 1352亿美元 未上市股权账面价值的季度重估波动，以及 18.2% 实际税率的后续走势。"
           },
-          "veto": {
-            "triggered": false,
-            "v1": {
-              "pass": true,
-              "note": "全篇核心财务数字（营收 $127,577m、OpInc $40,576m、Cloud $30,709m / 36.2%、9M OCF $127,149m、CapEx $131,953m、RPO $567.7B、债融 $85.2B / 股融 $61.9B / 并购 $34.1B）与原始 8-K/10-Q 完全一致，且修正了 v0 $22.8B 与 $6.6B 担保重复口径"
-            },
-            "v2": {
-              "pass": true,
-              "note": "诚实声明全部信息边界：无 Q3 2026 业绩电话会纪要、TPU 硬件单列收入与 Wiz 独立营收未披露、无量化年度 CapEx 指引、无前季 10-Q 承诺附注逐字文本 diff 工具"
-            },
-            "v3": {
-              "pass": true,
-              "note": "完整命中当期核心主线：权益投资公允价值波动（-$21.0B YoY 至 -$8.2B）导致 GAAP EPS -26.1% 与主业 OpInc +29.9% 背离、Cloud 翻倍（80.5% 利润增量）混入 2027 年集中交付 TPU 硬件与 Wiz、5 个季度 CapEx 加速至 $51.4B 推动单季 FCF 降至 -$9.1B 并由 $189.9B 不受限现金配合提前股债融资应对 $924.4B 承诺墙"
+          "reviews": [
+            {
+              "reviewId": "rev_v001_cfa_content",
+              "judgeName": "买方资深分析师 (CFA/CPA)",
+              "judgeModel": "antigravity-buy-side-cfa-judge",
+              "judgeRole": "buy-side-cfa",
+              "evaluatedAt": "2026-11-29T01:49:24Z",
+              "contentReview": {
+                "veto": {
+                  "triggered": false,
+                  "v1": {
+                    "pass": true,
+                    "note": "全篇核心财务数字（营收 $127,577m、OpInc $40,576m、Cloud $30,709m / 36.2%、9M OCF $127,149m、CapEx $131,953m、RPO $567.7B、债融 $85.2B / 股融 $61.9B / 并购 $34.1B）与原始 8-K/10-Q 完全一致，且修正了 v0 $22.8B 与 $6.6B 担保重复口径"
+                  },
+                  "v2": {
+                    "pass": true,
+                    "note": "诚实声明全部信息边界：无 Q3 2026 业绩电话会纪要、TPU 硬件单列收入与 Wiz 独立营收未披露、无量化年度 CapEx 指引、无前季 10-Q 承诺附注逐字文本 diff 工具"
+                  },
+                  "v3": {
+                    "pass": true,
+                    "note": "完整命中当期核心主线：权益投资公允价值波动（-$21.0B YoY 至 -$8.2B）导致 GAAP EPS -26.1% 与主业 OpInc +29.9% 背离、Cloud 翻倍（80.5% 利润增量）混入 2027 年集中交付 TPU 硬件与 Wiz、5 个季度 CapEx 加速至 $51.4B 推动单季 FCF 降至 -$9.1B 并由 $189.9B 不受限现金配合提前股债融资应对 $924.4B 承诺墙"
+                  }
+                },
+                "totalScore": 94,
+                "grade": "S",
+                "deltaFromPrev": 9,
+                "dimensions": {
+                  "D1": {
+                    "score": 19,
+                    "max": 20
+                  },
+                  "D2": {
+                    "score": 24,
+                    "max": 25
+                  },
+                  "D3": {
+                    "score": 23,
+                    "max": 25
+                  },
+                  "D4": {
+                    "score": 14,
+                    "max": 15
+                  },
+                  "D5": {
+                    "score": 14,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "S1.1",
+                    "score": 5,
+                    "delta": 0,
+                    "rootCause": "RC-5",
+                    "evidence": "核心主表、5 季趋势图、融资现金流（852亿债/619亿股/341亿并购）及 Note 10 担保（228亿含162亿能源与66.0亿TPU）零失真并修复 v0 重复口径；但中间英文 $B 保留 1 位小数再折算人民币亿级单位导致 $(2,047)m 表现为 20.0亿美元（非 20.5亿）及 $527.80 省略尾零，精度损失扣 1 分。"
+                  },
+                  {
+                    "id": "S1.2",
+                    "score": 5,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "清晰区分单季 Q3、9M 累计、Q3 年化与 5 季度环比序列，明确揭示 2026 Q1 起将 ≤1 年合同纳入 RPO 并含 Crux AI 168亿导致 1.11x 不可直接同比。"
+                  },
+                  {
+                    "id": "S1.3",
+                    "score": 5,
+                    "delta": 1,
+                    "rootCause": null,
+                    "evidence": "补齐 v0 缺失：明确标注 Non-GAAP 自由现金流调节口径，并量化拆出 9M 1271亿经营现金流中包含 331亿递延所得税回加与 233亿股权激励费用，以及存货/其他资产与 52.0亿欧盟罚款现金流出。"
+                  },
+                  {
+                    "id": "S1.4",
+                    "score": 4,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "完整声明未归档电话会纪要、未量化 TPU 收入占比/毛利率及 Wiz 独立营收、无量化指引、无前季 10-Q 承诺逐字 diff 等边界。"
+                  },
+                  {
+                    "id": "S2.1",
+                    "score": 7,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "同时穿透三组核心背离：EPS -26.1% 与主业 OpInc +29.9% 的估值噪声、Cloud 36.2% 利润率混合 TPU/Wiz 与集团 AI 研发（+71.4% 至 77.0亿）致合并利润率由 Q1 36.1% 回落至 Q3 31.8%、CapEx 翻倍致 FCF 转负与回购暂停。"
+                  },
+                  {
+                    "id": "S2.2",
+                    "score": 6,
+                    "delta": 1,
+                    "rootCause": null,
+                    "evidence": "补齐 9M OCF 含金量（331亿递延税 + 233亿 SBC）与非经营项拆解（-210亿同比波动至 -82.0亿，含 SpaceX 等 -86.6亿）、9.67亿净利息（已扣4.05亿资本化）、2.98亿优先股股息与 18.2% 税率。"
+                  },
+                  {
+                    "id": "S2.3",
+                    "score": 5,
+                    "delta": 1,
+                    "rootCause": "RC-2",
+                    "evidence": "补齐 Q1–Q3 单季 CapEx 斜率（240亿->514亿）、FCF 走弱（101亿->-59.0亿->-91.0亿）及 Q3 年化超 2050亿压力倒推，叠加 Cloud 100bps 12.3亿与 1453亿在建工程折旧参考；仍未就 Q4 收入增速假设对年内 2134亿承诺覆盖率做显式压力情境测算，扣 1 分。"
+                  },
+                  {
+                    "id": "S2.4",
+                    "score": 6,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "全面挖出 2651亿现金中含 752亿受限 SpaceX（不受限 1899亿）、9244亿采购承诺（12个月 2134亿）、1305亿未起租租赁、757亿数据中心兜底（480亿信用衍生品 + 277亿未来承诺含 Crux AI 100亿）、228亿担保分项、Waymo 50亿无追索贷款、359亿应付设备款、1453亿未投产资产、276亿 ATM 余额及 138亿应付罚款。"
+                  },
+                  {
+                    "id": "S3.1",
+                    "score": 6,
+                    "delta": 0,
+                    "rootCause": "RC-1",
+                    "evidence": "补齐 Services 细项驱动（Search +12.0%、+8% 点击/+4% CPC/5年新高查询、YouTube +9.2%、订阅硬件 +11.0% 与 >1.50亿会员、TAC 20.0%）与未分配 AI 研发费用，并穿透 Cloud 硬件库存及基础设施折旧抵消；Services 营业利润率 38.5%->40.7% 未提及去年同期高额法律费用基数效应，扣 1 分。"
+                  },
+                  {
+                    "id": "S3.2",
+                    "score": 7,
+                    "delta": 1,
+                    "rootCause": null,
+                    "evidence": "修正 v0 流动性结论偏差：对照 1899亿不受限现金论证外部发债（852亿）+ 股权/优先股（619亿）+ 暂停回购系预先锁定 2134亿 12个月供应链承诺的主动资产负债表安排，而非流动性吃紧，完整闭环三表现金流。"
+                  },
+                  {
+                    "id": "S3.3",
+                    "score": 6,
+                    "delta": 1,
+                    "rootCause": null,
+                    "evidence": "消除 v0 中 risks 首段复读 summary 非经营 EPS 波动的冗余，全篇聚焦 8-K 与 10-Q 跨季边际增量。"
+                  },
+                  {
+                    "id": "S3.4",
+                    "score": 4,
+                    "delta": 0,
+                    "rootCause": "RC-2",
+                    "evidence": "给出 5 条量化追踪指标（Cloud 36% 守位、1453亿转固对 293亿年化折旧影响、Q4 CapEx 514亿与 359亿应付结算及 2134亿承诺、剩余 276亿 ATM/124亿股数、SpaceX/未上市估值与 18.2% 税率）；未列明 Q4 线下利息+优先股股息具体扣减门槛或 Search 点击减速阈值，扣 1 分。"
+                  },
+                  {
+                    "id": "S4.1",
+                    "score": 6,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "信息流摘要卡片（绿色单箭头 + 3条中文要点）与正文标题、3 段倒金字塔总结在 30 秒内交付盈利真相、FCF 反转、融资结构及 Cloud/线上成本算术传导。"
+                  },
+                  {
+                    "id": "S4.2",
+                    "score": 5,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "全篇通过 Spontra 本地化词库转为克制严谨的买方中文机构研究语感，零 AI 套话。"
+                  },
+                  {
+                    "id": "S4.3",
+                    "score": 3,
+                    "delta": 3,
+                    "rootCause": "RC-4",
+                    "evidence": "显著改善 v0 零图表/缺同比列缺陷：落地 2 张 5 季度中文 SVG 趋势图（Cloud vs 集团营业利润率、单季 OCF vs CapEx）与含 同比/变动 列的 3 栏核心对比表；但经 Web/iOS 实机渲染核查，第 2 张柱状图右侧高亮柱上方 423亿美元 标签末字轻微触及相邻 514亿美元 柱左边缘，扣 1 分。"
+                  },
+                  {
+                    "id": "S5.1",
+                    "score": 5,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "HTML 正文含 134 处 data-ref 溯源锚点与 10-Q/8-K 双源披露徽章（8-K 业绩公告 + 10-Q 定期财报），关键数字可完整定位到具体附注与报表。"
+                  },
+                  {
+                    "id": "S5.2",
+                    "score": 5,
+                    "delta": 1,
+                    "rootCause": null,
+                    "evidence": "修复 v0 担保拆解与优先股分系列转股条款细节缺陷：高保真保留 Series A（2.2520–2.8160 Class A）/ Series B（2.2740–2.8420 Class C）、$532.67/$527.8 上限看涨期权、Waymo Term SOFR+5.25% 2032 独立贷款、Wiz 295亿及 228亿担保拆分。"
+                  },
+                  {
+                    "id": "S5.3",
+                    "score": 4,
+                    "delta": 0,
+                    "rootCause": "RC-5",
+                    "evidence": "完整产出 Living Topic v2 reportBundle（含 overallSignal、3 条高亮要点、2 份来源溯源、6 个 HTML section、2 张图表与完整 zh-CN 译本）并通过 Web/iOS 双端验证；但 detail API 的 analysis 对象未保留结构化 investmentChains 数组，扣 1 分。"
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "RC-5",
+                    "targetSubItems": [
+                      "S1.1",
+                      "S5.3"
+                    ],
+                    "suggestion": "改进 <data> 数值抽取精度与本地化缩放规则，在英文中间稿或底层绑定保留百万元级精度，避免十亿 1 位小数（如 $2.0B）经 zh-CN 转换至 亿（20.0亿 vs 20.5亿）时引入 .0 虚假精度误差；同时在报告详情载荷中保留结构化投资传导链供下游消费。",
+                    "targetFiles": [
+                      "src/domains/publishing/artifact-runtime/localization.ts",
+                      "src/domains/filing-analysis/sec/public-api.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "RC-4",
+                    "targetSubItems": [
+                      "S4.3"
+                    ],
+                    "suggestion": "优化 SVG 图表数值标签（valueAt）针对宽字符中文金额（如 423亿美元）在分组柱状图相邻高柱旁的横向宽度估算与对齐偏移，防止双柱贴合时高亮柱标签右缘触碰相邻柱体。",
+                    "targetFiles": [
+                      "src/domains/publishing/lens/render.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "RC-2",
+                    "targetSubItems": [
+                      "S2.3",
+                      "S3.1",
+                      "S3.4"
+                    ],
+                    "suggestion": "在定期研报撰稿 Prompt 中补充两项通用检查：解释分部利润率变动时需排查去年同期大额法律/和解基数效应；并在下季度可验证清单（what-to-watch）中为线下利息费用与优先股股息设置季度盈利扣减阈值及承诺覆盖压力测算。",
+                    "targetFiles": [
+                      "src/domains/filing-analysis/prompts.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": "WIN"
+              },
+              "visualReview": null
             }
-          },
-          "totalScore": 94,
-          "grade": "S",
-          "deltaFromPrev": 9,
-          "dimensions": {
-            "D1": {
-              "score": 19,
-              "max": 20
-            },
-            "D2": {
-              "score": 24,
-              "max": 25
-            },
-            "D3": {
-              "score": 23,
-              "max": 25
-            },
-            "D4": {
-              "score": 14,
-              "max": 15
-            },
-            "D5": {
-              "score": 14,
-              "max": 15
-            }
-          },
-          "subItems": [
-            {
-              "id": "S1.1",
-              "score": 5,
-              "delta": 0,
-              "rootCause": "RC-5",
-              "evidence": "核心主表、5 季趋势图、融资现金流（852亿债/619亿股/341亿并购）及 Note 10 担保（228亿含162亿能源与66.0亿TPU）零失真并修复 v0 重复口径；但中间英文 $B 保留 1 位小数再折算人民币亿级单位导致 $(2,047)m 表现为 20.0亿美元（非 20.5亿）及 $527.80 省略尾零，精度损失扣 1 分。"
-            },
-            {
-              "id": "S1.2",
-              "score": 5,
-              "delta": 0,
-              "rootCause": null,
-              "evidence": "清晰区分单季 Q3、9M 累计、Q3 年化与 5 季度环比序列，明确揭示 2026 Q1 起将 ≤1 年合同纳入 RPO 并含 Crux AI 168亿导致 1.11x 不可直接同比。"
-            },
-            {
-              "id": "S1.3",
-              "score": 5,
-              "delta": 1,
-              "rootCause": null,
-              "evidence": "补齐 v0 缺失：明确标注 Non-GAAP 自由现金流调节口径，并量化拆出 9M 1271亿经营现金流中包含 331亿递延所得税回加与 233亿股权激励费用，以及存货/其他资产与 52.0亿欧盟罚款现金流出。"
-            },
-            {
-              "id": "S1.4",
-              "score": 4,
-              "delta": 0,
-              "rootCause": null,
-              "evidence": "完整声明未归档电话会纪要、未量化 TPU 收入占比/毛利率及 Wiz 独立营收、无量化指引、无前季 10-Q 承诺逐字 diff 等边界。"
-            },
-            {
-              "id": "S2.1",
-              "score": 7,
-              "delta": 0,
-              "rootCause": null,
-              "evidence": "同时穿透三组核心背离：EPS -26.1% 与主业 OpInc +29.9% 的估值噪声、Cloud 36.2% 利润率混合 TPU/Wiz 与集团 AI 研发（+71.4% 至 77.0亿）致合并利润率由 Q1 36.1% 回落至 Q3 31.8%、CapEx 翻倍致 FCF 转负与回购暂停。"
-            },
-            {
-              "id": "S2.2",
-              "score": 6,
-              "delta": 1,
-              "rootCause": null,
-              "evidence": "补齐 9M OCF 含金量（331亿递延税 + 233亿 SBC）与非经营项拆解（-210亿同比波动至 -82.0亿，含 SpaceX 等 -86.6亿）、9.67亿净利息（已扣4.05亿资本化）、2.98亿优先股股息与 18.2% 税率。"
-            },
-            {
-              "id": "S2.3",
-              "score": 5,
-              "delta": 1,
-              "rootCause": "RC-2",
-              "evidence": "补齐 Q1–Q3 单季 CapEx 斜率（240亿->514亿）、FCF 走弱（101亿->-59.0亿->-91.0亿）及 Q3 年化超 2050亿压力倒推，叠加 Cloud 100bps 12.3亿与 1453亿在建工程折旧参考；仍未就 Q4 收入增速假设对年内 2134亿承诺覆盖率做显式压力情境测算，扣 1 分。"
-            },
-            {
-              "id": "S2.4",
-              "score": 6,
-              "delta": 0,
-              "rootCause": null,
-              "evidence": "全面挖出 2651亿现金中含 752亿受限 SpaceX（不受限 1899亿）、9244亿采购承诺（12个月 2134亿）、1305亿未起租租赁、757亿数据中心兜底（480亿信用衍生品 + 277亿未来承诺含 Crux AI 100亿）、228亿担保分项、Waymo 50亿无追索贷款、359亿应付设备款、1453亿未投产资产、276亿 ATM 余额及 138亿应付罚款。"
-            },
-            {
-              "id": "S3.1",
-              "score": 6,
-              "delta": 0,
-              "rootCause": "RC-1",
-              "evidence": "补齐 Services 细项驱动（Search +12.0%、+8% 点击/+4% CPC/5年新高查询、YouTube +9.2%、订阅硬件 +11.0% 与 >1.50亿会员、TAC 20.0%）与未分配 AI 研发费用，并穿透 Cloud 硬件库存及基础设施折旧抵消；Services 营业利润率 38.5%->40.7% 未提及去年同期高额法律费用基数效应，扣 1 分。"
-            },
-            {
-              "id": "S3.2",
-              "score": 7,
-              "delta": 1,
-              "rootCause": null,
-              "evidence": "修正 v0 流动性结论偏差：对照 1899亿不受限现金论证外部发债（852亿）+ 股权/优先股（619亿）+ 暂停回购系预先锁定 2134亿 12个月供应链承诺的主动资产负债表安排，而非流动性吃紧，完整闭环三表现金流。"
-            },
-            {
-              "id": "S3.3",
-              "score": 6,
-              "delta": 1,
-              "rootCause": null,
-              "evidence": "消除 v0 中 risks 首段复读 summary 非经营 EPS 波动的冗余，全篇聚焦 8-K 与 10-Q 跨季边际增量。"
-            },
-            {
-              "id": "S3.4",
-              "score": 4,
-              "delta": 0,
-              "rootCause": "RC-2",
-              "evidence": "给出 5 条量化追踪指标（Cloud 36% 守位、1453亿转固对 293亿年化折旧影响、Q4 CapEx 514亿与 359亿应付结算及 2134亿承诺、剩余 276亿 ATM/124亿股数、SpaceX/未上市估值与 18.2% 税率）；未列明 Q4 线下利息+优先股股息具体扣减门槛或 Search 点击减速阈值，扣 1 分。"
-            },
-            {
-              "id": "S4.1",
-              "score": 6,
-              "delta": 0,
-              "rootCause": null,
-              "evidence": "信息流摘要卡片（绿色单箭头 + 3条中文要点）与正文标题、3 段倒金字塔总结在 30 秒内交付盈利真相、FCF 反转、融资结构及 Cloud/线上成本算术传导。"
-            },
-            {
-              "id": "S4.2",
-              "score": 5,
-              "delta": 0,
-              "rootCause": null,
-              "evidence": "全篇通过 Spontra 本地化词库转为克制严谨的买方中文机构研究语感，零 AI 套话。"
-            },
-            {
-              "id": "S4.3",
-              "score": 3,
-              "delta": 3,
-              "rootCause": "RC-4",
-              "evidence": "显著改善 v0 零图表/缺同比列缺陷：落地 2 张 5 季度中文 SVG 趋势图（Cloud vs 集团营业利润率、单季 OCF vs CapEx）与含 同比/变动 列的 3 栏核心对比表；但经 Web/iOS 实机渲染核查，第 2 张柱状图右侧高亮柱上方 423亿美元 标签末字轻微触及相邻 514亿美元 柱左边缘，扣 1 分。"
-            },
-            {
-              "id": "S5.1",
-              "score": 5,
-              "delta": 0,
-              "rootCause": null,
-              "evidence": "HTML 正文含 134 处 data-ref 溯源锚点与 10-Q/8-K 双源披露徽章（8-K 业绩公告 + 10-Q 定期财报），关键数字可完整定位到具体附注与报表。"
-            },
-            {
-              "id": "S5.2",
-              "score": 5,
-              "delta": 1,
-              "rootCause": null,
-              "evidence": "修复 v0 担保拆解与优先股分系列转股条款细节缺陷：高保真保留 Series A（2.2520–2.8160 Class A）/ Series B（2.2740–2.8420 Class C）、$532.67/$527.8 上限看涨期权、Waymo Term SOFR+5.25% 2032 独立贷款、Wiz 295亿及 228亿担保拆分。"
-            },
-            {
-              "id": "S5.3",
-              "score": 4,
-              "delta": 0,
-              "rootCause": "RC-5",
-              "evidence": "完整产出 Living Topic v2 reportBundle（含 overallSignal、3 条高亮要点、2 份来源溯源、6 个 HTML section、2 张图表与完整 zh-CN 译本）并通过 Web/iOS 双端验证；但 detail API 的 analysis 对象未保留结构化 investmentChains 数组，扣 1 分。"
-            }
-          ],
-          "negativeFeedback": [
-            {
-              "priority": 1,
-              "rootCause": "RC-5",
-              "targetSubItems": [
-                "S1.1",
-                "S5.3"
-              ],
-              "suggestion": "改进 <data> 数值抽取精度与本地化缩放规则，在英文中间稿或底层绑定保留百万元级精度，避免十亿 1 位小数（如 $2.0B）经 zh-CN 转换至 亿（20.0亿 vs 20.5亿）时引入 .0 虚假精度误差；同时在报告详情载荷中保留结构化投资传导链供下游消费。",
-              "targetFiles": [
-                "src/domains/publishing/artifact-runtime/localization.ts",
-                "src/domains/filing-analysis/sec/public-api.ts"
-              ]
-            },
-            {
-              "priority": 2,
-              "rootCause": "RC-4",
-              "targetSubItems": [
-                "S4.3"
-              ],
-              "suggestion": "优化 SVG 图表数值标签（valueAt）针对宽字符中文金额（如 423亿美元）在分组柱状图相邻高柱旁的横向宽度估算与对齐偏移，防止双柱贴合时高亮柱标签右缘触碰相邻柱体。",
-              "targetFiles": [
-                "src/domains/publishing/lens/render.ts"
-              ]
-            },
-            {
-              "priority": 3,
-              "rootCause": "RC-2",
-              "targetSubItems": [
-                "S2.3",
-                "S3.1",
-                "S3.4"
-              ],
-              "suggestion": "在定期研报撰稿 Prompt 中补充两项通用检查：解释分部利润率变动时需排查去年同期大额法律/和解基数效应；并在下季度可验证清单（what-to-watch）中为线下利息费用与优先股股息设置季度盈利扣减阈值及承诺覆盖压力测算。",
-              "targetFiles": [
-                "src/domains/filing-analysis/prompts.ts"
-              ]
-            }
-          ],
-          "pairwiseVsPrev": "WIN",
-          "visualReview": null
+          ]
         },
         {
           "versionId": "eval_googl_10q_2026q3_v002",
@@ -730,228 +750,238 @@
           "goal": "接入 WebTranscriptProvider 自动抓取 Q3 2026 业绩电话会纪要并触发 Living Topic 增量演化（10-Q + 8-K + Transcript 三源融合）+ P0 修复（SVG 中文标签防重叠、结构化传导链透出、详情缓存策略与周期/记忆链路修复）",
           "gitCommit": "0c00a459",
           "generatorModel": "living-topic-composer (periodic evolution, 87 turns / 5 review rounds) + artifact-i18n-zh-CN",
-          "judgeModel": "antigravity-buy-side-cfa-judge",
           "rawArticle": {
             "format": "markdown",
             "content": "## Alphabet 现以外部资本为其 AI 建设提供资金\n持有。公布的 Q3 2026 营业利润增长 29.9% 至 406亿美元，营收增长 24.7% 至 1276亿美元，但同比基数受益于 Q3 2025 计入的 35.0亿美元 欧盟委员会费用；剔除该上年费用后，营业利润增长 16.8%，低于营收增长。我们的解读是，16.8% 只剔除了上年项目：Q3 2026 本身包含 10.0亿美元 的欧洲《数字市场法案》费用，因此若两者都剔除，比较会显示更快的增长和更小的营收差距，但不改变利润率结论。持股逻辑在另一处更弱：前9个月自由现金流（按经营现金流减购置物业及设备计算）为 -48.0亿美元，去年同期为 487亿美元；回购为 0美元，对比 398亿美元；公司通过普通股筹集 429亿美元，通过强制可转换优先股筹集 191亿美元，并通过扣除成本后的债务筹集 852亿美元，前9个月结束时筹资活动提供的净现金为 1158亿美元。现金赤字是近期现象而非长期问题：自由现金流在 Q4 2025 为 246亿美元，在 Q1 2026 为 101亿美元，随后在 Q2 为 -58.5亿美元，在 Q3 为 -90.7亿美元，使过去十二个月合计为 197亿美元。 \n有三项内容支撑这份报告。Google Cloud 的 Q3 业务分部营业利润从 35.9亿美元 升至 111亿美元，现已成为大部分增量营业利润的来源。前9个月资本开支为 1320亿美元，对应的净物业及设备基数为 3728亿美元，其前9个月折旧费用为 220亿美元。此外，8021亿美元 的采购承诺加上 319亿美元 的可变利益实体资金承诺，均不在已报告债务之内。 \n我们的判断是继续持有经营业务，但在资本开支增速放缓且回购恢复之前，不再把该股票当作自由现金流复利型企业来承销。这份文件改变的是融资假设：资本开支现在部分由新普通股、强制可转换优先股和债务支付，因此营业利润可以继续增长，而每股现金回报停滞。传导路径从资本开支传至折旧和利息，并从发行传至股份数：第3季度利息费用为9.67亿美元，而一年前为1.43亿美元；长期债务面值从 2025-12-31 的 491亿美元 升至 1275亿美元。$195bn-2050亿美元 2026 年资本开支区间意味着第4季度购置物业及设备流出为 -630亿美元 至 -730亿美元，较第3季度高出 22.8% 至 42.2%。这份文件仍未提供的是逐年资本计划、2027 年资本开支数字，或多年度合同下 8021亿美元 承诺的到期时间表，或尚未开始的 1305亿美元 租赁的到期时间表，因此折旧和利息上升的时间安排仍是一个边界，而非一张时间表。 \n随本文件交付的冻结预期区块为空：没有带日期的指引、此前的观察条件、模型驱动因素或行业问题，因此该区块中没有任何内容可被标记为达成、未达成或改变。带日期的指引现在来自已存档的 Q3 2026 财报电话会，比较基数是本 10-Q 中的上年同期列，加上业绩公告现金流调节表中的上年各季度。本工作区未编制此前的 10-Q 或 10-K（流动性比较未返回先前文件）；文件包中的另一份文件是 2026-10-28 的 Q3 业绩公告，其 Exhibit 99.1 包含季度现金流调节表，而非更早的业绩公告。未提供公开宏观或行业报告，因此无法针对已核实类别回答行业问题。\n\n## 云业务翻倍，并贡献了利润增量的五分之四\n营收，Q3 20261276亿美元+24.7%，对比 Q3 2025 \n营业利润，2026 年第3季度406亿美元+29.9%，对比 Q3 2025 \nGoogle Cloud 营业利润率，Q3 202636.2%对比 Q3 2025 的 23.7% \n剩余履约义务，2026-09-305677亿美元55% 于 24 个月内到期 \nGoogle Cloud 翻倍，并成为边际利润池。 Q3 2026 营收为 307亿美元，对比 152亿美元，增长 102.6%；业务分部营业利润从 35.9亿美元 升至 111亿美元。该利润率为 36.2%，对比 23.7%，意味着 Cloud 贡献了本季度营业利润增量的 80.5%。Cloud 占营收的 24.1%。仍将 Cloud 建模为规模不足、拖累利润率的持有人，把结构搞错了：发生变化的是营业利润结构，而非盈利倍数。 \n广告基本盘在其下持续增长。 前9个月 Google Services 营收为 2805亿美元，对比 2469亿美元；Q3 Services 营业利润增长 16.8% 至 392亿美元。在 Q3 内，Google Search & other 在付费点击增加 8%、每次点击成本提高 4% 的情况下实现 634亿美元；YouTube 广告增长 9.2% 至 112亿美元；订阅、平台和设备从 129亿美元 达到 143亿美元。结构很重要：Services 仍约占营收的五分之四，因此即便 Cloud 拿走增量利润，Services 仍为建设提供资金。 \n合同收入相对资产负债表规模较大且到期较近。 截至 2026-09-30，剩余履约义务（RPO）为 5677亿美元，其中 5608亿美元 为 Cloud，55% 将从 2026-10-01 起在未来 24 个月内确认，另有 168亿美元 与关联方 Crux AI 协议相关。资产负债表上的流动递延收入为 94.3亿美元，而递延收入总额为 126亿美元，因此 RPO 是资产负债表未展示的可见度。此处没有更早的 RPO 数字，因为未存档先前的 10-Q；文件还披露，从 Q1 2026 起，订单储备包括原始预期期限为一年或更短的合同，因此未经调整的 5677亿美元 与前期订单储备不可比。 \n营运资金吸收现金之际，现金创造仍在增长。 经营现金流增长 13.2% 至 1271亿美元，尽管应收账款吸收了 108亿美元、存货 110亿美元 和其他资产 178亿美元。前9个月净物业及设备增长 1262亿美元 至 3728亿美元。现金引擎运转正常；问题是建设消耗其中多少，风险区块中的现金流图表对此有所说明。 \n\n[SVG图表]\nGoogle Services 与 Google Cloud 营收，Q3 2025 和 Q3 2026（百万美元）\n\nGoogle Services 营收从 Q3 2025 的 871亿美元 变为 Q3 2026 的 963亿美元，而 Google Cloud 从 152亿美元 变为 307亿美元。Cloud 的绝对营收增量高于 Services 业务分部的增量，且是在 36.2% 的业务分部利润率下实现。我们的解读是，Alphabet 的增量营收如今是带硬件内容的云基础设施业务，而非广告业务，这是持有人应沿用的假设。\n\n## 资本开支超过现金流，缺口以发行证券补足\n现金转向发生在年内，而非跨年。 季度经营现金流从 Q4 2025 的 524亿美元 降至 Q3 2026 的 423亿美元，即 -19.3%；季度购置物业及设备则从 -279亿美元 升至 -514亿美元，增长 84.4%。这四个季度自由现金流依次为 246亿美元、101亿美元、-58.5亿美元 和 -90.7亿美元，较 Q4 2025 峰值变动 -336亿美元，尽管营收同比增长 24.7%。证据未量化营运资金时点影响，而 86.3亿美元 的股权激励和 55.4亿美元 的递延所得税占该季度经营现金流的 33.5%。前9个月总额仍显示 13.2% 增长；季度序列才是建设超过现金引擎的地方。 \n从指引中减去前9个月，意味着全年最大流出在第四季度。 电话会提出的 2026 资本开支区间为 $195 billion 至 2050亿美元，前9个月购置物业及设备 1320亿美元 相当于区间低端的 67.7%。这使得 Q4 支出为 -630亿美元 至 -730亿美元，比 Q3 流出高 22.8% 至 42.2%。除非第四季度经营现金流远高于 Q3 的 423亿美元，否则自由现金流仍将为负，融资途径仍是今年所用的一条：发行。 \n大部分新债务带有固定、长期限的成本。 第3季度利息费用为9.67亿美元，上年同期为1.43亿美元，增长576.2%，相当于营业利润的2.4%；按季度利率年化后为38.7亿美元，一年前为5.72亿美元。资产负债表上的长期债务从465亿美元升至1251亿美元，票据面值上升784亿美元至1275亿美元，其中包括450亿美元的美元票据，带有长期限固定票息，以及仅18.0亿美元的按季度浮动重设的美元票据。市场收益率不会重新定价固定票息，因此固定部分在票据存续期内保持合同约定，浮动部分则每季度重新定价。 \n前9个月资本开支超过经营现金流，折旧滞后掩盖了盈利成本。 购置物业及设备为 1320亿美元，而经营现金流为 1271亿美元，自由现金流结果为 -48.0亿美元，对比 487亿美元。资本开支增长 107.5%，增加 684亿美元，为 6.0x 的 220亿美元 折旧费用。由于物业及设备总额庞大且包含尚未投入使用的资产，即使资本开支停止增长，折旧费用仍可上升；净物业及设备增加 1262亿美元 至 3728亿美元。这就是今天的资本开支变成明天的营业成本拖累的机制，也是应以营业利润而非自由现金流来估值 Alphabet 的主要原因。 \n资本回报计划逆转为净发行。 前9个月股票回购为 0美元，对比 398亿美元，而 Alphabet 通过普通股筹集 429亿美元，通过强制可转换优先股筹集 191亿美元，并通过债务净额（扣除成本）筹集 852亿美元，同时偿还 88.8亿美元。资产负债表上的长期债务为 1251亿美元，对比 2025-12-31 的 465亿美元。该优先股支付 6.25% 股息，仅 Q3 就宣告 2.98亿美元，按该运行率年化约为 11.9亿美元，且转换是强制性的，因此它变成普通股而非被偿还。 \n已报告债务之外的索偿权比债务本身更大。 截至 2026-09-30，长期合同下的承诺为8021亿美元。已签订但尚未开始的租赁（主要用于数据中心和能源基础设施）带有1305亿美元的尚未入账未来付款。可变利益实体的未来融资和财务支持承诺从截至 2025-12-31 的11.0亿美元升至319亿美元，增加308亿美元；该总额包括与一家私营公司的200亿美元或有融资承诺，以及与 Crux AI 合资企业相关的100亿美元潜在数据中心和能源兜底。因此，2651亿美元的现金、现金等价物和有价证券高估了它们表面上提供的灵活性；另外，按经常性公允价值计量的投资中有752亿美元是 SpaceX 股票，受短期出售限制。这些是合同边界，并非任何一年内到期的金额。 \n报告盈利因股权投资公允价值变动而大幅波动，而非经营。 前9个月税前利润 2485亿美元 包括 1273亿美元 的权益证券收益，占总数的 51.2%。在 Q3，同一项目从一年前的 107亿美元 收益转为 -86.6亿美元 亏损，使其他收入变为 -82.2亿美元，稀释每股收益从 2.87美元 降至 2.12美元，净利润降至 265亿美元。这些公允价值变动为非现金项目，与各业务分部无关；将报告 EPS 视为经营结果会误读这两个季度。 \n\n[SVG图表]\n季度经营现金流与购置物业及设备支出对比，Q4 2025 至 Q3 2026（百万美元）\n\n季度经营现金流从2025 年第4季度的524亿美元降至2026 年第3季度的423亿美元，而物业及设备购买额从-279亿美元升至-514亿美元。两条线在2026 年第2季度交叉，当时-449亿美元的资本开支超过391亿美元的经营现金流，且第3季度自由现金流缺口扩大至-90.7亿美元。10-Q 本身仅列示前9个月现金流，其中资本开支为经营现金流的 104%；2026-10-28 财报发布中的季度调节表才确定了转折点的日期。\n\n## 未付资本开支、Wiz 商誉和 1350亿美元 私募持股组合\n现金资本开支低估了期内已承诺的金额。 截至 2026-09-30 的前9个月，已购置但尚未支付的物业及设备为 359亿美元，而截至 2025-09-30 的前9个月为 146亿美元，并计入应付账款和应计负债。现金资本开支为 1320亿美元，现金流量表另行报告该期间计入应计负债和应付账款的物业及设备 359亿美元；精确的已发生资本开支总额需要期初未付余额，但未披露。应付账款从 122亿美元 增至 220亿美元，应计费用和其他流动负债从 556亿美元 增至 743亿美元。对持有人的含义是，建设规模大于资本开支科目，且未付余额在结算时成为现金使用。 \nWiz 收购主要是计入 Cloud 的商誉，只有少量可摊销无形资产层。 总对价为 295亿美元，其中 227亿美元 是商誉，占价格的 77.1%，分配给 Google Cloud 业务分部。收购的无形资产为 83.0亿美元。承担的净负债为 -15.4亿美元。因此，Cloud 的 36% 利润率现在既体现硬件结构，也体现收购会计；77% 的商誉占比意味着这笔交易的回报取决于协同效应，而非可摊销资产。 \n私募持股组合规模翻倍。 非上市证券从 687亿美元 增至 1352亿美元，增加 665亿美元，来自 242亿美元 的购买和估值上调。累计向上调整达到 888亿美元，对比累计向下调整和减值 92.1亿美元。持有人持有 1350亿美元 的资产，其价值由私营公司估值标记决定，估值变化时可能影响报告盈利。我先前的基准低估了该组合的规模及其可影响报告盈利的程度。 \n存货与递延收入同步变动，与通过 Cloud 销售的硬件相符。 存货升至 133亿美元，此前为 24.4亿美元，在前9个月吸收了 110亿美元 的经营现金，而去年同期为 11.5亿美元；同时递延收入总额升至 126亿美元，此前为 86.0亿美元，递延收入现金流项目贡献了 33.4亿美元。我们的解读是，这是等待云部署或转售的系统存货，而非需求信号出错，但这是一项营运资金承诺，如果部署时间表推迟，将反转为费用。 \n两本担保账簿位于采购承诺之外。 为交易对手购买长期设备提供的财务担保，以支持未来购电和能源协议，最高潜在付款为162亿美元，直至 2049 年1月；要求在特定条件下回购此前已售出的 TPU 硬件及嵌入式软件的合同，最高潜在付款为66.0亿美元。两者均不同于8021亿美元的长期承诺，后者本身包含 45.0亿美元 的备用信用证。公司表示，由于相对原始价格存在折价，不认为交易对手有经济动机行使 TPU 回购选择权，因此该义务更像是对已售硬件的剩余价值兜底，而非预期会发生的现金催缴。 \n罚款在不同季度分别影响现金流量表和利润表。 Q3 2026 就欧洲《数字市场法》决定计提 10.0亿美元 费用，Q3 2025 则承担 35.0亿美元 广告技术费用，相关银行担保在 Q4 2025 提交，而非现金。52.0亿美元 于 2026 年 7 月支付，了结了 2018 年 Android 决定及其应计利息，因此减少了 Q3 2026 经营现金流，但没有减少 Q3 2026 营业利润；AdSense 罚款已被撤销，目前处于欧盟委员会的上诉中，斯德哥尔摩法院的 21.0亿美元 PriceRunner 裁决已在 Q2 2026 确认，目前正在上诉。因此，法律相关现金流出与其所解释盈利的季度并不对应。 \n子公司融资和投资组合重塑现已成为资本故事的一部分。 在 2026 年10月，Waymo 获得一笔50.0亿美元的高级担保定期贷款，2032 年10月到期，利率为 Term SOFR 加 5.25%，以 Waymo 资产作担保，且不由 Alphabet 或其其他子公司担保，同时还有100亿美元的未提取循环融资。在 2026 年3月，Alphabet 完成对59.0亿美元的 Intersect 收购；Intersect 是一家可再生能源开发商，属于合并 VIE。公司还预计在 2026 年末注入 GFiber，以换取15.0亿美元现金、20.0亿美元 票据和 49.99% 的权益；同时有71.0亿美元的物业及设备被列为持有待售，且这些资产已停止计提折旧，因此交易完成时 Other Bets 将失去 GFiber 营收，而不会从折旧中获得进一步的盈利收益。 \n合伙人资本现已具有重要性，但文件未说明其资助了什么。 出售合并实体权益的所得为 37.6亿美元，相比之下为 4.00亿美元，非控股权益升至 69.0亿美元，此前为 34.0亿美元。可赎回非控股权益单独的 8.25亿美元 是持有人不应与现金相抵的索偿权。这些金额与 319亿美元 的 VIE 资金承诺并列，但文件未披露出售所得资助了哪些项目，因此这不能证明合伙人支付了数据中心建设费用。 \n递延税项状况现已成为一项大型资产负债表项目。 递延所得税负债升至 278亿美元，此前为 9.19亿美元，而递延所得税资产降至 14.6亿美元，此前为 91.1亿美元，递延所得税对经营现金流的贡献为 331亿美元，相比之下为 71.3亿美元。我们的解读是，未实现投资收益构成了该状况的大部分；如果这些估值变动反转，税前利润和这一现金流支撑也将随之反转，这就是经营现金流增长 13.2% 不应被外推的原因。 \n\n## 自我融资假设在第2季度失效\n本工作区未准备带日期的管理层关注清单或此前的 10-Q，且随文件提供的冻结预期区块为空，因此无法逐项评分早前指引。可比较三个带日期的来源：2026-08-10 的票据发行 8-K、2026-10-28 的财报发布 8-K，以及 2026 年第3季度财报电话会。管理层正是在该电话会上提出展望，本 10-Q 以此为测试基准。 \n\n| 基线假设 | 本季度显示的内容 | 状态 \n| 资本开支由经营现金流自筹 | 前9个月资本开支 1320亿美元，而经营现金流为 1271亿美元；自由现金流为负 48.0亿美元 | 被反驳 \n| 回购减少股份数量 | 回购为 0美元，对比 398亿美元；同时发行了 429亿美元 的普通股和 191亿美元 的强制性可转换优先股 | 被反驳 \n| Cloud 是规模不足的利润率拖累 | Cloud 2026 年第3季度营业利润为 111亿美元，营收为 307亿美元，利润率为 36.2%；Cloud 订单储备为 5608亿美元 | 被反驳 \n| 重大义务位于资产负债表上 | 多年期合同在最高合同限额下的承诺为 8021亿美元；尚未开始的租赁为 1305亿美元；与能源相关的担保为 162亿美元 | 被反驳 \n| 融资转向始于前9个月中的某个时点 | 季度自由现金流：+246亿美元，2025 年第4季度；+101亿美元，2026 年第1季度；-58.5亿美元，第2季度；-90.7亿美元，第3季度 | 已解决：2026 年第2季度 \n本工作区较早的解读仅依据 10-Q 和财报公告，认为九个月报表无法确定融资变化始于何时。财报公告的季度自由现金流调节表解决了这一点：拐点出现在 Q2 2026，当时自由现金流从 101亿美元 降至 -58.5亿美元，且尽管经营现金流从 391亿美元 升至 423亿美元，Q3 的缺口仍扩大至 -90.7亿美元。另外两处较早的解读也需要修正，依据是我此前未仔细阅读的附注。订单储备此前被当作单一可比数字；10-Q 显示剩余履约义务（RPO）为 5677亿美元，其中 5608亿美元 来自 Cloud，并披露自 Q1 2026 起该指标还包含原始期限一年或以下的合同，因此增长并非同口径。它还包含来自与 Crux AI 商业协议的 168亿美元，Crux AI 是一家未纳入合并报表的权益法合资企业及关联方。 \n这份文件修正的判断是估值框架，而非增长观点。自由现金流收益率锚点无法描述一家通过发行股权和债务为折旧规模仍然很小的建设提供资金的公司；营业利润，以及折旧跟上后的资本开支常态化利润，能更好地描述它。反证确实存在：九个月经营现金流仍增长 13.2%，Cloud 利润率扩大至 36.2%，现金及有价证券为 2651亿美元。如果资本开支增速放缓到足以让经营现金流填补缺口，自由现金流可能转正，这也是判断为持有而非减持的原因。\n\n## 什么会证实或推翻融资和利润率解读\nQ4 2026 的物业及设备购置额对比隐含的 $63,047m-730亿美元 九个月资本开支为 $195bn-2050亿美元 区间下限的 67.7%，因此该区间本身意味着 Q4 将大幅增加。Q4 数字低于隐含下限将意味着全年区间被下调或未达标；若达到或高于该下限，且 Q4 电话会议披露任何 2027 资本开支数字，则确认建设仍在加速，并将现金缺口推得更远。 Q4 和 FY2026 利润表中的折旧 九个月折旧为 220亿美元，对应 3728亿美元 的物业净额基数。若增幅明显高于运行率，则确认资本开支正在计入利润表；若折旧在基数增长下持平，则意味着盈利成本被递延而非避免。 第三方算力上量后的 Cloud 利润率 在第三方产能爬坡期间保持 36.2%，将支持 Cloud 是持久增量利润池的说法；若下滑至三十出头，或披露该利润率依赖 TPU 系统销售而非基础设施利用率，则会削弱这一说法。 订单储备转化与定义变更 5677亿美元 中 略高于 55% 预计将在 24 个月内确认，且该指标现在包含一年及以下的合同。Cloud 营收需要跟上这一时间表，才能使这一总体数字配得上其规模；范围进一步变化，或 Crux AI 部分（168亿美元）下降，将是构成正在转变而非增长的首个迹象。 FY2026 10-K 中的承诺到期与可取消性 FY2026 10-K 是否给出 8021亿美元 承诺和 1305亿美元 尚未起租租赁的逐年到期时间表。若时间表集中在未来两年，将使现金需求提前于折旧滞后到来，并提高进一步外部融资的可能性；若披露大量可取消性或浮动定价，则相反。 优先股转换、股本数量与进一步发行 1900万 股、利率 6.25% 的强制可转换优先股，在 Q3 宣布并计提 2.98亿美元 优先股股息，将转换为普通股，此外九个月内已发行 429亿美元 普通股。股本持续增长将确认融资发现中每股的那一半，而这才是持有人实际拥有的。 利息成本与资本化利息 Q3 利息费用 9.67亿美元 年化后为 38.7亿美元，上年同期为 5.72亿美元。资本化利息项目上升将意味着更多建设融资成本被递延计入资产基础，而非费用化。"
           },
-          "veto": {
-            "triggered": false,
-            "v1": {
-              "pass": true,
-              "note": "全篇核心财务数据与 40+ 项算式（c35–c96）及电话会 $195B–$205B CapEx 倒推 Q4 -$63,047m~-$73,047m（+22.8%~+42.2% QoQ）100% 核验无误；仅 zh-CN 区间本地化出现 $195bn-2050亿美元 / $63,047m-730亿美元 混排格式瑕疵（数值等价，计入 S1.1 扣分）"
-            },
-            "v2": {
-              "pass": true,
-              "note": "所有指引与前瞻表态（2026 CapEx $195B–$205B、2027 显著增加、Q4 第三方算力上量带来短期 Cloud 利润率逆风、2027 TPU 放量）均直接溯源至 transcript:GOOGL-2026-09-30 原文，未披露项（2027 具体数字、$802.1B 承诺与 $130.5B 租赁分年到期表、期初未付设备款等）均诚实声明"
-            },
-            "v3": {
-              "pass": true,
-              "note": "完整命中当期头号主线：剔除 Q3'25 $3.5B 欧盟罚款基数后主业 OpInc 增速由 +29.9% 降至 +16.8%（低于营收 +24.7%）、Cloud 翻倍贡献 80.5% 增量利润但面临 Q4 第三方算力利润率逆风、FCF 于 Q2 2026 转负并于 Q3 扩至 -$9.07B，叠加电话会 $195B–$205B 指引倒推出 Q4 -$63.0B~-$73.0B 资本开支峰值迫使暂停回购并转入 $115.8B 外部股债融资"
+          "reviews": [
+            {
+              "reviewId": "rev_v002_cfa_content",
+              "judgeName": "买方资深分析师 (CFA/CPA)",
+              "judgeModel": "antigravity-buy-side-cfa-judge",
+              "judgeRole": "buy-side-cfa",
+              "evaluatedAt": "2026-12-02T01:34:30Z",
+              "contentReview": {
+                "veto": {
+                  "triggered": false,
+                  "v1": {
+                    "pass": true,
+                    "note": "全篇核心财务数据与 40+ 项算式（c35–c96）及电话会 $195B–$205B CapEx 倒推 Q4 -$63,047m~-$73,047m（+22.8%~+42.2% QoQ）100% 核验无误；仅 zh-CN 区间本地化出现 $195bn-2050亿美元 / $63,047m-730亿美元 混排格式瑕疵（数值等价，计入 S1.1 扣分）"
+                  },
+                  "v2": {
+                    "pass": true,
+                    "note": "所有指引与前瞻表态（2026 CapEx $195B–$205B、2027 显著增加、Q4 第三方算力上量带来短期 Cloud 利润率逆风、2027 TPU 放量）均直接溯源至 transcript:GOOGL-2026-09-30 原文，未披露项（2027 具体数字、$802.1B 承诺与 $130.5B 租赁分年到期表、期初未付设备款等）均诚实声明"
+                  },
+                  "v3": {
+                    "pass": true,
+                    "note": "完整命中当期头号主线：剔除 Q3'25 $3.5B 欧盟罚款基数后主业 OpInc 增速由 +29.9% 降至 +16.8%（低于营收 +24.7%）、Cloud 翻倍贡献 80.5% 增量利润但面临 Q4 第三方算力利润率逆风、FCF 于 Q2 2026 转负并于 Q3 扩至 -$9.07B，叠加电话会 $195B–$205B 指引倒推出 Q4 -$63.0B~-$73.0B 资本开支峰值迫使暂停回购并转入 $115.8B 外部股债融资"
+                  }
+                },
+                "totalScore": 94,
+                "grade": "S",
+                "deltaFromPrev": 0,
+                "dimensions": {
+                  "D1": {
+                    "score": 19,
+                    "max": 20
+                  },
+                  "D2": {
+                    "score": 24,
+                    "max": 25
+                  },
+                  "D3": {
+                    "score": 25,
+                    "max": 25
+                  },
+                  "D4": {
+                    "score": 12,
+                    "max": 15
+                  },
+                  "D5": {
+                    "score": 14,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "S1.1",
+                    "score": 5,
+                    "delta": 0,
+                    "rootCause": "RC-5",
+                    "evidence": "核心数字、c35–c96 算式与电话会 $195B–$205B 指引推导完全准确，并修复 v1 中 $2.0B 折算 20.0亿 的舍入失真；但 zh-CN 本地化因 localization.ts:140 range 正则仅匹配单侧导致出现 \"$195bn-2050亿美元\"、\"$195 billion 至 2050亿美元\"、\"$63,047m-730亿美元\" 中英混排格式瑕疵，扣 1 分。"
+                  },
+                  {
+                    "id": "S1.2",
+                    "score": 5,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "单季 Q3、前9个月 9M、TTM FCF（197亿美元）、Q4'25–Q3'26 四季度序列、Q3 利息（38.7亿美元）及优先股股息（11.9亿美元）年化口径严谨区分，且主动提示 Q1 2026 起 RPO 纳入 ≤1 年合同导致 5677亿美元 与前期不可比。"
+                  },
+                  {
+                    "id": "S1.3",
+                    "score": 5,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "严守 GAAP 与 Non-GAAP/调节口径界限：明确定义 FCF（OCF 减购置物业及设备）、拆解 Q3'25 $3.5B 与 Q3'26 $1.0B 监管罚款对 OpInc 增速调节（+29.9% vs +16.8%）、剥离 9M 1273亿美元 / Q3 -86.6亿美元 非现金权益公允价值波动，并量化 Q3 86.3亿美元 SBC 与 55.4亿美元 递延所得税（占 Q3 OCF 33.5%）及 9M 331亿美元 递延税调节。"
+                  },
+                  {
+                    "id": "S1.4",
+                    "score": 4,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "诚实声明全部未披露边界：无逐年资本计划与 2027 CapEx 数字、无 $802.1B 承诺与 $130.5B 未起租租赁分年到期表、无期初未付设备款余额、未披露 $3.76B 合伙人股权出售所资助项目、无先行 10-Q 文本及公开行业研究报告。"
+                  },
+                  {
+                    "id": "S2.1",
+                    "score": 7,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "精准识别四组买方反直觉张力：① 剔除 Q3'25 $3.5B 罚款基数后营业利润增长 16.8% 低于营收 24.7%；② 9M OCF 虽增 13.2%，但单季 FCF 已在 Q2 2026 跌破零轴至 -58.5亿美元、Q3 扩至 -90.7亿美元；③ Cloud 36.2% 利润率混入 TPU 硬件与 Wiz 并表且 Q4 将承压于第三方算力成本；④ CapEx 达折旧费用的 6.0 倍，折旧滞后掩盖未来利润表成本。"
+                  },
+                  {
+                    "id": "S2.2",
+                    "score": 6,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "全面拆解盈利与现金含金量：指出 9M 税前利润 2485亿美元 中 51.2%（1273亿美元）来自非现金权益投资收益、Q3 转为 -86.6亿美元 亏损致 EPS 降至 2.12美元；揭示 Q3 OCF 中 SBC+递延税占比 33.5%、9M 递延税贡献 331亿美元 且 DTL 跃升至 278亿美元；剥离 Q3 9.67亿美元 利息、2.98亿美元 优先股股息，以及 $5.2B 欧盟 Android 现金罚款与利润表计提的跨期错位。"
+                  },
+                  {
+                    "id": "S2.3",
+                    "score": 6,
+                    "delta": 1,
+                    "rootCause": null,
+                    "evidence": "较 v1 补齐核心指引压力测算：直接融合 Q3 电话会 $195B–$205B 全年 CapEx 指引与“2027 年继续显著增加”表述，扣除 9M 1320亿美元（仅占区间下限 67.7%）倒推出 Q4 隐含 CapEx 达 -630亿美元 至 -730亿美元（环比 Q3 +22.8%~+42.2%），结合固定 vs $1.8B 浮动美元票据利率与 filingImpact 500bps Cloud 利润率敏感度完成前瞻压力校验。"
+                  },
+                  {
+                    "id": "S2.4",
+                    "score": 5,
+                    "delta": -1,
+                    "rootCause": "RC-1",
+                    "evidence": "新增挖出 $31.9B VIE 未来融资承诺（含私营公司 $20B + Crux AI $10B）、$135.2B 非上市股权（累计上调 $88.8B）、$27.8B 递延所得税负债、$6.90B NCI / $825M 可赎回 NCI、Waymo $10B 未提取循环贷款及 GFiber $1.5B/$2.0B/49.99% 停折旧条款；但正文漏提 v1 已覆盖的 4 项重大附注风险（$145.3B 未投产在建工程、$213.4B 12 个月内到期采购承诺 [仅留存于 filingImpact]、$48.0B 信用衍生品数据中心兜底、$27.6B 剩余 ATM 额度与 $13.8B 短期应计罚款），扣 1 分。"
+                  },
+                  {
+                    "id": "S3.1",
+                    "score": 7,
+                    "delta": 1,
+                    "rootCause": null,
+                    "evidence": "补齐 v1 缺失的去年同期法律费用基数效应（Services 去年含 $3.5B 欧盟广告技术罚款，剔除后主业 OpInc 增速降至 +16.8%，当期另含 $1.0B DMA 罚款）；完整穿透 Search（+8% 点击 / +4% CPC）、YouTube（+9.2%）、订阅与设备（$12.9B→$14.3B）及 Cloud 翻倍（80.5% 利润增量 + 电话会第三方算力利润率逆风与 TPU/Wiz 硬件并购结构）的利润表因果链。"
+                  },
+                  {
+                    "id": "S3.2",
+                    "score": 7,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "完整构建三表资金闭环：季度与 9M 盈利 → OCF 营运资金吸收（应收 $10.8B / 存货 $11.0B / 其他资产 $17.8B / $5.2B 罚款现金流出 / 递延税与 SBC 非现金调节） → CapEx 与 $35.9B 应付未付设备款 → FCF 在 Q2 转负并在 Q3 扩至 -$9.07B → 暂停回购（$0）并转为 $115.8B 外部筹资（普通股 $42.9B / 优先股 $19.1B / 净债务 $85.2B） → 净物业 $372.8B、长期债务 $125.1B、受限 SpaceX 后的 $265.1B 现金缓冲与 $802.1B/$130.5B/$31.9B 表外索偿，且保留正反反证。"
+                  },
+                  {
+                    "id": "S3.3",
+                    "score": 6,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "全篇聚焦跨期边际变化与假设重估，无公司基础介绍废话；versus-prior 通过 5 行假设状态对比表清晰揭示“自筹假设于 Q2 2026 失效”与“RPO 因 Q1 2026 纳入口径变更及 Crux AI $16.8B 而不可比”的修正过程。"
+                  },
+                  {
+                    "id": "S3.4",
+                    "score": 5,
+                    "delta": 1,
+                    "rootCause": null,
+                    "evidence": "补齐 v1 缺失并升级为 7 条带精确阈值与证伪条件的下期核验清单：Q4 CapEx 对照隐含 $63.0B–$73.0B 与 2027 披露；$22.0B 9M 折旧对 $372.8B 净物业爬坡；第三方算力上量后 Cloud 36.2% vs 三十出头守位；$567.7B RPO 24 个月转化与 Crux AI $16.8B；FY26 10-K $802.1B/$130.5B 到期分布；19M 6.25% 优先股 $298M 股息与股本摊薄；$967M/$3.87B 年化利息与资本化利息走势。"
+                  },
+                  {
+                    "id": "S4.1",
+                    "score": 5,
+                    "delta": -1,
+                    "rootCause": "RC-5",
+                    "evidence": "正文标题一句话切中“以外部资本为 AI 建设融资”，30 秒倒金字塔导语直接给出“持有但重估估值框架”结论与关键算术锚点；但 API reportBundle.highlights 第 3 条要点（\"Capex range $195-205bn · Q4 must absorb $63.0-73.0bn as 2027 rises further\"）在中文化卡片中漏译为纯英文，扣 1 分。"
+                  },
+                  {
+                    "id": "S4.2",
+                    "score": 4,
+                    "delta": -1,
+                    "rootCause": "RC-4",
+                    "evidence": "整体分析行文冷峻克制、无典型 AI 套话；但 summary 与 versus-prior 中直接露出\"随本文件交付的冻结预期区块为空\"、\"本工作区未编制此前的 10-Q 或 10-K\"、\"本工作区较早的解读\"、\"我先前的基准低估了\"等内部流水线/第一人称工作区术语（叠加未本地化的 $195bn/$63,047m），削弱买方研究机构成稿感，扣 1 分。"
+                  },
+                  {
+                    "id": "S4.3",
+                    "score": 3,
+                    "delta": 0,
+                    "rootCause": "RC-4",
+                    "evidence": "P0.3 SVG 碰撞修复实测见效：两张 SVG 图表（Services vs Cloud 营收、Q4'25–Q3'26 季度 OCF vs 负值 CapEx）8 组中文标签分布于零轴上下与错位柱顶，完全无遮挡或越界，配合 4 张核心指标卡与 5 行假设状态表；但 highlights 板块删除了 v1 的季度核心财务同比对比表（缺少带 YoY% 列的营收/利润/EPS 总览表），扣 1 分。"
+                  },
+                  {
+                    "id": "S5.1",
+                    "score": 5,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "HTML 正文嵌入 216 处 data-ref 溯源锚点（153 个独立已验算 f*/c* 事实与算式节点）、8 处含原文链接的 data-source 标签（其中 2 处直接链接 transcript:GOOGL-2026-09-30 纪要页面），以及 reportBundle.sources 完整列示 10-Q、8-K 与 TRANSCRIPT（incorporatedInVersion: 2）。"
+                  },
+                  {
+                    "id": "S5.2",
+                    "score": 4,
+                    "delta": -1,
+                    "rootCause": "RC-1",
+                    "evidence": "高保真保留 $45.0B 长期固定利率美元票据 vs $1.8B/A$2.3B 季度重设浮动票据、19M 6.25% 强制可转优先股、$16.2B 能源担保（至 2049 年 1 月）与 $6.6B TPU 回购担保、Waymo $5.0B SOFR+5.25% 2032 独立贷款 + $10B 循环额度、GFiber $1.5B 现金/$2.0B 票据/49.99% 股权、Wiz $29.5B（77.1% 商誉）与 $31.9B VIE 拆解；但演化重写中丢失了 v1 保留的 Series A/B 分系列转股比例（2.2520–2.8160 / 2.2740–2.8420）、$1.0B Capped Call 上限行权价（$532.67/$527.80）及 $27.6B ATM 剩余额度，扣 1 分。"
+                  },
+                  {
+                    "id": "S5.3",
+                    "score": 5,
+                    "delta": 1,
+                    "rootCause": null,
+                    "evidence": "彻底修复 v1 详情端点缺失传导链的缺陷：线上 artifact.filingImpact 完整交付 7 条深度结构化 investmentChains（其中 3 条直接引用 transcript:GOOGL-2026-09-30）及 c35–c96 完整算式溯源、反证、验证窗口与 missingInputs，同步完成 filingImpactTranslations（zh-CN）、cache-control: private, no-cache 生效及下游 valuation 主题指纹订阅。"
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "RC-5",
+                    "targetSubItems": [
+                      "S1.1",
+                      "S4.1",
+                      "S4.2"
+                    ],
+                    "suggestion": "修复多币种区间本地化与翻译校验对复合范围字符的兼容性：① 在 artifact-runtime/localization.ts 识别 $195bn-$205bn / $63,047m-$73,047m 两侧带独立单位的区间并分别做中文金额转换（杜绝 $195bn-2050亿美元、$63,047m-730亿美元）；② 在 translation-runtime.ts / proseFigures 支持带连字符共用单位的短语如 $195-205bn、$63.0-73.0bn，防止 highlights 卡片要点被翻译质检误拒而回退为英文。",
+                    "targetFiles": [
+                      "src/foundation/publishing/artifact-runtime/localization.ts",
+                      "src/foundation/publishing/translation-runtime.ts",
+                      "src/lib/findings-runtime.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "RC-4",
+                    "targetSubItems": [
+                      "S4.2",
+                      "S4.3"
+                    ],
+                    "suggestion": "收敛定期财报撰稿与审校规范中的表达与版式要求：① 明确禁止正文出现“冻结预期区块”“本工作区”“我先前的基准”等内部系统术语与第一人称工作区视角，改为买方披露边界表述；② 要求 10-Q/10-K/20-F 定期报告在 highlights 板块稳定保留一张带同比/变动列的核心财务指标对比表，避免增量演化时丢失主表概览。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts",
+                      "src/agents/company/earnings/semantic-audit.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "RC-1",
+                    "targetSubItems": [
+                      "S2.4",
+                      "S5.2"
+                    ],
+                    "suggestion": "强化 Living Topic 增量演化时的“高重要性附注条款守恒”与网页纪要清洗：① 在将电话会等新信源并入已有定期报告的 Prompt 与起始上下文中，明确要求保留已核实的高重要性在建工程（CIP）、12 个月承诺壁垒、衍生品兜底与优先股/Capped Call/ATM 稀释量化条款，避免新内容挤占高价值附注细节；② 在 WebTranscriptProvider 提取后剥离媒体站首尾股票导航栏与广告噪音（如 Motley Fool 页头约 1,200 字符），提升上下文信噪比。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts",
+                      "src/agents/company/earnings/start.ts",
+                      "src/agents/company/earnings/transcripts/web-transcript.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": {
+                  "outcome": "TIE",
+                  "summary": "基本面深度、电话会指引压力测算与下游传导链显著胜出（D3 达 25/25 满分，S2.3/S3.1/S3.4/S5.3 均提至满分，SVG 中文标签零重叠），但因 zh-CN 金额区间本地化 bug（$195bn-2050亿美元）、第 3 条卡片要点漏译、正文泄露“冻结预期区块/本工作区”内部术语及演化重写丢失部分高重要性附注条款，净分持平 94/100（S 级）。"
+                }
+              },
+              "visualReview": null
             }
-          },
-          "totalScore": 94,
-          "grade": "S",
-          "deltaFromPrev": 0,
-          "dimensions": {
-            "D1": {
-              "score": 19,
-              "max": 20
-            },
-            "D2": {
-              "score": 24,
-              "max": 25
-            },
-            "D3": {
-              "score": 25,
-              "max": 25
-            },
-            "D4": {
-              "score": 12,
-              "max": 15
-            },
-            "D5": {
-              "score": 14,
-              "max": 15
-            }
-          },
-          "subItems": [
-            {
-              "id": "S1.1",
-              "score": 5,
-              "delta": 0,
-              "rootCause": "RC-5",
-              "evidence": "核心数字、c35–c96 算式与电话会 $195B–$205B 指引推导完全准确，并修复 v1 中 $2.0B 折算 20.0亿 的舍入失真；但 zh-CN 本地化因 localization.ts:140 range 正则仅匹配单侧导致出现 \"$195bn-2050亿美元\"、\"$195 billion 至 2050亿美元\"、\"$63,047m-730亿美元\" 中英混排格式瑕疵，扣 1 分。"
-            },
-            {
-              "id": "S1.2",
-              "score": 5,
-              "delta": 0,
-              "rootCause": null,
-              "evidence": "单季 Q3、前9个月 9M、TTM FCF（197亿美元）、Q4'25–Q3'26 四季度序列、Q3 利息（38.7亿美元）及优先股股息（11.9亿美元）年化口径严谨区分，且主动提示 Q1 2026 起 RPO 纳入 ≤1 年合同导致 5677亿美元 与前期不可比。"
-            },
-            {
-              "id": "S1.3",
-              "score": 5,
-              "delta": 0,
-              "rootCause": null,
-              "evidence": "严守 GAAP 与 Non-GAAP/调节口径界限：明确定义 FCF（OCF 减购置物业及设备）、拆解 Q3'25 $3.5B 与 Q3'26 $1.0B 监管罚款对 OpInc 增速调节（+29.9% vs +16.8%）、剥离 9M 1273亿美元 / Q3 -86.6亿美元 非现金权益公允价值波动，并量化 Q3 86.3亿美元 SBC 与 55.4亿美元 递延所得税（占 Q3 OCF 33.5%）及 9M 331亿美元 递延税调节。"
-            },
-            {
-              "id": "S1.4",
-              "score": 4,
-              "delta": 0,
-              "rootCause": null,
-              "evidence": "诚实声明全部未披露边界：无逐年资本计划与 2027 CapEx 数字、无 $802.1B 承诺与 $130.5B 未起租租赁分年到期表、无期初未付设备款余额、未披露 $3.76B 合伙人股权出售所资助项目、无先行 10-Q 文本及公开行业研究报告。"
-            },
-            {
-              "id": "S2.1",
-              "score": 7,
-              "delta": 0,
-              "rootCause": null,
-              "evidence": "精准识别四组买方反直觉张力：① 剔除 Q3'25 $3.5B 罚款基数后营业利润增长 16.8% 低于营收 24.7%；② 9M OCF 虽增 13.2%，但单季 FCF 已在 Q2 2026 跌破零轴至 -58.5亿美元、Q3 扩至 -90.7亿美元；③ Cloud 36.2% 利润率混入 TPU 硬件与 Wiz 并表且 Q4 将承压于第三方算力成本；④ CapEx 达折旧费用的 6.0 倍，折旧滞后掩盖未来利润表成本。"
-            },
-            {
-              "id": "S2.2",
-              "score": 6,
-              "delta": 0,
-              "rootCause": null,
-              "evidence": "全面拆解盈利与现金含金量：指出 9M 税前利润 2485亿美元 中 51.2%（1273亿美元）来自非现金权益投资收益、Q3 转为 -86.6亿美元 亏损致 EPS 降至 2.12美元；揭示 Q3 OCF 中 SBC+递延税占比 33.5%、9M 递延税贡献 331亿美元 且 DTL 跃升至 278亿美元；剥离 Q3 9.67亿美元 利息、2.98亿美元 优先股股息，以及 $5.2B 欧盟 Android 现金罚款与利润表计提的跨期错位。"
-            },
-            {
-              "id": "S2.3",
-              "score": 6,
-              "delta": 1,
-              "rootCause": null,
-              "evidence": "较 v1 补齐核心指引压力测算：直接融合 Q3 电话会 $195B–$205B 全年 CapEx 指引与“2027 年继续显著增加”表述，扣除 9M 1320亿美元（仅占区间下限 67.7%）倒推出 Q4 隐含 CapEx 达 -630亿美元 至 -730亿美元（环比 Q3 +22.8%~+42.2%），结合固定 vs $1.8B 浮动美元票据利率与 filingImpact 500bps Cloud 利润率敏感度完成前瞻压力校验。"
-            },
-            {
-              "id": "S2.4",
-              "score": 5,
-              "delta": -1,
-              "rootCause": "RC-1",
-              "evidence": "新增挖出 $31.9B VIE 未来融资承诺（含私营公司 $20B + Crux AI $10B）、$135.2B 非上市股权（累计上调 $88.8B）、$27.8B 递延所得税负债、$6.90B NCI / $825M 可赎回 NCI、Waymo $10B 未提取循环贷款及 GFiber $1.5B/$2.0B/49.99% 停折旧条款；但正文漏提 v1 已覆盖的 4 项重大附注风险（$145.3B 未投产在建工程、$213.4B 12 个月内到期采购承诺 [仅留存于 filingImpact]、$48.0B 信用衍生品数据中心兜底、$27.6B 剩余 ATM 额度与 $13.8B 短期应计罚款），扣 1 分。"
-            },
-            {
-              "id": "S3.1",
-              "score": 7,
-              "delta": 1,
-              "rootCause": null,
-              "evidence": "补齐 v1 缺失的去年同期法律费用基数效应（Services 去年含 $3.5B 欧盟广告技术罚款，剔除后主业 OpInc 增速降至 +16.8%，当期另含 $1.0B DMA 罚款）；完整穿透 Search（+8% 点击 / +4% CPC）、YouTube（+9.2%）、订阅与设备（$12.9B→$14.3B）及 Cloud 翻倍（80.5% 利润增量 + 电话会第三方算力利润率逆风与 TPU/Wiz 硬件并购结构）的利润表因果链。"
-            },
-            {
-              "id": "S3.2",
-              "score": 7,
-              "delta": 0,
-              "rootCause": null,
-              "evidence": "完整构建三表资金闭环：季度与 9M 盈利 → OCF 营运资金吸收（应收 $10.8B / 存货 $11.0B / 其他资产 $17.8B / $5.2B 罚款现金流出 / 递延税与 SBC 非现金调节） → CapEx 与 $35.9B 应付未付设备款 → FCF 在 Q2 转负并在 Q3 扩至 -$9.07B → 暂停回购（$0）并转为 $115.8B 外部筹资（普通股 $42.9B / 优先股 $19.1B / 净债务 $85.2B） → 净物业 $372.8B、长期债务 $125.1B、受限 SpaceX 后的 $265.1B 现金缓冲与 $802.1B/$130.5B/$31.9B 表外索偿，且保留正反反证。"
-            },
-            {
-              "id": "S3.3",
-              "score": 6,
-              "delta": 0,
-              "rootCause": null,
-              "evidence": "全篇聚焦跨期边际变化与假设重估，无公司基础介绍废话；versus-prior 通过 5 行假设状态对比表清晰揭示“自筹假设于 Q2 2026 失效”与“RPO 因 Q1 2026 纳入口径变更及 Crux AI $16.8B 而不可比”的修正过程。"
-            },
-            {
-              "id": "S3.4",
-              "score": 5,
-              "delta": 1,
-              "rootCause": null,
-              "evidence": "补齐 v1 缺失并升级为 7 条带精确阈值与证伪条件的下期核验清单：Q4 CapEx 对照隐含 $63.0B–$73.0B 与 2027 披露；$22.0B 9M 折旧对 $372.8B 净物业爬坡；第三方算力上量后 Cloud 36.2% vs 三十出头守位；$567.7B RPO 24 个月转化与 Crux AI $16.8B；FY26 10-K $802.1B/$130.5B 到期分布；19M 6.25% 优先股 $298M 股息与股本摊薄；$967M/$3.87B 年化利息与资本化利息走势。"
-            },
-            {
-              "id": "S4.1",
-              "score": 5,
-              "delta": -1,
-              "rootCause": "RC-5",
-              "evidence": "正文标题一句话切中“以外部资本为 AI 建设融资”，30 秒倒金字塔导语直接给出“持有但重估估值框架”结论与关键算术锚点；但 API reportBundle.highlights 第 3 条要点（\"Capex range $195-205bn · Q4 must absorb $63.0-73.0bn as 2027 rises further\"）在中文化卡片中漏译为纯英文，扣 1 分。"
-            },
-            {
-              "id": "S4.2",
-              "score": 4,
-              "delta": -1,
-              "rootCause": "RC-4",
-              "evidence": "整体分析行文冷峻克制、无典型 AI 套话；但 summary 与 versus-prior 中直接露出\"随本文件交付的冻结预期区块为空\"、\"本工作区未编制此前的 10-Q 或 10-K\"、\"本工作区较早的解读\"、\"我先前的基准低估了\"等内部流水线/第一人称工作区术语（叠加未本地化的 $195bn/$63,047m），削弱买方研究机构成稿感，扣 1 分。"
-            },
-            {
-              "id": "S4.3",
-              "score": 3,
-              "delta": 0,
-              "rootCause": "RC-4",
-              "evidence": "P0.3 SVG 碰撞修复实测见效：两张 SVG 图表（Services vs Cloud 营收、Q4'25–Q3'26 季度 OCF vs 负值 CapEx）8 组中文标签分布于零轴上下与错位柱顶，完全无遮挡或越界，配合 4 张核心指标卡与 5 行假设状态表；但 highlights 板块删除了 v1 的季度核心财务同比对比表（缺少带 YoY% 列的营收/利润/EPS 总览表），扣 1 分。"
-            },
-            {
-              "id": "S5.1",
-              "score": 5,
-              "delta": 0,
-              "rootCause": null,
-              "evidence": "HTML 正文嵌入 216 处 data-ref 溯源锚点（153 个独立已验算 f*/c* 事实与算式节点）、8 处含原文链接的 data-source 标签（其中 2 处直接链接 transcript:GOOGL-2026-09-30 纪要页面），以及 reportBundle.sources 完整列示 10-Q、8-K 与 TRANSCRIPT（incorporatedInVersion: 2）。"
-            },
-            {
-              "id": "S5.2",
-              "score": 4,
-              "delta": -1,
-              "rootCause": "RC-1",
-              "evidence": "高保真保留 $45.0B 长期固定利率美元票据 vs $1.8B/A$2.3B 季度重设浮动票据、19M 6.25% 强制可转优先股、$16.2B 能源担保（至 2049 年 1 月）与 $6.6B TPU 回购担保、Waymo $5.0B SOFR+5.25% 2032 独立贷款 + $10B 循环额度、GFiber $1.5B 现金/$2.0B 票据/49.99% 股权、Wiz $29.5B（77.1% 商誉）与 $31.9B VIE 拆解；但演化重写中丢失了 v1 保留的 Series A/B 分系列转股比例（2.2520–2.8160 / 2.2740–2.8420）、$1.0B Capped Call 上限行权价（$532.67/$527.80）及 $27.6B ATM 剩余额度，扣 1 分。"
-            },
-            {
-              "id": "S5.3",
-              "score": 5,
-              "delta": 1,
-              "rootCause": null,
-              "evidence": "彻底修复 v1 详情端点缺失传导链的缺陷：线上 artifact.filingImpact 完整交付 7 条深度结构化 investmentChains（其中 3 条直接引用 transcript:GOOGL-2026-09-30）及 c35–c96 完整算式溯源、反证、验证窗口与 missingInputs，同步完成 filingImpactTranslations（zh-CN）、cache-control: private, no-cache 生效及下游 valuation 主题指纹订阅。"
-            }
-          ],
-          "negativeFeedback": [
-            {
-              "priority": 1,
-              "rootCause": "RC-5",
-              "targetSubItems": [
-                "S1.1",
-                "S4.1",
-                "S4.2"
-              ],
-              "suggestion": "修复多币种区间本地化与翻译校验对复合范围字符的兼容性：① 在 artifact-runtime/localization.ts 识别 $195bn-$205bn / $63,047m-$73,047m 两侧带独立单位的区间并分别做中文金额转换（杜绝 $195bn-2050亿美元、$63,047m-730亿美元）；② 在 translation-runtime.ts / proseFigures 支持带连字符共用单位的短语如 $195-205bn、$63.0-73.0bn，防止 highlights 卡片要点被翻译质检误拒而回退为英文。",
-              "targetFiles": [
-                "src/foundation/publishing/artifact-runtime/localization.ts",
-                "src/foundation/publishing/translation-runtime.ts",
-                "src/lib/findings-runtime.ts"
-              ]
-            },
-            {
-              "priority": 2,
-              "rootCause": "RC-4",
-              "targetSubItems": [
-                "S4.2",
-                "S4.3"
-              ],
-              "suggestion": "收敛定期财报撰稿与审校规范中的表达与版式要求：① 明确禁止正文出现“冻结预期区块”“本工作区”“我先前的基准”等内部系统术语与第一人称工作区视角，改为买方披露边界表述；② 要求 10-Q/10-K/20-F 定期报告在 highlights 板块稳定保留一张带同比/变动列的核心财务指标对比表，避免增量演化时丢失主表概览。",
-              "targetFiles": [
-                "src/agents/company/earnings/prompts.ts",
-                "src/agents/company/earnings/semantic-audit.ts"
-              ]
-            },
-            {
-              "priority": 3,
-              "rootCause": "RC-1",
-              "targetSubItems": [
-                "S2.4",
-                "S5.2"
-              ],
-              "suggestion": "强化 Living Topic 增量演化时的“高重要性附注条款守恒”与网页纪要清洗：① 在将电话会等新信源并入已有定期报告的 Prompt 与起始上下文中，明确要求保留已核实的高重要性在建工程（CIP）、12 个月承诺壁垒、衍生品兜底与优先股/Capped Call/ATM 稀释量化条款，避免新内容挤占高价值附注细节；② 在 WebTranscriptProvider 提取后剥离媒体站首尾股票导航栏与广告噪音（如 Motley Fool 页头约 1,200 字符），提升上下文信噪比。",
-              "targetFiles": [
-                "src/agents/company/earnings/prompts.ts",
-                "src/agents/company/earnings/start.ts",
-                "src/agents/company/earnings/transcripts/web-transcript.ts"
-              ]
-            }
-          ],
-          "pairwiseVsPrev": {
-            "outcome": "TIE",
-            "summary": "基本面深度、电话会指引压力测算与下游传导链显著胜出（D3 达 25/25 满分，S2.3/S3.1/S3.4/S5.3 均提至满分，SVG 中文标签零重叠），但因 zh-CN 金额区间本地化 bug（$195bn-2050亿美元）、第 3 条卡片要点漏译、正文泄露“冻结预期区块/本工作区”内部术语及演化重写丢失部分高重要性附注条款，净分持平 94/100（S 级）。"
-          },
-          "visualReview": null
+          ]
         },
         {
           "versionId": "eval_googl_10q_2026q3_v003",
@@ -961,443 +991,511 @@
           "goal": "实施三阶段前端可视化与信息层级重构（Phase 1：四层结构与 focus-grid/progress-row/disclosure-list 渐进披露 + 反长文本墙 qa 门禁；Phase 2：lens 新增 diverging_bar/stacked_bar/waterfall 与分类标签本地化；Phase 3：iOS 原生跳转条、传导链 Bottom Sheet 与样式同步）并完成双轨 Benchmark 测评",
           "gitCommit": "4220bfb2",
           "generatorModel": "filing-composer (periodic rewrite v6, 114 turns) + artifact-i18n-zh-CN (translate.v12)",
-          "judgeModel": "antigravity-buy-side-cfa-judge",
           "rawArticle": {
             "format": "html",
             "content": "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><style>\nbody{font-family:-apple-system,\"PingFang SC\",\"Noto Sans SC\",sans-serif;max-width:760px;margin:20px auto;padding:0 16px;line-height:1.7;color:#13231f;background:#fff}\narticle>section+section{border-top:1px solid #e9efea;padding-top:20px;margin-top:24px}\n[data-pattern=\"metrics\"]{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;border-top:1px solid #dbe3dd;border-bottom:1px solid #dbe3dd;padding:12px 0;margin:12px 0}\n[data-pattern=\"metrics\"] dt{font-size:12px;color:#55685f}[data-pattern=\"metrics\"] dd{margin:0;font-size:12px;color:#55685f}[data-pattern=\"metrics\"] dt+dd{font-size:19px;font-weight:600;color:#13231f}\n[data-pattern=\"focus-grid\"]{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin:12px 0}\n[data-slot=\"accordion-item\"]{border-bottom:1px solid #e9efea;padding:8px 0}\n[data-slot=\"accordion-trigger\"]{display:flex;justify-content:space-between;gap:12px;width:100%;font-weight:600;text-align:left;background:none;border:0;padding:4px 0}\n[data-slot=\"accordion-trigger\"] small{color:#55685f;font-weight:500}\n[data-slot=\"accordion-content\"][hidden]{display:block;color:#55685f;font-size:14px}\ntable{width:100%;border-collapse:collapse;font-size:14px;margin:10px 0}th,td{padding:6px 8px;border-bottom:1px solid #e9efea}th:not(:first-child),td:not(:first-child){text-align:right}\nfigure svg{width:100%;height:auto}\n</style></head><body><article data-artifact=\"filing-report\" data-ticker=\"GOOGL\" data-subject=\"earnings:2026-09-30\" data-version=\"6\" lang=\"zh-CN\"><section data-block=\"summary\" data-state=\"passed\" data-sources=\"f0b5245be4c2ebb c57 c59 c53 c54 c25 c65 c41 c42 c15 c66 c21 c77 f166a3cae4a51e9 c64 f137aca95fbba2c f1ee843d8a27a99 c73 c43 c74 f0d4f01aa815c1f c68 f0f3ce7dfe451c5 f078a59195157a4 f1c0a79a4c0f059 f16708bede32a3c f12a6e317afa45f\"><h2>资本开支使自由现金流为负，而外部资本增加了现金</h2> <p>我们维持持有评级：9月季度经营引擎再度增强，营收为 <data value=\"127577\" data-ref=\"f0b5245be4c2ebb\">1276亿美元</data>，增长 <data value=\"24.652648857796102\" data-ref=\"c57\">24.7%</data>，营业利润率为 <data value=\"31.805105936022947\" data-ref=\"c59\">31.8%</data>，但前9个月自由现金流降至 <data value=\"-4804000000\" data-ref=\"c53\">-48.0亿美元</data>，去年同期为 <data value=\"48715000000\" data-ref=\"c54\">+487亿美元</data>。资本开支现已吞噬全部经营现金流，新债务、普通股和优先股的净收益合计 <data value=\"147155000000\" data-ref=\"c25\">1472亿美元</data>，这提升了现金及有价证券，而非填补资金缺口；因此每股价值取决于营业利润增长和资本开支最终的正常化，而非自由现金流收益率。</p> <dl data-pattern=\"metrics\"> <div><dt>营收</dt><dd><data value=\"127577\" data-ref=\"f0b5245be4c2ebb\">1276亿美元</data></dd><dd>同比 +<data value=\"24.652648857796102\" data-ref=\"c57\">24.7%</data></dd></div> <div><dt>营业利润率</dt><dd><data value=\"31.805105936022947\" data-ref=\"c59\">31.8%</data></dd><dd>同比 +<data value=\"1.292921776407524\" data-ref=\"c65\">1.29pp</data></dd></div> <div><dt>自由现金流</dt><dd><data value=\"-9065000000\" data-ref=\"c41\">-90.7亿美元</data></dd><dd>对比去年同期的 <data value=\"24461000000\" data-ref=\"c42\">+245亿美元</data></dd></div> <div><dt>云业务营业利润率</dt><dd><data value=\"36.21413917743983\" data-ref=\"c15\">36.2%</data></dd><dd>同比 +<data value=\"12.502322854948577\" data-ref=\"c66\">12.5pp</data></dd></div> </dl> <div data-pattern=\"focus-grid\"> <div><h3>改善之处</h3><ul> <li>云业务利润率从 23.7% 升至 36.2%，在 <data value=\"9348000000\" data-ref=\"c77\">93.5亿美元</data> 的营业利润增量中贡献了 <data value=\"80.5198973042362\" data-ref=\"c21\">80.5%</data>。</li> <li>Google Services 营业利润升至 <data value=\"39157\" data-ref=\"f166a3cae4a51e9\">392亿美元</data>，Services 营收增长 <data value=\"10.62583283554657\" data-ref=\"c64\">10.6%</data> 至 <data value=\"96302\" data-ref=\"f137aca95fbba2c\">963亿美元</data>。</li> <li>现金及有价证券达到 <data value=\"265098\" data-ref=\"f1ee843d8a27a99\">2651亿美元</data>，较年末增长 <data value=\"108.99694898417728\" data-ref=\"c73\">109.0%</data>。</li> </ul></div> <div><h3>压制投资逻辑的因素</h3><ul> <li>第3季度资本开支为 <data value=\"51355000000\" data-ref=\"c43\">514亿美元</data>，自由现金流为 <data value=\"-9065000000\" data-ref=\"c41\">-90.7亿美元</data>；前9个月资本开支相当于经营现金流的 <data value=\"103.7782444218987\" data-ref=\"c74\">103.8%</data>。</li> <li>摊薄每股收益为 <data value=\"2.12\" data-ref=\"f0d4f01aa815c1f\">2.12美元</data>，<data value=\"-26.132404181184672\" data-ref=\"c68\">-26.1%</data>；2026 年第3季度有价证券及其他权益证券的净未实现亏损为 <data value=\"-12436\" data-ref=\"f0f3ce7dfe451c5\">-124亿美元</data>。</li> <li>前9个月融资筹集债务收益 <data value=\"85222\" data-ref=\"f078a59195157a4\">852亿美元</data>、优先股 <data value=\"19063\" data-ref=\"f1c0a79a4c0f059\">191亿美元</data>，第3季度利息费用为 <data value=\"967\" data-ref=\"f16708bede32a3c\">9.67亿美元</data>，去年同期为 <data value=\"143\" data-ref=\"f12a6e317afa45f\">1.43亿美元</data>。</li> </ul></div> </div></section><section data-block=\"highlights\" data-state=\"passed\" data-sources=\"f047aa51229dd77 f0b5245be4c2ebb c57 f00264fbfd1bc2e f137aca95fbba2c c64 f0d2e0e05dbc78f f1169849bcab09f c14 f1967d2d549f7cb f1b0fa61c600cff c58 c60 c59 c65 c16 c15 c66 f02e5e1ed9201e5 f1d3590ac9362c3 c67 f1690b5dbebaac8 f0d4f01aa815c1f c68 c42 c41 c17 c18 f0f80485a2f85c7 f09b034345024ff f0589006a5548a2 c22\"><h2>云业务现已承载营业利润增量的五分之四</h2> <div data-slot=\"table-container\" data-pattern=\"compare\"> <table data-slot=\"table\"> <thead data-slot=\"table-header\"><tr data-slot=\"table-row\"><th data-slot=\"table-head\" data-sort>第3季度，除特别注明外单位为百万美元</th><th data-slot=\"table-head\" data-sort>Q3 FY2025</th><th data-slot=\"table-head\" data-sort>Q3 FY2026</th><th data-slot=\"table-head\" data-sort>变动</th></tr></thead> <tbody> <tr data-slot=\"table-row\"><td data-slot=\"table-cell\">总营收</td><td data-slot=\"table-cell\"><data value=\"102346\" data-ref=\"f047aa51229dd77\">102,346</data></td><td data-slot=\"table-cell\"><data value=\"127577\" data-ref=\"f0b5245be4c2ebb\">127,577</data></td><td data-slot=\"table-cell\"><data value=\"24.652648857796102\" data-ref=\"c57\">+24.7%</data></td></tr> <tr data-slot=\"table-row\"><td data-slot=\"table-cell\">Google Services 营收</td><td data-slot=\"table-cell\"><data value=\"87052\" data-ref=\"f00264fbfd1bc2e\">87,052</data></td><td data-slot=\"table-cell\"><data value=\"96302\" data-ref=\"f137aca95fbba2c\">96,302</data></td><td data-slot=\"table-cell\"><data value=\"10.62583283554657\" data-ref=\"c64\">+10.6%</data></td></tr> <tr data-slot=\"table-row\"><td data-slot=\"table-cell\">Google Cloud 营收</td><td data-slot=\"table-cell\"><data value=\"15157\" data-ref=\"f0d2e0e05dbc78f\">15,157</data></td><td data-slot=\"table-cell\"><data value=\"30709\" data-ref=\"f1169849bcab09f\">30,709</data></td><td data-slot=\"table-cell\"><data value=\"102.60605660750808\" data-ref=\"c14\">+102.6%</data></td></tr> <tr data-slot=\"table-row\"><td data-slot=\"table-cell\">营业利润</td><td data-slot=\"table-cell\"><data value=\"31228\" data-ref=\"f1967d2d549f7cb\">31,228</data></td><td data-slot=\"table-cell\"><data value=\"40576\" data-ref=\"f1b0fa61c600cff\">40,576</data></td><td data-slot=\"table-cell\"><data value=\"29.934674010503393\" data-ref=\"c58\">+29.9%</data></td></tr> <tr data-slot=\"table-row\"><td data-slot=\"table-cell\">营业利润率</td><td data-slot=\"table-cell\"><data value=\"30.512184159615423\" data-ref=\"c60\">30.5%</data></td><td data-slot=\"table-cell\"><data value=\"31.805105936022947\" data-ref=\"c59\">31.8%</data></td><td data-slot=\"table-cell\"><data value=\"1.292921776407524\" data-ref=\"c65\">+1.29pp</data></td></tr> <tr data-slot=\"table-row\"><td data-slot=\"table-cell\">Google Cloud 营业利润率</td><td data-slot=\"table-cell\"><data value=\"23.71181632249126\" data-ref=\"c16\">23.7%</data></td><td data-slot=\"table-cell\"><data value=\"36.21413917743983\" data-ref=\"c15\">36.2%</data></td><td data-slot=\"table-cell\"><data value=\"12.502322854948577\" data-ref=\"c66\">+12.5pp</data></td></tr> <tr data-slot=\"table-row\"><td data-slot=\"table-cell\">净利润</td><td data-slot=\"table-cell\"><data value=\"34979\" data-ref=\"f02e5e1ed9201e5\">34,979</data></td><td data-slot=\"table-cell\"><data value=\"26468\" data-ref=\"f1d3590ac9362c3\">26,468</data></td><td data-slot=\"table-cell\"><data value=\"-24.33174190228423\" data-ref=\"c67\">-24.3%</data></td></tr> <tr data-slot=\"table-row\"><td data-slot=\"table-cell\">摊薄每股收益（美元）</td><td data-slot=\"table-cell\"><data value=\"2.87\" data-ref=\"f1690b5dbebaac8\">2.87美元</data></td><td data-slot=\"table-cell\"><data value=\"2.12\" data-ref=\"f0d4f01aa815c1f\">2.12美元</data></td><td data-slot=\"table-cell\"><data value=\"-26.132404181184672\" data-ref=\"c68\">-26.1%</data></td></tr> <tr data-slot=\"table-row\"><td data-slot=\"table-cell\">自由现金流</td><td data-slot=\"table-cell\"><data value=\"24461000000\" data-ref=\"c42\">24,461</data></td><td data-slot=\"table-cell\"><data value=\"-9065000000\" data-ref=\"c41\">-9,065</data></td><td data-slot=\"table-cell\">n.m.</td></tr> </tbody> </table> </div> <div data-pattern=\"figure-note\"> <figure data-chart=\"seg-op-income\" data-slot=\"chart\"><svg class=\"lens-svg\" data-still=\"\" xmlns=\"http://www.w3.org/2000/svg\" width=\"720\" height=\"302\" viewBox=\"0 0 720 302\" role=\"img\" aria-label=\"Q3 各业务分部营业利润，FY2025 对比 FY2026（百万美元）：Google Services 335亿美元/392亿美元；Google Cloud 35.9亿美元/111亿美元；Other Bets −14.3亿美元/−20.5亿美元；Alphabet 层面活动 −44.7亿美元/−76.5亿美元。\"><style>.lens-svg{font-family:var(--sans,system-ui,sans-serif);font-variant-numeric:tabular-nums;overflow:visible}.lens-svg text{fill:var(--muted-foreground);font-size:12px}.title{fill:var(--foreground);font-size:15px;font-weight:650;letter-spacing:-.005em}.sub{font-size:12.5px}.legend{font-size:12px}.tick{font-size:11.5px;fill:var(--faint)}.grid{stroke:var(--border);stroke-opacity:.7;shape-rendering:crispEdges}.zero{stroke:var(--muted-foreground);stroke-opacity:.55;shape-rendering:crispEdges}.band{fill:var(--foreground);fill-opacity:.05}.band-label{font-size:10.5px;fill:var(--faint)}.bar{transition:opacity .25s;transform-box:fill-box;transform-origin:bottom;animation:lens-grow .6s cubic-bezier(.22,1,.36,1) both;animation-delay:var(--d,0ms)}.bar.missing{fill:var(--hairline)}.col:not([data-focus]) .bar{opacity:.5}.lens-svg[data-solo] .col:not([data-focus]) .bar,.bar.context{opacity:1;fill:color-mix(in srgb,var(--muted-foreground) 38%,var(--background))}.lens-svg[data-solo][data-hover] .col[data-hot]:not([data-focus]) .bar{fill:color-mix(in srgb,var(--muted-foreground) 62%,var(--background))}.line.context{stroke:color-mix(in srgb,var(--muted-foreground) 50%,var(--background));stroke-width:1.4}.swatch.context{fill:color-mix(in srgb,var(--muted-foreground) 38%,var(--background))}.dot.context{fill:color-mix(in srgb,var(--muted-foreground) 50%,var(--background))}.lens-svg[data-hover] .col:not([data-hot]) .bar{opacity:.4}.col[data-hot] .bar{opacity:1}.connector{stroke:var(--border);stroke-dasharray:2 3}.line{fill:none;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;animation:lens-fade .6s ease both}.area-fill{fill-opacity:.16;animation:lens-fade .6s ease both}.area-fill.stacked{fill-opacity:.78;stroke:var(--background);stroke-width:1;animation-delay:var(--d,0ms)}.dot{transition:opacity .25s;opacity:.85}.val{fill:var(--foreground);font-size:12px;font-weight:600;opacity:0;transition:opacity .2s;paint-order:stroke;stroke:var(--background);stroke-width:3px;stroke-linejoin:round}.val[data-show]{opacity:1}.lens-svg[data-labels=all] .val{opacity:1;font-weight:500}.lens-svg[data-labels=all] .val:not([data-show]){fill:var(--muted-foreground)}.lens-svg[data-labels=all] .val[data-show]{font-weight:650}.rule{stroke-width:1.2;stroke-dasharray:5 4}.rule-band{fill-opacity:.12}.rule-label{font-size:10.5px;font-weight:600;fill:var(--foreground);paint-order:stroke;stroke:var(--background);stroke-width:3px}.leader{stroke:var(--muted-foreground);stroke-width:1}.ann{fill:var(--foreground);font-size:12px;font-weight:600;paint-order:stroke;stroke:var(--background);stroke-width:4px;stroke-linejoin:round}.period{fill:var(--muted-foreground);font-size:12px}.period.current{fill:var(--foreground);font-weight:600}.note{fill:var(--faint);font-size:11.5px}.note.current{fill:var(--foreground)}.hit{fill:transparent}@keyframes lens-grow{from{transform:scaleY(.001)}}@keyframes lens-fade{from{opacity:0}}.lens-svg[data-still] .bar,.lens-svg[data-still] .line,.lens-svg[data-still] .area-fill{animation:none}@media (prefers-reduced-motion:reduce){.bar,.line,.area-fill{animation:none}}</style><text class=\"title\" x=\"0\" y=\"19\" text-anchor=\"start\">Q3 各业务分部营业利润，FY2025 对比 FY2026（百万美元）</text><rect class=\"swatch\" x=\"0\" y=\"39\" width=\"8\" height=\"8\" rx=\"2\" fill=\"var(--biz-3)\"/><text class=\"legend\" x=\"13\" y=\"47\" text-anchor=\"start\">Q3 FY2025</text><rect class=\"swatch\" x=\"81.6\" y=\"39\" width=\"8\" height=\"8\" rx=\"2\" fill=\"var(--biz-4)\"/><text class=\"legend\" x=\"94.6\" y=\"47\" text-anchor=\"start\">Q3 FY2026</text><text class=\"tick\" x=\"56.2\" y=\"228.39\" text-anchor=\"end\">0美元</text><line class=\"grid\" x1=\"62.2\" x2=\"718\" y1=\"148.84\" y2=\"148.84\"/><text class=\"tick\" x=\"56.2\" y=\"152.34\" text-anchor=\"end\">200亿美元</text><line class=\"zero\" x1=\"62.2\" x2=\"718\" y1=\"224.89\" y2=\"224.89\"/><g class=\"col\" data-col=\"0\" data-focus=\"\"><rect x=\"102.68\" y=\"97.41\" width=\"40\" height=\"127.48\" rx=\"1.5\" class=\"bar\" fill=\"var(--biz-3)\" style=\"--d:0ms\"/><rect x=\"145.68\" y=\"76\" width=\"40\" height=\"148.89\" rx=\"1.5\" class=\"bar\" fill=\"var(--biz-4)\" style=\"--d:0ms\"/></g><g class=\"col\" data-col=\"1\" data-focus=\"\"><rect x=\"266.63\" y=\"211.23\" width=\"40\" height=\"13.67\" rx=\"1.5\" class=\"bar\" fill=\"var(--biz-3)\" style=\"--d:50ms\"/><rect x=\"309.63\" y=\"182.61\" width=\"40\" height=\"42.29\" rx=\"1.5\" class=\"bar\" fill=\"var(--biz-4)\" style=\"--d:50ms\"/></g><g class=\"col\" data-col=\"2\" data-focus=\"\"><rect x=\"430.57\" y=\"224.89\" width=\"40\" height=\"5.42\" rx=\"1.5\" class=\"bar\" fill=\"var(--loss)\" style=\"--d:100ms\"/><rect x=\"473.57\" y=\"224.89\" width=\"40\" height=\"7.78\" rx=\"1.5\" class=\"bar\" fill=\"var(--loss)\" style=\"--d:100ms\"/></g><g class=\"col\" data-col=\"3\" data-focus=\"\"><rect x=\"594.52\" y=\"224.89\" width=\"40\" height=\"16.99\" rx=\"1.5\" class=\"bar\" fill=\"var(--loss)\" style=\"--d:150ms\"/><rect x=\"637.52\" y=\"224.89\" width=\"40\" height=\"29.11\" rx=\"1.5\" class=\"bar\" fill=\"var(--loss)\" style=\"--d:150ms\"/></g><text class=\"val\" data-col=\"0\" data-focus=\"\" data-show=\"\" x=\"122.68\" y=\"91.41\" text-anchor=\"middle\">335亿美元</text><text class=\"val\" data-col=\"0\" data-focus=\"\" data-show=\"\" x=\"165.68\" y=\"70\" text-anchor=\"middle\">392亿美元</text><text class=\"val\" data-col=\"1\" data-focus=\"\" data-show=\"\" x=\"286.63\" y=\"205.23\" text-anchor=\"middle\">35.9亿美元</text><text class=\"val\" data-col=\"1\" data-focus=\"\" data-show=\"\" x=\"329.63\" y=\"176.61\" text-anchor=\"middle\">111亿美元</text><text class=\"val\" data-col=\"2\" data-focus=\"\" data-show=\"\" x=\"450.57\" y=\"243.31\" text-anchor=\"middle\">−14.3亿美元</text><text class=\"val\" data-col=\"2\" data-focus=\"\" data-show=\"\" x=\"493.57\" y=\"256.31\" text-anchor=\"middle\">−20.5亿美元</text><text class=\"val\" data-col=\"3\" data-focus=\"\" data-show=\"\" x=\"614.52\" y=\"254.88\" text-anchor=\"middle\">−44.7亿美元</text><text class=\"val\" data-col=\"3\" data-focus=\"\" data-show=\"\" x=\"657.52\" y=\"267.88\" text-anchor=\"middle\">−76.5亿美元</text><text class=\"period current\" x=\"144.18\" y=\"295\" text-anchor=\"middle\">Google Services</text><text class=\"period current\" x=\"308.13\" y=\"295\" text-anchor=\"middle\">Google Cloud</text><text class=\"period current\" x=\"472.07\" y=\"295\" text-anchor=\"middle\">Other Bets</text><text class=\"period current\" x=\"636.02\" y=\"295\" text-anchor=\"middle\">Alphabet 层面活动</text><rect class=\"hit\" data-col=\"0\" x=\"62.2\" y=\"0\" width=\"163.95\" height=\"302\"/><rect class=\"hit\" data-col=\"1\" x=\"226.15\" y=\"0\" width=\"163.95\" height=\"302\"/><rect class=\"hit\" data-col=\"2\" x=\"390.1\" y=\"0\" width=\"163.95\" height=\"302\"/><rect class=\"hit\" data-col=\"3\" x=\"554.05\" y=\"0\" width=\"163.95\" height=\"302\"/></svg><figcaption>Q3 各业务分部营业利润，FY2025 对比 FY2026（百万美元）</figcaption></figure> <div><p>Cloud 贡献营业利润 <data value=\"7527000000\" data-ref=\"c17\">75.3亿美元</data>，Services 贡献 <data value=\"5630000000\" data-ref=\"c18\">56.3亿美元</data>，而 Other Bets 亏损扩大至 <data value=\"-2047\" data-ref=\"f0f80485a2f85c7\">-20.5亿美元</data>，Alphabet 层面的成本从 <data value=\"-4467\" data-ref=\"f0589006a5548a2\">-44.7亿美元</data> 扩大至 <data value=\"-7655\" data-ref=\"f09b034345024ff\">-76.5亿美元</data>。合并利润率的提升是在 Alphabet 层面成本扩大的情况下实现的，且依赖于一个目前占营收 <data value=\"24.07095322824647\" data-ref=\"c22\">24.1%</data> 的业务分部。</p></div> </div> <p>我们的解读是，经营层面的情况好于表面数字：营业利润增速快于营收，Cloud 利润率在基数翻倍的情况下实现两位数扩张。同一张表也显示改善有多集中——Services 营收增长 <data value=\"10.62583283554657\" data-ref=\"c64\">10.6%</data>，因此增量利润取决于 Cloud 在增长过程中能否维持这些利润率。我们的解读是，36.2% 的利润率尚未证明能在资本开支上台阶的情况下保持持久，因此它仍是假设而非已报告的事实。</p></section><section data-block=\"risks\" data-state=\"passed\" data-sources=\"f036d0b84b1bde1 c53 c54 f078a59195157a4 f0512ba57215cb9 f1c0a79a4c0f059 f0c6108c4a59c0a c43 c41 f19f7d14390093c c28 f0f788db0163fe6 c23 f0f3ce7dfe451c5 f14dcac073c0c8b c58 c68 f16708bede32a3c f12a6e317afa45f c38 f0244d99d06c525 c63 f18300d11465da9 f19b949c4dd2cd8 c62\"><h2>资本开支现已超过经营现金流，缺口部分由新证券融资填补</h2> <div data-pattern=\"figure-note\"> <figure data-chart=\"funding-9m\" data-slot=\"chart\"><svg class=\"lens-svg\" data-still=\"\" data-labels=\"all\" data-solo=\"\" xmlns=\"http://www.w3.org/2000/svg\" width=\"720\" height=\"302\" viewBox=\"0 0 720 302\" role=\"img\" aria-label=\"前9个月经营现金流、资本开支与外部资本（百万美元）：经营现金流 1271亿美元；资本支出 1320亿美元；债务所得，净额 852亿美元；普通股，净额 429亿美元；优先股，净额 191亿美元。\"><style>.lens-svg{font-family:var(--sans,system-ui,sans-serif);font-variant-numeric:tabular-nums;overflow:visible}.lens-svg text{fill:var(--muted-foreground);font-size:12px}.title{fill:var(--foreground);font-size:15px;font-weight:650;letter-spacing:-.005em}.sub{font-size:12.5px}.legend{font-size:12px}.tick{font-size:11.5px;fill:var(--faint)}.grid{stroke:var(--border);stroke-opacity:.7;shape-rendering:crispEdges}.zero{stroke:var(--muted-foreground);stroke-opacity:.55;shape-rendering:crispEdges}.band{fill:var(--foreground);fill-opacity:.05}.band-label{font-size:10.5px;fill:var(--faint)}.bar{transition:opacity .25s;transform-box:fill-box;transform-origin:bottom;animation:lens-grow .6s cubic-bezier(.22,1,.36,1) both;animation-delay:var(--d,0ms)}.bar.missing{fill:var(--hairline)}.col:not([data-focus]) .bar{opacity:.5}.lens-svg[data-solo] .col:not([data-focus]) .bar,.bar.context{opacity:1;fill:color-mix(in srgb,var(--muted-foreground) 38%,var(--background))}.lens-svg[data-solo][data-hover] .col[data-hot]:not([data-focus]) .bar{fill:color-mix(in srgb,var(--muted-foreground) 62%,var(--background))}.line.context{stroke:color-mix(in srgb,var(--muted-foreground) 50%,var(--background));stroke-width:1.4}.swatch.context{fill:color-mix(in srgb,var(--muted-foreground) 38%,var(--background))}.dot.context{fill:color-mix(in srgb,var(--muted-foreground) 50%,var(--background))}.lens-svg[data-hover] .col:not([data-hot]) .bar{opacity:.4}.col[data-hot] .bar{opacity:1}.connector{stroke:var(--border);stroke-dasharray:2 3}.line{fill:none;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;animation:lens-fade .6s ease both}.area-fill{fill-opacity:.16;animation:lens-fade .6s ease both}.area-fill.stacked{fill-opacity:.78;stroke:var(--background);stroke-width:1;animation-delay:var(--d,0ms)}.dot{transition:opacity .25s;opacity:.85}.val{fill:var(--foreground);font-size:12px;font-weight:600;opacity:0;transition:opacity .2s;paint-order:stroke;stroke:var(--background);stroke-width:3px;stroke-linejoin:round}.val[data-show]{opacity:1}.lens-svg[data-labels=all] .val{opacity:1;font-weight:500}.lens-svg[data-labels=all] .val:not([data-show]){fill:var(--muted-foreground)}.lens-svg[data-labels=all] .val[data-show]{font-weight:650}.rule{stroke-width:1.2;stroke-dasharray:5 4}.rule-band{fill-opacity:.12}.rule-label{font-size:10.5px;font-weight:600;fill:var(--foreground);paint-order:stroke;stroke:var(--background);stroke-width:3px}.leader{stroke:var(--muted-foreground);stroke-width:1}.ann{fill:var(--foreground);font-size:12px;font-weight:600;paint-order:stroke;stroke:var(--background);stroke-width:4px;stroke-linejoin:round}.period{fill:var(--muted-foreground);font-size:12px}.period.current{fill:var(--foreground);font-weight:600}.note{fill:var(--faint);font-size:11.5px}.note.current{fill:var(--foreground)}.hit{fill:transparent}@keyframes lens-grow{from{transform:scaleY(.001)}}@keyframes lens-fade{from{opacity:0}}.lens-svg[data-still] .bar,.lens-svg[data-still] .line,.lens-svg[data-still] .area-fill{animation:none}@media (prefers-reduced-motion:reduce){.bar,.line,.area-fill{animation:none}}</style><text class=\"title\" x=\"0\" y=\"19\" text-anchor=\"start\">前9个月经营现金流、资本开支与外部资本（百万美元）</text><line class=\"grid\" x1=\"97\" x2=\"97\" y1=\"34\" y2=\"276\"/><text class=\"tick\" x=\"97\" y=\"295\" text-anchor=\"middle\">0美元</text><line class=\"grid\" x1=\"304.04\" x2=\"304.04\" y1=\"34\" y2=\"276\"/><text class=\"tick\" x=\"304.04\" y=\"295\" text-anchor=\"middle\">500亿美元</text><line class=\"grid\" x1=\"511.09\" x2=\"511.09\" y1=\"34\" y2=\"276\"/><text class=\"tick\" x=\"511.09\" y=\"295\" text-anchor=\"middle\">1000亿美元</text><line class=\"zero\" x1=\"97\" x2=\"97\" y1=\"34\" y2=\"276\"/><text class=\"period current\" x=\"81\" y=\"62.2\" text-anchor=\"end\">经营现金流</text><g class=\"col\" data-col=\"0\" data-focus=\"\"><rect x=\"97\" y=\"48.2\" width=\"526.51\" height=\"20\" rx=\"2\" fill=\"var(--up)\"/></g><text class=\"val\" data-col=\"0\" data-focus=\"\" data-show=\"\" x=\"629.51\" y=\"62.2\" text-anchor=\"start\">1271亿美元</text><text class=\"period current\" x=\"81\" y=\"110.6\" text-anchor=\"end\">资本支出</text><g class=\"col\" data-col=\"1\" data-focus=\"\"><rect x=\"97\" y=\"96.6\" width=\"546.4\" height=\"20\" rx=\"2\" fill=\"var(--up)\"/></g><text class=\"val\" data-col=\"1\" data-focus=\"\" data-show=\"\" x=\"649.4\" y=\"110.6\" text-anchor=\"start\">1320亿美元</text><text class=\"period current\" x=\"81\" y=\"159\" text-anchor=\"end\">债务所得，净额</text><g class=\"col\" data-col=\"2\" data-focus=\"\"><rect x=\"97\" y=\"145\" width=\"352.89\" height=\"20\" rx=\"2\" fill=\"var(--up)\"/></g><text class=\"val\" data-col=\"2\" data-focus=\"\" data-show=\"\" x=\"455.89\" y=\"159\" text-anchor=\"start\">852亿美元</text><text class=\"period current\" x=\"81\" y=\"207.4\" text-anchor=\"end\">普通股，净额</text><g class=\"col\" data-col=\"3\" data-focus=\"\"><rect x=\"97\" y=\"193.4\" width=\"177.52\" height=\"20\" rx=\"2\" fill=\"var(--up)\"/></g><text class=\"val\" data-col=\"3\" data-focus=\"\" data-show=\"\" x=\"280.52\" y=\"207.4\" text-anchor=\"start\">429亿美元</text><text class=\"period current\" x=\"81\" y=\"255.8\" text-anchor=\"end\">优先股，净额</text><g class=\"col\" data-col=\"4\" data-focus=\"\"><rect x=\"97\" y=\"241.8\" width=\"78.94\" height=\"20\" rx=\"2\" fill=\"var(--up)\"/></g><text class=\"val\" data-col=\"4\" data-focus=\"\" data-show=\"\" x=\"181.94\" y=\"255.8\" text-anchor=\"start\">191亿美元</text><rect class=\"hit\" data-col=\"0\" x=\"0\" y=\"34\" width=\"720\" height=\"48.4\"/><rect class=\"hit\" data-col=\"1\" x=\"0\" y=\"82.4\" width=\"720\" height=\"48.4\"/><rect class=\"hit\" data-col=\"2\" x=\"0\" y=\"130.8\" width=\"720\" height=\"48.4\"/><rect class=\"hit\" data-col=\"3\" x=\"0\" y=\"179.2\" width=\"720\" height=\"48.4\"/><rect class=\"hit\" data-col=\"4\" x=\"0\" y=\"227.6\" width=\"720\" height=\"48.4\"/></svg><figcaption>前9个月经营现金流、资本开支与外部资本（百万美元）</figcaption></figure> <div><p>前9个月经营现金流为 <data value=\"127149\" data-ref=\"f036d0b84b1bde1\">1271亿美元</data>，扣除资本开支后自由现金流为 <data value=\"-4804000000\" data-ref=\"c53\">-48.0亿美元</data>，去年同期为 <data value=\"48715000000\" data-ref=\"c54\">487亿美元</data> 的盈余。融资筹集债务收益（扣除成本后）<data value=\"85222\" data-ref=\"f078a59195157a4\">852亿美元</data>、普通股 <data value=\"42870\" data-ref=\"f0512ba57215cb9\">429亿美元</data> 和优先股 <data value=\"19063\" data-ref=\"f1c0a79a4c0f059\">191亿美元</data>。</p></div> </div> <p><strong>资本开支路径还剩一个季度。</strong>前9个月资本开支流出 <data value=\"131953\" data-ref=\"f0c6108c4a59c0a\">1320亿美元</data> 已超过前9个月经营现金流 <data value=\"127149\" data-ref=\"f036d0b84b1bde1\">1271亿美元</data>，仅第3季度资本开支就达 <data value=\"51355000000\" data-ref=\"c43\">514亿美元</data>，而第3季度自由现金流为 <data value=\"-9065000000\" data-ref=\"c41\">-90.7亿美元</data>。这限制了现金状况修复的速度，并使全年依赖于已经筹集的融资。</p> <p><strong>盈利质量正偏向非经营性的估值变动。</strong>前9个月净利润 <data value=\"201239\" data-ref=\"f19f7d14390093c\">2012亿美元</data>，而经营现金流为 <data value=\"127149\" data-ref=\"f036d0b84b1bde1\">1271亿美元</data>，现金转化率为 <data value=\"63.18308081435507\" data-ref=\"c28\">63.2%</data>，因为债务及权益证券收益 <data value=\"126755\" data-ref=\"f0f788db0163fe6\">1268亿美元</data> 贡献了 <data value=\"51.00394334460003\" data-ref=\"c23\">51.0%</data> 的税前利润。第3季度的波动显示了这种反转有多快：有价证券及其他权益证券的未实现净收益（亏损）为 <data value=\"-12436\" data-ref=\"f0f3ce7dfe451c5\">-124亿美元</data>，去年同期为 <data value=\"447\" data-ref=\"f14dcac073c0c8b\">4.47亿美元</data> 的收益；同一季度营业利润增长 <data value=\"29.934674010503393\" data-ref=\"c58\">29.9%</data>，而摊薄每股收益变动 <data value=\"-26.132404181184672\" data-ref=\"c68\">-26.1%</data>。</p> <p><strong>新资本对现金形成经常性索求。</strong>第3季度利息费用为 <data value=\"967\" data-ref=\"f16708bede32a3c\">9.67亿美元</data>，去年同期为 <data value=\"143\" data-ref=\"f12a6e317afa45f\">1.43亿美元</data>，增长 <data value=\"576.2237762237762\" data-ref=\"c38\">576.2%</data>；6.25% 强制可转换优先股每季度增加 <data value=\"298\" data-ref=\"f0244d99d06c525\">2.98亿美元</data> 的分红，年化 <data value=\"1192000000\" data-ref=\"c63\">11.9亿美元</data>。已发生但未支付的资本开支体现在营运资本中：应计不动产及设备采购从年末的 <data value=\"8877\" data-ref=\"f19b949c4dd2cd8\">88.8亿美元</data> 升至 <data value=\"21398\" data-ref=\"f18300d11465da9\">214亿美元</data>，增加 <data value=\"141.04990424693025\" data-ref=\"c62\">141.0%</data>，并将在未来几个季度转化为现金流出。</p></section><section data-block=\"overlooked\" data-state=\"passed\" data-sources=\"f1280692e5283b2 f0b36d8db5cb5ee f0f2783a69a7b8c f0763c5e21f0822 c27 f037132c9207962 c69 f0f099e9bf9b6f4 f0997de521ff395 f108af2bea77613 c72 b0e2e5a4d622ab202a5c82cb9d3d2 f0f3ce7dfe451c5 f172a4c7b030cb8 f02c47c8e14f4a3 f089122d8d0ff47 f0fda22436c6478 f16f99e37330576 f158e7e2ff5b196 c56 c29 c45 c55 b14e801bb93d6b305974ddbd3edce f1fab473973e9c3 f122d12efc2fc35 f028f9f339da0f0 c76 c30 f1169849bcab09f f054786c7c47e68 b1a4ab82221b65b158056cfe67e4c f1e2c102baaba4e f0244d99d06c525 f1b173b4c863b10 f0dae0079e62194 f0144014fa7fa41 b0b61bb97f1efbb17c66a2c01bade b1516ec4cc7658c0ad1b68b60f3f8 b1a135c8ba08072026e16219354d3\"><h2>四项附注内容改变了利润与现金数据的解读方式</h2> <div data-slot=\"accordion\" data-type=\"multiple\" data-pattern=\"disclosure-list\"> <div data-slot=\"accordion-item\" data-value=\"marks\"><button data-slot=\"accordion-trigger\"><span>投资估值贡献了前9个月税前利润的 46.8%</span><small class=\"block whitespace-normal\">非上市证券 1352亿美元，<br>较年末增长 96.9%</small></button><div data-slot=\"accordion-content\"><p>非上市证券从 <data value=\"68687\" data-ref=\"f0b36d8db5cb5ee\">687亿美元</data> 升至 <data value=\"135230\" data-ref=\"f1280692e5283b2\">1352亿美元</data>。其中 <data value=\"128169\" data-ref=\"f0f2783a69a7b8c\">1282亿美元</data> 按计量替代法核算，初始成本为 <data value=\"48595\" data-ref=\"f0763c5e21f0822\">486亿美元</data>，溢价 <data value=\"163.74935692972528\" data-ref=\"c27\">163.7%</data>。这些持股的前9个月未实现收益为 <data value=\"116316\" data-ref=\"f037132c9207962\">1163亿美元</data>，占 <data value=\"248520\" data-ref=\"f0f099e9bf9b6f4\">2485亿美元</data> 税前利润的 <data value=\"46.803476581361664\" data-ref=\"c69\">46.8%</data>。有价权益证券从 <data value=\"6313\" data-ref=\"f108af2bea77613\">63.1亿美元</data>（<data value=\"1331.712339616664\" data-ref=\"c72\">1,331.7%</data>）跃升至 <data value=\"90384\" data-ref=\"f0997de521ff395\">904亿美元</data>，其中包括约 <data value=\"75.2\" data-ref=\"b0e2e5a4d622ab202a5c82cb9d3d2\">752亿美元</data> 受短期出售限制的 SpaceX 股份。报告的每股收益和账面价值如今随不产生现金的私募和公开估值变动；仅第3季度的有价证券估值变动就为 <data value=\"-12436\" data-ref=\"f0f3ce7dfe451c5\">-124亿美元</data>。</p></div></div> <div data-slot=\"accordion-item\" data-value=\"deferred-tax\"><button data-slot=\"accordion-trigger\"><span>递延税从资产转为负债并推高了现金流</span><small class=\"block whitespace-normal\">递延税 331亿美元，<br>占经营现金流的 26.0%</small></button><div data-slot=\"accordion-content\"><p>递延所得税资产从 <data value=\"9113\" data-ref=\"f02c47c8e14f4a3\">91.1亿美元</data> 降至 <data value=\"1458\" data-ref=\"f172a4c7b030cb8\">14.6亿美元</data>，而递延所得税负债从 <data value=\"919\" data-ref=\"f0fda22436c6478\">9.19亿美元</data> 升至 <data value=\"27833\" data-ref=\"f089122d8d0ff47\">278亿美元</data>。递延所得税为经营现金流增加 <data value=\"33077\" data-ref=\"f16f99e37330576\">331亿美元</data>，去年同期为 <data value=\"7130\" data-ref=\"f158e7e2ff5b196\">71.3亿美元</data>，增长 <data value=\"363.9130434782609\" data-ref=\"c56\">363.9%</data>，占前9个月总额的 <data value=\"26.014361103901724\" data-ref=\"c29\">26.0%</data>；股权激励又增加了 <data value=\"18.354843530031694\" data-ref=\"c45\">18.4%</data>。这项加回是非现金的时间性项目，因此 <data value=\"13.211528701551941\" data-ref=\"c55\">13.2%</data> 的经营现金流增长应结合递延税收益来解读，而非视为向客户收取的现金。</p></div></div> <div data-slot=\"accordion-item\" data-value=\"wiz\"><button data-slot=\"accordion-trigger\"><span>Wiz 在 295亿美元 的收购价格中带有 227亿美元 的商誉</span><small class=\"block whitespace-normal\">商誉占对价的大部分；<br>无形资产 83.0亿美元</small></button><div data-slot=\"accordion-content\"><p>总对价为<data value=\"29467\" data-ref=\"b14e801bb93d6b305974ddbd3edce\">295亿美元</data>，其中商誉为<data value=\"22705\" data-ref=\"b14e801bb93d6b305974ddbd3edce\">227亿美元</data>，无形资产为<data value=\"8300\" data-ref=\"b14e801bb93d6b305974ddbd3edce\">83.0亿美元</data>，在扣除承担的净负债 <data value=\"-1538\" data-ref=\"b14e801bb93d6b305974ddbd3edce\">-15.4亿美元</data>（含收购取得的现金 <data value=\"660\" data-ref=\"b14e801bb93d6b305974ddbd3edce\">6.60亿美元</data>）后。商誉归属于 Google Cloud，文件称其不可用于抵税。截至 2026 年 9 月 30 日，商誉总额达到 <data value=\"58117\" data-ref=\"f1fab473973e9c3\">581亿美元</data>。</p></div></div> <div data-slot=\"accordion-item\" data-value=\"backlog\"><button data-slot=\"accordion-trigger\"><span>订单储备为 5677亿美元，支撑增长但并非可比的过往数据</span><small class=\"block whitespace-normal\">55% 将在 24 个月内；<br>在 Q1 2026 扩大至期限一年或更短的合同</small></button><div data-slot=\"accordion-content\"><p>剩余履约义务（RPO）为<data value=\"567.7\" data-ref=\"f122d12efc2fc35\">5677亿美元</data>，其中 Google Cloud 为<data value=\"560.8\" data-ref=\"f028f9f339da0f0\">5608亿美元</data>；预计<data value=\"55\" data-ref=\"c76\">55%</data>将在 24 个月内确认，若均匀分布则每季度约<data value=\"39029375000\" data-ref=\"c30\">390亿美元</data>，而 Cloud 营收为<data value=\"30709\" data-ref=\"f1169849bcab09f\">307亿美元</data>。另有<data value=\"16.8\" data-ref=\"f054786c7c47e68\">168亿美元</data>与权益法被投资方相关，因此部分订单储备依赖关联方。公司在 2026 年第一季度扩大了定义：<a href=\"https://www.sec.gov/Archives/edgar/data/1652044/000165204426000084/goog-20260930.htm\" data-source=\"b1a4ab82221b65b158056cfe67e4c\">营收订单储备</a>现在还包括原始预期期限为一年或更短的合同，因此该余额与前期不可比，也无法从中解读同比增速。该余额印证需求，但并未说明服务该需求所需的资本开支。</p></div></div> <div data-slot=\"accordion-item\" data-value=\"stack\"><button data-slot=\"accordion-trigger\"><span>资本结构增加 1900万 优先股和 2.06亿 普通股</span><small class=\"block whitespace-normal\">6.25% 票息；<br>2.98亿美元 季度优先股股息</small></button><div data-slot=\"accordion-content\"><p>1900万 强制可转换优先股具有<data value=\"18.023\" data-ref=\"f1e2c102baaba4e\">180亿美元</data> 账面价值、每股 1,000美元 清算优先权和 6.25% 票息，每季度支付<data value=\"298\" data-ref=\"f0244d99d06c525\">2.98亿美元</data>。前九个月发行的普通股为<data value=\"206\" data-ref=\"f1b173b4c863b10\">2.06亿</data>，而去年同期为<data value=\"86\" data-ref=\"f0dae0079e62194\">8600万</data>；同时，在 2025 年前九个月回购了<data value=\"220\" data-ref=\"f0144014fa7fa41\">2.20亿</data> 股。文件规定了条款：这 1900万 优先股约在 2029 年 5 月 15 日按每优先股 2.2520 至 2.8160 股 Class A 股或 2.2740 至 2.8420 股 Class C 股转换，具体取决于最后 20 个交易日的市值；<data value=\"1.0\" data-ref=\"b0b61bb97f1efbb17c66a2c01bade\">10.0亿美元</data> 的上限看涨期权（每股上限为 532.6704美元 和 527.7974美元）部分抵消该稀释。另有<data value=\"27.6\" data-ref=\"b1516ec4cc7658c0ad1b68b60f3f8\">276亿美元</data> 仍可根据<data value=\"40.0\" data-ref=\"b1a135c8ba08072026e16219354d3\">400亿美元</data> 的按市价发行计划使用，这是员工税务义务的经常性股权渠道。</p></div></div> </div></section><section data-block=\"versus-prior\" data-state=\"passed\" data-sources=\"c70 c74 c75 c54 c53 f0dae0079e62194 f1b173b4c863b10 f0d2e0e05dbc78f f1169849bcab09f c14 c16 c15 c66 f12a6e317afa45f f16708bede32a3c c38 f0c6108c4a59c0a f036d0b84b1bde1 c76 f122d12efc2fc35 c69 f037132c9207962 f0f099e9bf9b6f4 f0144014fa7fa41\"><h2>我们的解读是，自由现金流为负和更高的股票总发行量已取代自我融资</h2> <p>下方比较使用本文件中披露的去年同期作为基准。</p> <div data-slot=\"table-container\" data-pattern=\"compare\"> <table data-slot=\"table\"> <thead data-slot=\"table-header\"><tr data-slot=\"table-row\"><th data-slot=\"table-head\">2025</th><th data-slot=\"table-head\">2026</th><th data-slot=\"table-head\">转变</th></tr></thead> <tbody> <tr data-slot=\"table-row\"><td data-slot=\"table-cell\">资本开支占经营现金流比例，截至 9 月 30 日的九个月</td><td data-slot=\"table-cell\"><data value=\"56.62490762258372\" data-ref=\"c70\">56.6%</data></td><td data-slot=\"table-cell\"><data value=\"103.7782444218987\" data-ref=\"c74\">103.8%</data></td><td data-slot=\"table-cell\"><data value=\"47.15333679931499\" data-ref=\"c75\">+47.2pp</data></td></tr> <tr data-slot=\"table-row\"><td data-slot=\"table-cell\">自由现金流，截至 9 月 30 日的九个月（百万美元）</td><td data-slot=\"table-cell\"><data value=\"48715000000\" data-ref=\"c54\">48,715</data></td><td data-slot=\"table-cell\"><data value=\"-4804000000\" data-ref=\"c53\">-4,804</data></td><td data-slot=\"table-cell\">反转</td></tr> <tr data-slot=\"table-row\"><td data-slot=\"table-cell\">已发行普通股，截至 9 月 30 日的九个月（百万股）</td><td data-slot=\"table-cell\"><data value=\"86\" data-ref=\"f0dae0079e62194\">86</data></td><td data-slot=\"table-cell\"><data value=\"206\" data-ref=\"f1b173b4c863b10\">206</data></td><td data-slot=\"table-cell\">总发行量更高</td></tr> <tr data-slot=\"table-row\"><td data-slot=\"table-cell\">Google Cloud 营收，Q3（百万美元）</td><td data-slot=\"table-cell\"><data value=\"15157\" data-ref=\"f0d2e0e05dbc78f\">15,157</data></td><td data-slot=\"table-cell\"><data value=\"30709\" data-ref=\"f1169849bcab09f\">30,709</data></td><td data-slot=\"table-cell\"><data value=\"102.60605660750808\" data-ref=\"c14\">+102.6%</data></td></tr> <tr data-slot=\"table-row\"><td data-slot=\"table-cell\">Google Cloud 营业利润率，Q3</td><td data-slot=\"table-cell\"><data value=\"23.71181632249126\" data-ref=\"c16\">23.7%</data></td><td data-slot=\"table-cell\"><data value=\"36.21413917743983\" data-ref=\"c15\">36.2%</data></td><td data-slot=\"table-cell\"><data value=\"12.502322854948577\" data-ref=\"c66\">+12.5pp</data></td></tr> <tr data-slot=\"table-row\"><td data-slot=\"table-cell\">利息费用，Q3（百万美元）</td><td data-slot=\"table-cell\"><data value=\"143\" data-ref=\"f12a6e317afa45f\">143</data></td><td data-slot=\"table-cell\"><data value=\"967\" data-ref=\"f16708bede32a3c\">967</data></td><td data-slot=\"table-cell\"><data value=\"576.2237762237762\" data-ref=\"c38\">+576.2%</data></td></tr> </tbody> </table> </div> <div data-pattern=\"progress-row\"> <div><span>九个月资本开支占经营现金流比例</span><data value=\"103.7782444218987\" data-ref=\"c74\">103.8%</data></div> <div data-slot=\"progress\" data-value=\"103.8\" data-max=\"150\"></div> <small>物业及设备购置支出为<data value=\"131953\" data-ref=\"f0c6108c4a59c0a\">1320亿美元</data>，而经营现金流为<data value=\"127149\" data-ref=\"f036d0b84b1bde1\">1271亿美元</data>。</small> </div> <div data-pattern=\"progress-row\"> <div><span>预计在 24 个月内确认的订单储备</span><data value=\"55\" data-ref=\"c76\">55%</data></div> <div data-slot=\"progress\" data-value=\"55\" data-max=\"100\"></div> <small><data value=\"567.7\" data-ref=\"f122d12efc2fc35\">5677亿美元</data> 的剩余履约义务中有 55%，而 Q3 的 Google Cloud 营收为<data value=\"30709\" data-ref=\"f1169849bcab09f\">307亿美元</data>。</small> </div> <div data-pattern=\"progress-row\"> <div><span>未实现非上市股权收益占九个月税前利润比例</span><data value=\"46.803476581361664\" data-ref=\"c69\">46.8%</data></div> <div data-slot=\"progress\" data-value=\"46.8\" data-max=\"100\"></div> <small>按计量替代法持有的投资未实现收益为<data value=\"116316\" data-ref=\"f037132c9207962\">1163亿美元</data>，而税前利润为<data value=\"248520\" data-ref=\"f0f099e9bf9b6f4\">2485亿美元</data>。</small> </div> <p>我们的解读是，九个月内的边际变化在于融资：自由现金流从<data value=\"48715000000\" data-ref=\"c54\">+487亿美元</data>降至<data value=\"-4804000000\" data-ref=\"c53\">-48.0亿美元</data>，资本开支达到经营现金流的<data value=\"103.7782444218987\" data-ref=\"c74\">103.8%</data>，已发行普通股从<data value=\"86\" data-ref=\"f0dae0079e62194\">8600万</data>增至<data value=\"206\" data-ref=\"f1b173b4c863b10\">2.06亿</data>，而同期在 2025 年回购了<data value=\"220\" data-ref=\"f0144014fa7fa41\">2.20亿</data>。在 Q3 2026，Cloud 利润率扩大且 Cloud 营收翻倍以上，因此尽管其背后的每股权益被稀释，经营业务仍强于一年前；这就是我们在经营超预期的情况下维持持有而非加仓的原因。</p></section><section data-block=\"what-to-watch\" data-state=\"passed\" data-sources=\"f0c6108c4a59c0a c29 c45 f089122d8d0ff47 c15 f0ac008fa704a34 f0acf19dfd6c25f f18300d11465da9 c63 f122d12efc2fc35 c76 c30\"><h2>六项可验证测试决定现金状况是否在 Q4 修复</h2> <dl data-pattern=\"qa\"> <dt>Q4 物业及设备购置支出与九个月总额<data value=\"131953\" data-ref=\"f0c6108c4a59c0a\">1320亿美元</data>对比</dt> <dd>关注 Q4 资本开支是否放缓以及自由现金流是否转正；若继续增长，将延长对发行的依赖并再次推高利息成本。</dd> <dt>经营现金流质量：递延税项占九个月总额的<data value=\"26.014361103901724\" data-ref=\"c29\">26.0%</data>，股权激励占<data value=\"18.354843530031694\" data-ref=\"c45\">18.4%</data></dt> <dd>关注 Q4 经营现金流是否在没有类似递延税项加回的情况下增长，同时递延所得税负债<data value=\"27833\" data-ref=\"f089122d8d0ff47\">278亿美元</data>在累积。若递延税项收益下降而净利润持平，将确认报告现金流增长来自税务时点。</dd> <dt>Google Cloud 营业利润率对比资本开支进一步增加</dt> <dd>Q3 录得<data value=\"36.21413917743983\" data-ref=\"c15\">36.2%</data>，而九个月物业及设备折旧从<data value=\"15096\" data-ref=\"f0acf19dfd6c25f\">151亿美元</data>升至<data value=\"21955\" data-ref=\"f0ac008fa704a34\">220亿美元</data>。Cloud 业务分部折旧未披露；若新产能折旧导致利润率下滑，将证伪经营杠杆逻辑。</dd> <dt>应计物业及设备购置为<data value=\"21398\" data-ref=\"f18300d11465da9\">214亿美元</data></dt> <dd>关注该余额与 Q4 现金购置的对比。若大幅下降而没有相应现金购置，将暗示资产投放放缓；若进一步上升，将扩大报告资本开支与现金支出之间的差距。</dd> <dt>强制可转换优先股自 2029 年 5 月起转换</dt> <dd>Series A 按 2.2520 至 2.8160 股 Class A 股转换，Series B 按 2.2740 至 2.8420 股 Class C 股转换，时间约为 2029 年 5 月 15 日；每股上限看涨期权为 532.6704美元 和 527.7974美元，部分抵消稀释。关注实际转换股数，以及年化股息<data value=\"1192000000\" data-ref=\"c63\">11.9亿美元</data> 是否让位于普通股股息。</dd> <dt>订单储备转化：剩余履约义务为<data value=\"567.7\" data-ref=\"f122d12efc2fc35\">5677亿美元</data>，其中<data value=\"55\" data-ref=\"c76\">55%</data> 将在 24 个月内</dt> <dd><data value=\"39029375000\" data-ref=\"c30\">390亿美元</data> 是全公司 24 个月确认速度均匀分摊至八个季度的结果，并非 Cloud 目标；关注随着余额被消耗，订单储备转化是否按该速度运行。</dd> </dl></section></article></body></html>"
           },
-          "veto": {
-            "triggered": false,
-            "v1": {
-              "pass": true,
-              "note": "全篇核心财务数字与 c* 算式（Q3 营收 1276亿美元 +24.7%、OpInc 406亿美元 +29.9%、Cloud 36.2% 利润率、9M FCF -48.0亿美元 / Q3 -90.7亿美元、净筹资 1472亿美元）100% 与原文/CSV 一致，且全文零混排货币错误。"
-            },
-            "v2": {
-              "pass": true,
-              "note": "177 处 <data data-ref> 与 3 份信源均溯源至原文/CSV/纪要，清晰标明未披露边界（2026 全年 CapEx 金额、Cloud 分部折旧、RPO 口径不可比），无脑补行为。"
-            },
-            "v3": {
-              "pass": true,
-              "note": "完整抓住当期核心矛盾：Cloud 营收翻倍（36.2% 利润率贡献 80.5% 利润增量）推升营业利润的同时，9M CapEx（1320亿美元，占 OCF 103.8%）令 FCF 转负并倒逼回购清零转向 1472亿美元外部股债优先股融资，且 Q3 权益证券公允价值波动导致 EPS 下滑 26.1%。"
-            }
-          },
-          "totalScore": 91,
-          "grade": "S",
-          "deltaFromPrev": -3,
-          "dimensions": {
-            "D1": {
-              "score": 20,
-              "max": 20
-            },
-            "D2": {
-              "score": 20,
-              "max": 25
-            },
-            "D3": {
-              "score": 23,
-              "max": 25
-            },
-            "D4": {
-              "score": 15,
-              "max": 15
-            },
-            "D5": {
-              "score": 13,
-              "max": 15
-            }
-          },
-          "subItems": [
+          "screenshots": [
             {
-              "id": "S1.1",
-              "score": 6,
-              "rootCause": null,
-              "evidence": "全部核心财务数字、c* 算式（1276亿美元营收、406亿美元营业利润、36.2% Cloud 利润率、-90.7亿美元/-48.0亿美元 FCF、1472亿美元筹资净额）100% 与 10-Q/CSV 对齐，且已彻底修复 v2 中 $195bn-2050亿美元 的区间混排瑕疵（全文 0 处混排报错）。",
-              "delta": 1
+              "id": "desktop-1440-light",
+              "label": "桌面首屏（浅色 1440×900）",
+              "viewport": "1440x900",
+              "theme": "light",
+              "surface": "web",
+              "src": "benchmarks/screenshots/eval_googl_10q_2026q3_v003/desktop-1440-light.png",
+              "caption": "首屏驾驶舱：一句话主标题、4 句结论导语、4 项 KPI 指标条、改善/压制双栏 focus-grid 与 highlights 对比表"
             },
             {
-              "id": "S1.2",
-              "score": 5,
-              "rootCause": null,
-              "evidence": "单季 Q3、前9个月 9M、8 个季度均匀分摊口径与年化利息/优先股股息（38.7亿美元 / 11.9亿美元）区分严谨，并主动提示 2026 Q1 起 RPO 口径纳入<=1年合同导致余额与前期不可比。",
-              "delta": 0
+              "id": "desktop-1440-lower",
+              "label": "桌面中下段（浅色 1440×900）",
+              "viewport": "1440x900",
+              "theme": "light",
+              "surface": "web",
+              "src": "benchmarks/screenshots/eval_googl_10q_2026q3_v003/desktop-1440-lower.png",
+              "caption": "funding-9m 水平发散条形图（figure-note 3:2 布局）、核心风险段与默认折叠的 disclosure-list 附注抽屉"
             },
             {
-              "id": "S1.3",
-              "score": 5,
-              "rootCause": null,
-              "evidence": "严守 GAAP 与调节/现金流口径边界：明确区分营业利润增长 +29.9% 与净利 -24.3%/EPS -26.1% 的非经营性有价证券波动（9M 债务及权益收益 1268亿美元占税前利润 51.0%；Q3 未实现亏损 -124亿美元）、递延税 331亿美元（占 9M OCF 26.0%）及股权激励 18.4% 调节项。",
-              "delta": 0
+              "id": "desktop-1280-dark",
+              "label": "窄桌面首屏（深色 1280×800）",
+              "viewport": "1280x800",
+              "theme": "dark",
+              "surface": "web",
+              "src": "benchmarks/screenshots/eval_googl_10q_2026q3_v003/desktop-1280-dark.png",
+              "caption": "纯黑深色主题下文字对比度、双栏 focus-grid 分隔线与可排序对比表对齐状态"
             },
             {
-              "id": "S1.4",
-              "score": 4,
-              "rootCause": null,
-              "evidence": "诚实声明未披露边界：明确指出 10-Q 未披露全年 2026 CapEx 具体数字、Cloud 业务分部折旧，RPO 口径变更导致无法解读同比增速，且未编造历史工作区缺失信息。",
-              "delta": 0
+              "id": "mobile-390-light",
+              "label": "移动端首屏（浅色 390×844）",
+              "viewport": "390x844",
+              "theme": "light",
+              "surface": "web",
+              "src": "benchmarks/screenshots/eval_googl_10q_2026q3_v003/mobile-390-light.png",
+              "caption": "390px 窄屏 2×2 KPI 自适应、单栏 focus-grid 垂直堆叠与零横向溢出表现"
             },
             {
-              "id": "S2.1",
-              "score": 7,
-              "rootCause": null,
-              "evidence": "精准穿透核心反直觉张力：Q3 Cloud 翻倍至 36.2% 利润率（贡献 80.5% 增量利润）带动营业利润 +29.9%，但 9M CapEx 达 1320亿美元（OCF 的 103.8%）导致 FCF 在年内转负（-48.0亿美元 9M / -90.7亿美元 Q3），回购清零且转向 1472亿美元外部筹资；同时指出 9M 净利 2012亿美元仅转化 63.2% OCF 且应计未付设备购置款跃升 141% 至 214亿美元。",
-              "delta": 0
-            },
-            {
-              "id": "S2.2",
-              "score": 6,
-              "rootCause": null,
-              "evidence": "完整拆解经营与非经营损益及现金含金量：剥离非现金权益/债务证券公允价值波动（9M +1268亿美元、Q3 -124亿美元）、递延税 331亿美元（26.0% OCF）+ DTL 从 9.19亿美元跃至 278亿美元、SBC 18.4% OCF、Q3 利息激增 576.2% 至 9.67亿美元与 6.25% 优先股 2.98亿美元季度分红。",
-              "delta": 0
-            },
-            {
-              "id": "S2.3",
-              "score": 4,
-              "rootCause": "RC-1",
-              "evidence": "对比 2026 CapEx 显着高于 2025 的定性表述与 RPO 24个月 55%（每季约 390亿美元）转化测算；但在重新生成过程中遗漏了 v2 已捕获的 Q3 电话会 $195B–$205B 全年 CapEx 指引与隐含 Q4 -$63.0B~-$73.0B 压力倒推，较 v2 回退 2 分。",
-              "delta": -2
-            },
-            {
-              "id": "S2.4",
-              "score": 3,
-              "rootCause": "RC-1",
-              "evidence": "在 overlook/risks 中高保真还原 $135.2B 非上市股权（$48.6B 成本 / $75.2B SpaceX 限售）、$27.8B 递延所得税负债、Wiz $29.5B（$22.7B 商誉）、Crux AI $16.8B 关联 RPO 及 19M 优先股/Capped Call/$27.6B ATM；但全面遗漏了 v2 覆盖的 $802.1B 长期采购承诺、$130.5B 未起租租赁、$31.9B/$75.7B VIE 兜底及 $16.2B 能源/$6.6B TPU 担保，较 v2 扣 2 分。",
-              "delta": -2
-            },
-            {
-              "id": "S3.1",
-              "score": 6,
-              "rootCause": "RC-1",
-              "evidence": "用 Cloud 营收 +102.6% 与 36.2% 利润率（贡献 $75.3亿 / 80.5% 利润增量）、Services +10.6%、Alphabet 层面成本扩至 -76.5亿美元及 Other Bets -20.5亿美元讲清合并利润率来源，并审慎界定 36.2% Cloud 利润率的长期持久性尚未证实；略逊于 v2 在于未拆解去年同期 $3.5B 欧盟罚款与本期 $1.0B DMA 对 OpInc 增速的基数抬升，以及 Search 点击/+CPC 细节，扣 1 分。",
-              "delta": -1
-            },
-            {
-              "id": "S3.2",
-              "score": 6,
-              "rootCause": "RC-1",
-              "evidence": "清晰串通利润表（9M 净利 2012亿美元 / Q3 营业利润 406亿美元）→ OCF（63.2% 现金转化，递延税 331亿 + SBC 18.4%）→ CapEx 1320亿（103.8% OCF）与应计未付设备款 214亿（+141%）→ FCF 缺口 → 1472亿美元净筹资与 9.67亿美元利息/2.98亿美元优先股分红，并正反对比 2651亿美元现金缓冲；因欠缺表外承诺/未起租租赁导致资产负债表端索偿覆盖不够完整，扣 1 分。",
-              "delta": -1
-            },
-            {
-              "id": "S3.3",
-              "score": 6,
-              "rootCause": null,
-              "evidence": "零公司基础科普废话；versus-prior 通过 6 行 2025 vs 2026 对比表 + 3 条 progress-row 进度条与精炼尾段，精准聚焦“自筹+回购”向“高资本开支+外部净融资”的边际拐点。",
-              "delta": 0
-            },
-            {
-              "id": "S3.4",
-              "score": 5,
-              "rootCause": null,
-              "evidence": "what-to-watch 以 qa 清单给出 6 项带明确阈值与证伪条件的下期测试：Q4 购置支出对比 1320亿、OCF 不含递延税能否增长 vs 278亿 DTL、Cloud 36.2% vs 220亿折旧爬坡、214亿应计未付设备款转现节奏、19M 优先股 2.2520/2.2740 转股与 11.9亿股息、5677亿 RPO 55%（390亿/季）兑现。",
-              "delta": 0
-            },
-            {
-              "id": "S4.1",
-              "score": 6,
-              "rootCause": null,
-              "evidence": "Phase 1–2 四层信息金字塔成效显著：首屏 1 句话主标题 + 4 句总判断导语 + 4 项 KPI 指标条 + 改善/压制两栏 focus-grid，且 reportBundle 4 条 highlights 要点 100% 精准中文化（消除 v2 第 3 条漏译英文）。",
-              "delta": 1
-            },
-            {
-              "id": "S4.2",
-              "score": 5,
-              "rootCause": null,
-              "evidence": "通篇冷峻克制的买方语言（\"我们的解读是\"），彻底清零 v2 暴露的“冻结预期区块”“本工作区”“我先前的基准”等内部系统术语与第一人称机械痕迹，无任何 AI 套话。",
-              "delta": 1
-            },
-            {
-              "id": "S4.3",
-              "score": 4,
-              "rootCause": null,
-              "evidence": "highlights 恢复完整 9 行带 Q3 FY2025 | Q3 FY2026 | 变动（%、pp、EPS/FCF）可排序对比表，搭配分部利润柱状图与前9月现金流-外部融资 diverging_bar 水平发散图、versus-prior 6 行对比表及 3 条占比进度条，图文表高度协同无冗余复读。",
-              "delta": 1
-            },
-            {
-              "id": "S5.1",
-              "score": 5,
-              "rootCause": null,
-              "evidence": "正文嵌入 177 处已验算 data-ref 绑定锚点，sources 完整列示 10-Q、8-K 与 transcript:GOOGL-2026-09-30 纪要，且全部声明边界均有出处对应。",
-              "delta": 0
-            },
-            {
-              "id": "S5.2",
-              "score": 4,
-              "rootCause": "RC-1",
-              "evidence": "精准保留 19M 6.25% 优先股 2029-05-15 到期与 Series A（2.2520–2.8160）/Series B（2.2740–2.8420）转股比率、Capped Call 行权上限 $532.6704/$527.7974、$27.6B ATM 剩余额度及 Wiz 295亿/227亿商誉不可抵税条款；但缺失 $802.1B 承诺与 $130.5B 租赁等关键表外条款，扣 1 分。",
-              "delta": 0
-            },
-            {
-              "id": "S5.3",
-              "score": 4,
-              "rootCause": "RC-1",
-              "evidence": "artifact.filingImpact 与 40 条 filingImpactTranslations（zh-CN）、overallSignal 与 4 条 highlights 均完整在线可读，但结构化 investmentChains 由 v2 的 7 条缩减至 2 条（chain-capex-funding、chain-cloud-margin），未覆盖 RPO/表外承诺/税务与监管支线，扣 1 分。",
-              "delta": -1
+              "id": "mobile-390-dark",
+              "label": "移动端图表段（深色 390×844）",
+              "viewport": "390x844",
+              "theme": "dark",
+              "surface": "web",
+              "src": "benchmarks/screenshots/eval_googl_10q_2026q3_v003/mobile-390-dark.png",
+              "caption": "390px 深色下 seg-op-income 分组柱图（含负值柱错行与贴边细节）、risks 正文与 funding-9m 条形图"
             }
           ],
-          "negativeFeedback": [
+          "reviews": [
             {
-              "priority": 1,
-              "rootCause": "RC-1",
-              "targetSubItems": [
-                "S2.3",
-                "S3.1"
-              ],
-              "suggestion": "避免完整 rewrite/regenerate 丢弃已并入周期主题的高价值电话会业绩指引与同期法律费用基数效应：在 start.ts 与 prompts.ts 中要求当 frozen sources 含 transcript 时显式提取并引用全年区间指引及隐含末季压力测算（如 CapEx 区间减 9M 倒推 Q4），解释利润率同比变动时核对去年同期一次性法律/和解计提。",
-              "targetFiles": [
-                "src/agents/company/earnings/prompts.ts",
-                "src/agents/company/earnings/start.ts"
-              ]
+              "reviewId": "rev_v003_cfa_content",
+              "judgeName": "买方资深分析师 (CFA/CPA)",
+              "judgeModel": "antigravity-buy-side-cfa-judge",
+              "judgeRole": "buy-side-cfa",
+              "evaluatedAt": "2026-12-02T21:31:03.975Z",
+              "overallComment": "视觉结构、本地化完整性、买方语感与核心对比表全面达标（D1/D4 满分），但全量重写遗漏了电话会 $195B–$205B CapEx 指引倒推及大额采购承诺/租赁/兜底附注，内容得分 91（S 级）。",
+              "contentReview": {
+                "veto": {
+                  "triggered": false,
+                  "v1": {
+                    "pass": true,
+                    "note": "全篇核心财务数字与 c* 算式（Q3 营收 1276亿美元 +24.7%、OpInc 406亿美元 +29.9%、Cloud 36.2% 利润率、9M FCF -48.0亿美元 / Q3 -90.7亿美元、净筹资 1472亿美元）100% 与原文/CSV 一致，且全文零混排货币错误。"
+                  },
+                  "v2": {
+                    "pass": true,
+                    "note": "177 处 <data data-ref> 与 3 份信源均溯源至原文/CSV/纪要，清晰标明未披露边界（2026 全年 CapEx 金额、Cloud 分部折旧、RPO 口径不可比），无脑补行为。"
+                  },
+                  "v3": {
+                    "pass": true,
+                    "note": "完整抓住当期核心矛盾：Cloud 营收翻倍（36.2% 利润率贡献 80.5% 利润增量）推升营业利润的同时，9M CapEx（1320亿美元，占 OCF 103.8%）令 FCF 转负并倒逼回购清零转向 1472亿美元外部股债优先股融资，且 Q3 权益证券公允价值波动导致 EPS 下滑 26.1%。"
+                  }
+                },
+                "totalScore": 91,
+                "grade": "S",
+                "deltaFromPrev": -3,
+                "dimensions": {
+                  "D1": {
+                    "score": 20,
+                    "max": 20
+                  },
+                  "D2": {
+                    "score": 20,
+                    "max": 25
+                  },
+                  "D3": {
+                    "score": 23,
+                    "max": 25
+                  },
+                  "D4": {
+                    "score": 15,
+                    "max": 15
+                  },
+                  "D5": {
+                    "score": 13,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "S1.1",
+                    "score": 6,
+                    "rootCause": null,
+                    "evidence": "全部核心财务数字、c* 算式（1276亿美元营收、406亿美元营业利润、36.2% Cloud 利润率、-90.7亿美元/-48.0亿美元 FCF、1472亿美元筹资净额）100% 与 10-Q/CSV 对齐，且已彻底修复 v2 中 $195bn-2050亿美元 的区间混排瑕疵（全文 0 处混排报错）。",
+                    "delta": 1
+                  },
+                  {
+                    "id": "S1.2",
+                    "score": 5,
+                    "rootCause": null,
+                    "evidence": "单季 Q3、前9个月 9M、8 个季度均匀分摊口径与年化利息/优先股股息（38.7亿美元 / 11.9亿美元）区分严谨，并主动提示 2026 Q1 起 RPO 口径纳入<=1年合同导致余额与前期不可比。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S1.3",
+                    "score": 5,
+                    "rootCause": null,
+                    "evidence": "严守 GAAP 与调节/现金流口径边界：明确区分营业利润增长 +29.9% 与净利 -24.3%/EPS -26.1% 的非经营性有价证券波动（9M 债务及权益收益 1268亿美元占税前利润 51.0%；Q3 未实现亏损 -124亿美元）、递延税 331亿美元（占 9M OCF 26.0%）及股权激励 18.4% 调节项。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S1.4",
+                    "score": 4,
+                    "rootCause": null,
+                    "evidence": "诚实声明未披露边界：明确指出 10-Q 未披露全年 2026 CapEx 具体数字、Cloud 业务分部折旧，RPO 口径变更导致无法解读同比增速，且未编造历史工作区缺失信息。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S2.1",
+                    "score": 7,
+                    "rootCause": null,
+                    "evidence": "精准穿透核心反直觉张力：Q3 Cloud 翻倍至 36.2% 利润率（贡献 80.5% 增量利润）带动营业利润 +29.9%，但 9M CapEx 达 1320亿美元（OCF 的 103.8%）导致 FCF 在年内转负（-48.0亿美元 9M / -90.7亿美元 Q3），回购清零且转向 1472亿美元外部筹资；同时指出 9M 净利 2012亿美元仅转化 63.2% OCF 且应计未付设备购置款跃升 141% 至 214亿美元。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S2.2",
+                    "score": 6,
+                    "rootCause": null,
+                    "evidence": "完整拆解经营与非经营损益及现金含金量：剥离非现金权益/债务证券公允价值波动（9M +1268亿美元、Q3 -124亿美元）、递延税 331亿美元（26.0% OCF）+ DTL 从 9.19亿美元跃至 278亿美元、SBC 18.4% OCF、Q3 利息激增 576.2% 至 9.67亿美元与 6.25% 优先股 2.98亿美元季度分红。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S2.3",
+                    "score": 4,
+                    "rootCause": "RC-1",
+                    "evidence": "对比 2026 CapEx 显着高于 2025 的定性表述与 RPO 24个月 55%（每季约 390亿美元）转化测算；但在重新生成过程中遗漏了 v2 已捕获的 Q3 电话会 $195B–$205B 全年 CapEx 指引与隐含 Q4 -$63.0B~-$73.0B 压力倒推，较 v2 回退 2 分。",
+                    "delta": -2
+                  },
+                  {
+                    "id": "S2.4",
+                    "score": 3,
+                    "rootCause": "RC-1",
+                    "evidence": "在 overlook/risks 中高保真还原 $135.2B 非上市股权（$48.6B 成本 / $75.2B SpaceX 限售）、$27.8B 递延所得税负债、Wiz $29.5B（$22.7B 商誉）、Crux AI $16.8B 关联 RPO 及 19M 优先股/Capped Call/$27.6B ATM；但全面遗漏了 v2 覆盖的 $802.1B 长期采购承诺、$130.5B 未起租租赁、$31.9B/$75.7B VIE 兜底及 $16.2B 能源/$6.6B TPU 担保，较 v2 扣 2 分。",
+                    "delta": -2
+                  },
+                  {
+                    "id": "S3.1",
+                    "score": 6,
+                    "rootCause": "RC-1",
+                    "evidence": "用 Cloud 营收 +102.6% 与 36.2% 利润率（贡献 $75.3亿 / 80.5% 利润增量）、Services +10.6%、Alphabet 层面成本扩至 -76.5亿美元及 Other Bets -20.5亿美元讲清合并利润率来源，并审慎界定 36.2% Cloud 利润率的长期持久性尚未证实；略逊于 v2 在于未拆解去年同期 $3.5B 欧盟罚款与本期 $1.0B DMA 对 OpInc 增速的基数抬升，以及 Search 点击/+CPC 细节，扣 1 分。",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S3.2",
+                    "score": 6,
+                    "rootCause": "RC-1",
+                    "evidence": "清晰串通利润表（9M 净利 2012亿美元 / Q3 营业利润 406亿美元）→ OCF（63.2% 现金转化，递延税 331亿 + SBC 18.4%）→ CapEx 1320亿（103.8% OCF）与应计未付设备款 214亿（+141%）→ FCF 缺口 → 1472亿美元净筹资与 9.67亿美元利息/2.98亿美元优先股分红，并正反对比 2651亿美元现金缓冲；因欠缺表外承诺/未起租租赁导致资产负债表端索偿覆盖不够完整，扣 1 分。",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S3.3",
+                    "score": 6,
+                    "rootCause": null,
+                    "evidence": "零公司基础科普废话；versus-prior 通过 6 行 2025 vs 2026 对比表 + 3 条 progress-row 进度条与精炼尾段，精准聚焦“自筹+回购”向“高资本开支+外部净融资”的边际拐点。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S3.4",
+                    "score": 5,
+                    "rootCause": null,
+                    "evidence": "what-to-watch 以 qa 清单给出 6 项带明确阈值与证伪条件的下期测试：Q4 购置支出对比 1320亿、OCF 不含递延税能否增长 vs 278亿 DTL、Cloud 36.2% vs 220亿折旧爬坡、214亿应计未付设备款转现节奏、19M 优先股 2.2520/2.2740 转股与 11.9亿股息、5677亿 RPO 55%（390亿/季）兑现。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S4.1",
+                    "score": 6,
+                    "rootCause": null,
+                    "evidence": "Phase 1–2 四层信息金字塔成效显著：首屏 1 句话主标题 + 4 句总判断导语 + 4 项 KPI 指标条 + 改善/压制两栏 focus-grid，且 reportBundle 4 条 highlights 要点 100% 精准中文化（消除 v2 第 3 条漏译英文）。",
+                    "delta": 1
+                  },
+                  {
+                    "id": "S4.2",
+                    "score": 5,
+                    "rootCause": null,
+                    "evidence": "通篇冷峻克制的买方语言（\"我们的解读是\"），彻底清零 v2 暴露的“冻结预期区块”“本工作区”“我先前的基准”等内部系统术语与第一人称机械痕迹，无任何 AI 套话。",
+                    "delta": 1
+                  },
+                  {
+                    "id": "S4.3",
+                    "score": 4,
+                    "rootCause": null,
+                    "evidence": "highlights 恢复完整 9 行带 Q3 FY2025 | Q3 FY2026 | 变动（%、pp、EPS/FCF）可排序对比表，搭配分部利润柱状图与前9月现金流-外部融资 diverging_bar 水平发散图、versus-prior 6 行对比表及 3 条占比进度条，图文表高度协同无冗余复读。",
+                    "delta": 1
+                  },
+                  {
+                    "id": "S5.1",
+                    "score": 5,
+                    "rootCause": null,
+                    "evidence": "正文嵌入 177 处已验算 data-ref 绑定锚点，sources 完整列示 10-Q、8-K 与 transcript:GOOGL-2026-09-30 纪要，且全部声明边界均有出处对应。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S5.2",
+                    "score": 4,
+                    "rootCause": "RC-1",
+                    "evidence": "精准保留 19M 6.25% 优先股 2029-05-15 到期与 Series A（2.2520–2.8160）/Series B（2.2740–2.8420）转股比率、Capped Call 行权上限 $532.6704/$527.7974、$27.6B ATM 剩余额度及 Wiz 295亿/227亿商誉不可抵税条款；但缺失 $802.1B 承诺与 $130.5B 租赁等关键表外条款，扣 1 分。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S5.3",
+                    "score": 4,
+                    "rootCause": "RC-1",
+                    "evidence": "artifact.filingImpact 与 40 条 filingImpactTranslations（zh-CN）、overallSignal 与 4 条 highlights 均完整在线可读，但结构化 investmentChains 由 v2 的 7 条缩减至 2 条（chain-capex-funding、chain-cloud-margin），未覆盖 RPO/表外承诺/税务与监管支线，扣 1 分。",
+                    "delta": -1
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "RC-1",
+                    "targetSubItems": [
+                      "S2.3",
+                      "S3.1"
+                    ],
+                    "suggestion": "避免完整 rewrite/regenerate 丢弃已并入周期主题的高价值电话会业绩指引与同期法律费用基数效应：在 start.ts 与 prompts.ts 中要求当 frozen sources 含 transcript 时显式提取并引用全年区间指引及隐含末季压力测算（如 CapEx 区间减 9M 倒推 Q4），解释利润率同比变动时核对去年同期一次性法律/和解计提。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts",
+                      "src/agents/company/earnings/start.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "RC-1",
+                    "targetSubItems": [
+                      "S2.4",
+                      "S3.2",
+                      "S5.2"
+                    ],
+                    "suggestion": "在 prompts.ts 的 overlooked 附注与表外检查清单中强化“重大合同承诺与表外风险强制核对项”（长期采购承诺、未起租租赁、VIE 或有兜底融资与硬件/能源担保），确保资产端估值重估与负债/表外索偿在同一披露抽屉中同时覆盖，避免顾此失彼。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts",
+                      "src/agents/company/earnings/start.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "RC-1",
+                    "targetSubItems": [
+                      "S5.3"
+                    ],
+                    "suggestion": "引导 record_investment_impact 在定期财报中覆盖所有主要三表与附注传导支线（盈利/利润率拐点、资本开支与融资重估、订单储备兑现与承诺壁垒、非经营公允价值/递延税现金转化），避免重跑后传导链数量从多支线收缩至仅 2 条主链。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts",
+                      "src/agents/company/earnings/periodic.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": {
+                  "outcome": "LOSS",
+                  "summary": "视觉结构、本地化完整性、买方语感与核心对比表全面大幅胜出（D1 满分 20/20、D4 满分 15/15，彻底消除 $195bn-2050亿美元 混排、漏译与内部工作区术语）；但由于全量重写丢掉了 v2 的电话会 $195B–$205B CapEx 指引倒推及 $802.1B 采购承诺/$130.5B 未起租租赁/$75.7B 兜底附注，内容总分由 94 微降至 91（仍为 S 级）。"
+                }
+              },
+              "visualReview": null
             },
             {
-              "priority": 2,
-              "rootCause": "RC-1",
-              "targetSubItems": [
-                "S2.4",
-                "S3.2",
-                "S5.2"
-              ],
-              "suggestion": "在 prompts.ts 的 overlooked 附注与表外检查清单中强化“重大合同承诺与表外风险强制核对项”（长期采购承诺、未起租租赁、VIE 或有兜底融资与硬件/能源担保），确保资产端估值重估与负债/表外索偿在同一披露抽屉中同时覆盖，避免顾此失彼。",
-              "targetFiles": [
-                "src/agents/company/earnings/prompts.ts",
-                "src/agents/company/earnings/start.ts"
-              ]
-            },
-            {
-              "priority": 3,
-              "rootCause": "RC-1",
-              "targetSubItems": [
-                "S5.3"
-              ],
-              "suggestion": "引导 record_investment_impact 在定期财报中覆盖所有主要三表与附注传导支线（盈利/利润率拐点、资本开支与融资重估、订单储备兑现与承诺壁垒、非经营公允价值/递延税现金转化），避免重跑后传导链数量从多支线收缩至仅 2 条主链。",
-              "targetFiles": [
-                "src/agents/company/earnings/prompts.ts",
-                "src/agents/company/earnings/periodic.ts"
-              ]
+              "reviewId": "rev_v003_multimodal_visual",
+              "judgeName": "多模态视觉设计评委",
+              "judgeModel": "multimodal-design-judge",
+              "judgeRole": "visual-design",
+              "evaluatedAt": "2026-12-02T22:10:00Z",
+              "overallComment": "三视口零横向溢出，首屏 KPI/focus-grid/对比表与折叠抽屉层次清晰，严格遵循设计变量（VD5 满分）；主要扣分在分组柱图宽字符标签避让与 390px 图表字号缩放，视觉得分 92（S 级）。",
+              "contentReview": null,
+              "visualReview": {
+                "judgeModel": "multimodal-design-judge",
+                "evaluatedAt": "2026-12-02T22:10:00Z",
+                "viewports": [
+                  "1440x900 light",
+                  "1280x800 dark",
+                  "390x844 light",
+                  "390x844 dark"
+                ],
+                "veto": {
+                  "triggered": false,
+                  "vv1": {
+                    "pass": true,
+                    "note": "1440/1280/390 三视口横向溢出均为 0（docOverflowX=0、frameOverflowX=0），tables 与 wrapped <small> 均安全收容；seg-op-income 负柱标签采用纵向错行，虽存在轻微水平包围盒碰撞但清晰可读，未造成遮挡不可读。"
+                  },
+                  "vv2": {
+                    "pass": true,
+                    "note": "两张 SVG 图表（seg-op-income 分组柱图、funding-9m diverging_bar）、4 格 metrics KPI 条、focus-grid、两张带同比列的 compare 表、3 条 progress-row 及默认折叠的 5 行 disclosure-list 手风琴全部正常渲染（degraded=[]）。"
+                  },
+                  "vv3": {
+                    "pass": true,
+                    "note": "浅色（#f3f5f2/#13231f）与纯黑深色（#000000/#ededed）双主题对比度充足，390px 移动端正文字号与行距阅读舒适，全程未脱离 :root 设计变量。"
+                  }
+                },
+                "totalScore": 92,
+                "grade": "S",
+                "deltaFromPrev": null,
+                "dimensions": {
+                  "VD1": {
+                    "score": 18,
+                    "max": 20
+                  },
+                  "VD2": {
+                    "score": 19,
+                    "max": 20
+                  },
+                  "VD3": {
+                    "score": 22,
+                    "max": 25
+                  },
+                  "VD4": {
+                    "score": 18,
+                    "max": 20
+                  },
+                  "VD5": {
+                    "score": 15,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "VS1.1",
+                    "score": 9,
+                    "delta": null,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "桌面 1440px 与 1280px 视口严格对齐 760px 阅读标尺，summary 的四栏 KPI 与双栏 focus-grid 竖线分隔及 figure-note 3:2 网格节奏清晰（desktop-1440-light.png、desktop-1440-lower.png）；仅图表上方 SVG 内部标题与下方 <figcaption> 文字完全重复（如 funding-9m 上下各出现一次相同标题），扣 1 分。"
+                  },
+                  {
+                    "id": "VS1.2",
+                    "score": 9,
+                    "delta": null,
+                    "viewport": "390x844 dark",
+                    "rootCause": "VRC-4",
+                    "evidence": "三视口（1440/1280/390）横向零溢出（docOverflowX=0、frameOverflowX=0），390px 下 metrics 自动折为 2x2、focus-grid 折为单栏、overlooked 副标题 <small> 自动两行折行无越界（mobile-390-light.png、desktop-1440-lower.png）；但 SVG 按比例整体缩至 362px 宽时，坐标轴与负柱标签在手机端偏小（mobile-390-dark.png），扣 1 分。"
+                  },
+                  {
+                    "id": "VS2.1",
+                    "score": 10,
+                    "delta": null,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "desktop-1440-light.png、desktop-1280-dark.png 与 mobile-390-light.png 首屏 3 秒内视线直落 22px 结论标题、4 句精炼定性、4 个带同比变动核心指标以及“改善之处 vs 压制因素”双栏焦点对比，完整实现非平铺式倒金字塔首屏驾驶舱。"
+                  },
+                  {
+                    "id": "VS2.2",
+                    "score": 9,
+                    "delta": null,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "summary 底部采用更深的 --border 分隔主驾驶舱与论证层，overlooked 四条附注收入默认折叠的 disclosure-list 手风琴抽屉（desktop-1440-lower.png）；但 risks 图表下方仍连续排列 3 个 4–5 行正文自然段，中段可继续通过二次折叠收拢长释义，扣 1 分。"
+                  },
+                  {
+                    "id": "VS3.1",
+                    "score": 10,
+                    "delta": null,
+                    "viewport": "390x844 dark",
+                    "rootCause": "VRC-2",
+                    "evidence": "funding-9m 水平 diverging_bar 在深浅双色端清晰无重叠（desktop-1440-lower.png、mobile-390-dark.png）；但 seg-op-income 分组柱状图存在三处视觉瑕疵（mobile-390-dark.png 及 DOM 测量）：① Cloud 柱顶 35.9亿美元 右缘贴碰相邻 111亿美元 高柱；② 负向双柱标签 (-14.3亿美元 vs -20.5亿美元、-44.7亿美元 vs -76.5亿美元) 虽错行可读，但水平边界仍有轻微重叠碰撞；③ 390px 窄屏字号缩放偏小，扣 3 分。"
+                  },
+                  {
+                    "id": "VS3.2",
+                    "score": 12,
+                    "delta": null,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "highlights 9 行对比表与 versus-prior 6 行对比表在 desktop-1440-light.png 与 desktop-1280-dark.png 中数值列严格右对齐与等宽 tabular-nums，Q3 FY2025 | Q3 FY2026 | 变动 表头与底部分割线 crisp，390px 端被 362px 滚动容器安全包裹（clippedOutsideContainer=-2）。"
+                  },
+                  {
+                    "id": "VS4.1",
+                    "score": 9,
+                    "delta": null,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "信息密度控制明显优于纯长文流：summary 仅 1 短段、highlights 表格+图表+2短段、overlooked 全量收入可按需展开的 5 项折叠抽屉（desktop-1440-lower.png）；唯独 risks 板块图标下方仍集中了 3 段连续论证正文，扣 1 分。"
+                  },
+                  {
+                    "id": "VS4.2",
+                    "score": 9,
+                    "delta": null,
+                    "viewport": "1280x800 dark",
+                    "rootCause": "VRC-5",
+                    "evidence": "深色（#000/#ededed/#a1a1a1）与浅色（#f3f5f2/#13231f/#55685f）双主题字体对比度充足清晰，全文币种全部统一中文化为 亿美元/美元/pp/%；仅个别译文在 <data> 占位符处有轻微空格/符号微瑕（如“在 93.5亿美元 的”、“（1,331.7%）”缺正号），扣 1 分。"
+                  },
+                  {
+                    "id": "VS5.1",
+                    "score": 8,
+                    "delta": null,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "Web 沙箱与宿主完全使用同一套 :root 设计变量（#f3f5f2/#000000、--up/--loss/--muted-foreground/--hairline），保持专业买方机构研报气质，零硬编码野色值。"
+                  },
+                  {
+                    "id": "VS5.2",
+                    "score": 7,
+                    "delta": null,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "全篇无圆角套盒、无装饰性彩色胶囊徽章、无标题 emoji、无渐变大色块；依靠字号层级、细线分割、KPI 条、focus-grid、进度条与克制折行折叠组件组织信息。"
+                  }
+                ],
+                "screenshots": [
+                  {
+                    "id": "desktop-1440-light",
+                    "label": "桌面首屏（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_googl_10q_2026q3_v003/desktop-1440-light.png",
+                    "caption": "首屏驾驶舱：一句话主标题、4 句结论导语、4 项 KPI 指标条、改善/压制双栏 focus-grid 与 highlights 对比表"
+                  },
+                  {
+                    "id": "desktop-1440-lower",
+                    "label": "桌面中下段（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_googl_10q_2026q3_v003/desktop-1440-lower.png",
+                    "caption": "funding-9m 水平发散条形图（figure-note 3:2 布局）、核心风险段与默认折叠的 disclosure-list 附注抽屉"
+                  },
+                  {
+                    "id": "desktop-1280-dark",
+                    "label": "窄桌面首屏（深色 1280×800）",
+                    "viewport": "1280x800",
+                    "theme": "dark",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_googl_10q_2026q3_v003/desktop-1280-dark.png",
+                    "caption": "纯黑深色主题下文字对比度、双栏 focus-grid 分隔线与可排序对比表对齐状态"
+                  },
+                  {
+                    "id": "mobile-390-light",
+                    "label": "移动端首屏（浅色 390×844）",
+                    "viewport": "390x844",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_googl_10q_2026q3_v003/mobile-390-light.png",
+                    "caption": "390px 窄屏 2×2 KPI 自适应、单栏 focus-grid 垂直堆叠与零横向溢出表现"
+                  },
+                  {
+                    "id": "mobile-390-dark",
+                    "label": "移动端图表段（深色 390×844）",
+                    "viewport": "390x844",
+                    "theme": "dark",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_googl_10q_2026q3_v003/mobile-390-dark.png",
+                    "caption": "390px 深色下 seg-op-income 分组柱图（含负值柱错行与贴边细节）、risks 正文与 funding-9m 条形图"
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "VRC-2",
+                    "targetSubItems": [
+                      "VS3.1",
+                      "VS1.2"
+                    ],
+                    "suggestion": "优化 lens/render.ts 分组柱状图中文宽字符标签避让与移动端可读性：当相邻柱高度/深度差异大或同为负向双柱时加大纵向错位或水平偏移（消除 35.9亿美元 触碰高柱及负向双柱边界重叠），并为窄容器适当收窄 viewBox 宽度或提高字号比例使 390px 图表文字稳定可读。",
+                    "targetFiles": [
+                      "src/foundation/publishing/lens/render.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "VRC-1",
+                    "targetSubItems": [
+                      "VS1.1"
+                    ],
+                    "suggestion": "在 document.ts / lens/render.ts 中消除图表顶部 SVG 标题与紧随其后的 <figcaption> 逐字重复现象（当 chart.title 已在 figcaption 展示或 SVG 头部展示时只保留一处），提升图文排版紧凑度。",
+                    "targetFiles": [
+                      "src/foundation/publishing/artifact/document.ts",
+                      "src/foundation/publishing/lens/render.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "VRC-1",
+                    "targetSubItems": [
+                      "VS2.2",
+                      "VS4.1"
+                    ],
+                    "suggestion": "进一步收窄 risks 板块首屏后平铺段落数量：在保留首图与前 2 条高信号核心风险内联展示的基础上，将其余次级风险与长释义自动引导进 disclosure-list 默认折叠抽屉，使中段与 overlooked 一样轻盈易扫读。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts",
+                      "src/foundation/publishing/artifact/qa.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": null
+              }
             }
-          ],
-          "pairwiseVsPrev": {
-            "outcome": "LOSS",
-            "summary": "视觉结构、本地化完整性、买方语感与核心对比表全面大幅胜出（D1 满分 20/20、D4 满分 15/15，彻底消除 $195bn-2050亿美元 混排、漏译与内部工作区术语）；但由于全量重写丢掉了 v2 的电话会 $195B–$205B CapEx 指引倒推及 $802.1B 采购承诺/$130.5B 未起租租赁/$75.7B 兜底附注，内容总分由 94 微降至 91（仍为 S 级）。"
-          },
-          "visualReview": {
-            "judgeModel": "multimodal-design-judge",
-            "evaluatedAt": "2026-12-02T22:10:00Z",
-            "viewports": [
-              "1440x900 light",
-              "1280x800 dark",
-              "390x844 light",
-              "390x844 dark"
-            ],
-            "veto": {
-              "triggered": false,
-              "vv1": {
-                "pass": true,
-                "note": "1440/1280/390 三视口横向溢出均为 0（docOverflowX=0、frameOverflowX=0），tables 与 wrapped <small> 均安全收容；seg-op-income 负柱标签采用纵向错行，虽存在轻微水平包围盒碰撞但清晰可读，未造成遮挡不可读。"
-              },
-              "vv2": {
-                "pass": true,
-                "note": "两张 SVG 图表（seg-op-income 分组柱图、funding-9m diverging_bar）、4 格 metrics KPI 条、focus-grid、两张带同比列的 compare 表、3 条 progress-row 及默认折叠的 5 行 disclosure-list 手风琴全部正常渲染（degraded=[]）。"
-              },
-              "vv3": {
-                "pass": true,
-                "note": "浅色（#f3f5f2/#13231f）与纯黑深色（#000000/#ededed）双主题对比度充足，390px 移动端正文字号与行距阅读舒适，全程未脱离 :root 设计变量。"
-              }
-            },
-            "totalScore": 92,
-            "grade": "S",
-            "deltaFromPrev": null,
-            "dimensions": {
-              "VD1": {
-                "score": 18,
-                "max": 20
-              },
-              "VD2": {
-                "score": 19,
-                "max": 20
-              },
-              "VD3": {
-                "score": 22,
-                "max": 25
-              },
-              "VD4": {
-                "score": 18,
-                "max": 20
-              },
-              "VD5": {
-                "score": 15,
-                "max": 15
-              }
-            },
-            "subItems": [
-              {
-                "id": "VS1.1",
-                "score": 9,
-                "delta": null,
-                "viewport": "1440x900 light",
-                "rootCause": "VRC-1",
-                "evidence": "桌面 1440px 与 1280px 视口严格对齐 760px 阅读标尺，summary 的四栏 KPI 与双栏 focus-grid 竖线分隔及 figure-note 3:2 网格节奏清晰（desktop-1440-light.png、desktop-1440-lower.png）；仅图表上方 SVG 内部标题与下方 <figcaption> 文字完全重复（如 funding-9m 上下各出现一次相同标题），扣 1 分。"
-              },
-              {
-                "id": "VS1.2",
-                "score": 9,
-                "delta": null,
-                "viewport": "390x844 dark",
-                "rootCause": "VRC-4",
-                "evidence": "三视口（1440/1280/390）横向零溢出（docOverflowX=0、frameOverflowX=0），390px 下 metrics 自动折为 2x2、focus-grid 折为单栏、overlooked 副标题 <small> 自动两行折行无越界（mobile-390-light.png、desktop-1440-lower.png）；但 SVG 按比例整体缩至 362px 宽时，坐标轴与负柱标签在手机端偏小（mobile-390-dark.png），扣 1 分。"
-              },
-              {
-                "id": "VS2.1",
-                "score": 10,
-                "delta": null,
-                "viewport": null,
-                "rootCause": null,
-                "evidence": "desktop-1440-light.png、desktop-1280-dark.png 与 mobile-390-light.png 首屏 3 秒内视线直落 22px 结论标题、4 句精炼定性、4 个带同比变动核心指标以及“改善之处 vs 压制因素”双栏焦点对比，完整实现非平铺式倒金字塔首屏驾驶舱。"
-              },
-              {
-                "id": "VS2.2",
-                "score": 9,
-                "delta": null,
-                "viewport": "1440x900 light",
-                "rootCause": "VRC-1",
-                "evidence": "summary 底部采用更深的 --border 分隔主驾驶舱与论证层，overlooked 四条附注收入默认折叠的 disclosure-list 手风琴抽屉（desktop-1440-lower.png）；但 risks 图表下方仍连续排列 3 个 4–5 行正文自然段，中段可继续通过二次折叠收拢长释义，扣 1 分。"
-              },
-              {
-                "id": "VS3.1",
-                "score": 10,
-                "delta": null,
-                "viewport": "390x844 dark",
-                "rootCause": "VRC-2",
-                "evidence": "funding-9m 水平 diverging_bar 在深浅双色端清晰无重叠（desktop-1440-lower.png、mobile-390-dark.png）；但 seg-op-income 分组柱状图存在三处视觉瑕疵（mobile-390-dark.png 及 DOM 测量）：① Cloud 柱顶 35.9亿美元 右缘贴碰相邻 111亿美元 高柱；② 负向双柱标签 (-14.3亿美元 vs -20.5亿美元、-44.7亿美元 vs -76.5亿美元) 虽错行可读，但水平边界仍有轻微重叠碰撞；③ 390px 窄屏字号缩放偏小，扣 3 分。"
-              },
-              {
-                "id": "VS3.2",
-                "score": 12,
-                "delta": null,
-                "viewport": null,
-                "rootCause": null,
-                "evidence": "highlights 9 行对比表与 versus-prior 6 行对比表在 desktop-1440-light.png 与 desktop-1280-dark.png 中数值列严格右对齐与等宽 tabular-nums，Q3 FY2025 | Q3 FY2026 | 变动 表头与底部分割线 crisp，390px 端被 362px 滚动容器安全包裹（clippedOutsideContainer=-2）。"
-              },
-              {
-                "id": "VS4.1",
-                "score": 9,
-                "delta": null,
-                "viewport": "1440x900 light",
-                "rootCause": "VRC-1",
-                "evidence": "信息密度控制明显优于纯长文流：summary 仅 1 短段、highlights 表格+图表+2短段、overlooked 全量收入可按需展开的 5 项折叠抽屉（desktop-1440-lower.png）；唯独 risks 板块图标下方仍集中了 3 段连续论证正文，扣 1 分。"
-              },
-              {
-                "id": "VS4.2",
-                "score": 9,
-                "delta": null,
-                "viewport": "1280x800 dark",
-                "rootCause": "VRC-5",
-                "evidence": "深色（#000/#ededed/#a1a1a1）与浅色（#f3f5f2/#13231f/#55685f）双主题字体对比度充足清晰，全文币种全部统一中文化为 亿美元/美元/pp/%；仅个别译文在 <data> 占位符处有轻微空格/符号微瑕（如“在 93.5亿美元 的”、“（1,331.7%）”缺正号），扣 1 分。"
-              },
-              {
-                "id": "VS5.1",
-                "score": 8,
-                "delta": null,
-                "viewport": null,
-                "rootCause": null,
-                "evidence": "Web 沙箱与宿主完全使用同一套 :root 设计变量（#f3f5f2/#000000、--up/--loss/--muted-foreground/--hairline），保持专业买方机构研报气质，零硬编码野色值。"
-              },
-              {
-                "id": "VS5.2",
-                "score": 7,
-                "delta": null,
-                "viewport": null,
-                "rootCause": null,
-                "evidence": "全篇无圆角套盒、无装饰性彩色胶囊徽章、无标题 emoji、无渐变大色块；依靠字号层级、细线分割、KPI 条、focus-grid、进度条与克制折行折叠组件组织信息。"
-              }
-            ],
-            "screenshots": [
-              {
-                "id": "desktop-1440-light",
-                "label": "桌面首屏（浅色 1440×900）",
-                "viewport": "1440x900",
-                "theme": "light",
-                "surface": "web",
-                "src": "benchmarks/screenshots/eval_googl_10q_2026q3_v003/desktop-1440-light.png",
-                "caption": "首屏驾驶舱：一句话主标题、4 句结论导语、4 项 KPI 指标条、改善/压制双栏 focus-grid 与 highlights 对比表"
-              },
-              {
-                "id": "desktop-1440-lower",
-                "label": "桌面中下段（浅色 1440×900）",
-                "viewport": "1440x900",
-                "theme": "light",
-                "surface": "web",
-                "src": "benchmarks/screenshots/eval_googl_10q_2026q3_v003/desktop-1440-lower.png",
-                "caption": "funding-9m 水平发散条形图（figure-note 3:2 布局）、核心风险段与默认折叠的 disclosure-list 附注抽屉"
-              },
-              {
-                "id": "desktop-1280-dark",
-                "label": "窄桌面首屏（深色 1280×800）",
-                "viewport": "1280x800",
-                "theme": "dark",
-                "surface": "web",
-                "src": "benchmarks/screenshots/eval_googl_10q_2026q3_v003/desktop-1280-dark.png",
-                "caption": "纯黑深色主题下文字对比度、双栏 focus-grid 分隔线与可排序对比表对齐状态"
-              },
-              {
-                "id": "mobile-390-light",
-                "label": "移动端首屏（浅色 390×844）",
-                "viewport": "390x844",
-                "theme": "light",
-                "surface": "web",
-                "src": "benchmarks/screenshots/eval_googl_10q_2026q3_v003/mobile-390-light.png",
-                "caption": "390px 窄屏 2×2 KPI 自适应、单栏 focus-grid 垂直堆叠与零横向溢出表现"
-              },
-              {
-                "id": "mobile-390-dark",
-                "label": "移动端图表段（深色 390×844）",
-                "viewport": "390x844",
-                "theme": "dark",
-                "surface": "web",
-                "src": "benchmarks/screenshots/eval_googl_10q_2026q3_v003/mobile-390-dark.png",
-                "caption": "390px 深色下 seg-op-income 分组柱图（含负值柱错行与贴边细节）、risks 正文与 funding-9m 条形图"
-              }
-            ],
-            "negativeFeedback": [
-              {
-                "priority": 1,
-                "rootCause": "VRC-2",
-                "targetSubItems": [
-                  "VS3.1",
-                  "VS1.2"
-                ],
-                "suggestion": "优化 lens/render.ts 分组柱状图中文宽字符标签避让与移动端可读性：当相邻柱高度/深度差异大或同为负向双柱时加大纵向错位或水平偏移（消除 35.9亿美元 触碰高柱及负向双柱边界重叠），并为窄容器适当收窄 viewBox 宽度或提高字号比例使 390px 图表文字稳定可读。",
-                "targetFiles": [
-                  "src/foundation/publishing/lens/render.ts"
-                ]
-              },
-              {
-                "priority": 2,
-                "rootCause": "VRC-1",
-                "targetSubItems": [
-                  "VS1.1"
-                ],
-                "suggestion": "在 document.ts / lens/render.ts 中消除图表顶部 SVG 标题与紧随其后的 <figcaption> 逐字重复现象（当 chart.title 已在 figcaption 展示或 SVG 头部展示时只保留一处），提升图文排版紧凑度。",
-                "targetFiles": [
-                  "src/foundation/publishing/artifact/document.ts",
-                  "src/foundation/publishing/lens/render.ts"
-                ]
-              },
-              {
-                "priority": 3,
-                "rootCause": "VRC-1",
-                "targetSubItems": [
-                  "VS2.2",
-                  "VS4.1"
-                ],
-                "suggestion": "进一步收窄 risks 板块首屏后平铺段落数量：在保留首图与前 2 条高信号核心风险内联展示的基础上，将其余次级风险与长释义自动引导进 disclosure-list 默认折叠抽屉，使中段与 overlooked 一样轻盈易扫读。",
-                "targetFiles": [
-                  "src/agents/company/earnings/prompts.ts",
-                  "src/foundation/publishing/artifact/qa.ts"
-                ]
-              }
-            ],
-            "pairwiseVsPrev": null
-          }
+          ]
         }
       ]
     }
