@@ -211,6 +211,12 @@ export function BusinessViewAdmin() {
             go("stream");
             window.dispatchEvent(new PopStateEvent("popstate"));
           }
+        } else if (next === "business") {
+          const currentParams = new URLSearchParams(window.location.search);
+          if (currentParams.has("doc")) {
+            go("business");
+            window.dispatchEvent(new PopStateEvent("popstate"));
+          }
         }
       }}
       selectTicker={symbol => {

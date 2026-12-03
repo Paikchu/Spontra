@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { ArrowDown, ArrowDownRightCircle, ArrowLeft, ArrowUp, ArrowUpRightCircle, Docs, FileText, User } from "reicon-react";
+import { AlertTriangle, ArrowDown, ArrowDownRightCircle, ArrowLeft, ArrowUp, ArrowUpRightCircle, BoltCircle, ChartBar, ChevronRight, Docs, FileText, InfoCircle, Target, User } from "reicon-react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { Button } from "@/web/shared/ui/button";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/web/shared/ui/chart";
@@ -12,9 +12,9 @@ import { AdminDisclosure } from "./admin-disclosure";
 import type { PublicFilingDigest, PublicFilingDetail } from "@/src/agents/company/earnings/filings-contract";
 import type { CompanyEvent, EventsResponse } from "@/src/agents/company/earnings/sec-events/events-contract";
 import type { CapitalResponse } from "@/src/foundation/financials/capital-structure-contract";
-import type { BusinessFlowQuarter } from "@/src/foundation/financials/business-flow-contract";
-import type { BusinessTree, TreeNode } from "@/src/agents/company/business/tree-contract";
-import type { BusinessMapDirectory, BusinessMapDocument } from "@/src/agents/company/business/publication/contract";
+import type { BusinessFlowQuarter, FlowSource } from "@/src/foundation/financials/business-flow-contract";
+import type { BusinessTree, TreeNode, TreeRevenueModel, TreeSource } from "@/src/agents/company/business/tree-contract";
+import type { BusinessMapDirectory, BusinessMapDocument, MomentumSignal, OutlookSignal } from "@/src/agents/company/business/publication/contract";
 import { ArtifactDocumentFrame } from "@/web/preview/ArtifactFrame";
 import { ArticleTracePanel } from "./article-trace";
 import {
@@ -26,6 +26,7 @@ import {
   type BenchmarkVersion,
 } from "./report-benchmark-model";
 import "@/web/preview/article-preview.css";
+import "./business-stage.css";
 import "./stream-stage.css";
 
 const ReportBenchmark = lazy(() => import("./report-benchmark").then(m => ({ default: m.ReportBenchmark })));
@@ -55,6 +56,17 @@ const muted = "text-sm text-muted-foreground";
 function money(value: string | number | null | undefined, currency = "USD", scale = 1) {
   if (value == null || value === "" || !Number.isFinite(Number(value))) return "—";
   return Intl.NumberFormat("zh-CN", { style: "currency", currency, maximumFractionDigits: 2 }).format(Number(value) * scale);
+}
+function compactMoney(value: string | number | null | undefined, currency = "USD") {
+  if (value == null || value === "" || !Number.isFinite(Number(value))) return "—";
+  const amount = Number(value);
+  const symbol = currency === "USD" ? "$" : `${currency} `;
+  const absVal = Math.abs(amount);
+  const sign = amount < 0 ? "−" : "";
+  if (absVal >= 1e12) return `${sign}${symbol}${(absVal / 1e12).toFixed(2)}T`;
+  if (absVal >= 1e9) return `${sign}${symbol}${(absVal / 1e9).toFixed(2)}B`;
+  if (absVal >= 1e6) return `${sign}${symbol}${(absVal / 1e6).toFixed(1)}M`;
+  return `${sign}${symbol}${Math.round(absVal).toLocaleString("en-US")}`;
 }
 function safeLink(value: string | null | undefined) { return value?.startsWith("https://") ? value : undefined; }
 function status(result: { failure?: boolean } | undefined, empty: string) {
@@ -1051,13 +1063,166 @@ export function AppStream({
 }
 
 type Flow = { status: string; layers?: Record<string, boolean>; flow?: { quarters: BusinessFlowQuarter[] }; reports?: { quarters: BusinessFlowQuarter[] }; tree?: BusinessTree };
-function businessNode(node: TreeNode) {
-  return <li key={node.id} className="flex flex-col gap-2">
-    <strong>{node.name}</strong><p>{node.summary?.text ?? node.gloss}</p>
-    {node.revenue?.map(item => <p key={item.label}>{item.label}：{item.text}</p>)}
-    {node.children.length > 0 && <ul className="ml-4 flex flex-col gap-3">{node.children.map(businessNode)}</ul>}
-  </li>;
+const SEGMENT_PALETTE = ["var(--bm-seg-0)", "var(--bm-seg-1)", "var(--bm-seg-2)", "var(--bm-seg-3)"] as const;
+
+type LegacySource = { id: string; title: string; url: string };
+type LegacyNode = {
+  id: string;
+  name: string;
+  gloss: string | null;
+  summary: string | null;
+  revenue: number | null;
+  revenueModels: TreeRevenueModel[];
+  children: LegacyNode[];
+  sources: LegacySource[];
+  hasDetails: boolean;
+};
+
+function buildLegacyMap(publication: Flow | undefined) {
+  if (!publication || publication.status !== "ready" || publication.layers?.map === false) return null;
+  const tree = publication.layers?.tree === false ? undefined : publication.tree;
+  const quarters = [...(publication.flow?.quarters ?? []), ...(publication.reports?.quarters ?? [])];
+  const quarter = tree
+    ? quarters.find(q => q.periodEnd === tree.periodEnd)
+    : [...quarters].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd))[0];
+  const periodEnd = tree?.periodEnd ?? quarter?.periodEnd;
+  if (!periodEnd) return null;
+
+  const scale = quarter?.scale ?? 1;
+  const currency = quarter?.currency ?? "USD";
+  const scaled = (raw: string | null | undefined) => (raw != null && raw !== "" && Number.isFinite(Number(raw)) ? Number(raw) * scale : null);
+
+  const breakdown = quarter?.revenueBreakdowns?.find(x => x.complete && ["business", "product_service", "end_market", "segment"].includes(x.kind));
+  const legacySegments = quarter?.segments ?? [];
+  const segments = legacySegments.length ? legacySegments : (breakdown?.nodes.filter(x => !x.parentId) ?? []);
+  const childrenByParent = new Map<string | null, NonNullable<typeof breakdown>["nodes"]>();
+  for (const node of breakdown?.nodes ?? []) {
+    const list = childrenByParent.get(node.parentId) ?? [];
+    list.push(node);
+    childrenByParent.set(node.parentId, list);
+  }
+  const disclosed = new Map<string, { id: string; name: string; revenue: { value: string | null; sourceIds: string[] } | null; children?: Array<{ id: string; name: string; revenue: { value: string | null; sourceIds: string[] } }> }>();
+  for (const s of legacySegments) {
+    if (!disclosed.has(s.id)) disclosed.set(s.id, s);
+    for (const c of s.children ?? []) {
+      if (!disclosed.has(c.id)) disclosed.set(c.id, c);
+    }
+  }
+  for (const n of breakdown?.nodes ?? []) {
+    if (!disclosed.has(n.id)) disclosed.set(n.id, n);
+  }
+
+  const financialSources: Array<FlowSource> = quarter?.sources ?? [];
+  const treeSources: Array<TreeSource> = tree?.sources ?? [];
+  const pickSources = (ids: string[], from: Array<{ id: string; title: string; url: string }>): LegacySource[] => {
+    const idSet = new Set(ids);
+    return from.filter(s => idSet.has(s.id) && Boolean(safeLink(s.url))).map(s => ({ id: s.id, title: s.title, url: s.url }));
+  };
+
+  type RawDisclosed = { id: string; name: string; revenue?: { value: string | null; sourceIds: string[] } | null; children?: RawDisclosed[] };
+  const makeDisclosedNode = (item: RawDisclosed): LegacyNode => {
+    const children = legacySegments.length ? (item.children ?? []) : (childrenByParent.get(item.id) ?? []);
+    const builtChildren = children.map(makeDisclosedNode);
+    const sources = pickSources(item.revenue?.sourceIds ?? [], financialSources);
+    return {
+      id: item.id,
+      name: item.name,
+      gloss: null,
+      summary: null,
+      revenue: scaled(item.revenue?.value),
+      revenueModels: [],
+      children: builtChildren,
+      sources,
+      hasDetails: builtChildren.length > 0 || sources.length > 0,
+    };
+  };
+
+  const makeTreeNode = (node: TreeNode): LegacyNode => {
+    const item = node.flowNodeId ? disclosed.get(node.flowNodeId) : undefined;
+    const models = node.revenue ?? [];
+    const claimIds = [...(node.summary?.sourceIds ?? []), ...models.flatMap(m => m.sourceIds)];
+    const seenUrls = new Set<string>();
+    const links = [...pickSources(claimIds, treeSources), ...pickSources(item?.revenue?.sourceIds ?? [], financialSources)].filter(s => {
+      if (seenUrls.has(s.url)) return false;
+      seenUrls.add(s.url);
+      return true;
+    });
+    const children = node.children.map(makeTreeNode);
+    const summary = node.summary?.text ?? null;
+    return {
+      id: node.id || node.flowNodeId || node.name,
+      name: node.name,
+      gloss: node.gloss ?? null,
+      summary,
+      revenue: scaled(item?.revenue?.value),
+      revenueModels: models,
+      children,
+      sources: links,
+      hasDetails: Boolean(summary || models.length > 0 || children.length > 0 || links.length > 0),
+    };
+  };
+
+  const branches = tree?.branches ?? [];
+  const researched = new Set(branches.map(b => b.flowNodeId).filter(Boolean));
+  const branchNodes: LegacyNode[] = branches.map(branch => {
+    const item = disclosed.get(branch.flowNodeId);
+    const links = [
+      ...pickSources(branch.summary?.sourceIds ?? [], treeSources),
+      ...pickSources(item?.revenue?.sourceIds ?? [], financialSources),
+    ];
+    const seenUrls = new Set<string>();
+    const dedupedLinks = links.filter(s => {
+      if (seenUrls.has(s.url)) return false;
+      seenUrls.add(s.url);
+      return true;
+    });
+    const children = branch.children.map(makeTreeNode);
+    const summary = branch.summary?.text ?? null;
+    return {
+      id: branch.flowNodeId || branch.name,
+      name: branch.name,
+      gloss: null,
+      summary,
+      revenue: scaled(item?.revenue?.value),
+      revenueModels: [],
+      children,
+      sources: dedupedLinks,
+      hasDetails: Boolean(summary || children.length > 0 || dedupedLinks.length > 0),
+    };
+  });
+  const unresearchedNodes = segments.filter(s => !researched.has(s.id)).map(s => makeDisclosedNode(s as RawDisclosed));
+  const nodes = [...branchNodes, ...unresearchedNodes];
+  if (!nodes.length) return null;
+
+  const revAmount = quarter?.figures.revenue;
+  const totalRevenue = scaled(revAmount?.value);
+  const amounts = nodes.map(n => n.revenue);
+  const shares = totalRevenue && totalRevenue > 0 && amounts.every((v): v is number => v != null && v >= 0)
+    && Math.abs(amounts.reduce((acc, v) => acc + v, 0) - totalRevenue) <= totalRevenue * 1e-9
+    ? amounts.map(v => v / totalRevenue)
+    : [];
+
+  return {
+    periodEnd,
+    fiscalYear: quarter?.fiscalYear ?? null,
+    fiscalQuarter: quarter?.fiscalQuarter ?? null,
+    currency,
+    totalRevenue,
+    nodes,
+    shares,
+    sources: pickSources(revAmount?.sourceIds ?? [], financialSources),
+  };
 }
+
+function findLegacyNodeById(nodes: readonly LegacyNode[], id: string): LegacyNode | null {
+  for (const node of nodes) {
+    if (node.id === id) return node;
+    const child = findLegacyNodeById(node.children, id);
+    if (child) return child;
+  }
+  return null;
+}
+
 function useAdminDarkTheme() {
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
   useEffect(() => {
@@ -1071,21 +1236,85 @@ function useAdminDarkTheme() {
 }
 
 function businessDocSrc(doc: BusinessMapDocument, dark: boolean): string {
-  const vars = dark
-    ? "--guide-ink: #f4f4f5; --guide-secondary: #a1a1aa; --guide-rule: rgba(255,255,255,.14); --guide-raised: rgba(255,255,255,.06); --guide-accent: #a1b5ff; --guide-up: #4ade80; --guide-down: #f87171; --guide-shift: #fbbf24; --guide-track: rgba(255,255,255,.12); --guide-bar: #a1b5ff;"
-    : "--guide-ink: #181818; --guide-secondary: #666; --guide-rule: rgba(0,0,0,.12); --guide-raised: rgba(0,0,0,.04); --guide-accent: #264ba9; --guide-up: #15803d; --guide-down: #b91c1c; --guide-shift: #b45309; --guide-track: rgba(0,0,0,.1); --guide-bar: #264ba9;";
-  return `<!DOCTYPE html><html lang="zh-CN"${dark ? ' class="dark"' : ""}><head><meta charset="utf-8"><style>
-    :root { color-scheme: ${dark ? "dark" : "light"}; ${vars} }
-    body { margin: 0; padding: 20px; font-family: system-ui, -apple-system, "PingFang SC", sans-serif; color: var(--guide-ink); background: transparent; }
+  const lightTokens = "--guide-canvas: transparent; --guide-ink: #13231f; --guide-secondary: #55685f; --guide-rule: rgba(11, 31, 26, .12); --guide-track: #e9efea; --guide-bar: #0e8b7c; --guide-raised: #e9efea; --guide-accent: #264ba9; --guide-up: #096b5f; --guide-down: #a33d34; --guide-shift: #91501b;";
+  const darkTokens = "--guide-canvas: transparent; --guide-ink: #ededed; --guide-secondary: #a1a1a1; --guide-rule: rgba(255, 255, 255, .14); --guide-track: rgba(255, 255, 255, .12); --guide-bar: #79d9cd; --guide-raised: rgba(255, 255, 255, .06); --guide-accent: #a1b5ff; --guide-up: #79d9cd; --guide-down: #f08e83; --guide-shift: #fbbf24;";
+  return `<!DOCTYPE html><html lang="zh-CN" class="${dark ? "dark" : "light"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><style>
     ${doc.css}
+    html.light { color-scheme: light; ${lightTokens} }
+    html.dark { color-scheme: dark; ${darkTokens} }
+    html, body { background: transparent; color: var(--guide-ink); }
+    body { margin: 0 auto; max-width: 760px; padding: 16px 4px 48px; font: 15px/1.65 "Geist Variable", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+    .business-guide { font: inherit; }
+    .business-guide section, .business-guide footer { border-color: var(--guide-rule); margin-top: 22px; padding-top: 16px; }
+    .business-guide footer, .business-guide footer small, .business-guide .series-row { color: var(--guide-secondary); }
+    .business-guide .options input:checked + label { background: var(--guide-raised); border-color: var(--guide-accent); color: var(--guide-ink); }
+    .business-guide .options label { border-color: var(--guide-rule); }
+    .business-guide meter { appearance: none; -webkit-appearance: none; height: 5px; border-radius: 3px; overflow: hidden; background: var(--guide-track); margin: 4px 0 12px; }
+    .business-guide meter::-webkit-meter-inner-element { display: block; }
+    .business-guide meter::-webkit-meter-bar { height: 5px; border: 0; border-radius: 3px; background: var(--guide-track); }
+    .business-guide meter::-webkit-meter-optimum-value { background: var(--guide-bar); border-radius: 3px; }
   </style></head><body>${doc.html}</body></html>`;
+}
+
+function BusinessOutlookIcon({ signal, size = 14 }: { signal: OutlookSignal; size?: number }) {
+  if (signal === "positive") return <ArrowUpRightCircle size={size} strokeWidth={1.75} aria-hidden="true" />;
+  if (signal === "cautious") return <AlertTriangle size={size} strokeWidth={1.75} aria-hidden="true" />;
+  return <InfoCircle size={size} strokeWidth={1.75} aria-hidden="true" />;
+}
+
+const MOMENTUM_TEXT_LABEL: Record<MomentumSignal, string> = {
+  accelerating: "加速",
+  steady: "稳健",
+  decelerating: "减速",
+  investing: "投入",
+};
+
+function readBusinessDocFromUrl(): string | null {
+  try {
+    return new URLSearchParams(window.location.search).get("doc") || null;
+  } catch {
+    return null;
+  }
+}
+
+function syncBusinessDocUrl(docId: string | null, push = true) {
+  try {
+    const url = new URL(window.location.href);
+    if (docId) url.searchParams.set("doc", docId);
+    else url.searchParams.delete("doc");
+    const target = `${url.pathname}${url.search}${url.hash}`;
+    if (target !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+      if (push) window.history.pushState(null, "", target);
+      else window.history.replaceState(null, "", target);
+    }
+  } catch {
+    /* ignore history errors */
+  }
 }
 
 export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }: Scoped) {
   const dark = useAdminDarkTheme();
   const dirFeed = usePublication<BusinessMapDirectory>(ticker, "/business-map", false, refreshKey);
   const result = usePublication<Flow>(ticker, "", true, refreshKey);
-  const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
+  const [selectedDocId, setSelectedDocId] = useState<string | null>(readBusinessDocFromUrl);
+  const [metricMode, setMetricMode] = useState<"revenue" | "operatingIncome">("revenue");
+  const [legacyNodeId, setLegacyNodeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setSelectedDocId(readBusinessDocFromUrl());
+      setLegacyNodeId(null);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  function openBusinessDoc(docId: string | null) {
+    setSelectedDocId(docId);
+    syncBusinessDocUrl(docId, true);
+    window.scrollTo(0, 0);
+  }
+
   const directory = dirFeed?.data;
   const businesses = directory?.businesses ?? [];
   const activeDocId = selectedDocId && businesses.some(b => b.documentId === selectedDocId)
@@ -1098,21 +1327,61 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
     refreshKey,
   );
   const activeEntry = activeDocId ? businesses.find(b => b.documentId === activeDocId) ?? null : null;
+  const legacyMap = useMemo(() => buildLegacyMap(result?.data), [result?.data]);
 
-  if (directory && businesses.length > 0) {
+  if (directory && businesses.length > 0 && businesses.some(b => b.businessId === directory.defaultBusinessId)) {
     const outlook = directory.companyOutlook;
     const doc = docFeed?.data;
+    const hasOperatingIncome = directory.totalOperatingIncome != null
+      && businesses.filter(b => b.operatingIncome != null).length >= 2;
+    const mode = hasOperatingIncome ? metricMode : "revenue";
+
+    const segmentShares = (() => {
+      if (mode === "operatingIncome") {
+        const positives = businesses.map(b => Math.max(0, b.operatingIncome ?? 0));
+        const base = positives.reduce((sum, v) => sum + v, 0);
+        return base > 0 ? positives.map(v => v / base) : [];
+      }
+      const revenues = businesses.map(b => Math.max(0, b.revenue ?? 0));
+      const base = Math.max(directory.totalRevenue ?? 0, revenues.reduce((sum, v) => sum + v, 0));
+      return base > 0 ? revenues.map(v => v / base) : [];
+    })();
+
+    const headlineValue = mode === "operatingIncome" ? directory.totalOperatingIncome : directory.totalRevenue;
+    const headlineTitle = mode === "operatingIncome" ? "分部利润池与经营杠杆" : "分部收入与业务研判";
+    const losingSegments = mode === "operatingIncome" ? businesses.filter(b => (b.operatingIncome ?? 0) < 0) : [];
+    const revenueDifference = mode === "revenue" && directory.totalRevenue != null && businesses.every(b => b.revenue != null)
+      ? directory.totalRevenue - businesses.reduce((sum, b) => sum + (b.revenue ?? 0), 0)
+      : 0;
+
     return <div className="flex min-w-0 flex-col gap-6">
       {activeEntry ? (
-        <div className="flex min-w-0 flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setSelectedDocId(null)}>
-              <ArrowLeft size={15} strokeWidth={1.75} aria-hidden="true" />
-              返回业务地图
-            </Button>
-            <span className={muted}>截至 {directory.periodEnd} · {activeEntry.title}</span>
+        <div className="bm-detail-shell">
+          <div className="bm-detail-bar">
+            <div className="bm-detail-left">
+              <Button type="button" variant="outline" size="sm" onClick={() => openBusinessDoc(null)}>
+                <ArrowLeft size={15} strokeWidth={1.75} aria-hidden="true" />
+                返回业务地图
+              </Button>
+              {businesses.length > 1 ? (
+                <Select value={activeEntry.documentId} onValueChange={id => openBusinessDoc(id)}>
+                  <SelectTrigger aria-label="切换业务板块" className="h-7 w-auto min-w-40 max-w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {businesses.map(biz => (
+                      <SelectItem key={biz.businessId} value={biz.documentId}>{biz.title}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <span className="text-sm font-semibold">{activeEntry.title}</span>
+              )}
+            </div>
+            <span className="bm-period">截至 {directory.periodEnd}</span>
           </div>
-          {!docFeed && <p className={muted} role="status">正在加载业务详情…</p>}
+
+          {!docFeed && <p className={muted} role="status">正在加载深度研报…</p>}
           {docFeed?.failure && <p className={muted} role="alert">读取业务详情失败，请刷新重试。</p>}
           {doc && (
             <>
@@ -1120,9 +1389,9 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
                 sandbox=""
                 title={activeEntry.title}
                 srcDoc={businessDocSrc(doc, dark)}
-                className="h-[72vh] min-h-[40rem] w-full resize-y border-0 bg-transparent"
+                className="bm-doc-frame"
               />
-              {doc.sources.length > 0 && (
+              {!doc.html.includes('id="sources"') && doc.sources.length > 0 && (
                 <details className="min-w-0">
                   <summary className="cursor-pointer py-2 text-sm font-medium">参考来源（{doc.sources.length} 项）</summary>
                   <ul className="mt-2 flex flex-col gap-1.5 text-xs">
@@ -1150,60 +1419,235 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
           />
         </div>
       ) : (
-        <>
-          <section className="flex flex-col gap-3" aria-label="业务地图总览">
-            <time className={muted}>截至 {directory.periodEnd}</time>
-            <div className="flex flex-wrap gap-6 text-sm tabular-nums">
-              {directory.totalRevenue != null && (
-                <span>总营收 <strong>{money(directory.totalRevenue, directory.currency)}</strong></span>
-              )}
-              {directory.totalOperatingIncome != null && (
-                <span>营业利润 <strong>{money(directory.totalOperatingIncome, directory.currency)}</strong></span>
+        <div className="bm-guide">
+          <section className="bm-overview" aria-label="业务地图总览">
+            <div className="bm-overview-head">
+              <time className="bm-period">截至 {directory.periodEnd}</time>
+              {outlook && (
+                <span className="bm-outlook-signal" data-signal={outlook.signal}>
+                  <BusinessOutlookIcon signal={outlook.signal} size={14} />
+                  <span>{outlook.signalLabel}</span>
+                </span>
               )}
             </div>
-            <p className="max-w-[78ch] text-sm leading-relaxed text-muted-foreground">{directory.overview}</p>
+
+            <p className="bm-overview-text">{directory.overview}</p>
+
             {outlook && (
-              <details className="pt-2">
-                <summary className="cursor-pointer text-sm font-medium">
-                  综合前瞻：{outlook.signalLabel} · {outlook.verdict}
-                </summary>
-                <div className="mt-3 space-y-2 text-xs text-muted-foreground">
-                  {outlook.marketImpliedView && <p><strong className="text-foreground">市场共识：</strong>{outlook.marketImpliedView}</p>}
-                  {outlook.variantPerception && <p><strong className="text-foreground">非共识：</strong>{outlook.variantPerception}</p>}
-                  {outlook.whatChanged?.length ? <p><strong className="text-foreground">近期变化：</strong>{outlook.whatChanged.join("；")}</p> : null}
-                  <p><strong className="text-foreground">核心驱动：</strong>{outlook.keyDrivers.join("；")}</p>
-                  <p><strong className="text-foreground">核心风险：</strong>{outlook.keyRisks.join("；")}</p>
-                  <p><strong className="text-foreground">追踪要点：</strong>{outlook.watchItems.join("；")}</p>
-                </div>
-              </details>
+              <>
+                <p className="bm-verdict-text">{outlook.verdict}</p>
+
+                {outlook.variantPerception && (
+                  <div className="bm-variant">
+                    <span className="bm-variant-label">核心预期差</span>
+                    <p>{outlook.variantPerception}</p>
+                  </div>
+                )}
+
+                <details className="bm-outlook-disclosure">
+                  <summary className="bm-outlook-summary">
+                    {outlook.marketImpliedView || outlook.whatChanged?.length ? "预期差、边际变化与追踪" : "前瞻驱动、风险与追踪"}
+                  </summary>
+                  <div className="bm-outlook-groups">
+                    {outlook.marketImpliedView && (
+                      <div className="bm-outlook-group">
+                        <span className="bm-outlook-group-title">市场隐含预期</span>
+                        <ul className="bm-outlook-items">
+                          <li className="bm-outlook-item">
+                            <span className="bm-outlook-item-icon" data-tone="muted"><ChartBar size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                            <span>{outlook.marketImpliedView}</span>
+                          </li>
+                        </ul>
+                      </div>
+                    )}
+                    {outlook.whatChanged && outlook.whatChanged.length > 0 && (
+                      <div className="bm-outlook-group">
+                        <span className="bm-outlook-group-title">本季边际变化</span>
+                        <ul className="bm-outlook-items">
+                          {outlook.whatChanged.map((line, i) => (
+                            <li key={i} className="bm-outlook-item">
+                              <span className="bm-outlook-item-icon" data-tone="shift"><BoltCircle size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                              <span>{line}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    <div className="bm-outlook-group">
+                      <span className="bm-outlook-group-title">核心驱动</span>
+                      <ul className="bm-outlook-items">
+                        {outlook.keyDrivers.map((line, i) => (
+                          <li key={i} className="bm-outlook-item">
+                            <span className="bm-outlook-item-icon" data-tone="up"><ArrowUpRightCircle size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                            <span>{line}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div className="bm-outlook-group">
+                      <span className="bm-outlook-group-title">主要风险</span>
+                      <ul className="bm-outlook-items">
+                        {outlook.keyRisks.map((line, i) => (
+                          <li key={i} className="bm-outlook-item">
+                            <span className="bm-outlook-item-icon" data-tone="down"><AlertTriangle size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                            <span>{line}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div className="bm-outlook-group">
+                      <span className="bm-outlook-group-title">下阶段追踪</span>
+                      <ul className="bm-outlook-items">
+                        {outlook.watchItems.map((line, i) => (
+                          <li key={i} className="bm-outlook-item">
+                            <span className="bm-outlook-item-icon" data-tone="accent"><Target size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                            <span>{line}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                </details>
+              </>
             )}
           </section>
 
-          <section className="grid gap-6 md:grid-cols-2" aria-label="业务板块">
-            {businesses.map(biz => {
-              const tags = [biz.outlookLabel, biz.momentumLabel].filter(Boolean).join(" · ");
-              return (
+          <section className="bm-segments" aria-label={headlineTitle}>
+            <div className="bm-segments-head">
+              <h2>{headlineTitle}</h2>
+              {headlineValue != null && (
+                <strong className="bm-segments-total" aria-label={`${mode === "operatingIncome" ? "营业利润" : "营收"}总计 ${compactMoney(headlineValue, directory.currency)}`}>
+                  {compactMoney(headlineValue, directory.currency)}
+                </strong>
+              )}
+            </div>
+
+            {hasOperatingIncome && (
+              <div className="bm-metric-tabs" role="group" aria-label="切换营收或营业利润池视角">
                 <button
-                  key={biz.businessId}
                   type="button"
-                  onClick={() => setSelectedDocId(biz.documentId)}
-                  className="-mx-3 flex flex-col gap-2 rounded-md p-3 text-left transition-colors hover:bg-muted/45"
+                  className="bm-metric-tab"
+                  aria-pressed={mode === "revenue"}
+                  onClick={() => setMetricMode("revenue")}
                 >
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="text-base font-semibold text-foreground">{biz.title}</span>
-                    {tags && <span className="text-xs text-muted-foreground">{tags}</span>}
-                  </div>
-                  <div className="flex flex-wrap gap-4 text-xs text-muted-foreground tabular-nums">
-                    {biz.revenue != null && <span>营收 <strong className="text-foreground">{money(biz.revenue, directory.currency)}</strong></span>}
-                    {biz.revenueSharePct != null && <span>占比 {biz.revenueSharePct.toFixed(1)}%</span>}
-                    {biz.yoyGrowthPct != null && <span>同比 {biz.yoyGrowthPct >= 0 ? "+" : ""}{biz.yoyGrowthPct.toFixed(1)}%</span>}
-                    {biz.operatingMarginPct != null && <span>营业利润率 {biz.operatingMarginPct.toFixed(1)}%</span>}
-                  </div>
-                  <p className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">{biz.summary}</p>
+                  营收
                 </button>
-              );
-            })}
+                <button
+                  type="button"
+                  className="bm-metric-tab"
+                  aria-pressed={mode === "operatingIncome"}
+                  onClick={() => setMetricMode("operatingIncome")}
+                >
+                  营业利润
+                </button>
+              </div>
+            )}
+
+            {segmentShares.length > 1 && segmentShares.some(v => v > 0) && (
+              <div className="bm-share-bar" aria-hidden="true">
+                {segmentShares.map((ratio, idx) => (ratio > 0 ? (
+                  <div
+                    key={businesses[idx]!.businessId}
+                    className="bm-share-seg"
+                    style={{ width: `${ratio * 100}%`, background: SEGMENT_PALETTE[idx % SEGMENT_PALETTE.length] }}
+                  />
+                ) : null))}
+              </div>
+            )}
+
+            <div className="bm-segment-list">
+              {businesses.map((biz, idx) => {
+                const dotColor = SEGMENT_PALETTE[idx % SEGMENT_PALETTE.length];
+                const fallbackShare = idx < segmentShares.length ? segmentShares[idx]! * 100 : null;
+                const sharePct = biz.revenueSharePct ?? fallbackShare;
+                const bodyCopy = biz.outlookHeadline ?? biz.summary;
+                return (
+                  <button
+                    key={biz.businessId}
+                    type="button"
+                    className="bm-segment-row"
+                    onClick={() => openBusinessDoc(biz.documentId)}
+                  >
+                    <div className="bm-segment-top">
+                      <div className="bm-segment-id">
+                        <span className="bm-segment-dot" style={{ background: dotColor }} aria-hidden="true" />
+                        <span className="bm-segment-title">{biz.title}</span>
+                        {biz.investmentRole && <span className="bm-segment-role">{biz.investmentRole}</span>}
+                      </div>
+
+                      {mode === "operatingIncome" && biz.operatingIncome != null ? (
+                        <div className="bm-segment-metrics">
+                          <span className={biz.operatingIncome < 0 ? "bm-segment-main-val is-loss" : "bm-segment-main-val"}>
+                            {compactMoney(biz.operatingIncome, directory.currency)}
+                          </span>
+                          <div className="bm-segment-sub-val">
+                            {biz.operatingMarginPct != null && <span>OPM {biz.operatingMarginPct.toFixed(1)}%</span>}
+                            {biz.operatingIncomeSharePct != null ? (
+                              <span className="bm-stat-accent">占EBIT {biz.operatingIncomeSharePct.toFixed(1)}%</span>
+                            ) : biz.operatingMarginYoyPts != null ? (
+                              <span className={biz.operatingMarginYoyPts >= 0 ? "bm-stat-up" : "bm-stat-down"}>
+                                {biz.operatingMarginYoyPts > 0 ? "+" : ""}{biz.operatingMarginYoyPts.toFixed(1)}pp
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                      ) : biz.revenue != null ? (
+                        <div className="bm-segment-metrics">
+                          <span className="bm-segment-main-val">{compactMoney(biz.revenue, directory.currency)}</span>
+                          <div className="bm-segment-sub-val">
+                            {sharePct != null && sharePct > 0 && <span>{sharePct.toFixed(1)}%</span>}
+                            {biz.yoyGrowthPct != null ? (
+                              <span className={biz.yoyGrowthPct >= 0 ? "bm-stat-up" : "bm-stat-down"}>
+                                {biz.yoyGrowthPct > 0 ? "+" : ""}{biz.yoyGrowthPct.toFixed(1)}% 同比
+                              </span>
+                            ) : biz.qoqGrowthPct != null ? (
+                              <span className={biz.qoqGrowthPct >= 0 ? "bm-stat-up" : "bm-stat-down"}>
+                                {biz.qoqGrowthPct > 0 ? "+" : ""}{biz.qoqGrowthPct.toFixed(1)}% 环比
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <p className="bm-segment-headline">{bodyCopy}</p>
+
+                    <div className="bm-segment-foot">
+                      <div className="bm-segment-signals">
+                        {biz.momentumSignal && (
+                          <span className="bm-momentum" data-signal={biz.momentumSignal}>
+                            {biz.momentumLabel ?? MOMENTUM_TEXT_LABEL[biz.momentumSignal]}
+                          </span>
+                        )}
+                        {biz.outlookSignal && biz.outlookLabel && (
+                          <span className="bm-outlook-signal" data-signal={biz.outlookSignal}>
+                            <BusinessOutlookIcon signal={biz.outlookSignal} size={13} />
+                            <span>{biz.outlookLabel}</span>
+                          </span>
+                        )}
+                      </div>
+                      <span className="bm-segment-cta">
+                        <span>{biz.bookmarks.length > 0 ? `深入研读 · ${biz.bookmarks.length} 节` : "深入研读"}</span>
+                        <ChevronRight size={13} strokeWidth={2} aria-hidden="true" />
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {mode === "operatingIncome" && losingSegments.length > 0 && (
+              <p className="bm-segments-footnote">
+                比例条仅按盈利分部绘制；亏损拖累：{losingSegments.map(b => `${b.title} ${compactMoney(b.operatingIncome, directory.currency)}`).join("、")}
+              </p>
+            )}
+            {mode === "revenue" && Math.abs(revenueDifference) >= 1 && (
+              <p className="bm-segments-footnote">
+                合并营收与分部合计相差 {compactMoney(Math.abs(revenueDifference), directory.currency)}
+              </p>
+            )}
           </section>
+
           <ArticleTracePanel
             kind="business-guide-overview"
             ticker={ticker}
@@ -1212,38 +1656,147 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
             title={`${ticker} 业务地图总览`}
             onUnauthorized={onUnauthorized}
           />
-        </>
+        </div>
       )}
       <AdminDisclosure label="业务地图管理">{children}</AdminDisclosure>
     </div>;
   }
 
-  const publication = result?.data;
-  const tree = publication?.layers?.tree === false ? undefined : publication?.tree;
-  const quarters = [...(publication?.flow?.quarters ?? []), ...(publication?.reports?.quarters ?? [])];
-  const quarter = tree ? quarters.find(row => row.periodEnd === tree.periodEnd) : quarters.sort((a, b) => b.periodEnd.localeCompare(a.periodEnd))[0];
-  const branches = tree?.branches ?? [];
-  const breakdown = quarter?.revenueBreakdowns?.find(x => x.complete && ["business", "product_service", "end_market", "segment"].includes(x.kind));
-  const segments = quarter?.segments.length ? quarter.segments : breakdown?.nodes.filter(x => !x.parentId) ?? [];
-  const disclosed = new Map([...(quarter?.segments ?? []), ...(breakdown?.nodes ?? [])].map(s => [s.id, s]));
-  const rendered = new Set(branches.map(b => b.flowNodeId));
+  const legacyNode = legacyMap && legacyNodeId ? findLegacyNodeById(legacyMap.nodes, legacyNodeId) : null;
+  const legacyPeriod = legacyMap
+    ? (legacyMap.fiscalYear != null && legacyMap.fiscalQuarter != null
+        ? `${legacyMap.fiscalYear} 财年 Q${legacyMap.fiscalQuarter} · 截至 ${legacyMap.periodEnd}`
+        : `截至 ${legacyMap.periodEnd}`)
+    : "";
+
+  const renderLegacyRows = (nodes: readonly LegacyNode[], currency: string, shares: readonly number[]) => (
+    <div className="bm-segment-list">
+      {nodes.map((node, idx) => {
+        const dotColor = SEGMENT_PALETTE[idx % SEGMENT_PALETTE.length];
+        const share = shares[idx];
+        const content = (
+          <>
+            <div className="bm-legacy-row-main">
+              <div className="bm-legacy-row-title">
+                {shares.length > 0 && <span className="bm-segment-dot" style={{ background: dotColor }} aria-hidden="true" />}
+                <span>{node.name}</span>
+              </div>
+              {node.gloss && <span className="bm-legacy-row-gloss">{node.gloss}</span>}
+            </div>
+            <div className="bm-legacy-row-trail">
+              {node.revenue != null && (
+                <div className="bm-segment-metrics">
+                  <span className="bm-segment-main-val">{compactMoney(node.revenue, currency)}</span>
+                  {share != null && <span className="bm-segment-sub-val">{(share * 100).toFixed(1)}%</span>}
+                </div>
+              )}
+              {node.hasDetails && <ChevronRight size={14} strokeWidth={1.75} className="text-muted-foreground" aria-hidden="true" />}
+            </div>
+          </>
+        );
+        return node.hasDetails ? (
+          <button key={node.id} type="button" className="bm-legacy-row" onClick={() => { setLegacyNodeId(node.id); window.scrollTo(0, 0); }}>
+            {content}
+          </button>
+        ) : (
+          <div key={node.id} className="bm-legacy-row">{content}</div>
+        );
+      })}
+    </div>
+  );
+
   return <div className="flex min-w-0 flex-col gap-6">
-    {publication?.status === "ready" && (branches.length || segments.length) ? <>
-      <div className="flex flex-wrap items-baseline gap-4"><h2 className="text-lg font-semibold">业务构成</h2><time className={muted}>{tree?.periodEnd ?? quarter?.periodEnd}</time></div>
-      {quarter && <p className="text-base">总营收 <strong>{money(quarter.figures.revenue?.value, quarter.currency, quarter.scale)}</strong></p>}
-      {branches.map(branch => <details key={branch.flowNodeId ?? branch.name} className="py-2">
-        <summary className="cursor-pointer text-base font-medium">{branch.name} {branch.flowNodeId && disclosed.has(branch.flowNodeId) && <span className={muted}>{money(disclosed.get(branch.flowNodeId)?.revenue?.value, quarter?.currency, quarter?.scale)}</span>}</summary>
-        <p className="mt-3 text-sm">{branch.summary?.text}</p>
-        <ul className="mt-3 flex flex-col gap-3">{branch.children.map(businessNode)}</ul>
-      </details>)}
-      {segments.filter(s => !rendered.has(s.id)).map(s => <p key={s.id}>{s.name} <span className={muted}>{money(s.revenue?.value, quarter?.currency, quarter?.scale)}</span></p>)}
-      {!!tree?.sources.length && <div className="flex flex-wrap gap-3">{tree.sources.filter(s => safeLink(s.url)).map(s => <a key={s.id} href={s.url} target="_blank" rel="noreferrer" className="underline">{s.title}</a>)}</div>}
-    </> : status(dirFeed?.failure && result?.failure ? result : result, "暂无已发布业务地图")}
-    {tree && <ArticleTracePanel
+    {legacyMap ? (
+      legacyNode ? (
+        <div className="bm-legacy">
+          <div>
+            <Button type="button" variant="outline" size="sm" onClick={() => setLegacyNodeId(null)}>
+              <ArrowLeft size={15} strokeWidth={1.75} aria-hidden="true" />
+              返回业务构成
+            </Button>
+          </div>
+          <div className="bm-legacy-detail-head">
+            <h2>{legacyNode.name}</h2>
+            {legacyNode.gloss && <span className={muted}>{legacyNode.gloss}</span>}
+            {legacyNode.revenue != null && (
+              <span className="text-sm font-semibold tabular-nums">营收 {compactMoney(legacyNode.revenue, legacyMap.currency)}</span>
+            )}
+          </div>
+          {legacyNode.summary && <p className="bm-legacy-summary">{legacyNode.summary}</p>}
+          {legacyNode.revenueModels.length > 0 && (
+            <section className="bm-legacy-section" aria-label="收入模式">
+              <h3>收入模式</h3>
+              <dl className="bm-legacy-models">
+                {legacyNode.revenueModels.map((model, idx) => (
+                  <div key={`${model.label}-${idx}`}>
+                    <dt>{model.label}</dt>
+                    <dd>{model.text}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )}
+          {legacyNode.children.length > 0 && (
+            <section className="bm-legacy-section" aria-label="下属业务及产品">
+              <h3>下属业务及产品</h3>
+              {renderLegacyRows(legacyNode.children, legacyMap.currency, [])}
+            </section>
+          )}
+          {legacyNode.sources.length > 0 && (
+            <section className="bm-legacy-section" aria-label="来源">
+              <h3>来源</h3>
+              <ul className="flex flex-col gap-1.5 text-sm">
+                {legacyNode.sources.map(src => (
+                  <li key={src.url}><a href={src.url} target="_blank" rel="noreferrer" className="underline">{src.title}</a></li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      ) : (
+        <div className="bm-legacy">
+          <div className="bm-legacy-head">
+            <div className="bm-legacy-title">
+              <h2>业务构成</h2>
+              <time className="bm-period">{legacyPeriod}</time>
+            </div>
+            {legacyMap.totalRevenue != null && (
+              <div className="bm-legacy-total">
+                <span>总营收</span>
+                <strong>{compactMoney(legacyMap.totalRevenue, legacyMap.currency)}</strong>
+              </div>
+            )}
+          </div>
+          {legacyMap.shares.length > 1 && (
+            <div className="bm-share-bar" aria-hidden="true">
+              {legacyMap.shares.map((ratio, idx) => (ratio > 0 ? (
+                <div
+                  key={legacyMap.nodes[idx]!.id}
+                  className="bm-share-seg"
+                  style={{ width: `${ratio * 100}%`, background: SEGMENT_PALETTE[idx % SEGMENT_PALETTE.length] }}
+                />
+              ) : null))}
+            </div>
+          )}
+          {renderLegacyRows(legacyMap.nodes, legacyMap.currency, legacyMap.shares)}
+          {legacyMap.sources.length > 0 && (
+            <section className="bm-legacy-section" aria-label="来源">
+              <h3>来源</h3>
+              <ul className="flex flex-col gap-1.5 text-sm">
+                {legacyMap.sources.map(src => (
+                  <li key={src.url}><a href={src.url} target="_blank" rel="noreferrer" className="underline">{src.title}</a></li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      )
+    ) : status(dirFeed?.failure && result?.failure ? result : result, "暂无已发布业务地图")}
+    {result?.data?.tree && result.data.layers?.tree !== false && <ArticleTracePanel
       kind="business-tree"
       ticker={ticker}
       articleKey={ticker}
-      version={tree.generatedAt}
+      version={result.data.tree.generatedAt}
       title={`${ticker} 业务脑图`}
       onUnauthorized={onUnauthorized}
     />}
