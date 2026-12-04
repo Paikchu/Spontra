@@ -1,5 +1,7 @@
 import {
+  listBusinessMapVersions,
   readBusinessMapDirectory,
+  readBusinessMapDirectoryVersion,
   readBusinessMapDocument,
 } from "./publication/store.ts";
 import { readBusinessExplainerResponse } from "./explainer/workflow.ts";
@@ -9,6 +11,8 @@ import { readBusinessTree } from "./tree-runtime.ts";
 
 export const businessAgentReader = {
   readBusinessMapDirectory,
+  readBusinessMapDirectoryVersion,
+  listBusinessMapVersions,
   readBusinessMapDocument,
   readBusinessExplainerResponse,
   readBusinessTreeResponse,
@@ -18,6 +22,8 @@ export const businessAgentReader = {
 
 export {
   readBusinessMapDirectory,
+  readBusinessMapDirectoryVersion,
+  listBusinessMapVersions,
   readBusinessMapDocument,
   readBusinessExplainerResponse,
   readBusinessTreeResponse,

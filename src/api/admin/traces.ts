@@ -21,6 +21,7 @@ import type {
 
 const ALLOWED_KINDS = new Set<ArticleTraceKind>([
   "filing-report",
+  "valuation",
   "business-guide-doc",
   "business-guide-overview",
   "business-tree",
@@ -123,9 +124,11 @@ export async function handleTraceAdminRequest(request: Request, env: AnalysisEnv
     return json({
       available: false,
       reason: "no_trace",
-      message: kind === "filing-report" && version
-        ? "当前选中的文章版本暂无对应的 Agent 分析链路记录。"
-        : "当前文章暂无对应的 Agent 分析链路记录。",
+      message: kind === "valuation" && version
+        ? "当前选中的估值版本暂无对应的 Agent 分析链路记录。"
+        : kind === "filing-report" && version
+          ? "当前选中的文章版本暂无对应的 Agent 分析链路记录。"
+          : "当前文章暂无对应的 Agent 分析链路记录。",
     } satisfies ArticleTraceApiResponse);
   } catch (error) {
     console.error(JSON.stringify({
@@ -174,13 +177,20 @@ async function lookupStoredTrace(
       .first<TraceIndexRow>()
       .catch(() => null);
   }
+  if (version !== null) {
+    return db.prepare(`SELECT trace_id, r2_key FROM agent_article_traces
+      WHERE article_kind = ? AND ticker = ? AND article_key = ? AND article_version = ?
+      ORDER BY created_at DESC
+      LIMIT 1`)
+      .bind(kind, ticker, key, version)
+      .first<TraceIndexRow>()
+      .catch(() => null);
+  }
   return db.prepare(`SELECT trace_id, r2_key FROM agent_article_traces
     WHERE article_kind = ? AND ticker = ? AND article_key = ?
-    ORDER BY
-      CASE WHEN ? IS NOT NULL AND article_version = ? THEN 0 ELSE 1 END,
-      created_at DESC
+    ORDER BY created_at DESC
     LIMIT 1`)
-    .bind(kind, ticker, key, version, version)
+    .bind(kind, ticker, key)
     .first<TraceIndexRow>()
     .catch(() => null);
 }

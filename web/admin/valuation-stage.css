@@ -147,6 +147,13 @@
   max-width: 100%;
   max-height: min(440px, 68vh);
   overflow: auto;
+  scrollbar-width: none;
+}
+
+.val-table-wrap::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .val-table-wrap thead {

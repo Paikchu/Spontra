@@ -83,3 +83,17 @@ export const publishRequest = z.object({ candidate: businessMapCandidate, expect
 export type BusinessMapDirectory = z.infer<typeof directory>;
 export type BusinessMapDocument = z.infer<typeof document>;
 export type BusinessMapCandidate = z.infer<typeof businessMapCandidate>;
+
+export type BusinessMapVersionSummary = {
+  publicationVersion: string;
+  periodEnd: string;
+  businessCount: number;
+  isCurrent: boolean;
+};
+
+export type BusinessMapVersionsResponse = {
+  schemaVersion: "business-map-versions.v1";
+  ticker: string;
+  currentVersion: string | null;
+  versions: BusinessMapVersionSummary[];
+};

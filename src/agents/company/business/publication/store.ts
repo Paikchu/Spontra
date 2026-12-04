@@ -1,5 +1,5 @@
 import { parseHtml, type HtmlNode } from "../../../../foundation/publishing/artifact-runtime/html.ts";
-import type { BusinessMapCandidate, BusinessMapDirectory, BusinessMapDocument } from "./contract.ts";
+import type { BusinessMapCandidate, BusinessMapDirectory, BusinessMapDocument, BusinessMapVersionSummary, BusinessMapVersionsResponse } from "./contract.ts";
 
 export class BusinessMapPublicationError extends Error {
   constructor(message: string, readonly status: 400 | 409) { super(message); }
@@ -78,6 +78,50 @@ export async function readBusinessMapDirectory(db: D1Database, ticker: string): 
     "SELECT directory FROM business_map_current JOIN business_map_versions USING(ticker, version) WHERE ticker=?"
   ).bind(ticker).first<string>("directory");
   return value ? JSON.parse(value) as BusinessMapDirectory : null;
+}
+
+export async function readBusinessMapDirectoryVersion(db: D1Database, ticker: string, version: string): Promise<BusinessMapDirectory | null> {
+  const value = await db.prepare(
+    "SELECT directory FROM business_map_versions WHERE ticker=? AND version=?"
+  ).bind(ticker, version).first<string>("directory");
+  return value ? JSON.parse(value) as BusinessMapDirectory : null;
+}
+
+export async function listBusinessMapVersions(db: D1Database, ticker: string): Promise<BusinessMapVersionsResponse> {
+  const rows = (await db.prepare(`SELECT v.version, v.directory,
+      CASE WHEN c.version IS NOT NULL THEN 1 ELSE 0 END AS is_current
+    FROM business_map_versions v
+    LEFT JOIN business_map_current c ON c.ticker = v.ticker AND c.version = v.version
+    WHERE v.ticker = ?
+    ORDER BY is_current DESC, v.rowid DESC
+    LIMIT 50`)
+    .bind(ticker)
+    .all<{ version: string; directory: string; is_current: number }>()
+    .catch(() => ({ results: [] }))).results;
+
+  const versions: BusinessMapVersionSummary[] = [];
+  let currentVersion: string | null = null;
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(row.directory) as Partial<BusinessMapDirectory>;
+      const isCurrent = row.is_current === 1;
+      if (isCurrent) currentVersion = row.version;
+      versions.push({
+        publicationVersion: row.version,
+        periodEnd: typeof parsed.periodEnd === "string" ? parsed.periodEnd : "",
+        businessCount: Array.isArray(parsed.businesses) ? parsed.businesses.length : 0,
+        isCurrent,
+      });
+    } catch {
+      /* ignore malformed historical directory JSON */
+    }
+  }
+  return {
+    schemaVersion: "business-map-versions.v1",
+    ticker,
+    currentVersion: currentVersion ?? versions[0]?.publicationVersion ?? null,
+    versions,
+  };
 }
 
 export async function readBusinessMapDocument(db: D1Database, ticker: string, version: string, documentId: string): Promise<BusinessMapDocument | null> {

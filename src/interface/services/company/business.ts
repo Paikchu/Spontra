@@ -1,7 +1,9 @@
 import {
+  listBusinessMapVersions,
   readBusinessExplainer,
   readBusinessExplainerResponse,
   readBusinessMapDirectory,
+  readBusinessMapDirectoryVersion,
   readBusinessMapDocument,
   readBusinessTree,
   readBusinessTreeResponse,
@@ -9,6 +11,7 @@ import {
   type BusinessExplainerResponse,
   type BusinessMapDirectory,
   type BusinessMapDocument,
+  type BusinessMapVersionsResponse,
   type BusinessTree,
   type BusinessTreeResponse,
 } from "../../../agents/company/business/index.ts";
@@ -48,14 +51,28 @@ function publicIssuer(value: unknown): CompleteFlowPublication["issuer"] | null 
 export async function getRawBusinessMap(
   database: D1Database,
   rawTicker: string,
-  document?: { version: string; id: string },
+  target?: { version?: string; id?: string },
 ): Promise<BusinessMapDirectory | BusinessMapDocument | null> {
   const ticker = requireTicker(rawTicker);
   const layers = await resolveCompanyLayers(database, ticker);
   if (!layers.map || !layers.tree) return null;
-  return document
-    ? readBusinessMapDocument(database, ticker, document.version, document.id)
-    : readBusinessMapDirectory(database, ticker);
+  if (target?.version && target?.id) {
+    return readBusinessMapDocument(database, ticker, target.version, target.id);
+  }
+  if (target?.version) {
+    return readBusinessMapDirectoryVersion(database, ticker, target.version);
+  }
+  return readBusinessMapDirectory(database, ticker);
+}
+
+export async function getRawBusinessMapVersions(
+  database: D1Database,
+  rawTicker: string,
+): Promise<BusinessMapVersionsResponse | null> {
+  const ticker = requireTicker(rawTicker);
+  const layers = await resolveCompanyLayers(database, ticker);
+  if (!layers.map || !layers.tree) return null;
+  return listBusinessMapVersions(database, ticker);
 }
 
 export async function getRawBusinessFlow(

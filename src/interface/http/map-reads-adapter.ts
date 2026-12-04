@@ -11,6 +11,7 @@ import {
   getRawBusinessExplainer,
   getRawBusinessFlow,
   getRawBusinessMap,
+  getRawBusinessMapVersions,
   getRawBusinessTree,
   getRawCapital,
 } from "../services/company/business.ts";
@@ -34,7 +35,8 @@ type RouteMatch =
   | { kind: "capital"; ticker: string }
   | { kind: "business-explainer"; ticker: string }
   | { kind: "business-tree"; ticker: string }
-  | { kind: "business-map"; ticker: string; document?: { version: string; id: string } }
+  | { kind: "business-map-versions"; ticker: string }
+  | { kind: "business-map"; ticker: string; document?: { version?: string; id?: string } }
   | { kind: "events"; ticker: string }
   | { kind: "revisions"; ticker: string }
   | { kind: "valuation"; ticker: string; versionId?: string; evidenceId?: string; list?: boolean }
@@ -156,8 +158,17 @@ export async function handleMapRead(request: Request, env: InterfaceReadEnv): Pr
     const locale: Locale | null = isLocale(requested) && requested !== "en" ? requested : null;
 
     switch (route.kind) {
+      case "business-map-versions": {
+        const payload = await getRawBusinessMapVersions(env.DB, route.ticker);
+        return payload ? dataResponse(request, payload, "no-store") : errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+      }
       case "business-map": {
-        const payload = await getRawBusinessMap(env.DB, route.ticker, route.document);
+        const versionParam = route.document ? null : url.searchParams.get("version");
+        if (versionParam !== null && !/^[A-Za-z0-9_-]{1,128}$/.test(versionParam)) {
+          return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+        }
+        const target = route.document ?? (versionParam ? { version: versionParam } : undefined);
+        const payload = await getRawBusinessMap(env.DB, route.ticker, target);
         return payload ? dataResponse(request, payload, "no-store") : errorResponse("ROUTE_NOT_FOUND", "No such resource.");
       }
       case "revisions": {
@@ -245,6 +256,8 @@ function matchRoute(pathname: string): RouteMatch | null {
   if (/^\/api\/v1\/home\/?$/.test(pathname)) return { kind: "home" };
   const preview = /^\/api\/v1\/artifact-preview\/([A-Za-z0-9_.-]{20,1000})\/?$/.exec(pathname);
   if (preview) return { kind: "artifact-preview", token: preview[1]! };
+  const mapVersions = /^\/api\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})\/business-map\/versions\/?$/.exec(pathname);
+  if (mapVersions) return { kind: "business-map-versions", ticker: mapVersions[1]! };
   const map = /^\/api\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})\/business-map(?:\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,128}))?$/.exec(pathname);
   if (map) return { kind: "business-map", ticker: map[1]!, document: map[2] ? { version: map[2], id: map[3]! } : undefined };
   const valuation = /^\/api\/v1\/companies\/([^/]+)\/valuation(?:\/(versions)(?:\/([0-9a-f]{8,64})(?:\/evidence\/(e[0-9a-f]{6,20}))?)?)?\/?$/.exec(pathname);

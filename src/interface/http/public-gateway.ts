@@ -3,7 +3,7 @@ import { canonicalTicker } from "../../foundation/financials/runtime/policy.ts";
 import { DISPLAY_CONFIG_TOKEN, MAP_RESOURCES, REVISION, type MapResource, type MapRevisions } from "../../foundation/publishing/revisions-contract.ts";
 import { isLocale, type Locale } from "../../lib/locale.ts";
 import { sha256 as sha256Hex } from "../../lib/sha256.ts";
-import { getRawBusinessMap, getPublicCapitalStructure, getPublicCompanyFlowAndBusiness } from "../services/company/business.ts";
+import { getRawBusinessMap, getRawBusinessMapVersions, getPublicCapitalStructure, getPublicCompanyFlowAndBusiness } from "../services/company/business.ts";
 import { getPublicEvents, getPublicFilingDetail, getPublicFilingDigests } from "../services/company/earnings.ts";
 import { getCompanyRevisions } from "../services/company/revisions.ts";
 import { getMarketDaily, getPublicValuation } from "../services/company/valuation.ts";
@@ -515,11 +515,38 @@ export async function handlePublicGatewayRequest(
       return revalidated(request, response);
     }
 
-    // 4. Business map directory & documents (company.business agent).
+    // 4. Business map versions, directory & documents (company.business agent).
+    const businessMapVersions = /^\/api\/business\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})\/business-map\/versions\/?$/.exec(url.pathname);
+    if (businessMapVersions) {
+      if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+      if ([...url.searchParams.keys()].some(k => !["lang", "schema", "rev", "cfg"].includes(k))) return json({ error: "Not found" }, 404);
+      try {
+        if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success) {
+          return json({ error: "Too many requests" }, 429);
+        }
+        const ticker = canonicalTicker(businessMapVersions[1]!);
+        if (remote) {
+          const headers = new Headers({ accept: "application/json" });
+          const etag = request.headers.get("if-none-match");
+          if (etag) headers.set("if-none-match", etag);
+          return await remote(`${ANALYSIS_ORIGIN}/api/v1/companies/${ticker}/business-map/versions`, { headers, signal: AbortSignal.timeout(12000) });
+        }
+        if (!env.DB) return errorResponse("STORAGE_UNAVAILABLE", "The analysis store is not available on this deployment.");
+        const payload = await getRawBusinessMapVersions(env.DB, ticker);
+        return payload ? dataResponse(request, payload, "no-store") : errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+      } catch {
+        return json({ error: "Read service unavailable" }, 503);
+      }
+    }
+
     const businessMap = /^\/api\/business\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})(\/business-map(?:\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,128}))?)$/.exec(url.pathname);
     if (businessMap) {
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-      if ([...url.searchParams.keys()].some(k => !["lang", "schema", "rev", "cfg"].includes(k))) return json({ error: "Not found" }, 404);
+      const isDirectory = !businessMap[3] && !businessMap[4];
+      const allowedParams = isDirectory ? ["lang", "schema", "rev", "cfg", "version"] : ["lang", "schema", "rev", "cfg"];
+      if ([...url.searchParams.keys()].some(k => !allowedParams.includes(k))) return json({ error: "Not found" }, 404);
+      const versionParam = isDirectory ? url.searchParams.get("version") : null;
+      if (versionParam !== null && !/^[A-Za-z0-9_-]{1,128}$/.test(versionParam)) return json({ error: "Not found" }, 404);
       try {
         if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success) {
           return json({ error: "Too many requests" }, 429);
@@ -529,11 +556,16 @@ export async function handlePublicGatewayRequest(
           const headers = new Headers({ accept: "application/json" });
           const etag = request.headers.get("if-none-match");
           if (etag) headers.set("if-none-match", etag);
-          return await remote(ANALYSIS_ORIGIN + "/api/v1/companies/" + ticker + businessMap[2], { headers, signal: AbortSignal.timeout(12000) });
+          const query = versionParam ? `?version=${encodeURIComponent(versionParam)}` : "";
+          return await remote(`${ANALYSIS_ORIGIN}/api/v1/companies/${ticker}${businessMap[2]}${query}`, { headers, signal: AbortSignal.timeout(12000) });
         }
         if (!env.DB) return errorResponse("STORAGE_UNAVAILABLE", "The analysis store is not available on this deployment.");
-        const doc = businessMap[3] && businessMap[4] ? { version: businessMap[3], id: businessMap[4] } : undefined;
-        const payload = await getRawBusinessMap(env.DB, ticker, doc);
+        const target = businessMap[3] && businessMap[4]
+          ? { version: businessMap[3], id: businessMap[4] }
+          : versionParam
+            ? { version: versionParam }
+            : undefined;
+        const payload = await getRawBusinessMap(env.DB, ticker, target);
         return payload ? dataResponse(request, payload, "no-store") : errorResponse("ROUTE_NOT_FOUND", "No such resource.");
       } catch {
         return json({ error: "Read service unavailable" }, 503);

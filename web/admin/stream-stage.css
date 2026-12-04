@@ -252,6 +252,10 @@
   gap: 0;
 }
 
+.stream-detail-active {
+  container: stream-stage / inline-size;
+}
+
 .stream-detail-bar {
   position: sticky;
   top: 0;
@@ -812,11 +816,22 @@ html:has(.report-admin) .report-admin [data-slot="tabs-list"].stream-inspector-t
   transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-a.stream-source-row:hover {
+a.stream-source-row:hover,
+button.stream-source-row:hover {
   background: var(--surface-subtle, color-mix(in oklch, var(--foreground) 4%, transparent));
 }
 
-a.stream-source-row:focus-visible {
+button.stream-source-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+a.stream-source-row:focus-visible,
+button.stream-source-row:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: -2px;
   border-radius: 4px;
@@ -863,7 +878,8 @@ a.stream-source-row:focus-visible {
   font-size: 13px;
 }
 
-a.stream-source-row:hover .stream-source-ext {
+a.stream-source-row:hover .stream-source-ext,
+button.stream-source-row:hover .stream-source-ext {
   color: var(--foreground);
 }
 
@@ -886,6 +902,27 @@ a.stream-source-row:hover .stream-source-ext {
   margin: 0;
   padding: 18px 0;
   font-size: 14px;
+  color: var(--muted-foreground);
+}
+
+.stream-benchmark-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 0;
+}
+
+.stream-benchmark-empty-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.stream-benchmark-empty-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
   color: var(--muted-foreground);
 }
 

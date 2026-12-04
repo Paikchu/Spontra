@@ -205,7 +205,13 @@ export function BusinessViewAdmin() {
           go(next);
           return;
         }
-        if (next === "stream") {
+        if (next === "valuation") {
+          const currentParams = new URLSearchParams(window.location.search);
+          if (currentParams.has("version") || currentParams.has("panel")) {
+            go("valuation");
+            window.dispatchEvent(new PopStateEvent("popstate"));
+          }
+        } else if (next === "stream") {
           const currentParams = new URLSearchParams(window.location.search);
           if (currentParams.has("filing") || currentParams.has("benchmark") || currentParams.has("panel") || currentParams.has("bm") || currentParams.has("av") || currentParams.has("bv")) {
             go("stream");
@@ -213,7 +219,7 @@ export function BusinessViewAdmin() {
           }
         } else if (next === "business") {
           const currentParams = new URLSearchParams(window.location.search);
-          if (currentParams.has("doc")) {
+          if (currentParams.has("doc") || currentParams.has("version") || currentParams.has("panel")) {
             go("business");
             window.dispatchEvent(new PopStateEvent("popstate"));
           }

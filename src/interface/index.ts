@@ -1,6 +1,6 @@
 import type { PublicResearchType } from "../agents/market/shared/index.ts";
 import type { Locale } from "../lib/locale.ts";
-import { getPublicCapitalStructure, getPublicCompanyFlowAndBusiness, getRawBusinessMap } from "./services/company/business.ts";
+import { getPublicCapitalStructure, getPublicCompanyFlowAndBusiness, getRawBusinessMap, getRawBusinessMapVersions } from "./services/company/business.ts";
 import { getPublicEvents, getPublicFilingDetail, getPublicFilingDigests } from "./services/company/earnings.ts";
 import { getCompanyRevisions } from "./services/company/revisions.ts";
 import { getMarketDaily, getPublicValuation } from "./services/company/valuation.ts";
@@ -31,7 +31,8 @@ export function createSpontraInterface(env: InterfaceReadEnv) {
     company: {
       business: {
         getPublication: (ticker: string, locale: Locale | null = null) => getPublicCompanyFlowAndBusiness(requireDb(), ticker, locale),
-        getMap: (ticker: string, document?: { version: string; id: string }) => getRawBusinessMap(requireDb(), ticker, document),
+        getMap: (ticker: string, target?: { version?: string; id?: string }) => getRawBusinessMap(requireDb(), ticker, target),
+        listMapVersions: (ticker: string) => getRawBusinessMapVersions(requireDb(), ticker),
         getCapital: (ticker: string) => getPublicCapitalStructure(requireDb(), ticker),
       },
       valuation: {

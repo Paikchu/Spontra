@@ -6,12 +6,9 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { AlertTriangle, ArrowDown, ArrowDownRightCircle, ArrowLeft, ArrowUp, ArrowUpRightCircle, BoltCircle, ChartBar, ChevronRight, Docs, FileText, InfoCircle, Target, User } from "reicon-react";
+import { AlertTriangle, ArrowDown, ArrowDownRightCircle, ArrowUp, ArrowUpRightCircle, BoltCircle, ChartBar, ChevronRight, Docs, FileText, InfoCircle, Target, User } from "reicon-react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { Button } from "@/web/shared/ui/button";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/web/shared/ui/chart";
@@ -24,9 +21,23 @@ import type { CompanyEvent, EventsResponse } from "@/src/agents/company/earnings
 import type { CapitalResponse } from "@/src/foundation/financials/capital-structure-contract";
 import type { BusinessFlowQuarter, FlowSource } from "@/src/foundation/financials/business-flow-contract";
 import type { BusinessTree, TreeNode, TreeRevenueModel, TreeSource } from "@/src/agents/company/business/tree-contract";
-import type { BusinessMapDirectory, BusinessMapDocument, MomentumSignal, OutlookSignal } from "@/src/agents/company/business/publication/contract";
+import type {
+  BusinessMapDirectory,
+  BusinessMapDocument,
+  BusinessMapVersionsResponse,
+  MomentumSignal,
+  OutlookSignal,
+} from "@/src/agents/company/business/publication/contract";
 import { ArtifactDocumentFrame } from "@/web/preview/ArtifactFrame";
 import { ArticleTracePanel } from "./article-trace";
+import {
+  BenchmarkPlaceholder,
+  ReportSplitWorkspace,
+  formatSourceHost,
+  parseInspectorPanel,
+  type SplitInspectorPanel,
+  type SplitWorkspaceSourceItem,
+} from "./report-split-workspace";
 import {
   compareBenchmarkVersions,
   filterBenchmarkVersionsForArticle,
@@ -87,13 +98,6 @@ const DISCLOSURE_KIND_LABELS: Record<FilingReportSourceRef["disclosureKind"], st
   "external-document": "外部文档",
   news: "新闻资讯",
 };
-function formatSourceHost(href: string): string | null {
-  try {
-    return new URL(href).hostname.replace(/^www\./, "");
-  } catch {
-    return null;
-  }
-}
 function status(result: { failure?: boolean } | undefined, empty: string) {
   return <p className={muted} role={result?.failure ? "alert" : "status"}>{result?.failure ? "读取失败，请刷新重试" : !result ? "加载中…" : empty}</p>;
 }
@@ -115,7 +119,7 @@ function fmtDateTime(value: string | null | undefined) {
 }
 
 type PreviewWidth = "auto" | "1024" | "390";
-type InspectorPanel = "benchmark" | "trace" | "sources";
+type InspectorPanel = SplitInspectorPanel;
 type StreamRouteState = {
   filingId: string | null;
   av: number | null;
@@ -133,8 +137,7 @@ function readStreamRouteFromUrl(): StreamRouteState {
     const ah = params.get("ah");
     const validAv = avRaw && /^[1-9]\d{0,8}$/.test(avRaw) ? Number(avRaw) : null;
     const validAh = ah && /^[0-9a-f]{64}$/.test(ah) ? ah : null;
-    const panelRaw = params.get("panel");
-    const panel: InspectorPanel | null = panelRaw === "benchmark" || panelRaw === "trace" || panelRaw === "sources" ? panelRaw : null;
+    const panel = parseInspectorPanel(params.get("panel"));
     return {
       filingId,
       av: validAv && validAh ? validAv : null,
@@ -387,32 +390,6 @@ function StreamHighlightMarker({ signal }: { signal: "positive" | "negative" | "
   );
 }
 
-const SPLIT_STORAGE_KEY = "spontra-stream-split-ratio";
-const DEFAULT_SPLIT_RATIO = 54;
-const MIN_SPLIT_RATIO = 30;
-const MAX_SPLIT_RATIO = 72;
-const MIN_PANE_PX = 320;
-const RESIZER_PX = 16;
-
-function readSavedSplitRatio(): number {
-  try {
-    const raw = localStorage.getItem(SPLIT_STORAGE_KEY);
-    const num = raw ? Number(raw) : Number.NaN;
-    if (Number.isFinite(num)) return Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, num));
-  } catch {
-    /* private storage */
-  }
-  return DEFAULT_SPLIT_RATIO;
-}
-
-function saveSplitRatio(ratio: number) {
-  try {
-    localStorage.setItem(SPLIT_STORAGE_KEY, String(Math.round(ratio * 10) / 10));
-  } catch {
-    /* private storage */
-  }
-}
-
 type Scoped = { ticker: string; refreshKey?: number; onUnauthorized?: () => void; children: ReactNode };
 export function AppStream({
   ticker,
@@ -423,8 +400,6 @@ export function AppStream({
   children,
 }: Scoped & { initialTab?: "all" | "reports" | "management" | "statements"; statements?: ReactNode }) {
   const versionSelectId = useId();
-  const splitRef = useRef<HTMLDivElement>(null);
-  const inspectorPaneRef = useRef<HTMLElement>(null);
   const filings = usePublication<Feed>(ticker, "/filings", true, refreshKey), events = usePublication<EventsResponse>(ticker, "/events", true, refreshKey);
   const [mode, setMode] = useState<string>(initialTab);
   const [routeState, setRouteState] = useState<StreamRouteState>(readStreamRouteFromUrl);
@@ -433,9 +408,6 @@ export function AppStream({
   const [compareState, setCompareState] = useState<{ entryKey: string; versionId: string }>({ entryKey: "", versionId: "auto" });
   const [previewWidth, setPreviewWidth] = useState<PreviewWidth>("auto");
   const [retryNonce, setRetryNonce] = useState(0);
-  const [splitRatio, setSplitRatio] = useState<number>(readSavedSplitRatio);
-  const [isResizing, setIsResizing] = useState(false);
-  const latestRatioRef = useRef(splitRatio);
 
   useEffect(() => {
     const onPopState = () => setRouteState(readStreamRouteFromUrl());
@@ -708,11 +680,7 @@ export function AppStream({
     });
   }
 
-  function handleInspectorTabChange(nextVal: string) {
-    const next: InspectorPanel = nextVal === "trace" ? "trace" : nextVal === "sources" ? "sources" : "benchmark";
-    inspectorPaneRef.current?.querySelectorAll<HTMLElement>(".stream-inspector-body").forEach(el => {
-      el.scrollTop = 0;
-    });
+  function handleInspectorTabChange(next: InspectorPanel) {
     if (!active) return;
     updateRoute({
       filingId: active.id,
@@ -722,65 +690,6 @@ export function AppStream({
       panel: next,
       autoBenchmark: false,
     }, false);
-  }
-
-  function clampSplitForContainer(rawPct: number): number {
-    const rect = splitRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= MIN_PANE_PX * 2 + RESIZER_PX) {
-      return Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, rawPct));
-    }
-    const minFromPx = (MIN_PANE_PX / rect.width) * 100;
-    const maxFromPx = ((rect.width - MIN_PANE_PX - RESIZER_PX) / rect.width) * 100;
-    const low = Math.max(MIN_SPLIT_RATIO, minFromPx);
-    const high = Math.min(MAX_SPLIT_RATIO, maxFromPx);
-    if (low >= high) return DEFAULT_SPLIT_RATIO;
-    return Math.min(high, Math.max(low, rawPct));
-  }
-
-  function handleResizerPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    latestRatioRef.current = splitRatio;
-    setIsResizing(true);
-  }
-
-  function handleResizerPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-    const rect = splitRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return;
-    const pct = clampSplitForContainer(((e.clientX - rect.left - RESIZER_PX / 2) / rect.width) * 100);
-    latestRatioRef.current = pct;
-    setSplitRatio(pct);
-  }
-
-  function handleResizerPointerEnd(e: ReactPointerEvent<HTMLDivElement>) {
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    setIsResizing(false);
-    saveSplitRatio(latestRatioRef.current);
-  }
-
-  function handleResizerReset() {
-    latestRatioRef.current = DEFAULT_SPLIT_RATIO;
-    setSplitRatio(DEFAULT_SPLIT_RATIO);
-    saveSplitRatio(DEFAULT_SPLIT_RATIO);
-  }
-
-  function handleResizerKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
-    let next: number | null = null;
-    if (e.key === "ArrowLeft") next = splitRatio - 2;
-    else if (e.key === "ArrowRight") next = splitRatio + 2;
-    else if (e.key === "Home") next = MIN_SPLIT_RATIO;
-    else if (e.key === "End") next = MAX_SPLIT_RATIO;
-    else if (e.key === "Enter") next = DEFAULT_SPLIT_RATIO;
-    if (next === null) return;
-    e.preventDefault();
-    const clamped = clampSplitForContainer(next);
-    latestRatioRef.current = clamped;
-    setSplitRatio(clamped);
-    saveSplitRatio(clamped);
   }
 
   const d1OptionKey = (v: { subject: string; version: number; hash: string }) => `d1|${v.subject}|${v.version}|${v.hash}`;
@@ -804,6 +713,77 @@ export function AppStream({
     && Boolean(filings?.data)
     && tickerBenchmarks.length > 0;
 
+  const streamSources = useMemo<SplitWorkspaceSourceItem[]>(
+    () => scopedDataSources.map((src, idx) => {
+      const href = safeLink(src.edgarUrl ?? src.url);
+      const kindLabel = DISCLOSURE_KIND_LABELS[src.disclosureKind] ?? src.disclosureKind;
+      const host = href ? formatSourceHost(href) : null;
+      const metaParts = [src.accessionNumber, host].filter((v): v is string => Boolean(v));
+      return {
+        key: src.sourceId ?? src.accessionNumber ?? `${src.form}-${src.filingDate}-${idx}`,
+        form: src.form,
+        kindLabel,
+        date: src.filingDate,
+        title: src.title,
+        meta: metaParts.length > 0 ? metaParts.join(" · ") : null,
+        href,
+      };
+    }),
+    [scopedDataSources],
+  );
+
+  const streamVersionControl = !isInsider ? (
+    artifactVersions.length > 1 ? (
+      <div className="stream-article-picker">
+        <label htmlFor={versionSelectId} className="stream-control-label">文章</label>
+        <div className="stream-version-select">
+          <Select
+            value={selectValue}
+            onValueChange={val => {
+              const target = artifactVersions.find(v => d1OptionKey(v) === val);
+              if (target) selectD1Edition(target.subject, target.version, target.hash);
+            }}
+          >
+            <SelectTrigger id={versionSelectId} aria-label="切换已生成文章版本" className="h-8 w-full text-[13px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {artifactVersions.map(v => {
+                const key = d1OptionKey(v);
+                return (
+                  <SelectItem key={key} value={key}>
+                    v{v.version}
+                    {v.isCurrent ? " · 当前线上" : ""}
+                    {` · ${fmtDateTime(v.publishedAt)} · ${v.hash.slice(0, 7)}`}
+                  </SelectItem>
+                );
+              })}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+    ) : artifactVersions.length === 1 ? (
+      <span className="stream-edition-stamp">
+        v{artifactVersions[0]!.version} · 当前线上
+      </span>
+    ) : null
+  ) : null;
+
+  const streamExtraControls = !isInsider && displayedArtifact ? (
+    <div className="stream-seg" role="group" aria-label="原文预览宽度">
+      {(["auto", "1024", "390"] as const).map(w => (
+        <button
+          key={w}
+          type="button"
+          aria-pressed={previewWidth === w}
+          onClick={() => setPreviewWidth(w)}
+        >
+          {w === "auto" ? "自适应" : `${w}px`}
+        </button>
+      ))}
+    </div>
+  ) : null;
+
   return <div className="stream-stage">
     {!active && <div className="stream-tabs-bar">
       <Tabs value={mode} onValueChange={setMode}>
@@ -815,316 +795,151 @@ export function AppStream({
         </TabsList>
       </Tabs>
     </div>}
-    {!active && mode === "statements" && statements ? statements : active ? <article className="stream-detail-active flex min-w-0 flex-col">
-      <div className="stream-detail-bar">
-        <div className="stream-detail-identity">
-          <Button type="button" variant="ghost" size="sm" className="stream-back-btn" onClick={closeStory}>
-            <ArrowLeft size={15} strokeWidth={1.75} aria-hidden="true" />
-            返回动态
-          </Button>
-          <span className="stream-bar-sep" aria-hidden="true" />
-          <span className="stream-detail-context">
-            {ticker} · {active.date} · {active.isEarnings ? ["财报研读", active.periodLabel].filter(Boolean).join(" · ") : active.form}
-          </span>
-        </div>
+    {!active && mode === "statements" && statements ? statements : active ? (
+      <ReportSplitWorkspace
+        ariaLabel={`${ticker} 动态详情`}
+        backLabel="返回动态"
+        onBack={closeStory}
+        contextText={`${ticker} · ${active.date} · ${active.isEarnings ? ["财报研读", active.periodLabel].filter(Boolean).join(" · ") : active.form}`}
+        versionControl={streamVersionControl}
+        extraControls={streamExtraControls}
+        historyNotice={isD1Historical ? {
+          label: `正在查看历史文章 v${historicalEditionVersion}${historicalEditionPublishedAt ? ` · ${fmtDateTime(historicalEditionPublishedAt)}` : ""}`,
+          onReturn: returnToLive,
+        } : null}
+        inspectorOpen={showInspector}
+        onToggleInspector={!isInsider ? () => setInspectorPanelState({ filingId: active.id, open: !showInspector }) : undefined}
+        inspectorTab={inspectorTab}
+        onInspectorTabChange={handleInspectorTabChange}
+        benchmarkContent={
+          <Suspense fallback={<p className={muted} role="status">正在加载报告评测…</p>}>
+            <ReportBenchmark
+              ticker={ticker}
+              entry={matchedBenchmark ?? null}
+              articleContext={activeArticleContext}
+              allArticles={artifactVersions}
+              selectedVersionId={activeBenchmarkVersion?.versionId}
+              onSelectVersionId={selectBenchmarkReport}
+              compareVersionId={compareVersionId}
+              onCompareVersionIdChange={id => setCompareState({ entryKey: benchmarkEntryKey, versionId: id })}
+              embedded
+            />
+          </Suspense>
+        }
+        traceContent={
+          detail ? (
+            <ArticleTracePanel
+              embedded
+              kind="filing-report"
+              ticker={ticker}
+              articleKey={traceArticleKey}
+              version={traceArticleVersion}
+              accession={detail.data?.filing?.accessionNumber ?? active.id}
+              title={active.title}
+              onUnauthorized={onUnauthorized}
+            />
+          ) : (
+            <p className={muted} role="status">正在加载 Agent 分析数据…</p>
+          )
+        }
+        sourcesLoading={!detail}
+        sources={streamSources}
+        sourcesEmptyText="当前文章版本暂无可追溯的数据来源记录。"
+      >
+        {historicalD1Loading && (
+          <div className="val-banner" data-tone="info" role="status">正在读取历史发布版本…</div>
+        )}
+        {historicalD1Error && (
+          <div className="val-banner flex flex-wrap items-center justify-between gap-2" data-tone="warn" role="alert">
+            <span>读取所选历史发布版本失败。</span>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={() => setRetryNonce(n => n + 1)}>重试</Button>
+              <Button type="button" size="sm" variant="outline" onClick={returnToLive}>回到当前线上</Button>
+            </div>
+          </div>
+        )}
 
-        {!isInsider && (
-          <div className="stream-detail-controls">
-            {artifactVersions.length > 1 ? (
-              <div className="stream-article-picker">
-                <label htmlFor={versionSelectId} className="stream-control-label">文章</label>
-                <div className="stream-version-select">
-                  <Select
-                    value={selectValue}
-                    onValueChange={val => {
-                      const target = artifactVersions.find(v => d1OptionKey(v) === val);
-                      if (target) selectD1Edition(target.subject, target.version, target.hash);
-                    }}
-                  >
-                    <SelectTrigger id={versionSelectId} aria-label="切换已生成文章版本" className="h-8 w-full text-[13px]">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {artifactVersions.map(v => {
-                        const key = d1OptionKey(v);
-                        return (
-                          <SelectItem key={key} value={key}>
-                            v{v.version}
-                            {v.isCurrent ? " · 当前线上" : ""}
-                            {` · ${fmtDateTime(v.publishedAt)} · ${v.hash.slice(0, 7)}`}
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-            ) : artifactVersions.length === 1 ? (
-              <span className="stream-edition-stamp">
-                v{artifactVersions[0]!.version} · 当前线上
-              </span>
-            ) : null}
-
-            {displayedArtifact && (
-              <div className="stream-seg" role="group" aria-label="原文预览宽度">
-                {(["auto", "1024", "390"] as const).map(w => (
-                  <button
-                    key={w}
-                    type="button"
-                    aria-pressed={previewWidth === w}
-                    onClick={() => setPreviewWidth(w)}
-                  >
-                    {w === "auto" ? "自适应" : `${w}px`}
-                  </button>
+        {!displayedArtifact && (
+          <div className="stream-fallback-head">
+            <h2 className="stream-fallback-title">{active.title}</h2>
+            {active.overallSignal && <StreamOverallSignal signal={active.overallSignal} />}
+          </div>
+        )}
+        {displayedArtifact ? (
+          <div className="stream-viewport-stage">
+            <div className="stream-viewport-frame" data-width={previewWidth}>
+              <ArtifactDocumentFrame key={displayedArtifact.hash} artifact={displayedArtifact} hostTitle={active.title}/>
+            </div>
+          </div>
+        ) : (
+          <div className="stream-fallback-body">
+            {(!detail || detail.failure) && !insider && status(detail, "")}
+            {(active.filing?.highlights?.length ?? 0) > 0 && (
+              <div className="stream-highlights stream-highlights-full">
+                {active.filing!.highlights!.map((point, idx) => (
+                  <div key={idx} className="stream-highlight-item" data-has-next={idx < active.filing!.highlights!.length - 1 ? "true" : undefined}>
+                    <StreamHighlightMarker signal={point.signal} />
+                    <span className="stream-highlight-text">{point.text}</span>
+                  </div>
                 ))}
               </div>
             )}
-
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="stream-inspector-toggle"
-              aria-expanded={showInspector}
-              onClick={() => setInspectorPanelState({ filingId: active.id, open: !showInspector })}
-            >
-              {showInspector ? "收起侧栏" : "展开侧栏"}
-            </Button>
+            {active.event?.summary?.analystView && <p className="stream-fallback-lead">{active.event.summary.analystView}</p>}
+            {active.filing?.analystView && !active.event?.summary?.analystView && <p className="stream-fallback-lead">{active.filing.analystView}</p>}
+            {(active.filing?.bullets.length ?? 0) > 0 && (
+              <dl className="stream-fallback-bullets">
+                {active.filing!.bullets.map(line => (
+                  <div key={line.label} className="stream-fallback-bullet-row">
+                    <dt>{line.label}</dt>
+                    <dd>{line.detail}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {(active.filing?.risks?.length ?? 0) > 0 && (
+              <div className="stream-fallback-section">
+                <h3>风险提示</h3>
+                <ul className="stream-fallback-risks">
+                  {active.filing!.risks!.map(line => <li key={line}>{line}</li>)}
+                </ul>
+              </div>
+            )}
+            {insider && (
+              <dl className="stream-insider-dl">
+                <div>
+                  <dt>交易方</dt>
+                  <dd>{insider.ownerName} · {insider.title ?? "内部人"}</dd>
+                </div>
+                {insider.sold && (
+                  <div>
+                    <dt>公开市场卖出</dt>
+                    <dd>{insider.sold.shares.toLocaleString()} 股 · {money(insider.sold.averagePrice)} / 股 · {money(insider.sold.proceeds)}</dd>
+                  </div>
+                )}
+                {insider.bought && (
+                  <div>
+                    <dt>公开市场买入</dt>
+                    <dd>{insider.bought.shares.toLocaleString()} 股 · {money(insider.bought.averagePrice)} / 股 · {money(insider.bought.cost)}</dd>
+                  </div>
+                )}
+                {insider.rule10b51 && (
+                  <div>
+                    <dt>交易计划</dt>
+                    <dd>依据 Rule 10b5-1 预设交易计划执行</dd>
+                  </div>
+                )}
+              </dl>
+            )}
+            {insider && safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl) && (
+              <div className="stream-sources-block">
+                <span className={muted}>数据来源</span>
+                <a className="underline" href={safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl)} target="_blank" rel="noreferrer">SEC 原始文件</a>
+              </div>
+            )}
           </div>
         )}
-      </div>
-
-      <div
-        ref={splitRef}
-        className="stream-split"
-        data-split={showInspector ? "true" : undefined}
-        data-resizing={isResizing ? "true" : undefined}
-        style={showInspector ? ({ "--stream-split-left": `${splitRatio}%` } as CSSProperties) : undefined}
-      >
-        <div className="stream-article-pane">
-          {isD1Historical && (
-            <div className="stream-history-notice" role="status">
-              <span>
-                正在查看历史文章 v{historicalEditionVersion}
-                {historicalEditionPublishedAt ? ` · ${fmtDateTime(historicalEditionPublishedAt)}` : ""}
-              </span>
-              <button type="button" className="stream-history-return" onClick={returnToLive}>
-                回到当前线上
-              </button>
-            </div>
-          )}
-
-          {historicalD1Loading && (
-            <div className="val-banner" data-tone="info" role="status">正在读取历史发布版本…</div>
-          )}
-          {historicalD1Error && (
-            <div className="val-banner flex flex-wrap items-center justify-between gap-2" data-tone="warn" role="alert">
-              <span>读取所选历史发布版本失败。</span>
-              <div className="flex gap-2">
-                <Button type="button" size="sm" variant="outline" onClick={() => setRetryNonce(n => n + 1)}>重试</Button>
-                <Button type="button" size="sm" variant="outline" onClick={returnToLive}>回到当前线上</Button>
-              </div>
-            </div>
-          )}
-
-          <>
-            {!displayedArtifact && (
-              <div className="stream-fallback-head">
-                <h2 className="stream-fallback-title">{active.title}</h2>
-                {active.overallSignal && <StreamOverallSignal signal={active.overallSignal} />}
-              </div>
-            )}
-            {displayedArtifact ? (
-              <div className="stream-viewport-stage">
-                <div className="stream-viewport-frame" data-width={previewWidth}>
-                  <ArtifactDocumentFrame key={displayedArtifact.hash} artifact={displayedArtifact} hostTitle={active.title}/>
-                </div>
-              </div>
-            ) : (
-              <div className="stream-fallback-body">
-                {(!detail || detail.failure) && !insider && status(detail, "")}
-                {(active.filing?.highlights?.length ?? 0) > 0 && (
-                  <div className="stream-highlights stream-highlights-full">
-                    {active.filing!.highlights!.map((point, idx) => (
-                      <div key={idx} className="stream-highlight-item" data-has-next={idx < active.filing!.highlights!.length - 1 ? "true" : undefined}>
-                        <StreamHighlightMarker signal={point.signal} />
-                        <span className="stream-highlight-text">{point.text}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {active.event?.summary?.analystView && <p className="stream-fallback-lead">{active.event.summary.analystView}</p>}
-                {active.filing?.analystView && !active.event?.summary?.analystView && <p className="stream-fallback-lead">{active.filing.analystView}</p>}
-                {(active.filing?.bullets.length ?? 0) > 0 && (
-                  <dl className="stream-fallback-bullets">
-                    {active.filing!.bullets.map(line => (
-                      <div key={line.label} className="stream-fallback-bullet-row">
-                        <dt>{line.label}</dt>
-                        <dd>{line.detail}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                )}
-                {(active.filing?.risks?.length ?? 0) > 0 && (
-                  <div className="stream-fallback-section">
-                    <h3>风险提示</h3>
-                    <ul className="stream-fallback-risks">
-                      {active.filing!.risks!.map(line => <li key={line}>{line}</li>)}
-                    </ul>
-                  </div>
-                )}
-                {insider && (
-                  <dl className="stream-insider-dl">
-                    <div>
-                      <dt>交易方</dt>
-                      <dd>{insider.ownerName} · {insider.title ?? "内部人"}</dd>
-                    </div>
-                    {insider.sold && (
-                      <div>
-                        <dt>公开市场卖出</dt>
-                        <dd>{insider.sold.shares.toLocaleString()} 股 · {money(insider.sold.averagePrice)} / 股 · {money(insider.sold.proceeds)}</dd>
-                      </div>
-                    )}
-                    {insider.bought && (
-                      <div>
-                        <dt>公开市场买入</dt>
-                        <dd>{insider.bought.shares.toLocaleString()} 股 · {money(insider.bought.averagePrice)} / 股 · {money(insider.bought.cost)}</dd>
-                      </div>
-                    )}
-                    {insider.rule10b51 && (
-                      <div>
-                        <dt>交易计划</dt>
-                        <dd>依据 Rule 10b5-1 预设交易计划执行</dd>
-                      </div>
-                    )}
-                  </dl>
-                )}
-                {insider && safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl) && (
-                  <div className="stream-sources-block">
-                    <span className={muted}>数据来源</span>
-                    <a className="underline" href={safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl)} target="_blank" rel="noreferrer">SEC 原始文件</a>
-                  </div>
-                )}
-              </div>
-            )}
-          </>
-        </div>
-
-        {showInspector && (
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="调节文章与右侧面板宽度"
-            aria-valuemin={MIN_SPLIT_RATIO}
-            aria-valuemax={MAX_SPLIT_RATIO}
-            aria-valuenow={Math.round(splitRatio)}
-            tabIndex={0}
-            className="stream-split-resizer"
-            data-active={isResizing ? "true" : undefined}
-            title="拖动调节左右栏宽度（双击重置）"
-            onPointerDown={handleResizerPointerDown}
-            onPointerMove={handleResizerPointerMove}
-            onPointerUp={handleResizerPointerEnd}
-            onPointerCancel={handleResizerPointerEnd}
-            onDoubleClick={handleResizerReset}
-            onKeyDown={handleResizerKeyDown}
-          />
-        )}
-
-        {showInspector && (
-          <aside ref={inspectorPaneRef} className="stream-inspector-pane" aria-label="右侧分析与评测面板">
-            <Tabs value={inspectorTab} onValueChange={handleInspectorTabChange} className="stream-inspector-tabs">
-              <div className="stream-inspector-head">
-                <TabsList className="stream-inspector-tablist" aria-label="右侧栏视图切换">
-                  <TabsTrigger value="benchmark">评测报告</TabsTrigger>
-                  <TabsTrigger value="trace">Agent 思维链</TabsTrigger>
-                  <TabsTrigger value="sources">数据来源</TabsTrigger>
-                </TabsList>
-              </div>
-              <TabsContent value="benchmark" className="stream-inspector-body">
-                <Suspense fallback={<p className={muted} role="status">正在加载报告评测…</p>}>
-                  <ReportBenchmark
-                    ticker={ticker}
-                    entry={matchedBenchmark ?? null}
-                    articleContext={activeArticleContext}
-                    allArticles={artifactVersions}
-                    selectedVersionId={activeBenchmarkVersion?.versionId}
-                    onSelectVersionId={selectBenchmarkReport}
-                    compareVersionId={compareVersionId}
-                    onCompareVersionIdChange={id => setCompareState({ entryKey: benchmarkEntryKey, versionId: id })}
-                    embedded
-                  />
-                </Suspense>
-              </TabsContent>
-              <TabsContent value="trace" className="stream-inspector-body">
-                {detail ? (
-                  <ArticleTracePanel
-                    embedded
-                    kind="filing-report"
-                    ticker={ticker}
-                    articleKey={traceArticleKey}
-                    version={traceArticleVersion}
-                    accession={detail.data?.filing?.accessionNumber ?? active.id}
-                    title={active.title}
-                    onUnauthorized={onUnauthorized}
-                  />
-                ) : (
-                  <p className={muted} role="status">正在加载 Agent 分析数据…</p>
-                )}
-              </TabsContent>
-              <TabsContent value="sources" className="stream-inspector-body">
-                {!detail ? (
-                  <p className={muted} role="status">正在加载数据来源…</p>
-                ) : scopedDataSources.length > 0 ? (
-                  <div className="stream-sources-panel">
-                    <ol className="stream-sources-list">
-                      {scopedDataSources.map((src, idx) => {
-                        const href = safeLink(src.edgarUrl ?? src.url);
-                        const kindLabel = DISCLOSURE_KIND_LABELS[src.disclosureKind] ?? src.disclosureKind;
-                        const host = href ? formatSourceHost(href) : null;
-                        const metaParts = [src.accessionNumber, host].filter((v): v is string => Boolean(v));
-                        const inner = (
-                          <>
-                            <div className="stream-source-top">
-                              <div className="stream-source-id">
-                                <span className="stream-source-form">{src.form}</span>
-                                <span className="stream-source-kind">{kindLabel}</span>
-                              </div>
-                              <div className="stream-source-dates">
-                                <span>{src.filingDate}</span>
-                                {href && <span className="stream-source-ext" aria-hidden="true">↗</span>}
-                              </div>
-                            </div>
-                            {src.title && <p className="stream-source-title">{src.title}</p>}
-                            {metaParts.length > 0 && <p className="stream-source-meta">{metaParts.join(" · ")}</p>}
-                          </>
-                        );
-                        const key = src.sourceId ?? src.accessionNumber ?? `${src.form}-${src.filingDate}-${idx}`;
-                        return (
-                          <li key={key}>
-                            {href ? (
-                              <a className="stream-source-row" href={href} target="_blank" rel="noreferrer">
-                                {inner}
-                              </a>
-                            ) : (
-                              <div className="stream-source-row" data-static="true">
-                                {inner}
-                              </div>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ol>
-                  </div>
-                ) : (
-                  <p className="stream-sources-empty">当前文章版本暂无可追溯的数据来源记录。</p>
-                )}
-              </TabsContent>
-            </Tabs>
-          </aside>
-        )}
-      </div>
-    </article> : <>
+      </ReportSplitWorkspace>
+    ) : <>
       {(!filings || !events || filings.failure || events.failure) && status(filings?.failure ? filings : events?.failure ? events : undefined, "")}
       {!entries.length && filings?.data && events?.data && <p className={muted}>暂无已发布动态</p>}
       {showStandaloneBenchmarkFallback && (
@@ -1390,7 +1205,8 @@ function businessDocSrc(doc: BusinessMapDocument, dark: boolean): string {
     ${doc.css}
     html.light { color-scheme: light; ${lightTokens} }
     html.dark { color-scheme: dark; ${darkTokens} }
-    html, body { background: transparent; color: var(--guide-ink); }
+    html, body { background: transparent; color: var(--guide-ink); scrollbar-width: none; }
+    html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; width: 0; height: 0; }
     body { margin: 0 auto; max-width: 760px; padding: 16px 4px 48px; font: 15px/1.65 "Geist Variable", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
     .business-guide { font: inherit; }
     .business-guide section, .business-guide footer { border-color: var(--guide-rule); margin-top: 22px; padding-top: 16px; }
@@ -1417,19 +1233,44 @@ const MOMENTUM_TEXT_LABEL: Record<MomentumSignal, string> = {
   investing: "投入",
 };
 
-function readBusinessDocFromUrl(): string | null {
+const BUSINESS_SOURCE_LABELS: Record<NonNullable<BusinessMapDocument["sources"][number]["category"]>, { form: string; kind: string }> = {
+  sec: { form: "SEC", kind: "披露文件" },
+  transcript: { form: "电话会", kind: "业绩纪要" },
+  research: { form: "研报", kind: "外部研究" },
+  product: { form: "产品", kind: "官方资料" },
+};
+
+type BusinessRouteState = {
+  version: string | null;
+  doc: string | null;
+  panel: SplitInspectorPanel | null;
+};
+
+function readBusinessRouteFromUrl(): BusinessRouteState {
   try {
-    return new URLSearchParams(window.location.search).get("doc") || null;
+    const params = new URLSearchParams(window.location.search);
+    const versionRaw = params.get("version");
+    const docRaw = params.get("doc");
+    return {
+      version: versionRaw && /^[A-Za-z0-9_-]{1,128}$/.test(versionRaw) ? versionRaw : null,
+      doc: docRaw || null,
+      panel: parseInspectorPanel(params.get("panel")),
+    };
   } catch {
-    return null;
+    return { version: null, doc: null, panel: null };
   }
 }
 
-function syncBusinessDocUrl(docId: string | null, push = true) {
+function syncBusinessRouteUrl(next: BusinessRouteState, push = true) {
   try {
     const url = new URL(window.location.href);
-    if (docId) url.searchParams.set("doc", docId);
-    else url.searchParams.delete("doc");
+    const setOrDel = (key: string, val: string | null) => {
+      if (val) url.searchParams.set(key, val);
+      else url.searchParams.delete(key);
+    };
+    setOrDel("version", next.version);
+    setOrDel("doc", next.doc);
+    setOrDel("panel", next.panel);
     const target = `${url.pathname}${url.search}${url.hash}`;
     if (target !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
       if (push) window.history.pushState(null, "", target);
@@ -1441,41 +1282,186 @@ function syncBusinessDocUrl(docId: string | null, push = true) {
 }
 
 export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }: Scoped) {
+  const versionSelectId = useId();
+  const segmentSelectId = useId();
   const dark = useAdminDarkTheme();
-  const dirFeed = usePublication<BusinessMapDirectory>(ticker, "/business-map", false, refreshKey);
-  const result = usePublication<Flow>(ticker, "", true, refreshKey);
-  const [selectedDocId, setSelectedDocId] = useState<string | null>(readBusinessDocFromUrl);
+  const [routeState, setRouteState] = useState<BusinessRouteState>(readBusinessRouteFromUrl);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
   const [metricMode, setMetricMode] = useState<"revenue" | "operatingIncome">("revenue");
   const [legacyNodeId, setLegacyNodeId] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const pendingBusinessIdRef = useRef<string | null>(null);
+
+  const versionsFeed = usePublication<BusinessMapVersionsResponse>(ticker, "/business-map/versions", false, refreshKey);
+  const currentMapVersion = versionsFeed?.data?.currentVersion ?? null;
+  const requestedVersion = routeState.version && routeState.version !== currentMapVersion ? routeState.version : null;
+
+  const dirFeed = usePublication<BusinessMapDirectory>(
+    ticker,
+    requestedVersion ? `/business-map?version=${encodeURIComponent(requestedVersion)}` : "/business-map",
+    false,
+    refreshKey + retryNonce,
+  );
+  const result = usePublication<Flow>(ticker, "", true, refreshKey);
 
   useEffect(() => {
     const onPopState = () => {
-      setSelectedDocId(readBusinessDocFromUrl());
+      pendingBusinessIdRef.current = null;
+      setRouteState(readBusinessRouteFromUrl());
       setLegacyNodeId(null);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  function openBusinessDoc(docId: string | null) {
-    setSelectedDocId(docId);
-    syncBusinessDocUrl(docId, true);
+  function updateRoute(next: BusinessRouteState, push = true) {
+    setRouteState(next);
+    syncBusinessRouteUrl(next, push);
+  }
+
+  function openBusinessDoc(docId: string | null, nextPanel?: SplitInspectorPanel) {
+    pendingBusinessIdRef.current = null;
+    updateRoute({
+      version: routeState.version,
+      doc: docId,
+      panel: nextPanel ?? routeState.panel,
+    });
     window.scrollTo(0, 0);
   }
 
   const directory = dirFeed?.data;
-  const businesses = directory?.businesses ?? [];
-  const activeDocId = selectedDocId && businesses.some(b => b.documentId === selectedDocId)
-    ? selectedDocId
+  const businesses = useMemo(() => directory?.businesses ?? [], [directory?.businesses]);
+
+  useEffect(() => {
+    const pendingBizId = pendingBusinessIdRef.current;
+    if (!pendingBizId || !directory) return;
+    if (requestedVersion && directory.publicationVersion !== requestedVersion) return;
+    pendingBusinessIdRef.current = null;
+    const matched = businesses.find(b => b.businessId === pendingBizId);
+    if (matched) {
+      updateRoute({
+        version: requestedVersion,
+        doc: matched.documentId,
+        panel: routeState.panel,
+      }, false);
+    }
+  }, [directory, businesses, requestedVersion, routeState.panel]);
+
+  const activeDocId = routeState.doc && businesses.some(b => b.documentId === routeState.doc)
+    ? routeState.doc
     : null;
   const docFeed = usePublication<BusinessMapDocument>(
     ticker,
     directory && activeDocId ? `/business-map/${encodeURIComponent(directory.publicationVersion)}/${encodeURIComponent(activeDocId)}` : null,
     false,
-    refreshKey,
+    refreshKey + retryNonce,
   );
   const activeEntry = activeDocId ? businesses.find(b => b.documentId === activeDocId) ?? null : null;
   const legacyMap = useMemo(() => buildLegacyMap(result?.data), [result?.data]);
+
+  const mapVersions = useMemo(() => {
+    const list = versionsFeed?.data?.versions ?? [];
+    if (list.length > 0) return list;
+    if (directory) {
+      return [{
+        publicationVersion: directory.publicationVersion,
+        periodEnd: directory.periodEnd,
+        businessCount: directory.businesses.length,
+        isCurrent: true,
+      }];
+    }
+    return [];
+  }, [versionsFeed?.data?.versions, directory]);
+
+  const inspectorTab: SplitInspectorPanel = routeState.panel ?? "trace";
+  const isHistoricalVersion = Boolean(requestedVersion);
+
+  function selectBusinessVersion(nextVer: string) {
+    pendingBusinessIdRef.current = activeEntry?.businessId ?? null;
+    const isHead = Boolean(currentMapVersion && nextVer === currentMapVersion);
+    updateRoute({
+      version: isHead ? null : nextVer,
+      doc: null,
+      panel: routeState.panel,
+    });
+  }
+
+  function returnToCurrentVersion() {
+    pendingBusinessIdRef.current = activeEntry?.businessId ?? null;
+    updateRoute({
+      version: null,
+      doc: null,
+      panel: routeState.panel,
+    });
+  }
+
+  const versionControl = mapVersions.length > 1 ? (
+    <div className="stream-article-picker">
+      <label htmlFor={versionSelectId} className="stream-control-label">版本</label>
+      <div className="stream-version-select">
+        <Select
+          value={directory?.publicationVersion ?? requestedVersion ?? mapVersions[0]!.publicationVersion}
+          onValueChange={selectBusinessVersion}
+        >
+          <SelectTrigger id={versionSelectId} aria-label="切换业务地图版本" className="h-8 w-full text-[13px]">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {mapVersions.map(v => (
+              <SelectItem key={v.publicationVersion} value={v.publicationVersion}>
+                {v.isCurrent ? "当前线上 · " : ""}
+                {v.periodEnd ? `${v.periodEnd} · ` : ""}
+                {v.publicationVersion.slice(0, 7)}
+                {v.businessCount > 0 ? ` · ${v.businessCount} 板块` : ""}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+    </div>
+  ) : mapVersions.length === 1 ? (
+    <span className="stream-edition-stamp">
+      当前线上 · {mapVersions[0]!.publicationVersion.slice(0, 7)}
+    </span>
+  ) : null;
+
+  if (isHistoricalVersion && dirFeed?.failure) {
+    return (
+      <ReportSplitWorkspace
+        ariaLabel={`${ticker} 历史业务地图`}
+        backLabel="回到当前线上"
+        onBack={returnToCurrentVersion}
+        contextText={`${ticker} · 业务地图 · 历史版本`}
+        versionControl={versionControl}
+        inspectorOpen={inspectorOpen}
+        onToggleInspector={() => setInspectorOpen(v => !v)}
+        inspectorTab={inspectorTab}
+        onInspectorTabChange={next => updateRoute({ ...routeState, panel: next }, false)}
+        benchmarkContent={<BenchmarkPlaceholder scopeLabel="业务地图" />}
+        traceContent={
+          <ArticleTracePanel
+            embedded
+            kind="business-guide-overview"
+            ticker={ticker}
+            articleKey={requestedVersion ?? ""}
+            version={requestedVersion}
+            title={`${ticker} 业务地图总览`}
+            onUnauthorized={onUnauthorized}
+          />
+        }
+        sources={[]}
+        sourcesEmptyText="当前业务地图版本读取失败，暂无可追溯的数据来源记录。"
+      >
+        <div className="val-banner flex flex-wrap items-center justify-between gap-2" data-tone="warn" role="alert">
+          <span>读取所选历史业务地图版本失败。</span>
+          <div className="flex gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={() => setRetryNonce(n => n + 1)}>重试</Button>
+            <Button type="button" size="sm" variant="outline" onClick={returnToCurrentVersion}>回到当前线上</Button>
+          </div>
+        </div>
+      </ReportSplitWorkspace>
+    );
+  }
 
   if (directory && businesses.length > 0 && businesses.some(b => b.businessId === directory.defaultBusinessId)) {
     const outlook = directory.companyOutlook;
@@ -1502,71 +1488,124 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
       ? directory.totalRevenue - businesses.reduce((sum, b) => sum + (b.revenue ?? 0), 0)
       : 0;
 
-    return <div className="flex min-w-0 flex-col gap-6">
-      {activeEntry ? (
-        <div className="bm-detail-shell">
-          <div className="bm-detail-bar">
-            <div className="bm-detail-left">
-              <Button type="button" variant="outline" size="sm" onClick={() => openBusinessDoc(null)}>
-                <ArrowLeft size={15} strokeWidth={1.75} aria-hidden="true" />
-                返回业务地图
-              </Button>
-              {businesses.length > 1 ? (
-                <Select value={activeEntry.documentId} onValueChange={id => openBusinessDoc(id)}>
-                  <SelectTrigger aria-label="切换业务板块" className="h-7 w-auto min-w-40 max-w-full text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {businesses.map(biz => (
-                      <SelectItem key={biz.businessId} value={biz.documentId}>{biz.title}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              ) : (
-                <span className="text-sm font-semibold">{activeEntry.title}</span>
-              )}
-            </div>
-            <span className="bm-period">截至 {directory.periodEnd}</span>
-          </div>
+    const historyNotice = isHistoricalVersion ? {
+      label: `正在查看历史业务地图 · 截至 ${directory.periodEnd} · ${directory.publicationVersion.slice(0, 7)}`,
+      onReturn: returnToCurrentVersion,
+    } : null;
 
+    if (activeEntry) {
+      const detailSources: SplitWorkspaceSourceItem[] = (doc?.sources ?? []).map(src => {
+        const href = safeLink(src.url);
+        const host = href ? formatSourceHost(href) : null;
+        const catMeta = src.category ? BUSINESS_SOURCE_LABELS[src.category] : undefined;
+        return {
+          key: src.id,
+          form: catMeta?.form ?? "来源",
+          kindLabel: catMeta?.kind ?? null,
+          date: src.date || null,
+          title: src.title,
+          meta: [src.locator, host].filter((v): v is string => Boolean(v)).join(" · ") || null,
+          href,
+        };
+      });
+
+      const segmentControl = businesses.length > 1 ? (
+        <div className="stream-article-picker">
+          <label htmlFor={segmentSelectId} className="stream-control-label">板块</label>
+          <div className="bm-segment-picker-wrap">
+            <Select value={activeEntry.documentId} onValueChange={id => openBusinessDoc(id)}>
+              <SelectTrigger id={segmentSelectId} aria-label="切换业务板块" className="h-8 w-full text-[13px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {businesses.map(biz => (
+                  <SelectItem key={biz.businessId} value={biz.documentId}>{biz.title}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      ) : null;
+
+      return (
+        <ReportSplitWorkspace
+          ariaLabel={`${ticker} ${activeEntry.title} 业务研报`}
+          articlePaneClassName={doc ? "bm-doc-pane" : undefined}
+          backLabel="返回业务地图"
+          onBack={() => openBusinessDoc(null)}
+          contextText={`${ticker} · ${activeEntry.title} · 截至 ${directory.periodEnd}`}
+          versionControl={versionControl}
+          extraControls={segmentControl}
+          historyNotice={historyNotice}
+          inspectorOpen={inspectorOpen}
+          onToggleInspector={() => setInspectorOpen(v => !v)}
+          inspectorTab={inspectorTab}
+          onInspectorTabChange={next => updateRoute({ ...routeState, panel: next }, false)}
+          benchmarkContent={<BenchmarkPlaceholder scopeLabel="业务地图" />}
+          traceContent={
+            <ArticleTracePanel
+              embedded
+              kind="business-guide-doc"
+              ticker={ticker}
+              articleKey={activeEntry.documentId}
+              version={activeEntry.documentId}
+              title={activeEntry.title}
+              onUnauthorized={onUnauthorized}
+            />
+          }
+          sourcesLoading={!docFeed}
+          sources={detailSources}
+          sourcesEmptyText="当前业务板块暂无可追溯的数据来源记录。"
+        >
           {!docFeed && <p className={muted} role="status">正在加载深度研报…</p>}
           {docFeed?.failure && <p className={muted} role="alert">读取业务详情失败，请刷新重试。</p>}
           {doc && (
-            <>
-              <iframe
-                sandbox=""
-                title={activeEntry.title}
-                srcDoc={businessDocSrc(doc, dark)}
-                className="bm-doc-frame"
-              />
-              {!doc.html.includes('id="sources"') && doc.sources.length > 0 && (
-                <details className="min-w-0">
-                  <summary className="cursor-pointer py-2 text-sm font-medium">参考来源（{doc.sources.length} 项）</summary>
-                  <ul className="mt-2 flex flex-col gap-1.5 text-xs">
-                    {doc.sources.map(src => {
-                      const href = safeLink(src.url);
-                      return (
-                        <li key={src.id} className="flex flex-wrap items-baseline gap-2">
-                          {href ? <a href={href} target="_blank" rel="noreferrer" className="underline">{src.title}</a> : <span>{src.title}</span>}
-                          <span className={muted}>{src.date} · {src.locator}</span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </details>
-              )}
-            </>
+            <iframe
+              sandbox=""
+              title={activeEntry.title}
+              srcDoc={businessDocSrc(doc, dark)}
+              className="bm-doc-frame"
+            />
           )}
+        </ReportSplitWorkspace>
+      );
+    }
+
+    const overviewSources: SplitWorkspaceSourceItem[] = businesses.map(biz => ({
+      key: biz.businessId,
+      form: biz.title,
+      kindLabel: biz.investmentRole ?? "分部研报",
+      date: biz.bookmarks.length > 0 ? `${biz.bookmarks.length} 节` : null,
+      title: biz.outlookHeadline ?? biz.summary,
+      meta: "点击打开该分部并查看原始数据来源",
+      onInspect: () => openBusinessDoc(biz.documentId, "sources"),
+    }));
+
+    return (
+      <ReportSplitWorkspace
+        ariaLabel={`${ticker} 业务地图总览`}
+        contextText={`${ticker} · 业务地图 · 截至 ${directory.periodEnd}`}
+        versionControl={versionControl}
+        historyNotice={historyNotice}
+        inspectorOpen={inspectorOpen}
+        onToggleInspector={() => setInspectorOpen(v => !v)}
+        inspectorTab={inspectorTab}
+        onInspectorTabChange={next => updateRoute({ ...routeState, panel: next }, false)}
+        benchmarkContent={<BenchmarkPlaceholder scopeLabel="业务地图" />}
+        traceContent={
           <ArticleTracePanel
-            kind="business-guide-doc"
+            embedded
+            kind="business-guide-overview"
             ticker={ticker}
-            articleKey={activeEntry.documentId}
-            version={activeEntry.documentId}
-            title={activeEntry.title}
+            articleKey={directory.publicationVersion}
+            version={directory.publicationVersion}
+            title={`${ticker} 业务地图总览`}
             onUnauthorized={onUnauthorized}
           />
-        </div>
-      ) : (
+        }
+        sources={overviewSources}
+        sourcesEmptyText="当前业务地图暂无分部数据来源索引。"
+      >
         <div className="bm-guide">
           <section className="bm-overview" aria-label="业务地图总览">
             <div className="bm-overview-head">
@@ -1796,18 +1835,10 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
             )}
           </section>
 
-          <ArticleTracePanel
-            kind="business-guide-overview"
-            ticker={ticker}
-            articleKey={directory.publicationVersion}
-            version={directory.publicationVersion}
-            title={`${ticker} 业务地图总览`}
-            onUnauthorized={onUnauthorized}
-          />
+          <AdminDisclosure label="业务地图管理">{children}</AdminDisclosure>
         </div>
-      )}
-      <AdminDisclosure label="业务地图管理">{children}</AdminDisclosure>
-    </div>;
+      </ReportSplitWorkspace>
+    );
   }
 
   const legacyNode = legacyMap && legacyNodeId ? findLegacyNodeById(legacyMap.nodes, legacyNodeId) : null;
@@ -1853,16 +1884,59 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
     </div>
   );
 
-  return <div className="flex min-w-0 flex-col gap-6">
-    {legacyMap ? (
-      legacyNode ? (
+  if (!legacyMap) {
+    return (
+      <div className="flex min-w-0 flex-col gap-6">
+        {status(dirFeed?.failure && result?.failure ? result : result, "暂无已发布业务地图")}
+        <AdminDisclosure label="业务地图管理">{children}</AdminDisclosure>
+      </div>
+    );
+  }
+
+  const legacySourcesRaw = legacyNode ? legacyNode.sources : legacyMap.sources;
+  const legacySources: SplitWorkspaceSourceItem[] = legacySourcesRaw.map((src, idx) => {
+    const href = safeLink(src.url);
+    return {
+      key: src.url || `${src.title}-${idx}`,
+      form: "来源",
+      kindLabel: "SEC",
+      title: src.title,
+      meta: href ? formatSourceHost(href) : null,
+      href,
+    };
+  });
+
+  const showLegacyTrace = Boolean(result?.data?.tree && result.data.layers?.tree !== false);
+
+  return (
+    <ReportSplitWorkspace
+      ariaLabel={legacyNode ? `${ticker} ${legacyNode.name} 业务详情` : `${ticker} 业务构成`}
+      backLabel={legacyNode ? "返回业务构成" : undefined}
+      onBack={legacyNode ? () => setLegacyNodeId(null) : undefined}
+      contextText={legacyNode ? `${ticker} · ${legacyNode.name} · ${legacyPeriod}` : `${ticker} · 业务地图 · ${legacyPeriod}`}
+      inspectorOpen={inspectorOpen}
+      onToggleInspector={() => setInspectorOpen(v => !v)}
+      inspectorTab={inspectorTab}
+      onInspectorTabChange={next => updateRoute({ ...routeState, panel: next }, false)}
+      benchmarkContent={<BenchmarkPlaceholder scopeLabel="业务地图" />}
+      traceContent={showLegacyTrace && result?.data?.tree ? (
+        <ArticleTracePanel
+          embedded
+          kind="business-tree"
+          ticker={ticker}
+          articleKey={ticker}
+          version={result.data.tree.generatedAt}
+          title={`${ticker} 业务脑图`}
+          onUnauthorized={onUnauthorized}
+        />
+      ) : (
+        <p className="stream-sources-empty">当前业务构成暂无 Agent 分析链路记录。</p>
+      )}
+      sources={legacySources}
+      sourcesEmptyText="当前业务构成暂无可追溯的数据来源记录。"
+    >
+      {legacyNode ? (
         <div className="bm-legacy">
-          <div>
-            <Button type="button" variant="outline" size="sm" onClick={() => setLegacyNodeId(null)}>
-              <ArrowLeft size={15} strokeWidth={1.75} aria-hidden="true" />
-              返回业务构成
-            </Button>
-          </div>
           <div className="bm-legacy-detail-head">
             <h2>{legacyNode.name}</h2>
             {legacyNode.gloss && <span className={muted}>{legacyNode.gloss}</span>}
@@ -1888,16 +1962,6 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
             <section className="bm-legacy-section" aria-label="下属业务及产品">
               <h3>下属业务及产品</h3>
               {renderLegacyRows(legacyNode.children, legacyMap.currency, [])}
-            </section>
-          )}
-          {legacyNode.sources.length > 0 && (
-            <section className="bm-legacy-section" aria-label="来源">
-              <h3>来源</h3>
-              <ul className="flex flex-col gap-1.5 text-sm">
-                {legacyNode.sources.map(src => (
-                  <li key={src.url}><a href={src.url} target="_blank" rel="noreferrer" className="underline">{src.title}</a></li>
-                ))}
-              </ul>
             </section>
           )}
         </div>
@@ -1927,29 +1991,11 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
             </div>
           )}
           {renderLegacyRows(legacyMap.nodes, legacyMap.currency, legacyMap.shares)}
-          {legacyMap.sources.length > 0 && (
-            <section className="bm-legacy-section" aria-label="来源">
-              <h3>来源</h3>
-              <ul className="flex flex-col gap-1.5 text-sm">
-                {legacyMap.sources.map(src => (
-                  <li key={src.url}><a href={src.url} target="_blank" rel="noreferrer" className="underline">{src.title}</a></li>
-                ))}
-              </ul>
-            </section>
-          )}
         </div>
-      )
-    ) : status(dirFeed?.failure && result?.failure ? result : result, "暂无已发布业务地图")}
-    {result?.data?.tree && result.data.layers?.tree !== false && <ArticleTracePanel
-      kind="business-tree"
-      ticker={ticker}
-      articleKey={ticker}
-      version={result.data.tree.generatedAt}
-      title={`${ticker} 业务脑图`}
-      onUnauthorized={onUnauthorized}
-    />}
-    <AdminDisclosure label="业务地图管理">{children}</AdminDisclosure>
-  </div>;
+      )}
+      <AdminDisclosure label="业务地图管理">{children}</AdminDisclosure>
+    </ReportSplitWorkspace>
+  );
 }
 
 const incomeLabels: Record<string, string> = { revenue: "营收", cost: "营收成本", gross: "毛利润", research: "研发费用", sales: "销售费用", administration: "管理费用", operatingExpenses: "经营费用", operating: "经营利润", other: "非经营损益", pretax: "税前利润", tax: "所得税", net: "净利润" };
