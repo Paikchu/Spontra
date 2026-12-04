@@ -1,11 +1,21 @@
-import { Suspense, lazy, useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import {
+  Suspense,
+  lazy,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import { AlertTriangle, ArrowDown, ArrowDownRightCircle, ArrowLeft, ArrowUp, ArrowUpRightCircle, BoltCircle, ChartBar, ChevronRight, Docs, FileText, InfoCircle, Target, User } from "reicon-react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { Button } from "@/web/shared/ui/button";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/web/shared/ui/chart";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
 import { AdminDisclosure } from "./admin-disclosure";
@@ -18,12 +28,12 @@ import type { BusinessMapDirectory, BusinessMapDocument, MomentumSignal, Outlook
 import { ArtifactDocumentFrame } from "@/web/preview/ArtifactFrame";
 import { ArticleTracePanel } from "./article-trace";
 import {
+  filterBenchmarkVersionsForArticle,
   findBenchmarkForFiling,
   findBenchmarksForTicker,
   formatScore,
   getVersionReviews,
   summarizeTrack,
-  type BenchmarkVersion,
 } from "./report-benchmark-model";
 import "@/web/preview/article-preview.css";
 import "./business-stage.css";
@@ -76,7 +86,7 @@ function fmtDateTime(value: string | null | undefined) {
   if (!value) return "—";
   const ms = Date.parse(value);
   if (!Number.isFinite(ms)) return value;
-  return new Date(ms).toLocaleString("zh-CN", {
+  const parts = new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai",
     year: "numeric",
     month: "2-digit",
@@ -84,16 +94,19 @@ function fmtDateTime(value: string | null | undefined) {
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
-  });
+  }).formatToParts(new Date(ms));
+  const get = (t: Intl.DateTimeFormatPartTypes) => parts.find(p => p.type === t)?.value ?? "";
+  return `${get("year")}/${get("month")}/${get("day")} ${get("hour")}:${get("minute")}`;
 }
 
 type PreviewWidth = "auto" | "1024" | "390";
+type InspectorPanel = "benchmark" | "trace";
 type StreamRouteState = {
   filingId: string | null;
   av: number | null;
   ah: string | null;
   bv: string | null;
-  bm: boolean;
+  panel: InspectorPanel | null;
   autoBenchmark: boolean;
 };
 
@@ -105,16 +118,18 @@ function readStreamRouteFromUrl(): StreamRouteState {
     const ah = params.get("ah");
     const validAv = avRaw && /^[1-9]\d{0,8}$/.test(avRaw) ? Number(avRaw) : null;
     const validAh = ah && /^[0-9a-f]{64}$/.test(ah) ? ah : null;
+    const panelRaw = params.get("panel");
+    const panel: InspectorPanel | null = panelRaw === "benchmark" || panelRaw === "trace" ? panelRaw : null;
     return {
       filingId,
       av: validAv && validAh ? validAv : null,
       ah: validAv && validAh ? validAh : null,
       bv: params.get("bv") || null,
-      bm: params.get("bm") === "1",
+      panel,
       autoBenchmark: params.get("benchmark") === "1",
     };
   } catch {
-    return { filingId: null, av: null, ah: null, bv: null, bm: false, autoBenchmark: false };
+    return { filingId: null, av: null, ah: null, bv: null, panel: null, autoBenchmark: false };
   }
 }
 
@@ -129,7 +144,8 @@ function syncStreamRouteUrl(next: StreamRouteState, push = true) {
     setOrDel("av", next.av != null && next.ah ? String(next.av) : null);
     setOrDel("ah", next.av != null && next.ah ? next.ah : null);
     setOrDel("bv", next.filingId ? next.bv : null);
-    setOrDel("bm", next.filingId && next.bm ? "1" : null);
+    setOrDel("panel", next.filingId ? next.panel : null);
+    url.searchParams.delete("bm");
     setOrDel("benchmark", next.autoBenchmark && !next.filingId ? "1" : null);
     const target = `${url.pathname}${url.search}${url.hash}`;
     if (target !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
@@ -139,41 +155,6 @@ function syncStreamRouteUrl(next: StreamRouteState, push = true) {
   } catch {
     /* ignore history errors */
   }
-}
-
-function BenchmarkArticleBody({
-  version,
-  previewWidth,
-  mdMode,
-  title,
-}: {
-  version: BenchmarkVersion;
-  previewWidth: PreviewWidth;
-  mdMode: "rendered" | "raw";
-  title: string;
-}) {
-  if (version.rawArticle.format === "html") {
-    return (
-      <div className="stream-viewport-stage">
-        <div className="stream-viewport-frame" data-width={previewWidth}>
-          <iframe
-            className="stream-html-frame"
-            sandbox=""
-            title={`${title} v${version.versionNumber}`}
-            srcDoc={version.rawArticle.content}
-          />
-        </div>
-      </div>
-    );
-  }
-  if (version.rawArticle.format === "markdown" && mdMode === "rendered") {
-    return (
-      <div className="stream-md-article">
-        <Markdown remarkPlugins={[remarkGfm]}>{version.rawArticle.content || "（该版本未附带原始文章正文）"}</Markdown>
-      </div>
-    );
-  }
-  return <pre className="stream-raw-pre">{version.rawArticle.content || "（该版本未附带原始文章正文）"}</pre>;
 }
 
 type Feed = { status?: string; filings?: { filings: PublicFilingDigest[] } };
@@ -391,6 +372,32 @@ function StreamHighlightMarker({ signal }: { signal: "positive" | "negative" | "
   );
 }
 
+const SPLIT_STORAGE_KEY = "spontra-stream-split-ratio";
+const DEFAULT_SPLIT_RATIO = 54;
+const MIN_SPLIT_RATIO = 30;
+const MAX_SPLIT_RATIO = 72;
+const MIN_PANE_PX = 320;
+const RESIZER_PX = 16;
+
+function readSavedSplitRatio(): number {
+  try {
+    const raw = localStorage.getItem(SPLIT_STORAGE_KEY);
+    const num = raw ? Number(raw) : Number.NaN;
+    if (Number.isFinite(num)) return Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, num));
+  } catch {
+    /* private storage */
+  }
+  return DEFAULT_SPLIT_RATIO;
+}
+
+function saveSplitRatio(ratio: number) {
+  try {
+    localStorage.setItem(SPLIT_STORAGE_KEY, String(Math.round(ratio * 10) / 10));
+  } catch {
+    /* private storage */
+  }
+}
+
 type Scoped = { ticker: string; refreshKey?: number; onUnauthorized?: () => void; children: ReactNode };
 export function AppStream({
   ticker,
@@ -401,16 +408,19 @@ export function AppStream({
   children,
 }: Scoped & { initialTab?: "all" | "reports" | "management" | "statements"; statements?: ReactNode }) {
   const versionSelectId = useId();
+  const splitRef = useRef<HTMLDivElement>(null);
+  const inspectorPaneRef = useRef<HTMLElement>(null);
   const filings = usePublication<Feed>(ticker, "/filings", true, refreshKey), events = usePublication<EventsResponse>(ticker, "/events", true, refreshKey);
   const [mode, setMode] = useState<string>(initialTab);
   const [routeState, setRouteState] = useState<StreamRouteState>(readStreamRouteFromUrl);
   const [dismissedAutoBenchmark, setDismissedAutoBenchmark] = useState(false);
-  const [benchmarkPanelState, setBenchmarkPanelState] = useState<{ filingId: string; open: boolean | null }>({ filingId: "", open: null });
+  const [inspectorPanelState, setInspectorPanelState] = useState<{ filingId: string; open: boolean | null }>({ filingId: "", open: null });
   const [compareState, setCompareState] = useState<{ entryKey: string; versionId: string }>({ entryKey: "", versionId: "auto" });
-  const [compareLeft, setCompareLeft] = useState(false);
   const [previewWidth, setPreviewWidth] = useState<PreviewWidth>("auto");
-  const [mdMode, setMdMode] = useState<"rendered" | "raw">("rendered");
   const [retryNonce, setRetryNonce] = useState(0);
+  const [splitRatio, setSplitRatio] = useState<number>(readSavedSplitRatio);
+  const [isResizing, setIsResizing] = useState(false);
+  const latestRatioRef = useRef(splitRatio);
 
   useEffect(() => {
     const onPopState = () => setRouteState(readStreamRouteFromUrl());
@@ -447,7 +457,7 @@ export function AppStream({
   const isInsider = Boolean(active?.event?.insider);
   const detail = usePublication<PublicFilingDetail>(ticker, active && !isInsider ? `/filings/${active.id}` : null, true, refreshKey);
 
-  const isD1Historical = Boolean(active && !isInsider && routeState.av != null && routeState.ah && !routeState.bm);
+  const isD1Historical = Boolean(active && !isInsider && routeState.av != null && routeState.ah);
   const historicalDetail = usePublication<PublicFilingDetail>(
     ticker,
     isD1Historical && active
@@ -464,6 +474,47 @@ export function AppStream({
     if (group) group.push(item);
     else blocks.set(key, [item]);
   }
+
+  const artifactVersions = useMemo(() => detail?.data?.artifactVersions ?? [], [detail?.data?.artifactVersions]);
+  const selectedD1Summary = isD1Historical
+    ? artifactVersions.find(v => v.version === routeState.av && v.hash === routeState.ah)
+    : undefined;
+  const headD1Summary = artifactVersions.find(v => v.isCurrent);
+  const activeEditionSummary = isD1Historical ? selectedD1Summary : headD1Summary;
+
+  const displayedDetail = isD1Historical ? (historicalDetail?.data ?? detail?.data) : detail?.data;
+  const liveArtifact = detail?.data?.artifact ?? null;
+  const displayedArtifact = isD1Historical ? (historicalDetail?.data?.artifact ?? liveArtifact) : liveArtifact;
+  const historicalD1Loading = Boolean(isD1Historical && !historicalDetail);
+  const historicalD1Error = Boolean(isD1Historical && historicalDetail?.failure);
+
+  const activeArticleContext = useMemo(() => {
+    if (activeEditionSummary) {
+      return {
+        version: activeEditionSummary.version,
+        hash: activeEditionSummary.hash,
+        sourceHash: isD1Historical
+          ? (historicalDetail?.data?.artifact?.sourceHash ?? null)
+          : (liveArtifact?.sourceHash ?? null),
+        publishedAt: activeEditionSummary.publishedAt,
+      };
+    }
+    if (displayedArtifact) {
+      return {
+        version: displayedArtifact.version,
+        hash: displayedArtifact.hash,
+        sourceHash: displayedArtifact.sourceHash ?? null,
+        publishedAt: displayedArtifact.publishedAt ?? null,
+      };
+    }
+    return null;
+  }, [
+    activeEditionSummary,
+    isD1Historical,
+    historicalDetail?.data?.artifact?.sourceHash,
+    liveArtifact?.sourceHash,
+    displayedArtifact,
+  ]);
 
   const matchedBenchmark = useMemo(
     () => (active ? findBenchmarkForFiling({
@@ -482,49 +533,57 @@ export function AppStream({
     () => (matchedBenchmark ? [...matchedBenchmark.versions].sort((a, b) => a.versionNumber - b.versionNumber) : []),
     [matchedBenchmark],
   );
+  const scopedBenchmarkVersions = useMemo(
+    () => (activeArticleContext
+      ? filterBenchmarkVersionsForArticle(benchmarkVersions, activeArticleContext, artifactVersions)
+      : benchmarkVersions),
+    [benchmarkVersions, activeArticleContext, artifactVersions],
+  );
   const activeBenchmarkVersion = useMemo(() => {
-    if (!benchmarkVersions.length) return null;
+    if (!scopedBenchmarkVersions.length) return null;
     if (routeState.bv) {
-      const found = benchmarkVersions.find(v => v.versionId === routeState.bv);
+      const found = scopedBenchmarkVersions.find(v => v.versionId === routeState.bv);
       if (found) return found;
     }
-    return benchmarkVersions[benchmarkVersions.length - 1]!;
-  }, [benchmarkVersions, routeState.bv]);
+    return scopedBenchmarkVersions[scopedBenchmarkVersions.length - 1]!;
+  }, [scopedBenchmarkVersions, routeState.bv]);
+
+  const activeBenchmarkChipText = useMemo(() => {
+    if (!activeBenchmarkVersion) return "";
+    const reviews = getVersionReviews(activeBenchmarkVersion);
+    const content = summarizeTrack(reviews, "content");
+    const visual = summarizeTrack(reviews, "visual");
+    return [
+      content ? formatScore(content.meanScore) : null,
+      visual ? formatScore(visual.meanScore) : null,
+    ].filter(Boolean).join(" / ");
+  }, [activeBenchmarkVersion]);
 
   const benchmarkEntryKey = matchedBenchmark?.benchmarkKey ?? "";
   const compareVersionId = compareState.entryKey === benchmarkEntryKey ? compareState.versionId : "auto";
-  const compareBenchmarkVersion = useMemo(() => {
-    if (!activeBenchmarkVersion || benchmarkVersions.length < 2 || compareVersionId === "none") return null;
-    if (compareVersionId !== "auto") {
-      return benchmarkVersions.find(v => v.versionId === compareVersionId && v.versionId !== activeBenchmarkVersion.versionId) ?? null;
-    }
-    const idx = benchmarkVersions.findIndex(v => v.versionId === activeBenchmarkVersion.versionId);
-    return idx > 0 ? benchmarkVersions[idx - 1]! : null;
-  }, [activeBenchmarkVersion, benchmarkVersions, compareVersionId]);
-
-  const artifactVersions = detail?.data?.artifactVersions ?? [];
-  const leftBenchmarkVersion = routeState.bm && activeBenchmarkVersion ? activeBenchmarkVersion : null;
-  const isShowingHistorical = Boolean(leftBenchmarkVersion || isD1Historical);
-
-  const displayedDetail = isD1Historical ? (historicalDetail?.data ?? detail?.data) : detail?.data;
-  const liveArtifact = detail?.data?.artifact ?? null;
-  const displayedArtifact = isD1Historical ? (historicalDetail?.data?.artifact ?? liveArtifact) : liveArtifact;
-  const historicalD1Loading = Boolean(isD1Historical && !historicalDetail);
-  const historicalD1Error = Boolean(isD1Historical && historicalDetail?.failure);
 
   const bundle = displayedDetail?.filing?.reportBundle ?? detail?.data?.filing?.reportBundle;
   const bundleSources = bundle?.sources ?? [];
   const bundleVersion = bundle?.version;
   const insider = active?.event?.insider;
 
-  const defaultShowBenchmark = Boolean(matchedBenchmark || routeState.autoBenchmark);
-  const showBenchmark = Boolean(
+  const showInspector = Boolean(
     active
     && !isInsider
-    && (benchmarkPanelState.filingId === active.id && benchmarkPanelState.open !== null
-      ? benchmarkPanelState.open
-      : defaultShowBenchmark),
+    && (inspectorPanelState.filingId === active.id && inspectorPanelState.open !== null
+      ? inspectorPanelState.open
+      : true),
   );
+  const inspectorTab: InspectorPanel = routeState.panel ?? ((matchedBenchmark || routeState.autoBenchmark) ? "benchmark" : "trace");
+
+  const traceArticleKey = activeEditionSummary?.subject ?? displayedArtifact?.subject ?? bundle?.artifactSubject ?? active?.id ?? "";
+  const traceArticleVersion = activeEditionSummary
+    ? String(activeEditionSummary.version)
+    : displayedArtifact?.version != null
+      ? String(displayedArtifact.version)
+      : bundleVersion != null
+        ? String(bundleVersion)
+        : detail?.data?.filing?.reportVersion ?? null;
 
   function updateRoute(next: StreamRouteState, push = true) {
     setRouteState(next);
@@ -533,104 +592,176 @@ export function AppStream({
 
   function openStory(item: Story) {
     setDismissedAutoBenchmark(false);
-    setCompareLeft(false);
     updateRoute({
       filingId: item.id,
       av: null,
       ah: null,
       bv: null,
-      bm: false,
+      panel: null,
       autoBenchmark: false,
     });
   }
 
   function closeStory() {
     setDismissedAutoBenchmark(true);
-    setCompareLeft(false);
     updateRoute({
       filingId: null,
       av: null,
       ah: null,
       bv: null,
-      bm: false,
+      panel: null,
       autoBenchmark: false,
     });
   }
 
   function returnToLive() {
     if (!active) return;
-    setCompareLeft(false);
+    const liveRef = headD1Summary
+      ? {
+          version: headD1Summary.version,
+          hash: headD1Summary.hash,
+          sourceHash: liveArtifact?.sourceHash ?? null,
+          publishedAt: headD1Summary.publishedAt,
+        }
+      : liveArtifact
+        ? {
+            version: liveArtifact.version,
+            hash: liveArtifact.hash,
+            sourceHash: liveArtifact.sourceHash ?? null,
+            publishedAt: liveArtifact.publishedAt ?? null,
+          }
+        : null;
+    const matched = liveRef ? filterBenchmarkVersionsForArticle(benchmarkVersions, liveRef, artifactVersions) : [];
     updateRoute({
       filingId: active.id,
       av: null,
       ah: null,
-      bv: activeBenchmarkVersion?.versionId ?? routeState.bv,
-      bm: false,
+      bv: matched.at(-1)?.versionId ?? null,
+      panel: routeState.panel,
       autoBenchmark: false,
     });
   }
 
   function selectD1Edition(subject: string, version: number, hash: string) {
     if (!active) return;
-    const isHead = artifactVersions.some(v => v.subject === subject && v.version === version && v.hash === hash && v.isCurrent);
-    const linkedBm = benchmarkVersions.find(v => v.artifactVersion === version && (!v.artifactHash || v.artifactHash === hash));
-    setCompareLeft(false);
+    const targetSummary = artifactVersions.find(v => v.subject === subject && v.version === version && v.hash === hash);
+    const isHead = Boolean(targetSummary?.isCurrent);
+    const matched = filterBenchmarkVersionsForArticle(
+      benchmarkVersions,
+      { version, hash, publishedAt: targetSummary?.publishedAt ?? null },
+      artifactVersions,
+    );
     updateRoute({
       filingId: active.id,
       av: isHead ? null : version,
       ah: isHead ? null : hash,
-      bv: linkedBm?.versionId ?? activeBenchmarkVersion?.versionId ?? routeState.bv,
-      bm: false,
+      bv: matched.at(-1)?.versionId ?? null,
+      panel: routeState.panel,
       autoBenchmark: false,
     });
   }
 
-  function selectBenchmarkVersion(versionId: string) {
+  function selectBenchmarkReport(versionId: string) {
     if (!active) return;
-    const bmVer = benchmarkVersions.find(v => v.versionId === versionId);
-    const linkedD1 = bmVer?.artifactVersion != null
-      ? artifactVersions.find(v => v.version === bmVer.artifactVersion && (!bmVer.artifactHash || v.hash === bmVer.artifactHash))
-      : undefined;
-    if (linkedD1) {
-      updateRoute({
-        filingId: active.id,
-        av: linkedD1.isCurrent ? null : linkedD1.version,
-        ah: linkedD1.isCurrent ? null : linkedD1.hash,
-        bv: versionId,
-        bm: false,
-        autoBenchmark: false,
-      });
-      return;
-    }
     updateRoute({
       filingId: active.id,
-      av: null,
-      ah: null,
+      av: routeState.av,
+      ah: routeState.ah,
       bv: versionId,
-      bm: true,
+      panel: routeState.panel,
       autoBenchmark: false,
     });
+  }
+
+  function handleInspectorTabChange(nextVal: string) {
+    const next: InspectorPanel = nextVal === "trace" ? "trace" : "benchmark";
+    inspectorPaneRef.current?.querySelectorAll<HTMLElement>(".stream-inspector-body").forEach(el => {
+      el.scrollTop = 0;
+    });
+    if (!active) return;
+    updateRoute({
+      filingId: active.id,
+      av: routeState.av,
+      ah: routeState.ah,
+      bv: routeState.bv,
+      panel: next,
+      autoBenchmark: false,
+    }, false);
+  }
+
+  function clampSplitForContainer(rawPct: number): number {
+    const rect = splitRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= MIN_PANE_PX * 2 + RESIZER_PX) {
+      return Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, rawPct));
+    }
+    const minFromPx = (MIN_PANE_PX / rect.width) * 100;
+    const maxFromPx = ((rect.width - MIN_PANE_PX - RESIZER_PX) / rect.width) * 100;
+    const low = Math.max(MIN_SPLIT_RATIO, minFromPx);
+    const high = Math.min(MAX_SPLIT_RATIO, maxFromPx);
+    if (low >= high) return DEFAULT_SPLIT_RATIO;
+    return Math.min(high, Math.max(low, rawPct));
+  }
+
+  function handleResizerPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    latestRatioRef.current = splitRatio;
+    setIsResizing(true);
+  }
+
+  function handleResizerPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
+    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    const rect = splitRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const pct = clampSplitForContainer(((e.clientX - rect.left - RESIZER_PX / 2) / rect.width) * 100);
+    latestRatioRef.current = pct;
+    setSplitRatio(pct);
+  }
+
+  function handleResizerPointerEnd(e: ReactPointerEvent<HTMLDivElement>) {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    setIsResizing(false);
+    saveSplitRatio(latestRatioRef.current);
+  }
+
+  function handleResizerReset() {
+    latestRatioRef.current = DEFAULT_SPLIT_RATIO;
+    setSplitRatio(DEFAULT_SPLIT_RATIO);
+    saveSplitRatio(DEFAULT_SPLIT_RATIO);
+  }
+
+  function handleResizerKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+    let next: number | null = null;
+    if (e.key === "ArrowLeft") next = splitRatio - 2;
+    else if (e.key === "ArrowRight") next = splitRatio + 2;
+    else if (e.key === "Home") next = MIN_SPLIT_RATIO;
+    else if (e.key === "End") next = MAX_SPLIT_RATIO;
+    else if (e.key === "Enter") next = DEFAULT_SPLIT_RATIO;
+    if (next === null) return;
+    e.preventDefault();
+    const clamped = clampSplitForContainer(next);
+    latestRatioRef.current = clamped;
+    setSplitRatio(clamped);
+    saveSplitRatio(clamped);
   }
 
   const d1OptionKey = (v: { subject: string; version: number; hash: string }) => `d1|${v.subject}|${v.version}|${v.hash}`;
 
   const selectValue = (() => {
-    if (leftBenchmarkVersion) return `bm:${leftBenchmarkVersion.versionId}`;
     if (isD1Historical && routeState.av && routeState.ah) {
       const found = artifactVersions.find(v => v.version === routeState.av && v.hash === routeState.ah);
       if (found) return d1OptionKey(found);
     }
     const head = artifactVersions.find(v => v.isCurrent);
     if (head) return d1OptionKey(head);
-    return "live";
+    return artifactVersions[0] ? d1OptionKey(artifactVersions[0]) : "";
   })();
 
-  const hasVersionChoices = artifactVersions.length > 0 || benchmarkVersions.length > 0;
-  const leftIsHtml = Boolean(
-    leftBenchmarkVersion
-      ? leftBenchmarkVersion.rawArticle.format === "html"
-      : displayedArtifact,
-  );
+  const historicalEditionVersion = selectedD1Summary?.version ?? routeState.av;
+  const historicalEditionPublishedAt = selectedD1Summary?.publishedAt ?? historicalDetail?.data?.artifact?.publishedAt ?? null;
   const tickerBenchmarks = useMemo(() => findBenchmarksForTicker(ticker), [ticker]);
   const showStandaloneBenchmarkFallback = !active
     && routeState.autoBenchmark
@@ -649,154 +780,102 @@ export function AppStream({
         </TabsList>
       </Tabs>
     </div>}
-    {!active && mode === "statements" && statements ? statements : active ? <article className="flex min-w-0 flex-col gap-4">
+    {!active && mode === "statements" && statements ? statements : active ? <article className="stream-detail-active flex min-w-0 flex-col">
       <div className="stream-detail-bar">
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={closeStory}>
+        <div className="stream-detail-identity">
+          <Button type="button" variant="ghost" size="sm" className="stream-back-btn" onClick={closeStory}>
             <ArrowLeft size={15} strokeWidth={1.75} aria-hidden="true" />
             返回动态
           </Button>
-          <span className={muted}>
-            {active.date} · {active.isEarnings ? ["财报研读", active.periodLabel].filter(Boolean).join(" · ") : active.form}
+          <span className="stream-bar-sep" aria-hidden="true" />
+          <span className="stream-detail-context">
+            {ticker} · {active.date} · {active.isEarnings ? ["财报研读", active.periodLabel].filter(Boolean).join(" · ") : active.form}
           </span>
         </div>
 
         {!isInsider && (
           <div className="stream-detail-controls">
-            {hasVersionChoices && (
-              <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-                <label htmlFor={versionSelectId} className="shrink-0 text-xs font-medium text-muted-foreground">文章版本</label>
+            {artifactVersions.length > 1 ? (
+              <div className="stream-article-picker">
+                <label htmlFor={versionSelectId} className="stream-control-label">文章</label>
                 <div className="stream-version-select">
                   <Select
                     value={selectValue}
                     onValueChange={val => {
-                      if (val === "live") returnToLive();
-                      else if (val.startsWith("d1|")) {
-                        const target = artifactVersions.find(v => d1OptionKey(v) === val);
-                        if (target) selectD1Edition(target.subject, target.version, target.hash);
-                      } else if (val.startsWith("bm:")) {
-                        selectBenchmarkVersion(val.slice(3));
-                      }
+                      const target = artifactVersions.find(v => d1OptionKey(v) === val);
+                      if (target) selectD1Edition(target.subject, target.version, target.hash);
                     }}
                   >
-                    <SelectTrigger id={versionSelectId} aria-label="切换财报分析历史版本" className="w-full">
+                    <SelectTrigger id={versionSelectId} aria-label="切换已生成文章版本" className="h-8 w-full text-[13px]">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {artifactVersions.length === 0 && <SelectItem value="live">当前线上版本</SelectItem>}
-                      {artifactVersions.length > 0 && (
-                        <SelectGroup>
-                          <SelectLabel>线上发布版本 ({artifactVersions.length})</SelectLabel>
-                          {artifactVersions.map(v => {
-                            const key = d1OptionKey(v);
-                            return (
-                              <SelectItem key={key} value={key}>
-                                {v.isCurrent ? "[当前线上] " : "历史版本 "}v{v.version} · {fmtDateTime(v.publishedAt)} · {v.hash.slice(0, 7)}
-                              </SelectItem>
-                            );
-                          })}
-                        </SelectGroup>
-                      )}
-                      {artifactVersions.length > 0 && benchmarkVersions.length > 0 && <SelectSeparator />}
-                      {benchmarkVersions.length > 0 && (
-                        <SelectGroup>
-                          <SelectLabel>评测历史快照 ({benchmarkVersions.length})</SelectLabel>
-                          {[...benchmarkVersions].reverse().map(v => {
-                            const vReviews = getVersionReviews(v);
-                            const vc = summarizeTrack(vReviews, "content");
-                            const vv = summarizeTrack(vReviews, "visual");
-                            return (
-                              <SelectItem key={`bm:${v.versionId}`} value={`bm:${v.versionId}`}>
-                                评测 v{v.versionNumber}{v.isBaseline ? " (基线)" : ""} · {fmtDateTime(v.createdAt)}
-                                {vc ? ` · 内 ${formatScore(vc.meanScore)}` : ""}
-                                {vv ? ` · 视 ${formatScore(vv.meanScore)}` : ""}
-                              </SelectItem>
-                            );
-                          })}
-                        </SelectGroup>
-                      )}
+                      {artifactVersions.map(v => {
+                        const key = d1OptionKey(v);
+                        return (
+                          <SelectItem key={key} value={key}>
+                            v{v.version}
+                            {v.isCurrent ? " · 当前线上" : ""}
+                            {` · ${fmtDateTime(v.publishedAt)} · ${v.hash.slice(0, 7)}`}
+                          </SelectItem>
+                        );
+                      })}
                     </SelectContent>
                   </Select>
                 </div>
               </div>
+            ) : artifactVersions.length === 1 ? (
+              <span className="stream-edition-stamp">
+                v{artifactVersions[0]!.version} · 当前线上
+              </span>
+            ) : null}
+
+            {displayedArtifact && (
+              <div className="stream-seg" role="group" aria-label="原文预览宽度">
+                {(["auto", "1024", "390"] as const).map(w => (
+                  <button
+                    key={w}
+                    type="button"
+                    aria-pressed={previewWidth === w}
+                    onClick={() => setPreviewWidth(w)}
+                  >
+                    {w === "auto" ? "自适应" : `${w}px`}
+                  </button>
+                ))}
+              </div>
             )}
-            {isShowingHistorical && (
-              <Button type="button" size="sm" variant="outline" onClick={returnToLive}>
-                返回当前线上
-              </Button>
-            )}
+
             <Button
               type="button"
               size="sm"
-              variant={showBenchmark ? "secondary" : "outline"}
-              aria-pressed={showBenchmark}
-              onClick={() => setBenchmarkPanelState({ filingId: active.id, open: !showBenchmark })}
+              variant="ghost"
+              className="stream-inspector-toggle"
+              aria-expanded={showInspector}
+              onClick={() => setInspectorPanelState({ filingId: active.id, open: !showInspector })}
             >
-              {showBenchmark ? "收起报告评测" : matchedBenchmark ? "报告评测" : "评分标准与评测"}
+              {showInspector ? "收起侧栏" : "展开侧栏"}
             </Button>
           </div>
         )}
       </div>
 
-      <div className="stream-split" data-split={showBenchmark ? "true" : undefined}>
+      <div
+        ref={splitRef}
+        className="stream-split"
+        data-split={showInspector ? "true" : undefined}
+        data-resizing={isResizing ? "true" : undefined}
+        style={showInspector ? ({ "--stream-split-left": `${splitRatio}%` } as CSSProperties) : undefined}
+      >
         <div className="stream-article-pane">
-          {!isInsider && (displayedArtifact || leftBenchmarkVersion) && (
-            <div className="stream-pane-head">
-              <div className="stream-pane-title">
-                {leftBenchmarkVersion ? (
-                  <span className="ra-badge" data-status="caution">
-                    评测快照 v{leftBenchmarkVersion.versionNumber}{leftBenchmarkVersion.isBaseline ? " · 基线" : ""} ({leftBenchmarkVersion.rawArticle.format})
-                  </span>
-                ) : isD1Historical && displayedArtifact ? (
-                  <span className="ra-badge" data-status="caution">
-                    历史发布 v{displayedArtifact.version} · {fmtDateTime(displayedArtifact.publishedAt)}
-                  </span>
-                ) : displayedArtifact ? (
-                  <span className="ra-badge" data-status="reviewed">
-                    当前线上 v{displayedArtifact.version}
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="stream-pane-actions">
-                {leftBenchmarkVersion && compareBenchmarkVersion && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={compareLeft ? "secondary" : "outline"}
-                    aria-pressed={compareLeft}
-                    onClick={() => setCompareLeft(c => !c)}
-                  >
-                    {compareLeft ? "切回单栏" : `与 v${compareBenchmarkVersion.versionNumber} 对照`}
-                  </Button>
-                )}
-                {leftBenchmarkVersion && leftBenchmarkVersion.rawArticle.format === "markdown" && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setMdMode(m => m === "rendered" ? "raw" : "rendered")}
-                  >
-                    {mdMode === "rendered" ? "源码" : "排版"}
-                  </Button>
-                )}
-                {leftIsHtml && (
-                  <div className="flex flex-wrap gap-1" role="group" aria-label="原文预览宽度">
-                    {(["auto", "1024", "390"] as const).map(w => (
-                      <Button
-                        key={w}
-                        type="button"
-                        size="sm"
-                        variant={previewWidth === w ? "secondary" : "outline"}
-                        aria-pressed={previewWidth === w}
-                        onClick={() => setPreviewWidth(w)}
-                      >
-                        {w === "auto" ? "自适应" : `${w}px`}
-                      </Button>
-                    ))}
-                  </div>
-                )}
-              </div>
+          {isD1Historical && (
+            <div className="stream-history-notice" role="status">
+              <span>
+                正在查看历史文章 v{historicalEditionVersion}
+                {historicalEditionPublishedAt ? ` · ${fmtDateTime(historicalEditionPublishedAt)}` : ""}
+              </span>
+              <button type="button" className="stream-history-return" onClick={returnToLive}>
+                回到当前线上
+              </button>
             </div>
           )}
 
@@ -808,174 +887,178 @@ export function AppStream({
               <span>读取所选历史发布版本失败。</span>
               <div className="flex gap-2">
                 <Button type="button" size="sm" variant="outline" onClick={() => setRetryNonce(n => n + 1)}>重试</Button>
-                <Button type="button" size="sm" variant="outline" onClick={returnToLive}>返回当前线上</Button>
+                <Button type="button" size="sm" variant="outline" onClick={returnToLive}>回到当前线上</Button>
               </div>
             </div>
           )}
 
-          {leftBenchmarkVersion ? (
-            compareLeft && compareBenchmarkVersion ? (
-              <div className="stream-compare-grid" data-compare="true">
-                <div className="stream-article-box">
-                  <div className="stream-article-box-head">
-                    <span>对照 v{compareBenchmarkVersion.versionNumber}{compareBenchmarkVersion.isBaseline ? " (基线)" : ""}</span>
-                    <span className="ra-mono">{compareBenchmarkVersion.rawArticle.format}</span>
-                  </div>
-                  <BenchmarkArticleBody
-                    version={compareBenchmarkVersion}
-                    previewWidth={previewWidth}
-                    mdMode={mdMode}
-                    title={active.title}
-                  />
-                </div>
-                <div className="stream-article-box">
-                  <div className="stream-article-box-head">
-                    <span>当前 v{leftBenchmarkVersion.versionNumber}{leftBenchmarkVersion.isBaseline ? " (基线)" : ""}</span>
-                    <span className="ra-mono">{leftBenchmarkVersion.rawArticle.format}</span>
-                  </div>
-                  <BenchmarkArticleBody
-                    version={leftBenchmarkVersion}
-                    previewWidth={previewWidth}
-                    mdMode={mdMode}
-                    title={active.title}
-                  />
-                </div>
+          <>
+            {!displayedArtifact && (
+              <div className="stream-fallback-head">
+                <h2 className="stream-fallback-title">{active.title}</h2>
+                {active.overallSignal && <StreamOverallSignal signal={active.overallSignal} />}
               </div>
-            ) : (
-              <BenchmarkArticleBody
-                version={leftBenchmarkVersion}
-                previewWidth={previewWidth}
-                mdMode={mdMode}
-                title={active.title}
-              />
-            )
-          ) : (
-            <>
-              {!displayedArtifact && (
-                <div className="stream-fallback-head">
-                  <h2 className="stream-fallback-title">{active.title}</h2>
-                  {active.overallSignal && <StreamOverallSignal signal={active.overallSignal} />}
-                </div>
-              )}
-              {displayedArtifact ? (
-                <>
-                  <div className="stream-viewport-stage">
-                    <div className="stream-viewport-frame" data-width={previewWidth}>
-                      <ArtifactDocumentFrame key={displayedArtifact.hash} artifact={displayedArtifact} hostTitle={active.title}/>
-                    </div>
+            )}
+            {displayedArtifact ? (
+              <>
+                <div className="stream-viewport-stage">
+                  <div className="stream-viewport-frame" data-width={previewWidth}>
+                    <ArtifactDocumentFrame key={displayedArtifact.hash} artifact={displayedArtifact} hostTitle={active.title}/>
                   </div>
-                  {bundleSources.length > 0 && <div className="stream-sources-block">
-                    <span className={muted}>数据来源{bundleVersion ? ` · v${bundleVersion}` : ""}</span>
-                    {bundleSources.map((src, idx) => {
-                      const href = safeLink(src.edgarUrl ?? src.url);
-                      const ver = src.incorporatedInVersion ? ` · v${src.incorporatedInVersion}` : "";
-                      const label = `${src.form} · ${src.filingDate}${src.title ? ` · ${src.title}` : ""}${ver}`;
-                      return href ? <a key={`${src.sourceId ?? src.accessionNumber ?? idx}`} className="underline" href={href} target="_blank" rel="noreferrer">{label}</a> : <span key={`${src.sourceId ?? src.accessionNumber ?? idx}`} className={muted}>{label}</span>;
-                    })}
-                  </div>}
-                </>
-              ) : (
-                <div className="stream-fallback-body">
-                  {(!detail || detail.failure) && !insider && status(detail, "")}
-                  {(active.filing?.highlights?.length ?? 0) > 0 && (
-                    <div className="stream-highlights stream-highlights-full">
-                      {active.filing!.highlights!.map((point, idx) => (
-                        <div key={idx} className="stream-highlight-item" data-has-next={idx < active.filing!.highlights!.length - 1 ? "true" : undefined}>
-                          <StreamHighlightMarker signal={point.signal} />
-                          <span className="stream-highlight-text">{point.text}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {active.event?.summary?.analystView && <p className="stream-fallback-lead">{active.event.summary.analystView}</p>}
-                  {active.filing?.analystView && !active.event?.summary?.analystView && <p className="stream-fallback-lead">{active.filing.analystView}</p>}
-                  {(active.filing?.bullets.length ?? 0) > 0 && (
-                    <dl className="stream-fallback-bullets">
-                      {active.filing!.bullets.map(line => (
-                        <div key={line.label} className="stream-fallback-bullet-row">
-                          <dt>{line.label}</dt>
-                          <dd>{line.detail}</dd>
-                        </div>
-                      ))}
-                    </dl>
-                  )}
-                  {(active.filing?.risks?.length ?? 0) > 0 && (
-                    <div className="stream-fallback-section">
-                      <h3>风险提示</h3>
-                      <ul className="stream-fallback-risks">
-                        {active.filing!.risks!.map(line => <li key={line}>{line}</li>)}
-                      </ul>
-                    </div>
-                  )}
-                  {insider && (
-                    <dl className="stream-insider-dl">
-                      <div>
-                        <dt>交易方</dt>
-                        <dd>{insider.ownerName} · {insider.title ?? "内部人"}</dd>
-                      </div>
-                      {insider.sold && (
-                        <div>
-                          <dt>公开市场卖出</dt>
-                          <dd>{insider.sold.shares.toLocaleString()} 股 · {money(insider.sold.averagePrice)} / 股 · {money(insider.sold.proceeds)}</dd>
-                        </div>
-                      )}
-                      {insider.bought && (
-                        <div>
-                          <dt>公开市场买入</dt>
-                          <dd>{insider.bought.shares.toLocaleString()} 股 · {money(insider.bought.averagePrice)} / 股 · {money(insider.bought.cost)}</dd>
-                        </div>
-                      )}
-                      {insider.rule10b51 && (
-                        <div>
-                          <dt>交易计划</dt>
-                          <dd>依据 Rule 10b5-1 预设交易计划执行</dd>
-                        </div>
-                      )}
-                    </dl>
-                  )}
-                  {(bundleSources.length > 0 || safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl)) && (
-                    <div className="stream-sources-block">
-                      <span className={muted}>数据来源{bundleVersion ? ` · v${bundleVersion}` : ""}</span>
-                      {bundleSources.length > 0 ? bundleSources.map((src, idx) => {
-                        const href = safeLink(src.edgarUrl ?? src.url);
-                        return href ? <a key={`${src.accessionNumber ?? idx}`} className="underline" href={href} target="_blank" rel="noreferrer">{src.form} · {src.filingDate}</a> : null;
-                      }) : (
-                        <a className="underline" href={safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl)} target="_blank" rel="noreferrer">SEC 原始文件</a>
-                      )}
-                    </div>
-                  )}
                 </div>
-              )}
-            </>
-          )}
+                {bundleSources.length > 0 && <div className="stream-sources-block">
+                  <span className={muted}>数据来源{bundleVersion ? ` · v${bundleVersion}` : ""}</span>
+                  {bundleSources.map((src, idx) => {
+                    const href = safeLink(src.edgarUrl ?? src.url);
+                    const ver = src.incorporatedInVersion ? ` · v${src.incorporatedInVersion}` : "";
+                    const label = `${src.form} · ${src.filingDate}${src.title ? ` · ${src.title}` : ""}${ver}`;
+                    return href ? <a key={`${src.sourceId ?? src.accessionNumber ?? idx}`} className="underline" href={href} target="_blank" rel="noreferrer">{label}</a> : <span key={`${src.sourceId ?? src.accessionNumber ?? idx}`} className={muted}>{label}</span>;
+                  })}
+                </div>}
+              </>
+            ) : (
+              <div className="stream-fallback-body">
+                {(!detail || detail.failure) && !insider && status(detail, "")}
+                {(active.filing?.highlights?.length ?? 0) > 0 && (
+                  <div className="stream-highlights stream-highlights-full">
+                    {active.filing!.highlights!.map((point, idx) => (
+                      <div key={idx} className="stream-highlight-item" data-has-next={idx < active.filing!.highlights!.length - 1 ? "true" : undefined}>
+                        <StreamHighlightMarker signal={point.signal} />
+                        <span className="stream-highlight-text">{point.text}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {active.event?.summary?.analystView && <p className="stream-fallback-lead">{active.event.summary.analystView}</p>}
+                {active.filing?.analystView && !active.event?.summary?.analystView && <p className="stream-fallback-lead">{active.filing.analystView}</p>}
+                {(active.filing?.bullets.length ?? 0) > 0 && (
+                  <dl className="stream-fallback-bullets">
+                    {active.filing!.bullets.map(line => (
+                      <div key={line.label} className="stream-fallback-bullet-row">
+                        <dt>{line.label}</dt>
+                        <dd>{line.detail}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                {(active.filing?.risks?.length ?? 0) > 0 && (
+                  <div className="stream-fallback-section">
+                    <h3>风险提示</h3>
+                    <ul className="stream-fallback-risks">
+                      {active.filing!.risks!.map(line => <li key={line}>{line}</li>)}
+                    </ul>
+                  </div>
+                )}
+                {insider && (
+                  <dl className="stream-insider-dl">
+                    <div>
+                      <dt>交易方</dt>
+                      <dd>{insider.ownerName} · {insider.title ?? "内部人"}</dd>
+                    </div>
+                    {insider.sold && (
+                      <div>
+                        <dt>公开市场卖出</dt>
+                        <dd>{insider.sold.shares.toLocaleString()} 股 · {money(insider.sold.averagePrice)} / 股 · {money(insider.sold.proceeds)}</dd>
+                      </div>
+                    )}
+                    {insider.bought && (
+                      <div>
+                        <dt>公开市场买入</dt>
+                        <dd>{insider.bought.shares.toLocaleString()} 股 · {money(insider.bought.averagePrice)} / 股 · {money(insider.bought.cost)}</dd>
+                      </div>
+                    )}
+                    {insider.rule10b51 && (
+                      <div>
+                        <dt>交易计划</dt>
+                        <dd>依据 Rule 10b5-1 预设交易计划执行</dd>
+                      </div>
+                    )}
+                  </dl>
+                )}
+                {(bundleSources.length > 0 || safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl)) && (
+                  <div className="stream-sources-block">
+                    <span className={muted}>数据来源{bundleVersion ? ` · v${bundleVersion}` : ""}</span>
+                    {bundleSources.length > 0 ? bundleSources.map((src, idx) => {
+                      const href = safeLink(src.edgarUrl ?? src.url);
+                      return href ? <a key={`${src.accessionNumber ?? idx}`} className="underline" href={href} target="_blank" rel="noreferrer">{src.form} · {src.filingDate}</a> : null;
+                    }) : (
+                      <a className="underline" href={safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl)} target="_blank" rel="noreferrer">SEC 原始文件</a>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </>
         </div>
 
-        {showBenchmark && (
-          <aside className="stream-benchmark-pane" aria-label="报告评测对照面板">
-            <Suspense fallback={<p className={muted} role="status">正在加载报告评测…</p>}>
-              <ReportBenchmark
-                ticker={ticker}
-                entry={matchedBenchmark ?? null}
-                selectedVersionId={activeBenchmarkVersion?.versionId}
-                onSelectVersionId={selectBenchmarkVersion}
-                compareVersionId={compareVersionId}
-                onCompareVersionIdChange={id => setCompareState({ entryKey: benchmarkEntryKey, versionId: id })}
-                embedded
-              />
-            </Suspense>
+        {showInspector && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调节文章与右侧面板宽度"
+            aria-valuemin={MIN_SPLIT_RATIO}
+            aria-valuemax={MAX_SPLIT_RATIO}
+            aria-valuenow={Math.round(splitRatio)}
+            tabIndex={0}
+            className="stream-split-resizer"
+            data-active={isResizing ? "true" : undefined}
+            title="拖动调节左右栏宽度（双击重置）"
+            onPointerDown={handleResizerPointerDown}
+            onPointerMove={handleResizerPointerMove}
+            onPointerUp={handleResizerPointerEnd}
+            onPointerCancel={handleResizerPointerEnd}
+            onDoubleClick={handleResizerReset}
+            onKeyDown={handleResizerKeyDown}
+          />
+        )}
+
+        {showInspector && (
+          <aside ref={inspectorPaneRef} className="stream-inspector-pane" aria-label="右侧分析与评测面板">
+            <Tabs value={inspectorTab} onValueChange={handleInspectorTabChange} className="stream-inspector-tabs">
+              <div className="stream-inspector-head">
+                <TabsList className="stream-inspector-tablist" aria-label="右侧栏视图切换">
+                  <TabsTrigger value="benchmark">
+                    评测报告
+                    {activeBenchmarkChipText && <span className="stream-tab-meta">{activeBenchmarkChipText}</span>}
+                  </TabsTrigger>
+                  <TabsTrigger value="trace">Agent 思维链</TabsTrigger>
+                </TabsList>
+              </div>
+              <TabsContent value="benchmark" className="stream-inspector-body">
+                <Suspense fallback={<p className={muted} role="status">正在加载报告评测…</p>}>
+                  <ReportBenchmark
+                    ticker={ticker}
+                    entry={matchedBenchmark ?? null}
+                    articleContext={activeArticleContext}
+                    allArticles={artifactVersions}
+                    selectedVersionId={activeBenchmarkVersion?.versionId}
+                    onSelectVersionId={selectBenchmarkReport}
+                    compareVersionId={compareVersionId}
+                    onCompareVersionIdChange={id => setCompareState({ entryKey: benchmarkEntryKey, versionId: id })}
+                    embedded
+                  />
+                </Suspense>
+              </TabsContent>
+              <TabsContent value="trace" className="stream-inspector-body">
+                {detail ? (
+                  <ArticleTracePanel
+                    embedded
+                    kind="filing-report"
+                    ticker={ticker}
+                    articleKey={traceArticleKey}
+                    version={traceArticleVersion}
+                    accession={detail.data?.filing?.accessionNumber ?? active.id}
+                    title={active.title}
+                    onUnauthorized={onUnauthorized}
+                  />
+                ) : (
+                  <p className={muted} role="status">正在加载 Agent 分析数据…</p>
+                )}
+              </TabsContent>
+            </Tabs>
           </aside>
         )}
       </div>
-
-      {!insider && detail && <ArticleTracePanel
-        kind="filing-report"
-        ticker={ticker}
-        articleKey={displayedArtifact?.subject ?? bundle?.artifactSubject ?? active.id}
-        version={displayedArtifact?.version != null ? String(displayedArtifact.version) : bundleVersion != null ? String(bundleVersion) : detail.data?.filing?.reportVersion ?? null}
-        accession={detail.data?.filing?.accessionNumber ?? active.id}
-        title={active.title}
-        onUnauthorized={onUnauthorized}
-      />}
     </article> : <>
       {(!filings || !events || filings.failure || events.failure) && status(filings?.failure ? filings : events?.failure ? events : undefined, "")}
       {!entries.length && filings?.data && events?.data && <p className={muted}>暂无已发布动态</p>}

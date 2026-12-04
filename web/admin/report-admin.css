@@ -1,6 +1,74 @@
 /* BusinessView admin shell; theme tokens are scoped in admin-theme.css. */
 html:has(.report-admin), body:has(.report-admin) { background: var(--canvas); }
 html:has(.report-admin) { scrollbar-gutter: stable; }
+html:has(.stream-detail-active),
+body:has(.stream-detail-active) {
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+html:has(.stream-detail-active)::-webkit-scrollbar,
+body:has(.stream-detail-active)::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+@media (min-width: 768px) and (min-height: 500px) {
+  html:has(.stream-detail-active),
+  body:has(.stream-detail-active) {
+    overflow: hidden;
+    height: 100dvh;
+  }
+  .report-admin:has(.stream-detail-active) {
+    height: 100dvh;
+    max-height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .report-admin:has(.stream-detail-active) [data-slot="sidebar-inset"] {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .ra-shell-body:has(.stream-detail-active) {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    padding: 0 clamp(16px, 2vw, 28px);
+  }
+  .ra-shell-body:has(.stream-detail-active) > .ra-shell-header {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+  .ra-main:has(.stream-detail-active) {
+    flex: 1;
+    min-height: 0;
+  }
+}
+@media (max-height: 499px) {
+  .ra-shell-body:has(.stream-detail-active) {
+    padding: 0 16px 24px;
+  }
+  .ra-shell-body:has(.stream-detail-active) > .ra-shell-header {
+    margin-bottom: 6px;
+  }
+}
+@media (max-width: 767px) {
+  .ra-shell-body:has(.stream-detail-active) {
+    padding: 8px 14px 24px;
+  }
+  .ra-shell-body:has(.stream-detail-active) > .ra-shell-header {
+    margin-bottom: 8px;
+    min-height: 36px;
+  }
+}
 /* The root gutter already reserves the scrollbar width when a Radix sheet locks scrolling. */
 html body[data-scroll-locked]:has(.report-admin) { margin-right: 0 !important; }
 html body:has(.report-admin) { padding: 0; }

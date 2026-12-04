@@ -438,6 +438,115 @@ export function findBenchmarkForFiling(target: {
   return null;
 }
 
+export type ArticleEditionRef = {
+  version?: number | null;
+  hash?: string | null;
+  sourceHash?: string | null;
+  publishedAt?: string | null;
+};
+
+const SHANGHAI_DATE_FMT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function shanghaiDayKey(ms: number): string {
+  return SHANGHAI_DATE_FMT.format(new Date(ms));
+}
+
+function sameArticleRef(a: ArticleEditionRef, b: ArticleEditionRef): boolean {
+  if (a.hash && b.hash) return a.hash === b.hash;
+  if (a.sourceHash && b.sourceHash) return a.sourceHash === b.sourceHash;
+  return a.version === b.version && a.publishedAt === b.publishedAt;
+}
+
+/**
+ * Strictly scopes benchmark versions to the currently selected generated article edition.
+ * Matches by exact hash first, then artifactVersion (disambiguated by publishedAt if multiple
+ * editions share the version number), and finally strict temporal fallback for unlinked records.
+ */
+export function filterBenchmarkVersionsForArticle(
+  versions: readonly BenchmarkVersion[],
+  article: ArticleEditionRef | null | undefined,
+  allArticles: readonly ArticleEditionRef[] = [],
+): BenchmarkVersion[] {
+  const sorted = [...versions].sort((a, b) => a.versionNumber - b.versionNumber);
+  if (!article) return sorted;
+
+  const editionPool = [...allArticles];
+  if (!editionPool.some(item => sameArticleRef(item, article))) {
+    editionPool.push(article);
+  }
+  const datedEditions = editionPool
+    .map(item => ({ item, ms: item.publishedAt ? Date.parse(item.publishedAt) : Number.NaN }))
+    .filter(entry => Number.isFinite(entry.ms))
+    .sort((a, b) => a.ms - b.ms);
+
+  const CLOCK_SKEW_MS = 5 * 60_000;
+  const MAX_GAP_MS = 24 * 60 * 60 * 1000;
+
+  return sorted.filter(v => {
+    const bmHash = v.artifactHash?.trim() || null;
+    if (bmHash) {
+      return bmHash === article.hash || Boolean(article.sourceHash && bmHash === article.sourceHash);
+    }
+
+    if (v.artifactVersion != null) {
+      if (article.version !== v.artifactVersion) return false;
+      const sameVerEditions = datedEditions.filter(e => e.item.version === v.artifactVersion);
+      if (sameVerEditions.length <= 1) return true;
+      const bmMs = Date.parse(v.createdAt);
+      if (!Number.isFinite(bmMs)) return true;
+      const preceding = sameVerEditions.filter(e => e.ms <= bmMs + CLOCK_SKEW_MS);
+      const winner = preceding.at(-1) ?? sameVerEditions[0]!;
+      return sameArticleRef(winner.item, article);
+    }
+
+    const articleMs = article.publishedAt ? Date.parse(article.publishedAt) : Number.NaN;
+    const bmMs = Date.parse(v.createdAt);
+    if (!Number.isFinite(articleMs) || !Number.isFinite(bmMs) || bmMs < articleMs - CLOCK_SKEW_MS) {
+      return false;
+    }
+
+    const preceding = datedEditions.filter(e => e.ms <= bmMs + CLOCK_SKEW_MS);
+    const owner = preceding.at(-1);
+    if (!owner || !sameArticleRef(owner.item, article)) return false;
+
+    const ownerIdx = datedEditions.indexOf(owner);
+    const nextEdition = ownerIdx >= 0 && ownerIdx + 1 < datedEditions.length ? datedEditions[ownerIdx + 1]! : null;
+    if (nextEdition && bmMs >= nextEdition.ms) return false;
+
+    return shanghaiDayKey(bmMs) === shanghaiDayKey(articleMs) || bmMs - articleMs <= MAX_GAP_MS;
+  });
+}
+
+export function partitionBenchmarkVersionsForArticle(
+  versions: readonly BenchmarkVersion[],
+  article: { version?: number | null; hash?: string | null; sourceHash?: string | null } | null | undefined,
+): { matched: BenchmarkVersion[]; others: BenchmarkVersion[] } {
+  const matched: BenchmarkVersion[] = [];
+  const others: BenchmarkVersion[] = [];
+  const sorted = [...versions].sort((a, b) => b.versionNumber - a.versionNumber);
+
+  for (const v of sorted) {
+    let isMatch = false;
+    if (article) {
+      const bmHash = v.artifactHash?.trim() || null;
+      if (bmHash) {
+        isMatch = bmHash === article.hash || Boolean(article.sourceHash && bmHash === article.sourceHash);
+      } else if (v.artifactVersion != null && article.version != null) {
+        isMatch = v.artifactVersion === article.version;
+      }
+    }
+    if (isMatch) matched.push(v);
+    else others.push(v);
+  }
+
+  return { matched, others };
+}
+
 export function latestBenchmarkSummary(entry: BenchmarkEntry) {
   const sorted = [...entry.versions].sort((a, b) => a.versionNumber - b.versionNumber);
   const latest = sorted.at(-1) ?? null;

@@ -7,12 +7,14 @@ import {
   computeDimensionConsensus,
   computeSingleDimensionScore,
   computeSubItemConsensus,
+  filterBenchmarkVersionsForArticle,
   findBenchmarksForTicker,
   formatScore,
   getVersionReviews,
   getVersionScreenshots,
   screenshotMatchKey,
   summarizeTrack,
+  type ArticleEditionRef,
   type BenchmarkEntry,
   type BenchmarkJudgeReview,
   type BenchmarkVersion,
@@ -40,6 +42,10 @@ export type ReportBenchmarkProps = {
   ticker: string;
   /** Lock to a specific benchmark entry (undefined = auto-pick for ticker, null = explicitly none). */
   entry?: BenchmarkEntry | null;
+  /** Active left-pane article metadata used to strictly scope benchmark reports. */
+  articleContext?: ArticleEditionRef | null;
+  /** Full list of article editions for the active filing to disambiguate version/temporal links. */
+  allArticles?: readonly ArticleEditionRef[];
   selectedVersionId?: string;
   onSelectVersionId?: (versionId: string) => void;
   compareVersionId?: string;
@@ -253,6 +259,8 @@ function ArticleView({ version, previewWidth }: { version: BenchmarkVersion; pre
 export function ReportBenchmark({
   ticker,
   entry: forcedEntry,
+  articleContext = null,
+  allArticles,
   selectedVersionId: controlledVersionId,
   onSelectVersionId,
   compareVersionId: controlledCompareId,
@@ -295,10 +303,14 @@ export function ReportBenchmark({
   const [lightboxShot, setLightboxShot] = useState<LightboxTarget | null>(null);
   const lightboxRef = useRef<HTMLDialogElement>(null);
 
-  const versions = useMemo(
-    () => (activeEntry ? [...activeEntry.versions].sort((a, b) => a.versionNumber - b.versionNumber) : []),
-    [activeEntry],
-  );
+  const versions = useMemo(() => {
+    const baseVersions = activeEntry
+      ? [...activeEntry.versions].sort((a, b) => a.versionNumber - b.versionNumber)
+      : [];
+    return articleContext
+      ? filterBenchmarkVersionsForArticle(baseVersions, articleContext, allArticles)
+      : baseVersions;
+  }, [activeEntry, articleContext, allArticles]);
 
   const selectedVersionId = controlledVersionId !== undefined
     ? controlledVersionId
@@ -616,8 +628,29 @@ export function ReportBenchmark({
     activeVersion?.rawArticle.format === "html"
     || (splitArticle && compareVersion?.rawArticle.format === "html"),
   );
+  const hasArticleRaw = Boolean(activeVersion?.rawArticle.content?.trim().length);
 
-  const effectiveTab: TabKey = embedded && tab === "article" ? "subitems" : tab;
+  function renderBenchmarkOption(v: BenchmarkVersion) {
+    const vReviews = getVersionReviews(v);
+    const vc = summarizeTrack(vReviews, "content");
+    const vv = summarizeTrack(vReviews, "visual");
+    const scores = [
+      vc ? `内 ${formatScore(vc.meanScore)}` : null,
+      vv ? `视 ${formatScore(vv.meanScore)}` : null,
+    ].filter(Boolean).join(" / ");
+    return (
+      <SelectItem key={v.versionId} value={v.versionId}>
+        v{v.versionNumber}
+        {v.isBaseline ? " · 基线" : ""}
+        {` · ${fmtShortDateTime(v.createdAt)}`}
+        {scores ? ` · ${scores}` : ""}
+      </SelectItem>
+    );
+  }
+
+  const effectiveTab: TabKey = (tab === "article" && !hasArticleRaw) || (tab === "history" && versions.length <= 1)
+    ? "subitems"
+    : tab;
 
   return (
     <div className="rb-root flex min-w-0 flex-col gap-5" data-embedded={embedded ? "true" : undefined}>
@@ -638,9 +671,9 @@ export function ReportBenchmark({
         {!activeEntry || !activeVersion ? (
           <div className="rb-empty-guide">
             <header className="rb-empty-intro">
-              <h2>当前报告暂无评测记录</h2>
-              {benchmarks.length > 0 && (
-                <p className="mt-1 text-xs text-muted-foreground">
+              <h2>{activeEntry && articleContext ? "当前文章版本暂无评测记录" : "当前报告暂无评测记录"}</h2>
+              {!articleContext && benchmarks.length > 0 && (
+                <p className="mt-1 text-[13px] text-muted-foreground">
                   已评测：{benchmarks.map(b => `${b.form} · ${b.periodEnd}`).join("、")}
                 </p>
               )}
@@ -680,16 +713,66 @@ export function ReportBenchmark({
         ) : (
           <>
             <div className="rb-band-top">
-              <header className="rb-head">
-                <div className="rb-title-row">
-                  <h1>{activeEntry.ticker} · {activeEntry.form} · {activeEntry.periodEnd}</h1>
-                  <div className="rb-head-stamp">
-                    <span className="ra-mono">v{activeVersion.versionNumber}</span>
-                    {activeVersion.isBaseline && <span>基线</span>}
-                    <span className="tabular-nums">{fmtShortDateTime(activeVersion.createdAt)}</span>
+              {!embedded && (
+                <header className="rb-head">
+                  <div className="rb-title-row">
+                    <h1>{activeEntry.ticker} · {activeEntry.form} · {activeEntry.periodEnd}</h1>
+                    <div className="rb-head-stamp">
+                      <span>v{activeVersion.versionNumber}</span>
+                      {activeVersion.isBaseline && <span>基线</span>}
+                      <span className="tabular-nums">{fmtShortDateTime(activeVersion.createdAt)}</span>
+                    </div>
                   </div>
+                </header>
+              )}
+
+              <div className="rb-toolbar">
+                <div className="rb-toolbar-primary">
+                  {versions.length > 1 ? (
+                    <Select value={activeVersion.versionId} onValueChange={handleSelectVersion}>
+                      <SelectTrigger aria-label="选择评测报告" className="h-8 w-full min-w-0 text-[13px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {[...versions].reverse().map(renderBenchmarkOption)}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <span className="rb-single-version tabular-nums">
+                      评测 v{activeVersion.versionNumber}
+                      {activeVersion.isBaseline ? " · 基线" : ""}
+                      {` · ${fmtShortDateTime(activeVersion.createdAt)}`}
+                    </span>
+                  )}
                 </div>
-              </header>
+                {versions.length > 1 && (
+                  <div className="rb-compare-control">
+                    <span>对照</span>
+                    <Select value={compareVersionId} onValueChange={handleCompareChange}>
+                      <SelectTrigger aria-label="对照版本" className="h-8 w-auto min-w-36 max-w-full text-[13px]"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="auto">上一版本（自动）</SelectItem>
+                        <SelectItem value="none">不对照</SelectItem>
+                        {[...versions]
+                          .reverse()
+                          .filter(v => v.versionId !== activeVersion.versionId)
+                          .map(v => {
+                            const vReviews = getVersionReviews(v);
+                            const vc = summarizeTrack(vReviews, "content");
+                            const vv = summarizeTrack(vReviews, "visual");
+                            return (
+                              <SelectItem key={v.versionId} value={v.versionId}>
+                                v{v.versionNumber}{v.isBaseline ? " 基线" : ""}
+                                {vc ? ` · 内 ${formatScore(vc.meanScore)}` : ""}
+                                {vv ? ` · 视 ${formatScore(vv.meanScore)}` : ""}
+                              </SelectItem>
+                            );
+                          })}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+              </div>
 
               <dl className="rb-score-hero" aria-label="双轨总分">
                 {([
@@ -763,148 +846,45 @@ export function ReportBenchmark({
               </dl>
             </div>
 
-            <div className="rb-band-controls">
-              <div className="rb-version-bar">
-                <div className="rb-version-pills" role="group" aria-label="切换评测版本">
-                  {versions.map(v => {
-                    const vReviews = getVersionReviews(v);
-                    const vContent = summarizeTrack(vReviews, "content");
-                    const vVisual = summarizeTrack(vReviews, "visual");
-                    const scores = [
-                      vContent ? formatScore(vContent.meanScore) : null,
-                      vVisual ? formatScore(vVisual.meanScore) : null,
-                    ].filter(Boolean).join(" / ");
-                    return (
-                      <button
-                        key={v.versionId}
-                        type="button"
-                        className="rb-version-pill"
-                        aria-pressed={v.versionId === activeVersion.versionId}
-                        onClick={() => handleSelectVersion(v.versionId)}
-                      >
-                        <span className="ra-mono">v{v.versionNumber}</span>
-                        {v.isBaseline && <span className="rb-pill-sub">基线</span>}
-                        {scores && <span className="rb-pill-sub tabular-nums">{scores}</span>}
-                      </button>
-                    );
-                  })}
+            <div className="rb-goal-block">
+              <p className="rb-goal-text">{activeVersion.goal}</p>
+              {(activeVersion.gitCommit || activeVersion.generatorModel || (activeVersion.artifactVersion != null && activeVersion.artifactVersion !== articleContext?.version)) && (
+                <div className="rb-goal-provenance">
+                  {activeVersion.gitCommit && <span>Commit <code className="ra-mono">{activeVersion.gitCommit}</code></span>}
+                  {activeVersion.generatorModel && <span>{activeVersion.generatorModel}</span>}
+                  {activeVersion.artifactVersion != null && activeVersion.artifactVersion !== articleContext?.version && (
+                    <span>对应文章 v{activeVersion.artifactVersion}</span>
+                  )}
                 </div>
-                {versions.length > 1 && (
-                  <div className="rb-compare-control">
-                    <span>对照</span>
-                    <Select value={compareVersionId} onValueChange={handleCompareChange}>
-                      <SelectTrigger aria-label="对照版本" className="h-7 w-auto min-w-36 max-w-full text-xs"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="auto">上一版本（自动）</SelectItem>
-                        <SelectItem value="none">不对照</SelectItem>
-                        {versions
-                          .filter(v => v.versionId !== activeVersion.versionId)
-                          .map(v => {
-                            const vReviews = getVersionReviews(v);
-                            const vc = summarizeTrack(vReviews, "content");
-                            const vv = summarizeTrack(vReviews, "visual");
-                            return (
-                              <SelectItem key={v.versionId} value={v.versionId}>
-                                v{v.versionNumber}{v.isBaseline ? " (基线)" : ""}
-                                {vc ? ` · 内 ${formatScore(vc.meanScore)}` : ""}
-                                {vv ? ` · 视 ${formatScore(vv.meanScore)}` : ""}
-                              </SelectItem>
-                            );
-                          })}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                )}
-              </div>
-
-              <div className="rb-goal-block">
-                <div className="rb-goal-label">变更目标</div>
-                <p className="rb-goal-text">{activeVersion.goal}</p>
-                {(activeVersion.gitCommit || activeVersion.generatorModel) && (
-                  <div className="rb-goal-provenance">
-                    {activeVersion.gitCommit && <span>Commit <code className="ra-mono">{activeVersion.gitCommit}</code></span>}
-                    {activeVersion.generatorModel && <span>{activeVersion.generatorModel}</span>}
-                  </div>
-                )}
-              </div>
+              )}
             </div>
 
             <div className="rb-dim-tracks">
-              {contentSummary && (
-                <section className="rb-dim-track" aria-label="内容维度评分">
-                  <div className="rb-track-head">
-                    <h2 className="rb-track-title">
-                      内容维度{contentSummary.count > 1 ? <small>（{contentSummary.count} 评均值）</small> : null}
-                    </h2>
-                    <div className="rb-track-meta">
-                      {renderCompactVetoSummary(rubric.vetoRules, contentSummary.entries)}
-                    </div>
-                  </div>
-                  <dl className="rb-dim-list">
-                    {rubric.dimensions.map(dim => {
-                      const cur = computeDimensionConsensus(rubric, contentSummary.entries, dim.id);
-                      const prev = compareContentSummary
-                        ? computeDimensionConsensus(rubric, compareContentSummary.entries, dim.id)
-                        : null;
-                      const singleCompare = contentSummary.count === 1 && compareVersion
-                        ? findMatchingJudgeData<ContentReview>(compareAllReviews, contentSummary.entries[0]!.review.judgeModel, "content")
-                        : null;
-                      const prevScore = singleCompare
-                        ? computeSingleDimensionScore(rubric, dim.id, singleCompare)
-                        : (prev?.mean ?? null);
-                      const deltaVal = cur && prevScore != null ? cur.mean - prevScore : null;
-                      const d = formatDelta(deltaVal);
-                      const ratio = cur && dim.max > 0 ? Math.max(0, Math.min(1, cur.mean / dim.max)) : 0;
-                      const tone = (deltaVal != null && deltaVal < 0) || ratio < 0.75 ? "warn" : cur && cur.mean >= dim.max ? "full" : "ok";
-                      return (
-                        <div key={dim.id} className="rb-dim-row">
-                          <dt className="rb-dim-key">
-                            <span className="rb-dim-id ra-mono">{dim.id}</span>
-                            <span className="rb-dim-name">{dim.name}</span>
-                          </dt>
-                          <dd className="rb-dim-metrics">
-                            <div className="rb-dim-bar" aria-hidden="true">
-                              <div className="rb-dim-bar-fill" data-tone={tone} style={{ width: `${ratio * 100}%` }} />
-                            </div>
-                            <span className="rb-dim-score tabular-nums">
-                              <strong>{cur ? formatScore(cur.mean) : "—"}</strong>
-                              <small>/ {dim.max}</small>
-                            </span>
-                            <span className={`rb-dim-delta rb-delta ${d.cls}`}>{prevScore != null ? d.text : ""}</span>
-                          </dd>
-                        </div>
-                      );
-                    })}
-                  </dl>
-                </section>
-              )}
-
-              <section className="rb-dim-track" aria-label="视觉友好度维度评分">
-                {visualSummary && visualRubric ? (
-                  <>
+              {contentSummary && (() => {
+                const contentVeto = summarizeVetos(rubric.vetoRules, contentSummary.entries);
+                return (
+                  <section className="rb-dim-track" aria-label="内容维度评分">
                     <div className="rb-track-head">
                       <h2 className="rb-track-title">
-                        视觉友好度维度{visualSummary.count > 1 ? <small>（{visualSummary.count} 评均值）</small> : null}
+                        内容维度{contentSummary.count > 1 ? <small>（{contentSummary.count} 评均值）</small> : null}
                       </h2>
-                      <div className="rb-track-meta">
-                        {renderCompactVetoSummary(visualRubric.vetoRules, visualSummary.entries)}
-                        {(() => {
-                          const vps = [...new Set(visualSummary.entries.flatMap(e => e.data.viewports ?? []))];
-                          return vps.length > 0 ? <span className="rb-track-vps ra-mono">{vps.join(" · ")}</span> : null;
-                        })()}
-                      </div>
+                      {!contentVeto.allPassed && (
+                        <div className="rb-track-meta">
+                          {renderCompactVetoSummary(rubric.vetoRules, contentSummary.entries)}
+                        </div>
+                      )}
                     </div>
                     <dl className="rb-dim-list">
-                      {visualRubric.dimensions.map(dim => {
-                        const cur = computeDimensionConsensus(visualRubric, visualSummary.entries, dim.id);
-                        const prev = compareVisualSummary
-                          ? computeDimensionConsensus(visualRubric, compareVisualSummary.entries, dim.id)
+                      {rubric.dimensions.map(dim => {
+                        const cur = computeDimensionConsensus(rubric, contentSummary.entries, dim.id);
+                        const prev = compareContentSummary
+                          ? computeDimensionConsensus(rubric, compareContentSummary.entries, dim.id)
                           : null;
-                        const singleCompare = visualSummary.count === 1 && compareVersion
-                          ? findMatchingJudgeData<VisualReview>(compareAllReviews, visualSummary.entries[0]!.review.judgeModel, "visual")
+                        const singleCompare = contentSummary.count === 1 && compareVersion
+                          ? findMatchingJudgeData<ContentReview>(compareAllReviews, contentSummary.entries[0]!.review.judgeModel, "content")
                           : null;
                         const prevScore = singleCompare
-                          ? computeSingleDimensionScore(visualRubric, dim.id, singleCompare)
+                          ? computeSingleDimensionScore(rubric, dim.id, singleCompare)
                           : (prev?.mean ?? null);
                         const deltaVal = cur && prevScore != null ? cur.mean - prevScore : null;
                         const d = formatDelta(deltaVal);
@@ -913,7 +893,7 @@ export function ReportBenchmark({
                         return (
                           <div key={dim.id} className="rb-dim-row">
                             <dt className="rb-dim-key">
-                              <span className="rb-dim-id ra-mono">{dim.id}</span>
+                              <span className="rb-dim-id">{dim.id}</span>
                               <span className="rb-dim-name">{dim.name}</span>
                             </dt>
                             <dd className="rb-dim-metrics">
@@ -930,8 +910,68 @@ export function ReportBenchmark({
                         );
                       })}
                     </dl>
-                  </>
-                ) : (
+                  </section>
+                );
+              })()}
+
+              <section className="rb-dim-track" aria-label="视觉友好度维度评分">
+                {visualSummary && visualRubric ? (() => {
+                  const visualVeto = summarizeVetos(visualRubric.vetoRules, visualSummary.entries);
+                  const vps = [...new Set(visualSummary.entries.flatMap(e => e.data.viewports ?? []))];
+                  return (
+                    <>
+                      <div className="rb-track-head">
+                        <h2 className="rb-track-title">
+                          视觉友好度维度{visualSummary.count > 1 ? <small>（{visualSummary.count} 评均值）</small> : null}
+                        </h2>
+                        {(!visualVeto.allPassed || vps.length > 0) && (
+                          <div className="rb-track-meta">
+                            {!visualVeto.allPassed && renderCompactVetoSummary(visualRubric.vetoRules, visualSummary.entries)}
+                            {vps.length > 0 && (
+                              <span className="rb-track-vps" title={vps.join(" · ")}>{vps.length} 视口</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      <dl className="rb-dim-list">
+                        {visualRubric.dimensions.map(dim => {
+                          const cur = computeDimensionConsensus(visualRubric, visualSummary.entries, dim.id);
+                          const prev = compareVisualSummary
+                            ? computeDimensionConsensus(visualRubric, compareVisualSummary.entries, dim.id)
+                            : null;
+                          const singleCompare = visualSummary.count === 1 && compareVersion
+                            ? findMatchingJudgeData<VisualReview>(compareAllReviews, visualSummary.entries[0]!.review.judgeModel, "visual")
+                            : null;
+                          const prevScore = singleCompare
+                            ? computeSingleDimensionScore(visualRubric, dim.id, singleCompare)
+                            : (prev?.mean ?? null);
+                          const deltaVal = cur && prevScore != null ? cur.mean - prevScore : null;
+                          const d = formatDelta(deltaVal);
+                          const ratio = cur && dim.max > 0 ? Math.max(0, Math.min(1, cur.mean / dim.max)) : 0;
+                          const tone = (deltaVal != null && deltaVal < 0) || ratio < 0.75 ? "warn" : cur && cur.mean >= dim.max ? "full" : "ok";
+                          return (
+                            <div key={dim.id} className="rb-dim-row">
+                              <dt className="rb-dim-key">
+                                <span className="rb-dim-id">{dim.id}</span>
+                                <span className="rb-dim-name">{dim.name}</span>
+                              </dt>
+                              <dd className="rb-dim-metrics">
+                                <div className="rb-dim-bar" aria-hidden="true">
+                                  <div className="rb-dim-bar-fill" data-tone={tone} style={{ width: `${ratio * 100}%` }} />
+                                </div>
+                                <span className="rb-dim-score tabular-nums">
+                                  <strong>{cur ? formatScore(cur.mean) : "—"}</strong>
+                                  <small>/ {dim.max}</small>
+                                </span>
+                                <span className={`rb-dim-delta rb-delta ${d.cls}`}>{prevScore != null ? d.text : ""}</span>
+                              </dd>
+                            </div>
+                          );
+                        })}
+                      </dl>
+                    </>
+                  );
+                })() : (
                   <p className="rb-visual-unrated">
                     视觉友好度：{activeJudgeId !== "all" ? "该评委未提交视觉评分" : "该版本尚未录入视觉评分"}，可切至「视觉明细」查看 10 项视觉基准。
                   </p>
@@ -1040,12 +1080,14 @@ export function ReportBenchmark({
                   <button type="button" aria-pressed={effectiveTab === "feedback"} onClick={() => setTab("feedback")}>
                     负反馈{mergedFeedback.length ? ` (${mergedFeedback.length})` : ""}
                   </button>
-                  <button type="button" aria-pressed={effectiveTab === "history"} onClick={() => setTab("history")}>
-                    历史版本 ({versions.length})
-                  </button>
-                  {!embedded && (
+                  {versions.length > 1 && (
+                    <button type="button" aria-pressed={effectiveTab === "history"} onClick={() => setTab("history")}>
+                      历史 ({versions.length})
+                    </button>
+                  )}
+                  {hasArticleRaw && (
                     <button type="button" aria-pressed={effectiveTab === "article"} onClick={() => setTab("article")}>
-                      原文对照
+                      快照原文
                     </button>
                   )}
                 </div>
@@ -1237,7 +1279,7 @@ export function ReportBenchmark({
               </div>
             )}
 
-            {!embedded && effectiveTab === "article" && (
+            {effectiveTab === "article" && hasArticleRaw && (
               <div>
                 {(compareVersion || hasHtmlArticle) && (
                   <div className="rb-article-toolbar">
@@ -1252,15 +1294,15 @@ export function ReportBenchmark({
                       </button>
                     )}
                     {hasHtmlArticle && (
-                      <div className="rb-width-switch" role="group" aria-label="HTML 预览宽度">
-                        <button type="button" className="fm-button" aria-pressed={previewWidth === "auto"} onClick={() => setPreviewWidth("auto")}>
+                      <div className="rb-seg" role="group" aria-label="HTML 预览宽度">
+                        <button type="button" aria-pressed={previewWidth === "auto"} onClick={() => setPreviewWidth("auto")}>
                           自适应
                         </button>
-                        <button type="button" className="fm-button" aria-pressed={previewWidth === "1024"} onClick={() => setPreviewWidth("1024")}>
-                          桌面 1024px
+                        <button type="button" aria-pressed={previewWidth === "1024"} onClick={() => setPreviewWidth("1024")}>
+                          1024px
                         </button>
-                        <button type="button" className="fm-button" aria-pressed={previewWidth === "390"} onClick={() => setPreviewWidth("390")}>
-                          手机 390px
+                        <button type="button" aria-pressed={previewWidth === "390"} onClick={() => setPreviewWidth("390")}>
+                          390px
                         </button>
                       </div>
                     )}
@@ -1270,10 +1312,10 @@ export function ReportBenchmark({
                   {splitArticle && compareVersion && (
                     <div className="rb-article-pane">
                       <div className="rb-article-pane-head">
-                        <span>对照版本 v{compareVersion.versionNumber}{compareVersion.isBaseline ? " (Baseline)" : ""}</span>
-                        <span className="ra-mono">
-                          {compareContentSummary ? `内容 ${formatScore(compareContentSummary.meanScore)} 分` : ""}
-                          {compareVisualSummary ? ` · 视觉 ${formatScore(compareVisualSummary.meanScore)} 分` : ""}
+                        <span>对照 v{compareVersion.versionNumber}{compareVersion.isBaseline ? " · 基线" : ""}</span>
+                        <span className="tabular-nums">
+                          {compareContentSummary ? `内容 ${formatScore(compareContentSummary.meanScore)}` : ""}
+                          {compareVisualSummary ? ` · 视觉 ${formatScore(compareVisualSummary.meanScore)}` : ""}
                         </span>
                       </div>
                       <ArticleView version={compareVersion} previewWidth={previewWidth} />
@@ -1281,11 +1323,11 @@ export function ReportBenchmark({
                   )}
                   <div className="rb-article-pane">
                     <div className="rb-article-pane-head">
-                      <span>当前版本 v{activeVersion.versionNumber}{activeVersion.isBaseline ? " (Baseline)" : ""}</span>
-                      <span className="ra-mono">
+                      <span>快照 v{activeVersion.versionNumber}{activeVersion.isBaseline ? " · 基线" : ""}</span>
+                      <span className="tabular-nums">
                         {activeVersion.rawArticle.format}
-                        {contentSummary ? ` · 内容 ${formatScore(contentSummary.meanScore)} 分` : ""}
-                        {visualSummary ? ` · 视觉 ${formatScore(visualSummary.meanScore)} 分` : ""}
+                        {contentSummary ? ` · 内容 ${formatScore(contentSummary.meanScore)}` : ""}
+                        {visualSummary ? ` · 视觉 ${formatScore(visualSummary.meanScore)}` : ""}
                       </span>
                     </div>
                     <ArticleView version={activeVersion} previewWidth={previewWidth} />

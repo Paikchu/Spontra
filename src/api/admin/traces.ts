@@ -123,7 +123,9 @@ export async function handleTraceAdminRequest(request: Request, env: AnalysisEnv
     return json({
       available: false,
       reason: "no_trace",
-      message: "当前文章暂无对应的 Agent 分析链路记录。",
+      message: kind === "filing-report" && version
+        ? "当前选中的文章版本暂无对应的 Agent 分析链路记录。"
+        : "当前文章暂无对应的 Agent 分析链路记录。",
     } satisfies ArticleTraceApiResponse);
   } catch (error) {
     console.error(JSON.stringify({
@@ -150,15 +152,25 @@ async function lookupStoredTrace(
   accession: string | null,
 ): Promise<TraceIndexRow | null> {
   if (kind === "filing-report") {
+    if (version !== null) {
+      return db.prepare(`SELECT trace_id, r2_key FROM agent_article_traces
+        WHERE article_kind = 'filing-report' AND ticker = ? AND article_key = ? AND article_version = ?
+        ORDER BY
+          CASE WHEN mode != 'no-revision' THEN 0 ELSE 1 END,
+          created_at DESC
+        LIMIT 1`)
+        .bind(ticker, key, version)
+        .first<TraceIndexRow>()
+        .catch(() => null);
+    }
     const altKey = accession && accession !== key ? accession : key;
     return db.prepare(`SELECT trace_id, r2_key FROM agent_article_traces
       WHERE article_kind = 'filing-report' AND ticker = ? AND article_key IN (?, ?)
       ORDER BY
-        CASE WHEN ? IS NOT NULL AND article_version = ? THEN 0 ELSE 1 END,
         CASE WHEN mode != 'no-revision' THEN 0 ELSE 1 END,
         created_at DESC
       LIMIT 1`)
-      .bind(ticker, key, altKey, version, version)
+      .bind(ticker, key, altKey)
       .first<TraceIndexRow>()
       .catch(() => null);
   }
@@ -182,12 +194,15 @@ async function resolveLegacyFilingRunId(
 ): Promise<string | null> {
   const artifactId = `filing-report:${ticker}:${key}`;
   const numericVersion = version && /^\d+$/.test(version) ? Number(version) : null;
-  const fromArtifact = numericVersion !== null
-    ? await db.prepare("SELECT run_id FROM analysis_artifact_versions WHERE artifact_id = ? AND version = ? AND run_id IS NOT NULL LIMIT 1")
-        .bind(artifactId, numericVersion).first<{ run_id: string }>().catch(() => null)
-    : await db.prepare("SELECT run_id FROM analysis_artifact_versions WHERE artifact_id = ? AND run_id IS NOT NULL ORDER BY version DESC LIMIT 1")
-        .bind(artifactId).first<{ run_id: string }>().catch(() => null);
-  if (fromArtifact?.run_id) return fromArtifact.run_id;
+  if (numericVersion !== null) {
+    const fromArtifact = await db.prepare("SELECT run_id FROM analysis_artifact_versions WHERE artifact_id = ? AND version = ? AND run_id IS NOT NULL LIMIT 1")
+      .bind(artifactId, numericVersion).first<{ run_id: string }>().catch(() => null);
+    return fromArtifact?.run_id ?? null;
+  }
+
+  const latestFromArtifact = await db.prepare("SELECT run_id FROM analysis_artifact_versions WHERE artifact_id = ? AND run_id IS NOT NULL ORDER BY version DESC LIMIT 1")
+    .bind(artifactId).first<{ run_id: string }>().catch(() => null);
+  if (latestFromArtifact?.run_id) return latestFromArtifact.run_id;
 
   const acc = accession ?? (ACCESSION_RE.test(key) ? key : null);
   if (!acc) return null;

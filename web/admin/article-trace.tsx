@@ -19,6 +19,7 @@ type Props = {
   version?: string | null;
   accession?: string | null;
   title?: string;
+  embedded?: boolean;
   onUnauthorized?: () => void;
 };
 
@@ -87,6 +88,7 @@ export function ArticleTracePanel({
   version,
   accession,
   title,
+  embedded = false,
   onUnauthorized,
 }: Props) {
   const [refresh, setRefresh] = useState(0);
@@ -133,23 +135,35 @@ export function ArticleTracePanel({
   const hasThinkingSteps = Boolean(trace?.steps.some(s => s.thinking.trim().length > 0));
   const effectiveExpanded = trace ? (expandOverride ?? trace.steps.length <= 5) : false;
 
+  const statusMeta = trace ? (STATUS_META[trace.summary.status] ?? { label: trace.summary.status, tone: "neutral" as const }) : null;
+  const metaParts = trace ? [
+    trace.summary.model ? <code key="model" className="ra-mono">{trace.summary.model}</code> : null,
+    trace.summary.effort ? <span key="effort">推理 {trace.summary.effort}</span> : null,
+    trace.summary.mode ? <span key="mode">{MODE_LABEL[trace.summary.mode] ?? trace.summary.mode}</span> : null,
+    <span key="fidelity" className="at-fidelity" data-tone={trace.summary.fidelity === "full" ? "ok" : "warn"}>
+      {trace.summary.fidelity === "full" ? "完整埋点" : "历史重建"}
+    </span>,
+  ].filter(Boolean) : [];
+
   return (
-    <section className="at-panel" aria-label={title ? `${title} Agent 分析过程` : "Agent 分析过程"}>
+    <section
+      className="at-panel"
+      data-embedded={embedded ? "true" : undefined}
+      aria-label={title ? `${title} Agent 分析过程` : "Agent 分析过程"}
+    >
       <header className="at-head">
         <div className="at-title-row">
-          <h3>Agent 分析链路与消耗</h3>
-          {trace && (
-            <>
-              <span className="at-badge" data-tone={STATUS_META[trace.summary.status]?.tone ?? "neutral"}>
-                {STATUS_META[trace.summary.status]?.label ?? trace.summary.status}
-              </span>
-              {trace.summary.model && <span className="at-badge ra-mono">{trace.summary.model}</span>}
-              {trace.summary.effort && <span className="at-badge">推理 {trace.summary.effort}</span>}
-              {trace.summary.mode && <span className="at-badge">{MODE_LABEL[trace.summary.mode] ?? trace.summary.mode}</span>}
-              <span className="at-badge" data-tone={trace.summary.fidelity === "full" ? "ok" : "warn"}>
-                {trace.summary.fidelity === "full" ? "完整埋点" : "历史重建"}
-              </span>
-            </>
+          {!embedded && <h3>Agent 分析链路与消耗</h3>}
+          {trace && statusMeta && (
+            <div className="at-status-line">
+              <span className="at-status" data-tone={statusMeta.tone}>{statusMeta.label}</span>
+              {metaParts.map((part, idx) => (
+                <span key={idx} className="at-status-item">
+                  <span className="at-sep" aria-hidden="true">·</span>
+                  {part}
+                </span>
+              ))}
+            </div>
           )}
         </div>
         <div className="at-head-actions">
@@ -157,16 +171,18 @@ export function ArticleTracePanel({
             <Button
               type="button"
               size="sm"
-              variant="outline"
+              variant="ghost"
+              className="at-ghost-action"
               onClick={() => setExpandState({ key: query, value: !effectiveExpanded })}
             >
-              {effectiveExpanded ? "折叠全部思考链" : "展开全部思考链"}
+              {effectiveExpanded ? "折叠思考链" : "展开思考链"}
             </Button>
           )}
           <Button
             type="button"
             size="sm"
-            variant="outline"
+            variant="ghost"
+            className="at-ghost-action"
             onClick={() => setRefresh(n => n + 1)}
             aria-label="刷新 Agent 分析链路"
           >
@@ -221,6 +237,8 @@ function TraceContent({
   }, [steps, filter]);
 
   const allModelSteps = useMemo(() => [...steps, ...auxCalls], [steps, auxCalls]);
+  const thinkingStepCount = useMemo(() => steps.filter(s => s.thinking.trim().length > 0).length, [steps]);
+  const errorStepCount = useMemo(() => steps.filter(s => Boolean(s.error) || s.tools.some(t => t.error)).length, [steps]);
 
   return (
     <>
@@ -241,18 +259,18 @@ function TraceContent({
           <span className="at-metric-label">Token 总消耗</span>
           <span className="at-metric-value">{fmtNum(summary.usage.totalTokens)}</span>
           <span className="at-metric-sub">
-            输入 {fmtNum(summary.usage.inputTokens)} · 输出 {fmtNum(summary.usage.outputTokens)}
+            入 {fmtNum(summary.usage.inputTokens)} · 出 {fmtNum(summary.usage.outputTokens)}
           </span>
         </div>
         <div className="at-metric-cell">
           <span className="at-metric-label">缓存命中率</span>
           <span className="at-metric-value">{fmtPct(summary.cacheHitRatePct)}</span>
           <span className="at-metric-sub">
-            缓存 {fmtNum(summary.usage.cachedTokens)} · 未缓存 {fmtNum(summary.usage.uncachedInputTokens)}
+            命中 {fmtNum(summary.usage.cachedTokens)} · 未命中 {fmtNum(summary.usage.uncachedInputTokens)}
           </span>
         </div>
         <div className="at-metric-cell">
-          <span className="at-metric-label">推理思考 Token</span>
+          <span className="at-metric-label">推理思考</span>
           <span className="at-metric-value">
             {summary.usage.reasoningTokens !== null ? fmtNum(summary.usage.reasoningTokens) : "—"}
           </span>
@@ -279,38 +297,46 @@ function TraceContent({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
-        <span>Run ID: <code className="ra-mono">{summary.runId}</code></span>
-        <span>开始：{fmtDateTime(summary.startedAt)}</span>
-        <span>结束：{fmtDateTime(summary.endedAt)}</span>
-        {summary.settledBy && <span>结算：{summary.settledBy === "agent" ? "Agent 正常结束" : "Harness 兜底结算"}</span>}
-        {summary.sectionsRead !== undefined && <span>已读节数：{summary.sectionsRead}</span>}
-        {summary.charsRead !== undefined && summary.charsRead > 0 && <span>已读字符：{fmtNum(summary.charsRead)}</span>}
-        {summary.blocks !== undefined && <span>产出区块：{summary.blocks}</span>}
-        {summary.degraded && summary.degraded.length > 0 && (
-          <span className="text-destructive">降级区块：{summary.degraded.join(", ")}</span>
-        )}
-      </div>
+      {summary.degraded && summary.degraded.length > 0 && (
+        <p className="at-degraded-alert" role="status">
+          降级区块：{summary.degraded.join(", ")}
+        </p>
+      )}
+
+      <details className="at-meta-disclosure">
+        <summary className="at-meta-summary">
+          运行元信息 · <code className="ra-mono">{summary.runId.slice(0, 8)}</code> · {fmtDateTime(summary.startedAt)}
+        </summary>
+        <div className="at-meta-grid">
+          <span>Run ID：<code className="ra-mono">{summary.runId}</code></span>
+          <span>开始：{fmtDateTime(summary.startedAt)}</span>
+          <span>结束：{fmtDateTime(summary.endedAt)}</span>
+          {summary.settledBy && <span>结算：{summary.settledBy === "agent" ? "Agent 正常结束" : "Harness 兜底结算"}</span>}
+          {summary.sectionsRead !== undefined && <span>已读节数：{summary.sectionsRead}</span>}
+          {summary.charsRead !== undefined && summary.charsRead > 0 && <span>已读字符：{fmtNum(summary.charsRead)}</span>}
+          {summary.blocks !== undefined && <span>产出区块：{summary.blocks}</span>}
+        </div>
+      </details>
 
       <Tabs defaultValue="timeline" className="gap-3">
-        <TabsList className="w-full justify-start overflow-x-auto sm:w-fit">
-          <TabsTrigger value="timeline">逐轮思维链时间轴 ({steps.length})</TabsTrigger>
-          <TabsTrigger value="tools">工具效能分析 ({toolStats.length})</TabsTrigger>
-          <TabsTrigger value="tokens">阶段与 Token 明细 ({allModelSteps.length})</TabsTrigger>
+        <TabsList className="at-tabs-list">
+          <TabsTrigger value="timeline">思维链 ({steps.length})</TabsTrigger>
+          <TabsTrigger value="tools">工具 ({toolStats.length})</TabsTrigger>
+          <TabsTrigger value="tokens">Token 明细 ({allModelSteps.length})</TabsTrigger>
         </TabsList>
 
         <TabsContent value="timeline" className="flex flex-col gap-3">
           <div className="at-filters">
-            <div className="at-filter-group" role="group" aria-label="时间轴筛选">
-              <Button type="button" size="sm" variant={filter === "all" ? "default" : "outline"} onClick={() => onFilter("all")}>
+            <div className="at-seg" role="group" aria-label="时间轴筛选">
+              <button type="button" aria-pressed={filter === "all"} onClick={() => onFilter("all")}>
                 全部 ({steps.length})
-              </Button>
-              <Button type="button" size="sm" variant={filter === "thinking" ? "default" : "outline"} onClick={() => onFilter("thinking")}>
-                仅含思考链 ({steps.filter(s => s.thinking.trim().length > 0).length})
-              </Button>
-              <Button type="button" size="sm" variant={filter === "errors" ? "default" : "outline"} onClick={() => onFilter("errors")}>
-                仅含失败 ({steps.filter(s => Boolean(s.error) || s.tools.some(t => t.error)).length})
-              </Button>
+              </button>
+              <button type="button" aria-pressed={filter === "thinking"} onClick={() => onFilter("thinking")}>
+                含思考链 ({thinkingStepCount})
+              </button>
+              <button type="button" aria-pressed={filter === "errors"} onClick={() => onFilter("errors")}>
+                含失败 ({errorStepCount})
+              </button>
             </div>
           </div>
 
@@ -505,24 +531,26 @@ function StepCard({ step, defaultExpanded }: { step: TraceStep; defaultExpanded:
   const sumDuration = step.llmDurationMs + step.toolDurationMs;
   const llmPct = sumDuration > 0 ? (step.llmDurationMs / sumDuration) * 100 : 0;
   const toolPct = sumDuration > 0 ? (step.toolDurationMs / sumDuration) * 100 : 0;
+  const metaTooltip = [
+    `LLM ${fmtMs(step.llmDurationMs)} / 工具 ${fmtMs(step.toolDurationMs)}`,
+    step.usage.totalTokens > 0
+      ? `输入 ${fmtNum(step.usage.inputTokens)} / 缓存 ${fmtNum(step.usage.cachedTokens)} / 输出 ${fmtNum(step.usage.outputTokens)}${step.usage.reasoningTokens !== null ? ` / 思考 ${fmtNum(step.usage.reasoningTokens)}` : ""}`
+      : null,
+  ].filter(Boolean).join(" · ");
 
   return (
     <article className="at-step" data-error={hasError ? "true" : undefined}>
       <div className="at-step-head">
         <div className="at-step-id">
           <span className="at-step-num">#{step.step} {step.label ?? step.phase}</span>
-          {step.label && <code className="ra-mono text-xs text-muted-foreground">{step.phase}</code>}
-          {step.model && <span className="at-badge ra-mono">{step.model}</span>}
-          {step.reused && <span className="at-badge">复用缓存研究</span>}
-          {step.error && <span className="at-badge" data-tone="error">异常</span>}
+          {step.label && <code className="at-step-phase ra-mono">{step.phase}</code>}
+          {step.reused && <span className="at-step-flag">复用缓存</span>}
+          {step.error && <span className="at-step-flag" data-tone="error">异常</span>}
         </div>
-        <div className="at-step-meta">
-          <span>耗时 {fmtMs(step.totalDurationMs)} (LLM {fmtMs(step.llmDurationMs)} / 工具 {fmtMs(step.toolDurationMs)})</span>
+        <div className="at-step-meta" title={metaTooltip}>
+          <span>{fmtMs(step.totalDurationMs)}</span>
           {step.usage.totalTokens > 0 && (
-            <span>
-              Token {fmtNum(step.usage.totalTokens)} (入 {fmtNum(step.usage.inputTokens)} / 缓 {fmtNum(step.usage.cachedTokens)} / 出 {fmtNum(step.usage.outputTokens)}
-              {step.usage.reasoningTokens !== null ? ` / 思 ${fmtNum(step.usage.reasoningTokens)}` : ""})
-            </span>
+            <span>· {fmtNum(step.usage.totalTokens)} tok</span>
           )}
         </div>
       </div>
@@ -547,17 +575,17 @@ function StepCard({ step, defaultExpanded }: { step: TraceStep; defaultExpanded:
       {step.thinking.trim().length > 0 ? (
         <details className="at-cot" open={defaultExpanded}>
           <summary>
-            思考过程 ({fmtNum(step.thinking.length)} 字符{step.thinkingTruncated ? " · 已截断" : ""})
+            思考过程 · {fmtNum(step.thinking.length)} 字符{step.thinkingTruncated ? "（已截断）" : ""}
           </summary>
           <div className="at-cot-body">{step.thinking}</div>
         </details>
       ) : step.thinkingUnavailableReason ? (
-        <p className="text-xs text-muted-foreground">{step.thinkingUnavailableReason}</p>
+        <p className="text-[13px] text-muted-foreground">{step.thinkingUnavailableReason}</p>
       ) : null}
 
       {step.text.trim().length > 0 && (
         <details className="at-cot">
-          <summary>模型可见文本输出 ({fmtNum(step.text.length)} 字符)</summary>
+          <summary>模型可见输出 · {fmtNum(step.text.length)} 字符</summary>
           <div className="at-text-block">{step.text}</div>
         </details>
       )}
@@ -569,8 +597,8 @@ function StepCard({ step, defaultExpanded }: { step: TraceStep; defaultExpanded:
               <summary>
                 <span className="at-tool-head">
                   <code className="ra-mono text-xs font-semibold">{tool.name}</code>
-                  {tool.concurrent && <span className="at-badge">并发</span>}
-                  {tool.error && <span className="at-badge" data-tone="error">失败</span>}
+                  {tool.concurrent && <span className="at-step-flag">并发</span>}
+                  {tool.error && <span className="at-step-flag" data-tone="error">失败</span>}
                   <span className="text-xs text-muted-foreground tabular-nums">{fmtMs(tool.durationMs)}</span>
                 </span>
               </summary>
