@@ -3,7 +3,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
-  BENCHMARK_DATASET,
   compareBenchmarkVersions,
   computeDimensionConsensus,
   computeSingleDimensionScore,
@@ -12,11 +11,14 @@ import {
   findBenchmarksForTicker,
   formatBenchmarkVersionLabel,
   formatScore,
+  getLoadedBenchmarkDataset,
   getVersionReviews,
   getVersionScreenshots,
+  loadBenchmarkDataset,
   screenshotMatchKey,
   summarizeTrack,
   type ArticleEditionRef,
+  type BenchmarkDataset,
   type BenchmarkEntry,
   type BenchmarkJudgeReview,
   type BenchmarkVersion,
@@ -269,9 +271,14 @@ export function ReportBenchmark({
   onCompareVersionIdChange,
   embedded = false,
 }: ReportBenchmarkProps) {
-  const { rubric, visualRubric } = BENCHMARK_DATASET;
-  const visualRubricVersion = BENCHMARK_DATASET.visualRubricVersion ?? "10-subitems.v1";
-  const benchmarks = useMemo(() => findBenchmarksForTicker(ticker), [ticker]);
+  const [dataset, setDataset] = useState<BenchmarkDataset | null>(() => getLoadedBenchmarkDataset());
+  useEffect(() => {
+    if (dataset) return;
+    let active = true;
+    void loadBenchmarkDataset().then(loaded => { if (active) setDataset(loaded); });
+    return () => { active = false; };
+  }, [dataset]);
+  const benchmarks = useMemo(() => findBenchmarksForTicker(ticker, dataset), [ticker, dataset]);
 
   const [entryState, setEntryState] = useState<{ ticker: string; key: string }>({
     ticker,
@@ -304,6 +311,9 @@ export function ReportBenchmark({
   const [feedbackFilter, setFeedbackFilter] = useState<FeedbackTrackFilter>("all");
   const [lightboxShot, setLightboxShot] = useState<LightboxTarget | null>(null);
   const lightboxRef = useRef<HTMLDialogElement>(null);
+  const rubric = dataset?.rubric ?? { vetoRules: [], dimensions: [], subItems: [] };
+  const visualRubric = dataset?.visualRubric;
+  const visualRubricVersion = dataset?.visualRubricVersion ?? "10-subitems.v1";
 
   const allEntryVersions = useMemo(
     () => (activeEntry ? [...activeEntry.versions].sort(compareBenchmarkVersions) : []),
@@ -710,13 +720,15 @@ export function ReportBenchmark({
             ) : (
               <RubricTables
                 rubricDef={rubric}
-                rubricVersion={BENCHMARK_DATASET.rubricVersion}
+                rubricVersion={dataset?.rubricVersion ?? ""}
                 vetoTitle="内容评分红线"
                 itemsTitle="内容评分项目"
                 ariaPrefix="内容"
               />
             )}
           </div>
+        ) : !dataset ? (
+          <p className="text-sm text-muted-foreground" role="status">加载质检数据中…</p>
         ) : (
           <>
             <div className="rb-band-top">

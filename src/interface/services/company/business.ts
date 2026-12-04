@@ -52,9 +52,10 @@ export async function getRawBusinessMap(
   database: D1Database,
   rawTicker: string,
   target?: { version?: string; id?: string },
+  resolvedLayers?: Record<Layer, boolean>,
 ): Promise<BusinessMapDirectory | BusinessMapDocument | null> {
   const ticker = requireTicker(rawTicker);
-  const layers = await resolveCompanyLayers(database, ticker);
+  const layers = resolvedLayers ?? await resolveCompanyLayers(database, ticker);
   if (!layers.map || !layers.tree) return null;
   if (target?.version && target?.id) {
     return readBusinessMapDocument(database, ticker, target.version, target.id);
@@ -68,9 +69,10 @@ export async function getRawBusinessMap(
 export async function getRawBusinessMapVersions(
   database: D1Database,
   rawTicker: string,
+  resolvedLayers?: Record<Layer, boolean>,
 ): Promise<BusinessMapVersionsResponse | null> {
   const ticker = requireTicker(rawTicker);
-  const layers = await resolveCompanyLayers(database, ticker);
+  const layers = resolvedLayers ?? await resolveCompanyLayers(database, ticker);
   if (!layers.map || !layers.tree) return null;
   return listBusinessMapVersions(database, ticker);
 }
@@ -79,9 +81,10 @@ export async function getRawBusinessFlow(
   database: D1Database,
   rawTicker: string,
   locale: Locale | null,
+  resolvedLayers?: Record<Layer, boolean>,
 ): Promise<InterfaceResult<CompleteFlowPublication>> {
   const ticker = requireTicker(rawTicker);
-  const layers = await resolveCompanyLayers(database, ticker);
+  const layers = resolvedLayers ?? await resolveCompanyLayers(database, ticker);
   if (!layers.map) {
     return {
       payload: {
@@ -136,9 +139,10 @@ export async function getRawBusinessExplainer(
   database: D1Database,
   rawTicker: string,
   locale: Locale | null,
+  resolvedLayers?: Record<Layer, boolean>,
 ): Promise<InterfaceResult<BusinessExplainerResponse>> {
   const ticker = requireTicker(rawTicker);
-  const layers = await resolveCompanyLayers(database, ticker);
+  const layers = resolvedLayers ?? await resolveCompanyLayers(database, ticker);
   const hidden = await isFeatureHidden(database, ticker, layers, "tree", rawTicker);
   const payload = await readBusinessExplainerResponse(database, rawTicker, { hidden });
   payload.explainer = await translateResource(database, locale, "explainer", rawTicker, payload.explainer);
@@ -152,9 +156,10 @@ export async function getRawBusinessTree(
   database: D1Database,
   rawTicker: string,
   locale: Locale | null,
+  resolvedLayers?: Record<Layer, boolean>,
 ): Promise<InterfaceResult<BusinessTreeResponse>> {
   const ticker = requireTicker(rawTicker);
-  const layers = await resolveCompanyLayers(database, ticker);
+  const layers = resolvedLayers ?? await resolveCompanyLayers(database, ticker);
   const hidden = await isFeatureHidden(database, ticker, layers, "tree", rawTicker);
   const payload = await readBusinessTreeResponse(database, rawTicker, { hidden });
   payload.tree = await translateResource(database, locale, "tree", rawTicker, payload.tree);
@@ -167,9 +172,10 @@ export async function getRawBusinessTree(
 export async function getPublicCapitalStructure(
   database: D1Database,
   ticker: string,
+  resolvedLayers?: Record<Layer, boolean>,
 ): Promise<PublicCapitalStructure | null> {
   try {
-    const layers = await resolveCompanyLayers(database, ticker);
+    const layers = resolvedLayers ?? await resolveCompanyLayers(database, ticker);
     if (!layers.map) return null;
     const publication = await readCompletePublicationForTicker(database, ticker);
     const rawCapital = publication.flow ? (await readMapDerived(database, publication.flow))?.capital ?? null : null;
@@ -183,11 +189,13 @@ export async function getPublicCompanyFlowAndBusiness(
   database: D1Database,
   ticker: string,
   locale: Locale | null,
+  resolvedLayers?: Record<Layer, boolean>,
 ): Promise<{
   payload: CompleteFlowPublication & { explainer: BusinessExplainer | null; tree: BusinessTree | null };
   cacheable: boolean;
 }> {
-  const { payload: publication } = await getRawBusinessFlow(database, ticker, locale);
+  const layersResolved = resolvedLayers ?? await resolveCompanyLayers(database, requireTicker(ticker));
+  const { payload: publication } = await getRawBusinessFlow(database, ticker, locale, layersResolved);
   const issuer = publicIssuer(publication.issuer);
   const layers = publicLayers(publication.layers);
   const controls = {
@@ -230,8 +238,8 @@ export async function getPublicCompanyFlowAndBusiness(
 
   if (normalizedFlow.layers?.tree !== false && normalizedFlow.layers?.map !== false) {
     const [expResult, treeResult] = await Promise.allSettled([
-      getRawBusinessExplainer(database, ticker, locale),
-      getRawBusinessTree(database, ticker, locale),
+      getRawBusinessExplainer(database, ticker, locale, layersResolved),
+      getRawBusinessTree(database, ticker, locale, layersResolved),
     ]);
     if (expResult.status === "fulfilled") {
       explainer = expResult.value.payload.status === "ready"

@@ -2,11 +2,27 @@ export class AdminApiError extends Error {
   constructor(message: string, public status: number) { super(message); }
 }
 
+let latestD1Bookmark: string | null = null;
+
+export function getD1Bookmark(): string | null {
+  return latestD1Bookmark;
+}
+
 export async function adminApi<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (latestD1Bookmark) headers["x-d1-bookmark"] = latestD1Bookmark;
+  if (options.headers) {
+    const incoming = new Headers(options.headers);
+    incoming.forEach((value, key) => { headers[key] = value; });
+  }
   const response = await fetch(`/api/admin/${path}`, {
-    ...options, cache: "no-store", credentials: "same-origin",
-    headers: { "content-type": "application/json", ...options.headers },
+    ...options,
+    cache: options.cache ?? "no-store",
+    credentials: "same-origin",
+    headers,
   });
+  const nextBookmark = response.headers.get("x-d1-bookmark");
+  if (nextBookmark) latestD1Bookmark = nextBookmark;
   const text = await response.text();
   let payload: (T & { error?: string }) | null = null;
   if (text.trim()) {

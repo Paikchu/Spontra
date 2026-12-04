@@ -52,8 +52,8 @@ export async function withFilingImpactTranslations(
   return table ? { ...artifact, filingImpactTranslations: table } : artifact;
 }
 
-export async function readIssuerCalendar(database: D1Database, ticker: string) {
-  return (await readFiscalFocus(database, ticker)).issuers.get(ticker.trim().toUpperCase()) ?? {
+export async function readIssuerCalendar(database: D1Database, ticker: string, options: { includeNames?: boolean } = {}) {
+  return (await readFiscalFocus(database, ticker, options)).issuers.get(ticker.trim().toUpperCase()) ?? {
     fiscalYearEndMonth: null,
     name: null,
     annualForm: null,

@@ -88,7 +88,10 @@ export async function readBusinessMapDirectoryVersion(db: D1Database, ticker: st
 }
 
 export async function listBusinessMapVersions(db: D1Database, ticker: string): Promise<BusinessMapVersionsResponse> {
-  const rows = (await db.prepare(`SELECT v.version, v.directory,
+  const rows = (await db.prepare(`SELECT v.version,
+      json_valid(v.directory) AS valid_json,
+      json_extract(v.directory, '$.periodEnd') AS period_end,
+      json_array_length(v.directory, '$.businesses') AS business_count,
       CASE WHEN c.version IS NOT NULL THEN 1 ELSE 0 END AS is_current
     FROM business_map_versions v
     LEFT JOIN business_map_current c ON c.ticker = v.ticker AND c.version = v.version
@@ -96,25 +99,21 @@ export async function listBusinessMapVersions(db: D1Database, ticker: string): P
     ORDER BY is_current DESC, v.rowid DESC
     LIMIT 50`)
     .bind(ticker)
-    .all<{ version: string; directory: string; is_current: number }>()
+    .all<{ version: string; valid_json: number; period_end: string | null; business_count: number | null; is_current: number }>()
     .catch(() => ({ results: [] }))).results;
 
   const versions: BusinessMapVersionSummary[] = [];
   let currentVersion: string | null = null;
   for (const row of rows) {
-    try {
-      const parsed = JSON.parse(row.directory) as Partial<BusinessMapDirectory>;
-      const isCurrent = row.is_current === 1;
-      if (isCurrent) currentVersion = row.version;
-      versions.push({
-        publicationVersion: row.version,
-        periodEnd: typeof parsed.periodEnd === "string" ? parsed.periodEnd : "",
-        businessCount: Array.isArray(parsed.businesses) ? parsed.businesses.length : 0,
-        isCurrent,
-      });
-    } catch {
-      /* ignore malformed historical directory JSON */
-    }
+    if (row.valid_json !== 1) continue;
+    const isCurrent = row.is_current === 1;
+    if (isCurrent) currentVersion = row.version;
+    versions.push({
+      publicationVersion: row.version,
+      periodEnd: typeof row.period_end === "string" ? row.period_end : "",
+      businessCount: typeof row.business_count === "number" ? row.business_count : 0,
+      isCurrent,
+    });
   }
   return {
     schemaVersion: "business-map-versions.v1",

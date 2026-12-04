@@ -2,7 +2,6 @@ import { ARTIFACT_KINDS, type ArtifactDocument } from "../../foundation/publishi
 import { extractArtifactTranslation } from "../../foundation/publishing/artifact-runtime/localization.ts";
 import { documentHtml } from "../../foundation/publishing/artifact/document.ts";
 import { previewToken, readArtifactTranslation, readArtifactVersion, recordCheck, type ArtifactStoreEnv, type StoredArtifact } from "../../foundation/publishing/artifact/store.ts";
-import { reviewRendering } from "../../foundation/publishing/artifact/qa.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { outboxStatement } from "../outbox.ts";
 import { sha256 } from "../../lib/sha256.ts";
@@ -75,6 +74,7 @@ export async function publishArtifactTranslation(env: AnalysisEnv, source: Artif
     url.searchParams.set("lang", "zh-CN"); url.searchParams.set("token", token);
     // Translation checks exercise the actual report and its interactions, without another content-generation run.
     await requireTranslationScheduled(env, doc.ticker);
+    const { reviewRendering } = await import("../../foundation/publishing/artifact/qa.ts");
     const qa = await reviewRendering(env, url.href, doc.blocks.map(b => b.id), { ticker: doc.ticker, runId }, { visual: false, expectedHash: hash });
     await requireTranslationScheduled(env, doc.ticker);
     await recordCheck(env, doc.kind, doc.ticker, doc.subject, doc.version, "translation:zh-CN", 1, { sourceHash: stored.hash, translatedHash: hash, ...qa });

@@ -13,7 +13,7 @@ import { sha256 as sha256Hex } from "../../lib/sha256.ts";
 /** How long a data-bearing response may be reused. Deliberately short. */
 export const READ_CACHE_MAX_AGE_SECONDS = 30;
 
-export type ReadCachePolicy = "cacheable" | "no-store";
+export type ReadCachePolicy = "cacheable" | "immutable" | "no-store";
 
 export function errorResponse(code: AnalysisErrorCode, message: string, extraHeaders: HeadersInit = {}): Response {
   return new Response(JSON.stringify(analysisErrorBody(code, message)), {
@@ -51,9 +51,11 @@ export async function dataResponse(
   const etag = `W/"${await sha256Hex(validatorPayload === payload ? body : JSON.stringify(validatorPayload))}"`;
   const headers: Record<string, string> = {
     "content-type": "application/json; charset=utf-8",
-    "cache-control": policy === "cacheable"
-      ? `private, max-age=${READ_CACHE_MAX_AGE_SECONDS}, must-revalidate`
-      : "no-store",
+    "cache-control": policy === "immutable"
+      ? "private, max-age=3600, immutable"
+      : policy === "cacheable"
+        ? `private, max-age=${READ_CACHE_MAX_AGE_SECONDS}, must-revalidate`
+        : "no-store",
     etag,
     vary: "Authorization",
   };

@@ -12,6 +12,7 @@ import { D1SecRepository, SEC_ANALYSIS_JOB_LEASE_MS } from "../../agents/company
 import { getPublicFiling } from "../../agents/company/earnings/sec/public-api.ts";
 
 import { cleanSecAccession } from "../../agents/company/earnings/sec/sec.ts";
+import { cacheKeyPrefixRange } from "../../foundation/storage/sec-cache.ts";
 import { jobAnalysisVersionFor } from "../../lib/workflow-core.ts";
 import { authenticateAdmin, createAdminSession, matchesAdminKey } from "./auth.ts";
 import { json } from "./http.ts";
@@ -102,10 +103,11 @@ export async function getAdminReport(env: AdminEnv, ticker: string, accession: s
   const versions = rows.results.map(row => ({ reportVersion: row.reportVersion, generatedAt: row.generatedAt, verificationStatus: row.verificationStatus, reviewedAt: row.reviewedAt }));
   if (version && !rows.results.length && !detail.filing.summary) return null;
   if (!rows.results.length && detail.filing.summary) {
+    const [summaryStart, summaryEnd] = cacheKeyPrefixRange(`admin:summary:${ticker}:${accession}:`);
     const summaries = await env.DB!.prepare(`SELECT s.payload, s.fetched_at AS generatedAt, v.fetched_at AS reviewedAt
       FROM sec_cache s LEFT JOIN sec_cache v ON v.cache_key = 'admin:review:' || ? || ':' || ? || ':' || s.fetched_at
-      WHERE s.cache_key LIKE ? ORDER BY s.fetched_at DESC LIMIT 100`)
-      .bind(ticker, accession, `admin:summary:${ticker}:${accession}:%`).all<{ payload: string; generatedAt: string; reviewedAt: string | null }>();
+      WHERE s.cache_key >= ? AND s.cache_key < ? ORDER BY s.fetched_at DESC LIMIT 100`)
+      .bind(ticker, accession, summaryStart, summaryEnd).all<{ payload: string; generatedAt: string; reviewedAt: string | null }>();
     const current = detail.filing.summary;
     if (version && version !== current.generatedAt) {
       const saved = summaries.results.find(row => row.generatedAt === version);

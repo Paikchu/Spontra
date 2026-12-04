@@ -98,7 +98,11 @@ export async function handleTraceAdminRequest(request: Request, env: AnalysisEnv
     if (row) {
       const stored = await readStoredArticleTrace(env, row.r2_key);
       if (stored) {
-        return json({ available: true, trace: stored } satisfies ArticleTraceApiResponse);
+        return json(
+          { available: true, trace: stored } satisfies ArticleTraceApiResponse,
+          200,
+          { "cache-control": "private, max-age=3600" },
+        );
       }
     }
 

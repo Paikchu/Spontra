@@ -6,8 +6,9 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": true
+    "run_worker_first": ["/*", "!/assets/*", "!/artifact-frame", "!/artifact-frame.html", "!/theme.js", "!/spontra-ios/*"]
   },
+  "placement": { "mode": "smart" },
   // Stylesheets are bundled as text: analysis artifacts are compiled with the site's Tailwind theme (src/foundation/publishing/artifact/theme.ts),
   // and the browser checks inject axe-core into the rendered artifact.
   "rules": [{ "type": "Text", "globs": ["src/**/*.css", "**/axe.min.js", "**/pdfjs-source.txt"], "fallthrough": true }],

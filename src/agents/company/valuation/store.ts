@@ -163,10 +163,12 @@ export async function readValuationResponse(db: D1Database, rawTicker: string, o
   const empty: ValuationResponse = { schemaVersion: "valuation-response.v1", ticker, availability: "hidden", report: null, latestAttempt: null, outdated: false, versions: [] };
   if (options.hidden) return empty;
   const store = new ValuationStore(db);
-  const current = await store.current(ticker);
+  const [current, versions] = await Promise.all([
+    store.current(ticker),
+    store.versions(ticker),
+  ]);
   const report = current?.version_id ? await store.version(ticker, current.version_id) : null;
   const attempt = current?.latest_attempt_json ? JSON.parse(current.latest_attempt_json) as ValuationAttempt : null;
-  const versions = await store.versions(ticker);
   const availability: ValuationResponse["availability"] = report ? report.reportStatus === "ready" ? "ready" : "insufficient" : attempt?.status === "failed" ? "failed" : attempt?.reportStatus === "insufficient" ? "insufficient" : "preparing";
   // A newer attempt still in flight makes the retained report "updating"; one that finished without publishing (insufficient,
   // failed, superseded) leaves the retained report current, and the response names that attempt so the page can say so.
@@ -177,8 +179,17 @@ export async function readValuationResponse(db: D1Database, rawTicker: string, o
     && Number.isFinite(attemptUpdatedMs)
     && Date.now() - attemptUpdatedMs < RUNNING_ATTEMPT_MAX_AGE_MS;
   const outdated = !!report && attemptActive && attempt.updatedAt > report.generatedAt;
-  const quote = report ? await latestValuationQuote(db, ticker, report.quote) : null;
-  const researchStatus = report && options.researchEnv ? (await companyResearchDependencyStatus(options.researchEnv, `valuation:${ticker}:${report.versionId}`)).status : report?.researchDependencies?.length ? "unavailable" as const : "valid" as const;
+  const [quote, dependencyStatus] = await Promise.all([
+    report ? latestValuationQuote(db, ticker, report.quote) : Promise.resolve(null),
+    report && options.researchEnv
+      ? companyResearchDependencyStatus(options.researchEnv, `valuation:${ticker}:${report.versionId}`)
+      : Promise.resolve(null),
+  ]);
+  const researchStatus = dependencyStatus
+    ? dependencyStatus.status
+    : report?.researchDependencies?.length
+      ? "unavailable" as const
+      : "valid" as const;
   const priceGuide = priceGuideOf({ report, quote, asOf: new Date().toISOString(), outdated: outdated || researchStatus !== "valid" });
   return { ...empty, availability, report, priceGuide, priceImpact: report ? priceImpactOf(report, { latestQuote: quote, outdated, dependencyStatus: researchStatus }) : undefined, researchStatus, latestAttempt: attempt, outdated, versions };
 }

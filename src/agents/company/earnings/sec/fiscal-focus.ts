@@ -43,12 +43,12 @@ function parseState(payload: string): DiscoveryState | null {
  * submissions state (stored by discovery), else the period end of its latest annual report's focus. Read-only: no
  * filing fetch and no model call. Pass a ticker to read one issuer; omit it to read every cached one (the homepage digest).
  */
-export async function readFiscalFocus(db: D1Database, ticker?: string): Promise<FiscalFocusMap> {
+export async function readFiscalFocus(db: D1Database, ticker?: string, options: { includeNames?: boolean } = {}): Promise<FiscalFocusMap> {
   const canonical = ticker?.trim().toUpperCase();
   const [periods, states, named] = await Promise.all([
     cachedRows(db, "sec:fiscal-period:v1:", canonical, true),
     cachedRows(db, DISCOVERY_STATE_PREFIX, canonical, false),
-    securities(db),
+    options.includeNames === false ? Promise.resolve((() => null) as (ticker: string) => Security | null) : securities(db),
   ]);
   const byTicker = new Map<string, SecFiscalPeriod[]>();
   for (const row of periods) {

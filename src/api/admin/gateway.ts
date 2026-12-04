@@ -144,6 +144,8 @@ async function dispatchAdminApi(
     if (ip) headers.set("cf-connecting-ip", ip);
     const idempotency = request.headers.get("idempotency-key");
     if (idempotency) headers.set("idempotency-key", idempotency);
+    const d1Bookmark = request.headers.get("x-d1-bookmark");
+    if (d1Bookmark) headers.set("x-d1-bookmark", d1Bookmark);
     let body: string | undefined;
     if (request.method === "POST") {
       body = await request.text();
@@ -154,6 +156,13 @@ async function dispatchAdminApi(
     target.search = new URL(request.url).search;
     const result = await dispatchBackend(new Request(target, { method: request.method, headers, body }), env);
     if (![200, 202, 400, 401, 403, 404, 405, 409, 413, 429, 503].includes(result.status)) return json({ error: "财报服务不可用" }, 503);
-    return new Response(result.body, { status: result.status, headers: { "content-type": "application/json", "cache-control": "private, no-store", "x-content-type-options": "nosniff" } });
+    const responseHeaders: Record<string, string> = {
+      "content-type": "application/json",
+      "cache-control": result.headers.get("cache-control") ?? "private, no-store",
+      "x-content-type-options": "nosniff",
+    };
+    const responseBookmark = result.headers.get("x-d1-bookmark");
+    if (responseBookmark) responseHeaders["x-d1-bookmark"] = responseBookmark;
+    return new Response(result.body, { status: result.status, headers: responseHeaders });
   } catch { return json({ error: "财报服务不可用" }, 503); }
 }

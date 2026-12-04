@@ -56,7 +56,7 @@ export async function readCompletePublicationForTicker(db:D1Database,ticker:stri
   (SELECT cik FROM financial_collection_jobs WHERE ticker=? ORDER BY generation DESC LIMIT 1),
   (SELECT v.cik FROM financial_complete_current c JOIN financial_complete_versions v ON v.version_id=c.version_id WHERE v.ticker=? ORDER BY v.generation DESC LIMIT 1),
   (SELECT substr(cache_key,length('sec:revenue-history:v1:')+1) FROM sec_cache
-    WHERE cache_key LIKE 'sec:revenue-history:v1:%' AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.ticker') END=? LIMIT 1),
+    WHERE cache_key >= 'sec:revenue-history:v1:' AND cache_key < 'sec:revenue-history:v1;' AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.ticker') END=? LIMIT 1),
   (SELECT CASE WHEN json_valid(payload) THEN json_extract(payload,'$.cik') END FROM sec_cache WHERE cache_key='admin:financial-issuer:'||?),
   (SELECT CASE WHEN json_valid(payload) THEN json_extract(payload,'$.company.cik') END FROM sec_cache WHERE cache_key='sec:filings:'||?),
   (SELECT cik FROM sec_filings WHERE ticker=? AND cik IS NOT NULL LIMIT 1)

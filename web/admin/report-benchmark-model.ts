@@ -1,5 +1,3 @@
-import rawDataset from "@/benchmarks/filing-analysis-benchmark.json";
-
 export type VetoRule = { id: string; name: string; description: string };
 export type DimensionDef = { id: string; name: string; max: number };
 export type SubItemDef = { id: string; dimension: string; name: string; max: number };
@@ -182,7 +180,23 @@ export type SubItemConsensus = {
   }>;
 };
 
-export const BENCHMARK_DATASET = rawDataset as unknown as BenchmarkDataset;
+let cachedDataset: BenchmarkDataset | null = null;
+let datasetPromise: Promise<BenchmarkDataset> | null = null;
+
+export function getLoadedBenchmarkDataset(): BenchmarkDataset | null {
+  return cachedDataset;
+}
+
+export function loadBenchmarkDataset(): Promise<BenchmarkDataset> {
+  if (cachedDataset) return Promise.resolve(cachedDataset);
+  if (!datasetPromise) {
+    datasetPromise = import("@/benchmarks/filing-analysis-benchmark.json").then(mod => {
+      cachedDataset = (mod.default ?? mod) as unknown as BenchmarkDataset;
+      return cachedDataset;
+    });
+  }
+  return datasetPromise;
+}
 
 const EARNINGS_COMPATIBLE_FORMS = new Set(["10-Q", "10-K", "20-F", "40-F", "8-K", "6-K", "EARNINGS"]);
 
@@ -392,10 +406,10 @@ export function computeSubItemConsensus(
   return { mean, min, max, spread, isDisagreement, perJudge };
 }
 
-export function findBenchmarksForTicker(ticker: string): BenchmarkEntry[] {
+export function findBenchmarksForTicker(ticker: string, dataset: BenchmarkDataset | null = cachedDataset): BenchmarkEntry[] {
   const norm = ticker.trim().toUpperCase();
-  if (!norm) return [];
-  return BENCHMARK_DATASET.benchmarks.filter(b => b.ticker.trim().toUpperCase() === norm);
+  if (!norm || !dataset) return [];
+  return dataset.benchmarks.filter(b => b.ticker.trim().toUpperCase() === norm);
 }
 
 export function findBenchmarkForFiling(target: {
@@ -407,8 +421,8 @@ export function findBenchmarkForFiling(target: {
   reportDate?: string | null;
   isEarningsReport?: boolean;
   bundleSources?: ReadonlyArray<{ form?: string | null; accessionNumber?: string | null }>;
-}): BenchmarkEntry | null {
-  const candidates = findBenchmarksForTicker(target.ticker);
+}, dataset: BenchmarkDataset | null = cachedDataset): BenchmarkEntry | null {
+  const candidates = findBenchmarksForTicker(target.ticker, dataset);
   if (!candidates.length) return null;
 
   const targetAccessions = new Set(

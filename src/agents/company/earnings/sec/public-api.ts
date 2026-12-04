@@ -88,12 +88,33 @@ export async function getMergedEarningsContext(
   });
 }
 
+export async function getAbsorbedEarningsAccessions(
+  repository: D1SecRepository,
+  rawTicker: string,
+): Promise<Set<string>> {
+  const ticker = normalizeTicker(rawTicker);
+  if (!ticker) throw new AnalysisRequestError("INVALID_TICKER", "Ticker is invalid.");
+  const [index, events, persistedBundles] = await Promise.all([
+    repository.listPublicFilingIndex(ticker),
+    typeof repository.getCache === "function"
+      ? repository.getCache<EventsPublication>(eventsCacheKey(ticker)).catch(() => null)
+      : Promise.resolve(null),
+    readPersistedTopics(repository, ticker),
+  ]);
+  return mergeCompanyFilings({
+    ...index,
+    persistedBundles,
+    fiscalPeriods: new Map(),
+    events: events?.payload?.events ?? [],
+  }).absorbedAccessions;
+}
+
 export async function getPublicFilingPage(
   repository: D1SecRepository,
   rawTicker: string,
   rawCursor: string | null,
   rawLimit: string | null,
-  { showReports = true } = {},
+  { showReports = true, includeReportBody = true } = {},
 ): Promise<PublicFilingPage> {
   const ticker = normalizeTicker(rawTicker);
   if (!ticker) throw new AnalysisRequestError("INVALID_TICKER", "Ticker is invalid.");
@@ -104,7 +125,7 @@ export async function getPublicFilingPage(
     readCachedSecFeed(repository, ticker),
     cursor ? Promise.resolve(null) : repository.countPublicFilings(ticker),
     showReports
-      ? pageReportTopics(repository, ticker, cursor, limit)
+      ? pageReportTopics(repository, ticker, cursor, limit, { includeReportBody })
       : repository.listPublicFilings(ticker, rawCursor, limit, { hydrateReport: false }).then(page => ({
           filings: page.filings.map(filing => ({ filing, fiscalPeriod: null, isEarningsReport: false, reportBundle: null })),
           nextCursor: page.nextCursor,
@@ -135,7 +156,13 @@ export async function getPublicFilingPage(
 const listKey = ({ filing, isEarningsReport }: MergedFilingEntry) =>
   ({ filingDate: filing.filingDate, accessionNumber: filing.accessionNumber, isEarningsReport });
 
-async function pageReportTopics(repository: D1SecRepository, ticker: string, cursor: ReturnType<typeof decodePageCursor>, limit: number) {
+async function pageReportTopics(
+  repository: D1SecRepository,
+  ticker: string,
+  cursor: ReturnType<typeof decodePageCursor>,
+  limit: number,
+  { includeReportBody = true } = {},
+) {
   const [index, events, persistedBundles] = await Promise.all([
     repository.listPublicFilingIndex(ticker),
     repository.getCache<EventsPublication>(eventsCacheKey(ticker)).catch(() => null),
@@ -148,7 +175,7 @@ async function pageReportTopics(repository: D1SecRepository, ticker: string, cur
   const selected = remaining.slice(0, limit);
   const last = selected.at(-1);
   const nextCursor = last && remaining.length > limit ? encodePageCursor(listKey(last)) : null;
-  const hydrated = (await repository.getPublicFilingsByAccession(ticker, selected.map(item => item.filing.accessionNumber))).map(resolvePublishedFiling);
+  const hydrated = (await repository.getPublicFilingsByAccession(ticker, selected.map(item => item.filing.accessionNumber), { includeReportBody })).map(resolvePublishedFiling);
   const byAccession = new Map(hydrated.map(filing => [filing.accessionNumber, filing]));
   const fiscalCandidates = new Map(hydrated.map(filing => [filing.accessionNumber, filing]));
   const rawByAccession = new Map(index.filings.map(filing => [filing.accessionNumber, filing]));
@@ -201,7 +228,7 @@ export async function getPublicFiling(
   rawTicker: string,
   rawAccession: string,
   snapshot?: { reportDate: string; reportVersion: string },
-  { showReports = true } = {},
+  { showReports = true, includeLegacyAnalysis = true } = {},
 ): Promise<PublicFilingDetail | null> {
   const ticker = normalizeTicker(rawTicker);
   const subjectOrAccession = cleanReportSubject(rawAccession);
@@ -234,8 +261,10 @@ export async function getPublicFiling(
   ]);
   let targetAccession = directTopicRow?.canonicalAccession ?? alias?.canonicalAccession ?? subjectOrAccession;
   let filing = !TOPIC_SUBJECT_RE.test(targetAccession)
-    ? ((await repository.getPublicFiling(ticker, targetAccession))
-        ?? (targetAccession !== subjectOrAccession && !TOPIC_SUBJECT_RE.test(subjectOrAccession) ? await repository.getPublicFiling(ticker, subjectOrAccession) : null))
+    ? ((await repository.getPublicFiling(ticker, targetAccession, { includeLegacyAnalysis }))
+        ?? (targetAccession !== subjectOrAccession && !TOPIC_SUBJECT_RE.test(subjectOrAccession)
+          ? await repository.getPublicFiling(ticker, subjectOrAccession, { includeLegacyAnalysis })
+          : null))
     : null;
   let reportBundle: FilingReportBundleMeta | null = directTopicRow ?? null;
   if (!reportBundle && typeof repository.getCache === "function") {
@@ -253,7 +282,7 @@ export async function getPublicFiling(
     const merged = await getMergedEarningsContext(repository, ticker).catch(() => null);
     const resolvedCanonical = merged?.canonicalByAccession.get(targetAccession) ?? merged?.canonicalByAccession.get(subjectOrAccession);
     if (!filing && resolvedCanonical && !TOPIC_SUBJECT_RE.test(resolvedCanonical)) {
-      filing = await repository.getPublicFiling(ticker, resolvedCanonical);
+      filing = await repository.getPublicFiling(ticker, resolvedCanonical, { includeLegacyAnalysis });
       targetAccession = resolvedCanonical;
     }
     reportBundle ??= merged?.bundleByAccession.get(targetAccession) ?? merged?.bundleByAccession.get(subjectOrAccession) ?? null;

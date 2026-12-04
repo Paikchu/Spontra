@@ -9,8 +9,7 @@ import type { AnalysisEnv } from "../../../operations.ts";
 import type { AnyTool } from "../../../ai/tools/registry.ts";
 import { blockText, conservativeBlock, safeLayoutBlock, sentencesOf, toDocument, type ComposerState, type LadderStep, type TrackedIssue, sameIssue } from "./document.ts";
 import { arbitrate, blockReviewInputHashes, buildBlockReviewInput, passedAfterBlockReview, reviewBlock, type BlockReviewInput, type ReviewContext, type SourceReader } from "./review.ts";
-import { reviewRendering, VIEWPORTS, visualPasses, type QaResult } from "./qa.ts";
-import { compileArtifactCss, unknownClasses } from "./theme.ts";
+import type { QaResult } from "./qa.ts";
 import { artifactId, previewToken, isArtifactPublicationConflict, publishStatements, readArtifactVersion, readPublishedDocument, recordCheck, saveVersion } from "./store.ts";
 import { judge, JudgeUnavailable } from "./openai.ts";
 import { packState } from "../../../ai/pi/state.ts";
@@ -198,6 +197,7 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
     // A source cited by an id the session never read by name (a fact, a computed figure) is looked up before the check.
     if (setup.resolve) for (const m of html.matchAll(/data-(?:ref|source)="([^"]{1,80})"/g)) if (c.sources[m[1]!] === undefined) await setup.resolve(m[1]!, state).catch(() => false);
     const check = checkBlock(html, { sourceUrl: ref => c.sources[ref] === undefined ? undefined : c.sources[ref]!.url, sourceLabel: ref => c.sources[ref]?.title, charts: new Set(Object.keys(c.charts)) });
+    const { unknownClasses } = await import("./theme.ts");
     const errors = [...check.errors, ...await unknownClasses(check.classes)];
     for (const claim of check.claims) {
       const source = await setup.read(claim.kind === "figure" ? claim.ref : claim.source, state);
@@ -232,7 +232,10 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
     c.blocks = c.blocks.map((b, i) => ({ b, i })).sort((x, y) => ranks.get(x.b.id)! - ranks.get(y.b.id)! || x.i - y.i).map(x => x.b);
   }
 
-  const documentCss = (state: S) => compileArtifactCss(state.composer.blocks.flatMap(b => checkBlock(b.html, { sourceUrl: ref => state.composer.sources[ref]?.url ?? null, sourceLabel: ref => state.composer.sources[ref]?.title, charts: new Set(Object.keys(state.composer.charts)) }).classes));
+  const documentCss = async (state: S) => {
+    const { compileArtifactCss } = await import("./theme.ts");
+    return compileArtifactCss(state.composer.blocks.flatMap(b => checkBlock(b.html, { sourceUrl: ref => state.composer.sources[ref]?.url ?? null, sourceLabel: ref => state.composer.sources[ref]?.title, charts: new Set(Object.keys(state.composer.charts)) }).classes));
+  };
   const saveDraft = async (state: S) => saveVersion(setup.env, toDocument(state.composer, 0), await documentCss(state), "draft", setup.ledger.runId ?? null);
 
   async function auditDocument(state: S): Promise<TrackedIssue[]> {
@@ -381,6 +384,7 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
   }
 
   async function settleRendering(state: S, force: boolean): Promise<string[]> {
+    const { reviewRendering, visualPasses } = await import("./qa.ts");
     const c = state.composer;
     for (let pass = 0; pass < 3; pass++) {
       (c.rounds ??= { content: 0, render: 0 }).render += 1;
@@ -457,6 +461,7 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
       const round = ++(c.rounds ??= { content: 0, render: 0 }).render;
       const draft = await saveDraft(state);
       const ids = c.blocks.map(b => b.id);
+      const { reviewRendering } = await import("./qa.ts");
       const qa = await reviewRendering(setup.env, await renderUrl(state, draft.version), ids, setup.ledger, { strict: true, requireVisual: true, expectedHash: draft.hash });
       await recordCheck(setup.env, c.artifact.kind, c.artifact.ticker, c.artifact.subject, draft.version, "render", round, { shadow: true, hash: draft.hash, ...qa });
       for (const id of Object.keys(c.open)) {
@@ -464,7 +469,7 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
         if (!c.open[id]!.length) delete c.open[id];
       }
       for (const issue of qa.issues) if (issue.severity !== "minor" || issue.kind === "interaction") (c.open[issue.block] ??= []).push(issue);
-      const problems = renderingProblems(qa, ids);
+      const problems = await renderingProblems(qa, ids);
       if (problems.length) return fail(`Not published yet. The rendered report has problems:\n${problems.join("\n")}${qa.scores ? `\nDesign scores: ${Object.entries(qa.scores).map(([key, value]) => `${key} ${value}`).join(", ")}` : ""}\nCorrect the named problems, then call finish again.`);
       return publish(state, draft);
     }
@@ -514,7 +519,8 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
     return validation;
   }
 
-  function renderingProblems(qa: Pick<QaResult, "unavailable" | "scores" | "visualReviewed" | "issues" | "errors" | "covered" | "measured" | "metrics">, ids: string[]): string[] {
+  async function renderingProblems(qa: Pick<QaResult, "unavailable" | "scores" | "visualReviewed" | "issues" | "errors" | "covered" | "measured" | "metrics">, ids: string[]): Promise<string[]> {
+    const { VIEWPORTS, visualPasses } = await import("./qa.ts");
     const problems: string[] = [];
     if (qa.unavailable) problems.push(qa.unavailable);
     if (!qa.visualReviewed || !visualPasses(qa.scores)) problems.push("A successful visual review meeting every design score threshold is required.");
@@ -655,9 +661,10 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
         c.phase = "render";
         (c.rounds ??= { content: 0, render: 0 }).render += 1;
         const draft = await saveDraft(state);
+        const { reviewRendering } = await import("./qa.ts");
         const qa = await reviewRendering(setup.env, await renderUrl(state, draft.version), validation.blockIds, setup.ledger, { strict: true, requireVisual: true, expectedHash: draft.hash });
         await recordCheck(setup.env, c.artifact.kind, c.artifact.ticker, c.artifact.subject, draft.version, "render", c.rounds.render, { operator: true, digest: validation.digest, ...qa });
-        const problems = renderingProblems(qa, validation.blockIds);
+        const problems = await renderingProblems(qa, validation.blockIds);
         if (validation.digest !== await operatorDigest(state)) problems.push("The report or research inputs changed during rendering. Run prepare again.");
         for (const id of Object.keys(c.open)) {
           c.open[id] = c.open[id]!.filter(issue => issue.kind === "content");
@@ -683,7 +690,7 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
       if (typeof validation === "string") return fail(validation);
       const rendered = validation.render;
       if (!contentComplete(validation, state) || !sameReceipt(validation, validation.semantic, "semantic") || !sameReceipt(validation, rendered, "render") || !rendered?.draft
-        || renderingProblems({ ...rendered, scores: rendered.scores ?? null, issues: rendered.issues, unavailable: rendered.unavailable ?? null }, validation.blockIds).length) return fail("A shadow requires successful content, full-document audit and strict rendering receipts for these exact inputs.");
+        || (await renderingProblems({ ...rendered, scores: rendered.scores ?? null, issues: rendered.issues, unavailable: rendered.unavailable ?? null }, validation.blockIds)).length) return fail("A shadow requires successful content, full-document audit and strict rendering receipts for these exact inputs.");
       const invariant = setup.hardPrecheck?.(state);
       if (invariant) return fail(`Not published: ${invariant}`);
       if (validation.digest !== await operatorDigest(state)) return fail("Not published: the final invariant check changed the research inputs. Run prepare again.");

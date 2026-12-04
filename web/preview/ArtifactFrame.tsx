@@ -13,7 +13,7 @@ const isDark = () => !document.documentElement.classList.contains("light");
 export function ArtifactFrame({ artifact, showLanguage = true, hostTitle }: { artifact: Pick<PublishedArtifact, "id" | "hash" | "lang" | "translation" | "title" | "html" | "css">; showLanguage?: boolean; hostTitle?: string }) {
   return <>
     {showLanguage && <ArtifactLanguage artifact={artifact} row />}
-    <ArtifactDocumentFrame key={`${artifact.id}:${artifact.lang}:${artifact.hash}:${hostTitle ?? ""}`} artifact={artifact} hostTitle={hostTitle} />
+    <ArtifactDocumentFrame artifact={artifact} hostTitle={hostTitle} />
   </>;
 }
 
@@ -25,33 +25,49 @@ export function ArtifactDocumentFrame({ artifact, hostTitle, filing, onClose }: 
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [initialDark] = useState(isDark);
-  const [ready, setReady] = useState(false), [rendered, setRendered] = useState(false), [height, setHeight] = useState(480);
+  const renderKey = `${artifact.hash}:${artifact.lang}:${hostTitle ?? ""}`;
+  const [ready, setReady] = useState(false), [renderedKey, setRenderedKey] = useState<string | null>(null), [height, setHeight] = useState(480);
+  const onCloseRef = useRef(onClose);
+  const renderKeyRef = useRef(renderKey);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
   const post = (message: ArtifactFrameMessage) => frame.current?.contentWindow?.postMessage(message, "*");
   useEffect(() => {
     const listener = (event: MessageEvent<ArtifactFrameMessage>) => {
       if (!frame.current || event.source !== frame.current.contentWindow || !event.data || typeof event.data !== "object") return;
       const m = event.data;
       if (m.type === "artifact:ready") setReady(true);
-      else if (m.type === "artifact:rendered") { setHeight(m.height); setRendered(true); }
+      else if (m.type === "artifact:rendered") { setHeight(m.height); setRenderedKey(renderKeyRef.current); }
       else if (m.type === "artifact:size") setHeight(m.height);
       else if (m.type === "artifact:link" && /^https:\/\//.test(m.href)) window.open(m.href, "_blank", "noopener,noreferrer");
-      else if (m.type === "artifact:close") onClose?.();
+      else if (m.type === "artifact:close") onCloseRef.current?.();
     };
     addEventListener("message", listener);
     return () => removeEventListener("message", listener);
-  }, [onClose]);
-  const drawn = useRef(false);
+  }, []);
+  const byline = filing?.byline ?? "";
+  const closeLabel = filing?.close ?? "";
+  const notice = filing?.notice ?? "";
   useEffect(() => {
-    if (!ready || drawn.current) return;
-    drawn.current = true;
-    post({ type: "artifact:render", html: artifact.html, css: artifact.css, dark: isDark(), lang: artifact.lang, hostTitle, filing });
-  }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!ready) return;
+    renderKeyRef.current = renderKey;
+    post({
+      type: "artifact:render",
+      html: artifact.html,
+      css: artifact.css,
+      dark: isDark(),
+      lang: artifact.lang,
+      hostTitle,
+      filing: byline || closeLabel ? { byline, close: closeLabel, ...(notice ? { notice } : {}) } : undefined,
+    });
+  }, [ready, renderKey, artifact.html, artifact.css, artifact.lang, hostTitle, byline, closeLabel, notice]);
   useEffect(() => {
     const observer = new MutationObserver(() => post({ type: "artifact:theme", dark: isDark() }));
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     return () => observer.disconnect();
   }, []);
   return <iframe ref={frame} className="artifact-frame" src={`/artifact-frame?theme=${initialDark ? "dark" : "light"}`} sandbox="allow-scripts" title={artifact.title}
-    data-artifact-frame="" data-artifact-hash={artifact.hash} data-rendered={rendered ? "" : undefined} style={{ height }}
-    onLoad={() => { if (!drawn.current) post({ type: "artifact:ping" }); }} />;
+    data-artifact-frame="" data-artifact-hash={artifact.hash} data-rendered={renderedKey === renderKey ? "" : undefined} style={{ height }}
+    onLoad={() => { if (!ready) post({ type: "artifact:ping" }); }} />;
 }

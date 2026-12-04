@@ -11,7 +11,9 @@ const post = (message: ArtifactFrameMessage) => window.parent.postMessage(messag
 const ELEMENTS = new Set<string>([...ARTIFACT_ELEMENTS, "article", "section"]);
 // The harness draws charts as SVG with their own <style>; only inside figure[data-chart] are these allowed.
 const SVG = new Set(["svg", "g", "path", "rect", "line", "polyline", "polygon", "circle", "text", "tspan", "title", "defs", "lineargradient", "stop", "clippath", "desc", "style"]);
-let rendered = false;
+let renderSeq = 0;
+let clickWired = false;
+let resizeObserver: ResizeObserver | null = null;
 
 /** Removes anything the specification does not allow; the server checked the same, so this only guards the sandbox. */
 function sanitize(root: Element) {
@@ -167,13 +169,17 @@ function progress(root: Element) {
 }
 
 function render(m: Extract<ArtifactFrameMessage, { type: "artifact:render" }>) {
+  const seq = ++renderSeq;
   document.documentElement.lang = m.lang.replace(/[^a-zA-Z-]/g, "") || "en";
   document.documentElement.classList.toggle("dark", m.dark);
   document.documentElement.classList.toggle("light", !m.dark);
-  const style = document.createElement("style");
-  style.id = "artifact-css";
+  let style = document.getElementById("artifact-css") as HTMLStyleElement | null;
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "artifact-css";
+    document.head.appendChild(style);
+  }
   style.textContent = m.css;
-  document.head.appendChild(style);
   const holder = document.createElement("div");
   holder.innerHTML = m.html;
   sanitize(holder);
@@ -201,19 +207,34 @@ function render(m: Extract<ArtifactFrameMessage, { type: "artifact:render" }>) {
     root.insertBefore(toolbar, root.firstChild);
   }
   tabs(root); disclosures(root); tooltips(root); carousels(root); tables(root); progress(root);
-  root.addEventListener("click", e => {
-    const link = (e.target as Element).closest("a[href]");
-    if (!link) return;
-    e.preventDefault();
-    post({ type: "artifact:link", href: (link as HTMLAnchorElement).href });
-  });
-  new ResizeObserver(() => post({ type: "artifact:size", height: height() })).observe(document.documentElement);
-  rendered = true;
-  // Fonts and the charts settle before the first height is reported. A frame below the fold gets no animation frames
-  // (the browser pauses them in off-screen cross-origin frames), so a timer reports too; the first one counts.
+  if (!clickWired) {
+    clickWired = true;
+    root.addEventListener("click", e => {
+      const link = (e.target as Element).closest("a[href]");
+      if (!link) return;
+      e.preventDefault();
+      post({ type: "artifact:link", href: (link as HTMLAnchorElement).href });
+    });
+  }
+  if (!resizeObserver) {
+    resizeObserver = new ResizeObserver(() => post({ type: "artifact:size", height: height() }));
+    resizeObserver.observe(document.documentElement);
+  }
+  // Emit initial rendered height immediately after layout so the stage does not block on webfont completion;
+  // follow up with a size adjustment once fonts finish loading.
   let reported = false;
-  const report = () => { if (reported) return; reported = true; post({ type: "artifact:rendered", height: height() }); };
-  void document.fonts.ready.then(() => { requestAnimationFrame(report); setTimeout(report, 120); });
+  const reportInitial = () => {
+    if (reported || seq !== renderSeq) return;
+    reported = true;
+    post({ type: "artifact:rendered", height: height() });
+  };
+  requestAnimationFrame(reportInitial);
+  setTimeout(reportInitial, 60);
+  void document.fonts.ready.then(() => {
+    if (seq !== renderSeq) return;
+    if (!reported) reportInitial();
+    else post({ type: "artifact:size", height: height() });
+  });
 }
 
 const initialTheme = new URLSearchParams(location.search).get("theme");
@@ -225,8 +246,8 @@ if (initialTheme === "light" || initialTheme === "dark") {
 window.addEventListener("message", (event: MessageEvent<ArtifactFrameMessage>) => {
   if (event.source !== window.parent || !event.data || typeof event.data !== "object") return;
   const m = event.data;
-  if (m.type === "artifact:ping" && !rendered) post({ type: "artifact:ready" });
-  if (m.type === "artifact:render" && !rendered) render(m);
+  if (m.type === "artifact:ping") post({ type: "artifact:ready" });
+  if (m.type === "artifact:render") render(m);
   if (m.type === "artifact:theme") { document.documentElement.classList.toggle("dark", m.dark); document.documentElement.classList.toggle("light", !m.dark); }
 });
 post({ type: "artifact:ready" });

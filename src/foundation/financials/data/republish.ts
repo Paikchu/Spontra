@@ -73,7 +73,7 @@ export async function republishStoredFinancials(db: D1Database, target: {ticker:
     db.prepare('SELECT DISTINCT ticker FROM sec_filings WHERE cik=?').bind(target.cik).all<{ticker:string}>(),
     db.prepare('SELECT DISTINCT ticker FROM financial_complete_versions WHERE cik=?').bind(target.cik).all<{ticker:string}>(),
     db.prepare(`SELECT substr(cache_key,length('admin:financial-issuer:')+1) ticker FROM sec_cache
-      WHERE cache_key LIKE 'admin:financial-issuer:%' AND json_valid(payload) AND json_extract(payload,'$.cik')=?`).bind(target.cik).all<{ticker:string}>(),
+      WHERE cache_key >= 'admin:financial-issuer:' AND cache_key < 'admin:financial-issuer;' AND json_valid(payload) AND json_extract(payload,'$.cik')=?`).bind(target.cik).all<{ticker:string}>(),
   ]);
   const tickers = [...new Set([target.ticker,flow.ticker,...tickerSources.flatMap(source=>source.results.map(row=>row.ticker))])];
   const owns = `EXISTS(SELECT 1 FROM financial_maintenance_tasks WHERE task_id=? AND lease_token=? AND status='running' AND lease_until>?)`;

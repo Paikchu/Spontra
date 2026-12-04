@@ -230,7 +230,21 @@ async function startTranslation(request: Request, env: AnalysisEnv, db: D1Databa
   return json({ requestId, status: "queued", reused: written[0]!.meta.changes === 0 } satisfies TranslationStarted, 202);
 }
 
-async function readValuationTriggerStatus(env: AnalysisEnv, db: D1Database, ticker: string, nowMs: number): Promise<ValuationTriggerStatus> {
+type PublishedValuationMetaRow = {
+  version_id: string | null;
+  last_fingerprint: string | null;
+  methodVersion: string | null;
+  calculatorVersion: string | null;
+  financialPeriodEnd: string | null;
+};
+
+async function readValuationTriggerStatus(
+  env: AnalysisEnv,
+  db: D1Database,
+  ticker: string,
+  nowMs: number,
+  options: { checkFingerprint?: boolean } = {},
+): Promise<ValuationTriggerStatus> {
   const now = new Date(nowMs);
   const taskEnabled = enabled(env, "valuation", ticker);
   const autoEnabled = automatic(env, "valuation", ticker);
@@ -240,22 +254,37 @@ async function readValuationTriggerStatus(env: AnalysisEnv, db: D1Database, tick
   const timing = TASKS.valuation;
   const debounceSeconds = Math.round(timing.debounceMs / 1000);
   const maxWaitSeconds = Math.round(timing.maxWaitMs / 1000);
+  const checkFingerprint = options.checkFingerprint === true;
 
-  const valuationStore = new ValuationStore(db);
-  const [pauses, unsettledTasks, dueRow, inputs, current, publishedFingerprint, input] = await Promise.all([
+  const [pauses, unsettledTasks, dueRow, inputs, publishedMeta, input] = await Promise.all([
     scheduledAnalysisPauses(db).catch(() => null),
     unsettledValuationBelow(env, ticker, now).catch(() => [] as string[]),
     db.prepare("SELECT due_at FROM pipeline_due WHERE ticker = ? AND task = 'valuation'").bind(ticker).first<{ due_at: string }>().catch(() => null),
     readValuationCompanyInputs(db, ticker).catch(() => ({ ticker, peers: null, targets: null, reassess: false, updatedAt: null, fiscalYearEndMonth: null })),
-    valuationStore.current(ticker).catch(() => null),
-    valuationStore.publishedFingerprint(ticker).catch(() => null),
-    buildValuationInput(env, ticker, now.toISOString()).catch(() => null),
+    db.prepare(`SELECT c.version_id, c.last_fingerprint,
+        v.method_version AS methodVersion, v.calculator_version AS calculatorVersion,
+        json_extract(v.payload_json, '$.financialPeriodEnd') AS financialPeriodEnd
+      FROM valuation_current c
+      LEFT JOIN valuation_versions v ON v.version_id = c.version_id AND v.ticker = c.ticker
+      WHERE c.ticker = ?`)
+      .bind(ticker)
+      .first<PublishedValuationMetaRow>()
+      .catch(() => null),
+    checkFingerprint ? buildValuationInput(env, ticker, now.toISOString()).catch(() => null) : Promise.resolve(null),
   ]);
   const scheduledPaused = pauses ? pauses.at(ticker) !== null : false;
-  const published = current?.version_id ? await valuationStore.version(ticker, current.version_id).catch(() => null) : null;
+  const publishedFingerprint = publishedMeta?.last_fingerprint ?? null;
+  const publishedSummary = publishedMeta?.version_id && publishedMeta.methodVersion && publishedMeta.calculatorVersion && publishedMeta.financialPeriodEnd
+    ? { methodVersion: publishedMeta.methodVersion, calculatorVersion: publishedMeta.calculatorVersion, financialPeriodEnd: publishedMeta.financialPeriodEnd }
+    : null;
+  const currentPeriodEnd = checkFingerprint ? (input?.financialPeriodEnd ?? null) : (publishedSummary?.financialPeriodEnd ?? null);
   const currentFingerprint = input ? await runFingerprint(input.fingerprint) : null;
-  const fingerprintChanged = Boolean(currentFingerprint && currentFingerprint !== publishedFingerprint);
-  const held = input ? methodChangeHeldBack(inputs.reassess, published, { methodVersion: VALUATION_VERSION, calculatorVersion: CALCULATOR_VERSION, financialPeriodEnd: input.financialPeriodEnd }, ticker) : null;
+  const fingerprintChanged = checkFingerprint
+    ? Boolean(currentFingerprint && currentFingerprint !== publishedFingerprint)
+    : Boolean(dueRow?.due_at);
+  const held = currentPeriodEnd
+    ? methodChangeHeldBack(inputs.reassess, publishedSummary, { methodVersion: VALUATION_VERSION, calculatorVersion: CALCULATOR_VERSION, financialPeriodEnd: currentPeriodEnd }, ticker)
+    : null;
 
   let nextAutoOutcome: ValuationTriggerOutcome;
   let nextAutoReason: string;
@@ -268,9 +297,12 @@ async function readValuationTriggerStatus(env: AnalysisEnv, db: D1Database, tick
   } else if (unsettledTasks.length > 0) {
     nextAutoOutcome = "waiting_lower_layers";
     nextAutoReason = `等待下层任务稳定后再评估：${unsettledTasks.join("、")}。`;
-  } else if (!input) {
+  } else if (checkFingerprint && !input) {
     nextAutoOutcome = "missing_input";
     nextAutoReason = "暂缺少完整的财务基期或 SEC 事实抽取，等待下层数据就绪。";
+  } else if (!checkFingerprint && !publishedMeta?.version_id && !dueRow?.due_at) {
+    nextAutoOutcome = "missing_input";
+    nextAutoReason = "暂无已发布的估值基线；可点击「检查实时输入指纹」确认上游输入是否就绪。";
   } else if (held) {
     nextAutoOutcome = "held_back_method_change";
     nextAutoReason = "仅估值方法或计算器版本升级而财报期未变，且未勾选「方法更新时自动重估」，保留当前已发布报告。";
@@ -281,7 +313,9 @@ async function readValuationTriggerStatus(env: AnalysisEnv, db: D1Database, tick
       : "上游输入指纹已变化，下次事件或 10 分钟调度扫过时将自动启动重估。";
   } else {
     nextAutoOutcome = "up_to_date";
-    nextAutoReason = "当前发布版本的输入指纹与方法版本均已最新，无需重估（股价变动仅实时重算估值区间对比）。";
+    nextAutoReason = checkFingerprint
+      ? "当前发布版本的输入指纹与方法版本均已最新，无需重估（股价变动仅实时重算估值区间对比）。"
+      : "当前暂无排队的重估触发；如需实时比对上游输入指纹，可点击「检查实时输入指纹」。";
   }
 
   return {
@@ -291,10 +325,10 @@ async function readValuationTriggerStatus(env: AnalysisEnv, db: D1Database, tick
     reassessOnMethodChange: inputs.reassess,
     methodVersion: VALUATION_VERSION,
     calculatorVersion: CALCULATOR_VERSION,
-    publishedMethodVersion: published?.methodVersion ?? null,
-    publishedCalculatorVersion: published?.calculatorVersion ?? null,
-    currentPeriodEnd: input?.financialPeriodEnd ?? null,
-    publishedPeriodEnd: published?.financialPeriodEnd ?? null,
+    publishedMethodVersion: publishedSummary?.methodVersion ?? null,
+    publishedCalculatorVersion: publishedSummary?.calculatorVersion ?? null,
+    currentPeriodEnd,
+    publishedPeriodEnd: publishedSummary?.financialPeriodEnd ?? null,
     currentFingerprint,
     publishedFingerprint,
     fingerprintChanged,
@@ -339,10 +373,32 @@ export async function handleAiRunsAdminRequest(request: Request, env: AnalysisEn
     const [, ticker, kindName, action, versionId] = match;
     const kind = kindName as AiRunKind;
     if (!tickers.includes(ticker!)) return json({ error: "该公司不在 AI 分析范围内。" }, 404);
+    const reqUrl = new URL(request.url);
+    const mode = reqUrl.searchParams.get("mode");
+    const checkFingerprint = reqUrl.searchParams.get("checkFingerprint") === "1";
     const store = new AiRunStore(db);
 
     if (action === "runs" && request.method === "POST") return start(env, db, kind, ticker!, await request.json() as Record<string, unknown>, now);
     if (request.method !== "GET" || action === "runs") return json({ error: "Not found" }, 404);
+
+    if (kind === "valuation" && mode === "trigger" && !versionId) {
+      const valuationTrigger = await readValuationTriggerStatus(env, db, ticker!, now, { checkFingerprint });
+      return json({
+        ticker: ticker!,
+        name: ticker!,
+        kind,
+        state: {
+          enabled: enabled(env, kind, ticker!),
+          blocked: blocked(env, kind, ticker!),
+          automatic: automatic(env, kind, ticker!),
+          current: null,
+          latestRun: null,
+        },
+        runs: [],
+        versions: [],
+        valuationTrigger,
+      } satisfies AiCompanyDetail);
+    }
 
     const current = await currentPublication(db, kind, ticker!).catch(() => null);
     if (versionId) {
@@ -352,17 +408,19 @@ export async function handleAiRunsAdminRequest(request: Request, env: AnalysisEn
       if (!stored) return json({ error: "版本不存在。" }, 404);
       return json({ kind, ticker: ticker!, version: { id: versionId, savedAt: stored.savedAt, summary: stored.summary, current: false }, publication: stored.publication } satisfies AiVersionDetail);
     }
-    const [runs, spent, valuationTrigger] = await Promise.all([
-      settle(env, store, await store.runs(kind, ticker!), now),
+    const [runs, spent, valuationTrigger, named, historicalVersions] = await Promise.all([
+      store.runs(kind, ticker!).then(rawRuns => settle(env, store, rawRuns, now)),
       usage(db, kind, ticker!, now),
-      kind === "valuation" ? readValuationTriggerStatus(env, db, ticker!, now) : Promise.resolve(undefined),
+      kind === "valuation" ? readValuationTriggerStatus(env, db, ticker!, now, { checkFingerprint }) : Promise.resolve(undefined),
+      securities(db),
+      store.versions(kind, ticker!),
     ]);
     const head = currentVersion(kind, current);
     // History starts with the first publication saved after versions were kept; the one served now is always listed.
-    const versions = [...(head ? [head] : []), ...(await store.versions(kind, ticker!)).filter(v => v.id !== head?.id)];
+    const versions = [...(head ? [head] : []), ...historicalVersions.filter(v => v.id !== head?.id)];
     const latestRun = runs[0] ? { runId: runs[0].runId, status: runs[0].status, stage: runs[0].stage, trigger: runs[0].trigger, startedAt: runs[0].startedAt, updatedAt: runs[0].updatedAt } : null;
     return json({
-      ticker: ticker!, name: (await securities(db))(ticker!)?.name ?? ticker!, kind,
+      ticker: ticker!, name: named(ticker!)?.name ?? ticker!, kind,
       state: { enabled: enabled(env, kind, ticker!), blocked: blocked(env, kind, ticker!), automatic: automatic(env, kind, ticker!), current: head, latestRun },
       runs, versions,
       ...(spent ? { usage: spent } : {}),

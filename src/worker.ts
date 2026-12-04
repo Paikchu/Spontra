@@ -1,31 +1,9 @@
 import { handleProfileRequest, handlePublicGatewayRequest as handlePublicSiteRequest, isPublicSitePath } from "./interface/index.ts";
 import { PROFILE_HOST } from "./lib/site.ts";
-import { handlePublicResearchAdminRequest } from "./api/admin/public-research.ts";
-import { handleCapitalFlowAdminRequest } from "./api/admin/capital-flow.ts";
-import { handleMacroAdminRequest } from "./api/admin/macro.ts";
-import { refreshCapitalFlowTelemetryAndSchedule } from "./agents/market/capital-flow/index.ts";
-import { refreshMacroTelemetryAndSchedule } from "./agents/market/macro/index.ts";
-import { refreshValuationQuotes } from "./agents/company/valuation/index.ts";
-import { handleAiModelsAdminRequest } from "./api/admin/ai-models.ts";
 import { companyPolicyEnvironment } from "./foundation/financials/data/company-policy.ts";
-import { handleTranscriptAdminRequest } from "./api/admin/transcripts.ts";
-import { handleBusinessMapAdminRequest } from "./api/admin/business-map.ts";
-import { handleAiRunsAdminRequest } from "./api/admin/ai-runs.ts";
-import { handleLibraryAdminRequest } from "./api/admin/library.ts";
-import { authenticateAdmin } from "./api/admin/auth.ts";
 import { handleAdminGatewayRequest, serveAdminSpa } from "./api/admin/gateway.ts";
-import { handleMaterialAcceptance } from "./api/admin/material-acceptance.ts";
-import { handlePipelineAdminRequest } from "./api/admin/pipeline.ts";
-import { flushOutbox } from "./pipeline/outbox.ts";
-import { handlePipelineQueue, pipelineEntry } from "./pipeline/consumer.ts";
-import { handleSecAnalysisRequest } from "./core.ts";
-import { runSecDiscovery } from "./pipeline/discovery.ts";
-import { handleBusinessFlowRefresh } from "./agents/company/earnings/index.ts";
-import { handleFundamentalsRefreshRequest } from "./foundation/financials/fundamentals-refresh.ts";
+import { d1SessionBookmark, withD1PrimarySession, withD1ReadSession } from "./lib/d1-session.ts";
 import type { AnalysisEnv } from "./operations.ts";
-import { handleReportAdminRequest } from "./api/admin/reports.ts";
-import { handleFinancialAdminRequest } from "./api/admin/financials.ts";
-import { handleTraceAdminRequest } from "./api/admin/traces.ts";
 
 /**
  * Liveness only: is this Worker running. It deliberately reports no dependency state, so a probe
@@ -56,28 +34,70 @@ function readyResponse(env: AnalysisEnv): Response {
   });
 }
 
+function attachMutationBookmark(response: Response, request: Request, db?: D1Database): Response {
+  if (request.method === "GET" || request.method === "HEAD") return response;
+  const bookmark = d1SessionBookmark(db);
+  if (!bookmark) return response;
+  const next = new Response(response.body, response);
+  next.headers.set("x-d1-bookmark", bookmark);
+  return next;
+}
+
 async function dispatchBackendAdmin(request: Request, env: AnalysisEnv): Promise<Response> {
   const path = new URL(request.url).pathname;
+  const isRead = request.method === "GET" || request.method === "HEAD";
+  env = isRead ? withD1ReadSession(env, request) : withD1PrimarySession(env, request);
+  if (path === "/admin/traces" || path.startsWith("/admin/traces/")) {
+    const { handleTraceAdminRequest } = await import("./api/admin/traces.ts");
+    return handleTraceAdminRequest(request, env);
+  }
   // The admin's whitelist and AI switch override the deployment's company lists for everything below.
   env = await companyPolicyEnvironment(env);
+  let response: Response;
   if (path.startsWith("/admin/material-acceptance/")) {
+    const [{ authenticateAdmin }, { handleMaterialAcceptance }] = await Promise.all([
+      import("./api/admin/auth.ts"),
+      import("./api/admin/material-acceptance.ts"),
+    ]);
     if (!await authenticateAdmin(request, env.REPORT_ADMIN_PASSWORD)) return Response.json({ error: "Unauthorized" }, { status: 401 });
     const url = new URL(request.url);
     url.pathname = path.replace("/admin/material-acceptance/", "/acceptance/");
-    return handleMaterialAcceptance(new Request(url, request), env);
+    response = await handleMaterialAcceptance(new Request(url, request), env);
+  } else if (path === "/admin/public-research" || path.startsWith("/admin/public-research/")) {
+    const { handlePublicResearchAdminRequest } = await import("./api/admin/public-research.ts");
+    response = await handlePublicResearchAdminRequest(request, env);
+  } else if (path === "/admin/capital-flow" || path.startsWith("/admin/capital-flow/")) {
+    const { handleCapitalFlowAdminRequest } = await import("./api/admin/capital-flow.ts");
+    response = await handleCapitalFlowAdminRequest(request, env);
+  } else if (path === "/admin/macro" || path.startsWith("/admin/macro/")) {
+    const { handleMacroAdminRequest } = await import("./api/admin/macro.ts");
+    response = await handleMacroAdminRequest(request, env);
+  } else if (path.startsWith("/admin/business-map/")) {
+    const { handleBusinessMapAdminRequest } = await import("./api/admin/business-map.ts");
+    response = await handleBusinessMapAdminRequest(request, env);
+  } else if (path === "/admin/ai/models" || path.startsWith("/admin/ai/models/") || path === "/admin/ai/endpoints" || path.startsWith("/admin/ai/endpoints/")) {
+    const { handleAiModelsAdminRequest } = await import("./api/admin/ai-models.ts");
+    response = await handleAiModelsAdminRequest(request, env);
+  } else if (path.startsWith("/admin/ai/")) {
+    const { handleAiRunsAdminRequest } = await import("./api/admin/ai-runs.ts");
+    response = await handleAiRunsAdminRequest(request, env);
+  } else if (path === "/admin/library" || path.startsWith("/admin/library/")) {
+    const { handleLibraryAdminRequest } = await import("./api/admin/library.ts");
+    response = await handleLibraryAdminRequest(request, env);
+  } else if (path === "/admin/pipeline" || path.startsWith("/admin/pipeline/")) {
+    const { handlePipelineAdminRequest } = await import("./api/admin/pipeline.ts");
+    response = await handlePipelineAdminRequest(request, env);
+  } else if (path === "/admin/financials" || path.startsWith("/admin/financials/")) {
+    const { handleFinancialAdminRequest } = await import("./api/admin/financials.ts");
+    response = await handleFinancialAdminRequest(request, env);
+  } else if (path === "/admin/transcripts" || path.startsWith("/admin/transcripts/")) {
+    const { handleTranscriptAdminRequest } = await import("./api/admin/transcripts.ts");
+    response = await handleTranscriptAdminRequest(request, env);
+  } else {
+    const { handleReportAdminRequest } = await import("./api/admin/reports.ts");
+    response = await handleReportAdminRequest(request, env);
   }
-  if (path === "/admin/public-research" || path.startsWith("/admin/public-research/")) return handlePublicResearchAdminRequest(request, env);
-  if (path === "/admin/capital-flow" || path.startsWith("/admin/capital-flow/")) return handleCapitalFlowAdminRequest(request, env);
-  if (path === "/admin/macro" || path.startsWith("/admin/macro/")) return handleMacroAdminRequest(request, env);
-  if (path.startsWith("/admin/business-map/")) return handleBusinessMapAdminRequest(request, env);
-  if (path === "/admin/ai/models" || path.startsWith("/admin/ai/models/") || path === "/admin/ai/endpoints" || path.startsWith("/admin/ai/endpoints/")) return handleAiModelsAdminRequest(request, env);
-  if (path.startsWith("/admin/ai/")) return handleAiRunsAdminRequest(request, env);
-  if (path === "/admin/library" || path.startsWith("/admin/library/")) return handleLibraryAdminRequest(request, env);
-  if (path === "/admin/pipeline" || path.startsWith("/admin/pipeline/")) return handlePipelineAdminRequest(request, env);
-  if (path === "/admin/financials" || path.startsWith("/admin/financials/")) return handleFinancialAdminRequest(request, env);
-  if (path === "/admin/transcripts" || path.startsWith("/admin/transcripts/")) return handleTranscriptAdminRequest(request, env);
-  if (path === "/admin/traces" || path.startsWith("/admin/traces/")) return handleTraceAdminRequest(request, env);
-  return handleReportAdminRequest(request, env);
+  return attachMutationBookmark(response, request, env.DB);
 }
 
 const isHtmlNavigation = (request: Request) =>
@@ -95,9 +115,13 @@ const worker = {
 
     // 1. Public headless iOS read API (`/api/business/v1/*`), signed report preview, and static assets.
     if (isPublicSitePath(path)) {
+      const siteEnv = request.method === "GET" || request.method === "HEAD"
+        ? withD1ReadSession(env, request)
+        : withD1PrimarySession(env, request);
       const siteCtx = { waitUntil: (promise: Promise<unknown>) => { ctx?.waitUntil(promise); } };
       const cache = typeof caches === "undefined" ? undefined : (caches as CacheStorage & { default: Cache }).default;
-      return handlePublicSiteRequest(request, env, siteCtx, undefined, cache);
+      const response = await handlePublicSiteRequest(request, siteEnv, siteCtx, undefined, cache);
+      return attachMutationBookmark(response, request, siteEnv.DB);
     }
 
     // 2. Browser Admin API (`/api/admin/*`, requires Cloudflare Access in production).
@@ -122,14 +146,17 @@ const worker = {
 
     // 6. Control and refresh routes.
     if (path.startsWith("/sec-financials/refresh/")) {
+      const { handleBusinessFlowRefresh } = await import("./agents/company/earnings/index.ts");
       return handleBusinessFlowRefresh(request, await companyPolicyEnvironment(env));
     }
     if (path.startsWith("/fundamentals/refresh/")) {
+      const { handleFundamentalsRefreshRequest } = await import("./foundation/financials/fundamentals-refresh.ts");
       return handleFundamentalsRefreshRequest(request, await companyPolicyEnvironment(env));
     }
     if (request.method !== "POST") {
       return new Response("Not found", { status: 404 });
     }
+    const { handleSecAnalysisRequest } = await import("./core.ts");
     return handleSecAnalysisRequest(request, await companyPolicyEnvironment(env));
   },
 
@@ -140,6 +167,21 @@ const worker = {
    */
   async scheduled(_controller: ScheduledController, env: AnalysisEnv) {
     env = await companyPolicyEnvironment(env);
+    const [
+      { pipelineEntry },
+      { runSecDiscovery },
+      { refreshValuationQuotes },
+      { refreshCapitalFlowTelemetryAndSchedule },
+      { refreshMacroTelemetryAndSchedule },
+      { flushOutbox },
+    ] = await Promise.all([
+      import("./pipeline/consumer.ts"),
+      import("./pipeline/discovery.ts"),
+      import("./agents/company/valuation/index.ts"),
+      import("./agents/market/capital-flow/index.ts"),
+      import("./agents/market/macro/index.ts"),
+      import("./pipeline/outbox.ts"),
+    ]);
     await pipelineEntry(env);
     try {
       console.log(JSON.stringify({ event: "sec-discovery", ...await runSecDiscovery(env) }));
@@ -152,12 +194,13 @@ const worker = {
       try { console.log(JSON.stringify({ event: "macro-telemetry", ...await refreshMacroTelemetryAndSchedule(env) })); }
       catch (error) { console.error(JSON.stringify({ event: "macro-telemetry", error: error instanceof Error ? error.message : String(error) })); }
       // Filings just discovered go out now rather than at the next invocation.
-      await flushOutbox(env).catch((error:unknown)=>console.error(JSON.stringify({event:"pipeline-outbox",error:error instanceof Error?error.message:String(error)})));
+      await flushOutbox(env).catch((error: unknown) => console.error(JSON.stringify({ event: "pipeline-outbox", error: error instanceof Error ? error.message : String(error) })));
     }
   },
 
   /** The events, tasks and dead-letter queues of the event-driven pipeline. */
   async queue(batch: MessageBatch<unknown>, env: AnalysisEnv) {
+    const { handlePipelineQueue } = await import("./pipeline/consumer.ts");
     await handlePipelineQueue(batch, await companyPolicyEnvironment(env));
   },
 } satisfies ExportedHandler<AnalysisEnv>;

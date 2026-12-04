@@ -8,6 +8,10 @@ export type SecCacheRecord<T> = {
 /**
  * Shared D1 key-value cache (`sec_cache`) used across foundation and agent layers.
  */
+export function cacheKeyPrefixRange(prefix: string): [string, string] {
+  return [prefix, `${prefix}\uffff`];
+}
+
 export class D1CacheStore {
   private readonly database: D1Like;
 

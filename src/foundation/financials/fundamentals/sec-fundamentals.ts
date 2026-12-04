@@ -36,7 +36,7 @@ export async function getSecFundamentals(database: D1Like, query: FundamentalApi
       (SELECT cik FROM financial_collection_jobs WHERE ticker=? ORDER BY generation DESC LIMIT 1),
       (SELECT v.cik FROM financial_complete_current c JOIN financial_complete_versions v ON v.version_id=c.version_id WHERE v.ticker=? LIMIT 1),
       (SELECT json_extract(payload,'$.cik') FROM sec_cache WHERE cache_key='admin:financial-issuer:'||? AND json_valid(payload)),
-      (SELECT substr(cache_key,length('sec:revenue-history:v1:')+1) FROM sec_cache WHERE cache_key LIKE 'sec:revenue-history:v1:%' AND json_valid(payload) AND json_extract(payload,'$.ticker')=? LIMIT 1)
+      (SELECT substr(cache_key,length('sec:revenue-history:v1:')+1) FROM sec_cache WHERE cache_key >= 'sec:revenue-history:v1:' AND cache_key < 'sec:revenue-history:v1;' AND json_valid(payload) AND json_extract(payload,'$.ticker')=? LIMIT 1)
     ) cik`).bind(query.ticker,query.ticker,query.ticker,query.ticker).first<{cik:string}>();
   const revenueHistory = issuer?.cik ? historyForIssuer((await repository.getCache(historyKey(issuer.cik)))?.payload, issuer.cik, query.ticker) : null;
   if (cached) return buildSecFundamentals(cached.payload, query, cached.fetchedAt, new Date(), revenueHistory?.quarters);

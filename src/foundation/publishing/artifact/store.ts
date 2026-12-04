@@ -130,28 +130,99 @@ export async function readArtifactVersion(env: ArtifactStoreEnv, id: string, ver
   return object ? { ...JSON.parse(await object.text()) as Stored, createdAt: row!.created_at } : null;
 }
 
+type JoinedArtifactRow = {
+  version: number;
+  r2_key: string;
+  hash: string;
+  published_at: string;
+  tr_status: ArtifactTranslationRow["status"] | null;
+  tr_completed: number | null;
+  tr_total: number | null;
+  tr_r2_key: string | null;
+  tr_hash: string | null;
+  tr_updated_at: string | null;
+  tr_published_r2_key: string | null;
+  tr_published_hash: string | null;
+  tr_published_at: string | null;
+};
+
+async function resolveJoinedArtifact(
+  env: ArtifactStoreEnv,
+  id: string,
+  row: JoinedArtifactRow,
+  locale?: Locale | null,
+  options: { requirePublicationProof?: boolean; enricher?: ArtifactEnricher; ticker?: string; kind?: ArtifactKind; subject?: string } = {},
+): Promise<PublishedArtifact | null> {
+  if (locale === "zh-CN") {
+    const publishedKey = row.tr_published_r2_key ?? (row.tr_status === "ready" ? row.tr_r2_key : null);
+    const publishedAt = row.tr_published_at ?? (row.tr_status === "ready" ? row.tr_updated_at : null);
+    const expectedHash = row.tr_published_hash ?? row.tr_hash;
+    if (publishedKey && publishedAt && expectedHash) {
+      const object = await env.SEC_FILINGS.get(publishedKey);
+      if (object) {
+        const edition = JSON.parse(await object.text()) as Stored;
+        const doc = edition.document;
+        const identityOk = doc?.lang === "zh-CN"
+          && doc.version === row.version
+          && (!options.ticker || doc.ticker === options.ticker)
+          && (!options.kind || doc.kind === options.kind)
+          && (!options.subject || doc.subject === options.subject)
+          && edition.hash === expectedHash
+          && await sha256(`${edition.html}\n${edition.css}`) === expectedHash;
+        if (identityOk) {
+          const translation: NonNullable<PublishedArtifact["translation"]> = row.tr_status === "ready"
+            ? { locale: "zh-CN", status: "ready" }
+            : { locale: "zh-CN", status: row.tr_status ?? "pending", completed: row.tr_completed ?? 0, total: row.tr_total ?? 0 };
+          const artifact: PublishedArtifact = { ...toPublished(id, edition, publishedAt), sourceHash: row.hash, translation };
+          await options.enricher?.enrichPublished?.(env, id, { ...edition, hash: row.hash }, artifact);
+          return artifact;
+        }
+      }
+    }
+  }
+  const object = await env.SEC_FILINGS.get(row.r2_key);
+  if (!object) return null;
+  const stored = JSON.parse(await object.text()) as Stored;
+  if (options.requirePublicationProof && (stored.hash !== row.hash || await sha256(`${stored.html}\n${stored.css}`) !== row.hash)) {
+    return null;
+  }
+  return localizedEdition(env, id, stored, row.published_at, locale, options.enricher);
+}
+
 /** The published artifact for a subject, as the map reads it. */
 export async function readPublishedArtifact(env: ArtifactStoreEnv, kind: ArtifactKind, ticker: string, subject: string, locale?: Locale | null, enricher?: ArtifactEnricher): Promise<PublishedArtifact | null> {
   const id = artifactId(kind, ticker, subject);
-  const row = await env.DB!.prepare("SELECT published_version, published_at FROM analysis_artifacts WHERE artifact_id = ? AND published_version IS NOT NULL").bind(id).first<{ published_version: number; published_at: string }>().catch(() => null);
+  const row = await env.DB!.prepare(`SELECT v.version, v.r2_key, v.hash, a.published_at,
+      t.status AS tr_status, t.completed AS tr_completed, t.total AS tr_total,
+      t.r2_key AS tr_r2_key, t.hash AS tr_hash, t.updated_at AS tr_updated_at,
+      t.published_r2_key AS tr_published_r2_key, t.published_hash AS tr_published_hash, t.published_at AS tr_published_at
+    FROM analysis_artifacts a
+    JOIN analysis_artifact_versions v ON v.artifact_id = a.artifact_id AND v.version = a.published_version
+    LEFT JOIN analysis_artifact_translations t
+      ON t.artifact_id = v.artifact_id AND t.source_version = v.version AND t.source_hash = v.hash AND t.locale = 'zh-CN'
+    WHERE a.artifact_id = ? AND a.published_version IS NOT NULL`)
+    .bind(id).first<JoinedArtifactRow>().catch(() => null);
   if (!row) return null;
-  const stored = await readArtifactVersion(env, id, row.published_version);
-  if (!stored) return null;
-  return localizedEdition(env, id, stored, row.published_at, locale, enricher);
+  return resolveJoinedArtifact(env, id, row, locale, { enricher, ticker, kind, subject });
 }
 
 /** A reader's saved report keeps the exact source edition even after its current publication changes. */
 export async function readArtifactEdition(env: ArtifactStoreEnv, id: string, version: number, locale?: Locale | null, options: { requirePublicationProof?: boolean; enricher?: ArtifactEnricher } = {}): Promise<PublishedArtifact | null> {
   const proof = options.requirePublicationProof ? ` AND ((a.published_version=v.version AND a.published_hash=v.hash) OR EXISTS(
     SELECT 1 FROM analysis_artifact_checks p WHERE p.artifact_id=v.artifact_id AND p.version=v.version AND p.stage='publication' AND json_extract(p.result,'$.hash')=v.hash))` : "";
-  const row = await env.DB!.prepare(`SELECT v.hash,COALESCE(CASE WHEN a.published_version = v.version THEN a.published_at END, v.created_at) published_at
-    FROM analysis_artifact_versions v JOIN analysis_artifacts a ON a.artifact_id = v.artifact_id
+  const row = await env.DB!.prepare(`SELECT v.version, v.r2_key, v.hash,
+      COALESCE(CASE WHEN a.published_version = v.version THEN a.published_at END, v.created_at) published_at,
+      t.status AS tr_status, t.completed AS tr_completed, t.total AS tr_total,
+      t.r2_key AS tr_r2_key, t.hash AS tr_hash, t.updated_at AS tr_updated_at,
+      t.published_r2_key AS tr_published_r2_key, t.published_hash AS tr_published_hash, t.published_at AS tr_published_at
+    FROM analysis_artifact_versions v
+    JOIN analysis_artifacts a ON a.artifact_id = v.artifact_id
+    LEFT JOIN analysis_artifact_translations t
+      ON t.artifact_id = v.artifact_id AND t.source_version = v.version AND t.source_hash = v.hash AND t.locale = 'zh-CN'
     WHERE v.artifact_id = ? AND v.version = ? AND v.status IN ('published','superseded')${proof}`)
-    .bind(id, version).first<{ hash: string; published_at: string }>();
+    .bind(id, version).first<JoinedArtifactRow>();
   if (!row) return null;
-  const stored = await readArtifactVersion(env, id, version);
-  if (!stored || stored.hash !== row.hash || options.requirePublicationProof && await sha256(`${stored.html}\n${stored.css}`) !== row.hash) return null;
-  return localizedEdition(env, id, stored, row.published_at, locale, options.enricher);
+  return resolveJoinedArtifact(env, id, row, locale, options);
 }
 
 /** Lists published and superseded artifact editions across candidate subjects for historical inspection. */

@@ -11,6 +11,7 @@ import {
 import { companyResearchDependencyStatus, type PublicResearchEnv } from "../../../agents/market/shared/index.ts";
 import { readYahooDailyBars } from "../../../foundation/financials/market/yahoo.ts";
 import type { LiveMarketDaily } from "../../../foundation/financials/market-daily-contract.ts";
+import type { Layer } from "../../../foundation/policy/features-contract.ts";
 import type { Locale } from "../../../lib/locale.ts";
 import type { InterfaceReadEnv, InterfaceResult } from "../../types.ts";
 import { isFeatureHidden, requireTicker, resolveCompanyLayers, translateResource } from "../access.ts";
@@ -19,11 +20,11 @@ export async function getRawValuation(
   env: InterfaceReadEnv,
   rawTicker: string,
   locale: Locale | null,
-  opts: { list?: boolean; versionId?: string; evidenceId?: string; before?: string; limit?: number } = {},
+  opts: { list?: boolean; versionId?: string; evidenceId?: string; before?: string; limit?: number; layers?: Record<Layer, boolean> } = {},
 ): Promise<InterfaceResult<Record<string, unknown>> | null> {
   const database = env.DB!;
   const ticker = requireTicker(rawTicker);
-  const layers = await resolveCompanyLayers(database, ticker);
+  const layers = opts.layers ?? await resolveCompanyLayers(database, ticker);
   if (!layers.map) return null;
   const off = await isFeatureHidden(database, ticker, layers, "valuation", rawTicker);
 
@@ -40,7 +41,7 @@ export async function getRawValuation(
           items,
           nextCursor: items.length === limit ? items[items.length - 1]!.versionId : null,
         },
-        cachePolicy: "no-store",
+        cachePolicy: "cacheable",
       };
     }
     if (opts.evidenceId) {
@@ -80,6 +81,7 @@ export async function getPublicValuation(
   subpath: string,
   params: URLSearchParams,
   locale: Locale | null,
+  layers?: Record<Layer, boolean>,
 ): Promise<InterfaceResult<Record<string, unknown>> | null> {
   const isList = subpath === "/valuation/versions";
   const versionMatch = /^\/valuation\/versions\/([0-9a-f]{8,64})(?:\/evidence\/(e[0-9a-f]{6,20}))?$/.exec(subpath);
@@ -89,6 +91,7 @@ export async function getPublicValuation(
     evidenceId: versionMatch?.[2],
     before: params.get("before") ?? undefined,
     limit: params.has("limit") ? Number(params.get("limit")) : undefined,
+    layers,
   });
   if (!raw) return null;
   const body = raw.payload;
@@ -138,7 +141,7 @@ export async function getPublicValuation(
             items: Array.isArray(body.items) ? body.items.slice(0, 50) : [],
             nextCursor: typeof body.nextCursor === "string" ? body.nextCursor : null,
           },
-          cachePolicy: "no-store",
+          cachePolicy: "cacheable",
         }
       : null;
   }

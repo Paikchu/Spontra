@@ -27,6 +27,7 @@ import type { AiCompanyDetail, ValuationTriggerOutcome, ValuationTriggerStatus }
 import { adminApi, AdminApiError } from "./admin-api";
 import { AdminDisclosure } from "./admin-disclosure";
 import { ArticleTracePanel } from "./article-trace";
+import { usePublicFeedCache } from "./public-feed-cache";
 import {
   BenchmarkPlaceholder,
   ReportSplitWorkspace,
@@ -134,27 +135,8 @@ const muted = "text-sm text-muted-foreground";
 const numFont = "tabular-nums";
 
 function usePublicFeed<T>(ticker: string, subpath: string, refreshKey = 0) {
-  const url = ticker ? `/api/business/v1/companies/${encodeURIComponent(ticker)}${subpath}` : "";
-  const [state, setState] = useState<{ url: string; data?: T; failure?: boolean }>();
-  useEffect(() => {
-    if (!url) return;
-    const ctrl = new AbortController();
-    void fetch(url, {
-      signal: ctrl.signal,
-      credentials: "same-origin",
-      cache: refreshKey > 0 ? "no-store" : "default",
-    })
-      .then(async res => {
-        if (!res.ok) throw new Error(String(res.status));
-        const data = await res.json() as T;
-        if (!ctrl.signal.aborted) setState({ url, data });
-      })
-      .catch(() => {
-        if (!ctrl.signal.aborted) setState({ url, failure: true });
-      });
-    return () => ctrl.abort();
-  }, [url, refreshKey]);
-  return state?.url === url ? state : undefined;
+  const url = ticker && subpath ? `/api/business/v1/companies/${encodeURIComponent(ticker)}${subpath}` : "";
+  return usePublicFeedCache<T>(url, refreshKey);
 }
 
 function fmtMoney(value: number | string | null | undefined, currency = "USD") {
@@ -448,7 +430,15 @@ function resolvedModelOf(val: ValuationResponse | undefined, report: ValuationPu
   return report.model;
 }
 
-function TriggerRequirementsPanel({ status }: { status: ValuationTriggerStatus }) {
+function TriggerRequirementsPanel({
+  status,
+  onCheckFingerprint,
+  checkingFingerprint = false,
+}: {
+  status: ValuationTriggerStatus;
+  onCheckFingerprint?: () => void;
+  checkingFingerprint?: boolean;
+}) {
   const outcome = TRIGGER_OUTCOME_META[status.nextAutoOutcome];
   const shortFp = (fp: string | null) => fp ? fp.slice(0, 10) : "—";
   const gates = [
@@ -480,7 +470,9 @@ function TriggerRequirementsPanel({ status }: { status: ValuationTriggerStatus }
     {
       label: "4. 输入指纹比对",
       ok: status.fingerprintChanged,
-      detail: `当前 ${shortFp(status.currentFingerprint)} · 已发布 ${shortFp(status.publishedFingerprint)}${status.fingerprintChanged ? "（已变更）" : "（一致）"}`,
+      detail: status.currentFingerprint
+        ? `当前 ${shortFp(status.currentFingerprint)} · 已发布 ${shortFp(status.publishedFingerprint)}${status.fingerprintChanged ? "（已变更）" : "（一致）"}`
+        : `已发布 ${shortFp(status.publishedFingerprint)} · ${status.fingerprintChanged ? "已排队待重估" : "按需检查实时输入"}`,
     },
   ];
   return (
@@ -489,6 +481,17 @@ function TriggerRequirementsPanel({ status }: { status: ValuationTriggerStatus }
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-semibold text-foreground">重估门禁</h3>
           <span className="val-badge" data-tone={outcome.tone}>{outcome.label}</span>
+          {onCheckFingerprint && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={checkingFingerprint}
+              onClick={onCheckFingerprint}
+            >
+              {checkingFingerprint ? "检查中…" : "检查实时输入指纹"}
+            </Button>
+          )}
         </div>
         <div className={`flex flex-wrap gap-3 text-xs text-muted-foreground ${numFont}`}>
           <span>版本 {status.methodVersion} / {status.calculatorVersion}</span>
@@ -521,6 +524,85 @@ function TriggerRequirementsPanel({ status }: { status: ValuationTriggerStatus }
         </p>
       </details>
     </section>
+  );
+}
+
+function LazyTriggerDisclosure({
+  ticker,
+  refreshKey,
+  onUnauthorized,
+  onAuthenticated,
+}: {
+  ticker: string;
+  refreshKey: number;
+  onUnauthorized?: () => void;
+  onAuthenticated?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [state, setState] = useState<{
+    key: string;
+    status?: ValuationTriggerStatus;
+    checking: boolean;
+    error?: string;
+  }>({ key: "", checking: false });
+  const callbacks = useRef({ onUnauthorized, onAuthenticated });
+  useEffect(() => {
+    callbacks.current = { onUnauthorized, onAuthenticated };
+  }, [onUnauthorized, onAuthenticated]);
+
+  const scopeKey = `${ticker}:${refreshKey}`;
+  const hasScopeState = state.key === scopeKey && (Boolean(state.status) || Boolean(state.error));
+  useEffect(() => {
+    if (!open || !ticker || hasScopeState) return;
+    const ctrl = new AbortController();
+    void adminApi<AiCompanyDetail>(`ai/companies/${encodeURIComponent(ticker)}/valuation?mode=trigger`, { signal: ctrl.signal })
+      .then(data => {
+        if (ctrl.signal.aborted) return;
+        setState({ key: scopeKey, status: data.valuationTrigger, checking: false });
+        callbacks.current.onAuthenticated?.();
+      })
+      .catch(err => {
+        if (ctrl.signal.aborted) return;
+        if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) callbacks.current.onUnauthorized?.();
+        setState({ key: scopeKey, checking: false, error: err instanceof Error ? err.message : "读取触发状态失败" });
+      });
+    return () => ctrl.abort();
+  }, [open, ticker, scopeKey, hasScopeState]);
+
+  const checkLiveFingerprint = () => {
+    if (!ticker || state.checking) return;
+    setState(prev => ({ ...prev, key: scopeKey, checking: true, error: undefined }));
+    void adminApi<AiCompanyDetail>(`ai/companies/${encodeURIComponent(ticker)}/valuation?mode=trigger&checkFingerprint=1`)
+      .then(data => {
+        setState({ key: scopeKey, status: data.valuationTrigger, checking: false });
+        callbacks.current.onAuthenticated?.();
+      })
+      .catch(err => {
+        if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) callbacks.current.onUnauthorized?.();
+        setState(prev => ({ ...prev, key: scopeKey, checking: false, error: err instanceof Error ? err.message : "检查指纹失败" }));
+      });
+  };
+
+  const activeState = state.key === scopeKey ? state : null;
+  return (
+    <details
+      className="rounded-lg border border-border/60 px-3 py-2 text-xs text-muted-foreground"
+      open={open}
+      onToggle={e => setOpen(e.currentTarget.open)}
+    >
+      <summary className="cursor-pointer font-medium text-foreground">重估门禁与触发状态</summary>
+      <div className="mt-3">
+        {!open ? null
+          : activeState?.error ? <p className="text-xs text-destructive" role="alert">{activeState.error}</p>
+          : activeState?.status ? (
+            <TriggerRequirementsPanel
+              status={activeState.status}
+              onCheckFingerprint={checkLiveFingerprint}
+              checkingFingerprint={activeState.checking}
+            />
+          ) : <p className={muted} role="status">读取触发门禁状态…</p>}
+      </div>
+    </details>
   );
 }
 
@@ -1527,6 +1609,7 @@ export function ValuationReportStage({
   val,
   market,
   triggerStatus,
+  triggerPanel,
   onOpenMacro,
   compact = false,
   hideEvidenceList = false,
@@ -1547,6 +1630,7 @@ export function ValuationReportStage({
   val?: ValuationResponse;
   market?: LiveMarketDaily;
   triggerStatus?: ValuationTriggerStatus;
+  triggerPanel?: ReactNode;
   onOpenMacro?: () => void;
   compact?: boolean;
   hideEvidenceList?: boolean;
@@ -1711,7 +1795,7 @@ export function ValuationReportStage({
         </div>
       )}
 
-      {!compact && triggerStatus && <TriggerRequirementsPanel status={triggerStatus} />}
+      {!compact && (triggerPanel ?? (triggerStatus ? <TriggerRequirementsPanel status={triggerStatus} /> : null))}
 
       {modules.map(mod => {
         const headline = trimmed(mod.headline) ?? MODULE_TITLES[mod.id];
@@ -1997,15 +2081,18 @@ export function AppValuation({
   children?: ReactNode;
 }) {
   const versionSelectId = useId();
-  const pub = usePublicFeed<ValuationResponse>(ticker, `/valuation?${LOCALE_QUERY}`, refreshKey);
-  const versionsFeed = usePublicFeed<ValuationVersionsListPayload>(ticker, "/valuation/versions?limit=50", refreshKey);
-  const market = usePublicFeed<LiveMarketDaily>(ticker, "/market-daily", refreshKey);
-  const [adminDetail, setAdminDetail] = useState<{ ticker: string; data: AiCompanyDetail }>();
   const [selection, setSelection] = useState<{ ticker: string; versionId: string | null; panel: SplitInspectorPanel | null }>(() => ({
     ticker,
     versionId: initialVersionFromUrl(),
     panel: initialPanelFromUrl(),
   }));
+  const [versionsRequestedTicker, setVersionsRequestedTicker] = useState("");
+  const pub = usePublicFeed<ValuationResponse>(ticker, `/valuation?${LOCALE_QUERY}`, refreshKey);
+  const requestedVersionId = selection.ticker === ticker ? selection.versionId : null;
+  const needVersionsFeed = versionsRequestedTicker === ticker
+    || Boolean(requestedVersionId && pub?.data && !pub.data.versions.some(v => v.versionId === requestedVersionId));
+  const versionsFeed = usePublicFeed<ValuationVersionsListPayload>(ticker, needVersionsFeed ? "/valuation/versions?limit=50" : "", refreshKey);
+  const market = usePublicFeed<LiveMarketDaily>(ticker, "/market-daily", refreshKey);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectedEvidence, setInspectedEvidence] = useState<ValuationEvidence | null>(null);
   const [extraVersions, setExtraVersions] = useState<{ ticker: string; items: ValuationVersionSummary[]; cursor: string | null; loading: boolean }>({
@@ -2031,25 +2118,9 @@ export function AppValuation({
     return () => window.removeEventListener("popstate", onPopState);
   }, [ticker]);
 
-  useEffect(() => {
-    const ctrl = new AbortController();
-    void adminApi<AiCompanyDetail>(`ai/companies/${encodeURIComponent(ticker)}/valuation`, { signal: ctrl.signal })
-      .then(data => {
-        if (ctrl.signal.aborted) return;
-        setAdminDetail({ ticker, data });
-        onAuthenticated?.();
-      })
-      .catch(err => {
-        if (ctrl.signal.aborted) return;
-        if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) onUnauthorized?.();
-      });
-    return () => ctrl.abort();
-  }, [ticker, refreshKey, onUnauthorized, onAuthenticated]);
-
   const val = pub?.data;
   const liveReport = val?.report ?? null;
   const currentVersionId = liveReport?.versionId ?? null;
-  const requestedVersionId = selection.ticker === ticker ? selection.versionId : null;
   const inspectorTab: SplitInspectorPanel = (selection.ticker === ticker ? selection.panel : null) ?? "trace";
   const versions = useMemo(
     () => mergeVersionLists(val?.versions, versionsFeed?.data?.items, extraVersions.ticker === ticker ? extraVersions.items : undefined),
@@ -2151,7 +2222,14 @@ export function AppValuation({
     }
   }
 
-  const triggerStatus = adminDetail?.ticker === ticker ? adminDetail.data.valuationTrigger : undefined;
+  const triggerPanel = (
+    <LazyTriggerDisclosure
+      ticker={ticker}
+      refreshKey={refreshKey}
+      onUnauthorized={onUnauthorized}
+      onAuthenticated={onAuthenticated}
+    />
+  );
   const displayReport = isHistorical ? (loadedHistorical?.report ?? liveReport) : liveReport;
   const viewingCurrency = displayReport?.currency ?? "USD";
   const hasDisplayOnRecord = Boolean(displayReport && (!isHistorical || displayReport.versionId === activeSelectionId));
@@ -2196,7 +2274,11 @@ export function AppValuation({
     <div className="stream-article-picker">
       <label htmlFor={versionSelectId} className="stream-control-label">版本</label>
       <div className="stream-version-select">
-        <Select value={selectedVersionValue} onValueChange={v => selectVersion(v || null)}>
+        <Select
+          value={selectedVersionValue}
+          onValueChange={v => selectVersion(v || null)}
+          onOpenChange={open => { if (open) setVersionsRequestedTicker(ticker); }}
+        >
           <SelectTrigger id={versionSelectId} aria-label="切换估值报告版本" className="h-8 w-full text-[13px]">
             <SelectValue />
           </SelectTrigger>
@@ -2223,7 +2305,7 @@ export function AppValuation({
     return (
       <div ref={topRef} className="val-stage">
         {versions.length > 0 && headerVersionControl}
-        {triggerStatus && <TriggerRequirementsPanel status={triggerStatus} />}
+        {triggerPanel}
         <p className={muted} role={pub?.failure || historicalError ? "alert" : "status"}>
           {historicalError
             ? `读取历史估值版本失败：${historicalError}`
@@ -2298,7 +2380,7 @@ export function AppValuation({
           report={displayReport}
           val={val}
           market={market?.data}
-          triggerStatus={triggerStatus}
+          triggerPanel={triggerPanel}
           onOpenMacro={onOpenMacro}
           hideEvidenceList
           inspectedEvidence={inspectedEvidence}

@@ -1,4 +1,3 @@
-import { inspectGuides } from "../../agents/company/business/guide/qa.ts";
 import { publishRequest } from "../../agents/company/business/publication/contract.ts";
 import { publishBusinessMap, readBusinessMapDirectory, BusinessMapPublicationError } from "../../agents/company/business/publication/store.ts";
 import { knownCik } from '../../pipeline/identity.ts';
@@ -130,7 +129,10 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
         const browser = env.BROWSER;
         if (!sameVersion && !browser) return json({error:'Business guide rendering unavailable'},503);
         const published = await publishBusinessMap(db,candidate,expectedVersion,
-          !sameVersion && browser ? docs => inspectGuides(browser,docs) : undefined);
+          !sameVersion && browser ? async docs => {
+            const { inspectGuides } = await import("../../agents/company/business/guide/qa.ts");
+            return inspectGuides(browser, docs);
+          } : undefined);
         return json({ticker:published.ticker,publicationVersion:published.publicationVersion});
       } catch (error) {
         if (error instanceof BusinessMapPublicationError) return json({error:error.message},error.status);

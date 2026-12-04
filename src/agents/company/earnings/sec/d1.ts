@@ -219,7 +219,7 @@ export class D1SecRepository implements SecRepository {
     return { ...snapshot.filing, summary: snapshot.summary, analysis: report };
   }
 
-  async listPublicFilings(rawTicker: string, rawCursor: string | null, rawLimit = 20, { hydrateReport = true } = {}): Promise<PublicFilingPage> {
+  async listPublicFilings(rawTicker: string, rawCursor: string | null, rawLimit = 20, { hydrateReport = true, includeReportBody = true } = {}): Promise<PublicFilingPage> {
     const ticker = rawTicker.trim().toUpperCase();
     const limit = Math.min(50, Math.max(1, Math.trunc(rawLimit) || 20));
     const cursor = decodePageCursor(rawCursor);
@@ -238,7 +238,7 @@ export class D1SecRepository implements SecRepository {
     `).bind(...values).all<PublicFilingRow>();
     const hasMore = rows.results.length > limit;
     const pageRows = rows.results.slice(0, limit);
-    const filings = hydrateReport ? await this.hydratePublicFilings(ticker, pageRows) : pageRows.map(filingFromRow);
+    const filings = hydrateReport ? await this.hydratePublicFilings(ticker, pageRows, { includeReportBody }) : pageRows.map(filingFromRow);
     const last = pageRows.at(-1);
     return {
       filings,
@@ -269,16 +269,16 @@ export class D1SecRepository implements SecRepository {
     };
   }
 
-  async getPublicFilingsByAccession(ticker: string, accessions: readonly string[]): Promise<SecFilingWithSummary[]> {
+  async getPublicFilingsByAccession(ticker: string, accessions: readonly string[], { includeReportBody = true } = {}): Promise<SecFilingWithSummary[]> {
     if (!accessions.length) return [];
     const rows = await this.database.prepare(`
       SELECT ${filingColumns} FROM sec_filings f
       WHERE f.ticker = ? AND f.accession_number IN (SELECT value FROM json_each(?))
     `).bind(ticker, JSON.stringify(accessions)).all<PublicFilingRow>();
-    return this.hydratePublicFilings(ticker, rows.results);
+    return this.hydratePublicFilings(ticker, rows.results, { includeReportBody });
   }
 
-  private async hydratePublicFilings(ticker: string, pageRows: readonly PublicFilingRow[]): Promise<SecFilingWithSummary[]> {
+  private async hydratePublicFilings(ticker: string, pageRows: readonly PublicFilingRow[], { includeReportBody = true } = {}): Promise<SecFilingWithSummary[]> {
     if (!pageRows.length) return [];
     const accessions = [...new Set(pageRows.map(row => row.accessionNumber))];
     const filingIds = [...new Set(pageRows.map(row => row.filingId))];
@@ -299,7 +299,13 @@ export class D1SecRepository implements SecRepository {
     ]);
     const summaries = new Map<string, SecFilingSummary>();
     for (const row of summaryRows.results) {
-      try { summaries.set(row.accessionNumber, JSON.parse(row.payload) as SecFilingSummary); } catch { /* skip malformed */ }
+      try {
+        const parsed = JSON.parse(row.payload) as SecFilingSummary;
+        if (!includeReportBody && typeof parsed.report === "string" && parsed.report.trim().length > 0) {
+          parsed.report = "1";
+        }
+        summaries.set(row.accessionNumber, parsed);
+      } catch { /* skip malformed */ }
     }
     const periods = new Map<string, string>();
     for (const row of periodRows.results) {
@@ -307,6 +313,9 @@ export class D1SecRepository implements SecRepository {
     }
     const periodIds = new Set<string>();
     const rowPeriodId = pageRows.map(row => {
+      const summary = summaries.get(row.accessionNumber);
+      // Modern Pi / Operator reports drop `analysis` in `resolvePublishedFiling`; skip fetching legacy prose blobs for them.
+      if (summary?.generatedBy === "pi" || summary?.generatedBy === "operator") return null;
       const reportPeriodId = /^(10-K|10-Q|20-F|40-F)/.test(row.form) && row.reportDate
         ? periods.get(row.filingId) ?? buildPeriodIdentity(row.ticker, row.form, row.reportDate).periodId : null;
       if (reportPeriodId) periodIds.add(reportPeriodId);
@@ -344,7 +353,7 @@ export class D1SecRepository implements SecRepository {
     return Number(row?.count ?? 0);
   }
 
-  async getPublicFiling(rawTicker: string, rawAccession: string, { hydrateReport = true } = {}): Promise<SecFilingWithSummary | null> {
+  async getPublicFiling(rawTicker: string, rawAccession: string, { hydrateReport = true, includeLegacyAnalysis = true } = {}): Promise<SecFilingWithSummary | null> {
     const row = await this.database.prepare(`
       SELECT filing_id AS filingId, ticker, accession_number AS accessionNumber, cik, form,
         filing_date AS filingDate, accepted_at AS acceptedAt, items, report_date AS reportDate, document_url AS documentUrl,
@@ -354,10 +363,10 @@ export class D1SecRepository implements SecRepository {
       LIMIT 1
     `).bind(rawTicker.trim().toUpperCase(), rawAccession).first<PublicFilingRow>();
     if (!row) return null;
-    return hydrateReport ? this.hydratePublicFiling(row) : filingFromRow(row);
+    return hydrateReport ? this.hydratePublicFiling(row, { includeLegacyAnalysis }) : filingFromRow(row);
   }
 
-  private async hydratePublicFiling(row: PublicFilingRow): Promise<SecFilingWithSummary> {
+  private async hydratePublicFiling(row: PublicFilingRow, { includeLegacyAnalysis = true } = {}): Promise<SecFilingWithSummary> {
     const filing: SecFiling = {
       ticker: row.ticker,
       cik: row.cik,
@@ -374,12 +383,16 @@ export class D1SecRepository implements SecRepository {
       documentUrl: row.documentUrl,
       indexUrl: row.indexUrl,
     };
-    const summary = await this.getSummary(row.ticker, row.accessionNumber);
-    const period = await this.database.prepare(`
-      SELECT period_id AS periodId FROM sec_filing_periods WHERE filing_id = ? ORDER BY role = 'primary' DESC LIMIT 1
-    `).bind(row.filingId).first<{ periodId: string }>();
+    const [summary, period] = await Promise.all([
+      this.getSummary(row.ticker, row.accessionNumber),
+      includeLegacyAnalysis
+        ? this.database.prepare(`
+            SELECT period_id AS periodId FROM sec_filing_periods WHERE filing_id = ? ORDER BY role = 'primary' DESC LIMIT 1
+          `).bind(row.filingId).first<{ periodId: string }>()
+        : Promise.resolve(null),
+    ]);
     // A published report belongs to the periodic filing; a current report is read on its own.
-    const reportPeriodId = /^(10-K|10-Q|20-F|40-F)/.test(row.form) && row.reportDate
+    const reportPeriodId = includeLegacyAnalysis && /^(10-K|10-Q|20-F|40-F)/.test(row.form) && row.reportDate
       ? period?.periodId ?? buildPeriodIdentity(row.ticker, row.form, row.reportDate).periodId : null;
     const analysis = reportPeriodId ? await this.getPublishedReport(row.ticker, reportPeriodId) : null;
     return { ...filing, summary, analysis };

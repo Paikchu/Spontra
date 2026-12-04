@@ -7,7 +7,7 @@ import type { CapitalFiling } from "../capital-structure-contract.ts";
 import { CAPITAL_VERSION, extractCapitalFiling } from "../runtime/capital-structure.ts";
 import type { DocumentSource } from "./parser.ts";
 import { canonicalSecHtml } from "./provider.ts";
-import { D1CacheStore } from "../../storage/sec-cache.ts";
+import { cacheKeyPrefixRange, D1CacheStore } from "../../storage/sec-cache.ts";
 import { outboxStatement } from "../../../pipeline/outbox.ts";
 import { TICKER_PATTERN } from "../runtime/policy.ts";
 import { omit } from "../../../lib/omit.ts";
@@ -84,7 +84,8 @@ export async function archiveFilingDisclosures(env: DisclosureArchiveEnv, ticker
 export async function refreshStaleProjections(env: DisclosureArchiveEnv, limit = 3, causeId: string | null = null): Promise<Array<{ ticker: string; accession: string }>> {
   // Stale is decided in SQL, so a refreshed filing leaves the result and no row cap can hide one still waiting.
   const rows = await env.DB.prepare(`SELECT json_remove(payload, '$.coverage') AS payload FROM sec_cache
-    WHERE cache_key LIKE 'sec:disclosure-audit:v1:%' AND ifnull(json_extract(payload, '$.capital.version'), '') <> ?
+    WHERE cache_key >= 'sec:disclosure-audit:v1:' AND cache_key < 'sec:disclosure-audit:v1;'
+      AND ifnull(json_extract(payload, '$.capital.version'), '') <> ?
       AND json_extract(payload, '$.rawKey') LIKE 'financial-disclosures/%'
     ORDER BY json_extract(payload, '$.source.filedAt') DESC`).bind(CAPITAL_VERSION).all<{ payload: string }>();
   const stale: StoredAudit[] = [];
@@ -134,7 +135,7 @@ export async function pruneSupersededArchives(env: { DB: D1Database; SEC_FILINGS
   const repository = new D1CacheStore(env.DB);
   const state: PruneState = (await repository.getCache<PruneState>(pruneStateKey))?.payload ?? { cursor: null, startedAt: null, finishedAt: null, deleted: 0 };
   if (!state.cursor) Object.assign(state, { startedAt: now.toISOString(), finishedAt: null, deleted: 0 });
-  const pointers = await env.DB.prepare("SELECT json_extract(payload,'$.rawKey') raw, json_extract(payload,'$.inventoryKey') inventory, json_extract(payload,'$.statementsKey') statements FROM sec_cache WHERE cache_key LIKE 'sec:disclosure-audit:v1:%'")
+  const pointers = await env.DB.prepare("SELECT json_extract(payload,'$.rawKey') raw, json_extract(payload,'$.inventoryKey') inventory, json_extract(payload,'$.statementsKey') statements FROM sec_cache WHERE cache_key >= 'sec:disclosure-audit:v1:' AND cache_key < 'sec:disclosure-audit:v1;'")
     .bind().all<{ raw: string | null; inventory: string | null; statements: string | null }>();
   const transcripts = await env.DB.prepare("SELECT raw_key FROM company_transcripts WHERE raw_key IS NOT NULL").bind().all<{ raw_key: string }>();
   const kept = new Set<string>(), current = new Set<string>();
@@ -169,9 +170,10 @@ export async function pruneSupersededArchives(env: { DB: D1Database; SEC_FILINGS
  * The coverage inventory is left out, since no reader of the map needs it.
  */
 export async function readStoredAudits(db: D1Database, ticker: string, since: string): Promise<StoredAudit[]> {
+  const [prefixStart, prefixEnd] = cacheKeyPrefixRange(disclosureAuditPrefix(ticker));
   const rows = await db.prepare(`SELECT json_remove(payload, '$.coverage') AS payload FROM sec_cache
-    WHERE cache_key LIKE ? AND json_extract(payload, '$.source.filedAt') >= ? ORDER BY json_extract(payload, '$.source.filedAt') DESC, fetched_at DESC`)
-    .bind(disclosureAuditPrefix(ticker) + "%", since).all<{ payload: string }>();
+    WHERE cache_key >= ? AND cache_key < ? AND json_extract(payload, '$.source.filedAt') >= ? ORDER BY json_extract(payload, '$.source.filedAt') DESC, fetched_at DESC`)
+    .bind(prefixStart, prefixEnd, since).all<{ payload: string }>();
   const audits: StoredAudit[] = [];
   for (const row of rows.results) { try { const r = JSON.parse(row.payload) as StoredAudit; if (r.ticker === ticker && r.source?.ticker === ticker) audits.push(r); } catch { /* skipped */ } }
   return audits;
@@ -179,8 +181,9 @@ export async function readStoredAudits(db: D1Database, ticker: string, since: st
 
 /** The company's 200 newest archived documents by filing date, for the admin and the maintenance audit. */
 export async function listFilingDisclosureAudits(db: D1Database, ticker: string): Promise<DisclosureAuditSummary[]> {
-  const rows = await db.prepare("SELECT payload FROM sec_cache WHERE cache_key LIKE ? ORDER BY json_extract(payload, '$.source.filedAt') DESC, fetched_at DESC LIMIT 200")
-    .bind(disclosureAuditPrefix(ticker) + "%").all<{payload: string}>();
+  const [prefixStart, prefixEnd] = cacheKeyPrefixRange(disclosureAuditPrefix(ticker));
+  const rows = await db.prepare("SELECT payload FROM sec_cache WHERE cache_key >= ? AND cache_key < ? ORDER BY json_extract(payload, '$.source.filedAt') DESC, fetched_at DESC LIMIT 200")
+    .bind(prefixStart, prefixEnd).all<{payload: string}>();
   return rows.results.map(row => JSON.parse(row.payload) as StoredAudit).filter(row => row.ticker === ticker).map(summary);
 }
 

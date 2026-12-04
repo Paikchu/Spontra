@@ -4,7 +4,7 @@ import type { BusinessFlowQuarter, PublicBusinessFlow } from '../business-flow-c
 import type { PublicCapitalStructure } from '../capital-structure-contract.ts';
 import { checkCompleteQuarter } from '../runtime/completeness.ts';
 import { readReportHistory } from '../runtime/report-history.ts';
-import { D1CacheStore } from '../../storage/sec-cache.ts';
+import { cacheKeyPrefixRange, D1CacheStore } from '../../storage/sec-cache.ts';
 import { assembleCapital } from './capital-history.ts';
 import { readStoredAudits, type DisclosureArchiveEnv, type StoredAudit } from './disclosure-audit.ts';
 import { extractDisclosedQuarters, readReportedFacts, SEC_FLOW_PARSER_VERSION, type DocumentSource } from './parser.ts';
@@ -202,7 +202,8 @@ export async function deriveCompany(env: DisclosureArchiveEnv, ticker: string, b
   const cutoff = new Date(latest.periodEnd);
   cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 2);
 
-  const storedRows = await env.DB.prepare('SELECT payload FROM sec_cache WHERE cache_key LIKE ?').bind(quartersPrefix(ticker) + '%').all<{ payload: string }>();
+  const [prefixStart, prefixEnd] = cacheKeyPrefixRange(quartersPrefix(ticker));
+  const storedRows = await env.DB.prepare('SELECT payload FROM sec_cache WHERE cache_key >= ? AND cache_key < ?').bind(prefixStart, prefixEnd).all<{ payload: string }>();
   const stored = new Map<string, StoredQuarters>();
   for (const row of storedRows.results) { try { const s = JSON.parse(row.payload) as StoredQuarters; stored.set(s.documentId, s); } catch { /* re-parsed below */ } }
 

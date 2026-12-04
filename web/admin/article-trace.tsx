@@ -81,6 +81,18 @@ function fmtDateTime(value: string | null | undefined): string {
   });
 }
 
+const TRACE_CACHE_MAX = 30;
+const TRACE_CACHE = new Map<string, ArticleTraceApiResponse>();
+
+function writeTraceCache(key: string, value: ArticleTraceApiResponse) {
+  if (TRACE_CACHE.has(key)) TRACE_CACHE.delete(key);
+  else if (TRACE_CACHE.size >= TRACE_CACHE_MAX) {
+    const oldest = TRACE_CACHE.keys().next().value;
+    if (oldest !== undefined) TRACE_CACHE.delete(oldest);
+  }
+  TRACE_CACHE.set(key, value);
+}
+
 export function ArticleTracePanel({
   kind,
   ticker,
@@ -111,10 +123,16 @@ export function ArticleTracePanel({
 
   useEffect(() => {
     if (!ticker || !articleKey) return;
+    if (refresh === 0 && TRACE_CACHE.has(query)) return;
+    if (refresh > 0) TRACE_CACHE.delete(query);
     const controller = new AbortController();
-    void adminApi<ArticleTraceApiResponse>(query, { signal: controller.signal })
+    void adminApi<ArticleTraceApiResponse>(query, {
+      signal: controller.signal,
+      cache: refresh > 0 ? "no-store" : "default",
+    })
       .then(payload => {
         if (!controller.signal.aborted) {
+          writeTraceCache(query, payload);
           setState({ key: requestKey, status: "ready", payload });
         }
       })
@@ -128,9 +146,14 @@ export function ArticleTracePanel({
         });
       });
     return () => controller.abort();
-  }, [query, requestKey, ticker, articleKey]);
+  }, [query, requestKey, refresh, ticker, articleKey]);
 
-  const current = state?.key === requestKey ? state : { key: requestKey, status: "loading" as const };
+  const cachedSync = refresh === 0 ? TRACE_CACHE.get(query) : undefined;
+  const current = state?.key === requestKey
+    ? state
+    : cachedSync
+      ? { key: requestKey, status: "ready" as const, payload: cachedSync }
+      : { key: requestKey, status: "loading" as const };
   const trace = current.status === "ready" && current.payload.available ? current.payload.trace : null;
   const hasThinkingSteps = Boolean(trace?.steps.some(s => s.thinking.trim().length > 0));
   const effectiveExpanded = trace ? (expandOverride ?? trace.steps.length <= 5) : false;

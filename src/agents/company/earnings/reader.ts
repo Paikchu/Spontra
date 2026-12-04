@@ -1,4 +1,4 @@
-import { getMergedEarningsContext, getPublicFiling, getPublicFilingPage } from "./sec/public-api.ts";
+import { getAbsorbedEarningsAccessions, getMergedEarningsContext, getPublicFiling, getPublicFilingPage } from "./sec/public-api.ts";
 import { readEventsResponse } from "./sec-events/read.ts";
 import { readEventsPublication, trimEventsForRail } from "./sec-events/events-runtime.ts";
 import { readFilingImpact } from "./impact-publication.ts";
@@ -11,6 +11,7 @@ import {
 } from "./artifact-reader.ts";
 
 export const earningsAgentReader = {
+  getAbsorbedEarningsAccessions,
   getMergedEarningsContext,
   getPublicFiling,
   getPublicFilingPage,
@@ -26,6 +27,7 @@ export const earningsAgentReader = {
 };
 
 export {
+  getAbsorbedEarningsAccessions,
   getMergedEarningsContext,
   getPublicFiling,
   getPublicFilingPage,

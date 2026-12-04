@@ -15,10 +15,10 @@ const AppValuation = lazy(() => import("./valuation-stage").then(m => ({ default
 const ValuationInputs = lazy(() => import("./valuation-inputs").then(m => ({ default: m.ValuationInputs })));
 const AiKindPanel = lazy(() => import("./ai-runs").then(m => ({ default: m.AiKindPanel })));
 const TranslationsPanel = lazy(() => import("./translations").then(m => ({ default: m.TranslationsPanel })));
-const AppStream = lazy(() => import("./app-publications").then(m => ({ default: m.AppStream })));
-const AppStatements = lazy(() => import("./app-publications").then(m => ({ default: m.AppStatements })));
-const AppBusiness = lazy(() => import("./app-publications").then(m => ({ default: m.AppBusiness })));
-const AppEvents = lazy(() => import("./app-publications").then(m => ({ default: m.AppEvents })));
+const AppStream = lazy(() => import("./stream-stage").then(m => ({ default: m.AppStream })));
+const AppStatements = lazy(() => import("./statements-stage").then(m => ({ default: m.AppStatements })));
+const AppBusiness = lazy(() => import("./business-stage").then(m => ({ default: m.AppBusiness })));
+const AppEvents = lazy(() => import("./stream-stage").then(m => ({ default: m.AppEvents })));
 const FinancialMaintenance = lazy(() => import("./financial-maintenance").then(m => ({ default: m.FinancialMaintenance })));
 const CompanyReports = lazy(() => import("./company-reports").then(m => ({ default: m.CompanyReports })));
 const BusinessSegments = lazy(() => import("./business-segments").then(m => ({ default: m.BusinessSegments })));

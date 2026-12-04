@@ -29,7 +29,7 @@ async function financialCompanyRows(env: AnalysisEnv, selectedTicker?: string): 
   // D1 allows at most five SELECT terms per compound; keep each UNION group bounded.
   const rows = await env.DB!.prepare(`WITH statement_sources AS (
     SELECT cache_key,CASE WHEN json_valid(payload) THEN payload END payload FROM sec_cache
-      WHERE cache_key LIKE 'sec:disclosure-audit:v1:%'
+      WHERE cache_key >= 'sec:disclosure-audit:v1:' AND cache_key < 'sec:disclosure-audit:v1;'
   ), statement_data AS (
     SELECT json_extract(payload,'$.ticker') ticker,
       MAX(json_extract(payload,'$.source.reportDate')) statementPeriodEnd,
@@ -50,14 +50,14 @@ async function financialCompanyRows(env: AnalysisEnv, selectedTicker?: string): 
     SELECT ticker FROM stored_tickers UNION SELECT ticker FROM statement_data
     UNION SELECT ticker FROM financial_company_settings
     UNION SELECT CASE WHEN json_valid(payload) THEN json_extract(payload,'$.ticker') END FROM sec_cache
-      WHERE cache_key LIKE 'sec:revenue-history:v1:%'
+      WHERE cache_key >= 'sec:revenue-history:v1:' AND cache_key < 'sec:revenue-history:v1;'
     UNION SELECT value ticker FROM json_each(?)
   ), identities AS (SELECT t.ticker,
     COALESCE(CASE WHEN json_valid(i.payload) THEN json_extract(i.payload,'$.name') END,
       CASE WHEN json_valid(f.payload) THEN json_extract(f.payload,'$.company.name') END,t.ticker) name,
     COALESCE((SELECT cik FROM financial_collection_jobs WHERE ticker=t.ticker ORDER BY generation DESC LIMIT 1),
       (SELECT v.cik FROM financial_complete_current c JOIN financial_complete_versions v ON v.version_id=c.version_id WHERE v.ticker=t.ticker ORDER BY v.generation DESC LIMIT 1),
-      (SELECT substr(cache_key,length('sec:revenue-history:v1:')+1) FROM sec_cache WHERE cache_key LIKE 'sec:revenue-history:v1:%' AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.ticker') END=t.ticker LIMIT 1),
+      (SELECT substr(cache_key,length('sec:revenue-history:v1:')+1) FROM sec_cache WHERE cache_key >= 'sec:revenue-history:v1:' AND cache_key < 'sec:revenue-history:v1;' AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.ticker') END=t.ticker LIMIT 1),
       CASE WHEN json_valid(i.payload) THEN json_extract(i.payload,'$.cik') END,
       CASE WHEN json_valid(f.payload) THEN json_extract(f.payload,'$.company.cik') END,(SELECT cik FROM sec_filings WHERE ticker=t.ticker LIMIT 1)) cik
     FROM tickers t LEFT JOIN sec_cache i ON i.cache_key='admin:financial-issuer:'||t.ticker

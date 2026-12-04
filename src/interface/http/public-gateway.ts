@@ -1,5 +1,6 @@
 import type { PublicResearchType } from "../../agents/market/shared/index.ts";
 import { canonicalTicker } from "../../foundation/financials/runtime/policy.ts";
+import { LAYERS, type Layer } from "../../foundation/policy/features-contract.ts";
 import { DISPLAY_CONFIG_TOKEN, MAP_RESOURCES, REVISION, type MapResource, type MapRevisions } from "../../foundation/publishing/revisions-contract.ts";
 import { isLocale, type Locale } from "../../lib/locale.ts";
 import { sha256 as sha256Hex } from "../../lib/sha256.ts";
@@ -75,21 +76,66 @@ function revalidated(request: Request, response: Response): Response {
 
 function companyRevalidated(request: Request, response: Response): Response {
   const etag = response.headers.get("etag");
+  const isImmutable = (response.headers.get("cache-control") ?? "").includes("immutable");
+  const clientCacheControl = isImmutable ? "private, max-age=3600, immutable" : "private, no-cache";
   const asked = request.headers.get("if-none-match");
   if (etag && asked && asked.split(",").some(tag => tag.trim().replace(/^W\//, "") === etag.replace(/^W\//, ""))) {
-    return new Response(null, { status: 304, headers: { ...security, etag, "cache-control": "private, no-cache" } });
+    return new Response(null, { status: 304, headers: { ...security, etag, "cache-control": clientCacheControl } });
   }
   const out = new Response(response.body, response);
-  out.headers.set("cache-control", "private, no-cache");
+  out.headers.set("cache-control", clientCacheControl);
   return out;
 }
 
 function companyResourceOf(subpath?: string): MapResource | null {
-  if (!subpath) return "company";
-  if (subpath === "/capital" || subpath === "/events" || subpath === "/filings" || subpath === "/valuation") {
+  if (!subpath || subpath === "/business-map" || subpath.startsWith("/business-map/")) return "company";
+  if (subpath === "/valuation" || subpath === "/valuation/versions" || subpath.startsWith("/valuation/versions/")) return "valuation";
+  if (subpath === "/capital" || subpath === "/events" || subpath === "/filings") {
     return subpath.slice(1) as MapResource;
   }
   return null;
+}
+
+function decodeLayersConfig(config: string | null | undefined): Record<Layer, boolean> | undefined {
+  if (!config) return undefined;
+  const bits = config.split("-")[0] ?? "";
+  if (bits.length !== LAYERS.length) return undefined;
+  return Object.fromEntries(LAYERS.map((layer, index) => [layer, bits[index] === "1"])) as Record<Layer, boolean>;
+}
+
+const REVISION_CACHE_TTL_MS = 5_000;
+const REVISION_CACHE_MAX = 200;
+const revisionStateCache = new Map<string, { value: { revisions: MapRevisions; config: string | null }; expiresAt: number }>();
+
+function requestBypassesCache(request: Request): boolean {
+  if (request.headers.has("x-d1-bookmark")) return true;
+  const cc = request.headers.get("cache-control") ?? "";
+  return cc.includes("no-cache") || cc.includes("no-store");
+}
+
+async function readCachedRevisionState(
+  request: Request,
+  db: D1Database,
+  ticker: string,
+): Promise<{ revisions: MapRevisions; config: string | null } | null> {
+  const bypass = requestBypassesCache(request);
+  const now = Date.now();
+  if (!bypass) {
+    const cached = revisionStateCache.get(ticker);
+    if (cached && cached.expiresAt > now) return cached.value;
+  }
+  try {
+    const revResult = await getCompanyRevisions(db, ticker);
+    const value = { revisions: revResult.revisions, config: revResult.config ?? null };
+    if (revisionStateCache.size >= REVISION_CACHE_MAX) {
+      const oldestKey = revisionStateCache.keys().next().value;
+      if (oldestKey) revisionStateCache.delete(oldestKey);
+    }
+    revisionStateCache.set(ticker, { value, expiresAt: now + REVISION_CACHE_TTL_MS });
+    return value;
+  } catch {
+    return null;
+  }
 }
 
 function companyCacheKey(url: URL, liveConfig: string, liveRev?: string): Request {
@@ -121,8 +167,8 @@ async function finalizeCompanyResponse(
   }
   const text = await response.text();
   const headers = new Headers(response.headers);
-  headers.set("etag", `W/"${(await sha256Hex(text)).slice(0, 32)}"`);
-  headers.set("cache-control", "public, max-age=14400");
+  if (!headers.get("etag")) headers.set("etag", `W/"${(await sha256Hex(text)).slice(0, 32)}"`);
+  headers.set("cache-control", cc.includes("immutable") ? "public, max-age=86400, immutable" : "public, max-age=14400");
   const edge = new Response(text, { status: response.status, headers });
   if (cache && cacheKey) ctx.waitUntil(cache.put(cacheKey, edge.clone()));
   return companyRevalidated(request, edge);
@@ -532,8 +578,22 @@ export async function handlePublicGatewayRequest(
           return await remote(`${ANALYSIS_ORIGIN}/api/v1/companies/${ticker}/business-map/versions`, { headers, signal: AbortSignal.timeout(12000) });
         }
         if (!env.DB) return errorResponse("STORAGE_UNAVAILABLE", "The analysis store is not available on this deployment.");
-        const payload = await getRawBusinessMapVersions(env.DB, ticker);
-        return payload ? dataResponse(request, payload, "no-store") : errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+        const bypass = requestBypassesCache(request);
+        const liveState = cache && trustedConfig === undefined
+          ? await readCachedRevisionState(request, env.DB, ticker)
+          : null;
+        const liveConfig = trustedConfig !== undefined ? trustedConfig : liveState?.config ?? null;
+        const liveRev = url.searchParams.get("rev") ?? liveState?.revisions.company;
+        const key = cache && !bypass && liveConfig && !liveConfig.startsWith("0") && liveRev
+          ? companyCacheKey(url, liveConfig, liveRev)
+          : null;
+        const cached = key ? await cache?.match(key) : undefined;
+        if (cached) return companyRevalidated(request, cached);
+        const payload = await getRawBusinessMapVersions(env.DB, ticker, decodeLayersConfig(liveConfig));
+        if (!payload) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+        const rawResponse = await dataResponse(request, payload, "cacheable");
+        if (rawResponse.status === 304) return rawResponse;
+        return finalizeCompanyResponse(request, rawResponse, key, cache, ctx, false);
       } catch {
         return json({ error: "Read service unavailable" }, 503);
       }
@@ -560,13 +620,28 @@ export async function handlePublicGatewayRequest(
           return await remote(`${ANALYSIS_ORIGIN}/api/v1/companies/${ticker}${businessMap[2]}${query}`, { headers, signal: AbortSignal.timeout(12000) });
         }
         if (!env.DB) return errorResponse("STORAGE_UNAVAILABLE", "The analysis store is not available on this deployment.");
+        const isPinned = Boolean((businessMap[3] && businessMap[4]) || versionParam);
+        const bypass = requestBypassesCache(request);
+        const liveState = cache && trustedConfig === undefined
+          ? await readCachedRevisionState(request, env.DB, ticker)
+          : null;
+        const liveConfig = trustedConfig !== undefined ? trustedConfig : liveState?.config ?? null;
+        const liveRev = isPinned ? "pinned" : (url.searchParams.get("rev") ?? liveState?.revisions.company);
+        const key = cache && !bypass && liveConfig && !liveConfig.startsWith("0") && liveRev
+          ? companyCacheKey(url, liveConfig, liveRev)
+          : null;
+        const cached = key ? await cache?.match(key) : undefined;
+        if (cached) return companyRevalidated(request, cached);
         const target = businessMap[3] && businessMap[4]
           ? { version: businessMap[3], id: businessMap[4] }
           : versionParam
             ? { version: versionParam }
             : undefined;
-        const payload = await getRawBusinessMap(env.DB, ticker, target);
-        return payload ? dataResponse(request, payload, "no-store") : errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+        const payload = await getRawBusinessMap(env.DB, ticker, target, decodeLayersConfig(liveConfig));
+        if (!payload) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
+        const rawResponse = await dataResponse(request, payload, isPinned ? "immutable" : "cacheable");
+        if (rawResponse.status === 304) return rawResponse;
+        return finalizeCompanyResponse(request, rawResponse, key, cache, ctx, false);
       } catch {
         return json({ error: "Read service unavailable" }, 503);
       }
@@ -578,7 +653,7 @@ export async function handlePublicGatewayRequest(
     const allowed = match?.[2] === "/revision" || match?.[2] === "/market-daily"
       ? new Set<string>()
       : detail
-        ? new Set(["reportDate", "reportVersion", "artifactVersion", "artifactHash", "lang", "rev", "cfg", "schema"])
+        ? new Set(["reportDate", "reportVersion", "artifactVersion", "artifactHash", "lang", "rev", "cfg", "schema", "includeImpact"])
         : match?.[2] === "/valuation/versions"
           ? new Set<string>(["before", "limit"])
           : new Set<string>(["lang", "rev", "cfg"]);
@@ -652,25 +727,20 @@ export async function handlePublicGatewayRequest(
     }
 
     const resourceKind = companyResourceOf(match[2]);
+    const bypass = requestBypassesCache(request);
     let liveState: { revisions: MapRevisions; config: string | null } | null = null;
     if (cache && trustedConfig === undefined) {
       if (remote) liveState = await loadRemoteRevisionState(ticker, remote);
-      else if (env.DB) {
-        try {
-          const revResult = await getCompanyRevisions(env.DB, ticker);
-          liveState = { revisions: revResult.revisions, config: revResult.config ?? null };
-        } catch {
-          liveState = null;
-        }
-      }
+      else if (env.DB) liveState = await readCachedRevisionState(request, env.DB, ticker);
     }
     const liveConfig = trustedConfig !== undefined ? trustedConfig : liveState?.config ?? null;
     const liveRev = rev ?? (resourceKind ? liveState?.revisions[resourceKind] : undefined);
-    const canUseEdgeCache = Boolean(cache && liveConfig && !liveConfig.startsWith("0") && (liveRev || !resourceKind));
+    const canUseEdgeCache = Boolean(cache && !bypass && liveConfig && !liveConfig.startsWith("0") && (liveRev || !resourceKind));
     const key = canUseEdgeCache ? companyCacheKey(url, liveConfig!, liveRev) : null;
     const cached = key ? await cache?.match(key) : undefined;
     if (cached) return companyRevalidated(request, cached);
 
+    const decodedLayers = decodeLayersConfig(liveConfig);
     const finish = (response: Response) => finalizeCompanyResponse(request, response, key, cache, ctx, false);
 
     // If an explicit upstream/binding was passed, keep legacy remote path for tests/bindings; otherwise execute directly in-process.
@@ -719,24 +789,24 @@ export async function handlePublicGatewayRequest(
       };
 
       if (match[2] === "/capital") {
-        const body = await getPublicCapitalStructure(env.DB, ticker);
+        const body = await getPublicCapitalStructure(env.DB, ticker, decodedLayers);
         const response = json({ schemaVersion: "capital-response.v1", status: body ? "ready" : "unavailable", capital: body }, 200);
         if (!body) response.headers.set("cache-control", "no-store");
         return finish(response);
       }
       if (match[2] === "/events") {
-        return supplementary("events", "events-response.v1", () => getPublicEvents(env.DB!, ticker, locale));
+        return supplementary("events", "events-response.v1", () => getPublicEvents(env.DB!, ticker, locale, decodedLayers));
       }
       if (match[2] === "/filings") {
-        return supplementary("filings", "filing-digests-response.v1", () => getPublicFilingDigests(env.DB!, ticker, locale));
+        return supplementary("filings", "filing-digests-response.v1", () => getPublicFilingDigests(env.DB!, ticker, locale, decodedLayers));
       }
       if (match[2].startsWith("/valuation")) {
-        const result = await getPublicValuation(env, ticker, match[2], url.searchParams, locale);
+        const result = await getPublicValuation(env, ticker, match[2], url.searchParams, locale, decodedLayers);
         if (!result) return finish(json({ error: "Valuation temporarily unavailable" }, 503));
         const response = json(result.payload);
         const cacheable = match[2] === "/valuation"
           ? (result.payload as { availability?: string }).availability === "ready"
-          : match[2] !== "/valuation/versions";
+          : true;
         if (!cacheable) response.headers.set("cache-control", "no-store");
         return finish(response);
       }
@@ -746,12 +816,15 @@ export async function handlePublicGatewayRequest(
           const reportVersion = url.searchParams.get("reportVersion");
           const artifactVersion = url.searchParams.get("artifactVersion");
           const artifactHash = url.searchParams.get("artifactHash");
+          const includeImpact = url.searchParams.get("includeImpact") !== "0";
           if ((artifactVersion !== null || artifactHash !== null) && (!artifactVersion || !/^[1-9]\d{0,8}$/.test(artifactVersion) || !artifactHash || !/^[0-9a-f]{64}$/.test(artifactHash))) {
             return finish(json({ error: "Not found" }, 404));
           }
           const result = await getPublicFilingDetail(env, ticker, detail, locale, {
             ...(reportDate && reportVersion ? { reportDate, reportVersion } : {}),
             ...(artifactVersion && artifactHash ? { artifactVersion, artifactHash } : {}),
+            includeImpact,
+            layers: decodedLayers,
           });
           if (!result) return finish(json({ error: "Not found" }, 404));
           const response = json(result.detail);
@@ -765,7 +838,7 @@ export async function handlePublicGatewayRequest(
     }
 
     try {
-      const { payload, cacheable } = await getPublicCompanyFlowAndBusiness(env.DB, ticker, locale);
+      const { payload, cacheable } = await getPublicCompanyFlowAndBusiness(env.DB, ticker, locale, decodedLayers);
       const response = json(payload, 200);
       if (!cacheable) response.headers.set("cache-control", "no-store");
       return finish(response);
