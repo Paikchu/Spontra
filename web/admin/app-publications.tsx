@@ -19,7 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
 import { AdminDisclosure } from "./admin-disclosure";
-import type { PublicFilingDigest, PublicFilingDetail } from "@/src/agents/company/earnings/filings-contract";
+import type { FilingReportSourceRef, PublicFilingDigest, PublicFilingDetail } from "@/src/agents/company/earnings/filings-contract";
 import type { CompanyEvent, EventsResponse } from "@/src/agents/company/earnings/sec-events/events-contract";
 import type { CapitalResponse } from "@/src/foundation/financials/capital-structure-contract";
 import type { BusinessFlowQuarter, FlowSource } from "@/src/foundation/financials/business-flow-contract";
@@ -28,12 +28,10 @@ import type { BusinessMapDirectory, BusinessMapDocument, MomentumSignal, Outlook
 import { ArtifactDocumentFrame } from "@/web/preview/ArtifactFrame";
 import { ArticleTracePanel } from "./article-trace";
 import {
+  compareBenchmarkVersions,
   filterBenchmarkVersionsForArticle,
   findBenchmarkForFiling,
   findBenchmarksForTicker,
-  formatScore,
-  getVersionReviews,
-  summarizeTrack,
 } from "./report-benchmark-model";
 import "@/web/preview/article-preview.css";
 import "./business-stage.css";
@@ -79,6 +77,23 @@ function compactMoney(value: string | number | null | undefined, currency = "USD
   return `${sign}${symbol}${Math.round(absVal).toLocaleString("en-US")}`;
 }
 function safeLink(value: string | null | undefined) { return value?.startsWith("https://") ? value : undefined; }
+const DISCLOSURE_KIND_LABELS: Record<FilingReportSourceRef["disclosureKind"], string> = {
+  "periodic-report": "定期财报",
+  "earnings-release": "业绩公告",
+  transcript: "电话会纪要",
+  amendment: "修订文件",
+  "non-earnings-event": "重大事件",
+  "web-research": "外部检索",
+  "external-document": "外部文档",
+  news: "新闻资讯",
+};
+function formatSourceHost(href: string): string | null {
+  try {
+    return new URL(href).hostname.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+}
 function status(result: { failure?: boolean } | undefined, empty: string) {
   return <p className={muted} role={result?.failure ? "alert" : "status"}>{result?.failure ? "读取失败，请刷新重试" : !result ? "加载中…" : empty}</p>;
 }
@@ -100,7 +115,7 @@ function fmtDateTime(value: string | null | undefined) {
 }
 
 type PreviewWidth = "auto" | "1024" | "390";
-type InspectorPanel = "benchmark" | "trace";
+type InspectorPanel = "benchmark" | "trace" | "sources";
 type StreamRouteState = {
   filingId: string | null;
   av: number | null;
@@ -119,7 +134,7 @@ function readStreamRouteFromUrl(): StreamRouteState {
     const validAv = avRaw && /^[1-9]\d{0,8}$/.test(avRaw) ? Number(avRaw) : null;
     const validAh = ah && /^[0-9a-f]{64}$/.test(ah) ? ah : null;
     const panelRaw = params.get("panel");
-    const panel: InspectorPanel | null = panelRaw === "benchmark" || panelRaw === "trace" ? panelRaw : null;
+    const panel: InspectorPanel | null = panelRaw === "benchmark" || panelRaw === "trace" || panelRaw === "sources" ? panelRaw : null;
     return {
       filingId,
       av: validAv && validAh ? validAv : null,
@@ -530,7 +545,7 @@ export function AppStream({
     [active, ticker],
   );
   const benchmarkVersions = useMemo(
-    () => (matchedBenchmark ? [...matchedBenchmark.versions].sort((a, b) => a.versionNumber - b.versionNumber) : []),
+    () => (matchedBenchmark ? [...matchedBenchmark.versions].sort(compareBenchmarkVersions) : []),
     [matchedBenchmark],
   );
   const scopedBenchmarkVersions = useMemo(
@@ -548,24 +563,44 @@ export function AppStream({
     return scopedBenchmarkVersions[scopedBenchmarkVersions.length - 1]!;
   }, [scopedBenchmarkVersions, routeState.bv]);
 
-  const activeBenchmarkChipText = useMemo(() => {
-    if (!activeBenchmarkVersion) return "";
-    const reviews = getVersionReviews(activeBenchmarkVersion);
-    const content = summarizeTrack(reviews, "content");
-    const visual = summarizeTrack(reviews, "visual");
-    return [
-      content ? formatScore(content.meanScore) : null,
-      visual ? formatScore(visual.meanScore) : null,
-    ].filter(Boolean).join(" / ");
-  }, [activeBenchmarkVersion]);
-
   const benchmarkEntryKey = matchedBenchmark?.benchmarkKey ?? "";
   const compareVersionId = compareState.entryKey === benchmarkEntryKey ? compareState.versionId : "auto";
 
   const bundle = displayedDetail?.filing?.reportBundle ?? detail?.data?.filing?.reportBundle;
-  const bundleSources = bundle?.sources ?? [];
+  const bundleSources = useMemo(() => bundle?.sources ?? [], [bundle?.sources]);
   const bundleVersion = bundle?.version;
   const insider = active?.event?.insider;
+
+  const scopedDataSources = useMemo<FilingReportSourceRef[]>(() => {
+    if (bundleSources.length > 0) {
+      if (activeEditionSummary && bundle?.artifactSubject) {
+        if (activeEditionSummary.subject === bundle.artifactSubject) {
+          const matched = bundleSources.filter(
+            src => src.incorporatedInVersion == null || src.incorporatedInVersion <= activeEditionSummary.version,
+          );
+          if (matched.length > 0) return matched;
+        } else {
+          const matched = bundleSources.filter(
+            src => src.accessionNumber === activeEditionSummary.subject || src.sourceId === activeEditionSummary.subject,
+          );
+          if (matched.length > 0) return matched;
+        }
+      }
+      return bundleSources;
+    }
+    const fallbackHref = safeLink(displayedDetail?.filing?.edgarUrl ?? active?.event?.edgarUrl ?? active?.filing?.edgarUrl);
+    if (active && fallbackHref) {
+      return [{
+        accessionNumber: displayedDetail?.filing?.accessionNumber ?? active.id,
+        form: active.form,
+        filingDate: displayedDetail?.filing?.filingDate ?? active.date.slice(0, 10),
+        disclosureKind: "periodic-report",
+        title: active.title,
+        edgarUrl: fallbackHref,
+      }];
+    }
+    return [];
+  }, [bundleSources, activeEditionSummary, bundle?.artifactSubject, displayedDetail?.filing, active]);
 
   const showInspector = Boolean(
     active
@@ -674,7 +709,7 @@ export function AppStream({
   }
 
   function handleInspectorTabChange(nextVal: string) {
-    const next: InspectorPanel = nextVal === "trace" ? "trace" : "benchmark";
+    const next: InspectorPanel = nextVal === "trace" ? "trace" : nextVal === "sources" ? "sources" : "benchmark";
     inspectorPaneRef.current?.querySelectorAll<HTMLElement>(".stream-inspector-body").forEach(el => {
       el.scrollTop = 0;
     });
@@ -900,22 +935,11 @@ export function AppStream({
               </div>
             )}
             {displayedArtifact ? (
-              <>
-                <div className="stream-viewport-stage">
-                  <div className="stream-viewport-frame" data-width={previewWidth}>
-                    <ArtifactDocumentFrame key={displayedArtifact.hash} artifact={displayedArtifact} hostTitle={active.title}/>
-                  </div>
+              <div className="stream-viewport-stage">
+                <div className="stream-viewport-frame" data-width={previewWidth}>
+                  <ArtifactDocumentFrame key={displayedArtifact.hash} artifact={displayedArtifact} hostTitle={active.title}/>
                 </div>
-                {bundleSources.length > 0 && <div className="stream-sources-block">
-                  <span className={muted}>数据来源{bundleVersion ? ` · v${bundleVersion}` : ""}</span>
-                  {bundleSources.map((src, idx) => {
-                    const href = safeLink(src.edgarUrl ?? src.url);
-                    const ver = src.incorporatedInVersion ? ` · v${src.incorporatedInVersion}` : "";
-                    const label = `${src.form} · ${src.filingDate}${src.title ? ` · ${src.title}` : ""}${ver}`;
-                    return href ? <a key={`${src.sourceId ?? src.accessionNumber ?? idx}`} className="underline" href={href} target="_blank" rel="noreferrer">{label}</a> : <span key={`${src.sourceId ?? src.accessionNumber ?? idx}`} className={muted}>{label}</span>;
-                  })}
-                </div>}
-              </>
+              </div>
             ) : (
               <div className="stream-fallback-body">
                 {(!detail || detail.failure) && !insider && status(detail, "")}
@@ -975,15 +999,10 @@ export function AppStream({
                     )}
                   </dl>
                 )}
-                {(bundleSources.length > 0 || safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl)) && (
+                {insider && safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl) && (
                   <div className="stream-sources-block">
-                    <span className={muted}>数据来源{bundleVersion ? ` · v${bundleVersion}` : ""}</span>
-                    {bundleSources.length > 0 ? bundleSources.map((src, idx) => {
-                      const href = safeLink(src.edgarUrl ?? src.url);
-                      return href ? <a key={`${src.accessionNumber ?? idx}`} className="underline" href={href} target="_blank" rel="noreferrer">{src.form} · {src.filingDate}</a> : null;
-                    }) : (
-                      <a className="underline" href={safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl)} target="_blank" rel="noreferrer">SEC 原始文件</a>
-                    )}
+                    <span className={muted}>数据来源</span>
+                    <a className="underline" href={safeLink(active.event?.edgarUrl ?? active.filing?.edgarUrl)} target="_blank" rel="noreferrer">SEC 原始文件</a>
                   </div>
                 )}
               </div>
@@ -1017,11 +1036,9 @@ export function AppStream({
             <Tabs value={inspectorTab} onValueChange={handleInspectorTabChange} className="stream-inspector-tabs">
               <div className="stream-inspector-head">
                 <TabsList className="stream-inspector-tablist" aria-label="右侧栏视图切换">
-                  <TabsTrigger value="benchmark">
-                    评测报告
-                    {activeBenchmarkChipText && <span className="stream-tab-meta">{activeBenchmarkChipText}</span>}
-                  </TabsTrigger>
+                  <TabsTrigger value="benchmark">评测报告</TabsTrigger>
                   <TabsTrigger value="trace">Agent 思维链</TabsTrigger>
+                  <TabsTrigger value="sources">数据来源</TabsTrigger>
                 </TabsList>
               </div>
               <TabsContent value="benchmark" className="stream-inspector-body">
@@ -1053,6 +1070,54 @@ export function AppStream({
                   />
                 ) : (
                   <p className={muted} role="status">正在加载 Agent 分析数据…</p>
+                )}
+              </TabsContent>
+              <TabsContent value="sources" className="stream-inspector-body">
+                {!detail ? (
+                  <p className={muted} role="status">正在加载数据来源…</p>
+                ) : scopedDataSources.length > 0 ? (
+                  <div className="stream-sources-panel">
+                    <ol className="stream-sources-list">
+                      {scopedDataSources.map((src, idx) => {
+                        const href = safeLink(src.edgarUrl ?? src.url);
+                        const kindLabel = DISCLOSURE_KIND_LABELS[src.disclosureKind] ?? src.disclosureKind;
+                        const host = href ? formatSourceHost(href) : null;
+                        const metaParts = [src.accessionNumber, host].filter((v): v is string => Boolean(v));
+                        const inner = (
+                          <>
+                            <div className="stream-source-top">
+                              <div className="stream-source-id">
+                                <span className="stream-source-form">{src.form}</span>
+                                <span className="stream-source-kind">{kindLabel}</span>
+                              </div>
+                              <div className="stream-source-dates">
+                                <span>{src.filingDate}</span>
+                                {href && <span className="stream-source-ext" aria-hidden="true">↗</span>}
+                              </div>
+                            </div>
+                            {src.title && <p className="stream-source-title">{src.title}</p>}
+                            {metaParts.length > 0 && <p className="stream-source-meta">{metaParts.join(" · ")}</p>}
+                          </>
+                        );
+                        const key = src.sourceId ?? src.accessionNumber ?? `${src.form}-${src.filingDate}-${idx}`;
+                        return (
+                          <li key={key}>
+                            {href ? (
+                              <a className="stream-source-row" href={href} target="_blank" rel="noreferrer">
+                                {inner}
+                              </a>
+                            ) : (
+                              <div className="stream-source-row" data-static="true">
+                                {inner}
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </div>
+                ) : (
+                  <p className="stream-sources-empty">当前文章版本暂无可追溯的数据来源记录。</p>
                 )}
               </TabsContent>
             </Tabs>

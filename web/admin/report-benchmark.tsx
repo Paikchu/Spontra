@@ -4,11 +4,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   BENCHMARK_DATASET,
+  compareBenchmarkVersions,
   computeDimensionConsensus,
   computeSingleDimensionScore,
   computeSubItemConsensus,
   filterBenchmarkVersionsForArticle,
   findBenchmarksForTicker,
+  formatBenchmarkVersionLabel,
   formatScore,
   getVersionReviews,
   getVersionScreenshots,
@@ -134,11 +136,11 @@ function pairwiseStatus(outcome: string): string {
   return "caution";
 }
 
-function screenshotAlt(shot: VisualScreenshot, versionNumber: number): string {
+function screenshotAlt(shot: VisualScreenshot, versionLabelText: string): string {
   const details = [shot.viewport, shot.theme === "dark" ? "深色" : shot.theme === "light" ? "浅色" : "", shot.surface]
     .filter(Boolean)
     .join(" · ");
-  return details ? `v${versionNumber} ${shot.label}（${details}）` : `v${versionNumber} ${shot.label}`;
+  return details ? `${versionLabelText} ${shot.label}（${details}）` : `${versionLabelText} ${shot.label}`;
 }
 
 function findMatchingJudgeData<T extends ContentReview | VisualReview>(
@@ -303,14 +305,19 @@ export function ReportBenchmark({
   const [lightboxShot, setLightboxShot] = useState<LightboxTarget | null>(null);
   const lightboxRef = useRef<HTMLDialogElement>(null);
 
+  const allEntryVersions = useMemo(
+    () => (activeEntry ? [...activeEntry.versions].sort(compareBenchmarkVersions) : []),
+    [activeEntry],
+  );
+
   const versions = useMemo(() => {
-    const baseVersions = activeEntry
-      ? [...activeEntry.versions].sort((a, b) => a.versionNumber - b.versionNumber)
-      : [];
     return articleContext
-      ? filterBenchmarkVersionsForArticle(baseVersions, articleContext, allArticles)
-      : baseVersions;
-  }, [activeEntry, articleContext, allArticles]);
+      ? filterBenchmarkVersionsForArticle(allEntryVersions, articleContext, allArticles)
+      : allEntryVersions;
+  }, [allEntryVersions, articleContext, allArticles]);
+
+  const versionLabel = (v: BenchmarkVersion) =>
+    formatBenchmarkVersionLabel(v, allEntryVersions, articleContext?.version);
 
   const selectedVersionId = controlledVersionId !== undefined
     ? controlledVersionId
@@ -551,14 +558,14 @@ export function ReportBenchmark({
     );
   }
 
-  function renderScreenshotFigure(shot: VisualScreenshot, versionNumber: number, prefixLabel?: string) {
+  function renderScreenshotFigure(shot: VisualScreenshot, versionLabelText: string, prefixLabel?: string) {
     const resolvedSrc = resolveScreenshotSrc(shot.src);
     const metaText = [shot.viewport, shot.theme === "dark" ? "深色" : shot.theme === "light" ? "浅色" : "", shot.surface]
       .filter(Boolean)
       .join(" · ");
-    const alt = screenshotAlt(shot, versionNumber);
+    const alt = screenshotAlt(shot, versionLabelText);
     return (
-      <figure key={`${versionNumber}-${shot.id}`} className="rb-shot-card">
+      <figure key={`${versionLabelText}-${shot.id}`} className="rb-shot-card">
         <div className="rb-shot-head">
           <span className="rb-shot-title">{prefixLabel ? `${prefixLabel} · ` : ""}{shot.label}</span>
           {metaText && <span className="ra-badge">{metaText}</span>}
@@ -568,7 +575,7 @@ export function ReportBenchmark({
             type="button"
             className="rb-shot-trigger"
             aria-label={`放大查看 ${alt}`}
-            onClick={() => setLightboxShot({ shot, resolvedSrc, versionLabel: `v${versionNumber}` })}
+            onClick={() => setLightboxShot({ shot, resolvedSrc, versionLabel: versionLabelText })}
           >
             <img src={resolvedSrc} alt={alt} loading="lazy" />
           </button>
@@ -640,7 +647,7 @@ export function ReportBenchmark({
     ].filter(Boolean).join(" / ");
     return (
       <SelectItem key={v.versionId} value={v.versionId}>
-        v{v.versionNumber}
+        {versionLabel(v)}
         {v.isBaseline ? " · 基线" : ""}
         {` · ${fmtShortDateTime(v.createdAt)}`}
         {scores ? ` · ${scores}` : ""}
@@ -718,7 +725,7 @@ export function ReportBenchmark({
                   <div className="rb-title-row">
                     <h1>{activeEntry.ticker} · {activeEntry.form} · {activeEntry.periodEnd}</h1>
                     <div className="rb-head-stamp">
-                      <span>v{activeVersion.versionNumber}</span>
+                      <span>{versionLabel(activeVersion)}</span>
                       {activeVersion.isBaseline && <span>基线</span>}
                       <span className="tabular-nums">{fmtShortDateTime(activeVersion.createdAt)}</span>
                     </div>
@@ -739,7 +746,7 @@ export function ReportBenchmark({
                     </Select>
                   ) : (
                     <span className="rb-single-version tabular-nums">
-                      评测 v{activeVersion.versionNumber}
+                      评测 {versionLabel(activeVersion)}
                       {activeVersion.isBaseline ? " · 基线" : ""}
                       {` · ${fmtShortDateTime(activeVersion.createdAt)}`}
                     </span>
@@ -762,7 +769,7 @@ export function ReportBenchmark({
                             const vv = summarizeTrack(vReviews, "visual");
                             return (
                               <SelectItem key={v.versionId} value={v.versionId}>
-                                v{v.versionNumber}{v.isBaseline ? " 基线" : ""}
+                                {versionLabel(v)}{v.isBaseline ? " 基线" : ""}
                                 {vc ? ` · 内 ${formatScore(vc.meanScore)}` : ""}
                                 {vv ? ` · 视 ${formatScore(vv.meanScore)}` : ""}
                               </SelectItem>
@@ -781,7 +788,7 @@ export function ReportBenchmark({
                     label: `内容分析${contentSummary && contentSummary.count > 1 ? "均值" : ""}`,
                     summary: contentSummary,
                     delta: contentDelta,
-                    compareRef: compareVersion ? `较 v${compareVersion.versionNumber}` : "较上版",
+                    compareRef: compareVersion ? `较 ${versionLabel(compareVersion)}` : "较上版",
                     pairwise: activeContentPairwise,
                     veto: contentSummary ? summarizeVetos(rubric.vetoRules, contentSummary.entries) : null,
                     ruleCount: rubric.vetoRules.length,
@@ -791,7 +798,7 @@ export function ReportBenchmark({
                     label: `视觉友好度${visualSummary && visualSummary.count > 1 ? "均值" : ""}`,
                     summary: visualSummary,
                     delta: visualDelta,
-                    compareRef: compareVisualSummary && compareVersion ? `较 v${compareVersion.versionNumber}` : "较上版",
+                    compareRef: compareVisualSummary && compareVersion ? `较 ${versionLabel(compareVersion)}` : "较上版",
                     pairwise: activeVisualPairwise,
                     veto: visualSummary && visualRubric ? summarizeVetos(visualRubric.vetoRules, visualSummary.entries) : null,
                     ruleCount: visualRubric?.vetoRules.length ?? 0,
@@ -1127,7 +1134,7 @@ export function ReportBenchmark({
                           aria-pressed={splitShots}
                           onClick={() => setSplitShots(s => !s)}
                         >
-                          {splitShots ? "切回单版截图" : `与 v${compareVersion.versionNumber} 截图对照`}
+                          {splitShots ? "切回单版截图" : `与 ${versionLabel(compareVersion)} 截图对照`}
                         </button>
                       )}
                     </div>
@@ -1138,16 +1145,16 @@ export function ReportBenchmark({
                           <div key={pair.key} className="rb-shot-compare-row">
                             <div className="rb-shot-compare-cell">
                               {pair.prev ? (
-                                renderScreenshotFigure(pair.prev, compareVersion.versionNumber, `对照 v${compareVersion.versionNumber}`)
+                                renderScreenshotFigure(pair.prev, versionLabel(compareVersion), `对照 ${versionLabel(compareVersion)}`)
                               ) : (
-                                <div className="rb-shot-empty">v{compareVersion.versionNumber} 无对应截图</div>
+                                <div className="rb-shot-empty">{versionLabel(compareVersion)} 无对应截图</div>
                               )}
                             </div>
                             <div className="rb-shot-compare-cell">
                               {pair.current ? (
-                                renderScreenshotFigure(pair.current, activeVersion.versionNumber, `当前 v${activeVersion.versionNumber}`)
+                                renderScreenshotFigure(pair.current, versionLabel(activeVersion), `当前 ${versionLabel(activeVersion)}`)
                               ) : (
-                                <div className="rb-shot-empty">v{activeVersion.versionNumber} 无对应截图</div>
+                                <div className="rb-shot-empty">{versionLabel(activeVersion)} 无对应截图</div>
                               )}
                             </div>
                           </div>
@@ -1155,7 +1162,7 @@ export function ReportBenchmark({
                       </div>
                     ) : (
                       <div className="rb-shot-grid">
-                        {activeScreenshots.map(shot => renderScreenshotFigure(shot, activeVersion.versionNumber))}
+                        {activeScreenshots.map(shot => renderScreenshotFigure(shot, versionLabel(activeVersion)))}
                       </div>
                     )}
                   </div>
@@ -1231,7 +1238,7 @@ export function ReportBenchmark({
                           <TableCell>
                             <div className="flex flex-col items-start gap-0.5">
                               <button type="button" className="rb-history-select ra-mono" aria-pressed={v.versionId === activeVersion.versionId}>
-                                v{v.versionNumber}
+                                {versionLabel(v)}
                               </button>
                               <span className="text-[11px] text-muted-foreground tabular-nums">
                                 {v.isBaseline ? "基线 · " : ""}{vReviews.length} 评
@@ -1290,7 +1297,7 @@ export function ReportBenchmark({
                         aria-pressed={splitArticle}
                         onClick={() => setSplitArticle(s => !s)}
                       >
-                        {splitArticle ? "切回单栏阅读" : `与 v${compareVersion.versionNumber} 并排对照`}
+                        {splitArticle ? "切回单栏阅读" : `与 ${versionLabel(compareVersion)} 并排对照`}
                       </button>
                     )}
                     {hasHtmlArticle && (
@@ -1312,7 +1319,7 @@ export function ReportBenchmark({
                   {splitArticle && compareVersion && (
                     <div className="rb-article-pane">
                       <div className="rb-article-pane-head">
-                        <span>对照 v{compareVersion.versionNumber}{compareVersion.isBaseline ? " · 基线" : ""}</span>
+                        <span>对照 {versionLabel(compareVersion)}{compareVersion.isBaseline ? " · 基线" : ""}</span>
                         <span className="tabular-nums">
                           {compareContentSummary ? `内容 ${formatScore(compareContentSummary.meanScore)}` : ""}
                           {compareVisualSummary ? ` · 视觉 ${formatScore(compareVisualSummary.meanScore)}` : ""}
@@ -1323,7 +1330,7 @@ export function ReportBenchmark({
                   )}
                   <div className="rb-article-pane">
                     <div className="rb-article-pane-head">
-                      <span>快照 v{activeVersion.versionNumber}{activeVersion.isBaseline ? " · 基线" : ""}</span>
+                      <span>快照 {versionLabel(activeVersion)}{activeVersion.isBaseline ? " · 基线" : ""}</span>
                       <span className="tabular-nums">
                         {activeVersion.rawArticle.format}
                         {contentSummary ? ` · 内容 ${formatScore(contentSummary.meanScore)}` : ""}
@@ -1412,7 +1419,7 @@ export function ReportBenchmark({
             <div className="rb-lightbox-body">
               <img
                 src={lightboxShot.resolvedSrc}
-                alt={screenshotAlt(lightboxShot.shot, Number(lightboxShot.versionLabel.replace(/\D/g, "")) || 0)}
+                alt={screenshotAlt(lightboxShot.shot, lightboxShot.versionLabel)}
               />
             </div>
             {lightboxShot.shot.caption && <p className="rb-lightbox-caption">{lightboxShot.shot.caption}</p>}

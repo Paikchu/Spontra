@@ -102,6 +102,7 @@ export type BenchmarkVersion = {
   generatorModel?: string;
   artifactVersion?: number;
   artifactHash?: string;
+  evalRound?: number;
   rawArticle: { format: "markdown" | "html" | "text"; content: string };
   screenshots?: VisualScreenshot[];
   reviews?: BenchmarkJudgeReview[];
@@ -462,6 +463,50 @@ function sameArticleRef(a: ArticleEditionRef, b: ArticleEditionRef): boolean {
   return a.version === b.version && a.publishedAt === b.publishedAt;
 }
 
+export function compareBenchmarkVersions(a: BenchmarkVersion, b: BenchmarkVersion): number {
+  return (
+    a.versionNumber - b.versionNumber
+    || (a.evalRound ?? 0) - (b.evalRound ?? 0)
+    || a.createdAt.localeCompare(b.createdAt)
+  );
+}
+
+/**
+ * Formats a benchmark version mounted to its target article edition (`v{artifactVersion}.{evalRound}`),
+ * falling back to `v{versionNumber}` for legacy unmounted archive snapshots.
+ */
+export function formatBenchmarkVersionLabel(
+  version: BenchmarkVersion,
+  siblings?: readonly BenchmarkVersion[],
+  articleVersionFallback?: number | null,
+): string {
+  const mountedArticleVersion = version.artifactVersion ?? articleVersionFallback ?? null;
+  if (mountedArticleVersion == null) {
+    return `v${version.versionNumber}`;
+  }
+  const explicitRound = version.evalRound != null && Number.isInteger(version.evalRound) && version.evalRound > 0
+    ? version.evalRound
+    : null;
+  if (explicitRound != null) {
+    return `v${mountedArticleVersion}.${explicitRound}`;
+  }
+
+  const normalizedHash = version.artifactHash?.trim() || null;
+  const pool = siblings && siblings.length > 0
+    ? [...siblings]
+      .filter(candidate => {
+        if (normalizedHash) return (candidate.artifactHash?.trim() || null) === normalizedHash;
+        if (version.artifactVersion != null) return candidate.artifactVersion === version.artifactVersion;
+        return candidate.artifactVersion == null || candidate.artifactVersion === mountedArticleVersion;
+      })
+      .sort(compareBenchmarkVersions)
+    : [];
+
+  const idx = pool.findIndex(candidate => candidate.versionId === version.versionId);
+  const round = idx >= 0 ? idx + 1 : 1;
+  return `v${mountedArticleVersion}.${round}`;
+}
+
 /**
  * Strictly scopes benchmark versions to the currently selected generated article edition.
  * Matches by exact hash first, then artifactVersion (disambiguated by publishedAt if multiple
@@ -472,7 +517,7 @@ export function filterBenchmarkVersionsForArticle(
   article: ArticleEditionRef | null | undefined,
   allArticles: readonly ArticleEditionRef[] = [],
 ): BenchmarkVersion[] {
-  const sorted = [...versions].sort((a, b) => a.versionNumber - b.versionNumber);
+  const sorted = [...versions].sort(compareBenchmarkVersions);
   if (!article) return sorted;
 
   const editionPool = [...allArticles];
@@ -548,7 +593,7 @@ export function partitionBenchmarkVersionsForArticle(
 }
 
 export function latestBenchmarkSummary(entry: BenchmarkEntry) {
-  const sorted = [...entry.versions].sort((a, b) => a.versionNumber - b.versionNumber);
+  const sorted = [...entry.versions].sort(compareBenchmarkVersions);
   const latest = sorted.at(-1) ?? null;
   if (!latest) return null;
   const reviews = getVersionReviews(latest);

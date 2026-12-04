@@ -5,9 +5,9 @@
 > **唯一数据源**：[`benchmarks/filing-analysis-benchmark.json`](../benchmarks/filing-analysis-benchmark.json)（Schema：`filing-benchmark.v3`）
 >
 > **Admin 查看入口**：**公司 › 动态（`/admin/stream`）→ 点开对应财报研读**
-> - 顶部版本栏：一键切换 **D1 线上发布历史版本** 与 **评测历史快照（`v0 → v1 → v2 ...`）**；
-> - **左侧看原文**：实时渲染已发布或历史快照原文（支持桌面 `1024px` / 手机 `390px` / 自适应宽度切换与 Markdown 排版/源码切换）；
-> - **右侧看报告评测**：同屏对照双轨总分、多评委视角切换、分歧高亮、18 + 10 小项明细、多视口截图与负反馈（旧路径 `/admin/benchmark` 自动跳转至动态）。
+> - **顶部文章切换栏**：仅切换已发布的线上文章版本（`v6`、`v2` 等，按对应文章与历史版次精准联动右侧面板）；
+> - **左侧看原文**：实时渲染选中文章的 HTML 产物（支持桌面 `1024px` / 手机 `390px` / 自适应宽度切换）；
+> - **右侧三栏分析区**：严格按当前选中文章联动切换 **评测报告**（当同一文章存在多次评测时显示 `选择评测报告` 与 `对照` 下拉框，版本号按 `v{artifactVersion}.{evalRound}` 展示，如 `v6.1`、`v6.2`）、**Agent 思维链** 与 **数据来源**（旧路径 `/admin/benchmark` 自动跳转至动态）。
 
 ---
 
@@ -17,19 +17,20 @@
 
 ```text
 benchmarks[]                     ← 1 个测试标的（如 GOOGL:10-Q:2026-09-30）
-  └── versions[]                 ← 1 个文章快照（v0 基线、v1、v2 ...；绑定 rawArticle 与可选 screenshots）
-        └── reviews[]            ← N 位独立评委对同一篇文章的打分与评语（支持跨模型/跨角色多人评审）
+  └── versions[]                 ← 1 次文章评测记录（必填 artifactVersion + artifactHash + evalRound 挂载到对应文章；界面展示为 v{artifactVersion}.{evalRound}，如 v6.1、v6.2；未挂载的早期归档保留 v0/v1）
+        └── reviews[]            ← N 位独立评委对同一篇文章同一次评测的打分与评语（支持跨模型/跨角色多人评审）
               ├── contentReview  ← 内容分析轨（100 分 · 18 小项 · 3 红线 V1–V3）
               └── visualReview   ← 视觉友好度轨（100 分 · 10 小项 · 3 红线 VV1–VV3）
 ```
 
-### 2. 核心操作铁律（避免版本污染）
+### 2. 核心操作铁律（避免版本污染与断链）
 
 | 场景 | 正确操作 | 禁止操作 |
 | :--- | :--- | :--- |
-| **改了 Prompt/代码/模型，生成了新版文章** | 向对应标的的 `versions[]` **追加**一条新版本（`versionNumber` 递增） | 覆盖或删除已有历史 `versions[]` |
-| **同一篇文章，新增不同评委/模型再评一次** | 向该版本的 `reviews[]` **追加**一条新 `BenchmarkJudgeReview` | 严禁为了加新评委而复制新建一个 `version` |
-| **同一篇文章，先做了内容评测、后补了视觉评测** | 若为不同评委模型，向当前版本的 `reviews[]` 追加视觉评委；若为同一评委补全，填充其 `visualReview` | 严禁给历史上未拍截图的旧版本回溯伪造 `visualReview` |
+| **改了 Prompt/代码/模型，生成了新版文章** | 向对应标的的 `versions[]` **追加**一条新记录，递增 `versionNumber`，并挂载新文章的 `artifactVersion`、`artifactHash` 与 `"evalRound": 1`（界面展示为 `v{artifactVersion}.1`） | 覆盖或删除已有历史 `versions[]`，或漏填文章挂载字段 |
+| **同一篇文章（同版次、同哈希）重新评测一次（第 2 轮评测）** | 向 `versions[]` **追加**一条记录：复用同一文章的 `artifactVersion` 与 `artifactHash`，递增 `versionNumber` 并设置 `"evalRound": 2`（界面展示为 `v{artifactVersion}.2`，且自动激活「选择评测报告」下拉框） | 覆盖该文章已有第 1 轮评测记录 |
+| **同一篇文章、同一轮评测内新增不同评委/模型** | 向当前评测版本的 `reviews[]` **追加**一条新 `BenchmarkJudgeReview` | 严禁为了加新评委而复制新建一个 `version` |
+| **同一篇文章，先做了内容评测、后补了视觉评测** | 若为不同评委模型，向当前评测版本的 `reviews[]` 追加视觉评委；若为同一评委补全，填充其 `visualReview` | 严禁给历史上未拍截图的旧版本回溯伪造 `visualReview` |
 
 ### 3. 双轨独立计分原则
 
@@ -211,7 +212,7 @@ benchmarks[]                     ← 1 个测试标的（如 GOOGL:10-Q:2026-09-
 
 - **唯一 JSON 文件**：`benchmarks/filing-analysis-benchmark.json`（保留顶部的 `rubric` 与 `visualRubric` 定义不变）。
 - **截图存放目录**：`benchmarks/screenshots/<versionId>/`（支持 `.png` / `.jpg` / `.jpeg` / `.webp`，Vite 构建自动打包）。
-- **标的匹配字段**：在 `benchmarks[]` 对象上务必准确填写 `ticker`、`form`、`periodEnd`，并推荐补充 `accessionNumber` 或 `topicId`，以便 Admin **动态**页面精准将该评测关联到对应的线上财报条目；若 `versions[]` 对应某个线上已发布的 Artifact 版次，还可填写可选字段 `artifactVersion` 与 `artifactHash`。
+- **标的匹配与文章挂载字段**：在 `benchmarks[]` 对象上务必准确填写 `ticker`、`form`、`periodEnd`，并推荐补充 `accessionNumber` 或 `topicId`，以便 Admin **动态**页面精准将该评测关联到对应的线上财报条目；每条新写入的 `versions[]` 必须填写 `artifactVersion`、`artifactHash` 与文章内轮次 `evalRound`（`1`、`2` ...），前端据此严格过滤并按 `v{artifactVersion}.{evalRound}`（如 `v6.1`、`v6.2`）展示；`versionId` 推荐使用 `eval_<ticker>_<form>_<period>_v<artifactVersion>_r<evalRound>`（历史 `v000`–`v003` 保持向后兼容）。
 - **向后兼容**：前端同时兼容历史 `filing-benchmark.v2` 结构，但所有新增评测必须使用 `filing-benchmark.v3` 的 `reviews[]` 格式。
 
 ### `benchmarks[]` 完整多评委示例（1 篇文章 · 2 位评委）
@@ -227,7 +228,7 @@ benchmarks[]                     ← 1 个测试标的（如 GOOGL:10-Q:2026-09-
   "title": "Sample Company Q3 2026 10-Q",
   "versions": [
     {
-      "versionId": "eval_sample_10q_2026q3_v001",
+      "versionId": "eval_sample_10q_2026q3_v3_r1",
       "versionNumber": 1,
       "isBaseline": false,
       "createdAt": "2026-12-03T10:00:00Z",
@@ -235,6 +236,8 @@ benchmarks[]                     ← 1 个测试标的（如 GOOGL:10-Q:2026-09-
       "gitCommit": "a1b2c3d4",
       "generatorModel": "deepseek-flash",
       "artifactVersion": 3,
+      "artifactHash": "<64位 SHA256 Artifact Hash>",
+      "evalRound": 1,
       "rawArticle": {
         "format": "html",
         "content": "<!doctype html><html lang=\"zh-CN\">...</html>"
