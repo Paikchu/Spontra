@@ -47,14 +47,161 @@ export function resolveSnapTradePersonalConfig(env: {
   return { clientId, consumerKey };
 }
 
-export function createSnapTradePersonalSdk(config: SnapTradePersonalConfig): SnapTradePersonalSdk {
+type AdapterRequestConfig = {
+  url?: string;
+  baseURL?: string;
+  method?: string;
+  headers?: { toJSON?: () => Record<string, unknown> } | Record<string, unknown>;
+  data?: unknown;
+  params?: unknown;
+  timeout?: number;
+  signal?: AbortSignal;
+  validateStatus?: (status: number) => boolean;
+};
+
+function buildAdapterTargetUrl(rawUrl: string | undefined, baseURL: string | undefined, params: unknown): string {
+  const input = rawUrl ?? "";
+  const resolved = baseURL && !/^https?:\/\//i.test(input)
+    ? new URL(input.replace(/^\/+/, ""), baseURL.endsWith("/") ? baseURL : `${baseURL}/`)
+    : new URL(input);
+
+  if (params && typeof params === "object" && !Array.isArray(params)) {
+    for (const [key, value] of Object.entries(params as Record<string, unknown>)) {
+      if (value == null) continue;
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item != null) resolved.searchParams.append(key, String(item));
+        }
+      } else {
+        resolved.searchParams.append(key, String(value));
+      }
+    }
+  }
+  return resolved.toString();
+}
+
+function normalizeAdapterHeaders(
+  headers: AdapterRequestConfig["headers"],
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!headers || typeof headers !== "object") return out;
+  const rawEntries = typeof (headers as { toJSON?: () => Record<string, unknown> }).toJSON === "function"
+    ? Object.entries((headers as { toJSON: () => Record<string, unknown> }).toJSON())
+    : Object.entries(headers as Record<string, unknown>);
+
+  for (const [key, value] of rawEntries) {
+    if (value == null || value === false) continue;
+    const lower = key.toLowerCase();
+    if (lower === "content-length" || lower === "host") continue;
+    out[key] = Array.isArray(value) ? value.map(String).join(", ") : String(value);
+  }
+  return out;
+}
+
+/**
+ * Custom Axios adapter using global `fetch` without browser-only `RequestInit` defaults
+ * (`cache: "default"`, `mode`, `priority`, etc.) that Cloudflare Workers rejects.
+ */
+function createWorkersFetchAdapter(fetcher: typeof fetch = fetch) {
+  return async (config: AdapterRequestConfig) => {
+    const targetUrl = buildAdapterTargetUrl(config.url, config.baseURL, config.params);
+    const method = (config.method || "GET").toUpperCase();
+    const headers = normalizeAdapterHeaders(config.headers);
+    const timeout = typeof config.timeout === "number" && config.timeout > 0 ? config.timeout : 0;
+    const needsController = timeout > 0 || Boolean(config.signal);
+
+    let controller: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    let onUpstreamAbort: (() => void) | undefined;
+
+    if (needsController) {
+      controller = new AbortController();
+      if (config.signal) {
+        if (config.signal.aborted) {
+          controller.abort(config.signal.reason);
+        } else {
+          onUpstreamAbort = () => controller?.abort(config.signal?.reason);
+          config.signal.addEventListener("abort", onUpstreamAbort, { once: true });
+        }
+      }
+      if (timeout > 0) {
+        timer = setTimeout(() => {
+          timedOut = true;
+          controller?.abort(new Error("SnapTrade request timed out"));
+        }, timeout);
+      }
+    }
+
+    const init: RequestInit = { method, headers };
+    if (controller) init.signal = controller.signal;
+    if (method !== "GET" && method !== "HEAD" && config.data != null) {
+      init.body = typeof config.data === "string" || config.data instanceof Uint8Array || config.data instanceof ArrayBuffer
+        ? (config.data as BodyInit)
+        : JSON.stringify(config.data);
+    }
+
+    let res: Response;
+    try {
+      res = await fetcher(targetUrl, init);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      throw Object.assign(new Error(msg || "SnapTrade network request failed"), {
+        isAxiosError: true,
+        code: timedOut ? "ECONNABORTED" : "ERR_NETWORK",
+        config,
+        cause: error,
+      });
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (config.signal && onUpstreamAbort) {
+        config.signal.removeEventListener("abort", onUpstreamAbort);
+      }
+    }
+
+    const rawText = await res.text();
+    const responseHeaders: Record<string, string> = {};
+    res.headers.forEach((value, key) => {
+      responseHeaders[key] = value;
+    });
+
+    const response = {
+      data: rawText,
+      status: res.status,
+      statusText: res.statusText,
+      headers: responseHeaders,
+      config,
+      request: null,
+    };
+
+    const isValid = typeof config.validateStatus === "function"
+      ? config.validateStatus(res.status)
+      : res.status >= 200 && res.status < 300;
+    if (!isValid) {
+      throw Object.assign(new Error(`Request failed with status code ${res.status}`), {
+        isAxiosError: true,
+        code: res.status >= 500 ? "ERR_BAD_RESPONSE" : "ERR_BAD_REQUEST",
+        config,
+        response,
+        status: res.status,
+      });
+    }
+
+    return response;
+  };
+}
+
+export function createSnapTradePersonalSdk(
+  config: SnapTradePersonalConfig,
+  options: { fetcher?: typeof fetch } = {},
+): SnapTradePersonalSdk {
   return new Snaptrade({
     auth: SnaptradeAuth.personalApiKey({
       clientId: config.clientId,
       consumerKey: config.consumerKey,
     }),
     baseOptions: {
-      adapter: "fetch",
+      adapter: createWorkersFetchAdapter(options.fetcher ?? fetch) as never,
       timeout: 15_000,
     },
   });

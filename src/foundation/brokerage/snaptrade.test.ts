@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  createSnapTradePersonalSdk,
   fetchPersonalPortfolio,
   resolveSnapTradePersonalConfig,
   type SnapTradePersonalSdk,
@@ -149,4 +150,70 @@ test("fetchPersonalPortfolio only queries positions and recent orders on investm
   assert.equal(result.partialFailures[0]!.accountId, "acct-inv-2");
   assert.equal(result.partialFailures[0]!.message.includes("secret-consumer-key"), false);
   assert.equal(result.partialFailures[0]!.message.includes("[redacted]"), true);
+});
+
+test("createSnapTradePersonalSdk uses a Workers-safe fetch adapter without unsupported RequestInit keys", async () => {
+  const seenCalls: Array<{ url: string; init: RequestInit | undefined }> = [];
+  let mode: "ok" | "unauthorized" = "ok";
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    seenCalls.push({ url, init });
+    if (mode === "unauthorized") {
+      return new Response(JSON.stringify({ detail: "Unauthorized for secret-consumer-key" }), {
+        status: 401,
+        statusText: "Unauthorized",
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(
+      JSON.stringify([
+        {
+          id: "conn-1",
+          brokerage: { slug: "INTERACTIVE-BROKERS-FLEX", name: "Interactive Brokers" },
+          type: "read",
+          disabled: false,
+        },
+      ]),
+      {
+        status: 200,
+        statusText: "OK",
+        headers: { "content-type": "application/json" },
+      },
+    );
+  };
+
+  const sdk = createSnapTradePersonalSdk(
+    { clientId: "PERS-TEST", consumerKey: "secret-consumer-key" },
+    { fetcher: mockFetch },
+  );
+
+  const okRes = await sdk.connections.listBrokerageAuthorizations();
+  assert.equal(Array.isArray(okRes.data), true);
+  assert.equal(okRes.data.length, 1);
+  assert.equal(seenCalls.length, 1);
+
+  const call = seenCalls[0]!;
+  assert.equal(call.url.startsWith("https://"), true);
+  assert.ok(call.init);
+  for (const forbidden of ["cache", "credentials", "mode", "priority", "window"] as const) {
+    assert.equal(Object.hasOwn(call.init, forbidden), false, `RequestInit must not include ${forbidden}`);
+  }
+  const headerKeys = Object.keys((call.init.headers ?? {}) as Record<string, string>).map((k) => k.toLowerCase());
+  assert.equal(headerKeys.includes("signature"), true);
+
+  mode = "unauthorized";
+  const portfolio = await fetchPersonalPortfolio(
+    { clientId: "PERS-TEST", consumerKey: "secret-consumer-key" },
+    { sdk },
+  );
+  assert.equal(portfolio.partialFailures.length, 2);
+  for (const failure of portfolio.partialFailures) {
+    assert.equal(failure.message.includes("secret-consumer-key"), false);
+  }
+
+  await assert.rejects(
+    () => sdk.connections.listBrokerageAuthorizations(),
+    (err: unknown) => Boolean(err && typeof err === "object" && (err as { status?: number }).status === 401),
+  );
 });
