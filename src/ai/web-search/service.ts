@@ -14,7 +14,7 @@ export class WebSearchService {
     const normalized = normalizeSearch(request);
     const found = await this.retrieve("search", normalized, policy, () => this.provider.search(normalized));
     // An EDGAR hit is dropped on the way out, cached results included: a filing's text, even as a provider's excerpt,
-    // reaches an agent only from the SEC archive (docs/sec-archive.md).
+    // reaches an agent only from the SEC archive.
     return { ...found, data: { ...found.data, results: found.data.results.filter(hit => !isEdgarUrl(hit.url)) } };
   }
   async fetchContent(request: ContentRequest, policy: CachePolicy): Promise<Retrieval<ContentData>> {

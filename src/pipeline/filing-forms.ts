@@ -1,6 +1,6 @@
 /**
  * Which filings collection reads and which the SEC report analyses, so discovery and the event routes agree on the
- * ones only the `archive` task stores (docs/sec-archive.md).
+ * ones only the `archive` task stores.
  */
 
 import { isProspectusSupplement } from "../agents/company/earnings/sec-events/events-runtime.ts";

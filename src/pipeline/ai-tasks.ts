@@ -42,7 +42,7 @@ const storedFingerprint = (env: AnalysisEnv, key: string) => async () =>
 
 
 /**
- * The layers' tasks, lowest first (docs/spontra-architecture-upgrade.md). A layer writes once the layers below have
+ * The layers' tasks, lowest first. A layer writes once the layers below have
  * settled for the company, so a company switched on through several layers generates each layer once rather than
  * once per lower publication.
  */

@@ -6,8 +6,8 @@ import type { MaterialSnapshot } from "../../../foundation/filing-material/contr
 import type { ImpactCalculation } from "../valuation/price-impact-contract.ts";
 import type { FrozenCompanyResearch } from "../../market/shared/contract.ts";
 import { frozenPublicResearchSource, isPublicResearchSourceId } from "../../market/shared/index.ts";
-import { nodeText, parseHtml, type HtmlNode } from "../../../foundation/publishing/artifact-runtime/html.ts";
-import { blockText, issueKey, type ComposerState, type TrackedIssue } from "../../../foundation/publishing/artifact/document.ts";
+import { filingReportSemantics } from "./semantic-contract.ts";
+import { issueKey, type ComposerState, type TrackedIssue } from "../../../foundation/publishing/artifact/document.ts";
 import { effectiveProviderFor, modelFor, reasoningFor } from "../../../ai/config.ts";
 import { JudgeUnavailable } from "../../../foundation/publishing/artifact/openai.ts";
 import { recordCheck } from "../../../foundation/publishing/artifact/store.ts";
@@ -57,30 +57,6 @@ type AuditAnswer = z.infer<typeof answerSchema>;
 export type FilingAuditState = { copy?: {questions:EarningsQuestion[]}; composer: ComposerState; periodic?: PeriodicState; web?: Record<string, string> };
 type AuditDeps = { expectations?:FilingExpectations; env: AnalysisEnv; snapshot: MaterialSnapshot; runId?: string; required?: readonly string[]; publicResearch?: FrozenCompanyResearch };
 type SemanticComputation = { id: string; label: string; formula: string; inputs: Record<string, number>; inputRefs: string[]; usedBy: string[]; value?: number; unit?: string; impact: ImpactCalculation | null };
-
-export function filingReportSemantics(state: { composer: Pick<ComposerState, "blocks"> }) {
-  return state.composer.blocks.map(block => {
-    const bindings: Array<{ kind: string; ref: string; text: string; value: string | null; unit: string | null }> = [];
-    const attributes: Array<{ attribute: string; trigger: string; text: string }> = [];
-    const charts = new Set<string>();
-    const walk = (nodes: HtmlNode[]) => {
-      for (const node of nodes) if (node.type === "element") {
-        const attr = (name: string) => node.attrs.find(([key]) => key === name)?.[1];
-        const ref = attr("data-ref"), source = attr("data-source"), chart = attr("data-chart");
-        if (ref) bindings.push({ kind: "figure", ref, text: nodeText(node.children), value: attr("value") ?? null, unit: attr("data-unit") ?? null });
-        if (source) bindings.push({ kind: node.tag === "blockquote" ? "quote" : "source", ref: source, text: nodeText(node.children), value: null, unit: null });
-        for (const attribute of ["data-content", "title"]) {
-          const text = attr(attribute);
-          if (text) attributes.push({ attribute, trigger: nodeText(node.children), text });
-        }
-        if (chart) charts.add(chart);
-        walk(node.children);
-      }
-    };
-    walk(parseHtml(block.html).nodes);
-    return { id: block.id, title: block.title, text: blockText(block.html), attributes, sources: [...block.sources].sort(), bindings, charts: [...charts].sort() };
-  }).sort((a, b) => a.id.localeCompare(b.id));
-}
 
 /** Builds the same complete, pinned evidence request used by the publication gate. */
 export async function filingSemanticInput(deps: Pick<AuditDeps, "env" | "snapshot" | "required" | "publicResearch" | "expectations">, state: FilingAuditState) {

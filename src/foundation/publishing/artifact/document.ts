@@ -5,7 +5,7 @@ import { nodeText, parseHtml, serializeHtml, type HtmlNode } from "../artifact-r
 /** A problem held against a block until it is fixed, contested or settled by the harness. */
 /** `replacement`: the review's own correction, a rewritten sentence or DELETE, that apply_fixes can put in. */
 export type TrackedIssue = ArtifactIssue & { key: string; quote?: string; contested?: boolean; replacement?: string; origin?: "semantic" };
-/** Where a block stands on its ladder (docs/analysis-html-artifact.md §6.3, §7.6). */
+/** Where a block stands on its ladder. */
 export type LadderStep = { level: number; attempts: number; keys: string[] };
 
 /** Everything a composing session builds, stored with the session after every call. */

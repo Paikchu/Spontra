@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { resolve, join } from "node:path";
 import { z } from "zod";
 import { documentHtml } from "../../src/foundation/publishing/artifact/document.ts";
-import { filingReportSemantics } from "../../src/agents/company/earnings/index.ts";
+import { filingReportSemantics } from "../../src/agents/company/earnings/semantic-contract.ts";
 
 const args = process.argv.slice(2);
 const option = (name: string) => { const at = args.indexOf(name); return at < 0 ? undefined : args[at + 1]; };
@@ -199,6 +199,10 @@ if (!health.modelConfigured || !health.judgeConfigured || !health.browserConfigu
 const resumed = option("--run-id");
 const run = resumed ? runSchema.parse(JSON.parse(await readFile(join(output, "run.json"), "utf8"))) : runSchema.parse(await request("/acceptance/discover", { tickers, forms }));
 if (resumed && run.id !== resumed) throw new Error("--run-id does not match output/run.json");
+const subjects = run.entries.filter(entry => entry.role === "subject");
+if (!subjects.length) throw new Error("SEC acceptance requires at least one subject filing");
+const sessions = new Set(subjects.map(entry => entry.sessionId));
+if (sessions.size !== subjects.length) throw new Error("Duplicate SEC acceptance session");
 await saveJson(join(output, "run.json"), run);
 console.log(JSON.stringify({ event: "acceptance-start", runId: run.id, filings: run.entries.map(entry => entry.filing), output }));
 
@@ -221,7 +225,7 @@ for (const entry of run.entries) {
 await Promise.all(run.entries.map(entry => saveMaterialPackage(run.id, entry)));
 
 const before = statusSchema.parse(await request(`/acceptance/status?runId=${encodeURIComponent(run.id)}`));
-for (const entry of run.entries.filter(entry => entry.role === "subject")) {
+for (const entry of subjects) {
   const status = before.find(item => item.sessionId === entry.sessionId);
   if (status?.analysis?.run_id === entry.sessionId) continue;
   await request("/acceptance/start", { runId: run.id, accession: entry.filing.accessionNumber });
@@ -232,20 +236,24 @@ let last = "";
 while (true) {
   assertTime();
   finalStatus = statusSchema.parse(await request(`/acceptance/status?runId=${encodeURIComponent(run.id)}`));
+  const returned = new Set(finalStatus.map(item => item.sessionId));
+  if (finalStatus.length !== sessions.size || ![...sessions].every(id => returned.has(id))) {
+    throw new Error("SEC status did not cover the discovered subject sessions");
+  }
   await saveJson(join(output, "status.json"), finalStatus);
   const progress = finalStatus.map(item => ({ form: item.filing.form, sessionId: item.sessionId, calls: item.calls, complete: item.complete, passed: item.passed, analysis: item.analysis, issues: item.issues }));
   const line = JSON.stringify(progress);
   if (line !== last) { console.log(JSON.stringify({ event: "report-progress", entries: progress })); last = line; }
-  if (finalStatus.every(item => item.complete)) break;
   if (finalStatus.some(item => item.analysis?.status === "failed")) {
     await saveJson(join(output, "failed-run-records.json"), await request(`/acceptance/records?runId=${encodeURIComponent(run.id)}`));
     throw new Error("A real report session failed; inspect status.json and failed-run-records.json");
   }
+  if (finalStatus.every(item => item.complete)) break;
   await new Promise(resolve => setTimeout(resolve, 5000));
 }
 
 const verdicts: Array<{ ticker: string; form: string; accession: string; passed: boolean; issues: string[]; directory: string }> = [];
-for (const entry of run.entries.filter(entry => entry.role === "subject")) {
+for (const entry of subjects) {
   const payload = exportSchema.parse(await request(`/acceptance/export?runId=${encodeURIComponent(run.id)}&accession=${encodeURIComponent(entry.filing.accessionNumber)}`));
   const directory = entryDirectory(entry);
   await mkdir(directory, { recursive: true });

@@ -3,7 +3,7 @@ import type { SecReader } from "../financials/data/provider.ts";
 import { parseSecArchiveDocumentUrl, SEC_DOMAIN, SEC_EXCHANGE_DIRECTORY_URL, secArchiveDocumentUrl, secArchiveRoot, secCompanyFactsUrl, secSubmissionsPageUrl, secSubmissionsUrl } from "./sec-sources.ts";
 
 /**
- * The one place Spontra Analysis talks to EDGAR (docs/sec-archive.md). Every request carries the SEC contact
+ * The one place Spontra Analysis talks to EDGAR. Every request carries the SEC contact
  * user-agent, is paced, and may only go to EDGAR's two hosts. The module exports no raw reader: documents leave here
  * only through `archivingReader` (which stores what it downloads) and listings only through `edgarListings`.
  */

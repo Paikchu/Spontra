@@ -1,7 +1,7 @@
 import { ARTIFACT_ATTRIBUTES, ARTIFACT_CLASS_RULES, ARTIFACT_ELEMENTS, ARTIFACT_LAYOUT_LIMITS, ARTIFACT_MAX_BLOCK_CHARS, ARTIFACT_PATTERNS, ARTIFACT_SLOTS, ARTIFACT_VOID_ELEMENTS } from "../artifact-contract.ts";
 
 /**
- * A strict parser for artifact blocks (docs/analysis-html-artifact.md §4): elements, double- or single-quoted
+ * A strict parser for artifact blocks: elements, double- or single-quoted
  * attributes, text and a few character references. Anything else — comments, doctype, unquoted attributes, a tag left
  * open — is an error, never repaired, so what the model wrote is exactly what is stored and rendered.
  */
@@ -131,7 +131,7 @@ export function classProblems(cls: string): string | null {
 }
 
 /**
- * What code can tell about a layout before it is drawn (docs/filing-analysis-optimization.md §4.7): headings that will
+ * What code can tell about a layout before it is drawn: headings that will
  * wrap into a paragraph, tables too wide or holding prose, words that cannot break, and boxes piled on boxes. Each
  * problem says what to write instead.
  */

@@ -42,7 +42,7 @@ export type EventDetail = { mode?: "shadow-pilot"; form?: string; items?: string
 export type PipelineEvent = { type: EventType; ticker: string; cik?: string | null; task?: TaskName | null; detail?: EventDetail | null };
 
 /**
- * Which companies a task runs for (docs/spontra-architecture-upgrade.md): the companies one analysis layer is switched
+ * Which companies a task runs for: the companies one analysis layer is switched
  * on for — `map` is the whitelist, the others the layer switches above it — or once globally.
  * `publication` keeps the content owner's ticker without depending on any generation layer.
  */
@@ -60,7 +60,7 @@ export const TASKS: Record<TaskName, TaskMeta> = {
   // Collects a company's latest complete statements from EDGAR and publishes them.
   "collect": { emits: ["financials.published", "filing.archived", "archive.superseded", "presentation.unresolved", "content.published"], debounceMs: 30 * SECOND, maxWaitMs: 5 * MINUTE, scope: "map" },
   // Stores the current reports collection does not read (8-Ks without Item 2.02), so every filing the SEC report
-  // analyses is in the archive (docs/sec-archive.md); no model.
+  // analyses is in the archive; no model.
   "archive": { emits: ["filing.material.requested"], debounceMs: 30 * SECOND, maxWaitMs: 5 * MINUTE, scope: "map" },
   "filing-material": { emits: ["filing.material.ready"], debounceMs: SECOND, maxWaitMs: MINUTE, scope: "publication" },
   // Brings the company's quarterly revenue history up to date after a publication.
@@ -95,7 +95,7 @@ export const TASKS: Record<TaskName, TaskMeta> = {
   "tree": { emits: ["tree.published", "content.published"], debounceMs: 10 * MINUTE, maxWaitMs: 2 * HOUR, scope: "tree" },
   // The analysis of each row of the filings rail: reports, current reports and flagged Form 4s, each by the shared agent
   // loop with the tools every analysis is composed with (Workflow; model at the reasoning tier).
-  // Every filing's one path (docs/filing-analysis-design.md); the sessions it starts publish on their own.
+  // Every filing's one path; the sessions it starts publish on their own.
   "filing-analysis": { emits: ["filings.indexed", "report.published", "fundamentals.updated", "content.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "filings" },
   "business-guide": { emits: ["business.guide.published"], debounceMs: 30 * SECOND, maxWaitMs: 30 * MINUTE, scope: "tree" },
   "business-classification": { emits: ["business.classification.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "filings" },

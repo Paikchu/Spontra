@@ -1,0 +1,110 @@
+{
+  "d1": {
+    "0000_absurd_zarda.sql": "8bae063f5f0f78272807fdbd34b61786f5cdf9f850f2011f343a5a279111287a",
+    "0001_normal_doctor_strange.sql": "716482ca2d5b6386c21c803e6cf193218e44f1d380cb0992ef1a22d76c15de4e",
+    "0002_flat_blockbuster.sql": "f1221dab0b65133589d8e33b0102589f50e3989d1db2fc36108f7fab2a33fcb5",
+    "0003_neat_toro.sql": "02d045cb7a27722997680587cab8b76c4edd5dd4d9122aeba27ce22517ea6aaa",
+    "0004_silky_may_parker.sql": "8b7d65fd2da4bf0b7cc1c50f14f36ad4c3d3429091af32edbb032a767a8f19bd",
+    "0005_fresh_bloodaxe.sql": "8343bcecefb53f36d0d0abef58ccebb3a5504997a453b537f9ce9c5864d5fa7e",
+    "0006_standalone_sec.sql": "9b689976dee96ca6d86c68a5241da1f1cddf6ae5ee424e30c8e890d63cb39d24",
+    "0007_yahoo_fundamentals_p1.sql": "3fd6fd9f324d17c75ba3703c79ad5014ef201a94376f09e5b02af66ce73107a6",
+    "0008_yahoo_fundamentals_sync.sql": "79156d953502376b4a259acd6253117d358ef2cf642f9f6b2a8441262c98b259",
+    "0009_company_analysis.sql": "1ab2c07836e001759c291729ffbd0d8a5ec60b39403021f04a27ca7d669c0368",
+    "0009_huge_enchantress.sql": "568351ceb9306b36ac71f50ee74f0f767db88034eaa838f1d1ebe76d4cdf455b",
+    "0010_company_analysis_recovery.sql": "73b777a14e0c30b2bd2af9dd6635f8d0afdc7cbaeb955c5964500bed710d8f88",
+    "0011_web_search_cache.sql": "eec586a27a1e37bd28240cb8394f5e19d2d59c848c3844a7b182541e3e510c47",
+    "0012_autonomous_research.sql": "8a4b60839c0c93c4a50808fadf99321f24fd167565d2784a8acef4099b68efdd",
+    "0013_complete_financial_snapshots.sql": "cb0ac13f70bec5f4893e3d8885c0c900d1e2710d8670f6f539513149840148ba",
+    "0014_financial_maintenance.sql": "6397772fdf734d978d3c03704f026206d21ae36990cfb371bc2aee762c014a4e",
+    "0015_earnings_guidance.sql": "26f8a911087568dcb66d1ba3323fd4a54ce42dbbfb3015138d1ec5683d69bd7f",
+    "0016_business_map_companies.sql": "490a3b1f0eb002b899b090d5d73dd0ac9bfdaa0bc252583122516302c25fcc18",
+    "0017_company_transcripts.sql": "d81ae13bd970af10b42a7628b1e0fbd04b449e6d2ae65214058a248b55aeeb3e",
+    "0018_drop_retired_tables.sql": "116c59dad308e055f0cf0f62394f901a2fed4c5d1c17b899c0f9a76bb548416a",
+    "0019_pipeline_events.sql": "4f376ce251be6c28272be3ade2a1878f857b3c7ae3bba637799c0f9d8e14e928",
+    "0020_filing_library.sql": "45a19f9522d40ec0ceb3c11487e1d68be5cf354086d9133c2a7f5d0fa12e0167",
+    "0021_library_search.sql": "f60786950a36e79d262f7181a366cc27230f1a85b289f181064f41be0f63e0ed",
+    "0022_business_link_review.sql": "211ed68d71a62a30a3e4efe3e74558e473d4a74fe00c49f085aea3956a093c56",
+    "0023_ai_usage.sql": "2ab4132513edffa79387e4a3d285ae7402edb851ee53fdc3bb18e48045450388",
+    "0024_translations.sql": "aa8e7578e24fa72623e70d763650f666ff9ca494b462fead6623a91929ba1271",
+    "0025_presentation_profiles.sql": "20b22afc37c555f5be11d302e0c04a52f29028fce742c15ef6e2b7cea9ea2a30",
+    "0026_ai_company_settings.sql": "908c3fcf02dead538dc01f772ec357f561e179d6f89ba33e5a2f735534b832ea",
+    "0027_publication_revisions.sql": "6532cd8d7c8a36609e21cb3f2105e845506c3d9b5a43c71fb5c87f9051f3c1be",
+    "0028_financial_maintenance_reread.sql": "ccca0ab0d45c6907bc9814243c7c5670e14425e2182a1917e98ad4f41d3b0ee0",
+    "0029_business_tree_settings.sql": "6ebc6eac07a294d6a3e306e996c82ad9ad080afa13baa96fd51f21a0bd840881",
+    "0030_business_feature_settings.sql": "64226910cdf02bd7e3d6dd5115bc598a7a64ac5066208114944478cc219beb8e",
+    "0031_presentation_judge_version.sql": "561fc984e54da839f700b52115c70eff7a6b5ebb83ebe6e00a44802c45b007eb",
+    "0032_ai_tool_settings.sql": "0aabeb7b203a2c3ac6e9e52562f212ef80756172631e3843db37b26ed7b40bb8",
+    "0033_business_tags.sql": "013666176797f36973134c0741ebd82afbef7012170b426516e18d982a9ebc16",
+    "0034_admin_messages.sql": "f62de2af0190ee679659390fc4289aa8defe0f7c69d708525f7586075e0a6566",
+    "0035_stage.sql": "d16198405855c3731b5cb0801436e41624fb2b578620f86434065432a5550040",
+    "0036_stage_settings.sql": "748c6f79138be063147f6003f956d3ae72e6747339d50a83f9189f7cb6932aa1",
+    "0037_user_reports.sql": "2e94bac2801cea11164ab60176916fe8053714eb8d6c54391f9a428222cdd79c",
+    "0038_filing_read_notes.sql": "50a3eb22983dc21301da38e1e9f18a743122b54fd116e121201505f75f3ed26b",
+    "0039_read_note_rejections.sql": "dbc05e709b35273170f9232ed7ff928cae123f7a286e641f0ee742a4285c7e75",
+    "0040_valuation.sql": "580baf9adabad377e2ea552c57dc5ea09586ebdb4fcca18ece4955081c3a8a8b",
+    "0041_insider_ledger.sql": "e84a93750812692004abe9be33a47a36f9a7adfdc02b1433cbaf12760e27dedc",
+    "0042_valuation_company_inputs.sql": "7db437a2713f8c2112fa5617808bf16dc4bae3b907b4368ef942b67a0e4acdad",
+    "0043_company_lists_to_settings.sql": "fe19377112bf6e373fb11369c5d186870c45a974910ac64c42d2d4e91a5c6b3e",
+    "0044_merge_explainer_into_tree.sql": "b35701b5f64e4467ff3a675cc9a8cfe7bc64da7dac8142ca694ec39349abd2d3",
+    "0045_analysis_layers.sql": "ecbb0a59b80fe964e186d559715e4c6f47221a92bc6863369b1642220d354e7a",
+    "0046_scheduled_analysis.sql": "5870c9078284aacdef82c9be797378fd9367a909c682056ddefac5a5a3f9f1fd",
+    "0047_filing_analysis.sql": "be4c7c1e3a20cc9700e1c4d1b44aaf489dbcaa3dda46f5eca73a8c024d9521da",
+    "0048_filing_analysis_simplify.sql": "3a391a89f198e389ccd5e3677ec7c12420e25b1e0912c4dd920791603bd3b901",
+    "0049_analysis_artifacts.sql": "165daf037ababfc2c954e4bfa6612f271136afe03629b5152c62ffb49198c310",
+    "0050_filing_run_records.sql": "0b37cbc32c36b05172306de46ceaab131cdfccc1144277cca96936401da56949",
+    "0051_fact_rows.sql": "28570a819dd75a13647f22f90834088070720cf43947f49aba76a5470ef1aed0",
+    "0052_filing_read_leads.sql": "b0e10173334c1022842724d5f6795302705f04b14eb7e594b6502cc31da1a89c",
+    "0053_scheduled_analysis_company.sql": "b12d3bb8d0c4a8cdcf86eddec8ac921080d95b21d086912b889ca1b85bbb4161",
+    "0054_artifact_translations.sql": "3d3dd7febfbcf641a229aa7c2c64111757d89ea7806f6feb801f9bdc0ddde244",
+    "0055_artifact_translation_publications.sql": "525e6fbcc8e3500a10f424ea31770cb0d0135e8e09c7d84b5693210dc32c8148",
+    "0056_remove_retired_valuation_artifacts.sql": "e8ec827ca66aca7aece085b644196f950d6fc3fdf99feb4435eae13a86a2d983",
+    "0057_ai_endpoints.sql": "d977a150e5c87f3f216b1118c5772cd6fb3d8b47b3952531d040c24730181896",
+    "0058_markdown_business_sources.sql": "e38f11b5f1f51e8c0b8e1c15d069f4a81f5fe415c8d13ebd7b3c525d46a8e496",
+    "0059_retire_d1_filing_library.sql": "62d342fb7e239c14f383eba6db2c694b58ab438a243cdc78b420dcd720f7fc44",
+    "0060_public_research.sql": "be4a6e68b624d34a58a212fdf5b1c3fcdaaaae63b2f3e912ffbcbc23b446ea71",
+    "0061_user_valuation_adjustments.sql": "5471960b1c6aeaaabd5883119257143d2a7a67b872381634ee5031e00f47780a",
+    "0062_public_research_events.sql": "38a35c25a32dd0ff39ab8fdbfc364266491e25724c081b697726154e04ed188a",
+    "0063_public_research_revisions.sql": "af99ab75d338c087be8c3967259c57e202ddbdb8d95f0219f3b31cc7842264a9",
+    "0064_filing_disclosure_time.sql": "8fa7ef52862259c0d24422a24099dd10c012f90121056fd57ecebbf7c331a158",
+    "0065_retire_web_stage_and_junk.sql": "921d1e9482e78bb1714282e91bb9f2e259fe2f0c8519fffa56487aeb6fd8d3a0",
+    "0066_business_map_publications.sql": "417f1076e7ee994f9644f79fa45afa9f5f10223c99d0bc7644cfe0c0d2e0dace",
+    "0067_artifact_draft_content_hash.sql": "775a849c2fb7946097fd53a506492bc5ff4b7bbf6dae8bb0c7a7e7e9f871b75d",
+    "0068_app_profiles.sql": "59d329d5e3228a18994fb0e4b6af87ac7c73dd699885a6d209cca2863cd3d2bf",
+    "0069_capital_flow_telemetry.sql": "5fe1ec79a07726740f2af4be3dbe8124e396c1f0da48c149779d7c0d9480f830",
+    "0070_public_research_capital_flow_type.sql": "659b69bdb68325e0532ba26e25d716c17fbe883bcfcc8c8ebd2c1c946ac24841",
+    "0071_macro_telemetry.sql": "fcd0b6ca5436d0e5234a99a3ac1500939f5be05b71e5fa4323612cca7bae5f60",
+    "0072_agent_article_traces.sql": "c8269fb520aba5d2583c29bd6bbc0a105382bf9e0682f4626caeba6119e4937d",
+    "0073_perf_read_indexes.sql": "dd359786b650cd77f354a5e0f05e0e23acb9320116983bcc60e260fd02a2f707",
+    "0074_ai_providers.sql": "0ce652f069ab8e43178bec29167b0150e2932adf5dece1ab3c02ba8e49efed93",
+    "0075_custom_ai_providers.sql": "bd777045dea883534cdcb06319d4634fb70a7df97f9d93afb5b7c35aaa50030f"
+  },
+  "durableObjects": [
+    {
+      "tag": "stage-v1",
+      "new_sqlite_classes": [
+        "StageAgent"
+      ]
+    },
+    {
+      "tag": "runs-v1",
+      "new_sqlite_classes": [
+        "TaskRunner"
+      ]
+    },
+    {
+      "tag": "stage-v2",
+      "deleted_classes": [
+        "StageAgent"
+      ]
+    }
+  ],
+  "unmounted": [
+    "eval_googl_10q_2026q3_v000",
+    "eval_googl_10q_2026q3_v001"
+  ],
+  "contentOnly": [
+    "eval_googl_10q_2026q3_v000",
+    "eval_googl_10q_2026q3_v001",
+    "eval_googl_10q_2026q3_v002"
+  ]
+}

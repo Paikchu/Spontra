@@ -22,7 +22,7 @@ export const updateFiling = (db: D1Database, ticker: string, accession: string, 
   db.prepare("UPDATE filing_analyses SET status = ?, reason = ?, run_id = COALESCE(?, run_id), tokens = COALESCE(?, tokens), published_at = COALESCE(?, published_at), updated_at = ? WHERE ticker = ? AND accession_number = ?")
     .bind(update.status, update.reason?.slice(0, 900) ?? null, update.runId ?? null, update.tokens ?? null, update.publishedAt ?? null, now, ticker, accession).run();
 
-/** One call of a session, as its trail recorded it (docs/filing-analysis-optimization.md §4.9). A lost row never fails the session. */
+/** One call of a session, as its trail recorded it. A lost row never fails the session. */
 export const recordRunTurn = (db: D1Database, runId: string, entry: { turn: number; action: string; input: string; failed?: boolean }) =>
   db.prepare("INSERT INTO filing_run_turns (run_id, turn, action, input, failed, at) VALUES (?, ?, ?, ?, ?, ?)")
     .bind(runId, entry.turn, entry.action.slice(0, 60), entry.input.slice(0, 2000), entry.failed ? 1 : 0, new Date().toISOString()).run().then(() => undefined, () => undefined);

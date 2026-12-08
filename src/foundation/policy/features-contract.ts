@@ -1,5 +1,5 @@
 /**
- * The five analysis layers a company is switched through (docs/spontra-architecture-upgrade.md), lowest first. Each
+ * The five analysis layers a company is switched through, lowest first. Each
  * layer reads only the products of the layers below it:
  *  1. `map`       the financial map: every past report's statements from EDGAR, nothing else. Its switch is the
  *                 whitelist (`financial_company_settings`).

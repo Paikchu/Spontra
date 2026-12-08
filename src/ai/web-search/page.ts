@@ -58,7 +58,7 @@ export async function readPageDirect(url: string, depth: "basic" | "advanced", o
     if (!location) break;
     await response.body?.cancel().catch(() => undefined);
     try { current = publicUrl(new URL(location, current).href); } catch { throw new Unreadable("redirect-not-public", response.status); }
-    // A hop onto EDGAR is refused like a direct request for it: SEC text comes from the archive (docs/sec-archive.md).
+    // A hop onto EDGAR is refused like a direct request for it: SEC text comes from the archive.
     if (isEdgarUrl(current)) throw new WebSearchError("archive_only");
     if (hop === MAX_REDIRECTS) throw new Unreadable("too-many-redirects", response.status);
   }

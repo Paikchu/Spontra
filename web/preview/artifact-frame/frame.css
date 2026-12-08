@@ -1,5 +1,5 @@
 /*
- * The artifact frame (docs/analysis-html-artifact.md §8): the map's own tokens and fonts, the shadcn names an artifact's
+ * The artifact frame: the map's own tokens and fonts, the shadcn names an artifact's
  * classes use mapped onto them, the report's default typography (what a block written without classes, or in the safe
  * layout, looks like), and the states the component script sets. The artifact's own compiled CSS arrives with it.
  */

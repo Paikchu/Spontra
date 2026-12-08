@@ -17,8 +17,7 @@ import {
   readSyncRuns,
   type CapitalFlowDbEnv,
 } from "./store.ts";
-import type { PublicResearchList, PublicResearchRead, PublicReportVersion } from "../shared/contract.ts";
-import { listPublicResearch, readPublicResearch, type PublicResearchEnv } from "../shared/store.ts";
+import { listPublicResearch, readPublicResearch, type PublicResearchEnv, type PublicResearchList, type PublicResearchRead, type PublicReportVersion } from "../shared/index.ts";
 
 export { readCapitalFlowSeries };
 

@@ -10,7 +10,7 @@ import { capitalFlowAgentManifest } from "./market/capital-flow/manifest.ts";
 import { industryAgentManifest } from "./market/industry/manifest.ts";
 import { macroAgentManifest } from "./market/macro/manifest.ts";
 import { rsiEvolutionAgentManifest } from "./rsi/evolution/manifest.ts";
-import type { AgentId, AgentManifest, AgentStatus, AgentTier } from "./types.ts";
+import { canDependOnTier, type AgentId, type AgentManifest, type AgentStatus, type AgentTier } from "./types.ts";
 import { userChatAgentManifest } from "./user/chat/manifest.ts";
 import { portfolioRiskAgentManifest } from "./user/portfolio-risk/manifest.ts";
 
@@ -41,13 +41,6 @@ export function getAgentManifest(id: AgentId): AgentManifest {
   return AGENT_TEAM_REGISTRY[id];
 }
 
-const ALLOWED_DEPENDENCY_TIERS: Record<AgentTier, readonly AgentTier[]> = {
-  market: ["market"],
-  company: ["market", "company"],
-  user: ["market", "company", "user"],
-  rsi: ["market", "company", "user", "rsi"],
-};
-
 export function validateAgentTeamRegistry(): string[] {
   const errors: string[] = [];
   const taskSet = new Set<string>(TASK_NAMES);
@@ -64,7 +57,7 @@ export function validateAgentTeamRegistry(): string[] {
         errors.push(`agent ${key}: unknown dependency ${dep}`);
         continue;
       }
-      if (!ALLOWED_DEPENDENCY_TIERS[manifest.tier].includes(target.tier)) {
+      if (!canDependOnTier(manifest.tier, target.tier)) {
         errors.push(`agent ${key} (${manifest.tier}): forbidden dependency on ${dep} (${target.tier})`);
       }
     }

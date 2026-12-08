@@ -20,9 +20,9 @@
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
     "typecheck:scripts": "tsc --noEmit -p tsconfig.json",
     "typecheck": "npm run typecheck:worker && npm run typecheck:web && npm run typecheck:scripts",
-    "check": "npm run check:i18n && npm run check:issuer-literals && npm run check:boundary && npm run typecheck && npm run build && npm run deploy:dry-run",
+    "check": "npm run check:repository && npm run check:benchmark && npm run check:boundary && npm run check:guards && npm run typecheck && npm run build && npm run deploy:dry-run",
     "lint": "eslint . --ignore-pattern dist",
-    "migrate:ci": "wrangler d1 migrations apply DB --remote --config wrangler.jsonc --env=\"\"",
+    "migrate:ci": "node scripts/checks/check-repository.mjs --release && wrangler d1 migrations apply DB --remote --config wrangler.jsonc --env=\"\"",
     "deploy:dry-run": "wrangler deploy --config wrangler.jsonc --env=\"\" --dry-run",
     "deploy": "npm run migrate:ci && npm run check:migrations && wrangler deploy --config wrangler.jsonc --env=\"\"",
     "analysis:prepare": "npm run prepare:assets",
@@ -31,7 +31,15 @@
     "analysis:typecheck": "npm run typecheck:worker",
     "analysis:migrate:ci": "npm run migrate:ci",
     "analysis:deploy": "npm run deploy",
-    "check:analysis:boundary": "npm run check:boundary"
+    "check:analysis:boundary": "npm run check:boundary",
+    "check:repository": "node scripts/checks/check-repository.mjs",
+    "check:benchmark": "node --experimental-strip-types scripts/checks/check-benchmark.mjs",
+    "postdeploy": "node --experimental-strip-types scripts/checks/check-live.mjs",
+    "acceptance:sec": "node --experimental-strip-types scripts/acceptance/sec-material-acceptance.ts",
+    "acceptance:sec:worker": "wrangler dev --config scripts/acceptance/wrangler.acceptance.jsonc",
+    "acceptance:sec:proxy": "wrangler dev --config scripts/acceptance/wrangler.acceptance-proxy.jsonc",
+    "acceptance:business-guide": "node scripts/acceptance/business-guide.mjs",
+    "check:guards": "node scripts/acceptance/ci-guards.mjs"
   },
   "dependencies": {
     "@cloudflare/puppeteer": "1.4.0",

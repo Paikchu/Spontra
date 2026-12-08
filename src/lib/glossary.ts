@@ -1,5 +1,5 @@
 /**
- * The fixed Chinese for recurring financial terms (docs/i18n-conventions.md). The interface tables use these words,
+ * The fixed Chinese for recurring financial terms. The interface tables use these words,
  * and Spontra Analysis's translator is told to use them, so a term reads the same in a label and in a sentence.
  */
 export const GLOSSARY_ZH: ReadonlyArray<readonly [string, string]> = [

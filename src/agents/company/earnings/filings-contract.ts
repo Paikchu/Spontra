@@ -128,7 +128,7 @@ export type PublicFilingDetail = {
   ticker: string;
   company: PublicFilingCompany | null;
   filing: PublicSecFiling;
-  /** The filing's report as a composed artifact, when there is one (docs/analysis-html-artifact.md). */
+  /** The filing's report as a composed artifact, when there is one. */
   artifact?: import("../../../foundation/publishing/artifact-contract.ts").PublishedArtifact | null;
   /** Published and superseded artifact editions available for historical inspection. */
   artifactVersions?: import("../../../foundation/publishing/artifact-contract.ts").PublishedArtifactVersionSummary[];

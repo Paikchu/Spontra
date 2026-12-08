@@ -65,7 +65,7 @@ export async function companyPolicyEnvironment<T extends PolicyEnv>(env: T): Pro
     else if (row.generate) sets[row.feature].add(row.ticker);
     else sets[row.feature].delete(row.ticker);
   }
-  // The ladder (docs/spontra-architecture-upgrade.md): a layer runs for a company only while every layer below is on.
+  // The ladder: a layer runs for a company only while every layer below is on.
   for (const feature of FEATURES) {
     const below = LAYER_REQUIRES[feature];
     const allowed = below === 'map' ? enabledData : sets[below as Feature];

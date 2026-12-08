@@ -22,7 +22,7 @@ export type ReportRunTurn = { turn: number; thought: string; action: string; inp
 export type ReportRunProcess = {
   status: string | null; error: { message?: string } | null; step: string | null; updatedAt: string | null;
   sessions: Array<{ operationId: string; kind: string; turns: number; spent: number; active: boolean; trail: ReportRunTurn[] }>;
-  /** The run's summary row, once it has one (docs/filing-analysis-optimization.md §4.9). */
+  /** The run's summary row, once it has one. */
   summary?: ReportRunSummary | null;
 };
 export type ReportRunSummary = {

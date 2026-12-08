@@ -39,7 +39,7 @@ export { fiscalPeriodsInSequence } from "./sec/fiscal-sequence.ts";
 export { discoverSecTicker } from "./sec/pipeline.ts";
 export { handleBusinessFlowRefresh } from "./sec/business-flow-refresh.ts";
 export { parseSecReaderReport } from "./sec-reader-schema.ts";
-export { filingReportSemantics } from "./semantic-audit.ts";
+export { filingReportSemantics } from "./semantic-contract.ts";
 export {
   seedTranscripts,
   readyTranscripts,

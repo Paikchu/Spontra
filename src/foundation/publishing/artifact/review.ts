@@ -22,7 +22,7 @@ Do not report style, tone, length or what the block leaves out, and do not ask f
 Return JSON {"issues":[{"quote":"the exact words from the block that are wrong","problem":"what is wrong, in one sentence","replacement":"for a major: the quoted words rewritten so the evidence supports them, as plain text that can take their place, or the single word DELETE when nothing in them can be supported","suggestion":"what material would settle it, when a replacement cannot","severity":"major|minor"}]}. An empty list means the block stands. Quote the block exactly, and keep each quote to the words that are wrong.`;
 export const ARTIFACT_REVIEW_SYSTEM = REVIEW_SYSTEM;
 
-/** What a review sees beyond the block's own sources (docs/filing-analysis-optimization.md §4.1). */
+/** What a review sees beyond the block's own sources. */
 export type ReviewContext = {
   /** A staged operator review cannot interpret a malformed provider response as no issues. */
   requireComplete?: boolean;

@@ -756,7 +756,7 @@ export function valuationTools(env: AnalysisEnv): AnyTool<ValuationState>[] {
         const id = await registerEvidence(ctx.state, { passageId: `transcript:${meta.id}`, documentId: `transcript:${meta.id}`, title: meta.title, form: "transcript", filedAt: meta.filedAt, url: meta.sourceUrl, path: ["earnings call", `FY${meta.fiscalYear} Q${meta.fiscalQuarter}`], text, table: null }, "sec", meta.filedAt);
         return `[${id}] ${meta.title}\n${text}`;
       }, observe: (_a, v) => v }),
-    // The layers below (docs/spontra-architecture-upgrade.md, U4): cross-agent business guide, analytical memory,
+    // The layers below: cross-agent business guide, analytical memory,
     // living earnings stream, published filing reports, and business breakdown.
     tool({ name: "read_business_guide", description: "Read Spontra's published Business Guide. Without businessId: returns companyOutlook plus the full segment P&L, margin, +100bps EBIT sensitivity, role, and momentum table and registers an overview evidence passage. With businessId: loads the segment's BusinessMapDocument and registers anchored passages as [e...] evidence. Always verify key figures, accounting notes, leases, debt, and share counts against primary SEC filings.", parameters: z.object({ businessId: z.string().max(128).optional() }),
       execute: async ({ businessId }, ctx) => {

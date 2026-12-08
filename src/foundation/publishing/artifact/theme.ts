@@ -5,7 +5,7 @@ import shadcnCss from "shadcn/tailwind.css";
 import siteTheme from "../artifact-theme.css";
 
 /**
- * Artifact classes are compiled with the business site's own Tailwind theme (docs/analysis-html-artifact.md §4.2):
+ * Artifact classes are compiled with the business site's own Tailwind theme:
  * the same `@theme` file the site imports, Tailwind's theme and utilities layers and shadcn's variants, and no
  * preflight, since the frame already loads the site's base styles. A class that compiles to nothing is not a class
  * of this design and is rejected when it is written.

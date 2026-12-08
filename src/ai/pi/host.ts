@@ -1178,7 +1178,7 @@ export class PiHost {
   private async runRound(b: Binding, signal: AbortSignal, own?: { id: string; args: unknown }): Promise<Map<string, ToolOutcome>> {
     const stored = new Map(this.db().exec<{ call_id: string; outcome: string }>("SELECT call_id, outcome FROM pi_calls WHERE conversation = ?", b.conversation)
       .toArray().map((r) => [r.call_id, JSON.parse(r.outcome) as ToolOutcome]));
-    // Calls that only read may run together (docs/filing-analysis-optimization.md §4.4): a run of them next to each
+    // Calls that only read may run together: a run of them next to each
     // other in the round starts at once, and each is still recorded in the round's order.
     const together = new Set(b.loaded.recipe.concurrent ?? []);
     const limit = b.loaded.recipe.callsPerTurn ?? CALLS_PER_TURN;

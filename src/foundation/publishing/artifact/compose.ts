@@ -16,7 +16,7 @@ import { packState } from "../../../ai/pi/state.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 
 /**
- * The composing tools every analysis shares (docs/analysis-html-artifact.md §5) and the harness behind `finish`: the
+ * The composing tools every analysis shares and the harness behind `finish`: the
  * content ladder (§6.3), the visual review and its ladder (§7.6), and publishing. The session's state carries the
  * document; the producer supplies what only it knows: how to read a source back, chart data, what publishing also
  * writes, and the URL that opens a draft in the real stage.
@@ -881,7 +881,7 @@ async function pool<T, R>(items: T[], size: number, work: (item: T) => Promise<R
 }
 const blockTextOf = (html: string) => checkBlock(html, { sourceUrl: () => null, charts: new Set() }).text;
 
-/** What the composing session is told about the document it builds (docs/analysis-html-artifact.md §4). */
+/** What the composing session is told about the document it builds. */
 const reviewInstructions = (settlement: ComposerSettlement) => settlement === "agent"
   ? "Correct every unresolved major issue with the editing tools and call finish again. Publication waits for the required blocks, evidence checks and rendering checks; the harness does not fill missing blocks, remove unresolved sentences or replace the layout for you. Sentences the review let stand are not judged again, so change only what is faulted."
   : `A block is reviewed ${CONTENT_ROUNDS} times at most, and after its last review the harness removes the sentences still open; sentences the review let stand are not judged again, so change only what is faulted.`;

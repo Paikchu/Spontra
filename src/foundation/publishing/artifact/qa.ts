@@ -3,7 +3,7 @@ import { judgeConfigured, JudgeUnavailable, judge, type JudgeEnv, type ImageInpu
 import { issueKey, type TrackedIssue } from "./document.ts";
 
 /**
- * The visual review (docs/analysis-html-artifact.md §7): the draft is opened in the real company page through a signed
+ * The visual review: the draft is opened in the real company page through a signed
  * preview link, at several widths and both themes, inside the same `/artifact-frame` sandbox readers get. Programmatic
  * checks find what can be measured; the interactive components are exercised; screenshots go to the configured OpenAI model for
  * the design review. Every finding names a block, so the composer fixes only that block.

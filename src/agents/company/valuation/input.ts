@@ -446,7 +446,7 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
     documents: documents.map(d => d.documentId).sort(), transcripts: transcripts.map(t => [t.id, t.characters]).sort(),
     ...(filingReports.length ? { filingReports } : {}),
     management: management ? [management.asOf, management.targets.map(t => [t.metric, t.segment ?? "", t.fiscalYear, t.value])] : null,
-    // The layers below it (docs/spontra-architecture-upgrade.md): a new findings set, business breakdown, business guide, memory or filing analysis is new input.
+    // The layers below it: a new findings set, business breakdown, business guide, memory or filing analysis is new input.
     below: await belowFingerprints(db, ticker, businessGuide, memoryItems),
     ...(macroPack?.materialAnchorHash ? { macroAnchorHash: macroPack.materialAnchorHash } : {}),
   }));

@@ -2,7 +2,7 @@ import type { CompiledChart } from "./lens-frame-contract.ts";
 import type { Locale } from "../../lib/locale.ts";
 
 /**
- * Analysis artifacts (docs/analysis-html-artifact.md): every analysis builds one HTML document of blocks, written with
+ * Analysis artifacts: every analysis builds one HTML document of blocks, written with
  * shadcn/ui data-display markup and Tailwind classes, rendered in the `/artifact-frame` sandbox. This file is the
  * specification both sides check against: which elements, attributes and component slots a block may hold, which
  * class variants are allowed, and which blocks each kind of artifact must contain.
@@ -15,7 +15,7 @@ export type ArtifactKind = typeof ARTIFACT_KINDS[number];
 
 /**
  * The blocks an artifact of each kind must hold. A required block is never removed: when its content cannot be
- * settled it is replaced by its conservative version (docs/analysis-html-artifact.md §6.3).
+ * settled it is replaced by its conservative version.
  */
 export const ARTIFACT_REQUIRED_BLOCKS: Record<ArtifactKind, readonly string[]> = {
   "filing-report": ["summary"],
@@ -82,7 +82,7 @@ export const ARTIFACT_SLOTS: Record<string, ArtifactSlot> = {
 };
 
 /**
- * Layouts the theme owns (docs/filing-analysis-optimization.md §4.7): a block names one with `data-pattern` on the
+ * Layouts the theme owns: a block names one with `data-pattern` on the
  * element given here and writes plain children; spacing, columns and type come from the frame's stylesheet at every width.
  */
 export const ARTIFACT_PATTERNS: Record<string, { on: readonly string[]; markup: string }> = {

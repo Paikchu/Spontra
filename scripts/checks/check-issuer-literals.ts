@@ -119,7 +119,7 @@ async function files(directory: string): Promise<string[]> {
   const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
   return (await Promise.all(entries.map(entry => entry.isDirectory()
     ? (["node_modules", "dist", "test", "tests", "fixtures", "__tests__"].includes(entry.name) ? Promise.resolve([]) : files(`${directory}/${entry.name}`))
-    : Promise.resolve(/\.(ts|tsx|json)$/.test(entry.name) && !/\.(d|test)\.tsx?$/.test(entry.name) ? [`${directory}/${entry.name}`] : [])))).flat();
+    : Promise.resolve(/\.(?:[cm]?[jt]sx?|json)$/.test(entry.name) && !/\.(d|test)\.[cm]?[jt]sx?$/.test(entry.name) ? [`${directory}/${entry.name}`] : [])))).flat();
 }
 
 export async function checkProductCode(): Promise<string[]> {

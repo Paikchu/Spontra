@@ -327,7 +327,7 @@ function branchWork(ctx: BranchContext, st: TreeState) {
         const focus = typeof input.focus === "string" ? input.focus.slice(0, 200) : "";
         const terms = keywords([focus, label, ...ancestorsOf(null)]);
         // An SEC document the library holds is read from its passages; anything else from the web.
-        // An SEC document is read from the library alone (docs/sec-archive.md); one it does not hold is not read from the web.
+        // An SEC document is read from the library alone; one it does not hold is not read from the web.
         const page = await stage(`${step}-read`, async () => {
           const stored = material.kind === "sec" ? ctx.filingLibrary ? await ctx.filingLibrary.read(material.url, terms, READ_CHARS) : null : null;
           if (material.kind === "sec") return stored !== null ? { text: stored, own: true } : { error: "SEC filings are read from the archive only; this one is not archived" };
@@ -791,7 +791,7 @@ async function libraryFilings(input: TreeRunInput): Promise<Array<{ url: string;
  */
 async function collectFilings(input: TreeRunInput): Promise<Array<{ url: string; title: string; snippet: string; publishedAt: string | null; own?: boolean }>> {
   // The flow's own filings are the company's. No annual report is searched for: SEC text reaches the agent only from
-  // the library (docs/sec-archive.md), never as a search provider's listing or excerpt.
+  // the library, never as a search provider's listing or excerpt.
   return (input.filings ?? []).filter(f => isSecUrl(f.url)).slice(0, 2).map(f => ({ url: f.url, title: f.title, snippet: "", publishedAt: f.publishedAt, own: true }));
 }
 

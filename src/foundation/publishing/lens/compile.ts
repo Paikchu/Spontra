@@ -195,7 +195,7 @@ export function compileChart(chart: LensChart, data: FindingData, periodEnd: str
 
 export type PointSeries = { id: string; label: string; unit: ValueUnit; currency: string | null; points: Array<{ end: string; label?: string; value: number }> };
 /**
- * A chart of figures given point by point (docs/filing-analysis-optimization.md §4.5): a filing's own facts through its
+ * A chart of figures given point by point: a filing's own facts through its
  * earlier filings, or figures worked out from them. Time-series periods are sorted oldest first; categorical breakdowns
  * preserve their input order.
  */

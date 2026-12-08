@@ -55,7 +55,7 @@ const errors: Record<string,string> = {
   DOCUMENT_TOO_LARGE:'文件过大',
 };
 const active = new Set(['queued','running','cancel_requested']);
-/** The five analysis layers, lowest first (docs/spontra-architecture-upgrade.md). */
+/** The five analysis layers, lowest first. */
 const LAYER_LABEL: Record<Layer,string> = {map:'财务报表',filings:'财报',findings:'要点',tree:'公司业务',valuation:'估值评估'};
 const FEATURE_LABEL: Record<Feature,string> = LAYER_LABEL;
 /** One problem per code: a filing's code (`<accession>:<code>`) joins the others of the same code, with its filing listed. */

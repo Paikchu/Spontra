@@ -51,7 +51,7 @@ export interface CachePolicy {
   refresh?: boolean;
 }
 export class WebSearchError extends Error {
-  /** `archive_only`: SEC filings are never read from the web; the SEC archive holds them (docs/sec-archive.md). */
+  /** `archive_only`: SEC filings are never read from the web; the SEC archive holds them. */
   readonly code: "invalid_request" | "not_configured" | "provider_error" | "invalid_response" | "busy" | "lease_lost" | "archive_only";
   readonly retryable: boolean;
   readonly httpStatus?: number;

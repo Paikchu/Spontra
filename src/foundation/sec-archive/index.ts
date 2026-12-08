@@ -1,5 +1,5 @@
 /**
- * SEC archive (docs/sec-archive.md): the one module that reads EDGAR, and the one place every other feature reads SEC
+ * SEC archive: the one module that reads EDGAR, and the one place every other feature reads SEC
  * filings from. Listings (`edgarListings`) say what exists; documents are downloaded only by an `archivingReader`,
  * which stores them; everything else reads what was stored (`archivedFiling`, `readArchivedDocument`).
  */

@@ -17,7 +17,7 @@ export const EXTRACT_VERSION = "period-extract.v1";
 export const periodExtractKey = (ticker: string) => `period-extract:v1:${ticker}`;
 
 /**
- * Layer 2's per-period extract (docs/spontra-architecture-upgrade.md, U2): the company's eight reported quarters as the
+ * Layer 2's per-period extract: the company's eight reported quarters as the
  * layers above read them — the statements, capital and fundamentals, and the ledger every figure a finding
  * may state comes from, with the three-statement checkup's flags. Cut deterministically from layer 1's publication,
  * so no key figure can be left out; the layers above read this and never layer 1.

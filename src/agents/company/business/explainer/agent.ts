@@ -132,7 +132,7 @@ async function collectFilings(input: { companyName: string; filings?: ExplainerF
     if (documents.length) return documents;
   }
   // Without the library no SEC material at all: EDGAR documents never come through the web, not even as a search
-  // provider's snippet (docs/sec-archive.md). The flow's own filing still anchors the explanation.
+  // provider's snippet. The flow's own filing still anchors the explanation.
   return [];
 }
 

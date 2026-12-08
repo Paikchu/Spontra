@@ -1,7 +1,7 @@
 import { REPORT_EDITING } from "./profiles.ts";
 
 /**
- * The prompts of a periodic-report session (docs/filing-analysis-prompts.md): the analyst's own (P1), the document part
+ * The prompts of a periodic-report session: the analyst's own (P1), the document part
  * (P3), the reading pass (P4) and the checklist both read from. A current report (8-K, 6-K) keeps the prompt in
  * profiles.ts.
  */

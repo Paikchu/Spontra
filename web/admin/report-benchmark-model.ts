@@ -211,6 +211,19 @@ export function scoreGrade(score: number, vetoTriggered: boolean): "S" | "A" | "
   return "B";
 }
 
+export function benchmarkTrackResult(rawScore: number, vetoTriggered: boolean) {
+  const totalScore = vetoTriggered ? Math.min(rawScore, 59) : rawScore;
+  return { totalScore, grade: scoreGrade(totalScore, vetoTriggered) };
+}
+
+export function hasArticleAttachment(version: BenchmarkVersion): version is BenchmarkVersion & {
+  artifactVersion: number; artifactHash: string; evalRound: number;
+} {
+  return Number.isInteger(version.artifactVersion) && (version.artifactVersion ?? 0) > 0
+    && typeof version.artifactHash === "string" && /^[a-f0-9]{64}$/.test(version.artifactHash)
+    && Number.isInteger(version.evalRound) && (version.evalRound ?? 0) > 0;
+}
+
 export function formatScore(value: number): string {
   const rounded = Math.round(value * 10) / 10;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);

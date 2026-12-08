@@ -14,7 +14,7 @@ export type ArtifactEnricher = {
 };
 
 /**
- * Artifact persistence (docs/analysis-html-artifact.md §7.7, §8): every draft the visual review renders and every
+ * Artifact persistence: every draft the visual review renders and every
  * published version is an immutable R2 object holding the document, its HTML and its compiled CSS; D1 points at the
  * published version and records each check. A published version is exactly the HTML that passed its checks.
  */
@@ -372,8 +372,7 @@ export async function readPublishedDocument(env: ArtifactStoreEnv, kind: Artifac
 
 const workKey = (id: string) => `artifacts/${id.replace(/[^A-Za-z0-9:._-]/g, "_").replace(/:/g, "/")}/work.json`;
 /**
- * What the session that wrote the published version held beyond the document (docs/filing-analysis-optimization.md
- * §4.6): its notes, leads, computed figures and the texts of the sources it read, so the next session can revise the
+ * What the session that wrote the published version held beyond the document: its notes, leads, computed figures and the texts of the sources it read, so the next session can revise the
  * report and a recheck can read every source back without a model.
  */
 export async function saveWorkState(env: ArtifactStoreEnv, kind: ArtifactKind, ticker: string, subject: string, work: unknown): Promise<void> {

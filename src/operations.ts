@@ -160,7 +160,7 @@ export function modelForStage(env: AnalysisEnv, stage: string, override?: string
 
 export function createAnalysisOperations(env: AnalysisEnv, fetcher: typeof fetch = fetch, workflowInstanceId = "standalone"): AnalysisOperations {
   const repository = () => new D1SecRepository(requireDb(env));
-  // EDGAR is read for listings only; every filing's text comes from the archive (docs/sec-archive.md).
+  // EDGAR is read for listings only; every filing's text comes from the archive.
   const listings = (): EdgarListings => edgarListings(env, { fetcher });
   return {
     loadFiling: async (ticker, accession) => {

@@ -1,5 +1,5 @@
 /**
- * Every filing that gets a report enters one path (docs/filing-analysis-design.md): a Pi session reads it and publishes
+ * Every filing that gets a report enters one path: a Pi session reads it and publishes
  * the report itself. What differs between filings is the profile: the prompt and the limits.
  */
 export type ProfileId = "periodic" | "current";

@@ -12,6 +12,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import ts from "typescript";
+import { GLOSSARY_ZH } from "../../src/lib/glossary.ts";
 import { createLogger, createServer, type ViteDevServer } from "vite";
 
 const ROOT = new URL("../..", import.meta.url).pathname.replace(/\/$/, "");
@@ -91,7 +92,7 @@ async function checkLiterals(files: string[]): Promise<string[]> {
       if (text && CJK.test(text)) {
         const line = ast.getLineAndCharacterOfPosition(node.getStart()).line + 1;
         // A literal may keep English it quotes from a filing when the line above says why: `// i18n-allow: <reason>`.
-        if (/i18n-allow:/.test(lines[line - 2] ?? "") || /i18n-allow:/.test(lines[line - 1] ?? "")) { ts.forEachChild(node, visit); return; }
+        if (/i18n-allow:\s*\S/.test(lines[line - 2] ?? "") || /i18n-allow:\s*\S/.test(lines[line - 1] ?? "")) { ts.forEachChild(node, visit); return; }
         for (const issue of typography(text)) problems.push(`${file}:${line}  ${issue}  «${text.trim().slice(0, 60)}»`);
       }
       ts.forEachChild(node, visit);
@@ -148,7 +149,33 @@ const call = (fn: (...a: unknown[]) => unknown) => {
 const slots = (text: string) => new Set([...text.matchAll(/⟦(\d+)/g)].map(m => m[1]));
 const literalOf = (text: string) => text.replace(/⟦[^⟧]*⟧/g, " ").replace(/\s+/g, " ").trim();
 
-/** English terms whose Chinese is fixed by the glossary (docs/i18n-conventions.md). */
+// Short standalone labels have a fixed meaning. Longer sentences keep the contextual rules below.
+const LABELS_ZH = new Map<string, string>([
+  ...GLOSSARY_ZH,
+  ["findings", "要点"], ["risk", "风险"], ["strength", "优势"],
+  ["shift", "变化"], ["watch", "跟踪"], ["severity", "严重度"],
+  ["watch outcome", "跟踪结果"], ["walk through", "逐条浏览"], ["business revenue", "业务营收"],
+  ["non-operating income (expense)", "营业外收支"], ["other income", "其他收益"], ["eliminations", "抵销"],
+  ["profit", "利润"], ["capex", "资本开支"], ["debt issued", "新增借款"],
+  ["debt repaid", "偿还债务"], ["equity issued", "股权融资"], ["cash", "现金"],
+  ["total assets", "总资产"], ["equity", "股东权益"], ["debt", "债务"],
+  ["retained earnings", "留存收益"], ["intangibles", "无形资产"], ["receivables", "应收账款"],
+  ["inventory", "存货"], ["raised", "上调"], ["lowered", "下调"],
+  ["reaffirmed", "重申"], ["narrowed", "收窄"], ["widened", "放宽"],
+  ["initiated", "首次给出"], ["yoy", "同比"], ["qoq", "环比"],
+  ["report", "财报"], ["filing", "文件"], ["exhibits", "附件"],
+  ["events", "事件"], ["earnings", "业绩"], ["leadership change", "管理层变动"],
+  ["insider trade", "内部人交易"], ["deal", "并购交易"], ["financing", "融资"],
+  ["buybacks & dividends", "回购与分红"], ["shareholder vote", "股东投票"], ["legal & regulatory", "法律与监管"],
+  ["other", "其他"], ["sale", "卖出"], ["purchase", "买入"],
+  ["exercise", "行权"], ["analyst view", "分析观点"], ["loading", "加载中"],
+  ["load failed", "加载失败"], ["retry", "重试"], ["show all", "显示全部"],
+  ["close", "关闭"], ["search companies", "搜索公司"], ["ticker", "股票代码"],
+  ["recently viewed", "最近查看"], ["revenue model", "收入模式"], ["subscription", "订阅"],
+  ["usage-based", "按用量计费"], ["license", "授权许可"], ["transaction fees", "交易费"],
+  ["advertising", "广告"], ["hardware sales", "硬件销售"], ["service fees", "服务费"],
+]);
+
 const GLOSSARY: Array<[RegExp, string]> = [
   [/\bgross margin\b/i, "毛利率"], [/\boperating margin\b/i, "营业利润率"], [/\bnet margin\b/i, "净利率"],
   [/\bgross profit\b/i, "毛利"], [/\boperating income\b/i, "营业利润"], [/\bnet income\b/i, "净利润"],
@@ -193,7 +220,9 @@ function checkTables(tables: Table[]): { problems: string[]; variants: string[] 
       // A Chinese entry made of punctuation alone (a separator) has no Chinese to sit next to, so check it directly.
       if (!CJK.test(zh) && /[,;:?](?!\d)/.test(zh) && zh !== en.replace(/[,;:?]/g, "")) problems.push(`${where}  half-width punctuation in a Chinese separator  «${zh}»`);
       for (const issue of typography(zh)) problems.push(`${where}  ${issue}  «${zh}»`);
-      if (!GLOSSARY_EXEMPT[where]) for (const [term, required] of GLOSSARY)
+      const label = LABELS_ZH.get(en.trim().toLowerCase());
+      if (label && zh !== label) problems.push(`${where}  label: «${en}» should use ${label}, got «${zh}»`);
+      if (!label && !GLOSSARY_EXEMPT[where]) for (const [term, required] of GLOSSARY)
         if (term.test(en) && !zh.includes(required) && !(required === "营收" && /收入|营业额/.test(zh))) problems.push(`${where}  glossary: «${en}» should use ${required}, got «${zh}»`);
     }
   }
@@ -281,7 +310,7 @@ async function loadTables(server: ViteDevServer, files: string[]): Promise<Table
   (globalThis as Record<string, unknown>).__spontraI18nAudit = audit;
   for (const file of files) {
     const source = await readFile(join(ROOT, file), "utf8");
-    if (!/\b(messages|labels)\(/.test(source) || file.includes("/i18n/")) continue;
+    if (!/\b(messages|labels)\(/.test(source) || file.endsWith("/i18n/core.ts")) continue;
     // A module's tables are made at load, before anything that needs a browser; an entry module that then
     // reaches for `document` has already registered them.
     try { await server.ssrLoadModule(join(ROOT, file)); } catch (error) { if (!/document|window/.test(String(error))) throw error; }

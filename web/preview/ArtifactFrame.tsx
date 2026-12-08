@@ -5,7 +5,7 @@ import { ArtifactLanguage } from "./ArtifactLanguage";
 const isDark = () => !document.documentElement.classList.contains("light");
 
 /**
- * An analysis report (docs/analysis-html-artifact.md §8), drawn in the `/artifact-frame` sandbox: an opaque origin with
+ * An analysis report, drawn in the `/artifact-frame` sandbox: an opaque origin with
  * no network, where only the site's component script runs. The page hands it the report and the theme, sizes the
  * frame to the height it reports, and opens the links it forwards. `data-rendered` tells the visual review the report
  * has drawn.
