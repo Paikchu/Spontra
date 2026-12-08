@@ -1504,6 +1504,483 @@
           ]
         }
       ]
+    },
+    {
+      "benchmarkKey": "ORCL:10-Q:2026-08-31",
+      "ticker": "ORCL",
+      "form": "10-Q",
+      "periodEnd": "2026-08-31",
+      "title": "Oracle Q1 FY2027 10-Q (Plan A Per-Block Semantic Audit + OpenRouter DeepSeek)",
+      "versions": [
+        {
+          "versionId": "eval_orcl_10q_2026q1_v000",
+          "versionNumber": 0,
+          "isBaseline": true,
+          "createdAt": "2026-12-08T19:23:00Z",
+          "goal": "Plan A 分块并行语义审计 + OpenRouter DeepSeek (wafer/us) 线上高标准重跑 ORCL 2026-09-11 10-Q（0001193125-26-389274）首轮基线双轨测评",
+          "gitCommit": "e4133d16",
+          "generatorModel": "deepseek/deepseek-v4.1-flash-1017 (openrouter wafer/us)",
+          "artifactVersion": 3,
+          "artifactHash": "094f617f1ea72fb4e66be3c13da6e4d9e59d6dd14978c16a10e9ca5ebc575f95",
+          "evalRound": 1,
+          "rawArticle": {
+            "format": "markdown",
+            "content": "## [summary] 增长真实；预付款与股权融资支撑了现金流\n云基础设施营收增长超过一倍，达到 73.9亿美元，GAAP 营业利润率升至 34.8%，但 285亿美元 的现金资本开支超过 231亿美元 的经营现金流，且其中 114亿美元 的经营现金流反映了来自客户预付款的递延收入增加，该预付款带有重大融资成分。我们的解读是，股价现在取决于将 6640亿美元 的合同订单储备转化为收入，同时为产能建设提供资金，因为公司本季度根据其 at-the-market 计划筹集了 199亿美元 的股权资金，而我们调整后的自由现金流（剔除该递延收入增加）为 -168亿美元。我们对需求持建设性看法，对股权持中性看法，因为当前逻辑取决于订单储备转化和资本开支纪律，而非当前现金盈利。\n总营收\n193亿美元\n+29.6% 同比\nGAAP 营业利润率\n34.8%\n+6.12 pp 同比\n自由现金流\n-54.0亿美元\n资本开支高于经营现金流\n剩余履约义务\n6640亿美元\n预计约 50% 将在 36 个月内确认为营收\n奏效之处\n云基础设施增长 120.7%，并贡献了云营收增长的 91%。\n在营收增长 29.6% 的情况下，销售及市场费用从 20.6亿美元 降至 18.1亿美元。\nRPO 中约一半预计将在 36 个月内确认为营收：13% 在 12 个月内确认，37% 在 13 至 36 个月内确认。\n未奏效之处\n带有重大融资成分的客户预付款占经营现金流的 49.2%，而一年前为零。\n云与软件业务分部利润率下降 5.04 pp，至 54.5%。\n2880亿美元 的额外租赁承诺，绝大部分用于数据中心，预计在 Q2 FY2027 至 FY2029 之间开始，且未反映在资产负债表上；本季度根据 at-the-market 计划筹集了 199亿美元 的股权资金。\n\n_(Sources: 18, Charts: none)_\n\n## [highlights] 云基础设施撑起本季度；云与软件业务分部利润率压缩\n经营杠杆来自毛利以下的合并成本项目，而非业务组合本身。\n截至 8 月 31 日的三个月（百万美元） | Q1 FY2027 | Q1 FY2026 | 变动 |\n总营收 | 19,345 | 14,926 | +29.6% |\n云基础设施 | 7,388 | 3,347 | +120.7% |\n软件支持 | 4,895 | 4,955 | -1.2% |\n云与软件业务分部利润率 | 54.5% | 59.6% | -5.04 pp |\nGAAP 营业利润 | 6,728 | 4,277 | +57.3% |\nGAAP 营业利润率 | 34.8% | 28.7% | +6.12 pp |\n稀释每股收益 | 1.56美元 | 1.01美元 | +54.5% |\n经营现金流 | 23,103 | 8,140 | +183.8%（包含 114亿美元 预付款） |\n现金资本开支 | 28,499 | 8,502 | +235.2%（另加 62.5亿美元 未付） |\n[图表: 云基础设施推动营收增长；传统软件萎缩，截至 2026.08 的 2 个季度：云基础设施 73.9亿美元；云应用 42.2亿美元；软件支持 49.0亿美元；软件许可 6.55亿美元。]\n_云基础设施推动营收增长；传统软件萎缩_\n一条业务线贡献了几乎全部增长：云基础设施，管理层称其贡献了固定汇率云营收增长的 91%，云应用贡献了剩余的 9%。\n云应用增长 9.9%，软件支持 -1.2%，软件许可 -14.5% 至 6.55亿美元。云业务占总营收的比重从 48% 达到 60%。\n在业务分部表中，云与软件费用从 34.2亿美元 增至 62.4亿美元，而分摊的销售及市场费用从 18.0亿美元 降至 15.6亿美元，因此即使销售成本分摊减少，该业务分部仍损失了 5.04 pp 的利润率。集团利润率上升，因为营收增长 29.6%，而总营业费用从 106亿美元 增至 126亿美元，增幅为 18.5%：销售及市场费用从 20.6亿美元 降至 18.1亿美元，研发费用从 24.9亿美元 降至 24.0亿美元，无形资产摊销从 4.20亿美元 降至 2.02亿美元，重组及其他从 4.15亿美元 降至 9400万美元，但云与软件费用增加约 28.0亿美元。\n\n_(Sources: 35, Charts: revenue-mix)_\n\n## [risks] 285亿美元 的现金资本开支加深了自由现金流赤字\n报告现金流有两个特征在比较报告现金创造与资金需求时很重要：客户预付款计入经营现金流，而已发生但未支付的 62.5亿美元 资本支出未计入资本开支项目。股权融资也填补了部分缺口，公司根据 at-the-market 计划发行股份获得 199亿美元 的净募资。\n[图表: 经营现金流、预付款、资本开支与自由现金流：经营现金流 231亿美元；预付款 114亿美元；资本开支 285亿美元；FCF −54.0亿美元。]\n_经营现金流、预付款、资本开支与自由现金流_\n经营现金流 231亿美元 减去 114亿美元 的预付款后剩余 117亿美元，而现金资本开支为 285亿美元。\n这是 -168亿美元 的赤字，而公司自身自由现金流定义为 -54.0亿美元。另有 62.5亿美元 的资本支出在季末已发生但未支付。\n预付款现在占报告经营现金流的一半。 客户支付了 114亿美元 的带有重大融资成分的预付款，占经营现金流的 49.2%，而去年同期为零（客户预付款附注）。递延收入从 154亿美元 增至 308亿美元，其中 161亿美元 归类为非流动。现金已收到，并对应一项递延收入负债，该负债在履约期间而非收款时确认。\n折旧增速快于营收。 折旧费用为 31.6亿美元，而此前为 13.5亿美元，使折旧占营收的比重从 9.1% 升至 16.3%（+7.26 pp）。485亿美元 的在建工程尚未计提折旧，且本季度再次增长，因此假设该产能投入使用，随着其投入服务，折旧可能增加；文件未量化其对云业务利润率的影响。\n利息费用和股份数随建设上升。 文件披露了 2880亿美元 的额外租赁承诺，绝大部分为数据中心，通常预计在 Q2 FY2027 至 FY2029 之间开始，期限为 15 至 19 年，且未反映在资产负债表上。管理层还表示，随着其增加数据中心产能并新增地点，预计 2027 财年资本开支将高于 2026 财年（流动性讨论），因此管理层预计 2027 财年的资本开支需求将增加。利息费用为 14.3亿美元，而一年前为 9.23亿美元；稀释股份增至 30.0亿（+3.1%），每股收益表中在“Stock awards and shares excluded from calculation”一行列示了 6400万 股。\n重组计划在季度结束后再次扩大最高 21.0亿美元，另加约 7.00亿美元 的新增\n2026 重组计划的估计总成本最高达 21.0亿美元（截至 2026 年 8 月 31 日），管理层在资产负债表日后又补充了约 7.00亿美元。该计划在季度结束后被补充，因此预计额外费用将计入重组及其他费用。\n软件许可营收下降，支持业务大致持平许可 6.55亿美元，-14.5%；支持 49.0亿美元，-1.2%\n软件许可营收从 7.66亿美元 降至 6.55亿美元，而软件支持业务大致持平于 49.0亿美元，对比 49.5亿美元（-1.2%）。该文件未量化产品层面的利润率，因此这里无法确定业务组合变化对利润率的影响。\n\n_(Sources: 29, Charts: cash-bridge)_\n\n## [overlooked] 改变解读本季度方式的四条附注\n这些项目位于资产负债表、现金流量表和利润表主表上，而非营收和营业利润的主要行项中，且每一项都会改变持有人解读已报告业绩的方式。\n[图表: 递延收入单季翻倍，且以长期为主，截至 2026.08 的 2 个季度：递延收入，流动 147亿美元；递延收入，非流动 161亿美元。]\n_递延收入单季翻倍，且以长期为主_\n递延收入在一个季度内从 154亿美元 升至 308亿美元，且其中较大部分增长是长期递延收入。\n大部分递延收入增长不会在一年内确认总额 308亿美元，对比 154亿美元\n总递延收入从 154亿美元 升至 308亿美元，原因是含有重大融资成分的客户预付款带来的递延收入增加 114亿美元，其他递延收入增加 40.0亿美元；约 69% 的增长是长期非流动递延收入，其从 54.8亿美元 升至 161亿美元，而流动递延收入上升 48.1% 至 147亿美元。因此，已收到的大部分现金不在明年营收行项中。\n本季度 at-the-market 计划已全部使用1.41亿 股，净额 199亿美元\nOracle 在 ATM Program 下发行了 1.41亿 股，净收益为 199亿美元，并表示本季度已全部使用 ATM Program。该文件显示本季度融资活动没有单独普通股回购项目。基本加权平均股数为 29.7亿，而 30.0亿 稀释股数加上 3400万 股稀释性员工股票计划股份，因此 ATM Program 下发行的股份仅部分反映在本季度平均值中。\n优先股股息减少普通股股东可获得的净利润每季度 8100万美元\n6.50% 优先股的账面价值为 49.5亿美元，并吸收了 8100万美元 的股息，因此普通股股东可获得的净利润为 46.8亿美元，对应净利润 47.6亿美元。每股收益表报告了 6400万 股被排除股份，而一年前为 200万 股，作为一个汇总行项，没有组成部分明细。\n股权激励只能解释现金流缺口的一小部分11.3亿美元，相对于 183亿美元 的差额\n11.3亿美元 的股权激励是一项非现金加回项，仅占经营现金流 231亿美元 与净利润 47.6亿美元 之间 183亿美元 差额的一小部分。GAAP 稀释每股收益 1.56美元 是在该费用之后计算。递延收入增长 154亿美元 和折旧 31.6亿美元 解释了大部分缺口，因此仅加回股权激励只能弥合其中 11.3亿美元。\n\n_(Sources: 18, Charts: deferred-revenue)_\n\n## [versus-prior] 递延收入翻倍，同时融资结构发生变化\n本节将 2026 年 8 月 31 日的数据与此前公司披露进行比较：本报告中 2026 年 5 月 31 日的资产负债表日以及上年同季度可比数据。\n披露基准 | 此前口径 | Q1 FY2027 流量；余额截至 2026 年 8 月 31 日 | 转变 |\n递延收入总额 | 154亿美元（2026 年 5 月 31 日） | 308亿美元 | +100.0% |\n非流动递延收入 | 54.8亿美元（2026 年 5 月 31 日） | 161亿美元 | +193.9% |\n云业务占总营收比例 | 48%（2026 财年第 1 季度） | 60% | +12 pp |\n现金资本开支 | 85.0亿美元（2026 财年第 1 季度） | 285亿美元 | +235.2% |\n稀释加权平均股数 | 29.1亿（2026 财年第 1 季度） | 30.0亿 | +3.1% |\n计划在 12 个月内确认的 RPO13%\n6640亿美元 订单储备中的 13%，即约 860亿美元，计划在一年内确认，其余计划在十二个月之后确认。\n计划在 36 个月内确认的 RPO50%\n十二个月内 13%，加上第 13 至 36 个月的 37%，其余一半在三年之后。\n本季度递延收入总增长100.0%\n非流动递延收入增长 193.9% 至 161亿美元，因此大部分增长将在明年之后转化。\n本季度的变化集中在增长如何融资。RPO 为 6640亿美元，其中一半在 36 个月内到期，支撑营收行项；总递延收入在本季度翻倍至 308亿美元。为这一增长提供资金已变得不那么自给自足：资本开支上升 235.2%，而经营现金流增长 183.8%；预付款贡献了经营现金流的一半；at-the-market 计划在本季度筹集了 199亿美元。如果 2027 财年资本开支超过 2026 财年，上述融资结构可能在增长持续期间延续，而不是随着订单储备转化而消退。\n\n_(Sources: 16, Charts: none)_\n\n## [what-to-watch] 11 月季度的五项检验（2027 财年第 2 季度）\n以下每项条件都会证伪或确认上述某一结论，所用数据来自公司下一份 10-Q 中将公布的数字。\n2027 财年第 2 季度现金资本开支不高于 300亿美元\nQ1 现金资本开支为 285亿美元，同期经营现金流为 231亿美元。若第二季度延续这一节奏，自由现金流仍将为负：来自含重大融资成分的客户预付款的递延收入在 Q1 增加 114亿美元，自由现金流仍为 -54.0亿美元；按 Q1 的运行速率，预付款每季度需接近 170亿美元，自由现金流才能实现盈亏平衡。\n含有重大融资成分的客户预付款带来的递延收入增加：Q2 至少 50.0亿美元\nQ1 含有重大融资成分的客户预付款带来的递延收入增加为 114亿美元，而一年前为零。其他递延收入另增 40.0亿美元，未计入此项检验。\n云与软件业务分部利润率不低于 50%\n它下降了 5.04 个百分点 至 54.5%，原因是云与软件业务分部费用从 34.2亿美元 升至 62.4亿美元，部分被较低的分摊销售及市场费用 15.6亿美元（对比 18.0亿美元）所抵消。若跌破 50%，则云与软件费用加上分摊销售及市场费用必须超过业务分部营收的一半；在 Q1，这些成本合计为 78.0亿美元，占该业务分部 172亿美元 营收的 45.5%。合并营业利润率从 28.7% 升至 34.8%，而总营业费用从 106亿美元 升至 126亿美元，因此营收增长超过了费用净增额。\n摊薄加权平均股数，对比 Q1 的 30.0亿 摊薄平均值\nQ1 平均稀释股数为 30.0亿，本季度发行了 1.41亿 股 ATM 股份。关注 Q2 的稀释平均股数，以观察这些股份的影响，以及被排除在稀释计算之外的 6400万 股股份（一年前为 200万）。\n利息费用不高于 14.0亿美元\nQ1 利息费用为 14.3亿美元，上年同期为 9.23亿美元。\n\n_(Sources: 11, Charts: none)_"
+          },
+          "reviews": [
+            {
+              "reviewId": "rev_orcl_v000_cfa_content",
+              "judgeName": "买方资深分析师 (CFA/CPA)",
+              "judgeModel": "antigravity-buy-side-cfa-judge",
+              "judgeRole": "buy-side-cfa",
+              "evaluatedAt": "2026-12-08T19:23:30Z",
+              "overallComment": "核心三表数字、算式 c* 与主要驱动（Cloud +120.7% 推升营收 +29.6% 与 OpMargin +6.12pp、OCF 231亿美元含 113.63亿客户预付款、CapEx 285亿+未付 62.5亿导致调整后现金缺口与 199亿 ATM 股权融资、RPO 6640亿与 2880亿未起租数据中心承诺）全部高保真核准；主要失分在遗漏 Table 20（$34.15B 无条件采购承诺）、Table 17（$43.8B 表内租赁负债）与 $125.3B 债务利息驱动，正文尚存 1 处 RPO 到期措辞不严谨及少量未中文化术语，综合 88 分（A 级）。",
+              "contentReview": {
+                "veto": {
+                  "triggered": false,
+                  "v1": {
+                    "pass": true,
+                    "note": "全部核心财务数字（总营收 $19,345m +29.6%、Cloud Infra $7,388m +120.7%、GAAP OpInc $6,728m +57.3%、GAAP 稀释 EPS $1.56 +54.5%、OCF $23,103m、预付款递延增额 $11,363m、CapEx $28,499m + 未付 $6,247m、FCF -$5,396m、ATM $19,909m / 1.41亿股、RPO $664B、未起租承诺 $288B）均与 10-Q 主表及附注完全一致。"
+                  },
+                  "v2": {
+                    "pass": true,
+                    "note": "全篇 145 处 <data data-ref> 均有有效源码/事实绑定，诚实标明未披露边界（未量化在建工程投产折旧对云毛利率影响、未披露产品级毛利率及 6400万排除股份明细）。"
+                  },
+                  "v3": {
+                    "pass": true,
+                    "note": "精准捕获 Q1 FY27 核心矛盾：云基础设施翻倍带动利润率跳升的同时，经营现金流近半（49.2%）来自含融资成分的客户预付款且递延收入单季翻倍至 $30.79B，叠加大额资本开支倒逼 199亿美元 ATM 股权融资与 2880亿美元表外租赁承诺扩张。"
+                  }
+                },
+                "totalScore": 88,
+                "grade": "A",
+                "deltaFromPrev": null,
+                "dimensions": {
+                  "D1": {
+                    "score": 18,
+                    "max": 20
+                  },
+                  "D2": {
+                    "score": 21,
+                    "max": 25
+                  },
+                  "D3": {
+                    "score": 22,
+                    "max": 25
+                  },
+                  "D4": {
+                    "score": 14,
+                    "max": 15
+                  },
+                  "D5": {
+                    "score": 13,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "S1.1",
+                    "score": 6,
+                    "rootCause": null,
+                    "evidence": "主表与附注核心数字 100% 精准对齐 10-Q 快照（Table 5/6/9/12/15/22/25/27），单位切换准确（百万/亿美元/股数与 pp），无算式失真。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S1.2",
+                    "score": 4,
+                    "rootCause": "RC-3",
+                    "evidence": "单季流量与季末/期初存量（2026-08-31 vs 2026-05-31 资产负债表、Q1 FY27 vs Q1 FY26 损益及现金流）整体清晰；但 versus-prior 尾段仍将 6640亿美元 RPO 预期收入确认简写为“其中一半在 36 个月内到期”（与 summary 的“预计约 50% 将在 36 个月内确认为营收”不完全一致），扣 1 分。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S1.3",
+                    "score": 4,
+                    "rootCause": "RC-3",
+                    "evidence": "清晰界定自主调整自由现金流（剔除 $11,363m 预付款递延增额得 -$16,759m）与公司定义 FCF -$5,396m；但 summary “奏效之处”第 1 条直接写“贡献了云营收增长的 91%”而未像 highlights 那样标明“固定汇率（constant-currency）”口径（实报 USD 口径为 91.4%），扣 1 分。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S1.4",
+                    "score": 4,
+                    "rootCause": null,
+                    "evidence": "诚实声明在建工程转固后对云利润率未量化、产品层面毛利率未披露、6400万反稀释排除股份未列明明细，无任何脑补。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S2.1",
+                    "score": 7,
+                    "rootCause": null,
+                    "evidence": "直击核心增长与现金流背离：GAAP OpMargin 升 6.12pp 至 34.8% 但云软件分部利润率反降 5.04pp（靠低于毛利的费用压缩实现合并杠杆）；OCF 表面暴增 183.8% 实则近半来自长期预付款（非流动递延 +193.9% 至 161亿）且无法覆盖 285亿现金资本开支与 62.5亿未付资本支出。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S2.2",
+                    "score": 5,
+                    "rootCause": "RC-1",
+                    "evidence": "拆解了预付款递延收入 $11,363m、折旧跃升 134%（9.1%→16.3% 营收占比）、SBC $1,127m、优先股股息 $81m 与重组计划 $2.1B+追增$700m；但在 what-to-watch 审校回合中为回避未引用 MD&A 段落而删除了已确认的利息增长主因（FY26 发行 $43.0B 优先票据与 $8.1B 偿还对冲），扣 1 分。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S2.3",
+                    "score": 5,
+                    "rootCause": "RC-1",
+                    "evidence": "精准测算 RPO 12m(13%)/36m(50%) 转化、约 $17B/季预付款盈亏平衡门槛与管理层 FY27 CapEx 高于 FY26 指引；未结合 $48.5B 在建工程投产或未起租租赁（Q2 FY27 起）对未来折旧/租金压力作敏感情景测算，扣 1 分。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S2.4",
+                    "score": 4,
+                    "rootCause": "RC-1",
+                    "evidence": "深度挖掘了 $288B 未起租数据中心租赁承诺（15–19年）、$19.91B ATM 额度耗尽、6.50% 强制可转优先股与 $6.25B 未付 CapEx；但遗漏 Table 20 $34.15B（$34.2B）无条件采购义务及 Table 17 表内 $34.62B 经营租赁/$9.19B 融资租赁负债，扣 2 分。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S3.1",
+                    "score": 6,
+                    "rootCause": "RC-1",
+                    "evidence": "详尽剖析 Cloud Infra（+120.7%）、Cloud Apps（+9.9%）、Software Support（-1.2%）、License（-14.5%）及分部费用与集团费用剪刀差；唯对 $6,400m（分部表 $6,235m）云与软件成本暴增背后的折旧与基础设施租赁拆分尚可更深，扣 1 分。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S3.2",
+                    "score": 6,
+                    "rootCause": "RC-1",
+                    "evidence": "串通利润表 → OCF（预付款 113.6亿 + 递延总量翻倍至 307.9亿）→ CapEx 285亿+未付 62.5亿 → ATM 199亿股权募资，并在 filingImpact 链中对齐 $125.3B 借款与 $37.08B 现金及证券；但正文主块未正面交待 $125,337m 应付票据与 $43.8B 表内租赁存量规模，扣 1 分。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S3.3",
+                    "score": 5,
+                    "rootCause": "RC-2",
+                    "evidence": "versus-prior 清晰对比 2026.05 资产负债与上年同期边际拐点（非流动递延 +193.9%、CapEx +235.2%、云占比 48%→60%）；但仅停留在同比与上季资产负债日静态对比，未充分利用同报告前季（2026-05-31 10-K/Q4）趋势演化数据（例如未起租承诺与单季 CapEx 环比跃迁），扣 1 分。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S3.4",
+                    "score": 5,
+                    "rootCause": null,
+                    "evidence": "what-to-watch 以 qa 列表给出 5 项带明确量化阈值与证伪标准的 Q2 FY27 跟踪检验（现金 CapEx <=300亿、预付款递延增额 >=50亿、云软件分部利润率 >=50%、摊薄股数对比 30亿及 1.41亿 ATM 全季权重与 6400万排除股、利息 <=14亿）。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S4.1",
+                    "score": 6,
+                    "rootCause": null,
+                    "evidence": "首屏 1 句核心判断主标题 + 4 句浓缩导语 + 4 项 KPI 条（总营收/GAAP 营业利润率/FCF/RPO）+ 奏效/未奏效双栏要点，信息金字塔密度极高，30 秒内完成决策定调。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S4.2",
+                    "score": 4,
+                    "rootCause": "RC-4",
+                    "evidence": "整体买方研究语感专业、无内部系统术语泄漏，克制使用概率限定词；仅中文正文中尚保留少量未本地化英文词组（如“at-the-market 计划”“ATM Program”“Stock awards and shares excluded from calculation”“Q1 FY2027 流量”），扣 1 分。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S4.3",
+                    "score": 4,
+                    "rootCause": null,
+                    "evidence": "2 张可排序同比/环比表、3 张分块 SVG 图表（revenue-mix、cash-bridge、deferred-revenue）、3 条 RPO/递延进度条与 2+4 项按需折叠抽屉，图文表高度协同无冗余复读。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S5.1",
+                    "score": 5,
+                    "rootCause": null,
+                    "evidence": "正文嵌入 145 处经校验的 <data data-ref> 锚点，所有陈述与表格行均绑定至 10-Q/计算节点且含原文超链接。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S5.2",
+                    "score": 4,
+                    "rootCause": "RC-1",
+                    "evidence": "完整摘录 $288B 15–19 年未起租数据中心承诺、6.50% 优先股 $4,954m / $81m 股息、2026 重组 $2.1B+期后$700m 与 ATM 141m 股条文；缺失 Table 20 $34,150m 无条件义务分年表及优先票据利率/期限关键摘录，扣 1 分。",
+                    "delta": null
+                  },
+                  {
+                    "id": "S5.3",
+                    "score": 4,
+                    "rootCause": "RC-1",
+                    "evidence": "filingImpact JSON 结构完整（21 条 verified sources、8 项 calculations、arithmetic 验算全通过、priceEffect 诚实标示未量化缺口），但结构化 investmentChains 仅产出 1 条（prepayment-funded-capex），未拆分表外租赁/债务/利润率传导支链，扣 1 分。",
+                    "delta": null
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "RC-1",
+                    "targetSubItems": [
+                      "S2.4",
+                      "S3.2",
+                      "S5.2",
+                      "S2.2"
+                    ],
+                    "suggestion": "在 prompts.ts 中要求正文 risks / overlooked 同时核查融资负债（Notes payable）、表内租赁负债（Operating + Finance leases）与无条件采购义务表（Unconditional Obligations），并在引用损益表变化时一并绑定 MD&A 原因段落，避免因缺引用而被单块审计删掉合法量化归因。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts",
+                      "src/agents/company/earnings/start.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "RC-1",
+                    "targetSubItems": [
+                      "S5.3"
+                    ],
+                    "suggestion": "在 periodic.ts / prompts.ts 中要求 record_investment_impact 为当期主要的利润表/资产负债表/表外传导主线分别建立独立投资链（如分部利润率拐点、ATM+债务+表外租赁资本结构重估），避免结构化输出收敛为单一链路。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts",
+                      "src/agents/company/earnings/periodic.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "RC-4",
+                    "targetSubItems": [
+                      "S4.2",
+                      "S1.2",
+                      "S1.3"
+                    ],
+                    "suggestion": "强化一致性与翻译前术语约束：同一核心比率（如 91% 固定汇率贡献与 36 个月 RPO 预期确认）在 summary / highlights / versus-prior 保持统一口径表述，并将 at-the-market（ATM 增发计划）与报表英文行名附中文说明。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts",
+                      "src/foundation/publishing/artifact-runtime/localization.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": null
+              },
+              "visualReview": null
+            },
+            {
+              "reviewId": "rev_orcl_v000_multimodal_visual",
+              "judgeName": "多模态视觉设计评委",
+              "judgeModel": "multimodal-design-judge",
+              "judgeRole": "visual-design",
+              "evaluatedAt": "2026-12-08T19:23:30Z",
+              "overallComment": "浅色（#f3f5f2）与纯黑深色（#000000）三视口横向零溢出（hostOverflowX=0、frameOverflowX=0），3 张 SVG 图表零文字重叠（overlaps=[]），首屏 KPI 条/focus-grid/排序表与折叠抽屉节奏干净克制（VD5 满分）；主要扣分在 SVG 图内标题与 figcaption 重复、figure-note 缩小后手机端图例/刻度偏小及占位符中英文间距微瑕，视觉总分 91（S 级）。",
+              "contentReview": null,
+              "visualReview": {
+                "judgeModel": "multimodal-design-judge",
+                "evaluatedAt": "2026-12-08T19:23:30Z",
+                "viewports": [
+                  "1440x900 light",
+                  "1280x800 dark",
+                  "390x844 light",
+                  "390x844 dark"
+                ],
+                "veto": {
+                  "triggered": false,
+                  "vv1": {
+                    "pass": true,
+                    "note": "1440/1280/390 全视口零横向溢出（hostOverflowX=0、frameOverflowX=0），tables 在 390px 被 339px 容器安全包含（overflowsStage=false），3 张 SVG 经实测全部 overlaps=[]。"
+                  },
+                  "vv2": {
+                    "pass": true,
+                    "note": "revenue-mix、cash-bridge、deferred-revenue 三张 SVG 图表、4 格 metrics KPI 条、focus-grid、两张可排序 compare 对比表、3 条 progress-row 及两组默认折叠 disclosure-list 手风琴均正常渲染（degraded=[]）。"
+                  },
+                  "vv3": {
+                    "pass": true,
+                    "note": "浅色与纯黑深色对比度均高且严格沿用 :root 设计变量，390px 移动端正文行距、KPI 2×2 网格与纵置 focus-grid 阅读舒适。"
+                  }
+                },
+                "totalScore": 91,
+                "grade": "S",
+                "deltaFromPrev": null,
+                "dimensions": {
+                  "VD1": {
+                    "score": 17,
+                    "max": 20
+                  },
+                  "VD2": {
+                    "score": 19,
+                    "max": 20
+                  },
+                  "VD3": {
+                    "score": 22,
+                    "max": 25
+                  },
+                  "VD4": {
+                    "score": 18,
+                    "max": 20
+                  },
+                  "VD5": {
+                    "score": 15,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "VS1.1",
+                    "score": 8,
+                    "delta": null,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "760px 居中文尺、KPI 4 栏与 focus-grid 竖线边界规整（desktop-1440-light.png）；但两处不足（desktop-1440-lower.png）：① deferred-revenue 420px 高图在 figure-note 左栏而右栏仅 1 句 3 行说明，右侧留白偏空；② 三张图内部 <text class='title'> 与下方 <figcaption> 文字完全逐字重复，扣 2 分。"
+                  },
+                  {
+                    "id": "VS1.2",
+                    "score": 9,
+                    "delta": null,
+                    "viewport": "390x844 dark",
+                    "rootCause": "VRC-4",
+                    "evidence": "全视口横向零溢出（hostOverflowX=0、frameOverflowX=0），390px 下 KPI 自动折为 2×2、focus-grid 单列垂直排布、宽表限制在 339px 横向滚动框内（mobile-390-light.png）；但 SVG 整体等比缩至 339px 宽后，图内标题与 Y 轴刻度（如 200亿美元）字号偏小（mobile-390-dark.png），扣 1 分。"
+                  },
+                  {
+                    "id": "VS2.1",
+                    "score": 10,
+                    "delta": null,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "desktop-1440-light.png、desktop-1280-dark.png 与 mobile-390-light.png 首屏层级极清：大号主标题、中文正文标示、导语、4 项核心 KPI 与“奏效/未奏效”双栏对比 3 秒即可扫读核心矛盾。"
+                  },
+                  {
+                    "id": "VS2.2",
+                    "score": 9,
+                    "delta": null,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "板块间以细分割线明确区隔，overlooked 4 项附注全量收进折叠手风琴抽屉（desktop-1440-lower.png）；唯独 summary 首段导语与 risks 图表下方 3 段加粗说明均连续跨 5–8 行（移动端 10–15 行），段落节奏仍偏长，扣 1 分。"
+                  },
+                  {
+                    "id": "VS3.1",
+                    "score": 10,
+                    "delta": null,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-2",
+                    "evidence": "三张 SVG 图全部清晰渲染且无任何标签碰撞（overlaps=[]）；扣 3 分源于：① desktop-1440-lower.png 中 deferred-revenue 图表左栏缩小到 439px 宽后图例两项“递延收入，流动”与第二色块紧贴；② 720px viewBox 缩入 439px/339px 栏后图内标题/图例显著小于周围正文；③ 仅高亮关键条（2026.08）而历史对比柱（2025.08 / 2026.05）数值默认隐藏需悬停。"
+                  },
+                  {
+                    "id": "VS3.2",
+                    "score": 12,
+                    "delta": null,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "highlights 9 行对比表与 versus-prior 5 行对比表在桌面端（756px）严格等宽右对齐与 crisp 分割线，移动端收入横向滚动容器无裁切溢出。"
+                  },
+                  {
+                    "id": "VS4.1",
+                    "score": 9,
+                    "delta": null,
+                    "viewport": "390x844 dark",
+                    "rootCause": "VRC-1",
+                    "evidence": "借助对比表、进度条与 6 项折叠抽屉显著降低阅读负担（desktop-1440-lower.png）；仅 summary 导语单段占满手机近半屏及 risks 下半段较长（mobile-390-light.png、mobile-390-dark.png），扣 1 分。"
+                  },
+                  {
+                    "id": "VS4.2",
+                    "score": 9,
+                    "delta": null,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-5",
+                    "evidence": "浅色/深色对比度极佳、等宽数字对齐工整；但 <data> 占位符渲染后在中文词间留下多余空格（如“达到 73.9亿美元”、“285亿美元 的现金资本开支”、“114亿美元 的经营现金流”），并有少量残留英文词组，扣 1 分。"
+                  },
+                  {
+                    "id": "VS5.1",
+                    "score": 8,
+                    "delta": null,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "严格复用站点 :root 设计变量（#f3f5f2/#000000 纸面、--biz-*、--flow-revenue、--loss），保持机构级金融出版物一致性。"
+                  },
+                  {
+                    "id": "VS5.2",
+                    "score": 7,
+                    "delta": null,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "克制极简、无多余卡片阴影、无彩色装饰徽章、无 emoji 标题，全程由排版层级、细线分割、指标条与折叠清单组织信息。"
+                  }
+                ],
+                "screenshots": [
+                  {
+                    "id": "desktop-1440-light",
+                    "label": "桌面首屏（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_orcl_10q_2026q1_v000/desktop-1440-light.png",
+                    "caption": "浅色桌面首屏：主标题、核心导语、4 项 KPI 指标条、奏效/未奏效双栏 focus-grid 与 highlights 对比表"
+                  },
+                  {
+                    "id": "desktop-1440-lower",
+                    "label": "桌面中下段（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_orcl_10q_2026q1_v000/desktop-1440-lower.png",
+                    "caption": "overlooked deferred-revenue 堆叠柱状图（figure-note 3:2 网格）、4 项折叠手风琴抽屉与 versus-prior 对比表"
+                  },
+                  {
+                    "id": "desktop-1280-dark",
+                    "label": "窄桌面首屏（深色 1280×800）",
+                    "viewport": "1280x800",
+                    "theme": "dark",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_orcl_10q_2026q1_v000/desktop-1280-dark.png",
+                    "caption": "1280×800 纯黑深色主题对比度、KPI 分割线、focus-grid 与零横向溢出表现"
+                  },
+                  {
+                    "id": "mobile-390-light",
+                    "label": "移动端首屏（浅色 390×844）",
+                    "viewport": "390x844",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_orcl_10q_2026q1_v000/mobile-390-light.png",
+                    "caption": "390×844 浅色端 2×2 KPI 自动换行与单栏垂直堆叠表现"
+                  },
+                  {
+                    "id": "mobile-390-dark",
+                    "label": "移动端图表段（深色 390×844）",
+                    "viewport": "390x844",
+                    "theme": "dark",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_orcl_10q_2026q1_v000/mobile-390-dark.png",
+                    "caption": "390×844 深色端 cash-bridge 柱状图与正/负现金流清晰呈现（无碰撞、无溢出）"
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "VRC-2",
+                    "targetSubItems": [
+                      "VS3.1",
+                      "VS1.2"
+                    ],
+                    "suggestion": "优化 lens/render.ts 在 figure-note 窄列（439px）与 390px 手机端缩放下的 SVG 排版：加大图例项水平间距避免色块贴碰，并在容器宽度小于 500px 时收敛 viewBox 或提高字号，保持移动端刻度与标签可读。",
+                    "targetFiles": [
+                      "src/foundation/publishing/lens/render.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "VRC-1",
+                    "targetSubItems": [
+                      "VS1.1",
+                      "VS2.2"
+                    ],
+                    "suggestion": "避免图表 SVG 内部 <text class='title'> 与下方 <figcaption> 逐字重复，并使 figure-note 中的高度（如 420px 柱图）与右侧注解文字量更匹配，减少右栏大面积留白。",
+                    "targetFiles": [
+                      "src/foundation/publishing/artifact/document.ts",
+                      "src/foundation/publishing/lens/render.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "VRC-5",
+                    "targetSubItems": [
+                      "VS4.2"
+                    ],
+                    "suggestion": "在 localization.ts 组装 <data> 占位符时清理中文与数字金额间多余空格（如“285亿美元 的”→“285亿美元的”），并完善“at-the-market 计划”等常规资本市场术语词表。",
+                    "targetFiles": [
+                      "src/foundation/publishing/artifact-runtime/localization.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": null
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }
