@@ -1,10 +1,10 @@
 import { modelFor, reasoningFor, type ReasoningEffort } from "../../../ai/config.ts";
-import { callWorkerSecModel, DEEPSEEK_BASE_URL, type AnalysisEnv } from "../../../operations.ts";
+import { buildChatCompletionRequest, resolveModelTarget, type ChatCompletionStreamBody } from "../../../ai/providers/index.ts";
+import { callWorkerSecModel, type AnalysisEnv } from "../../../operations.ts";
 import { judge, JudgeUnavailable } from "./openai.ts";
 import { blockText, issueKey, sentencesOf, type TrackedIssue } from "./document.ts";
 import type { ArtifactBlock } from "../artifact-contract.ts";
 import { figureInText, quoteInText } from "../artifact-runtime/html.ts";
-import { endpointFor } from "../../../ai/pi/endpoints.ts";
 import { reasoningEffort } from "../../../ai/pi/reasoning.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 
@@ -68,10 +68,7 @@ export type BlockReviewInput = {
   endpoint: { name: string; url: string; thinkingLevel: string | null };
   requireComplete: boolean;
   messages: ReviewMessage[];
-  body: {
-    model: string; messages: ReviewMessage[]; thinking: { type: "enabled" }; reasoning_effort: string;
-    max_tokens: number; response_format: { type: "json_object" }; stream: true; stream_options: { include_usage: true };
-  };
+  body: ChatCompletionStreamBody;
 };
 
 const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical)
@@ -147,16 +144,18 @@ export async function buildBlockReviewInput(env: AnalysisEnv, block: ArtifactBlo
       have.add(hit.id); size += hit.text.length; found.push(hit);
     }
   }
-  const model = modelFor(env, "artifact-review"), requestedEffort = reasoningFor(env, "artifact-review"), connected = endpointFor(env, model);
-  const effort = connected?.thinkingLevel ?? reasoningEffort(model, requestedEffort);
+  const model = modelFor(env, "artifact-review"), requestedEffort = reasoningFor(env, "artifact-review");
+  const target = resolveModelTarget(env, model);
+  const effort = target.fixedThinkingLevel ?? reasoningEffort(model, requestedEffort);
   const payload = { block: { id: block.id, title: block.title, sentences }, sources, established, found };
   const messages: ReviewMessage[] = [{ role: "system", content: `${REVIEW_SYSTEM}\nReturn one valid JSON object only.` }, { role: "user", content: JSON.stringify(payload) }];
+  const body = buildChatCompletionRequest(target, { model, messages, effort, maxTokens: REVIEW_TOKENS });
   const request: Omit<BlockReviewInput, "inputHash" | "requestHash" | "blockHash"> = {
     policy: "artifact-block-review-request.v1", requestPolicy: "artifact-block-review-request.v1",
     block: { id: block.id, title: block.title, html: block.html, sources: [...block.sources] }, stage: `artifact-review-${block.id}`, system: REVIEW_SYSTEM, payload,
     model, requestedEffort, effort, reasoning: effort, maxTokens: REVIEW_TOKENS, timeoutMs: 5 * 60_000,
-    endpoint: { name: model, url: connected?.url ?? DEEPSEEK_BASE_URL, thinkingLevel: connected?.thinkingLevel ?? null }, requireComplete: !!context.requireComplete,
-    messages, body: { model, messages, thinking: { type: "enabled" }, reasoning_effort: effort, max_tokens: REVIEW_TOKENS, response_format: { type: "json_object" }, stream: true, stream_options: { include_usage: true } },
+    endpoint: { name: model, url: target.baseUrl, thinkingLevel: target.fixedThinkingLevel ?? null }, requireComplete: !!context.requireComplete,
+    messages, body,
   };
   const hashes = await blockReviewInputHashes(request);
   return { ...request, ...hashes, requestHash: hashes.inputHash };

@@ -2,6 +2,8 @@ import { TRANSLATION_VERSION, translationPlan, readSources } from "./translation
 import { D1SecRepository } from "../agents/company/earnings/sec/d1.ts";
 import type { TaskImplementation, TaskOutcome } from "./tasks.ts";
 import { driveWorkflow, failedInputOutcome } from "./workflow-task.ts";
+import { modelFor } from "../ai/config.ts";
+import { hasConfiguredLlmProvider } from "../ai/providers/index.ts";
 import { translationScheduled } from "./translation/scheduling.ts";
 
 /** Completed runs that left exactly the same strings untranslated before the task stops asking (a string the model
@@ -17,7 +19,7 @@ export const TRANSLATION_TASKS = {
   translate: {
     version: `${TRANSLATION_VERSION}:scheduled-publication.v2`,
     async run(env, ticker, { now, causeId, trigger }): Promise<TaskOutcome> {
-      if (env.TRANSLATION_ENABLED === "false" || !env.DEEPSEEK_API_KEY) return { status: "done", detail: { skipped: "translation disabled" } };
+      if (env.TRANSLATION_ENABLED === "false" || !hasConfiguredLlmProvider(env, modelFor(env, "translate"))) return { status: "done", detail: { skipped: "translation disabled" } };
       const outcome = await driveWorkflow(env, `translate:${ticker}`, env.TRANSLATE_WORKFLOW, async () => {
         if (!await translationScheduled(env, ticker)) return { status: "later", afterMs: 1000, detail: { waiting: "scheduled translation paused" } };
         const plan = await translationPlan(env.DB!, ticker, "zh-CN", () => readSources(env.DB!, ticker, env));

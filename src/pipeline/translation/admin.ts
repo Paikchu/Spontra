@@ -5,6 +5,8 @@ import { D1SecRepository } from "../../agents/company/earnings/sec/d1.ts";
 import { readSources, tableKey, TRANSLATION_VERSION, type TranslationSource } from "./translate.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import { previewToken, readArtifactTranslation } from "../../foundation/publishing/artifact/store.ts";
+import { modelFor } from "../../ai/config.ts";
+import { hasConfiguredLlmProvider } from "../../ai/providers/index.ts";
 import { translationScheduled } from "./scheduling.ts";
 
 const MAX_ENTRIES = 1500;
@@ -58,7 +60,7 @@ export async function translationsAdmin(env: AnalysisEnv, ticker: string, locale
   const order = { rejected: 0, pending: 1, ready: 2 } as const;
   entries.sort((a, b) => order[a.status] - order[b.status]);
   return {
-    ticker, locale, version: TRANSLATION_VERSION, scheduled, enabled: scheduled && env.TRANSLATION_ENABLED !== "false" && !!env.DEEPSEEK_API_KEY,
+    ticker, locale, version: TRANSLATION_VERSION, scheduled, enabled: scheduled && env.TRANSLATION_ENABLED !== "false" && hasConfiguredLlmProvider(env, modelFor(env, "translate")),
     run: started?.payload ?? null,
     resources: resources.filter(r => r.total > 0 || r.publishedAt),
     entries: entries.slice(0, MAX_ENTRIES), truncated: entries.length > MAX_ENTRIES,

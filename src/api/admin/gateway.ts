@@ -100,7 +100,7 @@ async function dispatchAdminApi(
   if (path[0] === "ai") {
     const route = path.slice(1).join("/");
     const read = request.method === "GET" && (route === "models" || /^companies(?:\/[A-Z][A-Z0-9.-]{0,11}\/(?:explainer|tree|valuation)(?:\/versions\/[0-9T:.Z-]{10,40})?)?$/.test(route) || /^companies\/[A-Z][A-Z0-9.-]{0,11}\/translations(?:\/artifact)?$/.test(route));
-    const write = request.method === "POST" && (/^companies\/[A-Z][A-Z0-9.-]{0,11}\/(?:explainer|tree|valuation)\/runs$/.test(route) || /^companies\/[A-Z][A-Z0-9.-]{0,11}\/translations(?:\/artifact)?$/.test(route) || /^models\/[a-z-]{2,40}$/.test(route) || route === "endpoints");
+    const write = request.method === "POST" && (/^companies\/[A-Z][A-Z0-9.-]{0,11}\/(?:explainer|tree|valuation)\/runs$/.test(route) || /^companies\/[A-Z][A-Z0-9.-]{0,11}\/translations(?:\/artifact)?$/.test(route) || /^models\/[a-z-]{2,40}$/.test(route) || route === "endpoints" || route === "providers" || route === "providers/activate" || route === "providers/verify");
     if (!read && !write) return json({ error: "Not found" }, 404);
   }
   if (path[0] === "library") {

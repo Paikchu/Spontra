@@ -13,6 +13,7 @@ import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "../runs/usage.ts";
 import { listEndpoints } from "./endpoints.ts";
 import { PI_PROVIDER, installPiModels, piModels, piThinkingLevel } from "./model.ts";
+import { knownModelChoices, listStoredProviders, resolveModelTarget, resolveProviders } from "../providers/index.ts";
 import { packState, unpackState } from "./state.ts";
 import { installProviderRequestGate } from "./request-budget.ts";
 import { normalizeUsage } from "../runs/article-trace.ts";
@@ -63,7 +64,18 @@ export type PiLoaded<S = any> = {
   onSessionTrace?(trace: PiSessionTrace, state: S): Promise<void>;
 };
 export type PiLoader = (spec: any) => Promise<PiLoaded>;
-type Env = { DB?: D1Database; DEEPSEEK_API_KEY?: string; PI_MODEL_BASE_URL?: string; PI_ACTIVE_MODEL?: string };
+type Env = {
+  DB?: D1Database;
+  DEEPSEEK_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
+  PI_MODEL_BASE_URL?: string;
+  PI_ACTIVE_MODEL?: string;
+  SEC_ANALYSIS_MODEL?: string;
+  SEC_REASONING_MODEL?: string;
+  AI_PROVIDERS?: string;
+  AI_ENDPOINTS?: string;
+  SPONTRA_PUBLIC_ORIGIN?: string;
+};
 /** The owning Agent's SQLite and env. */
 type HostAgent = { sql: SqlStorage; env: unknown };
 
@@ -242,9 +254,10 @@ export class PiHost {
       if (!b) throw new Error(`pi: session ${row.conversation} cannot be rebuilt`);
       await this.mountModels();
       this.env.PI_ACTIVE_MODEL = b.loaded.model;
+      const target = this.resolvedProviderFor(b.loaded.model);
       await (await this.harness.conversation(session.id)).configure({
-        model: { provider: PI_PROVIDER, modelId: b.loaded.model },
-        thinkingLevel: piThinkingLevel(b.loaded.model, b.loaded.effort),
+        model: { provider: target.piProviderId, modelId: b.loaded.model },
+        thinkingLevel: (target.fixedThinkingLevel as ReturnType<typeof piThinkingLevel>) ?? piThinkingLevel(b.loaded.model, b.loaded.effort),
       }, BACKGROUND_CONTEXT);
       this.assertRunning();
       this.db().exec("UPDATE pi_bindings SET startup = ? WHERE operation_id = ?", JSON.stringify({ phase: "model-set", opening: startup.opening } satisfies Startup), operationId);
@@ -256,13 +269,17 @@ export class PiHost {
     this.db().exec("UPDATE pi_bindings SET startup = NULL WHERE operation_id = ?", operationId);
   }
 
-  /** Loads models the admin connected and puts them on the registry Pi already holds. */
+  /** Loads providers & models the admin connected and puts them on the registry Pi already holds. */
   private async mountModels() {
-    const endpoints = this.env.DB ? await listEndpoints(this.env.DB) : [];
-    const ids = [...this.options.models(), ...endpoints.map((endpoint) => endpoint.name)];
-    if (this.piRegistry) installPiModels(this.piRegistry, this.env, ids, endpoints);
+    const [endpoints, providers] = this.env.DB
+      ? await Promise.all([listEndpoints(this.env.DB), listStoredProviders(this.env.DB)])
+      : [[], []];
+    this.env.AI_ENDPOINTS = JSON.stringify(endpoints);
+    this.env.AI_PROVIDERS = JSON.stringify(providers);
+    const ids = [...this.options.models(), ...knownModelChoices(this.env, endpoints, providers)];
+    if (this.piRegistry) installPiModels(this.piRegistry, this.env, ids, endpoints, providers);
     else {
-      this.piRegistry = piModels(this.env, ids, endpoints);
+      this.piRegistry = piModels(this.env, ids, endpoints, providers);
       installProviderRequestGate(this.piRegistry, async providerSession => {
         const conversation = providerSession ? this.providerSessions.get(providerSession) : undefined;
         const b = conversation ? await this.bound(conversation) : undefined;
@@ -694,6 +711,10 @@ export class PiHost {
     try { await work(); } catch (error) { console.error(JSON.stringify({ event: "pi-host", error: error instanceof Error ? error.message : String(error) })); }
   }
 
+  private resolvedProviderFor(modelId: string) {
+    return resolveModelTarget(this.env, modelId);
+  }
+
   /** One model request: the turn is counted, and whether the round it brings is the last is decided now. */
   private async beforeRequest(conversation: string) {
     const b = await this.bound(conversation);
@@ -709,7 +730,7 @@ export class PiHost {
     b.loaded.recipe.onTurn?.(b.state, b.turns);
     b.round = [];
     b.requestAt = Date.now();
-    this.traces.beginTurn(b, b.loaded.model, b.turns);
+    this.traces.beginTurn(b, b.loaded.model, b.turns, this.resolvedProviderFor(b.loaded.model).providerId);
     this.db().exec("DELETE FROM pi_calls WHERE conversation = ?", conversation);
     const { budget } = b.loaded.recipe;
     if (b.turns >= budget.turns || Date.now() - b.startedAt > budget.wallMs || (budget.tokens !== undefined && b.spent >= budget.tokens)) b.lastRound = true;
@@ -737,12 +758,13 @@ export class PiHost {
     const failed = message.stopReason === "error" || message.stopReason === "aborted";
     const totalInput = (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
     const pendingCompactions = this.drainPendingCompactions(b.conversation);
+    const provider = this.resolvedProviderFor(b.loaded.model).providerId;
     this.saveTurnTrace(b.conversation, {
       step: b.turns,
       phase: b.loaded.recipe.id,
       kind: "pi-turn",
       model: b.loaded.model,
-      provider: "deepseek",
+      provider,
       effort: b.loaded.effort,
       startedAt,
       endedAt,
@@ -777,7 +799,7 @@ export class PiHost {
         ...(u.reasoning === undefined ? {} : { completion_tokens_details: { reasoning_tokens: u.reasoning } }),
       },
       ...(failed ? { error: String(message.errorMessage ?? message.stopReason).slice(0, 200) } : {}),
-    }, { at: startedAt, durationMs, provider: "deepseek", ...b.loaded.ledger }));
+    }, { at: startedAt, durationMs, provider, ...b.loaded.ledger }));
   }
 
   /** A reply that called no tool: nudged twice at most, as the loop did, unless the run has nothing left. */
@@ -874,7 +896,7 @@ export class PiHost {
         phase: b.loaded.recipe.id,
         kind: "pi-turn" as const,
         model: b.loaded.model,
-        provider: "deepseek",
+        provider: this.resolvedProviderFor(b.loaded.model).providerId,
         effort: b.loaded.effort,
         startedAt: executed.startedAt,
         endedAt: new Date().toISOString(),
@@ -923,10 +945,11 @@ export class PiHost {
     const query = typeof (args as { query?: unknown })?.query === "string" ? (args as { query: string }).query : "";
     let batch: { query: string; hits: unknown[]; error: string | null };
     try {
-      if (!this.env.DEEPSEEK_API_KEY) throw new Error("search is not configured");
+      const deepseekKey = resolveProviders(this.env).providers.deepseek.apiKey || this.env.DEEPSEEK_API_KEY;
+      if (!deepseekKey) throw new Error("search is not configured");
       const ledger = b.loaded.ledger;
       const provider = new DeepSeekWebProvider({
-        apiKey: this.env.DEEPSEEK_API_KEY,
+        apiKey: deepseekKey,
         signal,
         record: (call) => recordAiUsage(this.env, aiUsageFromMetrics({ stage: call.stage, model: "search-fetch-api", ...(call.error ? { error: call.error } : {}) },
           { at: new Date(Date.now() - call.durationMs).toISOString(), durationMs: call.durationMs, provider: "deepseek", kind: ledger.kind, searchCalls: call.searchCalls,

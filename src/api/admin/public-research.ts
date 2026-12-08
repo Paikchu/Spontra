@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { AnalysisEnv } from "../../operations.ts";
 import { authenticateAdmin } from "../../api/admin/auth.ts";
 import { json } from "../../api/admin/http.ts";
-import { AI_MODELS } from "../../api/admin/types/ai-models-admin.ts";
+import { isValidModelId, knownModelChoices, resolveProviders } from "../../ai/providers/index.ts";
 import { listEndpoints } from "../../ai/pi/endpoints.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import { withRuns } from "../../ai/durable-runs/binding.ts";
@@ -56,8 +56,10 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
         const existing=admitted.find(row=>{const prior=publicResearchRunSchema.safeParse(JSON.parse(row.params_json));return prior.success&&stable(prior.data)===stable(input);});
         if(existing)return json({runId:existing.run_id,state:existing.state,version:existing.result_version,reused:true,humanReviewRequired:true},200);
       }
-      const models=new Set<string>([...AI_MODELS,...(await listEndpoints(db)).map(e=>e.name)]);
-      if(!models.has(input.model))return json({error:"Unknown per-run model"},400);
+      const endpoints = await listEndpoints(db);
+      const models = new Set<string>(knownModelChoices(env, endpoints));
+      const openrouterAllowed = resolveProviders(env).providers.openrouter.hasKey && input.model.includes("/") && isValidModelId(input.model);
+      if (!models.has(input.model) && !openrouterAllowed) return json({ error: "Unknown per-run model" }, 400);
       if((input.type==="macro"||input.type==="capital-flow")&&input.scope.industryId!==null)return json({error:`${input.type} scope must not have industryId`},400);
       if(input.type==="industry"&&!input.scope.industryId)return json({error:"Industry scope requires industryId"},400);
       const runner=binding(env);if(!runner)return json({error:"Durable research runner unavailable"},503);

@@ -7,12 +7,12 @@ let tracer: PiTracer | undefined;
 export function installPiTracer(value: PiTracer | undefined) { tracer = value; }
 export const currentPiTracer = () => tracer;
 
-const PROVIDER = "deepseek";
+const DEFAULT_PROVIDER = "deepseek";
 const AGENT_VERSION = "1";
 type Identity = { kind: string; conversation: string };
 export type ToolTrace = { name: string; callId: string; durationMs: number; error: boolean };
 /** One turn, metadata only: names, models, token counts, timings and outcomes, never messages or tool payloads. */
-export type TurnTrace = Identity & { model: string; turn: number; durationMs: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number; finishReason?: string; error: boolean; tools: ToolTrace[] };
+export type TurnTrace = Identity & { provider?: string; model: string; turn: number; durationMs: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number; finishReason?: string; error: boolean; tools: ToolTrace[] };
 type Open = TurnTrace & { startedAt: number };
 
 /** A trace never fails the work it observes. */
@@ -31,9 +31,9 @@ export class PiTurnTraces {
   private readonly sink: (turn: TurnTrace) => void;
   constructor(sink: (turn: TurnTrace) => void) { this.sink = sink; }
 
-  beginTurn(who: Identity, model: string, turn: number) {
+  beginTurn(who: Identity, model: string, turn: number, provider = DEFAULT_PROVIDER) {
     this.endTurn(who.conversation);
-    this.open.set(who.conversation, { kind: who.kind, conversation: who.conversation, model, turn, durationMs: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, error: false, tools: [], startedAt: Date.now() });
+    this.open.set(who.conversation, { kind: who.kind, conversation: who.conversation, provider, model, turn, durationMs: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, error: false, tools: [], startedAt: Date.now() });
   }
 
   endChat(conversation: string, result: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheCreationTokens?: number; finishReason?: string; error?: boolean }) {
@@ -77,7 +77,7 @@ function identify(span: PiSpan, operation: string, turn: Identity) {
 
 /** What a model call and the turn around it share, as the Agents SDK writes them on its own spans. */
 function describeModel(span: PiSpan, turn: TurnTrace) {
-  span.setAttribute("gen_ai.provider.name", PROVIDER);
+  span.setAttribute("gen_ai.provider.name", turn.provider || DEFAULT_PROVIDER);
   span.setAttribute("cloudflare.agents.operation.name", "pi.turn");
   span.setAttribute("cloudflare.agents.turn.request_id", `${turn.conversation}:${turn.turn}`);
   span.setAttribute("gen_ai.request.model", turn.model);

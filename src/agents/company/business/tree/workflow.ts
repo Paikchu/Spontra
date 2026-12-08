@@ -1,4 +1,5 @@
 import { modelFor, reasoningFor } from "../../../../ai/config.ts";
+import { resolveModelTarget } from "../../../../ai/providers/index.ts";
 import type { BusinessTree, BusinessTreeResponse } from "../tree-contract.ts";
 import type { PublicBusinessFlow } from "../../../../foundation/financials/business-flow-contract.ts";
 import { issuerNames, readBusinessTree } from "../tree-runtime.ts";
@@ -138,7 +139,7 @@ export async function executeBusinessTreeWorkflow(params: BusinessTreeParams, st
               phase: stage,
               kind: "aux-model",
               model: modelVersion,
-              provider: "deepseek",
+              provider: resolveModelTarget(env, modelVersion).providerId,
               effort: tuning.reasoning,
               startedAt,
               endedAt: new Date().toISOString(),

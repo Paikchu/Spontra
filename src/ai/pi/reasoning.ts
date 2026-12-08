@@ -1,6 +1,7 @@
 import { clampThinkingLevel, type Model, type ModelThinkingLevel, type ThinkingLevelMap } from "@earendil-works/pi-ai";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 
 /**
  * Reasoning levels come from the Agent SDK catalogs, not a list kept in this repo. A model the catalogs
@@ -16,7 +17,8 @@ let known: Known[] | undefined;
 
 function catalogs(): Known[] {
   if (known) return known;
-  known = [...deepseekProvider().getModels(), ...openaiProvider().getModels()].flatMap((model) =>
+  const openrouterModels = openrouterProvider().getModels().filter((model): model is Model<"openai-completions"> => model.api === "openai-completions");
+  known = [...deepseekProvider().getModels(), ...openaiProvider().getModels(), ...openrouterModels].flatMap((model) =>
     model.thinkingLevelMap ? [{ id: model.id, map: model.thinkingLevelMap }] : []);
   return known;
 }

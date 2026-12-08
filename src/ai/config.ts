@@ -1,6 +1,12 @@
-import { AI_EFFORTS, AI_MODELS, type AiEffort, type AiModel } from "../api/admin/types/ai-models-admin.ts";
+import { AI_EFFORTS, AI_MODELS, type AiEffort, type AiModel } from "./models.ts";
 import { listEndpoints, readEndpoints } from "./pi/endpoints.ts";
-import { SEC_FALLBACK_MODEL } from "../lib/retry-policy.ts";
+import {
+  activeProvider,
+  isValidModelId,
+  knownModelChoices,
+  listStoredProviders,
+  type ProviderEnv,
+} from "./providers/index.ts";
 export type ReasoningEffort = AiEffort;
 
 /**
@@ -46,13 +52,18 @@ export const AI_TOOLS = {
 export type AiTool = keyof typeof AI_TOOLS;
 export const AI_TOOL_NAMES = Object.keys(AI_TOOLS) as AiTool[];
 
-type ModelEnv = { SEC_ANALYSIS_MODEL?: string; SEC_REASONING_MODEL?: string };
-type SettingsEnv = { AI_TOOL_SETTINGS?: string; AI_REASONING?: string; AI_ENDPOINTS?: string };
+type ModelEnv = ProviderEnv;
+type SettingsEnv = ProviderEnv & { AI_TOOL_SETTINGS?: string; AI_REASONING?: string };
 export type AiToolSetting = { model?: string; effort?: ReasoningEffort };
 
 const isBuiltIn = (value: unknown): value is AiModel => typeof value === "string" && (AI_MODELS as readonly string[]).includes(value);
 const isEffort = (value: unknown): value is ReasoningEffort => typeof value === "string" && (AI_EFFORTS as readonly string[]).includes(value);
-const knownModel = (env: SettingsEnv, value: unknown): value is string => typeof value === "string" && (isBuiltIn(value) || readEndpoints(env).some((endpoint) => endpoint.name === value));
+const knownModel = (env: SettingsEnv, value: unknown): value is string =>
+  typeof value === "string" && (
+    isBuiltIn(value) ||
+    knownModelChoices(env, readEndpoints(env)).includes(value) ||
+    (value.includes("/") && isValidModelId(value))
+  );
 
 /** The admin's stored choices, carried in the environment as `AI_TOOL_SETTINGS` (JSON) by `aiToolEnvironment`. */
 export function aiToolSetting(env: SettingsEnv, tool: AiTool): AiToolSetting {
@@ -63,9 +74,10 @@ export function aiToolSetting(env: SettingsEnv, tool: AiTool): AiToolSetting {
   } catch { return {}; }
 }
 
-/** The deployment's model for a tool, before the admin's choice. */
+/** The deployment's or active provider's default model for a tool, before the admin's per-tool choice. */
 export function defaultModelFor(env: ModelEnv, tool: AiTool): string {
-  return (AI_TOOLS[tool].model === "reasoning" ? env.SEC_REASONING_MODEL || env.SEC_ANALYSIS_MODEL : env.SEC_ANALYSIS_MODEL) || SEC_FALLBACK_MODEL;
+  const active = activeProvider(env);
+  return AI_TOOLS[tool].model === "reasoning" ? active.defaultReasoningModel : active.defaultAnalysisModel;
 }
 
 /** The model a tool runs on: the admin's choice, else the deployment default. */
@@ -97,15 +109,23 @@ type Row = { tool: string; model: string | null; effort: string | null };
  */
 export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Database }>(env: T): Promise<T> {
   if (!env.DB) return env;
-  const endpoints = await listEndpoints(env.DB);
-  const names = new Set<string>([...AI_MODELS, ...endpoints.map((endpoint) => endpoint.name)]);
-  const withEndpoints = { ...env, AI_ENDPOINTS: JSON.stringify(endpoints) };
-  const rows = await env.DB.prepare("SELECT tool, model, effort FROM ai_tool_settings").bind().all<Row>().catch(() => null);
+  const [endpoints, providers, rows] = await Promise.all([
+    listEndpoints(env.DB),
+    listStoredProviders(env.DB),
+    env.DB.prepare("SELECT tool, model, effort FROM ai_tool_settings").bind().all<Row>().catch(() => null),
+  ]);
+  const withProviders = {
+    ...env,
+    AI_ENDPOINTS: JSON.stringify(endpoints),
+    AI_PROVIDERS: JSON.stringify(providers),
+  };
+  const names = new Set<string>(knownModelChoices(withProviders, endpoints, providers));
   const settings: Record<string, AiToolSetting> = {};
   for (const row of rows?.results ?? []) {
     if (!(row.tool in AI_TOOLS)) continue;
-    const setting = { ...(row.model && names.has(row.model) ? { model: row.model } : {}), ...(isEffort(row.effort) ? { effort: row.effort } : {}) };
+    const okModel = Boolean(row.model && (names.has(row.model) || (row.model.includes("/") && isValidModelId(row.model))));
+    const setting = { ...(okModel && row.model ? { model: row.model } : {}), ...(isEffort(row.effort) ? { effort: row.effort } : {}) };
     if (setting.model || setting.effort) settings[row.tool] = setting;
   }
-  return { ...withEndpoints, AI_TOOL_SETTINGS: JSON.stringify(settings) };
+  return { ...withProviders, AI_TOOL_SETTINGS: JSON.stringify(settings) };
 }

@@ -21,11 +21,11 @@ export type SecModelExecution = {
 const RETRY_DELAYS_MS = [30_000, 90_000, 180_000] as const;
 const JITTER_RATIO = 0.2;
 
-export function modelExecutionForAttempt(attempt: number): SecModelExecution {
+export function modelExecutionForAttempt(attempt: number, fallbackModel = SEC_FALLBACK_MODEL): SecModelExecution {
   const normalizedAttempt = Math.max(1, Math.floor(attempt));
   return {
     attempt: normalizedAttempt,
-    ...(normalizedAttempt > 1 ? { model: SEC_FALLBACK_MODEL } : {}),
+    ...(normalizedAttempt > 1 ? { model: fallbackModel } : {}),
     finalAttempt: normalizedAttempt >= RETRY_DELAYS_MS.length + 1,
   };
 }

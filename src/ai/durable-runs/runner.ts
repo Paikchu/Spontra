@@ -70,7 +70,7 @@ export class TaskRunner extends Agent<Env, RunView> {
   private loaders(): Record<string, PiLoader> {
     const env = () => companyPolicyEnvironment(this.taskEnv());
     return {
-      "public-research": async spec => publicResearchLoader(spec, this.taskEnv()),
+      "public-research": async spec => publicResearchLoader(spec, await env()),
       filing: async spec => filingLoader(spec, await env()),
       valuation: async spec => valuationLoader(spec, await env()),
       tree: async spec => treeLoader(spec, await env()),

@@ -3,7 +3,8 @@ import { topicRecordStatements, type QuarterBundleSpec, type TopicSourceInput } 
 import { excerpts } from "./research.ts";
 import { openPeriodic } from "./periodic.ts";
 import { isPilotMaterial } from "../../../foundation/filing-material/store.ts";
-import type { AiModel, AiEffort } from "../../../ai/models.ts";
+import type { AiEffort } from "../../../ai/models.ts";
+import { resolveModelTarget } from "../../../ai/providers/index.ts";
 import { companyResearchDependencyStatements } from "../../market/shared/index.ts";
 import type { FrozenCompanyResearch } from "../../market/shared/contract.ts";
 import { publicResearchTools, PUBLIC_RESEARCH_GUIDE, type ResearchContextState } from "../../market/shared/index.ts";
@@ -45,7 +46,7 @@ export type FilingMode = { mode?: "revise" | "rewrite" | "evolve" } | { mode: "r
 export type FilingReviewerCorrectionReview={sourcePhase?:"semantic";semanticReceiptHash:string}|{sourcePhase:`content:${typeof PERIODIC_BLOCKS[number]}`;contentReceiptHash:string};
 export type FilingReviewerCorrection={sourceOperatorRunId:string;failedStateHash:string;correctionsHash:string;reviewCallsInherited:number}&FilingReviewerCorrectionReview;
 export type FilingOperatorAuthor = {sourceRunId:string;checkpointHash:string;planHash:string;author:{model:"gpt-6.1-sol";effort:"max";runId:string;promptVersion:string};authorUsage:{status:"unavailable";tokens:null;cost:null};reviewerCorrection?:FilingReviewerCorrection};
-export type FilingSpec = { copyFlow?:{releasePeriod:string|null;handoff:EarningsHandoff|null;deadline?:number}; quarterBundle?: QuarterBundleSpec; artifactSubject?: string; targetVersion?: number | null; priorArtifactSubject?: string | null; priorVersion?: number | null; incomingSources?: TopicSourceInput[]; expectations?: FilingExpectations; operatorCompletion?:FilingOperatorAuthor; shadow?: boolean; shadowModel?: AiModel; shadowEffort?: AiEffort; shadowContextExtension?: ShadowContextExtension; publicResearch?: FrozenCompanyResearch; ticker: string; profile: ProfileId; filing: SecFiling; sessionId: string; jobId: string; jobVersion: string; requestedBy: "scheduled" | "manual"; material: MaterialRef } & FilingMode;
+export type FilingSpec = { copyFlow?:{releasePeriod:string|null;handoff:EarningsHandoff|null;deadline?:number}; quarterBundle?: QuarterBundleSpec; artifactSubject?: string; targetVersion?: number | null; priorArtifactSubject?: string | null; priorVersion?: number | null; incomingSources?: TopicSourceInput[]; expectations?: FilingExpectations; operatorCompletion?:FilingOperatorAuthor; shadow?: boolean; shadowModel?: string; shadowEffort?: AiEffort; shadowContextExtension?: ShadowContextExtension; publicResearch?: FrozenCompanyResearch; ticker: string; profile: ProfileId; filing: SecFiling; sessionId: string; jobId: string; jobVersion: string; requestedBy: "scheduled" | "manual"; material: MaterialRef } & FilingMode;
 /** What a session keeps beside the published document, for the session that revises it and for a recheck. */
 export type FilingWork = { material: MaterialRef; periodic?: PeriodicState; web: Record<string, string>; read: string[] };
 export type FilingState = WebToolState & ResearchContextState & { copy?:{questions:EarningsQuestion[]}; composer: ComposerState; candidates: unknown[]; read?: string[]; web: Record<string, string>; category?: string; periodic?: PeriodicState; noRevision?: { reason: string; checkedSources: string[]; at: string } };
@@ -69,9 +70,9 @@ function job(spec: FilingSpec, status: "complete" | "failed", at: string, errorD
 }
 
 /** The report as the filings list and the readers before artifacts store it: the summary block's title and the document's text. */
-export function filingSummary(filing: SecFiling, report: { headline: string; text: string; category?: string; overallSignal?: FilingOverallSignal | null; highlights?: FilingCardHighlight[]; operatorCompletion?: FilingOperatorAuthor }, at: string): SecFilingSummary {
+export function filingSummary(filing: SecFiling, report: { headline: string; text: string; category?: string; overallSignal?: FilingOverallSignal | null; highlights?: FilingCardHighlight[]; operatorCompletion?: FilingOperatorAuthor; source?: "deepseek" | "openrouter" }, at: string): SecFilingSummary {
   return { ticker: filing.ticker, form: filing.form, filingDate: filing.filingDate, accessionNumber: filing.accessionNumber, headline: report.headline, bullets: [], ...(report.overallSignal !== undefined ? { overallSignal: report.overallSignal } : {}), ...(report.highlights?.length ? { highlights: report.highlights } : {}), analystView: "", report: report.text,
-    ...(report.category ? { eventCategory: report.category as SecFilingSummary["eventCategory"] } : {}), version: SEC_SUMMARY_VERSION, source: report.operatorCompletion?"external":"deepseek", generatedBy: report.operatorCompletion?"operator":"pi", ...(report.operatorCompletion?{generation:report.operatorCompletion}:{}), generatedAt: at };
+    ...(report.category ? { eventCategory: report.category as SecFilingSummary["eventCategory"] } : {}), version: SEC_SUMMARY_VERSION, source: report.operatorCompletion ? "external" : (report.source ?? "deepseek"), generatedBy: report.operatorCompletion ? "operator" : "pi", ...(report.operatorCompletion ? { generation: report.operatorCompletion } : {}), generatedAt: at };
 }
 
 const artifactSubjectOf = (spec: Pick<FilingSpec, "artifactSubject" | "filing">) => spec.artifactSubject ?? spec.filing.accessionNumber;
@@ -282,7 +283,9 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
       if (!spec.shadow) await saveFilingImpact(env, { spec, version: published.version, hash: published.hash, work: { material: snapshot.ref, periodic: state.periodic, web: state.web, read: state.read ?? [] } });
       const now = new Date().toISOString();
       const headline = state.composer.blocks.find(b => b.id === "summary")?.title || state.composer.artifact.title;
-      const summary = filingSummary(filing, { headline, text: published.text, overallSignal: state.periodic?.reportCard?.overallSignal ?? null, highlights: state.periodic?.reportCard?.highlights ?? [], ...(state.category ? { category: state.category } : {}) }, now);
+      const filingModel = spec.shadow ? spec.shadowModel ?? modelFor(env, "filing") : modelFor(env, "filing");
+      const summarySource = resolveModelTarget(env, filingModel).providerId === "openrouter" ? "openrouter" : "deepseek";
+      const summary = filingSummary(filing, { headline, text: published.text, overallSignal: state.periodic?.reportCard?.overallSignal ?? null, highlights: state.periodic?.reportCard?.highlights ?? [], source: summarySource, ...(state.category ? { category: state.category } : {}) }, now);
       // A periodic report is also the company memory's source: the memory job is published with the report.
       const memory = profile.id === "periodic" ? await filingMemoryStatements(env, { filing, summary, sessionId: spec.sessionId, readSectionIds: state.read ?? [], material: snapshot }) : [];
       const dependencies = await companyResearchDependencyStatements(env, { ticker, resultId: `filing-report:${ticker}:${subject}:v${published.version}`, dependencies: (state.researchUses ?? []).filter(use => use.decision === "adopted"), mappingVersions: spec.publicResearch?.mappingVersions ?? [] });

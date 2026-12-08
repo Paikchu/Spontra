@@ -195,6 +195,7 @@ export type PublishedArtifactVersionSummary = {
   hash: string;
   publishedAt: string;
   isCurrent: boolean;
+  model?: string | null;
 };
 
 /** One problem a check found, addressed to a block. */

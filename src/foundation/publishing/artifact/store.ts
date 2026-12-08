@@ -19,7 +19,7 @@ export type ArtifactEnricher = {
  * published version and records each check. A published version is exactly the HTML that passed its checks.
  */
 type Bucket = { get(key: string): Promise<{ text(): Promise<string> } | null>; put(key: string, value: string, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown> };
-export type ArtifactStoreEnv = { DB?: D1Database; SEC_FILINGS: Bucket; REPORT_ADMIN_PASSWORD?: string; DEEPSEEK_API_KEY?: string };
+export type ArtifactStoreEnv = { DB?: D1Database; SEC_FILINGS: Bucket; REPORT_ADMIN_PASSWORD?: string; DEEPSEEK_API_KEY?: string; OPENROUTER_API_KEY?: string };
 export type StoredArtifact = { document: ArtifactDocument; html: string; css: string; hash: string; degraded: string[] };
 type Stored = StoredArtifact;
 export type ArtifactTranslationRow = {
@@ -246,7 +246,7 @@ export async function listPublishedArtifactEditions(
           AND p.stage = 'publication' AND json_extract(p.result, '$.hash') = v.hash
       ))`
     : "";
-  const sql = `SELECT a.subject AS subject, v.version AS version, v.hash AS hash,
+  const sql = `SELECT a.subject AS subject, v.version AS version, v.hash AS hash, v.run_id AS run_id,
       CASE WHEN a.published_version = v.version AND a.published_hash = v.hash THEN 1 ELSE 0 END AS is_head,
       COALESCE(
         CASE WHEN a.published_version = v.version AND a.published_hash = v.hash THEN a.published_at END,
@@ -263,24 +263,73 @@ export async function listPublishedArtifactEditions(
     LIMIT ?`;
   const rows = await env.DB.prepare(sql)
     .bind(...ids, limit)
-    .all<{ subject: string; version: number; hash: string; is_head: number; published_at: string }>()
-    .catch(() => ({ results: [] as Array<{ subject: string; version: number; hash: string; is_head: number; published_at: string }> }));
+    .all<{ subject: string; version: number; hash: string; run_id: string | null; is_head: number; published_at: string }>()
+    .catch(() => ({ results: [] as Array<{ subject: string; version: number; hash: string; run_id: string | null; is_head: number; published_at: string }> }));
 
   const seen = new Set<string>();
-  const out: PublishedArtifactVersionSummary[] = [];
+  const deduped: Array<{ subject: string; version: number; hash: string; runId: string | null; publishedAt: string; isCurrent: boolean }> = [];
   for (const row of rows.results) {
     const key = `${row.subject}:${row.version}:${row.hash}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({
+    deduped.push({
       subject: row.subject,
       version: row.version,
       hash: row.hash,
+      runId: row.run_id ?? null,
       publishedAt: row.published_at,
       isCurrent: Boolean(row.is_head),
     });
   }
-  return out;
+  if (!deduped.length) return [];
+
+  const runIds = [...new Set(deduped.map((item) => item.runId).filter((id): id is string => Boolean(id)))];
+  const subjectsPlaceholder = uniqueSubjects.map(() => "?").join(", ");
+  const modelByRun = new Map<string, string>();
+  const modelByEdition = new Map<string, string>();
+
+  const traceRows = await env.DB
+    .prepare(
+      `SELECT run_id, article_key, article_version, model
+       FROM agent_article_traces
+       WHERE article_kind = ? AND ticker = ?
+         AND (article_key IN (${subjectsPlaceholder})${runIds.length ? ` OR run_id IN (${runIds.map(() => "?").join(", ")})` : ""})
+         AND model IS NOT NULL AND model != ''
+       ORDER BY CASE WHEN mode != 'no-revision' THEN 0 ELSE 1 END, created_at DESC`,
+    )
+    .bind(kind, ticker, ...uniqueSubjects, ...runIds)
+    .all<{ run_id: string; article_key: string; article_version: string | null; model: string }>()
+    .catch(() => null);
+
+  for (const row of traceRows?.results ?? []) {
+    if (row.run_id && !modelByRun.has(row.run_id)) modelByRun.set(row.run_id, row.model);
+    if (row.article_key && row.article_version && !modelByEdition.has(`${row.article_key}:${row.article_version}`)) {
+      modelByEdition.set(`${row.article_key}:${row.article_version}`, row.model);
+    }
+  }
+
+  const missingRunIds = runIds.filter((runId) => !modelByRun.has(runId));
+  if (missingRunIds.length) {
+    const usageRows = await env.DB
+      .prepare(
+        `SELECT run_id, model
+         FROM ai_usage
+         WHERE run_id IN (${missingRunIds.map(() => "?").join(", ")})
+           AND model IS NOT NULL AND model != '' AND model != 'search-fetch-api'
+         ORDER BY CASE WHEN stage LIKE 'filing-t%' THEN 0 WHEN stage NOT LIKE '%review%' AND kind = 'filing' THEN 1 ELSE 2 END, id ASC`,
+      )
+      .bind(...missingRunIds)
+      .all<{ run_id: string; model: string }>()
+      .catch(() => null);
+    for (const row of usageRows?.results ?? []) {
+      if (row.run_id && !modelByRun.has(row.run_id)) modelByRun.set(row.run_id, row.model);
+    }
+  }
+
+  return deduped.map(({ runId, ...item }) => ({
+    ...item,
+    model: (runId ? modelByRun.get(runId) : undefined) ?? modelByEdition.get(`${item.subject}:${item.version}`) ?? null,
+  }));
 }
 
 export async function localizedEdition(env: ArtifactStoreEnv, id: string, stored: StoredArtifact, at: string, locale?: Locale | null, enricher?: ArtifactEnricher): Promise<PublishedArtifact> {
@@ -352,7 +401,7 @@ export async function recordCheck(env: ArtifactStoreEnv, kind: ArtifactKind, tic
 const PREVIEW_MS = 30 * 60_000;
 const b64 = (bytes: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 async function previewKey(env: ArtifactStoreEnv) {
-  const secret = env.REPORT_ADMIN_PASSWORD || env.DEEPSEEK_API_KEY;
+  const secret = env.REPORT_ADMIN_PASSWORD || env.DEEPSEEK_API_KEY || env.OPENROUTER_API_KEY;
   if (!secret) throw new Error("artifact preview: no key material");
   return crypto.subtle.importKey("raw", new TextEncoder().encode(`artifact-preview:${secret}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 }

@@ -17,6 +17,8 @@ import { securities } from "../../lib/catalog/issuer-directory.ts";
 import type { AiWorkflowBinding, AnalysisEnv } from "../../operations.ts";
 import { D1SecRepository } from "../../agents/company/earnings/sec/d1.ts";
 import { authenticateAdmin } from "./auth.ts";
+import { modelFor } from "../../ai/config.ts";
+import { hasConfiguredLlmProvider } from "../../ai/providers/index.ts";
 import { researchSearchConfigured } from "../../ai/web-search/research-search.ts";
 import { json } from "./http.ts";
 import { z } from "zod";
@@ -47,7 +49,7 @@ function blocked(env: AnalysisEnv, kind: AiRunKind, ticker: string): string | nu
   if (!featureEnabled(env, featureOf(kind))) return `${FEATURE_NAME[featureOf(kind)]}生成已全局暂停。`;
   if (!enabled(env, kind, ticker)) return `该公司的${FEATURE_NAME[featureOf(kind)]}生成已关闭。`;
   if (!binding(env, kind)) return "该任务的工作流未配置。";
-  if (!env.DEEPSEEK_API_KEY) return "模型密钥未配置。";
+  if (!hasConfiguredLlmProvider(env, modelFor(env, kind))) return "模型密钥未配置。";
   return null;
 }
 function automatic(env: AnalysisEnv, kind: AiRunKind, ticker: string): boolean {
@@ -160,7 +162,7 @@ async function repairArtifactTranslation(request: Request, env: AnalysisEnv, db:
   const parsed = z.object({ requestId: z.string().regex(UUID), artifactId: z.string().min(1).max(240), sourceVersion: z.number().int().positive(), sourceHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict().safeParse(await request.json());
   if (!parsed.success) return json({ error: "操作参数无效。" }, 400);
   if ((await scheduledAnalysisPauses(db)).at(ticker) !== null) return json({ error: "该公司的定时任务已关闭，翻译已暂停。" }, 409);
-  if (env.TRANSLATION_ENABLED === "false" || !env.DEEPSEEK_API_KEY || !env.TRANSLATE_WORKFLOW) return json({ error: "翻译工作流未启用或未配置。" }, 503);
+  if (env.TRANSLATION_ENABLED === "false" || !hasConfiguredLlmProvider(env, modelFor(env, "translate")) || !env.TRANSLATE_WORKFLOW) return json({ error: "翻译工作流未启用或未配置。" }, 503);
   const { artifactId, sourceVersion, sourceHash } = parsed.data;
   const current = await db.prepare("SELECT artifact_id FROM analysis_artifacts WHERE artifact_id=? AND ticker=? AND published_version=? AND published_hash=?")
     .bind(artifactId, ticker, sourceVersion, sourceHash).first();
@@ -196,7 +198,7 @@ async function startTranslation(request: Request, env: AnalysisEnv, db: D1Databa
   if (!parsed.success) return json({ error: "操作参数无效。" }, 400);
   if ((await scheduledAnalysisPauses(db)).at(ticker) !== null) return json({ error: "该公司的定时任务已关闭，翻译已暂停。" }, 409);
   if (env.TRANSLATION_ENABLED === "false") return json({ error: "中文翻译已关闭。" }, 503);
-  if (!env.DEEPSEEK_API_KEY || !env.TRANSLATE_WORKFLOW) return json({ error: "翻译工作流尚未配置。" }, 503);
+  if (!hasConfiguredLlmProvider(env, modelFor(env, "translate")) || !env.TRANSLATE_WORKFLOW) return json({ error: "翻译工作流尚未配置。" }, 503);
   if (!env.PIPELINE_EVENTS) return json({ error: "发布通知队列未配置。" }, 503);
   const { requestId } = parsed.data, at = new Date(now).toISOString(), key = `translate:request:v1:${requestId}`;
   const sources = await readSources(db, ticker, env);

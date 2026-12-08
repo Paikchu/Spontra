@@ -15,6 +15,7 @@ import type { FilingReportSourceRef, PublicFilingDigest, PublicFilingDetail } fr
 import type { CompanyEvent, EventsResponse } from "@/src/agents/company/earnings/sec-events/events-contract";
 import { ArtifactDocumentFrame } from "@/web/preview/ArtifactFrame";
 import { ArticleTracePanel } from "./article-trace";
+import { ModelVendorIcon, resolveModelVendor } from "./model-vendor";
 import {
   ReportSplitWorkspace,
   formatSourceHost,
@@ -644,8 +645,9 @@ export function AppStream({
     return artifactVersions[0] ? d1OptionKey(artifactVersions[0]) : "";
   })();
 
-  const historicalEditionVersion = selectedD1Summary?.version ?? routeState.av;
+  const historicalEditionHash = (selectedD1Summary?.hash ?? routeState.ah ?? "").slice(0, 7);
   const historicalEditionPublishedAt = selectedD1Summary?.publishedAt ?? historicalDetail?.data?.artifact?.publishedAt ?? null;
+  const historicalEditionModel = selectedD1Summary?.model?.trim() || null;
   const tickerBenchmarks = useMemo(() => findBenchmarksForTicker(ticker, benchmarkDataset), [ticker, benchmarkDataset]);
   const showStandaloneBenchmarkFallback = !active
     && routeState.autoBenchmark
@@ -672,6 +674,58 @@ export function AppStream({
     [scopedDataSources],
   );
 
+  const renderTriggerLabel = (v: { version: number; publishedAt: string; hash: string; isCurrent: boolean; model?: string | null }) => {
+    const vendor = resolveModelVendor(v.model);
+    return (
+      <span className="stream-trigger-option">
+        <span className="stream-trigger-ver">{v.hash.slice(0, 7)}</span>
+        <span className="stream-trigger-time">{fmtDateTime(v.publishedAt)}</span>
+        <span className="stream-trigger-sep" aria-hidden="true">·</span>
+        <span className="stream-trigger-model" data-vendor={vendor.id}>
+          <span className="stream-vendor-dot" aria-hidden="true">
+            <ModelVendorIcon vendor={vendor.id} size={13} />
+          </span>
+          <span className="stream-model-label">
+            {vendor.namespace && <span className="stream-model-ns">{vendor.namespace}/</span>}
+            <span className="stream-model-name">{vendor.name}</span>
+          </span>
+        </span>
+        {v.isCurrent && <span className="stream-live-badge">当前线上</span>}
+      </span>
+    );
+  };
+
+  const renderMenuOption = (v: { version: number; publishedAt: string; hash: string; isCurrent: boolean; model?: string | null }) => {
+    const vendor = resolveModelVendor(v.model);
+    return (
+      <span className="stream-version-card">
+        <span className="stream-version-rail" data-live={v.isCurrent ? "true" : undefined}>
+          {v.hash.slice(0, 7)}
+        </span>
+        <span className="stream-version-body">
+          <span className="stream-version-top">
+            <span className="stream-version-time">{fmtDateTime(v.publishedAt)}</span>
+            {v.isCurrent && <span className="stream-live-badge">当前线上</span>}
+          </span>
+          <span className="stream-version-model-row" data-vendor={vendor.id}>
+            <span className="stream-vendor-chip" aria-hidden="true">
+              <ModelVendorIcon vendor={vendor.id} size={12} />
+            </span>
+            <span className="stream-model-label">
+              {vendor.namespace && <span className="stream-model-ns">{vendor.namespace}/</span>}
+              <span className="stream-model-name">{vendor.name}</span>
+            </span>
+          </span>
+        </span>
+      </span>
+    );
+  };
+
+  const selectedTriggerSummary = activeEditionSummary
+    ?? artifactVersions.find(v => d1OptionKey(v) === selectValue)
+    ?? artifactVersions[0]
+    ?? null;
+
   const streamVersionControl = !isInsider ? (
     artifactVersions.length > 1 ? (
       <div className="stream-article-picker">
@@ -685,16 +739,16 @@ export function AppStream({
             }}
           >
             <SelectTrigger id={versionSelectId} aria-label="切换已生成文章版本" className="h-8 w-full text-[13px]">
-              <SelectValue />
+              <SelectValue>
+                {selectedTriggerSummary ? renderTriggerLabel(selectedTriggerSummary) : null}
+              </SelectValue>
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent align="start" className="stream-version-menu">
               {artifactVersions.map(v => {
                 const key = d1OptionKey(v);
                 return (
-                  <SelectItem key={key} value={key}>
-                    v{v.version}
-                    {v.isCurrent ? " · 当前线上" : ""}
-                    {` · ${fmtDateTime(v.publishedAt)} · ${v.hash.slice(0, 7)}`}
+                  <SelectItem key={key} value={key} className="stream-version-item">
+                    {renderMenuOption(v)}
                   </SelectItem>
                 );
               })}
@@ -704,7 +758,7 @@ export function AppStream({
       </div>
     ) : artifactVersions.length === 1 ? (
       <span className="stream-edition-stamp">
-        v{artifactVersions[0]!.version} · 当前线上
+        {renderTriggerLabel(artifactVersions[0]!)}
       </span>
     ) : null
   ) : null;
@@ -744,7 +798,7 @@ export function AppStream({
         versionControl={streamVersionControl}
         extraControls={streamExtraControls}
         historyNotice={isD1Historical ? {
-          label: `正在查看历史文章 v${historicalEditionVersion}${historicalEditionPublishedAt ? ` · ${fmtDateTime(historicalEditionPublishedAt)}` : ""}`,
+          label: `正在查看历史文章${historicalEditionHash ? ` ${historicalEditionHash}` : ""}${historicalEditionPublishedAt ? ` · ${fmtDateTime(historicalEditionPublishedAt)}` : ""}${historicalEditionModel ? ` · ${historicalEditionModel}` : ""}`,
           onReturn: returnToLive,
         } : null}
         inspectorOpen={showInspector}

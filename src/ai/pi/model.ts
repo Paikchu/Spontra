@@ -1,65 +1,175 @@
 import { createModels, createProvider, type Model } from "@earendil-works/pi-ai";
-import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
-import { fixedThinkingMap, type StoredEndpoint } from "./endpoints.ts";
-import { reasoningMap } from "./reasoning.ts";
-import { DEEPSEEK_BASE_URL } from "../../operations.ts";
 import { SEC_FALLBACK_MODEL, SEC_MODEL_OUTPUT_TOKENS } from "../../lib/retry-policy.ts";
-import { AI_MODELS } from "../../api/admin/types/ai-models-admin.ts";
+import {
+  DEEPSEEK_SUGGESTED_MODELS,
+  LLM_PROVIDERS,
+  OPENROUTER_SUGGESTED_MODELS,
+  PI_LEGACY_PROVIDER,
+  inferCustomThinkingProtocol,
+  knownModelChoices,
+  resolveModelTarget,
+  resolveProviders,
+  type ProviderEnv,
+  type StoredProvider,
+} from "../providers/index.ts";
+import { fixedThinkingMap, type StoredEndpoint } from "./endpoints.ts";
 
-/** The provider id every Pi session uses for DeepSeek's Chat Completions API. */
-export const PI_PROVIDER = "spontra";
-/** DeepSeek's window; Pi compacts the session before a request would outgrow it. */
+/** Legacy provider id kept for in-flight DO sessions and custom `ai_endpoints`. */
+export const PI_PROVIDER = PI_LEGACY_PROVIDER;
 const CONTEXT_WINDOW = 128_000;
-/** The output limit of one turn: a whole report draft goes out as one tool call, so it is the report model's limit. */
 const TURN_TOKENS = SEC_MODEL_OUTPUT_TOKENS;
 
-type ModelEnv = { DEEPSEEK_API_KEY?: string; PI_MODEL_BASE_URL?: string; PI_ACTIVE_MODEL?: string };
+type ModelEnv = ProviderEnv;
 
-/**
- * The models a session may run on, all on DeepSeek's Chat Completions API. `PI_MODEL_BASE_URL` points them elsewhere
- * for local checks only. The catalog entry already speaks that API, keeps reasoning content across tool rounds, and
- * maps a thinking level onto `thinking` and `reasoning_effort` from the Agent SDK catalog for that id. The window, output limit and ids are ours.
- */
-export function piModels(env: ModelEnv, ids: readonly string[], endpoints: readonly StoredEndpoint[] = []) {
+/** The models a session may run on across configured providers and custom endpoints. */
+export function piModels(
+  env: ModelEnv,
+  ids: readonly string[],
+  endpoints: readonly StoredEndpoint[] = [],
+  storedProviders?: readonly StoredProvider[],
+) {
   const registry = createModels();
-  installPiModels(registry, env, ids, endpoints);
+  installPiModels(registry, env, ids, endpoints, storedProviders);
   return registry;
 }
 
-/** Replaces the provider on an open registry so a model saved in the admin is usable without restarting the object. */
-export function installPiModels(registry: ReturnType<typeof createModels>, env: ModelEnv, ids: readonly string[], endpoints: readonly StoredEndpoint[] = []) {
-  const catalog = deepseekProvider().getModels();
-  const fallback = catalog.find((model) => model.id === SEC_FALLBACK_MODEL) ?? catalog[0]!;
+function buildCustomEndpointModel(endpoint: StoredEndpoint, env: ModelEnv, piProviderId: string): Model<"openai-completions"> {
+  const protocol = inferCustomThinkingProtocol(endpoint.url);
+  if (protocol === "openrouter") {
+    const config = resolveProviders(env).providers.openrouter;
+    return LLM_PROVIDERS.openrouter.buildPiModel(endpoint.name, { ...config, baseUrl: endpoint.url }, {
+      piProviderId,
+      fixedThinkingLevel: endpoint.thinkingLevel,
+      headers: LLM_PROVIDERS.openrouter.headers?.(env),
+    });
+  }
+  if (protocol === "deepseek") {
+    const config = resolveProviders(env).providers.deepseek;
+    return LLM_PROVIDERS.deepseek.buildPiModel(endpoint.name, { ...config, baseUrl: endpoint.url }, {
+      piProviderId,
+      fixedThinkingLevel: endpoint.thinkingLevel,
+    });
+  }
+  return {
+    type: "chat",
+    id: endpoint.name,
+    name: endpoint.name,
+    api: "openai-completions",
+    provider: piProviderId,
+    baseUrl: endpoint.url,
+    reasoning: true,
+    input: ["text"],
+    contextWindow: CONTEXT_WINDOW,
+    maxTokens: TURN_TOKENS,
+    thinkingLevelMap: fixedThinkingMap(endpoint.thinkingLevel),
+    compat: {
+      supportsStore: false,
+      supportsDeveloperRole: false,
+      maxTokensField: "max_tokens",
+      supportsReasoningEffort: true,
+    },
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  };
+}
+
+/** Replaces the providers on an open registry so a provider or model saved in the admin is usable without restarting the object. */
+export function installPiModels(
+  registry: ReturnType<typeof createModels>,
+  env: ModelEnv,
+  ids: readonly string[],
+  endpoints: readonly StoredEndpoint[] = [],
+  storedProviders?: readonly StoredProvider[],
+) {
+  const { providers } = resolveProviders(env, storedProviders);
+  const allIds = [...new Set([...ids, ...knownModelChoices(env, endpoints, storedProviders), SEC_FALLBACK_MODEL])];
   const connected = new Map(endpoints.map((endpoint) => [endpoint.name, endpoint]));
-  const models: Model<"openai-completions">[] = [...new Set([...ids, SEC_FALLBACK_MODEL, ...endpoints.map((endpoint) => endpoint.name)])].map((id) => {
+
+  const deepseekIds = [...new Set([
+    ...DEEPSEEK_SUGGESTED_MODELS,
+    providers.deepseek.defaultAnalysisModel,
+    providers.deepseek.defaultReasoningModel,
+    ...allIds.filter((id) => !connected.has(id) && resolveModelTarget(env, id, { endpoints, storedProviders }).providerId === "deepseek"),
+  ])];
+  const deepseekModels = deepseekIds.map((id) =>
+    LLM_PROVIDERS.deepseek.buildPiModel(id, providers.deepseek, { piProviderId: "deepseek" }),
+  );
+  registry.setProvider(createProvider({
+    id: "deepseek",
+    name: "DeepSeek",
+    baseUrl: providers.deepseek.baseUrl,
+    auth: {
+      apiKey: {
+        name: "DeepSeek API key",
+        resolve: async () => providers.deepseek.apiKey
+          ? { auth: { apiKey: providers.deepseek.apiKey, baseUrl: providers.deepseek.baseUrl } }
+          : undefined,
+      },
+    },
+    models: deepseekModels,
+    api: openAICompletionsApi(),
+  }));
+
+  const openrouterIds = [...new Set([
+    ...OPENROUTER_SUGGESTED_MODELS,
+    providers.openrouter.defaultAnalysisModel,
+    providers.openrouter.defaultReasoningModel,
+    ...allIds.filter((id) => !connected.has(id) && resolveModelTarget(env, id, { endpoints, storedProviders }).providerId === "openrouter"),
+  ])];
+  const openrouterHeaders = LLM_PROVIDERS.openrouter.headers?.(env);
+  const openrouterModels = openrouterIds.map((id) =>
+    LLM_PROVIDERS.openrouter.buildPiModel(id, providers.openrouter, { piProviderId: "openrouter", headers: openrouterHeaders }),
+  );
+  registry.setProvider(createProvider({
+    id: "openrouter",
+    name: "OpenRouter",
+    baseUrl: providers.openrouter.baseUrl,
+    headers: openrouterHeaders,
+    auth: {
+      apiKey: {
+        name: "OpenRouter API key",
+        resolve: async () => providers.openrouter.apiKey
+          ? { auth: { apiKey: providers.openrouter.apiKey, baseUrl: providers.openrouter.baseUrl, ...(openrouterHeaders ? { headers: openrouterHeaders } : {}) } }
+          : undefined,
+      },
+    },
+    models: openrouterModels,
+    api: openAICompletionsApi(),
+  }));
+
+  const legacyAndCustomModels: Model<"openai-completions">[] = [...new Set([...allIds, ...endpoints.map((endpoint) => endpoint.name)])].map((id) => {
     const endpoint = connected.get(id);
-    const template = catalog.find((model) => model.id === id) ?? fallback;
-    const baseUrl = endpoint?.url || env.PI_MODEL_BASE_URL || DEEPSEEK_BASE_URL;
-    return {
-      ...template, id, name: id, provider: PI_PROVIDER, baseUrl,
-      reasoning: true, contextWindow: CONTEXT_WINDOW, maxTokens: TURN_TOKENS,
-      thinkingLevelMap: endpoint ? fixedThinkingMap(endpoint.thinkingLevel) : reasoningMap(id),
-      compat: { ...template.compat, supportsReasoningEffort: true },
-      // Spend is recorded in the ai_usage ledger from each reply's usage, not priced by pi.
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    };
+    if (endpoint) return buildCustomEndpointModel(endpoint, env, PI_PROVIDER);
+    const target = resolveModelTarget(env, id, { endpoints, storedProviders });
+    if (target.providerId === "openrouter") {
+      return LLM_PROVIDERS.openrouter.buildPiModel(id, providers.openrouter, { piProviderId: PI_PROVIDER, headers: openrouterHeaders });
+    }
+    return LLM_PROVIDERS.deepseek.buildPiModel(id, providers.deepseek, { piProviderId: PI_PROVIDER });
   });
   registry.setProvider(createProvider({
-    id: PI_PROVIDER, name: "DeepSeek", baseUrl: env.PI_MODEL_BASE_URL || DEEPSEEK_BASE_URL,
-    auth: { apiKey: { name: "DeepSeek API key", resolve: async () => {
-      const active = connected.get(env.PI_ACTIVE_MODEL ?? "");
-      const apiKey = active?.apiKey || env.DEEPSEEK_API_KEY;
-      const baseUrl = active?.url || env.PI_MODEL_BASE_URL || DEEPSEEK_BASE_URL;
-      return apiKey ? { auth: { apiKey, baseUrl } } : undefined;
-    } } },
-    models, api: openAICompletionsApi(),
+    id: PI_PROVIDER,
+    name: "Spontra",
+    baseUrl: providers.deepseek.baseUrl,
+    auth: {
+      apiKey: {
+        name: "Spontra LLM API key",
+        resolve: async () => {
+          const activeId = env.PI_ACTIVE_MODEL || providers.deepseek.defaultAnalysisModel;
+          const target = resolveModelTarget(env, activeId, { endpoints, storedProviders });
+          return target.apiKey
+            ? { auth: { apiKey: target.apiKey, baseUrl: target.baseUrl, ...(target.headers ? { headers: target.headers } : {}) } }
+            : undefined;
+        },
+      },
+    },
+    models: legacyAndCustomModels,
+    api: openAICompletionsApi(),
   }));
 }
 
 export { piThinkingLevel } from "./reasoning.ts";
 
 /** Every model the admin may pick for a tool, and the deployment's own; a session can switch to any of them. */
-export function piModelIds(env: { SEC_ANALYSIS_MODEL?: string; SEC_REASONING_MODEL?: string }): string[] {
-  return [...new Set([env.SEC_ANALYSIS_MODEL || SEC_FALLBACK_MODEL, ...(env.SEC_REASONING_MODEL ? [env.SEC_REASONING_MODEL] : []), ...AI_MODELS])];
+export function piModelIds(env: ProviderEnv): string[] {
+  return knownModelChoices(env);
 }

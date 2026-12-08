@@ -82,8 +82,8 @@ export type SecFilingSummary = {
   plan?: SecNodePlan;
   managerReview?: ManagerReview;
   repairRounds?: number;
-  /** Who wrote the summary: "filing" is the document's own statement; older model summaries keep "deepseek"; "error" marks a failed run. */
-  source: "claude" | "deepseek" | "filing" | "error" | "external";
+  /** Who wrote the summary: "filing" is the document's own statement; model summaries record their provider ("deepseek" | "openrouter"); "error" marks a failed run. */
+  source: "claude" | "deepseek" | "openrouter" | "filing" | "error" | "external";
   /** Written by the filing path's Pi session; such a summary carries the whole report and supersedes any earlier analysis. */
   generatedBy?: "pi" | "operator";
   generation?: import("../recipe.ts").FilingOperatorAuthor;

@@ -1,5 +1,7 @@
 import { earningsReleasePeriod, latestEarningsHandoff } from "./earnings-handoff.ts";
-import { AI_MODELS, AI_EFFORTS, type AiModel, type AiEffort } from "../../../ai/models.ts";
+import { AI_EFFORTS, type AiEffort } from "../../../ai/models.ts";
+import { modelFor } from "../../../ai/config.ts";
+import { isValidModelId, knownModelChoices, resolveModelTarget } from "../../../ai/providers/index.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { createAnalysisOperations } from "../../../operations.ts";
 import { filingSessions } from "../../../ai/durable-runs/binding.ts";
@@ -35,9 +37,11 @@ export async function handleFilingShadow(request: Request, env: AnalysisEnv, tic
     let parsed: unknown;
     try { parsed = rawBody.trim() ? JSON.parse(rawBody) : {}; } catch { return reply({ error: "Invalid shadow options JSON" }, 400); }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return reply({ error: "Shadow options must be an object" }, 400);
-    const options = parsed as { model?: AiModel; effort?: AiEffort; earningsSourceRunId?:string };
+    const options = parsed as { model?: string; effort?: AiEffort; earningsSourceRunId?:string };
     if(options.earningsSourceRunId!==undefined && (typeof options.earningsSourceRunId!=="string"||!/^shadow-[A-Z0-9.-]+-[0-9-]+-[a-f0-9-]{36}$/.test(options.earningsSourceRunId)))return reply({error:"Invalid shadow earnings source"},400);
-    if ((options.model !== undefined && !AI_MODELS.includes(options.model)) || (options.effort !== undefined && !AI_EFFORTS.includes(options.effort))) return reply({ error: "Unknown shadow model or effort" }, 400);
+    const knownShadowModels = new Set(knownModelChoices(env));
+    const modelOk = options.model === undefined || (typeof options.model === "string" && (knownShadowModels.has(options.model) || (options.model.includes("/") && isValidModelId(options.model))));
+    if (!modelOk || (options.effort !== undefined && !AI_EFFORTS.includes(options.effort))) return reply({ error: "Unknown shadow model or effort" }, 400);
     const id = `shadow-${ticker}-${accession}-${requestId}`;
     const existing = await repository.getCache<ShadowRun>(key(id));
     if (existing) return reply({ status: "accepted", runId: id, replay: true }, 202);
@@ -111,7 +115,9 @@ export async function handleFilingShadow(request: Request, env: AnalysisEnv, tic
   if ((current?.published_version ?? null) !== run.baseVersion) return reply({ error: "The public report changed after shadow start; review a new shadow" }, 409);
   const dependencies = await companyResearchDependencyStatements(env, { ticker, resultId: `${id}:v${validated.version}`, dependencies: validated.researchUses.filter(use => use.decision === "adopted"), mappingVersions: validated.spec.publicResearch?.mappingVersions ?? [] });
   const now = new Date().toISOString();
-  const summary = filingSummary(run.spec.filing, { headline: stored.document.blocks.find(block => block.id === "summary")?.title ?? stored.document.title, text: validated.text,...(run.spec.operatorCompletion?{operatorCompletion:run.spec.operatorCompletion}:{}) }, now);
+  const shadowModel = run.spec.shadowModel ?? modelFor(env, "filing");
+  const shadowSource = resolveModelTarget(env, shadowModel).providerId === "openrouter" ? "openrouter" : "deepseek";
+  const summary = filingSummary(run.spec.filing, { headline: stored.document.blocks.find(block => block.id === "summary")?.title ?? stored.document.title, text: validated.text, source: shadowSource, ...(run.spec.operatorCompletion?{operatorCompletion:run.spec.operatorCompletion}:{}) }, now);
   const material = await readMaterialSnapshot(env, run.spec.material);
   const memory = run.spec.profile === "periodic" ? await filingMemoryStatements(env, { filing: run.spec.filing, summary, sessionId: runId, readSectionIds: validated.work.read, material }) : [];
   try {

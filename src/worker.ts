@@ -23,7 +23,7 @@ function readyResponse(env: AnalysisEnv): Response {
   const checks = {
     analysisStore: Boolean(env.DB),
     // Generation needs a model; reads never do, which is why this is not part of `ready`.
-    modelConfigured: Boolean(env.DEEPSEEK_API_KEY),
+    modelConfigured: Boolean(env.DEEPSEEK_API_KEY || env.OPENROUTER_API_KEY),
   };
   // Readiness is about the map's read path. A missing model key leaves published data readable
   // and must not fail the probe.
@@ -75,7 +75,14 @@ async function dispatchBackendAdmin(request: Request, env: AnalysisEnv): Promise
   } else if (path.startsWith("/admin/business-map/")) {
     const { handleBusinessMapAdminRequest } = await import("./api/admin/business-map.ts");
     response = await handleBusinessMapAdminRequest(request, env);
-  } else if (path === "/admin/ai/models" || path.startsWith("/admin/ai/models/") || path === "/admin/ai/endpoints" || path.startsWith("/admin/ai/endpoints/")) {
+  } else if (
+    path === "/admin/ai/models" ||
+    path.startsWith("/admin/ai/models/") ||
+    path === "/admin/ai/endpoints" ||
+    path.startsWith("/admin/ai/endpoints/") ||
+    path === "/admin/ai/providers" ||
+    path.startsWith("/admin/ai/providers/")
+  ) {
     const { handleAiModelsAdminRequest } = await import("./api/admin/ai-models.ts");
     response = await handleAiModelsAdminRequest(request, env);
   } else if (path.startsWith("/admin/ai/")) {

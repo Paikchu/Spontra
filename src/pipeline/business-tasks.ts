@@ -11,6 +11,8 @@ import { emit } from "./outbox.ts";
 import { knownCik } from "./identity.ts";
 
 import { GUIDE_RULE_VERSION, generateBusinessGuide } from "../agents/company/business/guide/generate.ts";
+import { modelFor } from "../ai/config.ts";
+import { hasConfiguredLlmProvider } from "../ai/providers/index.ts";
 import { readBusinessMapDirectory } from "../agents/company/business/publication/store.ts";
 
 export const BUSINESS_TASKS = {
@@ -34,7 +36,7 @@ export const BUSINESS_TASKS = {
   "business-classification": {
     version: BUSINESS_CLASSIFICATION_VERSION,
     async run(env, ticker, { now, causeId, trigger }): Promise<TaskOutcome> {
-      if (!env.DEEPSEEK_API_KEY) return { status: "done", detail: { skipped: "model not configured" } };
+      if (!hasConfiguredLlmProvider(env, modelFor(env, "business-classification"))) return { status: "done", detail: { skipped: "model not configured" } };
       return driveWorkflow(env, `business-classification:${ticker}`, env.BUSINESS_CLASSIFICATION_WORKFLOW, async () => {
         const input = await linkInput(env, ticker);
         if (!input) return null;
@@ -52,7 +54,7 @@ export const BUSINESS_TASKS = {
   "business-tags": {
     version: `${BUSINESS_TAGS_VERSION}+${PEER_MATCH_VERSION}`,
     async run(env, ticker, { now, causeId, trigger }): Promise<TaskOutcome> {
-      if (env.BUSINESS_TAGS_ENABLED === "false" || !env.DEEPSEEK_API_KEY) return { status: "done", detail: { skipped: "business tags disabled" } };
+      if (env.BUSINESS_TAGS_ENABLED === "false" || !hasConfiguredLlmProvider(env, modelFor(env, "business-tags"))) return { status: "done", detail: { skipped: "business tags disabled" } };
       return driveWorkflow(env, `business-tags:${ticker}`, env.BUSINESS_TAGS_WORKFLOW, async () => {
         const plan = await tagsPlan(env.DB!, ticker);
         if (!plan) return { status: "done", detail: { skipped: await tagsSkipReason(env.DB!, ticker) } };

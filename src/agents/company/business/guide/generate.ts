@@ -2,6 +2,7 @@ import { z } from "zod";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../../operations.ts";
 import type { TaskContext, TaskOutcome } from "../../../../pipeline/tasks.ts";
 import { modelFor, reasoningFor } from "../../../../ai/config.ts";
+import { resolveModelTarget } from "../../../../ai/providers/index.ts";
 import { aiUsageFromMetrics } from "../../../../ai/runs/usage.ts";
 import { buildArticleTrace, emptyUsage, normalizeUsage, saveArticleTrace } from "../../../../ai/runs/article-trace.ts";
 import type { TraceChildSummary, TraceStep, TraceToolCall } from "../../../../ai/runs/article-trace-contract.ts";
@@ -135,8 +136,9 @@ function createTrackedGuideModel(
       );
       const endedMs = Date.now();
       const durationMs = Math.max(0, Number(capturedMetrics?.["elapsedMs"] ?? (endedMs - startedMs)));
+      const resolvedProvider = resolveModelTarget(env, modelId).providerId;
       const usageRow = capturedMetrics
-        ? aiUsageFromMetrics(capturedMetrics, { at: startedAt, durationMs, provider: "deepseek", ticker, kind: "explainer", runId })
+        ? aiUsageFromMetrics(capturedMetrics, { at: startedAt, durationMs, provider: resolvedProvider, ticker, kind: "explainer", runId })
         : null;
       const thinking = typeof capturedMetrics?.["reasoningText"] === "string" ? capturedMetrics["reasoningText"] : "";
       const thinkingTruncated = capturedMetrics?.["reasoningTruncated"] === true;
@@ -146,7 +148,7 @@ function createTrackedGuideModel(
         label: GUIDE_STAGE_LABELS[stage] ?? stage,
         kind: "model-call",
         model: typeof capturedMetrics?.["model"] === "string" ? capturedMetrics["model"] : modelId,
-        provider: "deepseek",
+        provider: resolvedProvider,
         effort: typeof capturedMetrics?.["reasoning"] === "string" ? capturedMetrics["reasoning"] : effort,
         startedAt,
         endedAt: new Date(endedMs).toISOString(),
@@ -169,8 +171,9 @@ function createTrackedGuideModel(
     } catch (error) {
       const endedMs = Date.now();
       const durationMs = Math.max(0, Number(capturedMetrics?.["elapsedMs"] ?? (endedMs - startedMs)));
+      const resolvedProvider = resolveModelTarget(env, modelId).providerId;
       const usageRow = capturedMetrics
-        ? aiUsageFromMetrics(capturedMetrics, { at: startedAt, durationMs, provider: "deepseek", ticker, kind: "explainer", runId })
+        ? aiUsageFromMetrics(capturedMetrics, { at: startedAt, durationMs, provider: resolvedProvider, ticker, kind: "explainer", runId })
         : null;
       const thinking = typeof capturedMetrics?.["reasoningText"] === "string" ? capturedMetrics["reasoningText"] : "";
       const thinkingTruncated = capturedMetrics?.["reasoningTruncated"] === true;
@@ -180,7 +183,7 @@ function createTrackedGuideModel(
         label: GUIDE_STAGE_LABELS[stage] ?? stage,
         kind: "model-call",
         model: typeof capturedMetrics?.["model"] === "string" ? capturedMetrics["model"] : modelId,
-        provider: "deepseek",
+        provider: resolvedProvider,
         effort: typeof capturedMetrics?.["reasoning"] === "string" ? capturedMetrics["reasoning"] : effort,
         startedAt,
         endedAt: new Date(endedMs).toISOString(),

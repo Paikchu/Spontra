@@ -1,7 +1,8 @@
 import OpenAI from "openai";
-import type { ChatCompletionChunk, ChatCompletionCreateParamsStreaming, ChatCompletionMessageParam } from "openai/resources/chat/completions";
+import type { ChatCompletionChunk, ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import type { Stream } from "openai/core/streaming";
 import { type ReasoningEffort } from "./ai/config.ts";
+import { activeProvider, buildChatCompletionRequest, DEEPSEEK_BASE_URL, resolveModelTarget } from "./ai/providers/index.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "./ai/runs/usage.ts";
 import { readModelContent, parseModelJson, SecModelOutputError } from "./ai/model-stream.ts";
 import { SecModelHttpError, type ModelRequestOptions } from "./ai/model-recovery.ts";
@@ -25,9 +26,8 @@ export type AnalysisReadEnv = FeatureDefaultsEnv & {
 };
 import type { EventMessage, TaskMessage } from "./pipeline/messages.ts";
 import { outboxStatement } from "./pipeline/outbox.ts";
-import { endpointFor } from "./ai/pi/endpoints.ts";
 import { reasoningEffort } from "./ai/pi/reasoning.ts";
-import { SEC_MODEL_EXECUTION_BUDGET_MS, SEC_MODEL_FIRST_RESPONSE_MS, SEC_MODEL_OUTPUT_TOKENS, SEC_FALLBACK_MODEL } from "./lib/retry-policy.ts";
+import { SEC_MODEL_EXECUTION_BUDGET_MS, SEC_MODEL_FIRST_RESPONSE_MS, SEC_MODEL_OUTPUT_TOKENS } from "./lib/retry-policy.ts";
 import type { AnalysisOperations, WorkflowJobUpdate } from "./lib/workflow-core.ts";
 import type { MarkdownConverter } from "./ai/web-search/page.ts";
 import type { MaterialFiling } from "./foundation/filing-material/contract.ts";
@@ -104,6 +104,8 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   AI_TOOL_SETTINGS?: string;
   /** Models the admin connected (name, url, key, thinking level), set only by `aiToolEnvironment`. */
   AI_ENDPOINTS?: string;
+  /** Underlying LLM providers configured by the admin (JSON), set only by `aiToolEnvironment`. */
+  AI_PROVIDERS?: string;
   /** "false" pauses the business-tree sweep; unset or anything else runs it. The admin's global switch overrides it. */
   BUSINESS_TREE_ENABLED?: string;
   /** The four feature lists and global switches after the admin's switches (JSON), set only by `companyPolicyEnvironment`. */
@@ -128,6 +130,8 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   SEC_USER_AGENT: string;
   /** DeepSeek model calls and the independent Search/Fetch APIs use this key. */
   DEEPSEEK_API_KEY?: string;
+  /** Optional OpenRouter key (can also be configured in D1 via Admin). */
+  OPENROUTER_API_KEY?: string;
   /** OpenAI's independent artifact arbiter and visual review (artifact/openai.ts). */
   OPENAI_API_KEY?: string;
   OPENAI_REVIEW_MODEL?: string;
@@ -277,15 +281,16 @@ async function requestWorkerSecModelContent(
   let timeoutKind = "execution-budget";
   const budgetTimer = setTimeout(() => { timeoutKind = "execution-budget"; controller.abort(); }, executionBudgetMs);
   const firstTimer = setTimeout(() => { timeoutKind = "first-response"; controller.abort(); }, SEC_MODEL_FIRST_RESPONSE_MS);
-  const model = modelOverride || env.SEC_ANALYSIS_MODEL || SEC_FALLBACK_MODEL;
-  const connected = endpointFor(env, model);
-  const apiKey = connected?.apiKey || await resolveWorkerModelKey(env, fetcher);
-  const metrics: Record<string, unknown> = { stage, model, inputCharacters: JSON.stringify(payload).length };
+  const model = modelOverride || activeProvider(env).defaultAnalysisModel;
+  const target = resolveModelTarget(env, model);
+  const apiKey = target.apiKey;
+  if (!apiKey) throw new Error(`SEC pipeline provider ${target.providerId} API key is not configured`);
+  const metrics: Record<string, unknown> = { stage, model, provider: target.providerId, inputCharacters: JSON.stringify(payload).length };
   if (options?.workflowInstanceId) metrics.workflowInstanceId = options.workflowInstanceId;
   // Keepalive bytes count as liveness while the model is reasoning.
   let liveAt = Date.now();
   const gatedFetch: typeof fetch = env.MODEL_REQUEST_GATE ? async (input, init) => { await env.MODEL_REQUEST_GATE!(); return fetcher(input, init); } : fetcher;
-  const client = modelClient(connected?.apiKey || apiKey, connected?.url || DEEPSEEK_BASE_URL, executionBudgetMs, gatedFetch, metrics, () => { liveAt = Date.now(); });
+  const client = modelClient(apiKey, target.baseUrl, executionBudgetMs, gatedFetch, metrics, () => { liveAt = Date.now(); }, undefined, target.headers);
   try {
   const messages: ChatCompletionMessageParam[] = [
     { role: "system", content: `${system}\nReturn one valid JSON object only.` },
@@ -299,21 +304,19 @@ async function requestWorkerSecModelContent(
     { role: "assistant", content: options.repair },
     { role: "user", content: "Repair the previous response into one complete JSON object matching the original schema. Preserve its substantive analysis and evidence; fix syntax and complete missing fields from the original inputs. Do not replace the report with a summary. Output the complete repaired object only." },
   );
-  const effort = options?.reasoning === "off" ? null : connected?.thinkingLevel ?? reasoningEffort(model, options?.reasoning ?? "high");
+  const effort = options?.reasoning === "off" ? null : target.fixedThinkingLevel ?? reasoningEffort(model, options?.reasoning ?? "high");
   metrics.maxTokens = options?.maxTokens ?? SEC_MODEL_OUTPUT_TOKENS;
   metrics.reasoning = effort ?? "off";
   metrics.mode = options?.continuation ? "continuation" : options?.repair ? "repair" : "initial";
   let stream: Stream<ChatCompletionChunk>;
   try {
-    const request: ChatCompletionCreateParamsStreaming & { thinking: { type: "enabled" | "disabled" } } = {
-      model, messages,
-      thinking: { type: effort === null ? "disabled" : "enabled" },
-      ...(effort === null ? {} : { reasoning_effort: effort as ChatCompletionCreateParamsStreaming["reasoning_effort"] }),
-      max_tokens: options?.maxTokens ?? SEC_MODEL_OUTPUT_TOKENS,
-      ...(options?.continuation ? {} : { response_format: { type: "json_object" } }),
-      stream: true,
-      stream_options: { include_usage: true },
-    };
+    const request = buildChatCompletionRequest(target, {
+      model,
+      messages,
+      effort,
+      maxTokens: options?.maxTokens ?? SEC_MODEL_OUTPUT_TOKENS,
+      continuation: Boolean(options?.continuation),
+    });
     stream = await client.chat.completions.create(request, { signal: controller.signal });
   } catch (error) {
     if (!(error instanceof OpenAI.APIError) || error instanceof OpenAI.APIUserAbortError) throw error;
@@ -344,13 +347,13 @@ async function requestWorkerSecModelContent(
   }
 }
 
-/** DeepSeek's OpenAI-compatible Chat Completions endpoint. */
-export const DEEPSEEK_BASE_URL = "https://api.deepseek.com";
+export { DEEPSEEK_BASE_URL };
 
-/** The client every model call uses: DeepSeek's endpoint, no SDK retries, and a body watcher for liveness. */
-function modelClient(apiKey: string, baseURL: string, timeout: number, fetcher: typeof fetch, metrics: Record<string, unknown>, onBytes: () => void, onHeaders?: () => void): OpenAI {
+/** The client every model call uses: provider endpoint, no SDK retries, and a body watcher for liveness. */
+function modelClient(apiKey: string, baseURL: string, timeout: number, fetcher: typeof fetch, metrics: Record<string, unknown>, onBytes: () => void, onHeaders?: () => void, defaultHeaders?: Record<string, string>): OpenAI {
   return new OpenAI({
     apiKey, baseURL, maxRetries: 0, timeout,
+    ...(defaultHeaders ? { defaultHeaders } : {}),
     fetch: async (input, init) => {
       const response = await fetcher(input, init);
       onHeaders?.();
@@ -380,13 +383,14 @@ async function recordModelCall(env: AnalysisEnv, metrics: Record<string, unknown
   console.log(JSON.stringify({ event: "sec-model-request", ...logMetrics, elapsedMs }));
   try { tuning.onMetrics?.({ ...metrics, elapsedMs }); } catch { /* Usage accounting never fails a model call. */ }
   await recordAiUsage(env, aiUsageFromMetrics(metrics, {
-    at: new Date(started).toISOString(), durationMs: Date.now() - started, provider: "deepseek",
+    at: new Date(started).toISOString(), durationMs: Date.now() - started, provider: typeof metrics.provider === "string" ? metrics.provider : "deepseek",
     ticker: tuning.ticker, kind: tuning.kind, runId: tuning.runId, userHash: tuning.userHash, conversationId: tuning.conversationId,
   }));
 }
 
 export async function resolveWorkerModelKey(env: AnalysisEnv, fetcher: typeof fetch = fetch): Promise<string> {
   void fetcher;
-  if (!env.DEEPSEEK_API_KEY) throw new Error("SEC pipeline DEEPSEEK_API_KEY is not configured");
-  return env.DEEPSEEK_API_KEY;
+  const active = activeProvider(env);
+  if (!active.apiKey) throw new Error(`SEC pipeline provider ${active.id} API key is not configured`);
+  return active.apiKey;
 }
