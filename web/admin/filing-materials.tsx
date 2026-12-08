@@ -3,13 +3,13 @@ import { Check, Refresh as LoaderCircle, Xmark as X } from "reicon-react";
 import { ArrowUpRight, ChevronDown, CircleCheck, CloudDownload, Ellipsis, FolderOpen, PanelLeftClose, PanelLeftOpen, RefreshCw, RotateCw, Search } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/web/shared/ui/popover";
 import type { MaterialExtractFile, MaterialSnapshot, MaterialState } from "@/src/foundation/filing-material/contract";
-import { AdminSidebarToggle } from "./app-sidebar";
+import { AdminPageHeader } from "./admin-header";
 import { FilingInspector, type InspectionTab } from "./filing-inspector";
 import { adminApi, AdminApiError } from "./admin-api";
 import { useOnReturn, usePageActive } from "./admin-page";
 import "./filing-materials.css";
 
-type Props = { onAuthenticated: () => void; onUnauthorized: () => void; ticker: string; accession: string; source?: string };
+type Props = { onAuthenticated: () => void; onUnauthorized: () => void; title: string; ticker: string; accession: string; source?: string };
 const STATUS_LABEL: Record<MaterialState["status"], string> = {
   ready: "已就绪",
   preparing: "整理中",
@@ -55,7 +55,7 @@ function useScrollIndicators() {
   }, []);
 }
 
-export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, accession, source }: Props) {
+export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker, accession, source }: Props) {
   useScrollIndicators();
   const [materials, setMaterials] = useState<MaterialState[] | null>(null);
   const [blockedOnly, setBlockedOnly] = useState(false);
@@ -409,19 +409,18 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
         </ul>
       </nav>
       <section className="l1-main" aria-label="财报原始材料检查区">
-        <div className="l1-row l1-header">
-          <AdminSidebarToggle mobileOnly/>
+        <AdminPageHeader className="l1-header" title={title} ticker={ticker}>
           <button className="l1-expand" aria-label="展开申报列表" onClick={() => setListOpen(true)}>
             <FolderOpen className="l1-phone" size={16}/><PanelLeftOpen className="l1-wide" size={16}/>
           </button>
-          <h1>{ticker} {filing && <><span>{filing.companyName}</span> · {filing.form}</>}</h1>
           {filing && currentMaterial && <>
+            <span className="l1-form">{filing.form}</span>
             <time title="报告期">{filing.reportDate || filing.filedAt}</time>
             <Popover open={details} onOpenChange={setDetails}>
               <PopoverTrigger asChild>
                 <button className={`fm2-badge ${currentMaterial.status}`} aria-label={`${STATUS_LABEL[currentMaterial.status]}，处理详情`}>
                   {currentMaterial.status === "ready" && <CircleCheck size={15}/>}
-                  <span>{STATUS_LABEL[currentMaterial.status]}</span><span className="l1-hint">处理详情</span><ChevronDown size={14}/>
+                  <span>{STATUS_LABEL[currentMaterial.status]}</span><ChevronDown size={14}/>
                 </button>
               </PopoverTrigger>
               <PopoverContent className="l1-popover">
@@ -441,7 +440,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
               {currentMaterial?.status === "ready" && <button disabled={actionBusy} onClick={() => { setMore(false); void triggerPrepare(false); }}><RotateCw size={15}/>重新整理 L1</button>}
             </PopoverContent>
           </Popover>
-        </div>
+        </AdminPageHeader>
         {error && <p role="alert">{error}</p>}
         {actionNote && <p role="status">{actionNote}</p>}
         {!currentMaterial ? <p>{materials ? "没有符合筛选条件的财报。" : "正在加载财报…"}</p>

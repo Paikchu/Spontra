@@ -2,7 +2,8 @@ import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from
 import { SidebarInset, SidebarProvider } from "@/web/shared/ui/sidebar";
 import { Tabs, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
 import type { AiModelsTab } from "./ai-models";
-import { AppSidebar, AdminSidebarToggle } from "./app-sidebar";
+import { AppSidebar } from "./app-sidebar";
+import { AdminPageHeader } from "./admin-header";
 import { AdminDisclosure, CompanyEmptyPicker } from "./admin-disclosure";
 import { AdminInbox, useInbox } from "./admin-messages";
 import { addressTicker } from "./address-ticker";
@@ -50,9 +51,9 @@ const PAGES: Record<Section, Page> = {
   stream: { path: "/admin/stream", title: "动态" },
   business: { path: "/admin/business", title: "业务地图" },
   events: { path: "/admin/events", title: "事件流" },
-  company: { path: "/admin/company", title: "公司" },
+  company: { path: "/admin/company", title: "公司设置" },
   l1: { path: "/admin/l1", title: "原始文件" },
-  directory: { path: "/admin/directory", title: "数据与生成控制", global: true },
+  directory: { path: "/admin/directory", title: "数据与生成", global: true },
   models: { path: "/admin/models", title: "模型配置", global: true },
   messages: { path: "/admin/messages", title: "消息与运维", global: true },
 };
@@ -202,13 +203,13 @@ export function BusinessViewAdmin() {
       : section === "business" ? <AppBusiness ticker={ticker} refreshKey={stageRefresh} onUnauthorized={onUnauthorized}><BusinessSegments {...auth} onMutated={bumpStage} companyTicker={ticker}/></AppBusiness>
       : section === "events" ? <AppEvents ticker={ticker} onOpenStream={() => go("stream")}/>
       : section === "company" ? <BusinessMapCompanies {...auth} companyTicker={ticker}/>
-      : section === "l1" ? <FilingMaterials {...auth} ticker={ticker} accession={params.get("accession") ?? ""} source={params.get("source") ?? undefined}/>
+      : section === "l1" ? <FilingMaterials {...auth} title={page.title} ticker={ticker} accession={params.get("accession") ?? ""} source={params.get("source") ?? undefined}/>
       : section === "directory" ? <BusinessMapCompanies {...auth} onOpenCompany={symbol => go("company", symbol)}/>
       : section === "models" ? <AiModels {...auth} activeTab={modelsTab}/>
       : <AdminInbox inbox={inbox} read={read} onOpen={symbol => go("company", symbol)} onOpenMarket={target => go(target)}/>;
   }
   const badgeCount = (inbox?.unread ?? 0) + (inbox?.marketAlerts?.length ?? 0);
-  return <SidebarProvider className="report-admin bg-background text-foreground" open={sidebarOpen} onOpenChange={handleSidebarOpenChange} mobileBreakpoint={767} persistState={false}>
+  return <SidebarProvider className="report-admin bg-background text-foreground" open={sidebarOpen} onOpenChange={handleSidebarOpenChange} persistState={false}>
     <AppSidebar
       section={section}
       ticker={ticker}
@@ -247,31 +248,28 @@ export function BusinessViewAdmin() {
       toggleTheme={toggleTheme}
     />
     <SidebarInset className="min-w-0 bg-background" aria-label={page.title}>
-      <div className="ra-shell-body min-w-0 px-4 py-6 md:px-8 md:py-8 xl:px-12">
-        <header className="ra-shell-header mb-6 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <AdminSidebarToggle mobileOnly/>
-            <h1 className="text-lg! leading-7! font-semibold! tracking-normal!">{page.global || !ticker ? page.title : `${ticker} · ${page.title}`}</h1>
-          </div>
+      <div className="ra-shell-body min-w-0 px-4 pb-6 md:px-7 xl:px-9">
+        <AdminPageHeader className="ra-shell-header" title={page.title} ticker={page.global ? undefined : ticker}>
           {section === "models" && (
             <Tabs
+              className="ml-auto shrink-0"
               value={modelsTab}
               onValueChange={(value) => setModelsTab(value === "tools" ? "tools" : "providers")}
             >
               <TabsList aria-label="模型配置视图切换">
-                <TabsTrigger value="providers">模型供应商</TabsTrigger>
-                <TabsTrigger value="tools">各功能配置</TabsTrigger>
+                <TabsTrigger value="providers">供应商</TabsTrigger>
+                <TabsTrigger value="tools">按功能</TabsTrigger>
               </TabsList>
             </Tabs>
           )}
-        </header>
+        </AdminPageHeader>
         {error && <p role="alert" className="mb-4 text-sm">{error}</p>}
         <div
           key={`${section}:${page.global ? "" : ticker}:${section === "l1" ? search : section === "stream" ? params.get("tab") ?? "" : ""}`}
           className="ra-main"
           data-section={section}
         >
-          <Suspense fallback={<p className="text-sm text-muted-foreground" role="status">正在加载页面模块…</p>}>
+          <Suspense fallback={<p className="text-sm text-muted-foreground" role="status">加载中…</p>}>
             {content ?? <CompanyEmptyPicker sectionTitle={page.title} recentTickers={recentTickers} onSelect={symbol => go(section, symbol)} {...auth} />}
           </Suspense>
         </div>

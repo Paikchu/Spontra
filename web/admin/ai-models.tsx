@@ -84,7 +84,7 @@ export function AiModels({
   activeTab?: AiModelsTab;
 }) {
   const thinkingId = useId();
-  const providerHeadingId = useId();
+  const providerFormTitleId = useId();
   const formNameId = useId();
   const formModelId = useId();
   const formBaseUrlId = useId();
@@ -373,29 +373,17 @@ export function AiModels({
 
   if (activeTab === "tools") {
     return (
-      <section className="flex min-w-0 flex-col gap-6" role="tabpanel" aria-label="各功能模型与推理配置">
-        <header className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-base! font-semibold" id="am-tool-heading">各功能的模型与推理配置</h2>
-              {data && (
-                <span className="text-xs font-mono text-muted-foreground">
-                  共 {data.tools.length} 项功能
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              模型下拉包含已配置的所有供应商模型；推理强度下拉按所选模型预拉取到的能力列表限制可选项。
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">{refreshButton}</div>
-        </header>
+      <section className="flex min-w-0 flex-col gap-3" role="tabpanel" aria-label="各功能模型与推理配置">
+        <div className="flex items-center justify-between gap-3">
+          <div className="text-xs tabular-nums text-muted-foreground">{data && `${data.tools.length} 项功能`}</div>
+          {refreshButton}
+        </div>
 
         {error && <p className="ra-error ra-error-banner am-state mb-0!" role="alert">{error}</p>}
         {!data && !error && <p className="text-sm text-muted-foreground" role="status">正在加载模型配置…</p>}
 
         {data && (
-          <div className="min-w-0 overflow-x-auto" role="region" aria-labelledby="am-tool-heading" tabIndex={0}>
+          <div className="min-w-0 overflow-x-auto" role="region" aria-label="各功能的模型与推理配置" tabIndex={0}>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -487,21 +475,9 @@ export function AiModels({
   }
 
   return (
-    <section className="flex min-w-0 flex-col gap-6" role="tabpanel" aria-label="模型供应商配置">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-base! font-semibold" id={providerHeadingId}>自定义模型供应商</h2>
-            {data && (
-              <span className="text-xs font-mono text-muted-foreground">
-                已配置 {providerCount} / {maxProviders}
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            自由配置最多 {maxProviders} 个 OpenAI 兼容模型供应商（名称、Base URL、API Key、Model Name）；保存时自动拉取该模型支持的推理等级。
-          </p>
-        </div>
+    <section className="flex min-w-0 flex-col gap-3" role="tabpanel" aria-label="模型供应商配置">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs tabular-nums text-muted-foreground">{data && `已配置 ${providerCount} / ${maxProviders}`}</div>
         <div className="flex items-center gap-2">
           <Button
             type="button"
@@ -514,7 +490,7 @@ export function AiModels({
           </Button>
           {refreshButton}
         </div>
-      </header>
+      </div>
 
       {!data && !error && <p className="text-sm text-muted-foreground" role="status">正在加载模型配置…</p>}
 
@@ -613,7 +589,7 @@ export function AiModels({
       {formOpen && (
         <form
           method="POST"
-          aria-labelledby={providerHeadingId}
+          aria-labelledby={providerFormTitleId}
           aria-busy={busy === "provider" || busy === "verify"}
           className="flex flex-col gap-4 rounded-md border border-border p-4"
           onSubmit={(e: FormEvent) => {
@@ -622,7 +598,7 @@ export function AiModels({
           }}
         >
           <div className="flex items-center justify-between gap-3">
-            <strong className="text-sm font-semibold">
+            <strong className="text-sm font-semibold" id={providerFormTitleId}>
               {providerForm.mode === "add" ? "添加模型供应商" : `编辑供应商：${editingProvider?.name ?? providerForm.name}`}
             </strong>
             <button

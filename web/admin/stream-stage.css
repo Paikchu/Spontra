@@ -336,7 +336,6 @@
   flex: 0 1 auto;
   min-width: 0;
   width: fit-content;
-  min-inline-size: min(100%, 22rem);
   max-width: min(100%, 38rem);
 }
 
