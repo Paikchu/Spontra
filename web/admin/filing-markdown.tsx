@@ -1,7 +1,5 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
-import { memo } from "react";
-import { createPortal } from "react-dom";
-import { toc as rehypeToc } from "@jsdevtools/rehype-toc";
+import { memo, useLayoutEffect, useRef } from "react";
 import rehypeSlug from "rehype-slug";
 import Markdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -58,20 +56,14 @@ const components: Components = {
 };
 
 const headingPlugins: NonNullable<Options["rehypePlugins"]> = [[rehypeSlug, { prefix: anchorPrefix }]];
-const outlinePlugins: NonNullable<Options["rehypePlugins"]> = [
-  ...headingPlugins,
-  [rehypeToc, { headings: ["h2", "h3", "h4", "h5", "h6"] }],
-];
 
-export const FilingMarkdown = memo(function FilingMarkdown({ text, outline }: { text: string; outline?: HTMLDivElement | null }) {
-  const renderers: Components = outline ? {
-    ...components,
-    nav: ({ children }) => createPortal(
-      <nav aria-label="已加载章节" className="text-sm wrap-anywhere [&_a]:block [&_a]:rounded-md [&_a]:px-2 [&_a]:py-1 [&_a:hover]:bg-muted [&_ol_ol]:pl-3">
-        {children}
-      </nav>,
-      outline,
-    ),
-  } : components;
-  return <article className="fm2-report"><Markdown skipHtml remarkPlugins={[remarkGfm, readLegacyHeadings]} rehypePlugins={outline ? outlinePlugins : headingPlugins} components={renderers} urlTransform={filingUrl}>{text}</Markdown></article>;
+export const FilingMarkdown = memo(function FilingMarkdown({ text, anchor }: { text: string; anchor?: string }) {
+  const article = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const pane = article.current?.parentElement;
+    if (!pane) return;
+    const target = anchor && article.current?.querySelector("#" + CSS.escape(anchorPrefix + anchor));
+    pane.scrollTop = target ? pane.scrollTop + target.getBoundingClientRect().top - pane.getBoundingClientRect().top - 8 : 0;
+  }, [text, anchor]);
+  return <article ref={article} className="fm2-report"><Markdown skipHtml remarkPlugins={[remarkGfm, readLegacyHeadings]} rehypePlugins={headingPlugins} components={components} urlTransform={filingUrl}>{text}</Markdown></article>;
 });

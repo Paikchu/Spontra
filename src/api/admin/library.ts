@@ -9,6 +9,7 @@ import { overrideLink, readLinksView, requestLinks } from "../../agents/company/
 import { readSectorView, readTagCompanies, readTagsView, requestTags, setPairTier, setTagStatus } from "../../agents/company/business/tags/view.ts";
 import { ASSEMBLE_STEP_FILENAME, leaseKey, listFilingMaterials, materialStateKey, readExtractionFiles, readFilingMaterialState, readMaterialSnapshot, requestFilingMaterial } from "../../foundation/filing-material";
 import { filingMaterialMeta, findFilingTables, readFilingMarkdown, readFilingTable } from "../../foundation/filing-material/read.ts";
+import { readFilingReadable } from "../../foundation/filing-material/readable.ts";
 import { withRuns } from "../../ai/durable-runs/binding.ts";
 import { createAnalysisOperations, type AnalysisEnv } from "../../operations.ts";
 import { D1SecRepository } from "../../agents/company/earnings/sec/d1.ts";
@@ -216,11 +217,20 @@ export async function handleLibraryAdminRequest(request: Request, env: AnalysisE
         });
       }
       if (state.status !== "ready") return json(state, 409);
+      const markdown = parts.length === 4 && parts[3] === "markdown";
+      const view = url.searchParams.get("view");
+      if (markdown && view === "file") {
+        if (url.searchParams.get("version") !== state.ref.version) return json({ error: "材料版本已更新，请刷新。" }, 409);
+        const file = await env.SEC_FILINGS.get(state.markdownKey);
+        if (!file) return json({ error: "未找到归档 Markdown。" }, 404);
+        return new Response(file.body ?? await file.text(), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store" } });
+      }
       const snapshot = await readMaterialSnapshot(env, { ...state.ref, version: url.searchParams.get("version") ?? state.ref.version });
       if (parts.length === 4 && parts[3] === "index") return json(snapshot);
-      if (parts.length === 4 && parts[3] === "markdown") return json(await readFilingMarkdown(env, snapshot, {
-        anchor: url.searchParams.get("anchor") ?? undefined, cursor: url.searchParams.get("cursor") ?? undefined,
-      }));
+      if (markdown) {
+        const options = { anchor: url.searchParams.get("anchor") ?? undefined, cursor: url.searchParams.get("cursor") ?? undefined };
+        return json(view === "readable" ? await readFilingReadable(env, snapshot, options) : await readFilingMarkdown(env, snapshot, options));
+      }
       if (parts.length === 4 && parts[3] === "tables") {
         const found = findFilingTables(snapshot, {
           name: url.searchParams.get("name") ?? undefined, cursor: url.searchParams.get("cursor") ?? undefined,

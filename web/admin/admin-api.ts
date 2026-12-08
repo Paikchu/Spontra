@@ -8,7 +8,7 @@ export function getD1Bookmark(): string | null {
   return latestD1Bookmark;
 }
 
-export async function adminApi<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function adminRequest(path: string, options: RequestInit) {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (latestD1Bookmark) headers["x-d1-bookmark"] = latestD1Bookmark;
   if (options.headers) {
@@ -23,6 +23,20 @@ export async function adminApi<T>(path: string, options: RequestInit = {}): Prom
   });
   const nextBookmark = response.headers.get("x-d1-bookmark");
   if (nextBookmark) latestD1Bookmark = nextBookmark;
+  return response;
+}
+
+export async function adminText(path: string, signal: AbortSignal) {
+  const response = await adminRequest(path, { signal });
+  if (response.ok && response.headers.get("content-type")?.startsWith("text/plain")) return response.text();
+  return parseAdminResponse<never>(response);
+}
+
+export async function adminApi<T>(path: string, options: RequestInit = {}): Promise<T> {
+  return parseAdminResponse<T>(await adminRequest(path, options));
+}
+
+async function parseAdminResponse<T>(response: Response): Promise<T> {
   const text = await response.text();
   let payload: (T & { error?: string }) | null = null;
   if (text.trim()) {

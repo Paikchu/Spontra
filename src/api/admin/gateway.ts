@@ -157,7 +157,7 @@ async function dispatchAdminApi(
     const result = await dispatchBackend(new Request(target, { method: request.method, headers, body }), env);
     if (![200, 202, 400, 401, 403, 404, 405, 409, 413, 429, 503].includes(result.status)) return json({ error: "财报服务不可用" }, 503);
     const responseHeaders: Record<string, string> = {
-      "content-type": "application/json",
+      "content-type": result.headers.get("content-type") === "text/plain; charset=utf-8" ? "text/plain; charset=utf-8" : "application/json",
       "cache-control": result.headers.get("cache-control") ?? "private, no-store",
       "x-content-type-options": "nosniff",
     };

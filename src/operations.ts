@@ -32,7 +32,7 @@ import type { AnalysisOperations, WorkflowJobUpdate } from "./lib/workflow-core.
 import type { MarkdownConverter } from "./ai/web-search/page.ts";
 import type { MaterialFiling } from "./foundation/filing-material/contract.ts";
 
-type R2ObjectLike = { etag?: string; text(): Promise<string>; arrayBuffer(): Promise<ArrayBuffer> };
+type R2ObjectLike = { etag?: string; body?: ReadableStream<Uint8Array>; text(): Promise<string>; arrayBuffer(): Promise<ArrayBuffer> };
 type R2BucketLike = {
   get(key: string, options?: { range?: { offset: number; length: number } }): Promise<R2ObjectLike | null>;
   head?(key: string): Promise<unknown>;

@@ -1,0 +1,301 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, PanelRight, X } from "lucide-react";
+import type { MaterialPage, MaterialSnapshot } from "@/src/foundation/filing-material/contract";
+import { ExportTools } from "./filing-export";
+import { adminApi, adminText } from "./admin-api";
+import { MarkdownInspector, indexMarkdown } from "./filing-source";
+
+const tabs = {
+  markdown: "Markdown", tables: "数据表格", blocks: "内容块", duplicates: "去重记录", coverage: "覆盖率", agent: "Agent 视角",
+};
+export type InspectionTab = keyof typeof tabs;
+const tabKeys = Object.keys(tabs) as InspectionTab[];
+type Props = {
+  snapshot: MaterialSnapshot;
+  source?: string;
+  tab: InspectionTab;
+  setTab: (tab: InspectionTab) => void;
+  onError: (error: unknown) => void;
+};
+
+function AgentPages({ path }: { path: string }) {
+  const [view, setView] = useState("raw");
+  const [cursors, setCursors] = useState([""]);
+  const [page, setPage] = useState<{ text: string; next: string | null }>();
+  const [error, setError] = useState("");
+  const cursor = cursors.at(-1)!;
+  useEffect(() => {
+    const c = new AbortController();
+    const url = path + "&" + new URLSearchParams({ view, ...(cursor && { cursor }) });
+    void adminApi<MaterialPage | { entries: unknown[]; nextCursor: string | null }>(url, { signal: c.signal }).then(data => {
+      if (c.signal.aborted) return;
+      const text = "entries" in data ? JSON.stringify(data)
+        : JSON.stringify({ material: data.ref, view: "raw", nextCursor: data.nextCursor, sources: data.blockIds }) + "\n\n" + data.text;
+      setPage({ text, next: data.nextCursor });
+    }).catch(e => { if (!c.signal.aborted) setError(String(e)); });
+    return () => c.abort();
+  }, [path, cursor, view]);
+  function go(next: string[], mode = view) {
+    setView(mode);
+    setPage(undefined);
+    setError("");
+    setCursors(next);
+  }
+  return <>
+    <div className="l1-tools">
+      {["raw", "readable"].map(mode => <button key={mode} aria-pressed={view === mode} onClick={() => { if (mode !== view) go([""], mode); }}>{mode}</button>)}
+      <button aria-label="上一页" disabled={!cursor} onClick={() => go(cursors.slice(0, -1))}><ChevronLeft size={15}/></button>
+      {cursors.length}
+      <button aria-label="下一页" disabled={!page?.next} onClick={() => { if (page?.next) go([...cursors, page.next]); }}><ChevronRight size={15}/></button>
+      {page && <ExportTools text={page.text} name={`${view}-${cursors.length}.txt`}/>}
+    </div>
+    <div className="l1-pane" key={view + cursor}>
+      <details><summary>read_filing_markdown · 归档快照回放 · 默认参数 {page && (page.next ? " · 还有下一页" : " · 已到末页")}</summary>
+        <code>cursor = {cursor || "null"}<br/>nextCursor = {page?.next ?? "null"}</code>
+      </details>
+      {error ? <p role="alert">{error}</p> : page ? <pre>{view === "raw" ? page.text : JSON.stringify(JSON.parse(page.text), null, 2)}</pre> : "正在读取…"}
+    </div>
+  </>;
+}
+
+type Navigation = { openText: (id: string) => void; openBlock: (id: string) => void; openTable: (id: string) => void };
+function Tables({ snapshot, initial, openText, openBlock }: Pick<Props,"snapshot"> & Pick<Navigation,"openText" | "openBlock"> & { initial?: string }) {
+  const [query, setQuery] = useState("");
+  const [id, setId] = useState(initial);
+  const [mode, setMode] = useState("数值");
+  const matches = useMemo(() => {
+    const terms = query.toLowerCase().trim().split(/\s+/);
+    return snapshot.tables.filter(t => {
+      const value = [t.title, t.description, t.filename, t.tableId].join(" ").toLowerCase();
+      return terms.every(term => value.includes(term));
+    });
+  }, [query, snapshot]);
+  const entry = matches.find(t => t.tableId === id) ?? matches[0];
+  const table = entry?.table;
+  const csv = mode === "CSV";
+  const files = useMemo(() => new Map(snapshot.documents.map(d => [d.id, d])), [snapshot]);
+  return <>
+    <div className="l1-tools">
+      <input type="search" placeholder="筛选表名或关键字" aria-label="筛选表格名称" value={query} onChange={e => setQuery(e.target.value)}/>
+      <select aria-label="选择表格" value={entry?.tableId ?? ""} onChange={e => setId(e.target.value)}>
+        {matches.map(t => <option key={t.tableId} value={t.tableId}>{t.title} · {files.get(t.documentId)?.type} · {t.tableId.slice(-6)}</option>)}
+      </select>
+      {["数值", "CSV", "JSON"].map(label => <button key={label} aria-pressed={mode === label} onClick={() => setMode(label)}>{label}</button>)}
+      {entry && mode !== "数值" && <ExportTools text={csv ? entry.csv : JSON.stringify(table, null, 2)} name={csv ? entry.filename : entry.tableId + ".json"}/>}
+    </div>
+    <div key={entry?.tableId} className="l1-pane">
+      {entry && table ? <>
+        <h2>{entry.title}</h2>
+        <p>{files.get(entry.documentId)?.filename} · {files.get(entry.documentId)?.type} · {table.rows.length} 行 × {table.columns.length + 1} 列（含项目列）</p>
+        <div className="l1-links">
+          <button onClick={() => openText(entry.tableId)}>定位 Markdown</button>
+          <button onClick={() => openBlock(entry.tableId)}>内容块 JSON</button>
+          {mode === "数值" && <><span>CSV</span><ExportTools text={entry.csv} name={entry.filename}/></>}
+        </div>
+        {table.unit ? <p>单位　{table.unit}</p> : <p className="l1-warning">单位字段为空　unit: null　请结合原文核对。</p>}
+        {mode === "数值" ? <div className="l1-grid" tabIndex={0} role="region" aria-label="解析结果">
+          <table><thead><tr><th>{table.rowHeader ?? "Item"}</th>{table.columns.map((label, i) => <th key={i}>{label}</th>)}</tr></thead>
+            <tbody>{table.rows.map((row, i) => <tr key={i}><th scope="row">{[...row.path, row.label].join(" › ")}</th>
+              {row.cells.map((cell, j) => <td key={j} title={cell.text}>{cell.value ?? cell.text}</td>)}</tr>)}</tbody>
+          </table>
+        </div> : <pre>{csv ? entry.csv : JSON.stringify(table, null, 2)}</pre>}
+        <p>{entry.description}</p><code>{entry.tableId}</code>
+      </> : "未找到匹配的表格"}
+    </div>
+  </>;
+}
+
+function Coverage({ snapshot, inspect }: Pick<Props,"snapshot"> & { inspect: (id: string) => void }) {
+  const { coverage } = snapshot;
+  const ratio = (a: number, b: number) => b ? `${a.toLocaleString()} / ${b.toLocaleString()}` : "—";
+  return <>
+    <div className="l1-tools">覆盖记录 <ExportTools text={JSON.stringify(coverage, null, 2)} name="coverage.json"/></div>
+    <div className="l1-pane">
+      <h2>逐文件覆盖检查 · {coverage.documents.length} 份文件</h2>
+      <p>保留量 / 源文件识别量。点击文件名查看来源与校验记录。</p>
+      {coverage.issues.map(issue => <p key={issue} role="alert">{issue}</p>)}
+      <div className="l1-grid" tabIndex={0} role="region" aria-label="覆盖明细">
+        <table><thead><tr><th>文件</th><th>文本字符</th><th>表格</th><th>图片</th><th>HTML 文本节点</th><th>异常</th></tr></thead>
+          <tbody>{coverage.documents.map(d => <tr key={d.documentId}>
+            <th scope="row"><button onClick={() => inspect(d.documentId)}>{d.filename}</button></th>
+            <td>{ratio(d.retainedTextChars, d.sourceTextChars)}</td><td>{ratio(d.retainedTables, d.sourceTables)}</td>
+            <td>{ratio(d.retainedImages, d.sourceImages)}</td>
+            <td>{d.htmlBaseline ? ratio(d.htmlBaseline.mappedLeaves, d.htmlBaseline.textLeaves) : "—"}</td>
+            <td>{d.issues.length}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+      <p>CSV 校验逐格比对结构化结果与导出值，金额单位和表头归属需另行核对。</p>
+    </div>
+  </>;
+}
+type Filter = { id?: string; documentId?: string };
+function Blocks({ snapshot, initial, duplicates, openText, openTable, openBlock, openDuplicate }:
+  Pick<Props,"snapshot"> & Navigation & { initial: Filter; duplicates: boolean; openDuplicate: (id: string) => void }) {
+  const [query, setQuery] = useState("");
+  const [file, setFile] = useState(initial.documentId ?? "");
+  const [kind, setKind] = useState("");
+  const [id, setId] = useState(initial.id);
+  const list = useRef<HTMLDivElement>(null);
+  const byId = useMemo(() => new Map(snapshot.blocks.map(b => [b.id, b])), [snapshot]);
+  const targets = useMemo(() => new Map(snapshot.coverage.duplicates.map(d => [d.blockId, d.target])), [snapshot]);
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return snapshot.blocks.filter(b => (!duplicates || targets.has(b.id)) && (!file || file === b.documentId) && (!kind || kind === b.kind)
+      && (!q || [b.title, b.id, targets.get(b.id), b.text, b.filename].some(x => x?.toLowerCase().includes(q))));
+  }, [snapshot, duplicates, targets, file, kind, query]);
+  const block = matches.find(b => b.id === id) ?? matches[0];
+  const target = block && byId.get(targets.get(block.id) ?? "");
+  const text = JSON.stringify(duplicates ? { duplicate: block, retained: target } : block, null, 2);
+  useEffect(() => { list.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [block]);
+  return <>
+    <div className="l1-tools">
+      <input type="search" placeholder="搜索内容或 ID" aria-label="搜索内容或 ID" value={query} onChange={e => setQuery(e.target.value)}/>
+      <select aria-label="筛选来源" value={file} onChange={e => setFile(e.target.value)}>
+        <option value="">全部文件</option>
+        {snapshot.documents.map(d => <option key={d.id} value={d.id}>{d.container ? "ZIP / " : ""}{d.filename}</option>)}
+      </select>
+      <select aria-label="内容类型" value={kind} onChange={e => setKind(e.target.value)}>
+        <option value="">全部类型</option><option value="paragraph">段落</option><option value="table">表格</option><option value="image">图片</option><option value="code">代码</option>
+      </select>
+      <span>{matches.length}</span>
+      {block && <ExportTools text={text} name={block.id + ".json"}/>}
+    </div>
+    <div className="l1-split">
+      <div ref={list} className="l1-options">
+        {matches.map(b => <button key={b.id} aria-pressed={b === block} onClick={() => setId(b.id)}>
+          {b.title}<small>{b.kind} · {targets.has(b.id) ? "重复" : b.range ? "保留" : "排除"} · {b.id.slice(-8)}</small>
+        </button>)}
+      </div>
+      {block ? <div className="l1-pane" key={block.id}>
+        <h2>{duplicates ? "重复块与保留块" : block.title}</h2>
+        <p>{block.filename} · {block.kind} · {block.storage}</p>
+        {duplicates && target && <div className="l1-compare">{[block, target].map(b => <div key={b.id}>
+          <strong>{b === block ? "重复" : "保留"} · {snapshot.documents.find(d => d.id === b.documentId)?.type}</strong>
+          <p>{b.filename}</p><button onClick={() => openBlock(b.id)}>{b.id}</button>
+        </div>)}</div>}
+        <div className="l1-links">
+          {(target ?? block).range && <button onClick={() => openText(block.id)}>定位 Markdown</button>}
+          {block.tableId && <button onClick={() => openTable(block.tableId!)}>查看表格</button>}
+          {!duplicates && target && <button onClick={() => openDuplicate(block.id)}>查看去重记录</button>}
+        </div>
+        <pre>{text}</pre>
+      </div> : <p>没有匹配的记录</p>}
+    </div>
+  </>;
+}
+
+export function FilingInspector({ snapshot, source, tab, setTab, onError }: Props) {
+  const { ticker, accession, version } = snapshot.ref;
+  const path = `library/materials/${ticker}/${accession}/markdown?version=${encodeURIComponent(version)}`;
+  const [text, setText] = useState<string>();
+  const [location, setLocation] = useState({ anchor: source });
+  const [table, setTable] = useState(source);
+  const [filter, setFilter] = useState<Filter & { tab?: InspectionTab }>({});
+  const [section, setSection] = useState("");
+  const [rail, setRail] = useState<boolean | null>(null);
+  const [files, setFiles] = useState(false);
+  const [search, setSearch] = useState("");
+  const [docId, setDocId] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const doc = snapshot.documents.find(d => d.id === docId);
+  const index = useMemo(() => text === undefined ? null : indexMarkdown(text), [text]);
+  const counts = useMemo(() => {
+    const result = new Map<string, number>();
+    for (const b of snapshot.blocks) result.set(b.documentId, (result.get(b.documentId) ?? 0) + 1);
+    return result;
+  }, [snapshot]);
+  useEffect(() => {
+    const c = new AbortController();
+    void adminText(path + "&view=file", c.signal).then(value => {
+      if (!c.signal.aborted) setText(value);
+    }).catch(e => { if (!c.signal.aborted) onError(e); });
+    return () => c.abort();
+  }, [path, onError]);
+
+  function canonical(id: string) {
+    return snapshot.coverage.duplicates.find(d => d.blockId === id)?.target ?? id;
+  }
+  function closeOverlay() {
+    dialog.current?.close();
+    if (window.matchMedia("(max-width: 1350px)").matches) setRail(null);
+  }
+  function openText(id: string) {
+    closeOverlay();
+    setLocation({ anchor: canonical(id) });
+    setTab("markdown");
+  }
+  function showBlocks(next: Filter, target: InspectionTab = "blocks") {
+    closeOverlay();
+    setFilter({ ...next, tab: target });
+    setTab(target);
+  }
+  function inspect(id: string) {
+    setDocId(id);
+    dialog.current?.showModal();
+  }
+  function openTable(id: string) {
+    closeOverlay();
+    setTable(id);
+    setTab("tables");
+  }
+  const navigation = { openText, openTable, openBlock: (id: string) => showBlocks({ id }) };
+  const query = search.trim().toLowerCase();
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const list = panel.current?.querySelector(".l1-options");
+    const active = list?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!list || !active || !list.clientHeight) return;
+    const bounds = list.getBoundingClientRect();
+    const rect = active.getBoundingClientRect();
+    if (rect.top < bounds.top || rect.bottom > bounds.bottom) list.scrollTop += rect.top - bounds.top - 30;
+  }, [section, files, rail]);
+  const primary = snapshot.blocks.find(b => b.range && b.filename === snapshot.filing.primaryDocument && b.kind !== "code");
+  const anchor = location.anchor ? canonical(location.anchor) : primary?.id;
+  return <div className="l1-inspector" data-rail={rail ?? "auto"} data-tab={tab}>
+    <nav className="l1-tabs" aria-label="L1 处理结果">
+      {tabKeys.map(key => <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{tabs[key]}</button>)}
+    </nav>
+    <select className="l1-picker" aria-label="选择验收视图" value={tab} onChange={e => setTab(tabKeys[e.target.selectedIndex]!)}>
+      {tabKeys.map(key => <option key={key} value={key}>{tabs[key]}</option>)}
+    </select>
+    <button className="l1-rail-toggle" title="目录与源文件" aria-label="目录与源文件" onClick={() => setRail(!panel.current?.offsetWidth)}><PanelRight size={16}/><span>目录</span></button>
+    {index && <div className="l1-reader" hidden={tab !== "markdown"}>
+      <MarkdownInspector index={index} onSection={setSection} anchor={anchor} location={location} openBlock={navigation.openBlock} openText={openText}/>
+    </div>}
+    {tab === "markdown" && !index && <p className="l1-pane" role="status">正在读取 Markdown…</p>}
+    {tab === "tables" && <Tables snapshot={snapshot} initial={table} {...navigation}/>}
+    {(tab === "blocks" || tab === "duplicates") && <Blocks key={[tab, filter.id, filter.documentId].join(":")} snapshot={snapshot} initial={filter.tab === tab ? filter : {}}
+      duplicates={tab === "duplicates"} openDuplicate={id => showBlocks({ id }, "duplicates")} {...navigation}/>}
+    {tab === "coverage" && <Coverage snapshot={snapshot} inspect={inspect}/>}
+    {tab === "agent" && <AgentPages path={path}/>}
+    {rail && <button className="l1-backdrop" aria-label="关闭目录" onClick={() => setRail(false)}/>}
+    <aside ref={panel} className="l1-rail">
+      <div className="l1-row">
+        <button aria-pressed={!files} onClick={() => { setFiles(false); setSearch(""); }}>原文目录</button>
+        <button aria-pressed={files} onClick={() => { setFiles(true); setSearch(""); }}>源文件</button>
+        <button className="l1-end" aria-label="收起目录" onClick={() => setRail(false)}><X size={15}/></button>
+      </div>
+      <input type="search" aria-label="查找目录或文件" placeholder={files ? "搜索文件名或类型" : "查找目录"} value={search} onChange={e => setSearch(e.target.value)}/>
+      <div className="l1-options">
+        {files ? snapshot.documents.filter(d => (d.filename + " " + d.type).toLowerCase().includes(query)).map(d =>
+          <button key={d.id} onClick={() => inspect(d.id)}>{d.filename}<small>{d.container ? "ZIP / " : ""}{d.type} · {(d.bytes / 1024).toFixed(1)} KB · {counts.get(d.id) ?? 0} 块</small></button>)
+          : index?.outline.filter(o => o.title.toLowerCase().includes(query)).map(o =>
+            <button key={o.id} className={o.section ? "l1-section" : ""} aria-pressed={section === o.id} onClick={() => openText(o.id)}>{o.title}{o.count > 1 && ` × ${o.count}`}</button>)}
+      </div>
+    </aside>
+    <dialog className="l1-document" ref={dialog}>
+      {doc && <>
+        <div className="l1-row"><strong>{doc.type}</strong><button className="l1-end" aria-label="关闭" onClick={() => dialog.current?.close()}><X size={16}/></button></div>
+        <h2>{doc.filename}</h2><p>{doc.bytes.toLocaleString()} bytes</p><code>SHA-256　{doc.sha256}</code>
+        <div className="l1-links">
+          {doc.url.startsWith("https://") && <a target="_blank" rel="noreferrer" href={doc.url}>SEC 原件</a>}
+          <button onClick={() => showBlocks({ documentId: doc.id })}>内容块 · {counts.get(doc.id) ?? 0}</button>
+          {snapshot.blocks.filter(b => b.documentId === doc.id && b.range).slice(0, 1).map(b => <button key={b.id} onClick={() => openText(b.id)}>定位 Markdown</button>)}
+          {snapshot.tables.filter(t => t.documentId === doc.id).slice(0, 1).map(t => <button key={t.tableId} onClick={() => openTable(t.tableId)}>查看表格</button>)}
+        </div>
+        <details><summary>覆盖记录 JSON</summary><pre>{JSON.stringify(snapshot.coverage.documents.find(d => d.documentId === doc.id), null, 2)}</pre></details>
+      </>}
+    </dialog>
+  </div>;
+}

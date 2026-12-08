@@ -1,46 +1,20 @@
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
-import { Button } from "@/web/shared/ui/button";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Copy, Refresh as LoaderCircle, Xmark as X } from "reicon-react";
-import type {
-  MaterialExtractFile,
-  MaterialPage,
-  MaterialSnapshot,
-  MaterialState,
-  MaterialTable,
-} from "@/src/foundation/filing-material/contract";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, Refresh as LoaderCircle, Xmark as X } from "reicon-react";
+import { ArrowUpRight, ChevronDown, CircleCheck, CloudDownload, Ellipsis, FolderOpen, PanelLeftClose, PanelLeftOpen, RefreshCw, RotateCw, Search } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/web/shared/ui/popover";
+import type { MaterialExtractFile, MaterialSnapshot, MaterialState } from "@/src/foundation/filing-material/contract";
+import { AdminSidebarToggle } from "./app-sidebar";
+import { FilingInspector, type InspectionTab } from "./filing-inspector";
 import { adminApi, AdminApiError } from "./admin-api";
 import { useOnReturn, usePageActive } from "./admin-page";
 import "./filing-materials.css";
 
-const FilingMarkdown = lazy(async () => ({ default: (await import("./filing-markdown")).FilingMarkdown }));
-
 type Props = { onAuthenticated: () => void; onUnauthorized: () => void; ticker: string; accession: string; source?: string };
-type Tab = "markdown" | "tables";
-type ReportPage = Pick<MaterialPage, "text" | "nextCursor">;
-type ReadyMaterial = Extract<MaterialState, { status: "ready" }>;
-type TableReadResponse = {
-  ref: MaterialSnapshot["ref"];
-  table: MaterialTable;
-  csv: string;
-  sourceId: string;
-  rowStart: number;
-  rowEnd: number;
-  columns: string[];
-  nextCursor: string | null;
-};
-
 const STATUS_LABEL: Record<MaterialState["status"], string> = {
   ready: "已就绪",
   preparing: "整理中",
   blocked: "已阻塞",
 };
-
-const TOC_GROUP_LABEL = {
-  primary: "主文档",
-  exhibit: "附件",
-  technical: "技术与提交原件",
-} as const;
 
 function materialKey(m: MaterialState) {
   return `${m.filing.ticker}:${m.filing.accession}`;
@@ -48,45 +22,57 @@ function materialKey(m: MaterialState) {
 
 function stripStateFiles(m: MaterialState): MaterialState {
   if (m.status === "ready" || !("files" in m) || !m.files) return m;
-  const { files: _files, ...rest } = m;
-  return rest as MaterialState;
+  const copy = { ...m };
+  delete copy.files;
+  return copy;
 }
 
-function baseSourceId(id: string) {
-  return id.replace(/#(?:(?:rows:)?\d+-\d+|cell:\d+:\d+)$/, "");
-}
-
-function formatChars(chars: number) {
-  return chars >= 1000 ? `${(chars / 1000).toFixed(1)}k 字` : `${chars} 字`;
+function useScrollIndicators() {
+  useEffect(() => {
+    const timers = new Map<HTMLElement, number>();
+    const supportsEnd = "onscrollend" in document;
+    function onScroll(event: Event) {
+      const area = event.target;
+      if (!(area instanceof HTMLElement) || !area.closest(".report-admin, .l1-popover, [data-slot=sidebar]")) return;
+      window.clearTimeout(timers.get(area));
+      if (event.type === "scroll") {
+        area.classList.add("l1-scrolling");
+        if (supportsEnd) return;
+      }
+      timers.set(area, window.setTimeout(() => {
+        area.classList.remove("l1-scrolling");
+        timers.delete(area);
+      }, 450));
+    }
+    document.addEventListener("scroll", onScroll, true);
+    if (supportsEnd) document.addEventListener("scrollend", onScroll, true);
+    return () => {
+      document.removeEventListener("scroll", onScroll, true);
+      document.removeEventListener("scrollend", onScroll, true);
+      timers.forEach(timer => window.clearTimeout(timer));
+      document.querySelectorAll(".l1-scrolling").forEach(area => area.classList.remove("l1-scrolling"));
+    };
+  }, []);
 }
 
 export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, accession, source }: Props) {
-  const initialAccession = accession;
+  useScrollIndicators();
   const [materials, setMaterials] = useState<MaterialState[] | null>(null);
   const [blockedOnly, setBlockedOnly] = useState(false);
-  const [selection, setSelection] = useState({ ticker, accession });
-  const [tab, setTab] = useState<Tab>("markdown");
+  const [selection, setSelection] = useState(accession);
+  const [query, setQuery] = useState("");
+  const [listOpen, setListOpen] = useState<boolean | null>(null);
+  const [more, setMore] = useState(false);
+  const [details, setDetails] = useState(false);
+  const [tab, setTab] = useState<InspectionTab>("markdown");
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
 
   const [detail, setDetail] = useState<MaterialState | null>(null);
   const [snapshot, setSnapshot] = useState<MaterialSnapshot | null>(null);
 
-  const [mdPage, setMdPage] = useState<ReportPage | null>(null);
-  const [mdLoading, setMdLoading] = useState(false);
-  const [activeAnchor, setActiveAnchor] = useState<string>("");
-  const materialRequest = useRef<AbortController | null>(null);
-  const mdScrollRef = useRef<HTMLDivElement | null>(null);
-  const markdownRequest = useRef(0);
   const filingListRef = useRef<HTMLUListElement>(null);
-  const [outline, setOutline] = useState<HTMLDivElement | null>(null);
-
-  const [tableQuery, setTableQuery] = useState("");
-  const [tablesList, setTablesList] = useState<MaterialTable[]>([]);
-  const [tablesCursor, setTablesCursor] = useState<string | null>(null);
-  const [selectedTableId, setSelectedTableId] = useState<string>("");
-  const [loadedTable, setLoadedTable] = useState<TableReadResponse | null>(null);
-  const [copiedTable, setCopiedTable] = useState<TableReadResponse | null>(null);
+  const selectionRequest = useRef<AbortController | null>(null);
 
   const [actionBusy, setActionBusy] = useState(false);
   const [actionNote, setActionNote] = useState("");
@@ -100,17 +86,12 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
     else setError(e instanceof Error ? e.message : String(e));
   }, []);
 
-  const fetchMaterials = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const res = await adminApi<{ materials: MaterialState[] }>(`library/companies/${encodeURIComponent(ticker)}`, { signal });
+  const fetchMaterials = useCallback((signal?: AbortSignal) => {
+    return adminApi<{ materials: MaterialState[] }>(`library/companies/${encodeURIComponent(ticker)}`, { signal }).then(res => {
       if (signal?.aborted) return;
-      const sorted = [...res.materials].sort((a, b) => (b.filing.filedAt || "").localeCompare(a.filing.filedAt || ""));
-      setMaterials(sorted);
-      setError("");
+      setMaterials(res.materials.sort((a, b) => (b.filing.filedAt || "").localeCompare(a.filing.filedAt || "")));
       callbacks.current.onAuthenticated();
-    } catch (e) {
-      if (!signal?.aborted) fail(e);
-    }
+    }).catch(e => { if (!signal?.aborted) fail(e); });
   }, [fail, ticker]);
 
   useEffect(() => {
@@ -146,11 +127,12 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
     return () => window.clearInterval(timer);
   }, [hasPreparing, fetchMaterials, visible]);
 
-  const reports = useMemo(() => (materials ?? []).filter(m => m.filing.ticker === ticker && (!blockedOnly || m.status === "blocked")), [ticker, materials, blockedOnly]);
-  const company: [string, MaterialState[]] = [ticker, reports];
-  const requestedReport = company?.[0] === selection.ticker
-    ? reports.find(report => report.filing.accession === selection.accession)
-    : undefined;
+  const reports = useMemo(() => {
+    const search = query.trim().toLowerCase();
+    return (materials ?? []).filter(({ filing, status }) => filing.ticker === ticker && (!blockedOnly || status === "blocked")
+      && [filing.form, filing.filedAt, filing.accession, filing.primaryDocument].join(" ").toLowerCase().includes(search));
+  }, [materials, ticker, blockedOnly, query]);
+  const requestedReport = reports.find(report => report.filing.accession === selection);
   const selectedMaterial = requestedReport ?? reports[0] ?? null;
   const selectedTicker = selectedMaterial?.filing.ticker ?? "";
   const selectedAccession = selectedMaterial?.filing.accession ?? "";
@@ -166,98 +148,29 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
     else if (item.bottom > viewport.bottom) list.scrollTop += item.bottom - viewport.bottom;
     if (item.left < viewport.left) list.scrollLeft += item.left - viewport.left;
     else if (item.right > viewport.right) list.scrollLeft += item.right - viewport.right;
-  }, [selectedAccession]);
-
-  const loadMarkdown = useCallback(async (material: ReadyMaterial, signal: AbortSignal, cursor?: string, anchor?: string, reveal = false) => {
-    const { ticker, accession } = material.filing;
-    const endpoint = `library/materials/${ticker}/${accession}/markdown`;
-    const params = new URLSearchParams({ version: material.ref.version });
-    if (cursor) params.set("cursor", cursor);
-    if (anchor && !cursor) params.set("anchor", anchor);
-    // A slower section or next-page read must not replace a newer navigation.
-    const request = ++markdownRequest.current;
-    const isCurrent = () => request === markdownRequest.current && !signal.aborted;
-    setMdLoading(true);
-    try {
-      const page = await adminApi<ReportPage>(`${endpoint}?${params}`, { signal });
-      if (isCurrent()) {
-        setMdPage(previous => ({ text: (cursor ? previous?.text ?? "" : "") + page.text, nextCursor: page.nextCursor }));
-        if (!cursor) {
-          setActiveAnchor(anchor ?? "");
-          mdScrollRef.current?.scrollTo({ top: 0 });
-          if (reveal) requestAnimationFrame(() => {
-            if (isCurrent()) mdScrollRef.current?.scrollIntoView({ block: "start" });
-          });
-        }
-      }
-    } catch (e) {
-      if (isCurrent()) fail(e);
-    } finally {
-      if (isCurrent()) setMdLoading(false);
-    }
-  }, [fail]);
-
-  const loadTables = useCallback(async (material: ReadyMaterial, name = "", cursor = "", signal?: AbortSignal) => {
-    const { ticker, accession } = material.filing;
-    const params = new URLSearchParams({ version: material.ref.version });
-    if (name.trim()) params.set("name", name.trim());
-    if (cursor) params.set("cursor", cursor);
-    try {
-      const res = await adminApi<{ tables: MaterialTable[]; nextCursor: string | null }>(`library/materials/${ticker}/${accession}/tables?${params}`, { signal });
-      if (signal?.aborted) return;
-      setTablesList(prev => cursor ? [...prev, ...res.tables] : res.tables);
-      setTablesCursor(res.nextCursor);
-      if (!cursor) {
-        setSelectedTableId(prev => (prev && res.tables.some(t => t.tableId === prev) ? prev : res.tables[0]?.tableId ?? ""));
-        if (!res.tables.length) setLoadedTable(null);
-      }
-    } catch (e) {
-      if (!signal?.aborted) fail(e);
-    }
-  }, [fail]);
-
-  const loadTableDetail = useCallback(async (material: ReadyMaterial, tableId: string, signal: AbortSignal) => {
-    const { ticker, accession } = material.filing;
-    const version = encodeURIComponent(material.ref.version);
-    try {
-      const res = await adminApi<TableReadResponse>(`library/materials/${ticker}/${accession}/tables/${encodeURIComponent(tableId)}?version=${version}`, { signal });
-      if (!signal.aborted) setLoadedTable(res);
-    } catch (e) {
-      if (!signal?.aborted) fail(e);
-    }
-  }, [fail]);
+  }, [selectedAccession, listOpen]);
 
   const readyDetail = detail && materialKey(detail) === selectedKey && detail.status === "ready" ? detail : null;
   const readyKey = readyDetail ? selectedKey : "";
   const readyVersion = readyDetail ? readyDetail.ref.version : "";
-  const readyDetailRef = useRef<ReadyMaterial | null>(null);
-  readyDetailRef.current = readyDetail;
-
   const currentStatus = (detail && materialKey(detail) === selectedKey ? detail.status : selectedMaterial?.status) ?? null;
 
-  useEffect(() => {
-    if (!selectedKey || !selectedTicker || !selectedAccession) {
-      setDetail(null);
-      setSnapshot(null);
-      setMdPage(null);
-      setTablesList([]);
-      setLoadedTable(null);
-      return;
-    }
-    setActionNote("");
+  const requestKey = selectedKey + ":" + refresh;
+  const [lastRequest, setLastRequest] = useState(requestKey);
+  if (lastRequest !== requestKey) {
+    setLastRequest(requestKey);
     setDetail(null);
     setSnapshot(null);
-    setMdPage(null);
-    setMdLoading(false);
-    setActiveAnchor("");
-    setTablesList([]);
-    setTablesCursor(null);
-    setSelectedTableId("");
-    setTableQuery("");
-    setLoadedTable(null);
-    const c = new AbortController();
-    materialRequest.current = c;
+    setError("");
+    setActionNote("");
+    setTab("markdown");
+    setDetails(false);
+  }
 
+  useEffect(() => {
+    if (!selectedTicker || !selectedAccession) return;
+    const c = new AbortController();
+    selectionRequest.current = c;
     void adminApi<MaterialState>(`library/materials/${selectedTicker}/${selectedAccession}`, { signal: c.signal })
       .then(d => {
         if (!c.signal.aborted) setDetail(d);
@@ -265,7 +178,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
       .catch(e => { if (!c.signal.aborted) fail(e); });
 
     return () => c.abort();
-  }, [selectedKey, selectedTicker, selectedAccession, fail]);
+  }, [selectedTicker, selectedAccession, fail, refresh]);
 
   useEffect(() => {
     if (!selectedKey || !selectedTicker || !selectedAccession || currentStatus !== "preparing") return;
@@ -288,31 +201,16 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
   }, [selectedKey, selectedTicker, selectedAccession, currentStatus, visible]);
 
   useEffect(() => {
-    const current = readyDetailRef.current;
-    if (!readyKey || !readyVersion || !current) return;
+    if (!readyKey || !readyVersion) return;
     const c = new AbortController();
-    const { ticker, accession } = current.filing;
-    const anchor = source && accession === initialAccession ? baseSourceId(source) : undefined;
-    void adminApi<MaterialSnapshot>(`library/materials/${ticker}/${accession}/index?version=${encodeURIComponent(readyVersion)}`, { signal: c.signal })
-      .then(idx => {
-        if (c.signal.aborted) return;
-        setSnapshot(idx);
-        if (anchor && idx.tables.some(t => t.tableId === anchor)) {
-          setTab("tables");
-          setSelectedTableId(anchor);
-        } else void loadMarkdown(current, c.signal, undefined, anchor);
-      })
-      .catch(e => { if (!c.signal.aborted) fail(e); });
-    void loadTables(current, "", "", c.signal);
+    const path = `library/materials/${selectedTicker}/${selectedAccession}/index?version=${encodeURIComponent(readyVersion)}`;
+    void adminApi<MaterialSnapshot>(path, { signal: c.signal }).then(index => {
+      if (c.signal.aborted) return;
+      setSnapshot(index);
+      if (selectedAccession === accession && source && index.tables.some(t => t.tableId === source.split("#")[0])) setTab("tables");
+    }).catch(e => { if (!c.signal.aborted) fail(e); });
     return () => c.abort();
-  }, [readyKey, readyVersion, fail, loadMarkdown, loadTables, source, initialAccession]);
-
-  useEffect(() => {
-    if (!detail || detail.status !== "ready" || materialKey(detail) !== selectedKey || !selectedTableId || tab !== "tables") return;
-    const controller = new AbortController();
-    void loadTableDetail(detail, selectedTableId, controller.signal);
-    return () => controller.abort();
-  }, [detail, selectedKey, selectedTableId, tab, loadTableDetail]);
+  }, [readyKey, readyVersion, selectedTicker, selectedAccession, fail, source, accession]);
 
   useEffect(() => {
     if (!selectedTicker || !selectedAccession || !visible.current) return;
@@ -333,7 +231,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
         { method: "POST" },
       );
       setActionNote(`已触发 ${upper} 财报 L1 拉取与提取（${res.requested.length} 份）。`);
-      setSelection({ ticker: upper, accession: res.requested[0]?.accession ?? "" });
+      setSelection(res.requested[0]?.accession ?? "");
       void fetchMaterials();
     } catch (e) {
       fail(e);
@@ -346,6 +244,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
     if (!selectedMaterial) return;
     const { ticker, accession } = selectedMaterial.filing;
     const key = materialKey(selectedMaterial);
+    const signal = selectionRequest.current?.signal;
     setActionBusy(true);
     setActionNote("");
     try {
@@ -356,10 +255,12 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
         method: "POST",
         body: JSON.stringify(body),
       });
+      if (signal?.aborted) return;
       setDetail(next);
       setMaterials(prev => prev ? prev.map(m => materialKey(m) === key ? stripStateFiles(next) : m) : prev);
       setActionNote(retryFailedSources ? "已安排重试失败文件。" : "已安排重新整理材料。");
-      void adminApi<MaterialState>(`library/materials/${ticker}/${accession}`).then(d => {
+      void adminApi<MaterialState>(`library/materials/${ticker}/${accession}`, { signal }).then(d => {
+        if (signal?.aborted) return;
         setDetail(d);
         setMaterials(prev => prev ? prev.map(m => materialKey(m) === key ? stripStateFiles(d) : m) : prev);
       }).catch(() => { /* poll will refresh */ });
@@ -375,6 +276,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
     if (!selectedMaterial) return;
     const { ticker, accession } = selectedMaterial.filing;
     const key = materialKey(selectedMaterial);
+    const signal = selectionRequest.current?.signal;
     setActionBusy(true);
     setActionNote("");
     try {
@@ -382,8 +284,10 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
         method: "POST",
         body: JSON.stringify({ requestId: crypto.randomUUID(), retryFailedSources: false }),
       });
+      if (signal?.aborted) return;
       setActionNote("已安排分批整理。");
-      void adminApi<MaterialState>(`library/materials/${ticker}/${accession}`).then(d => {
+      void adminApi<MaterialState>(`library/materials/${ticker}/${accession}`, { signal }).then(d => {
+        if (signal?.aborted) return;
         setDetail(d);
         setMaterials(prev => prev ? prev.map(m => materialKey(m) === key ? stripStateFiles(d) : m) : prev);
       }).catch(() => { /* poll will refresh */ });
@@ -397,34 +301,9 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
 
   const hasSelectedDetail = detail !== null && materialKey(detail) === selectedKey;
   const currentMaterial = hasSelectedDetail ? detail : selectedMaterial;
-  const reportPage = hasSelectedDetail ? mdPage : null;
-  const currentSnapshot = hasSelectedDetail ? snapshot : null;
-  const tableDetail = hasSelectedDetail && detail.status === "ready"
-    && loadedTable?.ref.version === detail.ref.version && loadedTable.table.tableId === selectedTableId
-    ? loadedTable : null;
-  const copiedCsv = tableDetail !== null && copiedTable === tableDetail;
-
-  const groupedToc = useMemo(() => {
-    const items = currentSnapshot?.toc ?? [];
-    const groups: Array<{ kind: "primary" | "exhibit" | "technical"; items: typeof items }> = [
-      { kind: "primary", items: [] },
-      { kind: "exhibit", items: [] },
-      { kind: "technical", items: [] },
-    ];
-    for (const item of items) {
-      const kind = item.kind ?? (item.title === "Technical & Submission Originals" ? "technical" : "primary");
-      groups.find(g => g.kind === kind)!.items.push(item);
-    }
-    return groups.filter(g => g.items.length > 0);
-  }, [currentSnapshot?.toc]);
-
-  function copyCsv() {
-    if (!tableDetail?.csv) return;
-    void navigator.clipboard?.writeText(tableDetail.csv).then(() => {
-      setCopiedTable(tableDetail);
-      setTimeout(() => setCopiedTable(copied => copied === tableDetail ? null : copied), 1500);
-    });
-  }
+  const index = readyDetail && snapshot?.ref.version === readyVersion && snapshot.ref.accession === selectedAccession ? snapshot : null;
+  const filing = currentMaterial?.filing;
+  const coverage = index?.coverage;
 
   const renderExtractionTodo = (material: Exclude<MaterialState, { status: "ready" }>, notice?: string) => {
     const files: MaterialExtractFile[] = Array.isArray(material.files) ? material.files : [];
@@ -494,214 +373,82 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
     );
   };
 
+  const stats: [string, string, InspectionTab][] = coverage && index ? [
+    ["文档", `${coverage.archivedDocuments} / ${coverage.expectedDocuments}`, "coverage"],
+    ["保留内容块", `${coverage.retainedBlocks} / ${coverage.sourceBlocks}`, "blocks"],
+    ["重复块", String(coverage.duplicates.length), "duplicates"],
+    ["CSV 校验", `${coverage.checkedCells.toLocaleString()} / ${coverage.tableCells.toLocaleString()}`, "tables"],
+    ["正文总长", `${index.markdown.chars.toLocaleString()} 字`, "markdown"],
+  ] : [];
+
+  const refreshButton = <button aria-label="刷新" title="刷新" onClick={() => { setMore(false); setRefresh(n => n + 1); }}><RefreshCw size={15}/></button>;
+  const sec = filing?.documentUrl && <a href={filing.documentUrl} target="_blank" rel="noreferrer">SEC 原文 <ArrowUpRight size={14}/></a>;
   return (
-    <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[15rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:gap-x-6">
-      <nav aria-label="财报文件" className="min-w-0 pb-3 lg:sticky lg:top-6 lg:row-span-2 lg:pr-4 lg:pb-0">
-        <ul ref={filingListRef} className="flex gap-1 overflow-x-auto p-1 lg:max-h-[calc(100dvh-6rem)] lg:flex-col lg:overflow-y-auto">
-          {reports.map(({ filing }) => {
-            const active = filing.accession === selectedAccession;
-            return (
-              <li key={filing.accession} className="shrink-0">
-                <Button
-                  type="button"
-                  variant={active ? "secondary" : "ghost"}
-                  aria-current={active ? "true" : undefined}
-                  onClick={() => setSelection({ ticker, accession: filing.accession })}
-                  className="h-auto min-h-12 w-full flex-col items-start gap-1 px-2 py-2 text-left"
-                >
-                  <span>{filing.form} · {filing.filedAt || filing.reportDate}</span>
-                  <span className="font-mono text-xs text-muted-foreground">{filing.accession}</span>
-                </Button>
-              </li>
-            );
-          })}
+    <div className="l1" data-list={listOpen ?? "auto"}>
+      {listOpen && <button className="l1-backdrop" aria-label="关闭申报列表" onClick={() => setListOpen(false)}/>}
+      <nav className="l1-filings" aria-label="财报文件">
+        <div className="l1-row">
+          <strong>申报文件</strong><small>{reports.length}</small>
+          <button className="l1-end" aria-label="收起申报列表" onClick={() => setListOpen(false)}><PanelLeftClose size={16}/></button>
+        </div>
+        <label className="l1-search"><Search size={15}/><input type="search" aria-label="查找申报文件" placeholder="类型、日期或编号" value={query} onChange={e => setQuery(e.target.value)}/></label>
+        <label className="l1-filter"><input type="checkbox" checked={blockedOnly} onChange={e => setBlockedOnly(e.target.checked)}/>仅显示阻塞<small className="l1-end">{materials?.filter(m => m.status === "blocked").length}</small></label>
+        <ul ref={filingListRef}>
+          {reports.map(({ filing: report, status }) => (
+            <li key={report.accession}>
+              <button aria-current={selectedAccession === report.accession} onClick={() => {
+                setSelection(report.accession);
+                if (window.matchMedia("(max-width: 1100px)").matches) setListOpen(false);
+              }}>
+                <span>{report.form} · {report.filedAt || report.reportDate}</span>
+                {status !== "ready" && <small className={`fm2-badge ${status}`}>{STATUS_LABEL[status]}</small>}
+                <code>{report.accession}</code>
+              </button>
+            </li>
+          ))}
         </ul>
-        {!reports.length && <p className="px-2 text-sm text-muted-foreground">{materials ? "暂无财报" : "加载中…"}</p>}
       </nav>
-      <div className="flex min-w-0 flex-wrap items-center gap-3 lg:col-start-2">
-        <Button type="button" variant={blockedOnly ? "secondary" : "ghost"} aria-pressed={blockedOnly} onClick={() => setBlockedOnly(v => !v)}>仅显示阻塞</Button>
-        <Button type="button" variant="ghost" onClick={() => setRefresh(n => n + 1)}>刷新</Button>
-        <Button type="button" variant="outline" disabled={actionBusy} onClick={() => void syncCompany(ticker)}>拉取材料</Button>
-        {error && <p className="basis-full" role="alert">{error}</p>}
-      </div>
-      <section className="ra-detail lg:col-start-2 xl:data-[reader=markdown]:overflow-visible!" data-reader={tab} aria-label="财报原始材料检查区">
-        {!currentMaterial ? (
-          <p className="bs-empty">{materials ? "没有符合筛选条件的财报。" : "正在加载财报…"}</p>
-        ) : (
-          <>
-            <div className="fm2-head">
-              <div className="fm2-title">
-                <h2>{currentMaterial.filing.ticker} · {currentMaterial.filing.companyName}</h2>
-                <span className={`fm2-badge ${currentMaterial.status}`}>{STATUS_LABEL[currentMaterial.status]}</span>
-              </div>
-              <div className="fm2-meta">
-                <span>报告期：<strong>{currentMaterial.filing.reportDate || "—"}</strong></span>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-2" role="group" aria-label="视图">
-              <Button variant={tab === "markdown" ? "secondary" : "ghost"} aria-pressed={tab === "markdown"} onClick={() => setTab("markdown")}>原文 Markdown</Button>
-              <Button variant={tab === "tables" ? "secondary" : "ghost"} aria-pressed={tab === "tables"} onClick={() => setTab("tables")}>数据表格</Button>
-            </div>
-
-            {actionNote && <div className="fm2-badge ready">{actionNote}</div>}
-
-            {tab === "markdown" && (
-              <div className="fm2-panel xl:overflow-visible!">
-                {currentMaterial.status !== "ready" ? (
-                  renderExtractionTodo(currentMaterial)
-                ) : (
-                  <>
-                    {currentSnapshot && (
-                      <div className="fm2-bar">
-                        <div className="fm2-meta">
-                          <span>文档 {currentSnapshot.coverage.archivedDocuments}/{currentSnapshot.coverage.expectedDocuments}</span>
-                          <span title="同一内容只保留一份。左侧为整理后保留的内容片段，右侧为整理前的片段总数。">内容片段（保留 / 原始） {currentSnapshot.coverage.retainedBlocks}/{currentSnapshot.coverage.sourceBlocks}</span>
-                          <span>表格单元格 {currentSnapshot.coverage.checkedCells}/{currentSnapshot.coverage.tableCells}</span>
-                          <span>正文总长 {formatChars(currentSnapshot.markdown.chars)}</span>
-                          {activeAnchor && <span>当前定位：<code>{activeAnchor}</code></span>}
-                        </div>
-                        <div className="fm2-actions">
-                          {activeAnchor && (
-                            <button type="button" className="fm2-btn" onClick={() => {
-                              const signal = materialRequest.current?.signal;
-                              if (signal) void loadMarkdown(currentMaterial, signal, undefined, undefined, true);
-                            }}>回到开头</button>
-                          )}
-                          <button type="button" className="fm2-btn" disabled={actionBusy} onClick={() => void triggerPrepare(false)}>重新整理 L1</button>
-                        </div>
-                      </div>
-                    )}
-                    <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_12rem]">
-                      <aside aria-label="Markdown 目录" className="min-w-0 xl:sticky xl:top-6 xl:col-start-2 xl:row-start-1">
-                        <details open className="min-w-0">
-                          <summary className="cursor-pointer text-sm font-semibold">原文目录</summary>
-                          <div className="mt-2 flex max-h-56 flex-col gap-2 overflow-y-auto overscroll-contain xl:max-h-[calc(100dvh-7rem)]">
-                            <div ref={setOutline} />
-                            <details open className="min-w-0"><summary className="cursor-pointer px-2 text-sm text-muted-foreground">完整文档索引</summary>
-                              {groupedToc.map(group => (
-                                <div key={group.kind}>
-                                  <div className="fm2-toc-group">{TOC_GROUP_LABEL[group.kind]}</div>
-                                  {group.items.map(item => (
-                                    <button
-                                      key={item.anchor}
-                                      type="button"
-                                      className="fm2-toc-btn"
-                                      aria-pressed={activeAnchor === item.anchor}
-                                      onClick={() => {
-                                        const signal = materialRequest.current?.signal;
-                                        if (signal) void loadMarkdown(currentMaterial, signal, undefined, item.anchor, true);
-                                      }}
-                                    >
-                                      <div>{item.title}</div>
-                                      <small>{formatChars(item.chars)}</small>
-                                    </button>
-                                  ))}
-                                </div>
-                              ))}
-                            </details>
-                          </div>
-                        </details>
-                      </aside>
-                      <div ref={mdScrollRef} className="fm2-content fm2-report-scroll min-w-0 xl:col-start-1 xl:row-start-1">
-                        {reportPage?.text ? (
-                          <Suspense fallback={<p className="bs-empty" role="status">正在加载报告…</p>}>
-                            <FilingMarkdown text={reportPage.text} outline={outline} />
-                          </Suspense>
-                        ) : (
-                          <p className="bs-empty" role="status">{mdLoading || !hasSelectedDetail ? "正在加载报告…" : "暂无报告内容"}</p>
-                        )}
-                        {reportPage?.nextCursor && (
-                          <button type="button" className="fm2-btn" disabled={mdLoading} onClick={() => {
-                            const signal = materialRequest.current?.signal;
-                            if (signal) void loadMarkdown(currentMaterial, signal, reportPage.nextCursor!);
-                          }}>
-                            {mdLoading ? "加载中…" : "加载下一段"}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-
-            {tab === "tables" && (
-              <div className="fm2-panel">
-                {currentMaterial.status !== "ready" ? (
-                  renderExtractionTodo(currentMaterial)
-                ) : (
-                  <div className="flex min-w-0 flex-col gap-4">
-                    <details className="min-w-0" aria-label="表格列表" open><summary>表格列表</summary>
-                      <form onSubmit={e => { e.preventDefault(); void loadTables(currentMaterial, tableQuery, "", materialRequest.current?.signal); }} style={{ marginBottom: 8 }}>
-                        <input
-                          aria-label="筛选表格名称"
-                          placeholder="筛选表名/关键字，回车搜索"
-                          value={tableQuery}
-                          onChange={e => setTableQuery(e.target.value)}
-                          style={{ width: "100%", padding: "5px 8px", border: "1px solid var(--line)", borderRadius: 6, background: "transparent", color: "var(--ink)", fontSize: 12 }}
-                        />
-                      </form>
-                      {tablesList.map(t => (
-                        <button key={t.tableId} type="button" className="fm2-toc-btn" aria-pressed={selectedTableId === t.tableId} onClick={() => setSelectedTableId(t.tableId)}>
-                          <div>{t.title}</div>
-                          <small style={{ color: "var(--ink-muted)" }}>{t.table.rows.length} 行 · {t.table.columns.length} 列</small>
-                        </button>
-                      ))}
-                      {tablesCursor && (
-                        <button type="button" className="fm2-btn" style={{ width: "100%", marginTop: 8 }} onClick={() => void loadTables(currentMaterial, tableQuery, tablesCursor, materialRequest.current?.signal)}>
-                          加载更多表格
-                        </button>
-                      )}
-                    </details>
-                    <div className="fm2-content">
-                      {!tableDetail ? (
-                        <p className="bs-empty" role="status">{tablesList.length ? "加载表格内容中…" : "未提取到匹配表格"}</p>
-                      ) : (
-                        <>
-                          <div className="fm2-bar">
-                            <div>
-                              <strong>{tableDetail.table.title}</strong>
-                              {tableDetail.table.table.unit && <span className="fm2-meta">单位：{tableDetail.table.table.unit}</span>}
-                            </div>
-                            <div className="fm2-actions">
-                              <button type="button" className="fm2-btn" onClick={copyCsv}>
-                                {copiedCsv ? <Check size={18} strokeWidth={1.5} /> : <Copy size={18} strokeWidth={1.5} />}
-                                {copiedCsv ? "已复制 CSV" : "复制 CSV"}
-                              </button>
-                            </div>
-                          </div>
-                          {tableDetail.table.description && (
-                            <p className="fm2-meta" style={{ marginTop: 0 }}>
-                              {tableDetail.table.description}
-                            </p>
-                          )}
-                          <div className="min-w-0">
-                            <Table className="min-w-max tabular-nums">
-                              <TableHeader>
-                                <TableRow>
-                                  {tableDetail.columns.map((col, idx) => <TableHead key={idx}>{col}</TableHead>)}
-                                </TableRow>
-                              </TableHeader>
-                              <TableBody>
-                                {tableDetail.table.table.rows.map((row, rIdx) => (
-                                  <TableRow key={rIdx}>
-                                    <TableCell><strong>{row.label}</strong></TableCell>
-                                    {row.cells.map((cell, cIdx) => <TableCell key={cIdx}>{cell.text}</TableCell>)}
-                                  </TableRow>
-                                ))}
-                              </TableBody>
-                            </Table>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </>
-        )}
+      <section className="l1-main" aria-label="财报原始材料检查区">
+        <div className="l1-row l1-header">
+          <AdminSidebarToggle mobileOnly/>
+          <button className="l1-expand" aria-label="展开申报列表" onClick={() => setListOpen(true)}>
+            <FolderOpen className="l1-phone" size={16}/><PanelLeftOpen className="l1-wide" size={16}/>
+          </button>
+          <h1>{ticker} {filing && <><span>{filing.companyName}</span> · {filing.form}</>}</h1>
+          {filing && currentMaterial && <>
+            <time title="报告期">{filing.reportDate || filing.filedAt}</time>
+            <Popover open={details} onOpenChange={setDetails}>
+              <PopoverTrigger asChild>
+                <button className={`fm2-badge ${currentMaterial.status}`} aria-label={`${STATUS_LABEL[currentMaterial.status]}，处理详情`}>
+                  {currentMaterial.status === "ready" && <CircleCheck size={15}/>}
+                  <span>{STATUS_LABEL[currentMaterial.status]}</span><span className="l1-hint">处理详情</span><ChevronDown size={14}/>
+                </button>
+              </PopoverTrigger>
+              <PopoverContent className="l1-popover">
+                <strong>{filing.companyName} · {filing.form}</strong>
+                <span>提交日 {filing.filedAt}　报告期 {filing.reportDate || "—"}</span><code>{filing.accession}</code>
+                {stats.map(([label, value, target]) => <button key={label} onClick={() => { setTab(target); setDetails(false); }}>{label}<strong>{value}</strong></button>)}
+                {index && <small>filing.md · UTF-8 · {index.markdown.bytes.toLocaleString()} 字节</small>}
+              </PopoverContent>
+            </Popover>
+          </>}
+          <div className="l1-end l1-wide">{sec}{refreshButton}</div>
+          <Popover open={more} onOpenChange={setMore}>
+            <PopoverTrigger asChild><button aria-label="更多操作"><Ellipsis size={17}/></button></PopoverTrigger>
+            <PopoverContent align="end" className="l1-popover l1-menu">
+              <div className="l1-phone">{sec}{refreshButton}</div>
+              <button disabled={actionBusy} onClick={() => { setMore(false); void syncCompany(ticker); }}><CloudDownload size={15}/>拉取材料</button>
+              {currentMaterial?.status === "ready" && <button disabled={actionBusy} onClick={() => { setMore(false); void triggerPrepare(false); }}><RotateCw size={15}/>重新整理 L1</button>}
+            </PopoverContent>
+          </Popover>
+        </div>
+        {error && <p role="alert">{error}</p>}
+        {actionNote && <p role="status">{actionNote}</p>}
+        {!currentMaterial ? <p>{materials ? "没有符合筛选条件的财报。" : "正在加载财报…"}</p>
+          : currentMaterial.status !== "ready" ? renderExtractionTodo(currentMaterial)
+          : index ? <FilingInspector key={`${selectedKey}:${readyVersion}`} snapshot={index} source={selectedAccession === accession ? source?.split("#")[0] : undefined}
+              tab={tab} setTab={setTab} onError={fail}/>
+          : !error && <p role="status">正在读取材料索引…</p>}
       </section>
     </div>
   );
