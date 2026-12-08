@@ -220,7 +220,7 @@ body:has(.l1) .l1-scrolling.l1-scrolling {
   background: var(--selected);
   font-weight: 550;
 }
-.l1 :is(input:not([type="checkbox"]), select, .l1-search) {
+.l1 :is(.l1-tools, .l1-rail) > input, .l1 select {
   min-width: 0;
   background: var(--canvas);
   color: var(--ink);
@@ -231,8 +231,7 @@ body:has(.l1) .l1-scrolling.l1-scrolling {
   height: 30px;
   text-overflow: ellipsis;
 }
-.l1 .l1-search { display: flex; align-items: center; gap: 6px; height: 34px; }
-.l1 .l1-search input[type="search"] { border: none; padding: 0; width: 100%; }
+.l1-filings .ra-search { flex: none; height: 32px; border-color: var(--line); }
 .l1 small, .l1-header time, .l1-header h1 span, .l1-hint, .l1-filter { color: var(--ink-muted); font-size: 12px; font-weight: 400; }
 .l1-row, .l1-wide, .l1-filter, .l1-links, .l1-tools, .l1-tabs, .l1-modes { display: flex; align-items: center; gap: 7px; }
 .l1-row { flex: none; height: 45px; }

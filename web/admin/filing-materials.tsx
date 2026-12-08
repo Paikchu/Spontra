@@ -391,7 +391,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, ticker, acces
           <strong>申报文件</strong><small>{reports.length}</small>
           <button className="l1-end" aria-label="收起申报列表" onClick={() => setListOpen(false)}><PanelLeftClose size={16}/></button>
         </div>
-        <label className="l1-search"><Search size={15}/><input type="search" aria-label="查找申报文件" placeholder="类型、日期或编号" value={query} onChange={e => setQuery(e.target.value)}/></label>
+        <label className="ra-search"><Search size={15}/><input type="search" aria-label="查找申报文件" placeholder="类型、日期或编号" value={query} onChange={e => setQuery(e.target.value)}/></label>
         <label className="l1-filter"><input type="checkbox" checked={blockedOnly} onChange={e => setBlockedOnly(e.target.checked)}/>仅显示阻塞<small className="l1-end">{materials?.filter(m => m.status === "blocked").length}</small></label>
         <ul ref={filingListRef}>
           {reports.map(({ filing: report, status }) => (
