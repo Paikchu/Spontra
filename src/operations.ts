@@ -48,7 +48,7 @@ export type AiWorkflowBinding<P> = {
 };
 
 /** The slice of the Workers AI binding the tags use. */
-export type TagEmbedder = { run(model: string, input: { text: string[] } | { messages: Array<{ role: string; content: string | Array<{ type: string; text?: string; image_url?: { url: string } }> }>; max_tokens?: number; response_format?: { type: string } }): Promise<unknown> };
+export type TagEmbedder = { run(model: string, input: { text: string[] }): Promise<unknown> };
 /** The slice of a Vectorize index the tags use. */
 export type TagIndex = {
   upsert(vectors: Array<{ id: string; values: number[]; namespace?: string; metadata?: Record<string, string> }>): Promise<unknown>;

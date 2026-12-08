@@ -1,13 +1,22 @@
 import { Buffer } from "node:buffer";
+import OpenAI from "openai";
+import type { ChatCompletion, ChatCompletionContentPart, ChatCompletionCreateParamsNonStreaming } from "openai/resources/chat/completions";
 import { z } from "zod";
+import { effectiveProviderFor, modelFor, reasoningFor, type ReasoningEffort } from "../../ai/config.ts";
+import { reasoningEffort } from "../../ai/pi/reasoning.ts";
+import {
+  catalogSupportsVision,
+  clampEffortToSupported,
+  resolveModelTarget,
+  type ResolvedModelTarget,
+} from "../../ai/providers/index.ts";
+import { aiUsageFromMetrics, recordAiUsage } from "../../ai/runs/usage.ts";
 import type { MaterialFiling, MaterialSource, ParsedMaterialDocument } from "./contract.ts";
 import { MATERIAL_PARSER_VERSION, createMaterialTable, documentCoverage, materialBlock, parseMaterialHtml, parseMaterialText, tableMarkdown, verifyTableCsv } from "./runtime.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { materialDigest } from "./store.ts";
 import { verifyMaterialHtmlCoverage } from "./coverage.ts";
 
-export const MATERIAL_VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it";
-const VISION_MODEL = MATERIAL_VISION_MODEL;
 const PDF_PAGE_VERSION = "pdf-pages.v1";
 const nullableString = z.string().nullable().optional().transform(value => value ?? "");
 const rowSchema = z.object({ label: nullableString, cells: z.array(nullableString) });
@@ -26,28 +35,118 @@ const imageSchema = z.object({
   })).optional().default([]),
 });
 const reviewSchema = z.object({ complete: z.boolean(), tableCount: z.number().int().nonnegative(), issues: z.array(nullableString).optional().default([]) });
-const responseSchema = z.union([
-  z.object({ response: z.string() }),
-  z.object({ choices: z.array(z.object({ message: z.object({ content: z.string() }) })) }),
-]);
+const responseSchema = z.object({ choices: z.array(z.object({ message: z.object({ content: z.string() }) })) });
 
 const jsonObject = (response: unknown): unknown => {
   const result = responseSchema.parse(response);
-  const text = "response" in result ? result.response : result.choices[0]?.message.content ?? "";
+  const text = result.choices[0]?.message.content ?? "";
   return JSON.parse(text.replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, ""));
 };
 
-async function vision(env: AnalysisEnv, image: string, prompt: string, payload: unknown, receiptBase: string, fallbackBase?: string): Promise<unknown> {
-  const digest = await materialDigest(JSON.stringify({ model: VISION_MODEL, prompt, payload, image: await materialDigest(image) }));
+export type MaterialVisionTarget = { target: ResolvedModelTarget; effort: ReasoningEffort | null };
+
+/** Resolves the configured external provider, model, and effort for SEC source image/PDF vision parsing. */
+export function resolveMaterialVisionTarget(env: AnalysisEnv): MaterialVisionTarget {
+  const providerId = effectiveProviderFor(env, "filing-material-vision");
+  const model = modelFor(env, "filing-material-vision");
+  const target = resolveModelTarget(env, model, { providerId });
+  if (!catalogSupportsVision(target.modelId, target.thinkingProtocol)) {
+    throw new Error(`MATERIAL_VISION_MODEL_UNSUPPORTED:${target.modelId}`);
+  }
+  const requested = reasoningFor(env, "filing-material-vision");
+  const effort: ReasoningEffort | null = target.fixedThinkingLevel
+    ? (target.fixedThinkingLevel as ReasoningEffort)
+    : !target.supportedEfforts.length
+      ? null
+      : requested === "off"
+        ? (target.supportedEfforts.includes("off") ? "off" : null)
+        : (clampEffortToSupported(requested, target.supportedEfforts) ?? target.defaultEffort ?? (reasoningEffort(target.modelId, requested) as ReasoningEffort));
+  return { target, effort };
+}
+
+async function vision(
+  env: AnalysisEnv,
+  filing: MaterialFiling,
+  stage: "transcribe" | "review",
+  image: string,
+  prompt: string,
+  payload: unknown,
+  receiptBase: string,
+  fallbackBase?: string,
+): Promise<unknown> {
+  const resolved = resolveMaterialVisionTarget(env);
+  const imageDigest = await materialDigest(image);
+  const digest = await materialDigest(JSON.stringify({
+    provider: resolved.target.providerId,
+    model: resolved.target.modelId,
+    effort: resolved.effort ?? "off",
+    prompt,
+    payload,
+    image: imageDigest,
+  }));
   const key = `${receiptBase}/${digest}.json`;
   const cached = await env.SEC_FILINGS.get(key) ?? (fallbackBase ? await env.SEC_FILINGS.get(`${fallbackBase}/${digest}.json`) : null);
   if (cached) return jsonObject(JSON.parse(await cached.text()));
-  if (!env.AI) throw new Error("MATERIAL_VISION_UNAVAILABLE");
-  const response = await env.AI.run(VISION_MODEL, {
-    messages: [{ role: "system", content: prompt }, { role: "user", content: [
-      { type: "image_url", image_url: { url: image } }, { type: "text", text: JSON.stringify(payload) },
-    ] }], response_format: { type: "json_object" }, max_tokens: 16000,
+
+  if (!resolved.target.apiKey || !resolved.target.modelId) {
+    throw new Error(`MATERIAL_VISION_UNAVAILABLE:${resolved.target.providerName}`);
+  }
+  const started = Date.now();
+  const gatedFetch = env.MODEL_REQUEST_GATE
+    ? async (input: RequestInfo | URL, init?: RequestInit) => { await env.MODEL_REQUEST_GATE!(); return fetch(input, init); }
+    : undefined;
+  const client = new OpenAI({
+    apiKey: resolved.target.apiKey,
+    baseURL: resolved.target.baseUrl,
+    maxRetries: 2,
+    timeout: 5 * 60_000,
+    ...(resolved.target.headers ? { defaultHeaders: resolved.target.headers } : {}),
+    ...(gatedFetch ? { fetch: gatedFetch } : {}),
   });
+  const content: ChatCompletionContentPart[] = [
+    { type: "image_url", image_url: { url: image } },
+    { type: "text", text: JSON.stringify(payload) },
+  ];
+  const isDeepseek = resolved.target.thinkingProtocol === "deepseek";
+  const isOpenrouter = resolved.target.thinkingProtocol === "openrouter";
+  const maxTokens = 32_000;
+  const body: Record<string, unknown> = {
+    model: resolved.target.modelId,
+    messages: [{ role: "system", content: prompt }, { role: "user", content }],
+    ...(resolved.target.supportsJsonObjectResponseFormat ? { response_format: { type: "json_object" } } : {}),
+    ...(isOpenrouter || isDeepseek ? { max_tokens: maxTokens } : { max_completion_tokens: maxTokens }),
+  };
+  if (resolved.target.supportedEfforts.length > 0) {
+    if (isOpenrouter) {
+      body.reasoning = { effort: !resolved.effort || resolved.effort === "off" ? "none" : resolved.effort };
+    } else if (isDeepseek) {
+      const disableThinking = !resolved.effort || resolved.effort === "off";
+      body.thinking = { type: disableThinking ? "disabled" : "enabled" };
+      if (!disableThinking) body.reasoning_effort = resolved.effort;
+    } else if (resolved.effort && resolved.effort !== "off") {
+      body.reasoning_effort = reasoningEffort(resolved.target.modelId, resolved.effort) as ChatCompletionCreateParamsNonStreaming["reasoning_effort"];
+    }
+  }
+  let response: unknown;
+  let usage: ChatCompletion["usage"], finishReason: string | null = null, callError: string | undefined;
+  try {
+    response = await client.chat.completions.create(body as unknown as ChatCompletionCreateParamsNonStreaming);
+    const completion = response as ChatCompletion;
+    usage = completion.usage;
+    finishReason = completion.choices[0]?.finish_reason ?? null;
+  } catch (caught) {
+    callError = caught instanceof Error ? caught.message.slice(0, 200) : String(caught);
+    throw caught;
+  } finally {
+    await recordAiUsage(
+      env,
+      aiUsageFromMetrics(
+        { stage: `filing-material-vision:${stage}`, model: resolved.target.modelId, reasoning: resolved.effort ?? "off", finishReason, usage, ...(callError ? { error: callError } : {}) },
+        { at: new Date(started).toISOString(), durationMs: Date.now() - started, provider: resolved.target.providerId, kind: "filing-material", ticker: filing.ticker },
+      ),
+    );
+  }
+
   // Retain the provider response before JSON/schema validation, including representational failures.
   await env.SEC_FILINGS.put(key, JSON.stringify(response), { httpMetadata: { contentType: "application/json" }, onlyIf: { etagDoesNotMatch: "*" } });
   return jsonObject(response);
@@ -59,8 +158,8 @@ const REVIEW = `Compare the attached original SEC image with the proposed transc
 async function parseImage(env: AnalysisEnv, filing: MaterialFiling, source: MaterialSource, image: string, page: number | null = null, attempt = "original", fallbackAttempt?: string): Promise<ParsedMaterialDocument> {
   const receiptBase = `sec-materials/vision-receipts/v1/${source.id}/${source.sha256}/${page ?? "image"}/${await materialDigest(attempt)}`;
   const fallbackBase = fallbackAttempt ? `sec-materials/vision-receipts/v1/${source.id}/${source.sha256}/${page ?? "image"}/${await materialDigest(fallbackAttempt)}` : undefined;
-  const answer = imageSchema.parse(await vision(env, image, TRANSCRIBE, { source: source.url, page }, receiptBase, fallbackBase));
-  const review = reviewSchema.parse(await vision(env, image, REVIEW, answer, receiptBase, fallbackBase));
+  const answer = imageSchema.parse(await vision(env, filing, "transcribe", image, TRANSCRIBE, { source: source.url, page }, receiptBase, fallbackBase));
+  const review = reviewSchema.parse(await vision(env, filing, "review", image, REVIEW, answer, receiptBase, fallbackBase));
   const coverage = documentCoverage(source);
   coverage.sourceImages = 1;
   coverage.retainedImages = 1;

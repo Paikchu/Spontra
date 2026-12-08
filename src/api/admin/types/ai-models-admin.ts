@@ -45,6 +45,7 @@ export type AiModelOption = {
   defaultEffort: AiEffort | null;
   effortSource: EffortSource;
   isActiveProvider: boolean;
+  supportsVision: boolean;
 };
 
 export type AiProviderUpdateInput = {
@@ -77,6 +78,8 @@ export type AiToolModelRow = {
   model: string | null;
   effort: AiEffort | null;
   supportedEfforts: AiEffort[];
+  requiresVision: boolean;
+  allowedModelOptions?: AiModelOption[];
   updatedAt: string | null;
 };
 

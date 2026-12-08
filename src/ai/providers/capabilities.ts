@@ -8,6 +8,7 @@ import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { AI_EFFORTS, type AiEffort } from "../models.ts";
 import {
   clampEffortToSupported,
+  DEEPSEEK_VISION_MODEL,
   normalizeEfforts,
   type ModelReasoningCapabilities,
   type ProviderProtocol,
@@ -22,6 +23,7 @@ const OPENROUTER_MANDATORY_EFFORTS: readonly AiEffort[] = ["low", "medium", "hig
 type CatalogEntry = {
   id: string;
   reasoning: boolean;
+  supportsImage: boolean;
   map?: ThinkingLevelMap;
 };
 
@@ -43,6 +45,7 @@ function catalogEntries(): CatalogEntry[] {
   catalogCache = all.map((model) => ({
     id: model.id,
     reasoning: Boolean(model.reasoning),
+    supportsImage: Array.isArray(model.input) && model.input.includes("image"),
     ...(model.thinkingLevelMap ? { map: model.thinkingLevelMap } : {}),
   }));
   return catalogCache;
@@ -104,6 +107,20 @@ function pickDefaultEffort(supported: readonly AiEffort[], preferred?: AiEffort 
   if (!supported.length) return null;
   if (preferred && supported.includes(preferred)) return preferred;
   return clampEffortToSupported("high", supported) ?? supported[0] ?? null;
+}
+
+/** Returns whether a model supports image/vision inputs based on bundled Pi catalogs and provider rules. */
+export function catalogSupportsVision(modelId: string, protocol?: ProviderProtocol): boolean {
+  const normalized = modelId.trim().toLowerCase();
+  if (!normalized) return false;
+  const exact = findCatalogEntry(modelId, true);
+  if (exact) return exact.supportsImage;
+  if (protocol === "deepseek" || normalized.startsWith("deepseek")) {
+    return normalized === DEEPSEEK_VISION_MODEL || normalized.includes("deepseek-flash") || normalized.includes("vision");
+  }
+  const fuzzy = findCatalogEntry(modelId, false);
+  if (fuzzy) return fuzzy.supportsImage;
+  return true;
 }
 
 /** Looks up a model's reasoning efforts in the bundled Pi catalogs, falling back safely if unknown. */

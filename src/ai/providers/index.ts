@@ -22,6 +22,7 @@ import {
 export * from "./types.ts";
 export {
   catalogReasoningProfile,
+  catalogSupportsVision,
   discoverModelCapabilities,
   inferProtocolFromUrl,
   thinkingLevelMapFromEfforts,

@@ -2,7 +2,9 @@ import { AI_EFFORTS, AI_MODELS, type AiEffort, type AiModel } from "./models.ts"
 import { listEndpoints, readEndpoints } from "./pi/endpoints.ts";
 import {
   activeProvider,
+  catalogSupportsVision,
   clampEffortToSupported,
+  DEEPSEEK_VISION_MODEL,
   isOfficialOpenAiUrl,
   isValidModelId,
   isValidProviderId,
@@ -38,6 +40,8 @@ export const AI_TOOLS = {
   valuation: { label: "估值评估", reasoning: "high", model: "reasoning" },
   /** Every SEC filing's analysis on the one path (filing-analysis/). */
   filing: { label: "文件分析", reasoning: "high", model: "reasoning" },
+  /** SEC source image & PDF page OCR + structured table extraction (filing-material/formats.ts). */
+  "filing-material-vision": { label: "原始文件图表视觉解析", reasoning: "low", model: "vision" },
   /** Classifying incoming disclosures/news/events into living topics (attach_earnings / attach_event / create_event / ignore). */
   "topic-router": { label: "主题路由", reasoning: "low", model: "analysis" },
   /** Which statement line is pretax income and which come after taxes; the harness checks the arithmetic. */
@@ -60,9 +64,12 @@ export const AI_TOOLS = {
   industry: { label: "行业研判", reasoning: "high", model: "reasoning" },
   /** Global liquidity & capital-flow public research runs (market/capital-flow). */
   "capital-flow": { label: "资金面研判", reasoning: "high", model: "reasoning" },
-} as const satisfies Record<string, { label: string; reasoning: ReasoningEffort; model: "analysis" | "reasoning" | "review" }>;
+} as const satisfies Record<string, { label: string; reasoning: ReasoningEffort; model: "analysis" | "reasoning" | "review" | "vision" }>;
 export type AiTool = keyof typeof AI_TOOLS;
 export const AI_TOOL_NAMES = Object.keys(AI_TOOLS) as AiTool[];
+
+/** Whether a tool requires multimodal image/vision capabilities. */
+export const toolRequiresVision = (tool: AiTool): boolean => AI_TOOLS[tool].model === "vision";
 
 type ModelEnv = ProviderEnv;
 type SettingsEnv = ProviderEnv & { AI_TOOL_SETTINGS?: string; AI_REASONING?: string };
@@ -90,8 +97,31 @@ export function aiToolSetting(env: SettingsEnv, tool: AiTool): AiToolSetting {
   } catch { return {}; }
 }
 
-/** The default provider for a tool (`review` tools prefer the configured OpenAI provider when available). */
+/** Selects the default external vision-capable provider and model for `vision` tools. */
+function defaultVisionTarget(env: ModelEnv): { provider: ResolvedProviderConfig; model: string } {
+  const { providers } = resolveProviders(env);
+  const active = activeProvider(env);
+  if (active.hasKey && catalogSupportsVision(active.modelName, active.protocol)) {
+    return { provider: active, model: active.modelName };
+  }
+  const ds = providers.find((p) => p.protocol === "deepseek" && p.hasKey);
+  if (ds) return { provider: ds, model: DEEPSEEK_VISION_MODEL };
+  const anyVision = providers.find((p) => p.hasKey && catalogSupportsVision(p.modelName, p.protocol));
+  if (anyVision) return { provider: anyVision, model: anyVision.modelName };
+  if (catalogSupportsVision(active.modelName, active.protocol)) {
+    return { provider: active, model: active.modelName };
+  }
+  const dsAny = providers.find((p) => p.protocol === "deepseek");
+  if (dsAny) return { provider: dsAny, model: DEEPSEEK_VISION_MODEL };
+  return {
+    provider: active,
+    model: active.protocol === "deepseek" ? DEEPSEEK_VISION_MODEL : active.modelName,
+  };
+}
+
+/** The default provider for a tool (`vision` picks a vision-capable provider; `review` prefers OpenAI). */
 export function defaultProviderFor(env: ModelEnv, tool: AiTool): ResolvedProviderConfig {
+  if (AI_TOOLS[tool].model === "vision") return defaultVisionTarget(env).provider;
   if (AI_TOOLS[tool].model === "review") {
     const { providers } = resolveProviders(env);
     const openAi = providers.find((p) => p.id === "openai" || isOfficialOpenAiUrl(p.baseUrl));
@@ -102,6 +132,7 @@ export function defaultProviderFor(env: ModelEnv, tool: AiTool): ResolvedProvide
 
 /** The deployment's or default provider's model for a tool, before the admin's per-tool choice. */
 export function defaultModelFor(env: ModelEnv, tool: AiTool): string {
+  if (AI_TOOLS[tool].model === "vision") return defaultVisionTarget(env).model;
   const defProvider = defaultProviderFor(env, tool);
   if (AI_TOOLS[tool].model === "review") return defProvider.modelName;
   return AI_TOOLS[tool].model === "reasoning" ? defProvider.defaultReasoningModel : defProvider.defaultAnalysisModel;
@@ -175,12 +206,21 @@ export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Databas
   for (const row of rows?.results ?? []) {
     if (!(row.tool in AI_TOOLS)) continue;
     const tool = row.tool as AiTool;
+    const requiresVision = toolRequiresVision(tool);
     const provider = row.provider_id ? providerById.get(row.provider_id) : undefined;
-    const resolvedModel = provider
-      ? provider.modelName
-      : row.model && (names.has(row.model) || (row.model.includes("/") && isValidModelId(row.model)))
+    let resolvedModel: string | undefined;
+    if (provider) {
+      resolvedModel = requiresVision && row.model && catalogSupportsVision(row.model, provider.protocol)
         ? row.model
-        : undefined;
+        : provider.modelName;
+      if (requiresVision && !catalogSupportsVision(resolvedModel, provider.protocol)) continue;
+    } else if (
+      row.model &&
+      (names.has(row.model) || (row.model.includes("/") && isValidModelId(row.model)))
+    ) {
+      if (requiresVision && !catalogSupportsVision(row.model)) continue;
+      resolvedModel = row.model;
+    }
     const target = resolveModelTarget(withProviders, resolvedModel ?? defaultModelFor(withProviders, tool), {
       providerId: provider?.id ?? defaultProviderFor(withProviders, tool).id,
       endpoints,
@@ -188,7 +228,7 @@ export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Databas
     });
     const effortAllowed = Boolean(
       isEffort(row.effort) &&
-      (!target || target.supportedEfforts.includes(row.effort)),
+      target.supportedEfforts.includes(row.effort),
     );
     const setting: AiToolSetting = {
       ...(provider ? { providerId: provider.id } : {}),

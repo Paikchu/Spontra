@@ -1,3 +1,4 @@
+import { aiToolEnvironment } from "../../ai/config.ts";
 import { MATERIAL_VERSION, MATERIAL_LAYOUT_VERSION, type MaterialBlock, type MaterialCoverage, type MaterialExtractFile, type MaterialFiling, type MaterialSnapshot, type MaterialSource, type MaterialState, type MaterialTable, type ParsedMaterialDocument } from "./contract.ts";
 import { MATERIAL_PARSER_VERSION, documentCoverage, tableCatalogEntry, verifyTableCsv } from "./runtime.ts";
 import type { MaterialKeptBlock } from "./document.ts";
@@ -219,6 +220,7 @@ function organizeDeterministic(
 }
 
 export async function prepareFilingMaterial(env: AnalysisEnv, filing: MaterialFiling, options: PrepareMaterialOptions = {}): Promise<MaterialState> {
+  if (env.DB && env.AI_TOOL_SETTINGS === undefined) env = await aiToolEnvironment(env);
   const existing = await getFilingMaterial(env, filing.ticker, filing.accession);
   if (existing?.status === "ready") return existing;
   if (!options.recoveryRequestId) {

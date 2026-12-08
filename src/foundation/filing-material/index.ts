@@ -1,5 +1,4 @@
 export { prepareFilingMaterial, readExtractionFiles, ASSEMBLE_STEP_FILENAME, type PrepareMaterialOptions } from "./prepare.ts";
-export { MATERIAL_VISION_MODEL } from "./formats.ts";
 export {
   requestFilingMaterial,
   readFilingMaterialState,

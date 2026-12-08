@@ -283,16 +283,21 @@ export function AiModels({
     }
   }
 
+  const optionsForRow = (row: AiToolModelRow): AiModelOption[] =>
+    row.allowedModelOptions ?? data?.modelOptions ?? [];
+
   async function onToolModelChange(row: AiToolModelRow, value: string) {
     if (value === "__default__") {
-      const defProvider = data?.providers.find((p) => p.id === row.defaultProviderId)
-        ?? data?.providers.find((p) => p.id === data.activeProvider);
-      const keepEffort = row.effort && defProvider?.supportedEfforts.includes(row.effort) ? row.effort : null;
+      const defOption = optionsForRow(row).find(
+        (opt) => opt.providerId === row.defaultProviderId && opt.modelName === row.defaultModel,
+      );
+      const supported = defOption?.supportedEfforts ?? row.supportedEfforts;
+      const keepEffort = row.effort && supported.includes(row.effort) ? row.effort : null;
       await saveTool(row, { providerId: null, model: null, effort: keepEffort });
       return;
     }
 
-    const option = data?.modelOptions.find((opt) => opt.key === value);
+    const option = optionsForRow(row).find((opt) => opt.key === value);
     if (option) {
       const keepEffort = row.effort && option.supportedEfforts.includes(row.effort) ? row.effort : null;
       const isDefaultChoice = option.providerId === row.defaultProviderId && option.modelName === row.defaultModel;
@@ -344,17 +349,23 @@ export function AiModels({
     providerForm.mode === "edit" ? data?.providers.find((p) => p.id === providerForm.provider) : undefined;
 
   const toolModelValue = (row: AiToolModelRow): string => {
+    const options = optionsForRow(row);
     if (!row.model && !row.providerId) {
-      return data?.modelOptions.find((opt) => opt.providerId === row.defaultProviderId)?.key ?? "__default__";
+      return options.find((opt) => opt.providerId === row.defaultProviderId && opt.modelName === row.defaultModel)?.key
+        ?? options.find((opt) => opt.providerId === row.defaultProviderId)?.key
+        ?? "__default__";
     }
     if (row.providerId) {
-      const exact = data?.modelOptions.find((opt) => opt.providerId === row.providerId);
+      const exact = options.find((opt) => opt.providerId === row.providerId && (!row.model || opt.modelName === row.model))
+        ?? options.find((opt) => opt.providerId === row.providerId);
       if (exact) return exact.key;
     }
     if (row.model && data?.endpoints.some((ep) => ep.name === row.model)) {
       return `endpoint::${row.model}`;
     }
-    return data?.modelOptions.find((opt) => opt.providerId === row.defaultProviderId)?.key ?? "__default__";
+    return options.find((opt) => opt.providerId === row.defaultProviderId && opt.modelName === row.defaultModel)?.key
+      ?? options.find((opt) => opt.providerId === row.defaultProviderId)?.key
+      ?? "__default__";
   };
 
   const refreshButton = (
@@ -397,7 +408,10 @@ export function AiModels({
                 {data.tools.map((row) => {
                   const supportsReasoning = row.supportedEfforts.length > 0;
                   const effectiveEffortValue = row.effort ?? row.effectiveDefaultEffort ?? row.supportedEfforts[0] ?? "";
-                  const hasDefaultInOptions = data.modelOptions.some((opt) => opt.providerId === row.defaultProviderId);
+                  const options = optionsForRow(row);
+                  const hasDefaultInOptions = options.some(
+                    (opt) => opt.providerId === row.defaultProviderId && opt.modelName === row.defaultModel,
+                  );
                   return (
                     <TableRow key={row.tool} aria-busy={busy === row.tool}>
                       <TableHead scope="row" className="whitespace-normal!"><strong>{row.label}</strong></TableHead>
@@ -416,16 +430,18 @@ export function AiModels({
                                 {modelNameLabel(row.defaultModel)} · {row.defaultProviderName}
                               </SelectItem>
                             )}
-                            {data.modelOptions.map((option: AiModelOption) => (
+                            {options.map((option: AiModelOption) => (
                               <SelectItem key={option.key} value={option.key}>
                                 {modelNameLabel(option.modelName)} · {option.providerName}
                               </SelectItem>
                             ))}
-                            {data.endpoints.map((ep) => (
-                              <SelectItem key={`ep:${ep.name}`} value={`endpoint::${ep.name}`}>
-                                {ep.name} · 旧接入
-                              </SelectItem>
-                            ))}
+                            {data.endpoints
+                              .filter((ep) => !row.requiresVision || row.model === ep.name)
+                              .map((ep) => (
+                                <SelectItem key={`ep:${ep.name}`} value={`endpoint::${ep.name}`}>
+                                  {ep.name} · 旧接入
+                                </SelectItem>
+                              ))}
                           </SelectContent>
                         </Select>
                       </TableCell>

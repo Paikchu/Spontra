@@ -9,12 +9,14 @@ import {
   type AiToolModelRow,
   type ProviderVerifyResult,
 } from "./types/ai-models-admin.ts";
-import { AI_TOOL_NAMES, AI_TOOLS, defaultModelFor, defaultProviderFor, defaultReasoningFor, type AiTool } from "../../ai/config.ts";
+import { AI_TOOL_NAMES, AI_TOOLS, defaultModelFor, defaultProviderFor, defaultReasoningFor, toolRequiresVision, type AiTool } from "../../ai/config.ts";
 import { listEndpoints } from "../../ai/pi/endpoints.ts";
 import {
+  DEEPSEEK_VISION_MODEL,
   MAX_CUSTOM_PROVIDERS,
   activateStoredProvider,
   catalogReasoningProfile,
+  catalogSupportsVision,
   clampEffortToSupported,
   deleteStoredProvider,
   discoverModelCapabilities,
@@ -30,9 +32,9 @@ import {
   resolveProviders,
   saveStoredProvider,
   updateProviderCapabilities,
+  type ResolvedProviderConfig,
 } from "../../ai/providers/index.ts";
 import { EMBEDDING_MODEL } from "../../agents/company/business/index.ts";
-import { MATERIAL_VISION_MODEL } from "../../foundation/filing-material/index.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { authenticateAdmin } from "./auth.ts";
 import { json } from "./http.ts";
@@ -118,6 +120,31 @@ async function ensureStoredSeeded(
   return seeded ? listStoredProviders(db) : storedList;
 }
 
+function visionOptionsForTool(
+  resolvedList: readonly ResolvedProviderConfig[],
+  modelOptions: readonly AiModelOption[],
+): AiModelOption[] {
+  const options: AiModelOption[] = modelOptions.filter((opt) => opt.supportsVision);
+  for (const p of resolvedList) {
+    if (p.protocol === "deepseek" && p.hasKey && p.modelName !== DEEPSEEK_VISION_MODEL) {
+      const caps = catalogReasoningProfile(DEEPSEEK_VISION_MODEL, "deepseek");
+      options.push({
+        key: `${p.id}::${DEEPSEEK_VISION_MODEL}`,
+        providerId: p.id,
+        providerName: p.name,
+        modelName: DEEPSEEK_VISION_MODEL,
+        protocol: "deepseek",
+        supportedEfforts: caps.supportedEfforts,
+        defaultEffort: caps.defaultEffort,
+        effortSource: caps.effortSource,
+        isActiveProvider: false,
+        supportsVision: true,
+      });
+    }
+  }
+  return options;
+}
+
 /** Every AI tool, custom provider configuration, discovered reasoning efforts, and legacy custom endpoints. */
 export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise<AiModelSettings> {
   const [rows, endpoints, storedProviders, stamps] = await Promise.all([
@@ -168,39 +195,59 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
     defaultEffort: p.defaultEffort,
     effortSource: p.effortSource,
     isActiveProvider: p.isActive,
+    supportsVision: catalogSupportsVision(p.modelName, p.protocol),
   }));
+  const visionModelOptions = visionOptionsForTool(resolvedList, modelOptions);
 
   const tools: AiToolModelRow[] = AI_TOOL_NAMES.map((tool) => {
     const row = stored.get(tool);
+    const requiresVision = toolRequiresVision(tool);
     const chosenProvider = row?.provider_id ? providerById.get(row.provider_id) : undefined;
     const legacyMatchedProvider = !chosenProvider && row?.model
-      ? (resolvedList.find((p) => p.modelName === row.model && p.isActive) ??
-        resolvedList.find((p) => p.modelName === row.model))
+      ? (resolvedList.find((p) => p.modelName === row.model && p.isActive && (!requiresVision || catalogSupportsVision(p.modelName, p.protocol))) ??
+        resolvedList.find((p) => p.modelName === row.model && (!requiresVision || catalogSupportsVision(p.modelName, p.protocol))) ??
+        (requiresVision && row.model === DEEPSEEK_VISION_MODEL
+          ? resolvedList.find((p) => p.protocol === "deepseek" && p.hasKey)
+          : undefined))
       : undefined;
-    const matchedProvider = chosenProvider ?? legacyMatchedProvider;
-    const hasEndpoint = Boolean(row?.model && endpointNames.has(row.model));
+    const candidateProvider = chosenProvider ?? legacyMatchedProvider;
+    const candidateModel = candidateProvider
+      ? (requiresVision && row?.model && catalogSupportsVision(row.model, candidateProvider.protocol)
+          ? row.model
+          : candidateProvider.modelName)
+      : null;
+    const providerSupportsTool = Boolean(
+      candidateProvider &&
+      candidateModel &&
+      (!requiresVision || catalogSupportsVision(candidateModel, candidateProvider.protocol)),
+    );
+    const matchedProvider = providerSupportsTool ? candidateProvider : undefined;
+    const hasEndpoint = Boolean(row?.model && endpointNames.has(row.model) && (!requiresVision || catalogSupportsVision(row.model)));
 
     const effectiveProviderId = matchedProvider ? matchedProvider.id : null;
-    const effectiveModel = chosenProvider
-      ? chosenProvider.modelName
-      : matchedProvider
-        ? matchedProvider.modelName
-        : hasEndpoint && row?.model
-          ? row.model
-          : null;
+    const effectiveModel = matchedProvider
+      ? candidateModel
+      : hasEndpoint && row?.model
+        ? row.model
+        : null;
 
     const toolDefaultProvider = defaultProviderFor(envWithProviders, tool);
+    const defaultModel = defaultModelFor(envWithProviders, tool);
     const targetProvider = matchedProvider ?? toolDefaultProvider;
     const endpoint = !matchedProvider && hasEndpoint && row?.model
       ? endpoints.find((ep) => ep.name === row.model)
       : undefined;
+    const resolvedActiveModel = effectiveModel ?? defaultModel;
+    const candidateCaps = !endpoint && resolvedActiveModel !== targetProvider.modelName
+      ? catalogReasoningProfile(resolvedActiveModel, targetProvider.protocol)
+      : null;
     const supportedEfforts: AiEffort[] = endpoint
       ? [endpoint.thinkingLevel]
-      : targetProvider.supportedEfforts;
+      : (candidateCaps?.supportedEfforts ?? targetProvider.supportedEfforts);
 
     const defaultEffort = defaultReasoningFor(envWithProviders, tool);
     const effectiveDefaultEffort = supportedEfforts.length
-      ? (clampEffortToSupported(defaultEffort, supportedEfforts) ?? targetProvider.defaultEffort ?? supportedEfforts[0] ?? null)
+      ? (clampEffortToSupported(defaultEffort, supportedEfforts) ?? candidateCaps?.defaultEffort ?? targetProvider.defaultEffort ?? supportedEfforts[0] ?? null)
       : null;
 
     const storedEffort = isEffort(row?.effort) && supportedEfforts.includes(row.effort) ? row.effort : null;
@@ -210,7 +257,7 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
       label: AI_TOOLS[tool].label,
       defaultProviderId: toolDefaultProvider.id,
       defaultProviderName: toolDefaultProvider.name,
-      defaultModel: defaultModelFor(envWithProviders, tool),
+      defaultModel,
       defaultEffort,
       effectiveDefaultEffort,
       providerId: effectiveProviderId,
@@ -218,6 +265,8 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
       model: effectiveModel,
       effort: storedEffort,
       supportedEfforts,
+      requiresVision,
+      ...(requiresVision ? { allowedModelOptions: visionModelOptions } : {}),
       updatedAt: row?.updated_at ?? null,
     };
   });
@@ -230,14 +279,6 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
       modelName: EMBEDDING_MODEL,
       purpose: "1024 维标签向量检索（绑定 Vectorize TAGS_INDEX，维度固定）",
       available: Boolean(env.AI && env.TAGS_INDEX),
-    },
-    {
-      id: "filing-material-vision",
-      label: "原始文件图表视觉解析",
-      provider: "Cloudflare Workers AI",
-      modelName: MATERIAL_VISION_MODEL,
-      purpose: "SEC 原始文件图片/图表 OCR 与结构化提取",
-      available: Boolean(env.AI),
     },
   ];
 
@@ -297,31 +338,70 @@ export async function handleAiModelsAdminRequest(request: Request, env: Analysis
     AI_PROVIDERS: JSON.stringify(storedProviders),
   };
   const toolDefault = defaultProviderFor(envWithProviders, tool as AiTool);
+  const defaultModel = defaultModelFor(envWithProviders, tool as AiTool);
+  const requiresVision = toolRequiresVision(tool as AiTool);
 
   let selectedProviderId: string | null = null;
   let selectedModel: string | null = null;
-  let supportedEfforts: readonly AiEffort[] = toolDefault.supportedEfforts;
+  let supportedEfforts: readonly AiEffort[] = defaultModel === toolDefault.modelName
+    ? toolDefault.supportedEfforts
+    : catalogReasoningProfile(defaultModel, toolDefault.protocol).supportedEfforts;
 
   if (typeof body.providerId === "string" && body.providerId.trim()) {
     const provider = providers.find((p) => p.id === body.providerId);
     if (!provider) return json({ error: "所选模型供应商不存在或已被删除。" }, 400);
-    selectedProviderId = provider.id;
-    selectedModel = provider.modelName;
-    supportedEfforts = provider.supportedEfforts;
+    if (requiresVision) {
+      const requestedModel = typeof body.model === "string" &&
+        (body.model === provider.modelName || (provider.protocol === "deepseek" && body.model === DEEPSEEK_VISION_MODEL))
+        ? body.model
+        : provider.modelName;
+      if (!catalogSupportsVision(requestedModel, provider.protocol)) {
+        return json({ error: `模型 ${requestedModel} 不支持图片视觉解析（DeepSeek 需使用 ${DEEPSEEK_VISION_MODEL}）。` }, 400);
+      }
+      if (!provider.hasKey) {
+        return json({ error: `请先为 ${provider.name} 配置 API Key。` }, 400);
+      }
+      selectedProviderId = provider.id;
+      selectedModel = requestedModel;
+      supportedEfforts = requestedModel === provider.modelName
+        ? provider.supportedEfforts
+        : catalogReasoningProfile(requestedModel, provider.protocol).supportedEfforts;
+    } else {
+      selectedProviderId = provider.id;
+      selectedModel = provider.modelName;
+      supportedEfforts = provider.supportedEfforts;
+    }
   } else if (body.model !== null && body.model !== undefined) {
     if (typeof body.model !== "string" || !isValidModelId(body.model)) {
       return json({ error: "不支持的模型。" }, 400);
     }
-    const provider = providers.find((p) => p.modelName === body.model);
+    const provider = providers.find((p) => p.modelName === body.model) ??
+      (requiresVision && body.model === DEEPSEEK_VISION_MODEL
+        ? providers.find((p) => p.protocol === "deepseek" && p.hasKey)
+        : undefined);
     const endpoint = endpoints.find((ep) => ep.name === body.model);
     if (provider) {
+      if (requiresVision && !catalogSupportsVision(body.model, provider.protocol)) {
+        return json({ error: `模型 ${body.model} 不支持图片视觉解析（DeepSeek 需使用 ${DEEPSEEK_VISION_MODEL}）。` }, 400);
+      }
+      if (requiresVision && !provider.hasKey) {
+        return json({ error: `请先为 ${provider.name} 配置 API Key。` }, 400);
+      }
       selectedProviderId = provider.id;
-      selectedModel = provider.modelName;
-      supportedEfforts = provider.supportedEfforts;
+      selectedModel = body.model;
+      supportedEfforts = body.model === provider.modelName
+        ? provider.supportedEfforts
+        : catalogReasoningProfile(body.model, provider.protocol).supportedEfforts;
     } else if (endpoint) {
+      if (requiresVision && !catalogSupportsVision(endpoint.name)) {
+        return json({ error: `模型 ${endpoint.name} 不支持图片视觉解析。` }, 400);
+      }
       selectedModel = endpoint.name;
       supportedEfforts = [endpoint.thinkingLevel];
     } else {
+      if (requiresVision && body.model === DEEPSEEK_VISION_MODEL) {
+        return json({ error: "请先在上方为 DeepSeek 供应商配置有效的 API Key。" }, 400);
+      }
       return json({ error: "请先在上方添加该供应商与模型。" }, 400);
     }
   }
@@ -445,20 +525,36 @@ async function saveProvider(request: Request, env: AnalysisEnv, now: number): Pr
 
   // Sync any tool rows referencing this provider so model name & effort compatibility stay consistent.
   if (existing) {
-    await env.DB!
-      .prepare("UPDATE ai_tool_settings SET model = ?, updated_at = ? WHERE provider_id = ?")
-      .bind(modelName, nowIso, providerId)
-      .run()
-      .catch(() => null);
     const toolRows = await readToolRows(env.DB!);
     for (const row of toolRows) {
-      if (row.provider_id === providerId && row.effort && (!capabilities.supportedEfforts.includes(row.effort as AiEffort))) {
-        await env.DB!
-          .prepare("UPDATE ai_tool_settings SET effort = NULL, updated_at = ? WHERE tool = ?")
-          .bind(nowIso, row.tool)
-          .run()
-          .catch(() => null);
+      if (row.provider_id !== providerId) continue;
+      if (row.tool in AI_TOOLS && toolRequiresVision(row.tool as AiTool)) {
+        if (catalogSupportsVision(modelName, protocol)) {
+          const effortSql = row.effort && !capabilities.supportedEfforts.includes(row.effort as AiEffort) ? ", effort = NULL" : "";
+          await env.DB!
+            .prepare(`UPDATE ai_tool_settings SET model = ?${effortSql}, updated_at = ? WHERE tool = ?`)
+            .bind(modelName, nowIso, row.tool)
+            .run()
+            .catch(() => null);
+        } else if (protocol === "deepseek") {
+          const flashEfforts = catalogReasoningProfile(DEEPSEEK_VISION_MODEL, "deepseek").supportedEfforts;
+          const effortSql = row.effort && !flashEfforts.includes(row.effort as AiEffort) ? ", effort = NULL" : "";
+          await env.DB!
+            .prepare(`UPDATE ai_tool_settings SET model = ?${effortSql}, updated_at = ? WHERE tool = ?`)
+            .bind(DEEPSEEK_VISION_MODEL, nowIso, row.tool)
+            .run()
+            .catch(() => null);
+        } else {
+          await env.DB!.prepare("DELETE FROM ai_tool_settings WHERE tool = ?").bind(row.tool).run().catch(() => null);
+        }
+        continue;
       }
+      const effortSql = row.effort && !capabilities.supportedEfforts.includes(row.effort as AiEffort) ? ", effort = NULL" : "";
+      await env.DB!
+        .prepare(`UPDATE ai_tool_settings SET model = ?${effortSql}, updated_at = ? WHERE tool = ?`)
+        .bind(modelName, nowIso, row.tool)
+        .run()
+        .catch(() => null);
     }
   }
 

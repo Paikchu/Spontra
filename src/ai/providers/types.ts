@@ -21,6 +21,7 @@ export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 export const OPENAI_BASE_URL = "https://api.openai.com/v1";
 
 export const DEEPSEEK_SUGGESTED_MODELS = ["deepseek-flash", "deepseek-v4-pro"] as const;
+export const DEEPSEEK_VISION_MODEL = "deepseek-flash";
 export const OPENROUTER_DEFAULT_MODEL = "inclusionai/ling-3.2-flash";
 export const OPENROUTER_SUGGESTED_MODELS = [
   "inclusionai/ling-3.2-flash",
