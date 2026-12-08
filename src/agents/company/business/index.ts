@@ -38,7 +38,21 @@ export { BUSINESS_TAGS_VERSION, PEER_MATCH_VERSION } from "./tags-runtime.ts";
 export { tagsCacheKey, tagsPlan, tagsSkipReason } from "./tags/input.ts";
 export { matchCompany, EMBEDDING_MODEL } from "./tags/match.ts";
 export { executeBusinessTagsWorkflow, type BusinessTagsParams } from "./tags/workflow.ts";
-export { GUIDE_RULE_VERSION, generateBusinessGuide } from "./guide/generate.ts";
+export {
+  GUIDE_RULE_VERSION,
+  GUIDE_SYSTEM_PROMPT,
+  GUIDE_WRITING_TASK,
+  buildGuidePromptContextsTemplate,
+  generateBusinessGuide,
+  guideLimitsForStage,
+} from "./guide/generate.ts";
+export {
+  TREE_BUDGET,
+  TREE_DESCRIBE_PROMPT,
+  TREE_DESCRIBE_REVIEW_PROMPT,
+  TREE_REVIEW_PROMPT,
+  TREE_SYSTEM_PROMPT,
+} from "./tree/agent.ts";
 export { PEERS_VERSION, publishPeers } from "./peers/projection.ts";
 export { PEERS_CACHE_KEY, readPeersResponse } from "./peers/read.ts";
 export {

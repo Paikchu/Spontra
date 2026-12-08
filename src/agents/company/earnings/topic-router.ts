@@ -70,7 +70,7 @@ export type ActiveTopicSummary = {
   sourceCount: number;
 };
 
-const TOPIC_ROUTER_SYSTEM = `You are the incoming-disclosure topic router for an equity research pipeline covering global issuers and heterogeneous sources (SEC filings, non-US regulatory releases, earnings transcripts, follow-up news, and web research).
+export const TOPIC_ROUTER_SYSTEM = `You are the incoming-disclosure topic router for an equity research pipeline covering global issuers and heterogeneous sources (SEC filings, non-US regulatory releases, earnings transcripts, follow-up news, and web research).
 Classify the incoming material into exactly one JSON decision against the issuer's activeTopics list:
 
 1. attach_earnings: Use ONLY when the material directly reports, updates, explains, or discusses a specific fiscal period's financial results, statutory financial statements/footnotes, earnings guidance, earnings preview/preliminary figures, or earnings conference call. Match an existing active earnings:* topic if its periodEnd is within ±10 days; otherwise supply periodEnd (YYYY-MM-DD) and optional fiscalPeriod (e.g. "FY26 Q3").

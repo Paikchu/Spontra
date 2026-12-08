@@ -20,6 +20,7 @@ export { eventsCacheKey, insiderCacheKey, exhibitsCacheKey, readEventsResponse }
 export { refreshCompanyEvents, secAccessPaused } from "./sec-events/workflow.ts";
 export { startFilingRuns, startPendingTranscriptEvolutions } from "./start.ts";
 export { filingLoader, type FilingSpec } from "./recipe.ts";
+export { buildFilingPromptContextTemplate, enrichFilingAuxCalls, filingExtraRules } from "./trace-prompts.ts";
 export { readReportTopics } from "./quarter-bundle.ts";
 export { executeSecMemoryWorkflow } from "./memory-workflow.ts";
 export {

@@ -2,8 +2,12 @@ import type {
   ArticleTraceDocument,
   ArticleTraceKind,
   TraceChildSummary,
+  TraceInterventionSummary,
+  TracePromptContext,
+  TracePromptFidelity,
   TraceStep,
   TraceTokenUsage,
+  TraceToolHarnessMeta,
   TraceToolStat,
 } from "./article-trace-contract.ts";
 
@@ -46,10 +50,111 @@ export type BuildArticleTraceInput = {
   degraded?: string[];
   fidelity?: "full" | "legacy";
   legacyNote?: string;
+  promptFidelity?: TracePromptFidelity;
+  promptContexts?: TracePromptContext[];
   steps: TraceStep[];
   auxCalls?: TraceStep[];
   childTraces?: TraceChildSummary[];
 };
+
+export function classifyToolHarnessGate(
+  toolName: string,
+  observation: string,
+): Pick<TraceToolHarnessMeta, "gateCategory" | "gateLabel"> | null {
+  const obs = observation.trim();
+  if (obs.startsWith("Not run: the analysis is already settled.")) {
+    return { gateCategory: "already-settled", gateLabel: "已结算跳过" };
+  }
+  if (obs.startsWith("Not run: at most ")) {
+    return { gateCategory: "calls-per-turn", gateLabel: "超出单轮调用上限" };
+  }
+  if (obs.startsWith('There is no tool "')) {
+    return { gateCategory: "unknown-tool", gateLabel: "工具不在白名单" };
+  }
+  if (obs.startsWith("The arguments do not match ")) {
+    return { gateCategory: "schema-invalid", gateLabel: "参数 Schema 拦截" };
+  }
+  if (obs.includes(" took longer than ")) {
+    return { gateCategory: "timeout", gateLabel: "工具超时限制" };
+  }
+  if (
+    obs.startsWith("No web searches are left")
+    || /allowance exhausted|quota|limit reached/i.test(obs)
+  ) {
+    return { gateCategory: "quota-exhausted", gateLabel: "配额上限拦截" };
+  }
+  if (obs.startsWith("Not published yet. The evidence review found problems")) {
+    return { gateCategory: "review-content", gateLabel: "独立内容审校退回" };
+  }
+  if (obs.startsWith("Not published yet. The independent filing audit found problems")) {
+    return { gateCategory: "review-semantic", gateLabel: "全文语义审计退回" };
+  }
+  if (obs.startsWith("Not published yet. The rendered report has problems")) {
+    return { gateCategory: "review-render", gateLabel: "渲染与视觉质检退回" };
+  }
+  if (
+    obs.startsWith("Not published:")
+    || obs.startsWith("Not published yet:")
+    || obs.startsWith("Write the required blocks first:")
+  ) {
+    return { gateCategory: "precheck", gateLabel: "发布前置闸门拦截" };
+  }
+  if (
+    obs.includes("not saved. Fix and write again:")
+    || obs.startsWith("Block ids are lowercase")
+    || obs.startsWith("A document holds at most")
+    || obs.startsWith("Submit the complete report")
+    || obs.includes("is being rewritten from scratch")
+  ) {
+    return { gateCategory: "validation", gateLabel: "区块结构与引用校验拦截" };
+  }
+  if (obs.startsWith("Not run:")) {
+    return { gateCategory: "policy-pre", gateLabel: "策略前置拦截" };
+  }
+  void toolName;
+  return { gateCategory: "policy-post", gateLabel: "工具校验拒绝" };
+}
+
+export function isBudgetLineEscalated(budgetLine: string, turnsRemaining?: number | null): boolean {
+  if (turnsRemaining != null && turnsRemaining <= 5) return true;
+  return /Finish now|Submit the complete report|Write the blocks now|Batch every remaining|budget is almost spent|provider-request limit/i.test(budgetLine);
+}
+
+export function summarizeInterventions(steps: readonly TraceStep[]): TraceInterventionSummary {
+  let nudges = 0;
+  let escalations = 0;
+  let truncations = 0;
+  let gateBlocks = 0;
+  let compactions = 0;
+  let limitStops = 0;
+
+  for (const step of steps) {
+    const events = step.guidance?.events ?? [];
+    const afterNudges = events.filter(e => e.kind === "nudge" && e.timing === "after").length;
+    const beforeNudges = events.filter(e => e.kind === "nudge" && e.timing === "before").length;
+    nudges += afterNudges > 0 ? afterNudges : beforeNudges;
+
+    if (step.guidance?.budgetEscalated || events.some(e => e.kind === "budget-escalation")) {
+      escalations += 1;
+    }
+
+    const toolTruncations = step.tools.filter(t => t.harness?.resultTruncatedForModel).length;
+    const eventTruncations = events.filter(e => e.kind === "truncation").length;
+    truncations += toolTruncations > 0 ? toolTruncations : eventTruncations;
+
+    const toolGates = step.tools.filter(t => Boolean(t.harness?.gateCategory)).length;
+    const eventGates = events.filter(e => e.kind === "harness-gate").length;
+    gateBlocks += toolGates > 0 ? toolGates : eventGates;
+
+    compactions += step.compactions?.length ?? 0;
+
+    if (events.some(e => e.kind === "limit-hit" || (e.kind === "terminate" && e.tone === "error"))) {
+      limitStops += 1;
+    }
+  }
+
+  return { nudges, escalations, truncations, gateBlocks, compactions, limitStops };
+}
 
 export const emptyUsage = (): TraceTokenUsage => ({
   inputTokens: 0,
@@ -267,6 +372,15 @@ export function buildArticleTrace(input: BuildArticleTraceInput): ArticleTraceDo
   const hasThinking = steps.some(s => s.thinking.trim().length > 0) || auxCalls.some(s => s.thinking.trim().length > 0);
   const primaryModel = input.model ?? steps.find(s => s.model)?.model ?? auxCalls.find(s => s.model)?.model ?? null;
   const primaryEffort = input.effort ?? steps.find(s => s.effort)?.effort ?? null;
+  const promptContexts = input.promptContexts?.length ? input.promptContexts : undefined;
+  const promptFidelity: TracePromptFidelity | undefined = input.promptFidelity
+    ?? (promptContexts?.some(c => c.source === "captured") || allSteps.some(s => s.guidance?.source === "captured")
+      ? "captured"
+      : (promptContexts?.length || allSteps.some(s => Boolean(s.guidance)))
+        ? "reconstructed"
+        : undefined);
+  const interventions = summarizeInterventions(steps);
+  const hasInterventions = promptFidelity !== undefined || Object.values(interventions).some(v => v > 0);
 
   return {
     schemaVersion: "article-trace.v1",
@@ -306,8 +420,11 @@ export function buildArticleTrace(input: BuildArticleTraceInput): ArticleTraceDo
       hasThinking,
       fidelity: input.fidelity ?? "full",
       ...(input.legacyNote ? { legacyNote: input.legacyNote } : {}),
+      ...(promptFidelity ? { promptFidelity } : {}),
+      ...(hasInterventions ? { interventions } : {}),
     },
     toolStats,
+    ...(promptContexts ? { promptContexts } : {}),
     steps,
     auxCalls,
     ...(input.childTraces?.length ? { childTraces: input.childTraces } : {}),

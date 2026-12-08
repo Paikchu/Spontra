@@ -12,12 +12,22 @@ import { DeepSeekWebProvider } from "../web-search/deepseek.ts";
 import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "../runs/usage.ts";
 import { listEndpoints } from "./endpoints.ts";
-import { PI_PROVIDER, installPiModels, piModels, piThinkingLevel } from "./model.ts";
 import { knownModelChoices, listStoredProviders, resolveModelTarget, resolveProviders } from "../providers/index.ts";
 import { packState, unpackState } from "./state.ts";
 import { installProviderRequestGate } from "./request-budget.ts";
-import { normalizeUsage } from "../runs/article-trace.ts";
-import type { TraceCompaction, TraceStep, TraceToolCall } from "../runs/article-trace-contract.ts";
+import { classifyToolHarnessGate, isBudgetLineEscalated, normalizeUsage } from "../runs/article-trace.ts";
+import { SEC_MODEL_OUTPUT_TOKENS } from "../../lib/retry-policy.ts";
+import { PI_PROVIDER, installPiModels, piModels, piThinkingLevel, PI_CONTEXT_WINDOW } from "./model.ts";
+import type {
+  TraceCompaction,
+  TraceGuidanceEvent,
+  TracePromptContext,
+  TraceStep,
+  TraceStepBudgetState,
+  TraceToolCall,
+  TraceToolHarnessMeta,
+  TraceToolSpec,
+} from "../runs/article-trace-contract.ts";
 
 /**
  * The Pi session host: every agent run (a stage turn, an analysis) is a Pi session on `PiHarness` inside the Agent that
@@ -40,6 +50,7 @@ export type PiSessionTrace = {
   turns: number;
   spent: number;
   capped: boolean;
+  promptContext?: TracePromptContext;
   steps: TraceStep[];
 };
 
@@ -91,6 +102,7 @@ export type PiOutcome<O = unknown> = {
   capped: boolean;
   trail: TurnRecord[];
   turnTraces?: TraceStep[];
+  promptContext?: TracePromptContext;
   /** Uncached input plus output the session spent. */
   spent: number;
   /** The recipe state the run ended with. */
@@ -127,6 +139,73 @@ const WEB_SEARCH = "web_search";
 /** How long a check waits for an ended run to resolve before it looks again on a later wake. */
 const POLL_WAIT_MS = 20_000;
 const PI_TURN_LIMIT = 400;
+const PROMPT_CAPTURE_CHARS = 80_000;
+const COMPACTION_SUMMARY_CAPTURE_CHARS = 12_000;
+const COMPACTION_SUMMARY_PREFIX = "The conversation history before this point was compacted into the following summary:";
+
+type PendingTurnMeta = {
+  pendingCompactions?: TraceCompaction[];
+  incomingNudge?: { text: string; quietCount: number; maxQuiet: number };
+  beforeRequest?: {
+    turn: number;
+    budgetState: TraceStepBudgetState;
+    limitReasons: string[];
+    compactionSummary?: string;
+    compactionSummaryTruncated?: boolean;
+  };
+};
+
+function messageTextOf(msg: unknown): string {
+  if (!msg || typeof msg !== "object") return "";
+  const content = (msg as { content?: unknown }).content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map(part => {
+    if (!part || typeof part !== "object") return "";
+    const rec = part as { type?: unknown; text?: unknown; thinking?: unknown; arguments?: unknown };
+    if (typeof rec.text === "string") return rec.text;
+    if (typeof rec.thinking === "string") return rec.thinking;
+    if (rec.arguments !== undefined) return typeof rec.arguments === "string" ? rec.arguments : JSON.stringify(rec.arguments);
+    return "";
+  }).join("");
+}
+
+function summarizeMessagesContext(messages: readonly unknown[]): {
+  messagesCount: number;
+  contextChars: number;
+  compactionSummary?: string;
+  compactionSummaryTruncated?: boolean;
+} {
+  let contextChars = 0;
+  let compactionSummary: string | undefined;
+  let compactionSummaryTruncated = false;
+  for (const msg of messages) {
+    const text = messageTextOf(msg);
+    contextChars += text.length;
+    const role = (msg as { role?: unknown })?.role;
+    if (role === "user" && text.startsWith(COMPACTION_SUMMARY_PREFIX)) {
+      const trimmed = text.trim();
+      compactionSummaryTruncated = trimmed.length > COMPACTION_SUMMARY_CAPTURE_CHARS;
+      compactionSummary = trimmed.slice(0, COMPACTION_SUMMARY_CAPTURE_CHARS);
+    }
+  }
+  return {
+    messagesCount: messages.length,
+    contextChars,
+    ...(compactionSummary !== undefined ? { compactionSummary } : {}),
+    ...(compactionSummaryTruncated ? { compactionSummaryTruncated: true } : {}),
+  };
+}
+
+function limitReasonLabel(code: string): string {
+  switch (code) {
+    case "provider_allowance_capped": return "外部模型请求配额已耗尽 (capped)";
+    case "turn_budget_reached": return "已达到单会话最大轮次预算";
+    case "wall_time_budget_reached": return "已达到会话最大运行时长上限";
+    case "token_budget_reached": return "已达到会话 Token 消耗预算上限";
+    default: return code;
+  }
+}
 
 export class PiHost {
   readonly registry = createRegistry();
@@ -178,6 +257,7 @@ export class PiHost {
         finished INTEGER NOT NULL DEFAULT 0, asked TEXT, round TEXT, active INTEGER NOT NULL DEFAULT 1)`);
       sql.exec("CREATE TABLE IF NOT EXISTS pi_trail (conversation TEXT NOT NULL, seq INTEGER NOT NULL, entry TEXT NOT NULL, PRIMARY KEY (conversation, seq))");
       sql.exec("CREATE TABLE IF NOT EXISTS pi_turn_traces (conversation TEXT NOT NULL, turn INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (conversation, turn))");
+      sql.exec("CREATE TABLE IF NOT EXISTS pi_session_prompts (conversation TEXT PRIMARY KEY, payload TEXT NOT NULL)");
       // The outcome of each call of the round in progress, so a call Pi replays after an eviction is not run twice.
       sql.exec("CREATE TABLE IF NOT EXISTS pi_calls (conversation TEXT NOT NULL, call_id TEXT NOT NULL, outcome TEXT NOT NULL, PRIMARY KEY (conversation, call_id))");
       sql.exec("CREATE TABLE IF NOT EXISTS pi_trace_queue (seq INTEGER PRIMARY KEY AUTOINCREMENT, turn TEXT NOT NULL)");
@@ -226,8 +306,10 @@ export class PiHost {
       this.db().exec("DELETE FROM pi_trail WHERE conversation = ?", conversation);
       this.db().exec("DELETE FROM pi_turn_traces WHERE conversation = ?", conversation);
       this.db().exec("DELETE FROM pi_calls WHERE conversation = ?", conversation);
-      this.bind({ conversation, session: session.id, operationId: options.operationId, kind, spec, loaded, state, startedAt: Date.now(),
+      this.db().exec("DELETE FROM pi_session_prompts WHERE conversation = ?", conversation);
+      const b = this.bind({ conversation, session: session.id, operationId: options.operationId, kind, spec, loaded, state, startedAt: Date.now(),
         turns: 0, quiet: 0, lastRound: false, capped: false, finished: false, asked: null, round: [], requestAt: 0, spent: 0, reservedAt: loaded.reserve && !loaded.strictBudget ? reservedAt : null });
+      this.saveSessionPrompt(conversation, this.buildSessionPromptContext(b, opening));
       bound = true;
       await this.ensureStarted(options.operationId);
       return { operationId: options.operationId, session: session.id };
@@ -389,6 +471,7 @@ export class PiHost {
       spent: number;
       active: boolean;
       capped: boolean;
+      promptContext?: TracePromptContext | null;
       turnTraces: TraceStep[];
       trail: TurnRecord[];
     }>;
@@ -397,24 +480,31 @@ export class PiHost {
     const hasTable = (name: string) => sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name=?", name).toArray().length > 0;
     if (!hasTable("pi_bindings")) return { sessions: [] };
     const hasTurnTraces = hasTable("pi_turn_traces");
+    const hasSessionPrompts = hasTable("pi_session_prompts");
     const hasTrail = hasTable("pi_trail");
     const rows = sql.exec<Row & { active: number }>("SELECT * FROM pi_bindings ORDER BY started_at").toArray();
     return {
-      sessions: rows.map(row => ({
-        operationId: row.operation_id,
-        kind: row.kind,
-        startedAt: row.started_at,
-        turns: row.turns,
-        spent: row.spent ?? 0,
-        active: !!row.active,
-        capped: !!row.capped,
-        turnTraces: hasTurnTraces
-          ? sql.exec<{ payload: string }>("SELECT payload FROM pi_turn_traces WHERE conversation = ? AND turn > 0 ORDER BY turn", row.conversation).toArray().map(r => JSON.parse(r.payload) as TraceStep)
-          : [],
-        trail: hasTrail
-          ? sql.exec<{ entry: string }>("SELECT entry FROM pi_trail WHERE conversation = ? ORDER BY seq", row.conversation).toArray().map(r => JSON.parse(r.entry) as TurnRecord)
-          : [],
-      })),
+      sessions: rows.map(row => {
+        const promptRow = hasSessionPrompts
+          ? sql.exec<{ payload: string }>("SELECT payload FROM pi_session_prompts WHERE conversation = ?", row.conversation).toArray()[0]
+          : undefined;
+        return {
+          operationId: row.operation_id,
+          kind: row.kind,
+          startedAt: row.started_at,
+          turns: row.turns,
+          spent: row.spent ?? 0,
+          active: !!row.active,
+          capped: !!row.capped,
+          promptContext: promptRow ? JSON.parse(promptRow.payload) as TracePromptContext : null,
+          turnTraces: hasTurnTraces
+            ? sql.exec<{ payload: string }>("SELECT payload FROM pi_turn_traces WHERE conversation = ? AND turn > 0 ORDER BY turn", row.conversation).toArray().map(r => JSON.parse(r.payload) as TraceStep)
+            : [],
+          trail: hasTrail
+            ? sql.exec<{ entry: string }>("SELECT entry FROM pi_trail WHERE conversation = ? ORDER BY seq", row.conversation).toArray().map(r => JSON.parse(r.entry) as TurnRecord)
+            : [],
+        };
+      }),
     };
   }
 
@@ -538,13 +628,14 @@ export class PiHost {
       : b.lastRound ? "budget" : "failed";
     if (result.status === "unanswered") this.trail(b, { turn: b.turns, thought: "", action: "invalid", input: "", observation: `run ended: ${result.reason ?? "unanswered"}` });
     const trail = this.db().exec<{ entry: string }>("SELECT entry FROM pi_trail WHERE conversation = ? ORDER BY seq", b.conversation).toArray().map((r) => JSON.parse(r.entry) as TurnRecord);
-    const turnTraces = this.readTurnTraces(b.conversation);
+    const turnTraces = this.turnTracesWithPendingCompactions(b);
+    const promptContext = this.readSessionPrompt(b.conversation) ?? this.buildSessionPromptContext(b, null);
     const output = b.loaded.recipe.settle(b.state, reason) as O;
     if (b.loaded.onSessionTrace) {
       await this.guard(async () => { await b.loaded.onSessionTrace!(this.exportSessionTrace(b), b.state); });
     }
     await this.close(b);
-    return { output, reason, turns: b.turns, asked: b.asked, capped: b.capped, trail, turnTraces, spent: b.spent, state: b.state };
+    return { output, reason, turns: b.turns, asked: b.asked, capped: b.capped, trail, turnTraces, promptContext, spent: b.spent, state: b.state };
   }
 
   private async close(b: Binding) {
@@ -628,24 +719,120 @@ export class PiHost {
     this.db().exec("INSERT OR REPLACE INTO pi_turn_traces (conversation, turn, payload) VALUES (?, ?, ?)", conversation, step.step, JSON.stringify(step));
   }
 
-  private appendCompaction(b: Binding, compaction: TraceCompaction) {
-    const current = b.turns > 0 ? this.readTurnTraceRow(b.conversation, b.turns) : null;
-    if (current) {
-      current.compactions = [...(current.compactions ?? []), compaction];
-      this.saveTurnTrace(b.conversation, current);
-      return;
-    }
-    const row = this.db().exec<{ payload: string }>("SELECT payload FROM pi_turn_traces WHERE conversation = ? AND turn = 0", b.conversation).toArray()[0];
-    const pending = row ? (JSON.parse(row.payload) as { pendingCompactions?: TraceCompaction[] }).pendingCompactions ?? [] : [];
-    this.db().exec("INSERT OR REPLACE INTO pi_turn_traces (conversation, turn, payload) VALUES (?, 0, ?)",
-      b.conversation, JSON.stringify({ pendingCompactions: [...pending, compaction] }));
+  private buildSessionPromptContext(b: Binding, opening: string | null): TracePromptContext {
+    const { recipe } = b.loaded;
+    const tools: TraceToolSpec[] = b.tools.map(t => {
+      if (t.nativeSearch) {
+        return {
+          name: WEB_SEARCH,
+          description: "Search the web (never for SEC filings). Results become source IDs you can read.",
+          requiredParams: ["query"],
+          concurrent: false,
+          strict: true,
+        };
+      }
+      const schema = toolSchema(t);
+      const concurrent = Boolean(recipe.concurrent?.includes(t.name));
+      return {
+        name: t.name,
+        description: t.description.slice(0, 500),
+        ...(schema.input_schema.required?.length ? { requiredParams: schema.input_schema.required } : {}),
+        ...(concurrent ? { concurrent: true } : {}),
+        ...(t.strict === false ? { strict: false } : { strict: true }),
+      };
+    });
+    const rawCallsPerTurn = recipe.callsPerTurn ?? CALLS_PER_TURN;
+    return {
+      id: `session:${b.operationId}`,
+      source: "captured",
+      phase: recipe.id,
+      model: b.loaded.model,
+      effort: b.loaded.effort,
+      systemPrompt: b.system.slice(0, PROMPT_CAPTURE_CHARS),
+      systemPromptChars: b.system.length,
+      ...(b.system.length > PROMPT_CAPTURE_CHARS ? { systemPromptTruncated: true } : {}),
+      ...(opening !== null ? {
+        openingPrompt: opening.slice(0, PROMPT_CAPTURE_CHARS),
+        openingPromptChars: opening.length,
+        ...(opening.length > PROMPT_CAPTURE_CHARS ? { openingPromptTruncated: true } : {}),
+      } : {}),
+      nudgePrompt: recipe.nudge,
+      limits: {
+        maxTurns: recipe.budget.turns,
+        hardTurnCap: PI_TURN_LIMIT,
+        wallMs: recipe.budget.wallMs,
+        maxTokens: recipe.budget.tokens ?? null,
+        maxOutputTokens: SEC_MODEL_OUTPUT_TOKENS,
+        contextWindow: PI_CONTEXT_WINDOW,
+        callsPerTurn: Number.isFinite(rawCallsPerTurn) ? rawCallsPerTurn : null,
+        resultChars: recipe.resultChars ?? 12_000,
+        maxQuietTurns: 2,
+        strictBudget: Boolean(b.loaded.strictBudget),
+        toolExecution: (recipe.concurrent?.length ?? 0) > 0 ? "hybrid" : "sequential",
+        ...(recipe.concurrent?.length ? { concurrentTools: [...recipe.concurrent] } : {}),
+        outputFormat: "tool_loop",
+      },
+      tools,
+    };
   }
 
-  private drainPendingCompactions(conversation: string): TraceCompaction[] {
+  private readSessionPrompt(conversation: string): TracePromptContext | null {
+    const row = this.db().exec<{ payload: string }>("SELECT payload FROM pi_session_prompts WHERE conversation = ?", conversation).toArray()[0];
+    if (!row) return null;
+    try { return JSON.parse(row.payload) as TracePromptContext; } catch { return null; }
+  }
+
+  private saveSessionPrompt(conversation: string, context: TracePromptContext) {
+    this.db().exec("INSERT OR REPLACE INTO pi_session_prompts (conversation, payload) VALUES (?, ?)", conversation, JSON.stringify(context));
+  }
+
+  private readPendingMeta(conversation: string): PendingTurnMeta {
     const row = this.db().exec<{ payload: string }>("SELECT payload FROM pi_turn_traces WHERE conversation = ? AND turn = 0", conversation).toArray()[0];
-    if (!row) return [];
+    if (!row) return {};
+    try { return JSON.parse(row.payload) as PendingTurnMeta; } catch { return {}; }
+  }
+
+  private savePendingMeta(conversation: string, meta: PendingTurnMeta) {
+    this.db().exec("INSERT OR REPLACE INTO pi_turn_traces (conversation, turn, payload) VALUES (?, 0, ?)", conversation, JSON.stringify(meta));
+  }
+
+  private drainPendingMeta(conversation: string): PendingTurnMeta {
+    const meta = this.readPendingMeta(conversation);
     this.db().exec("DELETE FROM pi_turn_traces WHERE conversation = ? AND turn = 0", conversation);
-    try { return (JSON.parse(row.payload) as { pendingCompactions?: TraceCompaction[] }).pendingCompactions ?? []; } catch { return []; }
+    return meta;
+  }
+
+  private appendCompaction(b: Binding, compaction: TraceCompaction) {
+    const meta = this.readPendingMeta(b.conversation);
+    this.savePendingMeta(b.conversation, {
+      ...meta,
+      pendingCompactions: [...(meta.pendingCompactions ?? []), compaction],
+    });
+  }
+
+  private turnTracesWithPendingCompactions(b: Binding): TraceStep[] {
+    const steps = this.readTurnTraces(b.conversation);
+    const pendingCompactions = this.readPendingMeta(b.conversation).pendingCompactions;
+    if (!pendingCompactions?.length || steps.length === 0) return steps;
+    const last = steps[steps.length - 1]!;
+    const compactionEvents: TraceGuidanceEvent[] = pendingCompactions.map(c => ({
+      kind: "compaction",
+      timing: "after",
+      tone: "warn",
+      label: "上下文触发压缩",
+      text: `${c.reason}（摘要 ${c.entries} 条）${c.instructions ? ` · ${c.instructions}` : ""}`,
+      meta: { reason: c.reason, entries: c.entries },
+    }));
+    const promptContextId = last.guidance?.promptContextId ?? last.promptContextId ?? `session:${b.operationId}`;
+    const updatedLast: TraceStep = {
+      ...last,
+      compactions: [...(last.compactions ?? []), ...pendingCompactions],
+      guidance: {
+        ...(last.guidance ?? { source: "captured", promptContextId }),
+        events: [...(last.guidance?.events ?? []), ...compactionEvents],
+      },
+    };
+    return [...steps.slice(0, -1), updatedLast];
   }
 
   private exportSessionTrace(b: Binding): PiSessionTrace {
@@ -659,7 +846,8 @@ export class PiHost {
       turns: b.turns,
       spent: b.spent,
       capped: b.capped,
-      steps: this.readTurnTraces(b.conversation),
+      promptContext: this.readSessionPrompt(b.conversation) ?? this.buildSessionPromptContext(b, null),
+      steps: this.turnTracesWithPendingCompactions(b),
     };
   }
 
@@ -684,9 +872,9 @@ export class PiHost {
       sections: [{ key: "recipe", tag: false, render: async (input: { conversationId: ConversationId }) => (await this.bound(String(input.conversationId)))?.system }],
       tools: [...tools.values()],
       hooks: [hook(GenerationTask, {
-        beforeRequest: async (_request: { messages: readonly unknown[] }, api: HookApi, context: Context) => {
+        beforeRequest: async (request: { messages: readonly unknown[] }, api: HookApi, context: Context) => {
           await this.guard(() => this.rememberProviderSession(api, context));
-          await this.guard(() => this.beforeRequest(String(api.conversationId)));
+          await this.guard(() => this.beforeRequest(String(api.conversationId), request?.messages));
         },
         afterResponse: async (message: PiAssistant, api: { conversationId: ConversationId }) => { await this.guard(() => this.afterResponse(String(api.conversationId), message)); },
         onYield: async (answer: PiAssistant, api: { conversationId: ConversationId }) => this.onYield(String(api.conversationId), answer),
@@ -702,13 +890,20 @@ export class PiHost {
           return undefined;
         },
       } as never), hook(CompactionTask, {
-        beforeCompact: async (compaction: { reason: string; entries: readonly unknown[] }, api: HookApi, context: Context) => {
+        beforeCompact: async (compaction: { reason: string; entries: readonly unknown[]; instructions?: string }, api: HookApi, context: Context) => {
           await this.guard(() => this.rememberProviderSession(api, context));
           await this.guard(async () => {
             const b = await this.bound(String(api.conversationId));
             if (b) {
               this.trail(b, { turn: b.turns, thought: "", action: "compaction", input: compaction.reason, observation: `${compaction.entries.length} entries summarised.` });
-              this.appendCompaction(b, { reason: compaction.reason, entries: compaction.entries.length, at: new Date().toISOString() });
+              this.appendCompaction(b, {
+                reason: compaction.reason,
+                entries: compaction.entries.length,
+                at: new Date().toISOString(),
+                ...(typeof compaction.instructions === "string" && compaction.instructions.trim()
+                  ? { instructions: compaction.instructions.trim().slice(0, 1000) }
+                  : {}),
+              });
             }
           });
           return undefined;
@@ -726,7 +921,7 @@ export class PiHost {
   }
 
   /** One model request: the turn is counted, and whether the round it brings is the last is decided now. */
-  private async beforeRequest(conversation: string) {
+  private async beforeRequest(conversation: string, messages?: readonly unknown[]) {
     const b = await this.bound(conversation);
     if (!b) return;
     this.env.PI_ACTIVE_MODEL = b.loaded.model;
@@ -743,8 +938,42 @@ export class PiHost {
     this.traces.beginTurn(b, b.loaded.model, b.turns, this.resolvedProviderFor(b.loaded.model, b.loaded.providerId).providerId);
     this.db().exec("DELETE FROM pi_calls WHERE conversation = ?", conversation);
     const { budget } = b.loaded.recipe;
-    if (b.turns >= budget.turns || Date.now() - b.startedAt > budget.wallMs || (budget.tokens !== undefined && b.spent >= budget.tokens)) b.lastRound = true;
+    const elapsedMs = Date.now() - b.startedAt;
+    const limitReasons: string[] = [];
+    if (b.capped) limitReasons.push("provider_allowance_capped");
+    if (b.turns >= budget.turns) limitReasons.push("turn_budget_reached");
+    if (elapsedMs > budget.wallMs) limitReasons.push("wall_time_budget_reached");
+    if (budget.tokens !== undefined && b.spent >= budget.tokens) limitReasons.push("token_budget_reached");
+    if (limitReasons.length) b.lastRound = true;
     this.persist(b);
+
+    const pending = this.readPendingMeta(b.conversation);
+    const msgSummary = Array.isArray(messages) ? summarizeMessagesContext(messages) : null;
+    const budgetState: TraceStepBudgetState = {
+      turn: b.turns,
+      maxTurns: budget.turns,
+      turnsRemaining: Math.max(0, budget.turns - b.turns),
+      elapsedMs,
+      wallMs: budget.wallMs,
+      spentTokens: b.spent,
+      ...(budget.tokens !== undefined ? { maxTokens: budget.tokens } : {}),
+      ...(msgSummary ? { messagesCount: msgSummary.messagesCount, contextChars: msgSummary.contextChars } : {}),
+      lastRound: b.lastRound,
+      capped: b.capped,
+      quietCount: b.quiet,
+    };
+    this.savePendingMeta(b.conversation, {
+      ...pending,
+      beforeRequest: {
+        turn: b.turns,
+        budgetState,
+        limitReasons,
+        ...(pending.pendingCompactions?.length && msgSummary?.compactionSummary ? {
+          compactionSummary: msgSummary.compactionSummary,
+          ...(msgSummary.compactionSummaryTruncated ? { compactionSummaryTruncated: true } : {}),
+        } : {}),
+      },
+    });
   }
 
   private async afterResponse(conversation: string, message: PiAssistant) {
@@ -767,7 +996,60 @@ export class PiHost {
     this.persist(b);
     const failed = message.stopReason === "error" || message.stopReason === "aborted";
     const totalInput = (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
-    const pendingCompactions = this.drainPendingCompactions(b.conversation);
+    const pendingMeta = this.drainPendingMeta(b.conversation);
+    const pendingCompactions = (pendingMeta.pendingCompactions ?? []).map((compaction, idx, arr) =>
+      idx === arr.length - 1 && pendingMeta.beforeRequest?.compactionSummary
+        ? {
+            ...compaction,
+            summaryText: pendingMeta.beforeRequest.compactionSummary,
+            ...(pendingMeta.beforeRequest.compactionSummaryTruncated ? { summaryTruncated: true } : {}),
+          }
+        : compaction,
+    );
+    const promptContextId = `session:${b.operationId}`;
+    const events: TraceGuidanceEvent[] = [];
+    for (const c of pendingCompactions) {
+      events.push({
+        kind: "compaction",
+        timing: "before",
+        tone: "warn",
+        label: "上下文压缩注入",
+        text: c.summaryText || `${c.reason}（摘要 ${c.entries} 条）`,
+        meta: { reason: c.reason, entries: c.entries },
+        ...(c.summaryTruncated ? { truncated: true } : {}),
+      });
+    }
+    if (pendingMeta.incomingNudge) {
+      events.push({
+        kind: "nudge",
+        timing: "before",
+        tone: "warn",
+        label: `上轮无工具调用 · 系统催促续跑 (${pendingMeta.incomingNudge.quietCount}/${pendingMeta.incomingNudge.maxQuiet})`,
+        text: pendingMeta.incomingNudge.text,
+      });
+    }
+    const beforeReq = pendingMeta.beforeRequest?.turn === b.turns ? pendingMeta.beforeRequest : undefined;
+    if (beforeReq?.limitReasons.length) {
+      events.push({
+        kind: "limit-hit",
+        timing: "before",
+        tone: "error",
+        label: "触发预算上限 · 本轮为最后回合",
+        text: beforeReq.limitReasons.map(limitReasonLabel).join("；"),
+      });
+    }
+    const budgetState: TraceStepBudgetState = beforeReq?.budgetState ?? {
+      turn: b.turns,
+      maxTurns: b.loaded.recipe.budget.turns,
+      turnsRemaining: Math.max(0, b.loaded.recipe.budget.turns - b.turns),
+      elapsedMs: Date.now() - b.startedAt,
+      wallMs: b.loaded.recipe.budget.wallMs,
+      spentTokens: b.spent,
+      ...(b.loaded.recipe.budget.tokens !== undefined ? { maxTokens: b.loaded.recipe.budget.tokens } : {}),
+      lastRound: b.lastRound,
+      capped: b.capped,
+      quietCount: b.quiet,
+    };
     const provider = this.resolvedProviderFor(b.loaded.model, b.loaded.providerId).providerId;
     this.saveTurnTrace(b.conversation, {
       step: b.turns,
@@ -797,6 +1079,13 @@ export class PiHost {
       text: b.said.slice(0, 20_000),
       tools: [],
       ...(pendingCompactions.length ? { compactions: pendingCompactions } : {}),
+      promptContextId,
+      guidance: {
+        source: "captured",
+        promptContextId,
+        budgetState,
+        ...(events.length ? { events } : {}),
+      },
     });
     this.traces.endChat(b.conversation, { inputTokens: totalInput, outputTokens: u.output ?? 0, cacheReadTokens: u.cacheRead ?? 0, cacheCreationTokens: u.cacheWrite ?? 0, ...(message.stopReason ? { finishReason: String(message.stopReason) } : {}), error: failed });
     if (!b.round.length) this.traces.endTurn(b.conversation);
@@ -817,11 +1106,54 @@ export class PiHost {
     const b = await this.bound(conversation);
     if (!b || b.finished || b.lastRound) return undefined;
     this.trail(b, { turn: b.turns, thought: b.said, action: "none", input: "", observation: "The reply called no tool." });
-    if (++b.quiet >= 2) { this.persist(b); return undefined; }
+    const promptContextId = `session:${b.operationId}`;
+    const turnRow = this.readTurnTraceRow(b.conversation, b.turns);
+    const appendYieldEvent = (event: TraceGuidanceEvent) => {
+      if (!turnRow) return;
+      const existing = turnRow.guidance?.events ?? [];
+      turnRow.guidance = {
+        ...(turnRow.guidance ?? { source: "captured", promptContextId }),
+        events: [...existing, event],
+      };
+      this.saveTurnTrace(b.conversation, turnRow);
+    };
+    if (++b.quiet >= 2) {
+      this.persist(b);
+      appendYieldEvent({
+        kind: "limit-hit",
+        timing: "after",
+        tone: "error",
+        label: "无工具调用达上限 (2/2) · 终止会话",
+        text: "模型连续 2 轮未调用工具，系统停止催促并结束本会话。",
+      });
+      return undefined;
+    }
     this.persist(b);
     void answer;
     await this.reserveNext(b);
-    return b.lastRound ? undefined : { continue: b.loaded.recipe.nudge };
+    if (b.lastRound) {
+      appendYieldEvent({
+        kind: "limit-hit",
+        timing: "after",
+        tone: "error",
+        label: "预算或配额耗尽 · 停止催促",
+        text: b.capped ? "请求配额已耗尽，系统不再催促续跑。" : "会话预算已达上限，系统不再催促续跑。",
+      });
+      return undefined;
+    }
+    appendYieldEvent({
+      kind: "nudge",
+      timing: "after",
+      tone: "warn",
+      label: `无工具调用 · 系统注入催促 (${b.quiet}/2)`,
+      text: b.loaded.recipe.nudge,
+    });
+    const pending = this.readPendingMeta(b.conversation);
+    this.savePendingMeta(b.conversation, {
+      ...pending,
+      incomingNudge: { text: b.loaded.recipe.nudge, quietCount: b.quiet, maxQuiet: 2 },
+    });
+    return { continue: b.loaded.recipe.nudge };
   }
 
   /**
@@ -850,6 +1182,8 @@ export class PiHost {
     // other in the round starts at once, and each is still recorded in the round's order.
     const together = new Set(b.loaded.recipe.concurrent ?? []);
     const limit = b.loaded.recipe.callsPerTurn ?? CALLS_PER_TURN;
+    const resultLimit = b.loaded.recipe.resultChars ?? 12_000;
+    const promptContextId = `session:${b.operationId}`;
     type TimedOutcome = { outcome: ToolOutcome; startedAt: string; durationMs: number; concurrent: boolean };
     const started = new Map<string, Promise<TimedOutcome>>();
     const run = async (call: { id: string; name: string }, args: unknown, concurrent: boolean): Promise<TimedOutcome> => {
@@ -879,9 +1213,10 @@ export class PiHost {
           started.set(next.id, work);
         }
       }
+      const wasFinishedBeforeCall = b.finished;
       let executed: TimedOutcome;
-      if (b.finished) executed = { outcome: { observation: "Not run: the analysis is already settled." }, startedAt: new Date().toISOString(), durationMs: 0, concurrent: false };
-      else if (index >= (b.loaded.recipe.callsPerTurn ?? CALLS_PER_TURN)) executed = { outcome: { observation: `Not run: at most ${b.loaded.recipe.callsPerTurn ?? CALLS_PER_TURN} calls run per turn; call it again.`, error: true }, startedAt: new Date().toISOString(), durationMs: 0, concurrent: false };
+      if (wasFinishedBeforeCall) executed = { outcome: { observation: "Not run: the analysis is already settled." }, startedAt: new Date().toISOString(), durationMs: 0, concurrent: false };
+      else if (index >= limit) executed = { outcome: { observation: `Not run: at most ${limit} calls run per turn; call it again.`, error: true }, startedAt: new Date().toISOString(), durationMs: 0, concurrent: false };
       else if (started.has(call.id)) executed = await started.get(call.id)!;
       else executed = await run(call, args, false);
       let outcome = executed.outcome;
@@ -890,6 +1225,24 @@ export class PiHost {
       b.quiet = 0;
       const rawArgs = JSON.stringify(args ?? {});
       const maxObs = outcome.error ? 10_000 : 6_000;
+      const resultTruncatedForModel = outcome.observation.length > resultLimit;
+      const gate = wasFinishedBeforeCall
+        ? { gateCategory: "already-settled" as const, gateLabel: "已结算跳过" }
+        : index >= limit
+          ? { gateCategory: "calls-per-turn" as const, gateLabel: "超出单轮调用上限" }
+          : outcome.error
+            ? classifyToolHarnessGate(call.name, outcome.observation)
+            : null;
+      const harness: TraceToolHarnessMeta | undefined = (resultTruncatedForModel || gate)
+        ? {
+            ...(resultTruncatedForModel ? {
+              resultTruncatedForModel: true,
+              originalObservationChars: outcome.observation.length,
+              modelResultLimitChars: resultLimit,
+            } : {}),
+            ...(gate ?? {}),
+          }
+        : undefined;
       const traceTool: TraceToolCall = {
         callId: call.id,
         name: call.name.slice(0, 64),
@@ -900,6 +1253,7 @@ export class PiHost {
         error: Boolean(outcome.error),
         ...(executed.concurrent ? { concurrent: true } : {}),
         ...(rawArgs.length > 4000 || outcome.observation.length > maxObs ? { truncated: true } : {}),
+        ...(harness ? { harness } : {}),
       };
       const turnRow = this.readTurnTraceRow(b.conversation, b.turns) ?? {
         step: b.turns,
@@ -917,6 +1271,8 @@ export class PiHost {
         thinking: "",
         text: index === 0 ? b.said.slice(0, 20_000) : "",
         tools: [],
+        promptContextId,
+        guidance: { source: "captured" as const, promptContextId },
       };
       const nowIso = new Date().toISOString();
       const startMs = turnRow.startedAt ? Date.parse(turnRow.startedAt) : Number.NaN;
@@ -935,6 +1291,74 @@ export class PiHost {
       stored.set(call.id, outcome);
     }
     await this.reserveNext(b);
+    const turnRow = this.readTurnTraceRow(b.conversation, b.turns);
+    if (turnRow) {
+      const terminate = b.finished || b.lastRound;
+      const left = b.loaded.recipe.budget.turns - b.turns;
+      const rawBudgetLine = terminate ? "" : (b.loaded.recipe.budgetLine?.(b.state, left) ?? defaultBudgetLine(left));
+      const beforeEvents = (turnRow.guidance?.events ?? []).filter(e => e.timing === "before");
+      const postEvents: TraceGuidanceEvent[] = [];
+      for (const tool of turnRow.tools) {
+        if (tool.harness?.resultTruncatedForModel) {
+          const orig = tool.harness.originalObservationChars ?? tool.observation.length;
+          const cap = tool.harness.modelResultLimitChars ?? resultLimit;
+          postEvents.push({
+            kind: "truncation",
+            timing: "during",
+            tone: "warn",
+            label: `工具返回截断 · ${tool.name}`,
+            text: `[Result cut: ${Math.max(0, orig - cap)} of ${orig} characters not shown. Ask for a narrower part.]`,
+            meta: { originalChars: orig, limitChars: cap },
+          });
+        }
+        if (tool.harness?.gateCategory) {
+          postEvents.push({
+            kind: "harness-gate",
+            timing: "during",
+            tone: "error",
+            label: `${tool.harness.gateLabel ?? "系统拦截"} · ${tool.name}`,
+            text: tool.observation.slice(0, 800),
+            meta: { category: tool.harness.gateCategory, tool: tool.name },
+          });
+        }
+      }
+      const escalated = rawBudgetLine ? isBudgetLineEscalated(rawBudgetLine, left) : false;
+      if (rawBudgetLine) {
+        postEvents.push({
+          kind: escalated ? "budget-escalation" : "budget-line",
+          timing: "after",
+          tone: escalated ? "warn" : "info",
+          label: escalated ? "系统动态催促与预算引导" : "系统尾部预算引导",
+          text: rawBudgetLine,
+        });
+      }
+      if (terminate) {
+        const lastTool = turnRow.tools.at(-1);
+        if (lastTool) lastTool.harness = { ...lastTool.harness, terminated: true };
+        postEvents.push({
+          kind: "terminate",
+          timing: "after",
+          tone: b.finished ? "info" : "error",
+          label: "系统终止控制 (terminate)",
+          text: b.asked
+            ? "等待用户确认，本轮后挂起会话"
+            : b.finished
+              ? "任务已结算，本轮后结束会话"
+              : b.capped
+                ? "触发请求配额熔断，强制终止"
+                : "触发轮次/时长/Token 预算上限，强制终止",
+        });
+      }
+      turnRow.promptContextId = promptContextId;
+      turnRow.guidance = {
+        source: "captured",
+        promptContextId,
+        ...(turnRow.guidance?.budgetState ? { budgetState: { ...turnRow.guidance.budgetState, lastRound: b.lastRound, capped: b.capped, quietCount: b.quiet } } : {}),
+        ...(rawBudgetLine ? { budgetLine: rawBudgetLine, budgetEscalated: escalated } : {}),
+        ...((beforeEvents.length + postEvents.length) > 0 ? { events: [...beforeEvents, ...postEvents] } : {}),
+      };
+      this.saveTurnTrace(b.conversation, turnRow);
+    }
     this.traces.endTurn(b.conversation);
     return stored;
   }

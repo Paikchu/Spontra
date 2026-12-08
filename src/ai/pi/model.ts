@@ -20,6 +20,7 @@ import { fixedThinkingMap, type StoredEndpoint } from "./endpoints.ts";
 /** Legacy provider id kept for in-flight DO sessions and custom `ai_endpoints`. */
 export const PI_PROVIDER = PI_LEGACY_PROVIDER;
 const CONTEXT_WINDOW = 128_000;
+export const PI_CONTEXT_WINDOW = CONTEXT_WINDOW;
 const TURN_TOKENS = SEC_MODEL_OUTPUT_TOKENS;
 
 type ModelEnv = ProviderEnv;

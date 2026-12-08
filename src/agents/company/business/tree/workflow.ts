@@ -13,13 +13,23 @@ import { callWorkerSecModel, type AnalysisEnv } from "../../../../operations.ts"
 import type { PiLoaded } from "../../../../ai/pi/host.ts";
 import { sessionRunner, type SessionRunner } from "../../../../ai/pi/runs.ts";
 import { auxCallsFromUsageRows, buildArticleTrace, saveArticleTrace, type AiUsageTraceRow } from "../../../../ai/runs/article-trace.ts";
-import type { TraceStep } from "../../../../ai/runs/article-trace-contract.ts";
+import type { TracePromptContext, TraceStep } from "../../../../ai/runs/article-trace-contract.ts";
+import { SEC_MODEL_OUTPUT_TOKENS } from "../../../../lib/retry-policy.ts";
+import { TREE_LIMITS } from "../tree-runtime.ts";
 import { AnalysisRequestError } from "../../../../lib/errors.ts";
 import { researchSearch } from "../../../../ai/web-search/research-search.ts";
 import { D1CacheStore } from "../../../../foundation/storage/sec-cache.ts";
 import type { WorkflowStepLike } from "../../../../lib/workflow-core.ts";
 import { AiRunStore } from "../../../../ai/runs/store.ts";
-import { runBusinessTree, treeRecipe, type BranchStatic, type TreeBusiness, type TreeSpec, type TreeState } from "./agent.ts";
+import {
+  runBusinessTree,
+  TREE_BUDGET,
+  treeRecipe,
+  type BranchStatic,
+  type TreeBusiness,
+  type TreeSpec,
+  type TreeState,
+} from "./agent.ts";
 import { treeLibrary } from "./source.ts";
 import { publicationOutboxStatements } from "../../../../foundation/publishing/publication/publish.ts";
 import { TICKER_PATTERN } from "../../../../foundation/financials/runtime/policy.ts";
@@ -104,10 +114,26 @@ export async function executeBusinessTreeWorkflow(params: BusinessTreeParams, st
   // The business list changed after scheduling; the next sweep starts a run for the new list.
   if (input.fingerprint !== params.fingerprint || !input.periodEnd) return { status: "superseded" };
   const collectedSteps: TraceStep[] = [];
+  const promptContexts: TracePromptContext[] = [];
   const baseRun = sessionRunner(env, step);
   const trackedRun: SessionRunner = async <O, S = unknown>(kind: string, spec: unknown, opening: string, operationId: string) => {
     const outcome = await baseRun<O, S>(kind, spec, opening, operationId);
     const branchName = (spec as { business?: { name?: string } })?.business?.name;
+    if (outcome.promptContext) {
+      promptContexts.push({
+        ...outcome.promptContext,
+        label: branchName ? `${branchName} · 业务脑图拆解` : "业务脑图拆解",
+        limits: {
+          ...outcome.promptContext.limits,
+          extraRules: [
+            { label: "搜索预算", value: `${TREE_BUDGET.searches} 次 search_web` },
+            { label: "阅读预算", value: `${TREE_BUDGET.reads} 次 read` },
+            { label: "树深度上限", value: `${TREE_LIMITS.depth} 层` },
+            { label: "锚定要求", value: `所有节点必须附带原文逐字引文（≤ ${TREE_LIMITS.anchor} 字）` },
+          ],
+        },
+      });
+    }
     for (const s of outcome.turnTraces ?? []) {
       collectedSteps.push({
         ...s,
@@ -127,6 +153,27 @@ export async function executeBusinessTreeWorkflow(params: BusinessTreeParams, st
     model: {
       judge: async (stage, system, payload) => {
         const startedAt = new Date().toISOString();
+        const contextId = `tree-judge:${stage}`;
+        const fullSystem = `${system}\nReturn one valid JSON object only.`;
+        const rawPayload = JSON.stringify(payload);
+        if (!promptContexts.some(c => c.id === contextId)) {
+          promptContexts.push({
+            id: contextId,
+            source: "captured",
+            phase: stage,
+            label: `业务脑图辅助评审 (${stage})`,
+            model: modelVersion,
+            effort: tuning.reasoning,
+            systemPrompt: fullSystem.slice(0, 80_000),
+            systemPromptChars: fullSystem.length,
+            ...(fullSystem.length > 80_000 ? { systemPromptTruncated: true } : {}),
+            limits: {
+              wallMs: 5 * 60_000,
+              maxOutputTokens: SEC_MODEL_OUTPUT_TOKENS,
+              outputFormat: "json_object",
+            },
+          });
+        }
         let captured: Readonly<Record<string, unknown>> | null = null;
         try {
           const res = await callWorkerSecModel(env, fetcher, stage, system, payload, modelVersion, 5 * 60_000, {
@@ -134,25 +181,31 @@ export async function executeBusinessTreeWorkflow(params: BusinessTreeParams, st
             captureReasoning: true,
             onMetrics: m => { captured = m; },
           });
-          if (typeof captured?.["reasoningText"] === "string" && captured["reasoningText"]) {
-            judgeSteps.push({
-              step: judgeSteps.length + 1,
-              phase: stage,
-              kind: "aux-model",
-              model: modelVersion,
-              provider: resolveModelTarget(env, modelVersion, { providerId }).providerId,
-              effort: tuning.reasoning,
-              startedAt,
-              endedAt: new Date().toISOString(),
-              llmDurationMs: Number(captured["elapsedMs"] ?? 0),
-              toolDurationMs: 0,
-              totalDurationMs: Number(captured["elapsedMs"] ?? 0),
-              usage: { inputTokens: 0, cachedTokens: 0, uncachedInputTokens: 0, outputTokens: 0, reasoningTokens: null, totalTokens: 0 },
-              thinking: captured["reasoningText"],
-              text: JSON.stringify(res).slice(0, 4000),
-              tools: [],
-            });
-          }
+          judgeSteps.push({
+            step: judgeSteps.length + 1,
+            phase: stage,
+            kind: "aux-model",
+            model: modelVersion,
+            provider: resolveModelTarget(env, modelVersion, { providerId }).providerId,
+            effort: tuning.reasoning,
+            startedAt,
+            endedAt: new Date().toISOString(),
+            llmDurationMs: Number(captured?.["elapsedMs"] ?? 0),
+            toolDurationMs: 0,
+            totalDurationMs: Number(captured?.["elapsedMs"] ?? 0),
+            usage: { inputTokens: 0, cachedTokens: 0, uncachedInputTokens: 0, outputTokens: 0, reasoningTokens: null, totalTokens: 0 },
+            thinking: typeof captured?.["reasoningText"] === "string" ? captured["reasoningText"] : "",
+            text: JSON.stringify(res).slice(0, 4000),
+            tools: [],
+            promptContextId: contextId,
+            guidance: {
+              source: "captured",
+              promptContextId: contextId,
+              userPrompt: rawPayload.slice(0, 24_000),
+              userPromptChars: rawPayload.length,
+              ...(rawPayload.length > 24_000 ? { userPromptTruncated: true } : {}),
+            },
+          });
           return res;
         }
         catch (error) { if (error instanceof SecModelOutputError) return {}; throw error; }
@@ -188,7 +241,14 @@ export async function executeBusinessTreeWorkflow(params: BusinessTreeParams, st
         usedJudges.add(match);
         const { thinkingUnavailableReason: _drop, ...rest } = call;
         void _drop;
-        return { ...rest, step: idx + 1, thinking: match.thinking, text: match.text };
+        return {
+          ...rest,
+          step: idx + 1,
+          thinking: match.thinking,
+          text: match.text,
+          ...(match.promptContextId ? { promptContextId: match.promptContextId } : {}),
+          ...(match.guidance ? { guidance: match.guidance } : {}),
+        };
       }
       return call;
     });
@@ -209,6 +269,8 @@ export async function executeBusinessTreeWorkflow(params: BusinessTreeParams, st
       startedAt: now,
       endedAt: new Date().toISOString(),
       blocks: tree.branches.length,
+      promptFidelity: "captured",
+      promptContexts,
       steps: collectedSteps,
       auxCalls,
     }));

@@ -12,6 +12,7 @@ import {
   readStoredArticleTrace,
   type AiUsageTraceRow,
 } from "../../ai/runs/article-trace.ts";
+import { ensureTraceGuidance } from "./trace-guidance-reconstruct.ts";
 import type {
   ArticleTraceApiResponse,
   ArticleTraceKind,
@@ -99,7 +100,7 @@ export async function handleTraceAdminRequest(request: Request, env: AnalysisEnv
       const stored = await readStoredArticleTrace(env, row.r2_key);
       if (stored) {
         return json(
-          { available: true, trace: stored } satisfies ArticleTraceApiResponse,
+          { available: true, trace: ensureTraceGuidance(stored) } satisfies ArticleTraceApiResponse,
           200,
           { "cache-control": "private, max-age=3600" },
         );
@@ -110,12 +111,12 @@ export async function handleTraceAdminRequest(request: Request, env: AnalysisEnv
     if (kind === "filing-report") {
       const legacy = await buildLegacyFilingTrace(env, ticker, key, version, accession);
       if (legacy) {
-        return json({ available: true, trace: legacy } satisfies ArticleTraceApiResponse);
+        return json({ available: true, trace: ensureTraceGuidance(legacy) } satisfies ArticleTraceApiResponse);
       }
     } else if (kind === "business-tree") {
       const legacy = await buildLegacyBusinessTreeTrace(env, ticker);
       if (legacy) {
-        return json({ available: true, trace: legacy } satisfies ArticleTraceApiResponse);
+        return json({ available: true, trace: ensureTraceGuidance(legacy) } satisfies ArticleTraceApiResponse);
       }
     } else if (kind === "business-guide-doc" || kind === "business-guide-overview") {
       return json({
@@ -265,6 +266,7 @@ async function buildLegacyFilingTrace(
       try { return JSON.parse(raw) as T; } catch { return fallback; }
     };
     const degraded = parseJson<string[]>(summary?.degraded, []);
+    const doPromptContexts = doSessions.flatMap(s => s.promptContext ? [s.promptContext] : []);
     return buildArticleTrace({
       traceId: runId,
       runId,
@@ -289,6 +291,7 @@ async function buildLegacyFilingTrace(
       ...(!doTurnTraces.some(s => s.thinking.trim().length > 0) ? {
         legacyNote: "该运行记录来源于 Durable Object 会话快照，早期版本未持久化原始思维链文本。",
       } : {}),
+      ...(doPromptContexts.length ? { promptContexts: doPromptContexts } : {}),
       steps: doTurnTraces,
       auxCalls,
     });

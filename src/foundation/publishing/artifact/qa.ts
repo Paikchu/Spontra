@@ -220,6 +220,12 @@ const VISUAL_SYSTEM = `You are the design reviewer of an equity research platfor
 The house style: a research report, not a dashboard. Sections are separated by headings, body text, thin rules and space; data is shown with tables, charts, tabs and other components wherever they make the point clearer. Avoid piles of rounded, bordered boxes, decorative badges, gradients and large colour fills; the highlight colour and gain/loss colours are used sparingly.
 Score each dimension from 0 to 10: layout (grid, alignment, white space, balance), hierarchy (top verdict, KPI metrics strip, focus-grid Highlights vs Risks, visual middle, and collapsed appendix read in clear priority order without a flat wall of bottom prose), density (neither cramped nor an uncollapsed wall of text), consistency (house style: components serve the content, few bordered boxes, restrained colour), readability (type size, line length, contrast).
 List concrete problems, each tied to the block id of the screenshot where it appears, with a fix that can be made with the report's components and classes, such as "show these four figures as one two-column table" or "drop the border around these paragraphs". Do not report a problem you cannot point to.`;
+export const ARTIFACT_VISUAL_SYSTEM = VISUAL_SYSTEM;
+export const ARTIFACT_VISUAL_LIMITS = {
+  maxImages: MAX_IMAGES,
+  viewports: VIEWPORTS.map(v => v.name),
+  passRule: "加权 ≥ 80 且各维度 ≥ 7",
+} as const;
 export const visualReviewSchema = (blocks: readonly string[]) => ({
   type: "object", additionalProperties: false, required: ["scores", "issues"],
   properties: {

@@ -151,7 +151,7 @@ function collectValidEvidenceIds(source: Record<string, unknown>): Set<string> {
   return new Set(Array.isArray(artifact?.validEvidenceIds) ? artifact.validEvidenceIds.map(String) : []);
 }
 
-function memoryExtractionSystemPrompt() {
+export function memoryExtractionSystemPrompt() {
   return [
     "You are Phase 1 of a company filing memory system.",
     "Perform one strict structured extraction. Do not restate the report as a summary and do not invent future expectations.",

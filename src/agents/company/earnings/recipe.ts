@@ -16,6 +16,8 @@ import { handPolicy, handTool, type HandResult } from "../../../ai/pi/hand-tools
 import type { PiLoaded } from "../../../ai/pi/host.ts";
 import { unpackState } from "../../../ai/pi/state.ts";
 import { auxCallsFromUsageRows, buildArticleTrace, saveArticleTrace, type AiUsageTraceRow } from "../../../ai/runs/article-trace.ts";
+import type { TracePromptContext } from "../../../ai/runs/article-trace-contract.ts";
+import { enrichFilingAuxCalls, filingExtraRules } from "./trace-prompts.ts";
 import { defaultBudgetLine, type Recipe } from "../../../lib/recipe.ts";
 import { D1SecRepository } from "./sec/d1.ts";
 import { SEC_SUMMARY_VERSION, type SecFiling, type SecFilingSummary } from "./sec/sec.ts";
@@ -473,10 +475,26 @@ export async function filingLoader(spec: FilingSpec, env: AnalysisEnv): Promise<
         `SELECT at, stage, provider, model, reasoning, input_tokens, cached_tokens, output_tokens, reasoning_tokens, duration_ms, outcome, search_calls
          FROM ai_usage WHERE run_id = ? ORDER BY at, id`,
       ).bind(spec.sessionId).all<AiUsageTraceRow>().catch(() => ({ results: [] as AiUsageTraceRow[] }))).results;
-      const auxCalls = auxCallsFromUsageRows(usageRows, {
+      const rawAuxCalls = auxCallsFromUsageRows(usageRows, {
         excludeStages: [/^filing-t\d+$/],
         excludeModels: ["search-fetch-api"],
       });
+      const { auxCalls, auxPromptContexts } = enrichFilingAuxCalls(rawAuxCalls, "captured");
+      const sessionPromptContext: TracePromptContext | undefined = sessionTrace.promptContext
+        ? {
+            ...sessionTrace.promptContext,
+            label: `财报分析主会话 (${spec.profile} · ${mode})`,
+            limits: {
+              ...sessionTrace.promptContext.limits,
+              settlement: "agent",
+              extraRules: filingExtraRules(spec.profile, mode, Boolean(!spec.operatorCompletion && spec.mode !== "resume" && spec.copyFlow)),
+            },
+          }
+        : undefined;
+      const promptContexts = [
+        ...(sessionPromptContext ? [sessionPromptContext] : []),
+        ...auxPromptContexts,
+      ];
       const charsRead = (state.read ?? []).reduce((sum, id) => sum + (state.periodic?.texts[id]?.length ?? 0), 0);
       const degraded = state.composer.blocks
         .filter(b => b.state === "conservative" || b.state === "safe-layout")
@@ -503,6 +521,8 @@ export async function filingLoader(spec: FilingSpec, env: AnalysisEnv): Promise<
         charsRead,
         blocks: state.composer.blocks.length,
         degraded,
+        promptFidelity: "captured",
+        promptContexts,
         steps: sessionTrace.steps,
         auxCalls,
       });

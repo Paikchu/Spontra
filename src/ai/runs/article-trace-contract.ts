@@ -16,6 +16,138 @@ export type TraceTokenUsage = {
   totalTokens: number;
 };
 
+export type TracePromptFidelity = "captured" | "reconstructed";
+
+export type TraceToolSpec = {
+  name: string;
+  description: string;
+  requiredParams?: string[];
+  concurrent?: boolean;
+  strict?: boolean;
+};
+
+export type TraceHarnessLimits = {
+  maxTurns?: number | null;
+  hardTurnCap?: number | null;
+  wallMs?: number | null;
+  maxTokens?: number | null;
+  maxOutputTokens?: number | null;
+  contextWindow?: number | null;
+  callsPerTurn?: number | null;
+  resultChars?: number | null;
+  maxQuietTurns?: number | null;
+  strictBudget?: boolean;
+  toolExecution?: "sequential" | "parallel" | "hybrid";
+  concurrentTools?: string[];
+  settlement?: "agent" | "harness";
+  outputFormat?: string | null;
+  extraRules?: Array<{ label: string; value: string }>;
+};
+
+export type TracePromptContext = {
+  id: string;
+  source: TracePromptFidelity;
+  phase: string;
+  label?: string;
+  model?: string | null;
+  effort?: string | null;
+  systemPrompt: string;
+  systemPromptChars?: number;
+  systemPromptTruncated?: boolean;
+  openingPrompt?: string | null;
+  openingPromptChars?: number;
+  openingPromptTruncated?: boolean;
+  nudgePrompt?: string | null;
+  limits?: TraceHarnessLimits;
+  tools?: TraceToolSpec[];
+};
+
+export type TraceGuidanceEventKind =
+  | "system-prompt"
+  | "opening-prompt"
+  | "user-prompt"
+  | "budget-line"
+  | "budget-escalation"
+  | "nudge"
+  | "compaction"
+  | "truncation"
+  | "harness-gate"
+  | "continuation"
+  | "repair"
+  | "limit-hit"
+  | "terminate";
+
+export type TraceGuidanceEvent = {
+  kind: TraceGuidanceEventKind;
+  timing: "before" | "during" | "after";
+  label: string;
+  text: string;
+  tone?: "info" | "warn" | "error";
+  meta?: Record<string, string | number | boolean | null>;
+  truncated?: boolean;
+};
+
+export type TraceStepBudgetState = {
+  turn: number;
+  maxTurns?: number | null;
+  turnsRemaining?: number | null;
+  elapsedMs?: number | null;
+  wallMs?: number | null;
+  spentTokens?: number | null;
+  maxTokens?: number | null;
+  messagesCount?: number | null;
+  contextChars?: number | null;
+  lastRound?: boolean;
+  capped?: boolean;
+  quietCount?: number;
+};
+
+export type TraceStepGuidance = {
+  source: TracePromptFidelity;
+  promptContextId?: string;
+  budgetState?: TraceStepBudgetState;
+  systemPrompt?: string;
+  systemPromptChars?: number;
+  systemPromptTruncated?: boolean;
+  userPrompt?: string;
+  userPromptChars?: number;
+  userPromptTruncated?: boolean;
+  budgetLine?: string;
+  budgetEscalated?: boolean;
+  events?: TraceGuidanceEvent[];
+};
+
+export type TraceToolHarnessMeta = {
+  resultTruncatedForModel?: boolean;
+  originalObservationChars?: number;
+  modelResultLimitChars?: number;
+  gateCategory?:
+    | "calls-per-turn"
+    | "already-settled"
+    | "policy-pre"
+    | "policy-post"
+    | "schema-invalid"
+    | "quota-exhausted"
+    | "precheck"
+    | "validation"
+    | "review-content"
+    | "review-semantic"
+    | "review-render"
+    | "unknown-tool"
+    | "timeout";
+  gateLabel?: string;
+  terminated?: boolean;
+};
+
+export type TraceInterventionSummary = {
+  nudges: number;
+  escalations: number;
+  truncations: number;
+  gateBlocks: number;
+  compactions: number;
+  limitStops: number;
+};
+
 export type TraceToolCall = {
   callId?: string;
   name: string;
@@ -26,12 +158,16 @@ export type TraceToolCall = {
   error: boolean;
   concurrent?: boolean;
   truncated?: boolean;
+  harness?: TraceToolHarnessMeta;
 };
 
 export type TraceCompaction = {
   reason: string;
   entries: number;
   at: string;
+  instructions?: string;
+  summaryText?: string;
+  summaryTruncated?: boolean;
 };
 
 export type TraceStep = {
@@ -57,6 +193,8 @@ export type TraceStep = {
   tools: TraceToolCall[];
   compactions?: TraceCompaction[];
   reused?: boolean;
+  promptContextId?: string;
+  guidance?: TraceStepGuidance;
 };
 
 export type TraceToolStat = {
@@ -119,12 +257,15 @@ export type ArticleTraceSummary = {
   hasThinking: boolean;
   fidelity: "full" | "legacy";
   legacyNote?: string;
+  promptFidelity?: TracePromptFidelity;
+  interventions?: TraceInterventionSummary;
 };
 
 export type ArticleTraceDocument = {
   schemaVersion: "article-trace.v1";
   summary: ArticleTraceSummary;
   toolStats: TraceToolStat[];
+  promptContexts?: TracePromptContext[];
   steps: TraceStep[];
   auxCalls: TraceStep[];
   childTraces?: TraceChildSummary[];
