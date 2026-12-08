@@ -64,6 +64,8 @@ export const AI_TOOLS = {
   industry: { label: "行业研判", reasoning: "high", model: "reasoning" },
   /** Global liquidity & capital-flow public research runs (market/capital-flow). */
   "capital-flow": { label: "资金面研判", reasoning: "high", model: "reasoning" },
+  /** Per-user brokerage portfolio risk diagnosis (user/portfolio-risk). */
+  "portfolio-risk": { label: "仓位风控诊断", reasoning: "high", model: "reasoning" },
 } as const satisfies Record<string, { label: string; reasoning: ReasoningEffort; model: "analysis" | "reasoning" | "review" | "vision" }>;
 export type AiTool = keyof typeof AI_TOOLS;
 export const AI_TOOL_NAMES = Object.keys(AI_TOOLS) as AiTool[];

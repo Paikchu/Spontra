@@ -6,9 +6,9 @@ export const portfolioRiskAgentManifest: AgentManifest = {
   displayNameZh: "仓位风控 AGENT",
   tier: "user",
   scope: "user",
-  status: "planned",
-  description: "面向每位用户独立隔离的持仓敞口、相关性压力测试、回撤边界与保证金安全边际监控智能体。",
-  iosSurface: "用户专属 · 仓位风控（待接入）",
+  status: "active",
+  description: "面向个人只读 SnapTrade 账户的实时持仓解析、敞口与保证金安全边际监控、压力测试及 AI 诊断智能体（不做原始持仓落库）。",
+  iosSurface: "用户专属 · 持仓风控（SnapTrade Personal）",
   dependsOn: [
     "company.valuation",
     "company.earnings",
@@ -22,5 +22,5 @@ export const portfolioRiskAgentManifest: AgentManifest = {
   foundationInputs: ["foundation/auth", "foundation/financials"],
   pipelineTasks: [],
   runKinds: [],
-  outputContracts: ["PortfolioRiskSnapshot", "StressTestResult"],
+  outputContracts: ["PortfolioRiskSnapshot", "StressTestResult", "PortfolioDashboardResponse", "PortfolioAiDiagnosis"],
 };

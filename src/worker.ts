@@ -72,6 +72,9 @@ async function dispatchBackendAdmin(request: Request, env: AnalysisEnv): Promise
   } else if (path === "/admin/macro" || path.startsWith("/admin/macro/")) {
     const { handleMacroAdminRequest } = await import("./api/admin/macro.ts");
     response = await handleMacroAdminRequest(request, env);
+  } else if (path === "/admin/portfolio" || path.startsWith("/admin/portfolio/")) {
+    const { handlePortfolioAdminRequest } = await import("./api/admin/portfolio.ts");
+    response = await handlePortfolioAdminRequest(request, env);
   } else if (path.startsWith("/admin/business-map/")) {
     const { handleBusinessMapAdminRequest } = await import("./api/admin/business-map.ts");
     response = await handleBusinessMapAdminRequest(request, env);

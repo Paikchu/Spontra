@@ -15,6 +15,7 @@ const AppIndustry = lazy(() => import("./industry-stage").then(m => ({ default: 
 const IndustryAdmin = lazy(() => import("./industry-admin").then(m => ({ default: m.IndustryAdmin })));
 const AppCapitalFlow = lazy(() => import("./capital-flow-stage").then(m => ({ default: m.AppCapitalFlow })));
 const CapitalFlowAdmin = lazy(() => import("./capital-flow-admin").then(m => ({ default: m.CapitalFlowAdmin })));
+const PortfolioAdmin = lazy(() => import("./portfolio-admin").then(m => ({ default: m.PortfolioAdmin })));
 const AppValuation = lazy(() => import("./valuation-stage").then(m => ({ default: m.AppValuation })));
 const ValuationInputs = lazy(() => import("./valuation-inputs").then(m => ({ default: m.ValuationInputs })));
 const AiKindPanel = lazy(() => import("./ai-runs").then(m => ({ default: m.AiKindPanel })));
@@ -34,6 +35,7 @@ export type Section =
   | "macro"
   | "industry"
   | "capitalFlow"
+  | "portfolio"
   | "valuation"
   | "stream"
   | "business"
@@ -48,6 +50,7 @@ const PAGES: Record<Section, Page> = {
   macro: { path: "/admin/macro", title: "宏观", global: true },
   industry: { path: "/admin/industry", title: "行业", global: true },
   capitalFlow: { path: "/admin/capital-flow", title: "资金面", global: true },
+  portfolio: { path: "/admin/portfolio", title: "持仓风控", global: true },
   valuation: { path: "/admin/valuation", title: "估值" },
   stream: { path: "/admin/stream", title: "动态" },
   business: { path: "/admin/business", title: "业务地图" },
@@ -185,6 +188,7 @@ export function BusinessViewAdmin() {
     content = section === "macro" ? <AppMacro refreshKey={stageRefresh}><MacroAdmin {...auth} onMutated={bumpStage}/></AppMacro>
       : section === "industry" ? <AppIndustry refreshKey={stageRefresh}><IndustryAdmin {...auth} onMutated={bumpStage}/></AppIndustry>
       : section === "capitalFlow" ? <AppCapitalFlow refreshKey={stageRefresh} onOpenCompany={symbol => go("valuation", symbol)}><CapitalFlowAdmin {...auth} onMutated={bumpStage}/></AppCapitalFlow>
+      : section === "portfolio" ? <PortfolioAdmin {...auth} onOpenCompany={symbol => go("valuation", symbol)}/>
       : section === "valuation" ? <AppValuation ticker={ticker} refreshKey={stageRefresh} {...auth} onOpenMacro={() => go("macro")}>
         <div className="flex flex-col gap-6">
           <ValuationInputs ticker={ticker} {...auth} onMutated={bumpStage}/>

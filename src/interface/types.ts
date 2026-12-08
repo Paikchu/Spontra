@@ -7,6 +7,16 @@ export type { AnalysisReadEnv };
 export type InterfaceReadEnv = AnalysisReadEnv & Partial<ArtifactStoreEnv> & {
   ACCESS_TEAM_DOMAIN?: string;
   PROFILE_ACCESS_AUD?: string;
+  REPORT_ADMIN_PASSWORD?: string;
+  SNAPTRADE_CLIENT_ID?: string;
+  SNAPTRADE_CONSUMER_KEY?: string;
+  PORTFOLIO_OWNER_EMAIL?: string;
+  AI_TOOL_SETTINGS?: string;
+  AI_ENDPOINTS?: string;
+  AI_PROVIDERS?: string;
+  DEEPSEEK_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
+  OPENAI_API_KEY?: string;
 };
 
 export type SiteEnv = InterfaceReadEnv & {

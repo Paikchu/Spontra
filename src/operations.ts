@@ -123,6 +123,10 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   COINGLASS_API_KEY?: string;
   OPTIONS_FLOW_API_KEY?: string;
   EPFR_API_KEY?: string;
+  /** SnapTrade Personal brokerage credentials (Worker Secrets). */
+  SNAPTRADE_CLIENT_ID?: string;
+  SNAPTRADE_CONSUMER_KEY?: string;
+  PORTFOLIO_OWNER_EMAIL?: string;
   TRANSCRIPTS_ENABLED?: string;
   /** Shared daily transcript request budget; defaults to the free tier's 25 requests. */
   TRANSCRIPT_DAILY_CALLS?: string;

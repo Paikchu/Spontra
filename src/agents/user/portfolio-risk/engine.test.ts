@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { SnapTradeFetchedPortfolio } from "../../../foundation/brokerage/index.ts";
+import { normalizePersonalPortfolio } from "./engine.ts";
+
+test("normalizePersonalPortfolio handles multi-currency accounts, option multipliers, cash equivalents, stale detection, and stress directions", () => {
+  const fetched: SnapTradeFetchedPortfolio = {
+    retrievedAt: "2026-12-08T14:00:00.000Z",
+    connections: [
+      {
+        id: "conn-1",
+        brokerage: { slug: "IBKR", name: "Interactive Brokers", display_name: "IBKR" },
+        type: "read",
+        disabled: false,
+      },
+    ],
+    partialFailures: [],
+    accounts: [
+      {
+        account: {
+          kind: "investment",
+          id: "acct-1",
+          connection_id: "conn-1",
+          display_name: "IBKR Margin",
+          masked_account_number: "****8888",
+          is_paper: false,
+          sync_status: { transactions: { initial_sync_completed: true }, holdings: { initial_sync_completed: true } },
+        } as never,
+        balances: {
+          account_id: "acct-1",
+          cash_or_margin: "margin",
+          net_value: { amount: "50000.00", currency: "CAD" },
+          cash: [
+            { currency: "CAD", amount: "10000.00" },
+            { currency: "USD", amount: "2000.00" },
+          ],
+          buying_power: null,
+          margin: { loan_balances: [{ currency: "USD", amount: "5000.00" }] },
+          data_freshness: { as_of: "2026-12-06T10:00:00.000Z" },
+        },
+        positionsAsOf: "2026-12-06T10:00:00.000Z",
+        recentOrdersAsOf: "2026-12-08T13:55:00.000Z",
+        positions: [
+          {
+            instrument: { kind: "stock", id: "s-1", symbol: "NVDA", raw_symbol: "NVDA", currency: "USD" },
+            units: "100",
+            price: "100",
+            cost_basis: "80",
+            currency: "USD",
+          },
+          {
+            // Long 2 call contracts @ $5.00, 100 multiplier => $1,000 market value, +$20,000 notional
+            instrument: {
+              kind: "option",
+              id: "o-1",
+              symbol: "NVDA  261218C00110000",
+              option_type: "CALL",
+              strike_price: "110",
+              expiration_date: "2026-12-18",
+              multiplier: "100",
+              underlying: { kind: "stock", id: "s-1", symbol: "NVDA", raw_symbol: "NVDA", currency: "USD" },
+            },
+            units: "2",
+            price: "5",
+            cost_basis: "4",
+            currency: "USD",
+          },
+          {
+            // Long 1 put contract @ $6.00, 100 multiplier => $600 market value, -$10,000 notional (profits when market drops)
+            instrument: {
+              kind: "option",
+              id: "o-2",
+              symbol: "NVDA  261218P00095000",
+              option_type: "PUT",
+              strike_price: "95",
+              expiration_date: "2026-12-18",
+              multiplier: "100",
+              underlying: { kind: "stock", id: "s-1", symbol: "NVDA", raw_symbol: "NVDA", currency: "USD" },
+            },
+            units: "1",
+            price: "6",
+            cost_basis: "5",
+            currency: "USD",
+          },
+          {
+            instrument: { kind: "mutualfund", id: "mm-1", symbol: "SPAXX", raw_symbol: "SPAXX", currency: "USD" },
+            units: "2000",
+            price: "1",
+            cost_basis: "1",
+            currency: "USD",
+            cash_equivalent: true,
+          },
+        ],
+        recentOrders: [
+          {
+            brokerage_order_id: "ord-1",
+            status: "EXECUTED",
+            order_type: { kind: "limit", limit_price: "100" },
+            time_in_force: "DAY",
+            price_effect: null,
+            total_quantity: "100",
+            filled_quantity: "100",
+            time_placed: "2026-12-08T13:30:00Z",
+            legs: [
+              {
+                instrument: { kind: "stock", id: "s-1", symbol: "NVDA", raw_symbol: "NVDA", currency: "USD" },
+                action: "BUY",
+              },
+            ],
+          } as never,
+        ],
+        transactions: {
+          data: [
+            {
+              transaction_id: "tx-1",
+              type: "BUY",
+              date: "2026-12-08T13:30:00Z",
+              description: "Bought 100 NVDA",
+              instrument: { kind: "stock", id: "s-1", symbol: "NVDA", raw_symbol: "NVDA", currency: "USD" },
+              priced_in: { kind: "cash", code: "USD" },
+              amount: "-10000",
+              price: "100",
+              units: "100",
+              fee: "1",
+              fx_rate: null,
+            },
+          ],
+          pagination: { offset: 0, limit: 50, total: 1 },
+        },
+      },
+      {
+        // Empty account should succeed cleanly
+        account: {
+          kind: "investment",
+          id: "acct-2",
+          connection_id: "conn-1",
+          display_name: "Empty IRA",
+          masked_account_number: "****9999",
+          is_paper: false,
+          sync_status: { transactions: { initial_sync_completed: true }, holdings: { initial_sync_completed: true } },
+        } as never,
+        balances: {
+          account_id: "acct-2",
+          cash_or_margin: "cash",
+          net_value: { amount: "0", currency: "USD" },
+          cash: [],
+          buying_power: [],
+          margin: null,
+          data_freshness: { as_of: "2026-12-08T13:50:00.000Z" },
+        },
+        positionsAsOf: "2026-12-08T13:50:00.000Z",
+        recentOrdersAsOf: null,
+        positions: [],
+        recentOrders: [],
+        transactions: null,
+      },
+    ],
+  };
+
+  const result = normalizePersonalPortfolio({
+    fetched,
+    baseCurrency: "USD",
+    fxRatesToBase: { USD: 1, CAD: 0.7 },
+  });
+
+  // 2 accounts, first stale (>24h), preserves CAD reportedNetValue and multi-currency cash
+  assert.equal(result.accounts.length, 2);
+  const acct1 = result.accounts[0]!;
+  assert.equal(acct1.isStale, true);
+  assert.deepEqual(acct1.reportedNetValue, { currency: "CAD", amount: 50000 });
+  assert.equal(acct1.estimatedBaseNetValue, 35000);
+  assert.equal(acct1.cashBalances.length, 2);
+  assert.equal(acct1.buyingPower, null);
+  assert.deepEqual(acct1.marginLoans, [{ currency: "USD", amount: 5000 }]);
+
+  // Empty account is not marked stale or errored
+  assert.equal(result.accounts[1]!.isStale, false);
+  assert.equal(result.accounts[1]!.positionsCount, 0);
+
+  // Snapshot checks
+  const snap = result.snapshot!;
+  assert.equal(snap.status, "ready");
+  assert.equal(snap.exposure.netEquity, 35000);
+  // Gross exposure excludes cash_equivalent ($2000): 10000 stock + 1000 call + 600 put = 11600
+  assert.equal(snap.exposure.grossExposure, 11600);
+  // Cash = 10000*0.7 + 2000 = 9000
+  assert.equal(snap.exposure.cashTotal, 9000);
+  // Call notional +20000, Put notional -10000 => sum of abs = 30000
+  assert.equal(snap.exposure.optionNotional, 30000);
+  assert.equal(snap.margin?.basis, "estimated_reg_t");
+  assert.equal(snap.margin?.marginDebt, 5000);
+
+  // Verify Long Put reduces drawdown in market crash (vs Long Call losing)
+  const callPos = snap.positions.find((p) => p.optionDetails?.optionType === "call")!;
+  const putPos = snap.positions.find((p) => p.optionDetails?.optionType === "put")!;
+  assert.equal(callPos.marketValue, 1000);
+  assert.equal(putPos.marketValue, 600);
+  assert.equal(snap.stressTests.length, 4);
+  const crash = snap.stressTests.find((s) => s.scenarioId === "systemic_crash_30")!;
+  // Equity loses ~3000, call capped at -1000, put gains +1650 => net loss around -2350
+  assert.ok(crash.estimatedPnl > -3500 && crash.estimatedPnl < -1000);
+
+  // Recent orders & transactions normalized
+  assert.equal(result.recentOrders.length, 1);
+  assert.equal(result.recentOrders[0]!.symbol, "NVDA");
+  assert.equal(result.transactions.length, 1);
+  assert.equal(result.transactionsTotalCount, 1);
+});

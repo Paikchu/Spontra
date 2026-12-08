@@ -1,3 +1,8 @@
+import {
+  assertPortfolioOwnerAccess,
+  diagnoseLivePortfolio,
+  readLivePortfolioDashboard,
+} from "../../agents/user/portfolio-risk/index.ts";
 import { verifyAccessClaims } from "../../foundation/auth/cloudflare-access.ts";
 import { readUserProfile, updateUserDisplayName, updateUserWatchlist } from "../services/user/profile.ts";
 import type { InterfaceReadEnv } from "../types.ts";
@@ -7,7 +12,8 @@ const headers = { "cache-control": "private, no-store", "x-content-type-options"
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers });
 
 export async function handleProfileRequest(request: Request, env: InterfaceReadEnv): Promise<Response> {
-  const { pathname } = new URL(request.url);
+  const url = new URL(request.url);
+  const { pathname } = url;
   if (pathname === "/" && request.method === "GET") {
     return new Response(null, {
       status: 302,
@@ -15,9 +21,15 @@ export async function handleProfileRequest(request: Request, env: InterfaceReadE
     });
   }
   const item = /^\/api\/profile\/v1\/watchlist\/([A-Z0-9.-]{1,12})$/.exec(pathname);
-  if (pathname !== root && !item) return json({ error: "Not found" }, 404);
+  const isPortfolioGet = pathname === `${root}/portfolio`;
+  const isPortfolioDiagnose = pathname === `${root}/portfolio/diagnose`;
+  if (pathname !== root && !item && !isPortfolioGet && !isPortfolioDiagnose) return json({ error: "Not found" }, 404);
   const method = request.method;
-  if (item ? method !== "PUT" && method !== "DELETE" : method !== "GET" && method !== "PATCH") {
+  if (isPortfolioGet) {
+    if (method !== "GET") return json({ error: "Method not allowed" }, 405);
+  } else if (isPortfolioDiagnose) {
+    if (method !== "POST") return json({ error: "Method not allowed" }, 405);
+  } else if (item ? method !== "PUT" && method !== "DELETE" : method !== "GET" && method !== "PATCH") {
     return json({ error: "Method not allowed" }, 405);
   }
 
@@ -34,6 +46,20 @@ export async function handleProfileRequest(request: Request, env: InterfaceReadE
   }
 
   const identity = { id: sub, email };
+
+  if (isPortfolioGet || isPortfolioDiagnose) {
+    const access = assertPortfolioOwnerAccess(env, email);
+    if (!access.allowed) return json({ error: access.reason }, 403);
+    try {
+      if (isPortfolioGet) {
+        const diagnosisId = url.searchParams.get("diagnosisId")?.trim() || undefined;
+        return json(await readLivePortfolioDashboard(env, { diagnosisId }));
+      }
+      return json(await diagnoseLivePortfolio(env));
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : String(error) }, 400);
+    }
+  }
 
   if (item) {
     const result = await updateUserWatchlist(db, identity, item[1]!, method === "PUT" ? "add" : "remove");
