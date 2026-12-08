@@ -167,6 +167,8 @@ struct RootWorkspaceView: View {
                 switch store.activeDestination {
                 case .home:
                     HomeStageView()
+                case .portfolio:
+                    PortfolioStageView()
                 case .macro:
                     MacroStageView()
                 case .industry:
@@ -222,6 +224,7 @@ struct RootWorkspaceView: View {
         let portraitTopPadding: CGFloat = 2
         let headerTitle: String = switch store.activeDestination {
         case .home: "主页"
+        case .portfolio: "持仓"
         case .macro: "宏观"
         case .industry: "行业"
         case .capitalFlow: "资金面"
@@ -326,6 +329,7 @@ struct RootWorkspaceView: View {
 
                     let symbolName: String = switch store.activeDestination {
                     case .home: "house.fill"
+                    case .portfolio: "briefcase.fill"
                     case .macro: "globe.asia.australia.fill"
                     case .industry: "square.grid.2x2.fill"
                     case .capitalFlow: "arrow.left.arrow.right.circle.fill"

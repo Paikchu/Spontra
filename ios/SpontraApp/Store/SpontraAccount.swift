@@ -133,6 +133,41 @@ final class SpontraAccount {
         }
     }
 
+    func fetchPortfolio(diagnosisId: String? = nil) async throws -> PortfolioDashboardDTO {
+        try await withAuthorizedSession { session in
+            try await client.fetchPortfolio(session: session, diagnosisId: diagnosisId)
+        }
+    }
+
+    func diagnosePortfolio() async throws -> PortfolioDiagnoseResponseDTO {
+        try await withAuthorizedSession { session in
+            try await client.diagnosePortfolio(session: session)
+        }
+    }
+
+    private func withAuthorizedSession<T>(
+        _ operation: (ProfileSession) async throws -> T
+    ) async throws -> T {
+        let generation = sessionGeneration
+        guard var current = session else { throw ProfileLoginError.expired }
+        if current.expiresAt.timeIntervalSinceNow < 30 {
+            current = try await refreshSession(basedOn: current, generation: generation)
+        }
+        do {
+            return try await operation(current)
+        } catch ProfileLoginError.expired {
+            do {
+                let renewed = try await refreshSession(basedOn: current, generation: generation)
+                return try await operation(renewed)
+            } catch ProfileLoginError.expired {
+                if generation == sessionGeneration {
+                    expireSession()
+                }
+                throw ProfileLoginError.expired
+            }
+        }
+    }
+
     private func readWithSession(
         generation: Int,
         method: String = "GET",

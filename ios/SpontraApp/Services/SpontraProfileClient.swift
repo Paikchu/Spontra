@@ -20,6 +20,7 @@ enum ProfileLoginError: LocalizedError {
     case startFailed
     case invitationRequired
     case expired
+    case forbidden
     case http(Int)
     case keychain
 
@@ -30,6 +31,7 @@ enum ProfileLoginError: LocalizedError {
         case .startFailed: "无法打开登录页面，请重试。"
         case .invitationRequired: "此邮箱需要收到邀请才能登录。"
         case .expired: "登录已失效，请重新登录。"
+        case .forbidden: "当前账号无权访问此持仓数据。"
         case .http(let code): "账号服务暂时无法完成请求（\(code)）。"
         case .keychain: "无法在此设备上保存登录状态。"
         }
@@ -148,6 +150,35 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         return try JSONDecoder().decode(SpontraProfile.self, from: data)
     }
 
+    func fetchPortfolio(session: ProfileSession, diagnosisId: String? = nil) async throws -> PortfolioDashboardDTO {
+        var endpoint = URL(string: "\(Self.profilePath)/portfolio", relativeTo: Self.origin)!.absoluteURL
+        if let diagnosisId, !diagnosisId.isEmpty {
+            var comps = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
+            comps.queryItems = [.init(name: "diagnosisId", value: diagnosisId)]
+            if let withQuery = comps.url { endpoint = withQuery }
+        }
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, status) = try await response(to: request, timeout: 25)
+        if status == 401 { throw ProfileLoginError.expired }
+        if status == 403 { throw ProfileLoginError.forbidden }
+        guard status == 200 else { throw ProfileLoginError.http(status) }
+        return try JSONDecoder().decode(PortfolioDashboardDTO.self, from: data)
+    }
+
+    func diagnosePortfolio(session: ProfileSession) async throws -> PortfolioDiagnoseResponseDTO {
+        let endpoint = URL(string: "\(Self.profilePath)/portfolio/diagnose", relativeTo: Self.origin)!.absoluteURL
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, status) = try await response(to: request, timeout: 75)
+        if status == 401 { throw ProfileLoginError.expired }
+        if status == 403 { throw ProfileLoginError.forbidden }
+        guard status == 200 else { throw ProfileLoginError.http(status) }
+        return try JSONDecoder().decode(PortfolioDiagnoseResponseDTO.self, from: data)
+    }
+
     private func oauthServer() async throws -> OAuthServer {
         if let server { return server }
         let url = Self.origin.appending(path: ".well-known/oauth-authorization-server")
@@ -196,10 +227,10 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
                               expiresAt: Date().addingTimeInterval(reply.expiresIn))
     }
 
-    private func response(to original: URLRequest) async throws -> (Data, Int) {
+    private func response(to original: URLRequest, timeout: TimeInterval = 15) async throws -> (Data, Int) {
         var request = original
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.timeoutInterval = 15
+        request.timeoutInterval = timeout
         let (data, response) = try await http.data(for: request)
         guard let http = response as? HTTPURLResponse, http.url?.host == request.url?.host else {
             throw ProfileLoginError.invalidResponse

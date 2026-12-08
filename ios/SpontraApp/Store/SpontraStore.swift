@@ -5,6 +5,7 @@ import UIKit
 
 enum WorkspaceDestination: String, CaseIterable, Identifiable {
     case home         // 侧边栏固定项：主页（宏观/行业动态总览与持仓风控入口）
+    case portfolio    // 侧边栏固定项：持仓风控（SnapTrade Personal 只读接入）
     case macro        // 侧边栏固定项：宏观
     case industry     // 侧边栏固定项：行业
     case capitalFlow  // 侧边栏固定项：资金面
@@ -143,6 +144,31 @@ final class SpontraStore {
     var loadingMacroSeriesKeys: Set<String> = []
     var macroSeriesErrors: [String: String] = [:]
 
+    // MARK: 持仓风控（SnapTrade Personal 实时只读）
+    var portfolioDashboard: PortfolioDashboardDTO?
+    var isLoadingPortfolio: Bool = false
+    var isDiagnosingPortfolio: Bool = false
+    var portfolioError: String?
+    #if DEBUG
+    var debugPortfolioDashboard: PortfolioDashboardDTO?
+    #endif
+
+    var displayPortfolioDashboard: PortfolioDashboardDTO? {
+        #if DEBUG
+        debugPortfolioDashboard ?? portfolioDashboard
+        #else
+        portfolioDashboard
+        #endif
+    }
+
+    var isPortfolioPreviewActive: Bool {
+        #if DEBUG
+        debugPortfolioDashboard != nil
+        #else
+        false
+        #endif
+    }
+
     // MARK: 当前公司的估值与动态流缓存
     var valuationsByTicker: [String: ValuationAPIResponse] = [:]
     var marketDailyByTicker: [String: LiveMarketDailyDTO] = [:]
@@ -236,6 +262,8 @@ final class SpontraStore {
             switch args[idx + 1] {
             case "home":
                 activeDestination = .home
+            case "portfolio":
+                activeDestination = .portfolio
             case "macro", "research":
                 activeDestination = .macro
             case "industry":
@@ -279,6 +307,11 @@ final class SpontraStore {
         if args.contains("-openMenu") {
             isMenuOpen = true
         }
+        #if DEBUG
+        if let idx = args.firstIndex(of: "-portfolioPreview"), idx + 1 < args.count {
+            debugPortfolioDashboard = PortfolioPreviewFixtures.dashboard(named: args[idx + 1])
+        }
+        #endif
     }
 
     func toggleWatchlist(_ ticker: String) {
@@ -349,6 +382,10 @@ final class SpontraStore {
         } else if destination == .macro {
             Task {
                 await loadMacroStage(force: false)
+            }
+        } else if destination == .portfolio {
+            Task {
+                await loadPortfolio(force: false)
             }
         }
     }
@@ -521,6 +558,69 @@ final class SpontraStore {
             await loadCompanyBundle(ticker: selectedTicker, force: false)
         } else if activeDestination == .capitalFlow {
             await loadCapitalFlowStage(force: false)
+        } else if activeDestination == .portfolio {
+            await loadPortfolio(force: false)
+        }
+    }
+
+    func loadPortfolio(force: Bool = false, diagnosisId: String? = nil) async {
+        guard !isPortfolioPreviewActive else { return }
+        guard account.isSignedIn else {
+            portfolioDashboard = nil
+            portfolioError = nil
+            return
+        }
+        if isLoadingPortfolio { return }
+        if !force, diagnosisId == nil, portfolioDashboard != nil { return }
+        isLoadingPortfolio = true
+        portfolioError = nil
+        defer { isLoadingPortfolio = false }
+        do {
+            portfolioDashboard = try await account.fetchPortfolio(diagnosisId: diagnosisId)
+        } catch is CancellationError {
+            return
+        } catch let error as URLError where error.code == .cancelled {
+            return
+        } catch {
+            portfolioError = error.localizedDescription
+        }
+    }
+
+    func diagnosePortfolio() async {
+        guard account.isSignedIn, !isDiagnosingPortfolio else { return }
+        isDiagnosingPortfolio = true
+        portfolioError = nil
+        defer { isDiagnosingPortfolio = false }
+        do {
+            let result = try await account.diagnosePortfolio()
+            if let existing = portfolioDashboard {
+                portfolioDashboard = PortfolioDashboardDTO(
+                    schemaVersion: existing.schemaVersion,
+                    configured: existing.configured,
+                    retrievedAt: result.retrievedAt,
+                    baseCurrency: existing.baseCurrency,
+                    fxNote: existing.fxNote,
+                    partialFailures: result.partialFailures,
+                    connections: existing.connections,
+                    accounts: existing.accounts,
+                    snapshot: existing.snapshot,
+                    recentOrders: existing.recentOrders,
+                    transactions: existing.transactions,
+                    transactionsTotalCount: existing.transactionsTotalCount,
+                    diagnosis: result.diagnosis,
+                    diagnosisHistory: result.diagnosisHistory,
+                    marketContext: existing.marketContext
+                )
+            } else {
+                await loadPortfolio(force: true)
+            }
+            DesignTokens.lightImpact()
+        } catch is CancellationError {
+            return
+        } catch let error as URLError where error.code == .cancelled {
+            return
+        } catch {
+            portfolioError = error.localizedDescription
         }
     }
 
@@ -531,6 +631,7 @@ final class SpontraStore {
         let homeETag = diskCache.meta(forKey: homeCacheKey)?.etag
         let researchETag = diskCache.meta(forKey: researchListCacheKey)?.etag
         let shouldRefreshCompany = activeDestination == .company && !selectedTicker.isEmpty
+        let shouldRefreshPortfolio = account.isSignedIn && (activeDestination == .portfolio || activeDestination == .home)
         let tickerToRefresh = selectedTicker
 
         async let homeTask = try? api.fetchHomeDigest(ifNoneMatch: homeETag)
@@ -541,8 +642,11 @@ final class SpontraStore {
             ? loadCompanyBundle(ticker: tickerToRefresh, force: true)
             : ()
         async let accountTask: Void = account.isSignedIn ? account.reload() : ()
+        async let portfolioTask: Void = shouldRefreshPortfolio
+            ? loadPortfolio(force: true)
+            : ()
 
-        let (homeRes, researchRes, _, _, _, _) = await (homeTask, researchTask, capitalFlowTask, macroTask, companyTask, accountTask)
+        let (homeRes, researchRes, _, _, _, _, _) = await (homeTask, researchTask, capitalFlowTask, macroTask, companyTask, accountTask, portfolioTask)
         if let homeRes {
             switch homeRes {
             case .modified(let home, let data, let etag):

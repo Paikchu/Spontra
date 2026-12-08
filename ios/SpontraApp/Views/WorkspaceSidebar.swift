@@ -59,6 +59,15 @@ struct WorkspaceSidebar: View {
                 }
 
                 primaryEntryRow(
+                    icon: "briefcase",
+                    title: "持仓",
+                    isSelected: store.activeDestination == .portfolio
+                ) {
+                    DesignTokens.selectionTick()
+                    store.selectDestination(.portfolio)
+                }
+
+                primaryEntryRow(
                     icon: "globe.asia.australia",
                     title: "宏观",
                     isSelected: store.activeDestination == .macro
