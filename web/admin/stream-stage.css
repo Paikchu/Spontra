@@ -881,49 +881,73 @@ html:has(.report-admin) .report-admin [data-slot="tabs-list"].stream-inspector-t
 }
 
 @media (min-width: 768px) and (min-height: 500px) {
-  .stream-detail-active .stream-article-pane {
+  .stream-detail-active .stream-split:not([data-split="true"]) .stream-article-pane {
+    flex: 1;
     height: 100%;
+    min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+
+  .stream-detail-active .stream-split[data-split="true"] {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .stream-detail-active .stream-split[data-split="true"] .stream-article-pane {
+    flex: none;
+    height: auto;
+    overflow: visible;
   }
 }
 
 @media (min-height: 500px) {
   @container stream-stage (inline-size >= 60rem) {
-    .stream-split[data-split="true"] {
+    .stream-detail-active .stream-split[data-split="true"] {
       display: grid;
       grid-template-columns: minmax(320px, var(--stream-split-left, 54%)) 16px minmax(320px, 1fr);
+      grid-template-rows: minmax(0, 1fr);
       gap: 0;
       align-items: stretch;
+      overflow: hidden;
     }
 
-    .stream-split[data-split="true"] .stream-split-resizer {
+    .stream-detail-active .stream-split[data-split="true"] .stream-split-resizer {
       display: block;
     }
 
-    .stream-split[data-split="true"] .stream-article-pane {
+    .stream-detail-active .stream-split[data-split="true"] .stream-article-pane {
+      flex: 1;
+      height: 100%;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
       padding-inline-end: 12px;
     }
 
-    .stream-split[data-split="true"] .stream-inspector-pane {
+    .stream-detail-active .stream-split[data-split="true"] .stream-inspector-pane {
       height: 100%;
+      min-height: 0;
       overflow: hidden;
       border-top: 0;
       padding-top: 0;
       padding-inline-start: 12px;
     }
 
-    .stream-split[data-split="true"] .stream-inspector-tabs {
+    .stream-detail-active .stream-split[data-split="true"] .stream-inspector-tabs {
+      flex: 1;
       height: 100%;
+      min-height: 0;
+      overflow: hidden;
     }
 
-    .stream-split[data-split="true"] .stream-inspector-head {
+    .stream-detail-active .stream-split[data-split="true"] .stream-inspector-head {
       position: static;
       margin-bottom: 0;
       padding-top: 8px;
     }
 
-    .stream-split[data-split="true"] .stream-inspector-body {
+    .stream-detail-active .stream-split[data-split="true"] .stream-inspector-body {
       flex: 1;
       min-height: 0;
       overflow-y: auto;
@@ -935,40 +959,51 @@ html:has(.report-admin) .report-admin [data-slot="tabs-list"].stream-inspector-t
 
 @supports not (container-type: inline-size) {
   @media (min-width: 1120px) and (min-height: 500px) {
-    .stream-split[data-split="true"] {
+    .stream-detail-active .stream-split[data-split="true"] {
       display: grid;
       grid-template-columns: minmax(320px, var(--stream-split-left, 54%)) 16px minmax(320px, 1fr);
+      grid-template-rows: minmax(0, 1fr);
       gap: 0;
       align-items: stretch;
+      overflow: hidden;
     }
 
-    .stream-split[data-split="true"] .stream-split-resizer {
+    .stream-detail-active .stream-split[data-split="true"] .stream-split-resizer {
       display: block;
     }
 
-    .stream-split[data-split="true"] .stream-article-pane {
+    .stream-detail-active .stream-split[data-split="true"] .stream-article-pane {
+      flex: 1;
+      height: 100%;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
       padding-inline-end: 12px;
     }
 
-    .stream-split[data-split="true"] .stream-inspector-pane {
+    .stream-detail-active .stream-split[data-split="true"] .stream-inspector-pane {
       height: 100%;
+      min-height: 0;
       overflow: hidden;
       border-top: 0;
       padding-top: 0;
       padding-inline-start: 12px;
     }
 
-    .stream-split[data-split="true"] .stream-inspector-tabs {
+    .stream-detail-active .stream-split[data-split="true"] .stream-inspector-tabs {
+      flex: 1;
       height: 100%;
+      min-height: 0;
+      overflow: hidden;
     }
 
-    .stream-split[data-split="true"] .stream-inspector-head {
+    .stream-detail-active .stream-split[data-split="true"] .stream-inspector-head {
       position: static;
       margin-bottom: 0;
       padding-top: 8px;
     }
 
-    .stream-split[data-split="true"] .stream-inspector-body {
+    .stream-detail-active .stream-split[data-split="true"] .stream-inspector-body {
       flex: 1;
       min-height: 0;
       overflow-y: auto;

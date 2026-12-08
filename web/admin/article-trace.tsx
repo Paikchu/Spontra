@@ -1,5 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Refresh as RefreshCw } from "reicon-react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  BranchDown,
+  Check,
+  Clock3,
+  Copy,
+  Layers,
+  List,
+  Maximize2,
+  Minimize,
+  Refresh as RefreshCw,
+  Search,
+  Xmark as X,
+} from "reicon-react";
 import { Button } from "@/web/shared/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
@@ -7,12 +19,27 @@ import type {
   ArticleTraceApiResponse,
   ArticleTraceDocument,
   ArticleTraceKind,
-  TraceGuidanceEvent,
-  TraceHarnessLimits,
   TracePromptContext,
-  TraceStep,
 } from "@/src/api/admin/types/article-trace-admin";
 import { adminApi, AdminApiError } from "./admin-api";
+import {
+  buildLimitEntries,
+  buildTrajectoryEvents,
+  computeMinimapSegments,
+  extractPromptHeadings,
+  filterTrajectoryEvents,
+  fmtDateTime,
+  fmtMs,
+  fmtNum,
+  fmtPct,
+  fmtTimestampFull,
+  parseOpeningPreview,
+  singleLinePreview,
+  summarizeLimitsLine,
+  type TrajectoryEvent,
+  type TrajectoryFilterMode,
+  type TrajectoryScaleMode,
+} from "./trace-trajectory";
 import "./article-trace.css";
 
 type Props = {
@@ -30,8 +57,6 @@ type FetchState =
   | { key: string; status: "loading" }
   | { key: string; status: "error"; message: string }
   | { key: string; status: "ready"; payload: ArticleTraceApiResponse };
-
-type TimelineFilter = "all" | "interventions" | "thinking" | "errors";
 
 const STATUS_META: Record<string, { label: string; tone: "ok" | "warn" | "error" | "neutral" }> = {
   published: { label: "已发布", tone: "ok" },
@@ -52,170 +77,6 @@ const MODE_LABEL: Record<string, string> = {
   publish: "发布总览",
 };
 
-function fmtMs(ms: number | null | undefined): string {
-  if (ms == null || !Number.isFinite(ms)) return "—";
-  if (ms < 1000) return `${Math.round(ms)} ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
-  const m = Math.floor(ms / 60_000);
-  const s = Math.round((ms % 60_000) / 1000);
-  return `${m}m ${s}s`;
-}
-
-function fmtNum(n: number | null | undefined): string {
-  if (n == null || !Number.isFinite(n)) return "—";
-  return Math.round(n).toLocaleString("zh-CN");
-}
-
-function fmtPct(v: number | null | undefined): string {
-  if (v == null || !Number.isFinite(v)) return "—";
-  return `${v.toFixed(1)}%`;
-}
-
-function fmtDateTime(value: string | null | undefined): string {
-  if (!value) return "—";
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) return value;
-  return new Date(ms).toLocaleString("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
-}
-
-function extractPromptHeadings(prompt: string): string[] {
-  const headings: string[] = [];
-  for (const line of prompt.split("\n")) {
-    const m = /^##+\s+(.+)$/.exec(line.trim());
-    if (m?.[1]) headings.push(m[1].trim().slice(0, 40));
-    if (headings.length >= 10) break;
-  }
-  return headings;
-}
-
-function parseOpeningPreview(opening: string): {
-  formatted: string;
-  isJson: boolean;
-  firstDirective: string | null;
-  topKeys: string[];
-} {
-  const trimmed = opening.trim();
-  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-    try {
-      const parsed = JSON.parse(trimmed) as unknown;
-      const obj = parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? parsed as Record<string, unknown>
-        : null;
-      return {
-        formatted: JSON.stringify(parsed, null, 2),
-        isJson: true,
-        firstDirective: typeof obj?.first === "string" ? obj.first : null,
-        topKeys: obj ? Object.keys(obj) : [],
-      };
-    } catch {
-      /* fallback to raw */
-    }
-  }
-  return { formatted: opening, isJson: false, firstDirective: null, topKeys: [] };
-}
-
-function summarizeLimitsLine(ctx: TracePromptContext): string {
-  const l = ctx.limits;
-  const parts: string[] = [];
-  if (l?.maxTurns != null) parts.push(`上限 ${l.maxTurns} 轮`);
-  if (l?.wallMs != null) parts.push(`时长 ${fmtMs(l.wallMs)}`);
-  if (l?.resultChars != null) parts.push(`返回截断 ${fmtNum(l.resultChars)} 字`);
-  if (l?.callsPerTurn != null) parts.push(`单轮上限 ${l.callsPerTurn} 次调用`);
-  else if (l?.toolExecution === "hybrid") parts.push("支持只读并发");
-  if (ctx.tools?.length) parts.push(`${ctx.tools.length} 个工具`);
-  return parts.join(" · ");
-}
-
-function buildLimitEntries(limits: TraceHarnessLimits | undefined, toolCount: number): Array<{ label: string; value: string }> {
-  if (!limits) return toolCount ? [{ label: "工具白名单", value: `${toolCount} 个可用工具` }] : [];
-  const entries: Array<{ label: string; value: string }> = [];
-  if (limits.maxTurns != null) {
-    entries.push({
-      label: "轮次预算",
-      value: `${limits.maxTurns} 轮${limits.hardTurnCap != null ? `（硬上限 ${limits.hardTurnCap}）` : ""}`,
-    });
-  }
-  if (limits.wallMs != null) entries.push({ label: "单次时长上限", value: fmtMs(limits.wallMs) });
-  if (limits.maxTokens != null) entries.push({ label: "Token 预算", value: fmtNum(limits.maxTokens) });
-  if (limits.maxOutputTokens != null) entries.push({ label: "单轮输出上限", value: fmtNum(limits.maxOutputTokens) });
-  if (limits.contextWindow != null) entries.push({ label: "上下文窗口", value: fmtNum(limits.contextWindow) });
-  entries.push({
-    label: "单轮工具上限",
-    value: limits.callsPerTurn != null ? `${limits.callsPerTurn} 次` : "不限（受总预算约束）",
-  });
-  if (limits.resultChars != null) entries.push({ label: "工具返回截断阈值", value: `${fmtNum(limits.resultChars)} 字符` });
-  if (limits.maxQuietTurns != null) entries.push({ label: "连续无工具上限", value: `${limits.maxQuietTurns} 轮（达限终止）` });
-  if (limits.toolExecution) {
-    const modeName = limits.toolExecution === "hybrid"
-      ? `混合（只读并发 ${limits.concurrentTools?.length ?? 0} 个 + 写操作串行）`
-      : limits.toolExecution === "parallel"
-        ? "并行"
-        : "串行";
-    entries.push({ label: "工具执行模式", value: modeName });
-  }
-  if (limits.strictBudget) entries.push({ label: "预算模式", value: "严格 HTTP 门控（strictBudget）" });
-  if (limits.settlement) entries.push({ label: "结算方式", value: limits.settlement === "agent" ? "Agent 自主结算" : "Harness 兜底结算" });
-  if (limits.outputFormat) entries.push({ label: "输出契约", value: limits.outputFormat });
-  if (toolCount > 0) entries.push({ label: "工具白名单", value: `${toolCount} 个可用工具` });
-  for (const extra of limits.extraRules ?? []) {
-    entries.push(extra);
-  }
-  return entries;
-}
-
-function stepHasSystemIntervention(step: TraceStep, isFirstContextStep: boolean): boolean {
-  if (isFirstContextStep) return true;
-  if (step.kind === "model-call" && step.guidance?.userPrompt) return true;
-  if (step.compactions && step.compactions.length > 0) return true;
-  if (step.guidance?.budgetEscalated) return true;
-  if (step.guidance?.budgetState?.lastRound || step.guidance?.budgetState?.capped) return true;
-  if (step.tools.some(t => Boolean(t.harness?.gateCategory) || Boolean(t.harness?.resultTruncatedForModel) || Boolean(t.harness?.terminated))) {
-    return true;
-  }
-  return (step.guidance?.events ?? []).some(e =>
-    e.kind === "nudge"
-    || e.kind === "budget-escalation"
-    || e.kind === "truncation"
-    || e.kind === "harness-gate"
-    || e.kind === "repair"
-    || e.kind === "continuation"
-    || e.kind === "limit-hit"
-    || e.kind === "terminate",
-  );
-}
-
-function CopyTextButton({ text, label = "复制" }: { text: string; label?: string }) {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-  }, []);
-
-  return (
-    <button
-      type="button"
-      className="at-copy-btn"
-      onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => {
-          setCopied(true);
-          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-          timerRef.current = window.setTimeout(() => setCopied(false), 1800);
-        }).catch(() => undefined);
-      }}
-    >
-      {copied ? "已复制" : label}
-    </button>
-  );
-}
-
 const TRACE_CACHE_MAX = 30;
 const TRACE_CACHE = new Map<string, ArticleTraceApiResponse>();
 
@@ -226,6 +87,127 @@ function writeTraceCache(key: string, value: ArticleTraceApiResponse) {
     if (oldest !== undefined) TRACE_CACHE.delete(oldest);
   }
   TRACE_CACHE.set(key, value);
+}
+
+function CopyIconButton({ text, label = "复制", compact = false }: { text: string; label?: string; compact?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
+
+  return (
+    <button
+      type="button"
+      className={compact ? "at-icon-copy" : "at-copy-btn"}
+      aria-label={copied ? "已复制" : label}
+      title={copied ? "已复制" : label}
+      onClick={() => {
+        void navigator.clipboard?.writeText(text).then(() => {
+          setCopied(true);
+          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+          timerRef.current = window.setTimeout(() => setCopied(false), 1600);
+        }).catch(() => undefined);
+      }}
+    >
+      {copied ? <Check size={12} strokeWidth={2} aria-hidden="true" /> : <Copy size={12} strokeWidth={1.6} aria-hidden="true" />}
+      {!compact && <span>{copied ? "已复制" : label}</span>}
+    </button>
+  );
+}
+
+function parseJsonPreview(raw: string): { ok: boolean; formatted: string; lines: string[] } {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const formatted = JSON.stringify(JSON.parse(trimmed), null, 2);
+      return { ok: true, formatted, lines: formatted.split("\n") };
+    } catch {
+      /* fallback to plain string */
+    }
+  }
+  return { ok: false, formatted: raw, lines: raw.split("\n") };
+}
+
+/** Lightweight syntax-tinted JSON viewer without external highlighter bloat. */
+function JsonValueView({ raw, label }: { raw: string; label: string }) {
+  const { ok, formatted, lines } = useMemo(() => parseJsonPreview(raw), [raw]);
+  const tooManyLines = lines.length > 600;
+
+  return (
+    <div className="at-code-wrap">
+      <pre className="at-json-pre" role="region" aria-label={label} tabIndex={0}>
+        <code>
+          {!ok || tooManyLines
+            ? formatted
+            : lines.map((line, i) => {
+                const kv = /^(\s*)("(?:\\.|[^"\\])*")(\s*:\s*)(.*)$/.exec(line);
+                if (kv) {
+                  const [, indent, keyTok, colon, rest] = kv;
+                  return (
+                    <Fragment key={i}>
+                      {indent}
+                      <span className="at-tok-key">{keyTok}</span>
+                      {colon}
+                      {renderJsonLiteral(rest!)}
+                      {i < lines.length - 1 ? "\n" : ""}
+                    </Fragment>
+                  );
+                }
+                const strOnly = /^(\s*)("(?:\\.|[^"\\])*")(,?)$/.exec(line);
+                if (strOnly) {
+                  const [, indent, strTok, comma] = strOnly;
+                  return (
+                    <Fragment key={i}>
+                      {indent}
+                      <span className="at-tok-str">{strTok}</span>
+                      {comma}
+                      {i < lines.length - 1 ? "\n" : ""}
+                    </Fragment>
+                  );
+                }
+                return (
+                  <Fragment key={i}>
+                    {line}
+                    {i < lines.length - 1 ? "\n" : ""}
+                  </Fragment>
+                );
+              })}
+        </code>
+      </pre>
+    </div>
+  );
+}
+
+function renderJsonLiteral(token: string) {
+  const m = /^("(?:\\.|[^"\\])*")(\s*,?)$/.exec(token);
+  if (m) {
+    return (
+      <>
+        <span className="at-tok-str">{m[1]}</span>
+        {m[2]}
+      </>
+    );
+  }
+  const num = /^(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(\s*,?)$/.exec(token);
+  if (num) {
+    return (
+      <>
+        <span className="at-tok-num">{num[1]}</span>
+        {num[2]}
+      </>
+    );
+  }
+  const kw = /^(true|false|null)(\s*,?)$/.exec(token);
+  if (kw) {
+    return (
+      <>
+        <span className="at-tok-kw">{kw[1]}</span>
+        {kw[2]}
+      </>
+    );
+  }
+  return token;
 }
 
 export function ArticleTracePanel({
@@ -240,8 +222,6 @@ export function ArticleTracePanel({
 }: Props) {
   const [refresh, setRefresh] = useState(0);
   const [state, setState] = useState<FetchState>();
-  const [filterState, setFilterState] = useState<{ key: string; value: TimelineFilter }>({ key: "", value: "all" });
-  const [expandState, setExpandState] = useState<{ key: string; value: boolean | null }>({ key: "", value: null });
   const [tabState, setTabState] = useState<{ key: string; value: string }>({ key: "", value: "timeline" });
   const unauthRef = useRef(onUnauthorized);
   useEffect(() => { unauthRef.current = onUnauthorized; }, [onUnauthorized]);
@@ -253,8 +233,6 @@ export function ArticleTracePanel({
     return `traces/article?${params.toString()}`;
   }, [kind, ticker, articleKey, version, accession]);
 
-  const filter = filterState.key === query ? filterState.value : "all";
-  const expandOverride = expandState.key === query ? expandState.value : null;
   const activeTab = tabState.key === query ? tabState.value : "timeline";
   const requestKey = `${query}#${refresh}`;
 
@@ -292,8 +270,6 @@ export function ArticleTracePanel({
       ? { key: requestKey, status: "ready" as const, payload: cachedSync }
       : { key: requestKey, status: "loading" as const };
   const trace = current.status === "ready" && current.payload.available ? current.payload.trace : null;
-  const hasThinkingSteps = Boolean(trace?.steps.some(s => s.thinking.trim().length > 0));
-  const effectiveExpanded = trace ? (expandOverride ?? trace.steps.length <= 5) : false;
 
   const statusMeta = trace ? (STATUS_META[trace.summary.status] ?? { label: trace.summary.status, tone: "neutral" as const }) : null;
   const metaParts = trace ? [
@@ -322,7 +298,7 @@ export function ArticleTracePanel({
     >
       <header className="at-head">
         <div className="at-title-row">
-          {!embedded && <h3>Agent 分析链路与消耗</h3>}
+          {!embedded && <h3>Agent 调用轨迹与耗时</h3>}
           {trace && statusMeta && (
             <div className="at-status-line">
               <span className="at-status" data-tone={statusMeta.tone}>{statusMeta.label}</span>
@@ -336,17 +312,6 @@ export function ArticleTracePanel({
           )}
         </div>
         <div className="at-head-actions">
-          {hasThinkingSteps && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="at-ghost-action"
-              onClick={() => setExpandState({ key: query, value: !effectiveExpanded })}
-            >
-              {effectiveExpanded ? "折叠思考链" : "展开思考链"}
-            </Button>
-          )}
           <Button
             type="button"
             size="sm"
@@ -355,7 +320,7 @@ export function ArticleTracePanel({
             onClick={() => setRefresh(n => n + 1)}
             aria-label="刷新 Agent 分析链路"
           >
-            <RefreshCw size={15} strokeWidth={1.5} aria-hidden="true" />
+            <RefreshCw size={14} strokeWidth={1.6} aria-hidden="true" />
             刷新
           </Button>
         </div>
@@ -372,13 +337,10 @@ export function ArticleTracePanel({
       )}
       {trace && (
         <TraceContent
+          traceKey={query}
           trace={trace}
           activeTab={activeTab}
           onTabChange={next => setTabState({ key: query, value: next })}
-          filter={filter}
-          onFilter={next => setFilterState({ key: query, value: next })}
-          defaultExpanded={effectiveExpanded}
-          expandKey={String(effectiveExpanded)}
         />
       )}
     </section>
@@ -386,61 +348,25 @@ export function ArticleTracePanel({
 }
 
 function TraceContent({
+  traceKey,
   trace,
   activeTab,
   onTabChange,
-  filter,
-  onFilter,
-  defaultExpanded,
-  expandKey,
 }: {
+  traceKey: string;
   trace: ArticleTraceDocument;
   activeTab: string;
   onTabChange: (next: string) => void;
-  filter: TimelineFilter;
-  onFilter: (next: TimelineFilter) => void;
-  defaultExpanded: boolean;
-  expandKey: string;
 }) {
   const { summary, toolStats, steps, auxCalls, childTraces } = trace;
   const promptContexts = useMemo(() => trace.promptContexts ?? [], [trace.promptContexts]);
+  const trajectoryEvents = useMemo(() => buildTrajectoryEvents(trace), [trace]);
+  const [filterRequest, setFilterRequest] = useState<{ key: string; mode: TrajectoryFilterMode }>({ key: "", mode: "all" });
   const toolErrorRate = summary.toolCalls > 0 ? (summary.toolErrors / summary.toolCalls) * 100 : null;
-
-  const contextById = useMemo(
-    () => new Map(promptContexts.map(ctx => [ctx.id, ctx])),
-    [promptContexts],
-  );
-
-  const firstContextStepMap = useMemo(() => {
-    const firsts = new Map<string, number>();
-    for (const s of steps) {
-      const ctxId = s.guidance?.promptContextId ?? s.promptContextId;
-      if (ctxId && !firsts.has(ctxId)) firsts.set(ctxId, s.step);
-    }
-    return firsts;
-  }, [steps]);
-
-  const isFirstContextStep = (step: TraceStep): boolean => {
-    const ctxId = step.guidance?.promptContextId ?? step.promptContextId;
-    return Boolean(ctxId && firstContextStepMap.get(ctxId) === step.step);
-  };
-
-  const visibleSteps = useMemo(() => {
-    if (filter === "interventions") return steps.filter(s => stepHasSystemIntervention(s, isFirstContextStep(s)));
-    if (filter === "thinking") return steps.filter(s => s.thinking.trim().length > 0);
-    if (filter === "errors") return steps.filter(s => Boolean(s.error) || s.tools.some(t => t.error));
-    return steps;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [steps, filter, firstContextStepMap]);
-
   const allModelSteps = useMemo(() => [...steps, ...auxCalls], [steps, auxCalls]);
-  const interventionStepCount = useMemo(
-    () => steps.filter(s => stepHasSystemIntervention(s, isFirstContextStep(s))).length,
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-    [steps, firstContextStepMap],
-  );
-  const thinkingStepCount = useMemo(() => steps.filter(s => s.thinking.trim().length > 0).length, [steps]);
-  const errorStepCount = useMemo(() => steps.filter(s => Boolean(s.error) || s.tools.some(t => t.error)).length, [steps]);
+
+  const activeFilter = filterRequest.key === traceKey ? filterRequest.mode : "all";
+  const setActiveFilter = (mode: TrajectoryFilterMode) => setFilterRequest({ key: traceKey, mode });
 
   const iv = summary.interventions;
   const interventionParts = iv ? [
@@ -517,7 +443,7 @@ function TraceContent({
 
       {interventionParts.length > 0 && (
         <div className="at-interventions" role="region" aria-label="系统干预与约束摘要">
-          <span className="at-interventions-label">系统引导与约束触发</span>
+          <span className="at-interventions-label">系统引导与约束</span>
           <div className="at-interventions-items">
             {interventionParts.map(item => (
               <span key={item.key} className="at-step-flag" data-tone={item.tone}>
@@ -530,10 +456,10 @@ function TraceContent({
             className="at-inline-link"
             onClick={() => {
               onTabChange("timeline");
-              onFilter("interventions");
+              setActiveFilter(activeFilter === "interventions" ? "all" : "interventions");
             }}
           >
-            仅看含干预步骤 ({interventionStepCount})
+            {activeFilter === "interventions" ? "显示全部轨迹" : "仅看干预节点"}
           </button>
         </div>
       )}
@@ -555,70 +481,20 @@ function TraceContent({
 
       <Tabs value={activeTab} onValueChange={onTabChange} className="gap-3">
         <TabsList className="at-tabs-list">
-          <TabsTrigger value="timeline">思维链 ({steps.length})</TabsTrigger>
+          <TabsTrigger value="timeline">调用轨迹 ({trajectoryEvents.length})</TabsTrigger>
           <TabsTrigger value="guidance">引导与限制 ({promptContexts.length})</TabsTrigger>
           <TabsTrigger value="tools">工具 ({toolStats.length})</TabsTrigger>
           <TabsTrigger value="tokens">Token 明细 ({allModelSteps.length})</TabsTrigger>
         </TabsList>
 
         <TabsContent value="timeline" className="flex flex-col gap-3">
-          <div className="at-filters">
-            <div className="at-seg" role="group" aria-label="时间轴筛选">
-              <button type="button" aria-pressed={filter === "all"} onClick={() => onFilter("all")}>
-                全部 ({steps.length})
-              </button>
-              <button type="button" aria-pressed={filter === "interventions"} onClick={() => onFilter("interventions")}>
-                含系统干预 ({interventionStepCount})
-              </button>
-              <button type="button" aria-pressed={filter === "thinking"} onClick={() => onFilter("thinking")}>
-                含思考链 ({thinkingStepCount})
-              </button>
-              <button type="button" aria-pressed={filter === "errors"} onClick={() => onFilter("errors")}>
-                含失败 ({errorStepCount})
-              </button>
-            </div>
-          </div>
-
-          {visibleSteps.length === 0 ? (
-            <p className="text-sm text-muted-foreground">当前筛选条件下无执行步骤。</p>
-          ) : (
-            <div className="at-timeline">
-              {visibleSteps.map(step => {
-                const ctxId = step.guidance?.promptContextId ?? step.promptContextId;
-                const ctx = ctxId ? contextById.get(ctxId) : undefined;
-                return (
-                  <StepCard
-                    key={`${step.step}:${step.phase}:${expandKey}`}
-                    step={step}
-                    promptContext={ctx}
-                    isContextStart={isFirstContextStep(step)}
-                    defaultExpanded={defaultExpanded}
-                  />
-                );
-              })}
-            </div>
-          )}
-
-          {auxCalls.length > 0 && (
-            <div className="at-section-sub">
-              <h4>辅助与独立审校模型调用 ({auxCalls.length})</h4>
-              <div className="at-timeline">
-                {auxCalls.map(call => {
-                  const ctxId = call.guidance?.promptContextId ?? call.promptContextId;
-                  const ctx = ctxId ? contextById.get(ctxId) : undefined;
-                  return (
-                    <StepCard
-                      key={`aux:${call.step}:${call.phase}:${call.startedAt ?? ""}`}
-                      step={call}
-                      promptContext={ctx}
-                      isContextStart={Boolean(ctx)}
-                      defaultExpanded={false}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          )}
+          <TrajectoryWorkbench
+            key={trace.summary.traceId}
+            trace={trace}
+            events={trajectoryEvents}
+            filter={activeFilter}
+            onFilterChange={setActiveFilter}
+          />
 
           {childTraces && childTraces.length > 0 && (
             <div className="at-section-sub">
@@ -792,6 +668,978 @@ function TraceContent({
   );
 }
 
+/* ─────────────────── DeepSeek Harness Call Trajectory Workbench ─────────────────── */
+
+function TrajectoryWorkbench({
+  trace,
+  events,
+  filter,
+  onFilterChange,
+}: {
+  trace: ArticleTraceDocument;
+  events: TrajectoryEvent[];
+  filter: TrajectoryFilterMode;
+  onFilterChange: (next: TrajectoryFilterMode) => void;
+}) {
+  const [scaleMode, setScaleMode] = useState<TrajectoryScaleMode>("duration");
+  const [showSubcalls, setShowSubcalls] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [fullscreen, setFullscreen] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(() => {
+    const firstInteresting = events.find(e => e.category === "tool" || e.category === "user" || e.category === "system");
+    return firstInteresting?.id ?? events[0]?.id ?? null;
+  });
+
+  const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const auxCount = useMemo(() => events.filter(e => e.isSubcall).length, [events]);
+
+  const visibleEvents = useMemo(
+    () => filterTrajectoryEvents(events, { query: searchQuery, showSubcalls, filter }),
+    [events, searchQuery, showSubcalls, filter],
+  );
+
+  const minimapSegments = useMemo(
+    () => computeMinimapSegments(visibleEvents, scaleMode, trace),
+    [visibleEvents, scaleMode, trace],
+  );
+
+  const selectedEvent = useMemo(() => {
+    if (!selectedId) return null;
+    return visibleEvents.find(e => e.id === selectedId) ?? null;
+  }, [visibleEvents, selectedId]);
+
+  const activeSegment = useMemo(() => {
+    if (!selectedEvent) return null;
+    return minimapSegments.find(s => s.eventId === selectedEvent.id) ?? null;
+  }, [minimapSegments, selectedEvent]);
+
+  const selectEvent = useCallback((id: string, scrollIntoView = false) => {
+    setSelectedId(id);
+    if (scrollIntoView) {
+      window.requestAnimationFrame(() => {
+        rowRefs.current.get(id)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setFullscreen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [fullscreen]);
+
+  const handleStreamKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (visibleEvents.length === 0) return;
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const currentIdx = selectedEvent ? visibleEvents.findIndex(x => x.id === selectedEvent.id) : -1;
+    const nextIdx = e.key === "ArrowDown"
+      ? Math.min(visibleEvents.length - 1, currentIdx + 1)
+      : Math.max(0, currentIdx <= 0 ? 0 : currentIdx - 1);
+    const next = visibleEvents[nextIdx];
+    if (next) selectEvent(next.id, true);
+  };
+
+  const lanes: Array<{ key: "input" | "model" | "tool"; label: string }> = [
+    { key: "input", label: "输入" },
+    { key: "model", label: "模型" },
+    { key: "tool", label: "工具" },
+  ];
+
+  const playheadLeftPct = activeSegment
+    ? Math.min(99.5, Math.max(0.2, activeSegment.leftPct + activeSegment.widthPct / 2))
+    : null;
+
+  return (
+    <div
+      className="at-traj-shell"
+      data-fullscreen={fullscreen ? "true" : undefined}
+      data-has-detail={selectedEvent ? "true" : undefined}
+      role="region"
+      aria-label="Agent 调用轨迹工作台"
+    >
+      {/* Top Toolbar */}
+      <div className="at-traj-toolbar">
+        <div className="at-traj-toolbar-left">
+          <div className="at-scale-bar" role="group" aria-label="时间轴刻度与子调用开关">
+            <button
+              type="button"
+              className="at-scale-btn"
+              aria-pressed={scaleMode === "duration"}
+              onClick={() => setScaleMode("duration")}
+            >
+              <Clock3 size={13} strokeWidth={1.6} aria-hidden="true" />
+              <span>时长</span>
+            </button>
+            <button
+              type="button"
+              className="at-scale-btn"
+              aria-pressed={scaleMode === "turn"}
+              onClick={() => setScaleMode("turn")}
+            >
+              <Layers size={13} strokeWidth={1.6} aria-hidden="true" />
+              <span>轮次</span>
+            </button>
+            <button
+              type="button"
+              className="at-scale-btn"
+              aria-pressed={scaleMode === "call"}
+              onClick={() => setScaleMode("call")}
+            >
+              <List size={13} strokeWidth={1.6} aria-hidden="true" />
+              <span>调用</span>
+            </button>
+            {auxCount > 0 && (
+              <>
+                <span className="at-toolbar-sep" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="at-scale-btn"
+                  aria-pressed={showSubcalls}
+                  onClick={() => setShowSubcalls(v => !v)}
+                >
+                  <BranchDown size={13} strokeWidth={1.6} aria-hidden="true" />
+                  <span>子调用</span>
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="at-traj-quickfilters" role="group" aria-label="节点筛选">
+            <button
+              type="button"
+              className="at-qf-btn"
+              aria-pressed={filter === "all"}
+              onClick={() => onFilterChange("all")}
+            >
+              全部
+            </button>
+            <button
+              type="button"
+              className="at-qf-btn"
+              aria-pressed={filter === "interventions"}
+              onClick={() => onFilterChange("interventions")}
+            >
+              系统引导/限制
+            </button>
+            <button
+              type="button"
+              className="at-qf-btn"
+              aria-pressed={filter === "errors"}
+              onClick={() => onFilterChange("errors")}
+            >
+              失败/拦截
+            </button>
+          </div>
+        </div>
+
+        <div className="at-traj-toolbar-right">
+          <label className="at-search-box">
+            <Search size={13} strokeWidth={1.6} aria-hidden="true" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              placeholder="搜索"
+              aria-label="搜索轨迹事件、工具或提示词"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="at-search-clear"
+                aria-label="清除搜索"
+                onClick={() => setSearchQuery("")}
+              >
+                <X size={12} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            )}
+          </label>
+
+          <button
+            type="button"
+            className="at-fs-btn"
+            aria-label={fullscreen ? "退出全屏轨迹视图" : "全屏查看调用轨迹"}
+            title={fullscreen ? "退出全屏 (Esc)" : "全屏查看（左右分栏独立滚动）"}
+            onClick={() => setFullscreen(v => !v)}
+          >
+            {fullscreen
+              ? <Minimize size={13} strokeWidth={1.7} aria-hidden="true" />
+              : <Maximize2 size={13} strokeWidth={1.7} aria-hidden="true" />}
+            <span>{fullscreen ? "退出全屏" : "全屏"}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 3-Lane Swimlane Minimap */}
+      {minimapSegments.length > 0 && (
+        <div className="at-minimap" role="region" aria-label="调用时间轴概览泳道">
+          <div className="at-minimap-lanes">
+            {lanes.map(lane => (
+              <div key={lane.key} className="at-mini-row">
+                <span className="at-mini-label">{lane.label}</span>
+                <div className="at-mini-track">
+                  {minimapSegments
+                    .filter(seg => seg.lane === lane.key)
+                    .map(seg => (
+                      <button
+                        key={seg.eventId}
+                        type="button"
+                        className="at-mini-bar"
+                        data-lane={seg.lane}
+                        data-tone={seg.tone}
+                        data-subcall={seg.isSubcall ? "true" : undefined}
+                        data-error={seg.isError ? "true" : undefined}
+                        data-active={selectedEvent?.id === seg.eventId ? "true" : undefined}
+                        style={{ left: `${seg.leftPct}%`, width: `${seg.widthPct}%` }}
+                        title={seg.label}
+                        aria-label={seg.label}
+                        onClick={() => selectEvent(seg.eventId, true)}
+                      />
+                    ))}
+                  {playheadLeftPct !== null && (
+                    <span
+                      className="at-playhead"
+                      style={{ left: `${playheadLeftPct}%` }}
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Main Master–Detail Body */}
+      <div className="at-traj-body">
+        <div
+          className="at-traj-stream"
+          role="listbox"
+          aria-label="Chronological trajectory events"
+          tabIndex={0}
+          onKeyDown={handleStreamKeyDown}
+        >
+          {visibleEvents.length === 0 ? (
+            <p className="at-traj-empty">当前筛选或搜索条件下没有匹配的轨迹记录。</p>
+          ) : (
+            visibleEvents.map(ev => {
+              const isSelected = selectedEvent?.id === ev.id;
+              return (
+                <button
+                  key={ev.id}
+                  ref={node => {
+                    if (node) rowRefs.current.set(ev.id, node);
+                    else rowRefs.current.delete(ev.id);
+                  }}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  className="at-traj-row"
+                  data-selected={isSelected ? "true" : undefined}
+                  data-turn-start={ev.turnStart ? "true" : undefined}
+                  data-tone={ev.tone}
+                  data-category={ev.category}
+                  onClick={() => selectEvent(ev.id, false)}
+                >
+                  <span className="at-gutter" aria-hidden="true">
+                    {ev.turnStart
+                      ? <span className="at-gutter-turn">第 {ev.turn} 轮</span>
+                      : <span className="at-gutter-dot">•</span>}
+                  </span>
+
+                  <span
+                    className="at-role-pill"
+                    data-category={ev.category}
+                    data-tone={ev.tone}
+                  >
+                    {ev.badgeLabel}
+                  </span>
+
+                  <span className="at-row-content">
+                    {ev.category === "tool" ? (
+                      <>
+                        <code className="at-row-toolname">{ev.title}</code>
+                        <span className="at-row-args">{singleLinePreview(ev.tool?.args ?? "{}", 85)}</span>
+                        <span className="at-row-obs">{singleLinePreview(ev.tool?.observation ?? "", 95)}</span>
+                      </>
+                    ) : (
+                      <>
+                        {ev.subTag && (
+                          <span className="at-row-subtag" data-tone={ev.tone}>{ev.subTag}</span>
+                        )}
+                        <span className="at-row-text">{ev.previewPrimary}</span>
+                      </>
+                    )}
+                  </span>
+
+                  <span className="at-row-flags">
+                    {ev.category === "tool" && ev.subTag && (
+                      <span className="at-row-flag" data-tone={ev.tone}>{ev.subTag}</span>
+                    )}
+                    {ev.durationMs != null && ev.durationMs > 0 && (
+                      <span className="at-row-dur">{fmtMs(ev.durationMs)}</span>
+                    )}
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        {selectedEvent && (
+          <TrajectoryDetailDrawer
+            event={selectedEvent}
+            fullscreen={fullscreen}
+            onToggleFullscreen={() => setFullscreen(v => !v)}
+            onClose={() => setSelectedId(null)}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────── Right / Docked Event Detail Inspector ─────────────────── */
+
+function TrajectoryDetailDrawer({
+  event,
+  fullscreen,
+  onToggleFullscreen,
+  onClose,
+}: {
+  event: TrajectoryEvent;
+  fullscreen: boolean;
+  onToggleFullscreen: () => void;
+  onClose: () => void;
+}) {
+  const [subTabState, setSubTabState] = useState<{ eventId: string; tab: string }>({ eventId: "", tab: "overview" });
+  const activeSubTab = subTabState.eventId === event.id ? subTabState.tab : "overview";
+  const setSubTab = (tab: string) => setSubTabState({ eventId: event.id, tab });
+
+  const turnLabel = event.turn > 0 ? `第 ${event.turn} 轮 · 第 ${event.seq} 步` : `会话起点 · 第 ${event.seq} 步`;
+
+  const subTabs: Array<{ id: string; label: string }> = useMemo(() => {
+    if (event.category === "tool") {
+      return [
+        { id: "overview", label: "概述" },
+        { id: "args", label: "参数" },
+        { id: "result", label: "结果" },
+        { id: "schema", label: "Schema" },
+        { id: "timing", label: "计时" },
+      ];
+    }
+    if (event.category === "system") {
+      return [
+        { id: "overview", label: "概述" },
+        { id: "prompt", label: "提示词" },
+        ...(event.promptContext?.tools?.length ? [{ id: "tools", label: `工具清单 (${event.promptContext.tools.length})` }] : []),
+        ...(event.promptContext?.nudgePrompt ? [{ id: "nudge", label: "催促模板" }] : []),
+      ];
+    }
+    if (event.category === "user") {
+      return [
+        { id: "overview", label: "概述" },
+        { id: "raw", label: "完整载荷" },
+      ];
+    }
+    if (event.category === "context") {
+      return [
+        { id: "overview", label: "概述" },
+        ...(event.step?.guidance?.budgetState ? [{ id: "budget", label: "预算状态" }] : []),
+      ];
+    }
+    return [
+      { id: "overview", label: "概述" },
+      ...(event.step?.thinking.trim() ? [{ id: "thinking", label: "思考链" }] : []),
+      ...(event.step?.text.trim() || event.step?.error ? [{ id: "output", label: "输出" }] : []),
+      ...(event.promptContext || event.step?.guidance ? [{ id: "guidance", label: "引导与限制" }] : []),
+      { id: "timing", label: "计时" },
+    ];
+  }, [event]);
+
+  return (
+    <aside className="at-traj-detail" aria-label="轨迹节点详情检查器">
+      <div className="at-detail-head">
+        <div className="at-detail-title">
+          <span className="at-role-pill" data-category={event.category} data-tone={event.tone}>
+            {event.badgeLabel}
+          </span>
+          <span className="at-detail-pos">{turnLabel}</span>
+          {event.subTag && (
+            <span className="at-row-flag" data-tone={event.tone}>{event.subTag}</span>
+          )}
+        </div>
+        <div className="at-detail-head-actions">
+          <button
+            type="button"
+            className="at-detail-icon-btn"
+            aria-label={fullscreen ? "退出全屏" : "全屏查看"}
+            title={fullscreen ? "退出全屏" : "全屏查看"}
+            onClick={onToggleFullscreen}
+          >
+            {fullscreen
+              ? <Minimize size={13} strokeWidth={1.7} aria-hidden="true" />
+              : <Maximize2 size={13} strokeWidth={1.7} aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            className="at-detail-icon-btn"
+            aria-label="关闭详情面板"
+            title="关闭详情"
+            onClick={onClose}
+          >
+            <X size={14} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      <div className="at-detail-tabs" role="tablist" aria-label="节点详情视图">
+        {subTabs.map(t => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === t.id}
+            className="at-detail-tab"
+            onClick={() => setSubTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="at-detail-body">
+        {event.category === "tool" && <ToolDetailBody event={event} tab={activeSubTab} />}
+        {event.category === "system" && <SystemDetailBody event={event} tab={activeSubTab} />}
+        {event.category === "user" && <UserDetailBody event={event} tab={activeSubTab} />}
+        {event.category === "context" && <ContextDetailBody event={event} tab={activeSubTab} />}
+        {(event.category === "thinking" || event.category === "assistant" || event.category === "subcall") && (
+          <ModelDetailBody event={event} tab={activeSubTab} />
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function DetailSection({
+  title,
+  copyText,
+  children,
+}: {
+  title: string;
+  copyText?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="at-detail-sec">
+      <div className="at-detail-sec-head">
+        <h5>{title}</h5>
+        {copyText !== undefined && copyText.length > 0 && (
+          <CopyIconButton text={copyText} compact label={`复制${title}`} />
+        )}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function ToolDetailBody({ event, tab }: { event: TrajectoryEvent; tab: string }) {
+  const tool = event.tool!;
+  const harness = tool.harness;
+  const spec = event.toolSpec;
+
+  const statusText = harness?.gateLabel
+    ? `${tool.error ? "失败" : "跳过"} · ${harness.gateLabel}`
+    : tool.error
+      ? "失败"
+      : "已完成";
+
+  const schemaObj = spec
+    ? {
+        name: spec.name,
+        description: spec.description,
+        requiredParams: spec.requiredParams ?? [],
+        concurrent: Boolean(spec.concurrent),
+        strict: spec.strict !== false,
+      }
+    : {
+        name: tool.name,
+        concurrent: Boolean(tool.concurrent),
+        note: "当前工具声明未在 Prompt Context 工具表中显式附带。",
+      };
+  const schemaRaw = JSON.stringify(schemaObj, null, 2);
+
+  if (tab === "args") {
+    return (
+      <DetailSection title="入参 (Arguments)" copyText={tool.args || "{}"}>
+        <JsonValueView raw={tool.args || "{}"} label={`${tool.name} 入参`} />
+      </DetailSection>
+    );
+  }
+
+  if (tab === "result") {
+    return (
+      <>
+        {harness?.resultTruncatedForModel && (
+          <div className="at-guide-block" data-tone="warn">
+            <div className="at-guide-text">
+              {harness.originalObservationChars != null
+                ? `工具原始返回 ${fmtNum(harness.originalObservationChars)} 字符，模型窗口截断至 ${fmtNum(harness.modelResultLimitChars)} 字符并附带 Result cut 提示。`
+                : `工具返回超出模型窗口上限${harness.modelResultLimitChars != null ? `（${fmtNum(harness.modelResultLimitChars)} 字符）` : ""}，系统已截断并附带 Result cut 提示。`}
+            </div>
+          </div>
+        )}
+        <DetailSection title="返回结果 (Observation)" copyText={tool.observation}>
+          <pre className="at-prompt-pre" role="region" aria-label={`${tool.name} 返回结果`} tabIndex={0}>
+            <code>{tool.observation || "（无输出）"}</code>
+          </pre>
+        </DetailSection>
+      </>
+    );
+  }
+
+  if (tab === "schema") {
+    return (
+      <DetailSection title="工具 Schema 与调用约束" copyText={schemaRaw}>
+        {spec?.description && (
+          <p className="at-detail-desc">{spec.description}</p>
+        )}
+        <JsonValueView raw={schemaRaw} label={`${tool.name} Schema`} />
+      </DetailSection>
+    );
+  }
+
+  if (tab === "timing") {
+    return (
+      <dl className="at-kv-list">
+        <dt>工具名称</dt>
+        <dd><code className="ra-mono">{tool.name}</code></dd>
+        <dt>开始时间</dt>
+        <dd>{fmtTimestampFull(tool.startedAt ?? event.startedAt)}</dd>
+        <dt>执行耗时</dt>
+        <dd>{fmtMs(tool.durationMs)}</dd>
+        <dt>并发标志</dt>
+        <dd>{tool.concurrent ? "并发Batch（只读安全）" : "串行执行"}</dd>
+        {harness?.terminated && (
+          <>
+            <dt>终止控制</dt>
+            <dd>本轮后触发系统 terminate 结算会话</dd>
+          </>
+        )}
+      </dl>
+    );
+  }
+
+  // "overview" (matches DeepSeek Harness right inspector layout)
+  return (
+    <>
+      <dl className="at-kv-list">
+        <dt>层级</dt>
+        <dd>助手消息 · <code className="ra-mono">{tool.name}</code></dd>
+        <dt>状态</dt>
+        <dd>
+          <span className="at-step-flag" data-tone={tool.error ? "error" : harness?.resultTruncatedForModel ? "warn" : "ok"}>
+            {statusText}
+          </span>
+        </dd>
+      </dl>
+
+      {harness?.resultTruncatedForModel && (
+        <div className="at-guide-block" data-tone="warn">
+          <div className="at-guide-text">
+            {harness.originalObservationChars != null
+              ? `工具原始返回 ${fmtNum(harness.originalObservationChars)} 字符，模型窗口截断至 ${fmtNum(harness.modelResultLimitChars)} 字符。`
+              : `工具返回超出模型窗口上限${harness.modelResultLimitChars != null ? `（${fmtNum(harness.modelResultLimitChars)} 字符）` : ""}，已附带 Result cut 提示。`}
+          </div>
+        </div>
+      )}
+
+      <DetailSection title="参数" copyText={tool.args || "{}"}>
+        <JsonValueView raw={tool.args || "{}"} label={`${tool.name} 参数`} />
+      </DetailSection>
+
+      <DetailSection title="结果" copyText={tool.observation}>
+        <pre className="at-prompt-pre" role="region" aria-label={`${tool.name} 结果`} tabIndex={0}>
+          <code>{tool.observation || "（无返回）"}</code>
+        </pre>
+      </DetailSection>
+
+      <DetailSection title="Schema" copyText={schemaRaw}>
+        <div className="at-detail-kv-inline">
+          <strong>{tool.name}</strong>
+          {spec?.description && <p className="at-detail-desc">{spec.description}</p>}
+        </div>
+        <JsonValueView raw={schemaRaw} label={`${tool.name} Schema`} />
+      </DetailSection>
+
+      <DetailSection title="计时">
+        <dl className="at-kv-list">
+          <dt>开始时间</dt>
+          <dd>{fmtTimestampFull(tool.startedAt ?? event.startedAt)}</dd>
+          <dt>时长</dt>
+          <dd>{fmtMs(tool.durationMs)}</dd>
+        </dl>
+      </DetailSection>
+    </>
+  );
+}
+
+function SystemDetailBody({ event, tab }: { event: TrajectoryEvent; tab: string }) {
+  const ctx = event.promptContext;
+  if (!ctx) return <p className="text-sm text-muted-foreground">暂无系统上下文数据。</p>;
+
+  const headings = extractPromptHeadings(ctx.systemPrompt);
+  const limitEntries = buildLimitEntries(ctx.limits, ctx.tools?.length ?? 0);
+
+  if (tab === "prompt") {
+    return (
+      <DetailSection title={`System Prompt · ${fmtNum(ctx.systemPromptChars ?? ctx.systemPrompt.length)} 字符`} copyText={ctx.systemPrompt}>
+        {headings.length > 0 && (
+          <div className="at-prompt-headings">
+            {headings.map(h => <span key={h} className="at-heading-chip">{h}</span>)}
+          </div>
+        )}
+        <pre className="at-prompt-pre at-prompt-pre-tall" role="region" aria-label="系统提示词全文" tabIndex={0}>
+          <code>{ctx.systemPrompt}</code>
+        </pre>
+      </DetailSection>
+    );
+  }
+
+  if (tab === "tools") {
+    return (
+      <DetailSection title={`允许调用工具清单 (${ctx.tools?.length ?? 0})`}>
+        <div className="at-detail-tools-list">
+          {(ctx.tools ?? []).map(t => (
+            <div key={t.name} className="at-detail-tool-item">
+              <div className="at-detail-tool-top">
+                <code className="ra-mono text-xs font-semibold">{t.name}</code>
+                <span className="text-[11px] text-muted-foreground">
+                  {t.concurrent ? "并发" : "串行"} · {t.strict === false ? "开放" : "严格"}
+                </span>
+              </div>
+              {t.requiredParams?.length ? (
+                <div className="text-[11px] text-muted-foreground">
+                  必填：<code className="ra-mono">{t.requiredParams.join(", ")}</code>
+                </div>
+              ) : null}
+              <p className="at-detail-desc">{t.description}</p>
+            </div>
+          ))}
+        </div>
+      </DetailSection>
+    );
+  }
+
+  if (tab === "nudge") {
+    return (
+      <DetailSection title={`无工具调用催促模板 (最多 ${ctx.limits?.maxQuietTurns ?? 2} 次)`} copyText={ctx.nudgePrompt ?? ""}>
+        <div className="at-guide-block" data-tone="warn">
+          <div className="at-guide-text">{ctx.nudgePrompt}</div>
+        </div>
+      </DetailSection>
+    );
+  }
+
+  return (
+    <>
+      <dl className="at-kv-list">
+        <dt>阶段标识</dt>
+        <dd><code className="ra-mono">{ctx.phase}</code></dd>
+        <dt>采集来源</dt>
+        <dd>
+          <span className="at-step-flag" data-tone={ctx.source === "captured" ? "ok" : "warn"}>
+            {ctx.source === "captured" ? "运行时实录" : "按代码规则模板还原"}
+          </span>
+        </dd>
+        {ctx.model && (
+          <>
+            <dt>模型 / 推理</dt>
+            <dd><code className="ra-mono">{ctx.model}</code>{ctx.effort ? ` · ${ctx.effort}` : ""}</dd>
+          </>
+        )}
+      </dl>
+
+      {limitEntries.length > 0 && (
+        <DetailSection title="Harness 硬限制与约束规则">
+          <dl className="at-limit-grid">
+            {limitEntries.map((entry, idx) => (
+              <div key={`${entry.label}:${idx}`} className="at-limit-item">
+                <dt>{entry.label}</dt>
+                <dd>{entry.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </DetailSection>
+      )}
+
+      <DetailSection title={`系统提示词 (${fmtNum(ctx.systemPromptChars ?? ctx.systemPrompt.length)} 字符)`} copyText={ctx.systemPrompt}>
+        {headings.length > 0 && (
+          <div className="at-prompt-headings">
+            {headings.map(h => <span key={h} className="at-heading-chip">{h}</span>)}
+          </div>
+        )}
+        <pre className="at-prompt-pre" role="region" aria-label="系统提示词预览" tabIndex={0}>
+          <code>{ctx.systemPrompt}</code>
+        </pre>
+      </DetailSection>
+    </>
+  );
+}
+
+function UserDetailBody({ event, tab }: { event: TrajectoryEvent; tab: string }) {
+  const opening = event.promptContext?.openingPrompt;
+  const userPayload = event.step?.guidance?.userPrompt;
+  const raw = opening ?? userPayload ?? "";
+  const preview = event.openingPreview ?? (opening ? parseOpeningPreview(opening) : null);
+
+  if (tab === "raw") {
+    return (
+      <DetailSection title="完整输入载荷" copyText={preview?.formatted ?? raw}>
+        <JsonValueView raw={preview?.formatted ?? raw} label="完整输入载荷" />
+      </DetailSection>
+    );
+  }
+
+  return (
+    <>
+      {preview?.firstDirective && (
+        <div className="at-first-callout">
+          <span className="at-guide-tag">首轮核心指令 (first)</span>
+          <p>{preview.firstDirective}</p>
+        </div>
+      )}
+      <DetailSection title={opening ? "初始任务引导 (Opening Prompt)" : "阶段输入载荷 (User Payload)"} copyText={preview?.formatted ?? raw}>
+        <JsonValueView raw={preview?.formatted ?? raw} label="输入载荷" />
+      </DetailSection>
+    </>
+  );
+}
+
+function ContextDetailBody({ event, tab }: { event: TrajectoryEvent; tab: string }) {
+  const step = event.step;
+  const budgetState = step?.guidance?.budgetState;
+  const cmp = event.compaction;
+  const ge = event.guidanceEvent;
+
+  if (tab === "budget" && budgetState) {
+    return (
+      <DetailSection title="当前轮次系统预算与上下文快照">
+        <dl className="at-kv-list">
+          <dt>轮次</dt>
+          <dd>{budgetState.turn}{budgetState.maxTurns != null ? ` / ${budgetState.maxTurns}` : ""}{budgetState.turnsRemaining != null ? `（剩余 ${budgetState.turnsRemaining} 轮）` : ""}</dd>
+          {budgetState.elapsedMs != null && (
+            <>
+              <dt>累计运行时长</dt>
+              <dd>{fmtMs(budgetState.elapsedMs)}{budgetState.wallMs != null ? ` / ${fmtMs(budgetState.wallMs)}` : ""}</dd>
+            </>
+          )}
+          {budgetState.messagesCount != null && (
+            <>
+              <dt>上下文体量</dt>
+              <dd>{budgetState.messagesCount} 条消息{budgetState.contextChars != null ? `（${fmtNum(budgetState.contextChars)} 字符）` : ""}</dd>
+            </>
+          )}
+          {budgetState.spentTokens != null && (
+            <>
+              <dt>Token 累计</dt>
+              <dd>{fmtNum(budgetState.spentTokens)}{budgetState.maxTokens != null ? ` / ${fmtNum(budgetState.maxTokens)}` : ""}</dd>
+            </>
+          )}
+          <dt>控制状态</dt>
+          <dd>
+            {budgetState.capped ? "触发配额熔断 (capped)" : budgetState.lastRound ? "标记最后回合 (lastRound)" : "正常预算内"}
+          </dd>
+        </dl>
+      </DetailSection>
+    );
+  }
+
+  return (
+    <>
+      <dl className="at-kv-list">
+        <dt>触发类型</dt>
+        <dd>{event.title}</dd>
+        <dt>注入时机</dt>
+        <dd>{ge?.timing === "before" || cmp ? "模型请求前 (beforeRequest)" : ge?.timing === "during" ? "工具阶段执行中" : "工具返回 / 响应后"}</dd>
+        {step?.guidance?.source && (
+          <>
+            <dt>数据来源</dt>
+            <dd>{step.guidance.source === "captured" ? "运行时实录" : "按规则模板还原"}</dd>
+          </>
+        )}
+      </dl>
+
+      {cmp && (
+        <div className="at-guide-block" data-tone="warn">
+          <div className="at-guide-head">
+            <span className="at-guide-tag">上下文压缩 · {cmp.reason}（{cmp.entries} 条）</span>
+          </div>
+          {cmp.instructions && (
+            <p className="text-xs text-muted-foreground mb-2">压缩指令：{cmp.instructions}</p>
+          )}
+          {cmp.summaryText && (
+            <DetailSection title={`注入模型的压缩摘要 · ${fmtNum(cmp.summaryText.length)} 字符`} copyText={cmp.summaryText}>
+              <pre className="at-prompt-pre" role="region" aria-label="上下文压缩摘要" tabIndex={0}>
+                <code>{cmp.summaryText}</code>
+              </pre>
+            </DetailSection>
+          )}
+        </div>
+      )}
+
+      {ge && !cmp && (
+        <DetailSection title="系统引导 / 限制内容" copyText={ge.text}>
+          <div className="at-guide-block" data-tone={ge.tone ?? "info"}>
+            <div className="at-guide-text">{ge.text}</div>
+          </div>
+        </DetailSection>
+      )}
+    </>
+  );
+}
+
+function ModelDetailBody({ event, tab }: { event: TrajectoryEvent; tab: string }) {
+  const step = event.step!;
+  const ctx = event.promptContext;
+
+  if (tab === "thinking") {
+    return (
+      <DetailSection title={`思考过程 · ${fmtNum(step.thinking.length)} 字符`} copyText={step.thinking}>
+        <pre className="at-prompt-pre at-prompt-pre-tall" role="region" aria-label="模型思考链" tabIndex={0}>
+          <code>{step.thinking}</code>
+        </pre>
+      </DetailSection>
+    );
+  }
+
+  if (tab === "output") {
+    return (
+      <>
+        {step.error && (
+          <div className="at-guide-block" data-tone="error">
+            <div className="at-guide-text">{step.error}</div>
+          </div>
+        )}
+        {step.text.trim() && (
+          <DetailSection title={`模型可见输出 · ${fmtNum(step.text.length)} 字符`} copyText={step.text}>
+            <pre className="at-prompt-pre at-prompt-pre-tall" role="region" aria-label="模型可见输出" tabIndex={0}>
+              <code>{step.text}</code>
+            </pre>
+          </DetailSection>
+        )}
+      </>
+    );
+  }
+
+  if (tab === "guidance") {
+    return (
+      <>
+        {ctx && (
+          <DetailSection title={`系统引导提示词 (${ctx.source === "captured" ? "实录" : "模板还原"})`} copyText={ctx.systemPrompt}>
+            <pre className="at-prompt-pre" role="region" aria-label="系统提示词" tabIndex={0}>
+              <code>{ctx.systemPrompt}</code>
+            </pre>
+          </DetailSection>
+        )}
+        {step.guidance?.userPrompt && (
+          <DetailSection title="本步输入载荷 (User Payload)" copyText={step.guidance.userPrompt}>
+            <JsonValueView raw={step.guidance.userPrompt} label="本步输入载荷" />
+          </DetailSection>
+        )}
+        {(step.guidance?.events ?? []).map((ev, idx) => (
+          <div key={idx} className="at-guide-block" data-tone={ev.tone ?? "info"}>
+            <div className="at-guide-head">
+              <span className="at-guide-tag">{ev.label}</span>
+            </div>
+            <div className="at-guide-text">{ev.text}</div>
+          </div>
+        ))}
+      </>
+    );
+  }
+
+  if (tab === "timing") {
+    return (
+      <dl className="at-kv-list">
+        <dt>模型 / 推理档位</dt>
+        <dd><code className="ra-mono">{step.model ?? "—"}</code>{step.effort ? ` · ${step.effort}` : ""}</dd>
+        <dt>开始时间</dt>
+        <dd>{fmtTimestampFull(step.startedAt)}</dd>
+        <dt>结束时间</dt>
+        <dd>{fmtTimestampFull(step.endedAt)}</dd>
+        <dt>LLM 耗时 / 总耗时</dt>
+        <dd>{fmtMs(step.llmDurationMs)} / {fmtMs(step.totalDurationMs)}</dd>
+        <dt>Token 明细</dt>
+        <dd>
+          入 {fmtNum(step.usage.inputTokens)}（缓存 {fmtNum(step.usage.cachedTokens)}）· 出 {fmtNum(step.usage.outputTokens)}
+          {step.usage.reasoningTokens !== null ? ` · 思考 ${fmtNum(step.usage.reasoningTokens)}` : ""}
+        </dd>
+      </dl>
+    );
+  }
+
+  // "overview"
+  return (
+    <>
+      <dl className="at-kv-list">
+        <dt>阶段 / 模型</dt>
+        <dd>
+          <code className="ra-mono">{step.phase}</code>
+          {step.model ? ` · ${step.model}` : ""}
+          {step.effort ? ` (${step.effort})` : ""}
+        </dd>
+        <dt>Token / 耗时</dt>
+        <dd>{fmtNum(step.usage.totalTokens)} tok · {fmtMs(step.totalDurationMs)}</dd>
+        {step.stopReason && (
+          <>
+            <dt>结束原因</dt>
+            <dd><code className="ra-mono">{step.stopReason}</code></dd>
+          </>
+        )}
+      </dl>
+
+      {step.error && (
+        <div className="at-guide-block" data-tone="error">
+          <div className="at-guide-text">{step.error}</div>
+        </div>
+      )}
+
+      {event.category === "thinking" && step.thinking.trim() && (
+        <DetailSection title="思考链正文" copyText={step.thinking}>
+          <pre className="at-prompt-pre" role="region" aria-label="思考链正文" tabIndex={0}>
+            <code>{step.thinking}</code>
+          </pre>
+        </DetailSection>
+      )}
+
+      {event.category !== "thinking" && step.text.trim() && (
+        <DetailSection title="模型输出" copyText={step.text}>
+          <pre className="at-prompt-pre" role="region" aria-label="模型输出" tabIndex={0}>
+            <code>{step.text}</code>
+          </pre>
+        </DetailSection>
+      )}
+
+      {event.category === "subcall" && ctx && (
+        <DetailSection title="独立审校系统 Prompt" copyText={ctx.systemPrompt}>
+          <pre className="at-prompt-pre" role="region" aria-label="审校系统提示词" tabIndex={0}>
+            <code>{ctx.systemPrompt}</code>
+          </pre>
+        </DetailSection>
+      )}
+    </>
+  );
+}
+
+/* ─────────────────── System Prompts & Harness Limits Tab ─────────────────── */
+
 function PromptGuidanceTab({
   promptContexts,
   promptFidelity,
@@ -827,6 +1675,7 @@ function PromptContextCard({ ctx }: { ctx: TracePromptContext }) {
     () => (ctx.openingPrompt ? parseOpeningPreview(ctx.openingPrompt) : null),
     [ctx.openingPrompt],
   );
+  const limitsLine = useMemo(() => summarizeLimitsLine(ctx), [ctx]);
 
   return (
     <article className="at-ctx-card">
@@ -841,6 +1690,7 @@ function PromptContextCard({ ctx }: { ctx: TracePromptContext }) {
         <div className="at-step-meta">
           {ctx.model && <code className="ra-mono text-xs">{ctx.model}</code>}
           {ctx.effort && <span>· {ctx.effort}</span>}
+          {limitsLine && <span>· {limitsLine}</span>}
         </div>
       </div>
 
@@ -867,7 +1717,7 @@ function PromptContextCard({ ctx }: { ctx: TracePromptContext }) {
                 <span key={h} className="at-heading-chip">{h}</span>
               ))}
             </div>
-            <CopyTextButton text={ctx.systemPrompt} label="复制 System" />
+            <CopyIconButton text={ctx.systemPrompt} label="复制 System" />
           </div>
           <pre
             className="at-prompt-pre"
@@ -899,7 +1749,7 @@ function PromptContextCard({ ctx }: { ctx: TracePromptContext }) {
                   <code key={k} className="at-heading-chip ra-mono">{k}</code>
                 ))}
               </div>
-              <CopyTextButton text={openingPreview.formatted} label="复制 Opening" />
+              <CopyIconButton text={openingPreview.formatted} label="复制 Opening" />
             </div>
             <pre
               className="at-prompt-pre"
@@ -962,347 +1812,6 @@ function PromptContextCard({ ctx }: { ctx: TracePromptContext }) {
           </div>
         </details>
       )}
-    </article>
-  );
-}
-
-function GuidanceEventCallout({ event }: { event: TraceGuidanceEvent }) {
-  return (
-    <div className="at-guide-block" data-tone={event.tone ?? "info"}>
-      <div className="at-guide-head">
-        <span className="at-guide-tag">{event.label}</span>
-        {event.truncated && <span className="at-step-flag">已截断</span>}
-      </div>
-      <div className="at-guide-text">{event.text}</div>
-    </div>
-  );
-}
-
-function StepCard({
-  step,
-  promptContext,
-  isContextStart,
-  defaultExpanded,
-}: {
-  step: TraceStep;
-  promptContext?: TracePromptContext;
-  isContextStart: boolean;
-  defaultExpanded: boolean;
-}) {
-  const hasError = Boolean(step.error) || step.tools.some(t => t.error);
-  const sumDuration = step.llmDurationMs + step.toolDurationMs;
-  const llmPct = sumDuration > 0 ? (step.llmDurationMs / sumDuration) * 100 : 0;
-  const toolPct = sumDuration > 0 ? (step.toolDurationMs / sumDuration) * 100 : 0;
-  const metaTooltip = [
-    `LLM ${fmtMs(step.llmDurationMs)} / 工具 ${fmtMs(step.toolDurationMs)}`,
-    step.usage.totalTokens > 0
-      ? `输入 ${fmtNum(step.usage.inputTokens)} / 缓存 ${fmtNum(step.usage.cachedTokens)} / 输出 ${fmtNum(step.usage.outputTokens)}${step.usage.reasoningTokens !== null ? ` / 思考 ${fmtNum(step.usage.reasoningTokens)}` : ""}`
-      : null,
-  ].filter(Boolean).join(" · ");
-
-  const guidance = step.guidance;
-  const budgetState = guidance?.budgetState;
-  const allEvents = guidance?.events ?? [];
-  const beforeEvents = allEvents.filter(e => e.timing === "before");
-  const duringEvents = allEvents.filter(e => e.timing === "during");
-  const afterEvents = allEvents.filter(e => e.timing === "after");
-  const hasCompactionSummaryEvent = beforeEvents.some(e => e.kind === "compaction");
-  const visibleBeforeEvents = beforeEvents.filter(e => e.kind !== "compaction");
-  const postLimitEvents = afterEvents.filter(e => e.kind !== "budget-line" && e.kind !== "budget-escalation" && e.kind !== "compaction");
-  const isPiSessionAnchor = isContextStart && Boolean(promptContext) && step.kind === "pi-turn";
-  const showInlineSystemDisclosure = Boolean(promptContext) && (step.kind === "model-call" || step.kind === "aux-model");
-  const openingPreview = isPiSessionAnchor && promptContext?.openingPrompt
-    ? parseOpeningPreview(promptContext.openingPrompt)
-    : null;
-  const limitsSummary = promptContext ? summarizeLimitsLine(promptContext) : "";
-
-  return (
-    <article className="at-step" data-error={hasError ? "true" : undefined}>
-      <div className="at-step-head">
-        <div className="at-step-id">
-          <span className="at-step-num">#{step.step} {step.label ?? step.phase}</span>
-          {step.label && <code className="at-step-phase ra-mono">{step.phase}</code>}
-          {step.reused && <span className="at-step-flag">复用缓存</span>}
-          {step.error && <span className="at-step-flag" data-tone="error">异常</span>}
-        </div>
-        <div className="at-step-meta" title={metaTooltip}>
-          <span>{fmtMs(step.totalDurationMs)}</span>
-          {step.usage.totalTokens > 0 && (
-            <span>· {fmtNum(step.usage.totalTokens)} tok</span>
-          )}
-        </div>
-      </div>
-
-      {sumDuration > 0 && (
-        <div className="at-bar-track" aria-hidden="true">
-          <div className="at-bar-llm" style={{ width: `${llmPct}%` }} />
-          <div className="at-bar-tool" style={{ width: `${toolPct}%` }} />
-        </div>
-      )}
-
-      {budgetState && (
-        <div className="at-limit-line">
-          <span>
-            轮次 {budgetState.turn}{budgetState.maxTurns != null ? `/${budgetState.maxTurns}` : ""}
-            {budgetState.turnsRemaining != null ? ` · 剩 ${budgetState.turnsRemaining}` : ""}
-          </span>
-          {budgetState.elapsedMs != null && (
-            <span>
-              · 耗时 {fmtMs(budgetState.elapsedMs)}{budgetState.wallMs != null ? ` / ${fmtMs(budgetState.wallMs)}` : ""}
-            </span>
-          )}
-          {budgetState.messagesCount != null && (
-            <span>
-              · 上下文 {budgetState.messagesCount} 条
-              {budgetState.contextChars != null ? ` (${fmtNum(budgetState.contextChars)} 字)` : ""}
-            </span>
-          )}
-          {budgetState.maxTokens != null && (
-            <span>· Token {fmtNum(budgetState.spentTokens)} / {fmtNum(budgetState.maxTokens)}</span>
-          )}
-          {budgetState.lastRound && <span className="at-step-flag" data-tone="warn">最后回合</span>}
-          {budgetState.capped && <span className="at-step-flag" data-tone="error">配额熔断</span>}
-        </div>
-      )}
-
-      {isPiSessionAnchor && promptContext && (
-        <div className="at-session-anchor">
-          <div className="at-session-anchor-head">
-            <span className="at-guide-tag">
-              会话起点系统约束 · {promptContext.source === "captured" ? "实录" : "模板还原"}
-            </span>
-            {limitsSummary && <span className="text-xs text-muted-foreground">{limitsSummary}</span>}
-          </div>
-          <div className="at-session-anchor-disclosures">
-            <details className="at-prompt-disclosure">
-              <summary>
-                系统提示词 (System) · {fmtNum(promptContext.systemPromptChars ?? promptContext.systemPrompt.length)} 字符
-              </summary>
-              <div className="at-prompt-body">
-                <div className="at-prompt-bar">
-                  <span className="text-xs text-muted-foreground">System Prompt</span>
-                  <CopyTextButton text={promptContext.systemPrompt} label="复制" />
-                </div>
-                <pre
-                  className="at-prompt-pre"
-                  role="region"
-                  aria-label={`Step ${step.step} 系统提示词`}
-                  tabIndex={0}
-                >
-                  <code>{promptContext.systemPrompt}</code>
-                </pre>
-              </div>
-            </details>
-            {promptContext.openingPrompt && openingPreview && (
-              <details className="at-prompt-disclosure">
-                <summary>
-                  初始任务引导 (Opening) · {fmtNum(promptContext.openingPromptChars ?? promptContext.openingPrompt.length)} 字符
-                </summary>
-                <div className="at-prompt-body">
-                  {openingPreview.firstDirective && (
-                    <div className="at-first-callout">
-                      <span className="at-guide-tag">首轮核心指令 (first)</span>
-                      <p>{openingPreview.firstDirective}</p>
-                    </div>
-                  )}
-                  <div className="at-prompt-bar">
-                    <span className="text-xs text-muted-foreground">Opening Prompt</span>
-                    <CopyTextButton text={openingPreview.formatted} label="复制" />
-                  </div>
-                  <pre
-                    className="at-prompt-pre"
-                    role="region"
-                    aria-label={`Step ${step.step} 初始任务引导`}
-                    tabIndex={0}
-                  >
-                    <code>{openingPreview.formatted}</code>
-                  </pre>
-                </div>
-              </details>
-            )}
-          </div>
-        </div>
-      )}
-
-      {showInlineSystemDisclosure && promptContext && (
-        <details className="at-prompt-disclosure">
-          <summary>
-            系统引导提示词 · {fmtNum(promptContext.systemPromptChars ?? promptContext.systemPrompt.length)} 字符
-            {limitsSummary ? `（${limitsSummary}）` : ""}
-          </summary>
-          <div className="at-prompt-body">
-            <div className="at-prompt-bar">
-              <span className="text-xs text-muted-foreground">
-                {promptContext.source === "captured" ? "实录 System Prompt" : "模板还原 System Prompt"}
-              </span>
-              <CopyTextButton text={promptContext.systemPrompt} label="复制" />
-            </div>
-            <pre
-              className="at-prompt-pre"
-              role="region"
-              aria-label={`Step ${step.step} 系统引导提示词`}
-              tabIndex={0}
-            >
-              <code>{promptContext.systemPrompt}</code>
-            </pre>
-          </div>
-        </details>
-      )}
-
-      {guidance?.userPrompt && (
-        <details className="at-prompt-disclosure">
-          <summary>
-            本步输入载荷 (User Payload) · {fmtNum(guidance.userPromptChars ?? guidance.userPrompt.length)} 字符
-            {guidance.userPromptTruncated ? "（已截断）" : ""}
-          </summary>
-          <div className="at-prompt-body">
-            <div className="at-prompt-bar">
-              <span className="text-xs text-muted-foreground">Payload</span>
-              <CopyTextButton text={guidance.userPrompt} label="复制" />
-            </div>
-            <pre
-              className="at-prompt-pre"
-              role="region"
-              aria-label={`Step ${step.step} 输入载荷`}
-              tabIndex={0}
-            >
-              <code>{guidance.userPrompt}</code>
-            </pre>
-          </div>
-        </details>
-      )}
-
-      {step.compactions && step.compactions.length > 0 && (
-        <div className="at-guide-block" data-tone="warn">
-          <div className="at-guide-head">
-            <span className="at-guide-tag">
-              上下文压缩：{step.compactions.map(c => `${c.reason}（摘要 ${c.entries} 条）`).join("；")}
-            </span>
-          </div>
-          {step.compactions.map((c, idx) => (
-            <div key={idx} className="flex flex-col gap-1">
-              {c.instructions && (
-                <div className="text-xs text-muted-foreground">压缩指令：{c.instructions}</div>
-              )}
-              {c.summaryText && (
-                <details className="at-prompt-disclosure">
-                  <summary>
-                    查看压缩后注入模型的摘要内容 · {fmtNum(c.summaryText.length)} 字符{c.summaryTruncated ? "（已截断）" : ""}
-                  </summary>
-                  <div className="at-prompt-body">
-                    <div className="at-prompt-bar">
-                      <span className="text-xs text-muted-foreground">Compaction Summary</span>
-                      <CopyTextButton text={c.summaryText} label="复制摘要" />
-                    </div>
-                    <pre
-                      className="at-prompt-pre"
-                      role="region"
-                      aria-label="上下文压缩摘要"
-                      tabIndex={0}
-                    >
-                      <code>{c.summaryText}</code>
-                    </pre>
-                  </div>
-                </details>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {!step.compactions?.length && hasCompactionSummaryEvent && beforeEvents
-        .filter(e => e.kind === "compaction")
-        .map((ev, idx) => <GuidanceEventCallout key={`cmp:${idx}`} event={ev} />)}
-
-      {visibleBeforeEvents.map((ev, idx) => (
-        <GuidanceEventCallout key={`before:${idx}`} event={ev} />
-      ))}
-
-      {step.kind === "tool-stage" && duringEvents.map((ev, idx) => (
-        <GuidanceEventCallout key={`during:${idx}`} event={ev} />
-      ))}
-
-      {step.error && (
-        <p className="ra-error text-xs">{step.error}</p>
-      )}
-
-      {step.thinking.trim().length > 0 ? (
-        <details className="at-cot" open={defaultExpanded}>
-          <summary>
-            思考过程 · {fmtNum(step.thinking.length)} 字符{step.thinkingTruncated ? "（已截断）" : ""}
-          </summary>
-          <div className="at-cot-body">{step.thinking}</div>
-        </details>
-      ) : step.thinkingUnavailableReason ? (
-        <p className="text-[13px] text-muted-foreground">{step.thinkingUnavailableReason}</p>
-      ) : null}
-
-      {step.text.trim().length > 0 && (
-        <details className="at-cot">
-          <summary>模型可见输出 · {fmtNum(step.text.length)} 字符</summary>
-          <div className="at-text-block">{step.text}</div>
-        </details>
-      )}
-
-      {step.tools.length > 0 && (
-        <div className="at-tools-list">
-          {step.tools.map((tool, idx) => (
-            <details key={`${tool.callId ?? tool.name}:${idx}`} className="at-tool" data-error={tool.error ? "true" : undefined}>
-              <summary>
-                <span className="at-tool-head">
-                  <code className="ra-mono text-xs font-semibold">{tool.name}</code>
-                  {tool.concurrent && <span className="at-step-flag">并发</span>}
-                  {tool.error && <span className="at-step-flag" data-tone="error">失败</span>}
-                  {tool.harness?.gateLabel && (
-                    <span className="at-step-flag" data-tone="error">{tool.harness.gateLabel}</span>
-                  )}
-                  {tool.harness?.resultTruncatedForModel && (
-                    <span className="at-step-flag" data-tone="warn">返回截断</span>
-                  )}
-                  <span className="text-xs text-muted-foreground tabular-nums">{fmtMs(tool.durationMs)}</span>
-                </span>
-              </summary>
-              <div className="at-tool-payloads">
-                {tool.harness?.resultTruncatedForModel && (
-                  <div className="at-guide-block" data-tone="warn">
-                    <div className="at-guide-text">
-                      {tool.harness.originalObservationChars != null
-                        ? `工具原始返回 ${fmtNum(tool.harness.originalObservationChars)} 字符，模型窗口截断至 ${fmtNum(tool.harness.modelResultLimitChars)} 字符并附带 Result cut 提示。`
-                        : `工具返回超出模型窗口上限${tool.harness.modelResultLimitChars != null ? `（${fmtNum(tool.harness.modelResultLimitChars)} 字符）` : ""}，系统已截断并附带 Result cut 提示。`}
-                    </div>
-                  </div>
-                )}
-                {tool.args && (
-                  <div>
-                    <div className="at-tool-label">入参</div>
-                    <pre>{tool.args}</pre>
-                  </div>
-                )}
-                {tool.observation && (
-                  <div>
-                    <div className="at-tool-label">返回</div>
-                    <pre>{tool.observation}</pre>
-                  </div>
-                )}
-              </div>
-            </details>
-          ))}
-        </div>
-      )}
-
-      {guidance?.budgetLine && (
-        <div className="at-budget-tail" data-escalated={guidance.budgetEscalated ? "true" : undefined}>
-          <span className="at-guide-tag">
-            {guidance.budgetEscalated ? "动态催促与预算引导" : "尾部系统引导"}
-            {guidance.source === "reconstructed" ? "（还原）" : ""}
-          </span>
-          <span className="at-budget-tail-text">{guidance.budgetLine}</span>
-        </div>
-      )}
-
-      {postLimitEvents.map((ev, idx) => (
-        <GuidanceEventCallout key={`after:${idx}`} event={ev} />
-      ))}
     </article>
   );
 }
