@@ -41,7 +41,20 @@ const needsTranslation = (text: string, ticker: string) => {
   return /[A-Za-z]{2,}/.test(words) && words !== ticker && !ORIGINAL_TERMS.has(words.toLowerCase()) && !/^(?:Q|FY)(?:\s+(?:Q|FY))*$/.test(words);
 };
 
-const MONTH_NAMES = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const MONTH_NUMBERS: Record<string, number> = {
+  january: 1, jan: 1,
+  february: 2, feb: 2,
+  march: 3, mar: 3,
+  april: 4, apr: 4,
+  may: 5,
+  june: 6, jun: 6,
+  july: 7, jul: 7,
+  august: 8, aug: 8,
+  september: 9, sep: 9, sept: 9,
+  october: 10, oct: 10,
+  november: 11, nov: 11,
+  december: 12, dec: 12,
+};
 const NUMBER_WORDS: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9,
   ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19,
@@ -53,17 +66,17 @@ function legitimateProseNumerals(source: string, target: string): boolean {
   const available = new Map<string, number>();
   const add = (key: string) => available.set(key, (available.get(key) ?? 0) + 1);
   for (const match of source.matchAll(/\b[A-Za-z]+\b/g)) {
-    const word = match[0].toLowerCase(), month = MONTH_NAMES.indexOf(word);
-    if (month < 0) continue;
-    if (word === "may" || word === "march") {
+    const word = match[0].toLowerCase(), month = MONTH_NUMBERS[word];
+    if (!month) continue;
+    if (word === "may" || word === "march" || word === "mar") {
       // These words also name a modal/verb. Keep raw placeholders here so “May {x0}”
       // remains a date while “may refinance” cannot authorize an invented 5月.
       const before = source.slice(0, match.index), after = source.slice(match.index + match[0].length);
-      const dated = /^\s+(?:\{x\d+\}|\d{1,4}\b|quarter\b)/i.test(after);
-      const timeContext = /\b(?:in|during|ended|ending|since|through|by|of|from|until|before|after)\s+$/i.test(before);
+      const dated = /^\.?\s+(?:\{x\d+\}|\d{1,4}\b|quarter\b)/i.test(after);
+      const timeContext = /\b(?:in|during|ended|ending|since|through|by|of|from|until|before|after|to)\s+$/i.test(before);
       if (!dated && !timeContext) continue;
     }
-    add(`calendar:${month + 1}`);
+    add(`calendar:${month}`);
   }
   const words = Object.keys(NUMBER_WORDS).join("|");
   const duration = new RegExp(`\\b(${words})(?:\\s+(?:and|or|to)\\s+(${words}))?[-\\s]+(months?|quarters?|years?|days?)\\b`, "gi");

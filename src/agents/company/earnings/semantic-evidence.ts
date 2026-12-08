@@ -323,6 +323,19 @@ async function buildSemanticEvidence(
           }
         }
       }
+      // Include up to 2 immediately following paragraph blocks in the same document after any targeted table
+      // so footnote markers like "(1)" on table rows always travel with the table into scoped block audits.
+      for (let i = 0; i < snapshot.blocks.length; i++) {
+        const block = snapshot.blocks[i]!;
+        if (block.kind !== "table") continue;
+        if (!expandedTargets.has(block.id) && !(block.tableId && expandedTargets.has(block.tableId))) continue;
+        for (let j = i + 1, added = 0; j < snapshot.blocks.length && added < 2; j++) {
+          const next = snapshot.blocks[j]!;
+          if (next.documentId !== block.documentId || next.kind !== "paragraph") break;
+          expandedTargets.add(next.id);
+          added++;
+        }
+      }
     }
     const wantBlock = (id: string, tableId?: string | null) =>
       !expandedTargets || expandedTargets.has(id) || Boolean(tableId && expandedTargets.has(tableId));

@@ -50,7 +50,7 @@ ${COMPUTATION_AUDIT_RULES}
 Each issue must target block "${"{BLOCK_ID}"}", quote one contiguous verbatim passage from that block's title, text, attributes, or chart title/subtitle/series label/summary, name valid source ids, state the problem and supporting evidence, and give a plain-text replacement or DELETE (when removable). Return pass only after checking the full block and finding no material problem; fail when problems exist.`;
 
 const CONSISTENCY_AUDIT_SYSTEM = `${CORE_AUDIT_RULES}\n${GOVERNANCE_AUDIT_RULES}
-Check cross-block consistency across the report block summaries, computations, investmentChains, reportCard, earningsQuestions and required blocks. Do NOT critique writing style, length or layout. Return one contiguous verbatim quote from the target block text/title, chain field, question field or reportCard highlight/signal for every issue.`;
+Check cross-block consistency across the report block summaries, computations, investmentChains, reportCard, earningsQuestions and required blocks. Per-block prose figures and citations are audited independently in Stage 1 block audits with each block's own cited evidence; do NOT flag a figure inside a report block solely because its cited filing note is absent from this stage's governance evidence. Focus strictly on (1) contradictions across blocks or between blocks and reportCard/investmentChains/earningsQuestions, (2) claims inside investmentChains, reportCard, or earningsQuestions unsupported by their supplied sources/evidence, and (3) missing or placeholder required blocks. Do NOT critique writing style, length or layout. Return one contiguous verbatim quote from the target block text/title, chain field, question field or reportCard highlight/signal for every issue.`;
 
 const OMISSION_AUDIT_SYSTEM = `${CORE_AUDIT_RULES}\n${OMISSION_AUDIT_RULES}
 You receive the slimmed current SEC filing (all readable paragraphs, images and compact tables), independent financialMovers, report block summaries and any disclosure-denial claims. Do NOT re-audit minor wording inside blocks; focus solely on material current-filing omissions and false non-disclosure claims.`;
@@ -774,6 +774,11 @@ export async function filingSemanticAudit(deps: AuditDeps, state: FilingAuditSta
   try {
     base = await prepareAuditBase(deps, state);
     const snapshotIds = base.snapshots.map(s => s.ref);
+    const govRoots = [
+      ...base.investmentChains.flatMap(c => [...c.sourceIds, ...c.computationRefs]),
+      ...(base.reportCard?.highlights.flatMap(h => h.sourceIds ?? []) ?? []),
+      ...base.earningsQuestions.map(q => q.source),
+    ];
 
     // Stage 1: Per-block scoped audit (parallel + R2 cached by block content & scoped evidence).
     const blockStagePromise = pool(base.report, 3, async (block) => {
@@ -783,6 +788,7 @@ export async function filingSemanticAudit(deps: AuditDeps, state: FilingAuditSta
         ...block.bindings.map(b => b.ref),
         ...block.charts.flatMap(id => state.periodic?.chartRefs?.[id] ?? []),
         ...ownedComputations,
+        ...(block.id === "summary" ? govRoots : []),
       ])];
       const { reachable, materialIds } = collectScopedIds(roots, state, base!.facts);
       const evidence = await scopedSemanticEvidence(deps.env, base!.snapshots, materialIds);
@@ -849,11 +855,6 @@ export async function filingSemanticAudit(deps: AuditDeps, state: FilingAuditSta
 
     // Stage 2: Cross-block & governance consistency audit.
     const consistencyStagePromise = (async () => {
-      const govRoots = [
-        ...base!.investmentChains.flatMap(c => [...c.sourceIds, ...c.computationRefs]),
-        ...(base!.reportCard?.highlights.flatMap(h => h.sourceIds ?? []) ?? []),
-        ...base!.earningsQuestions.map(q => q.source),
-      ];
       const { reachable, materialIds } = collectScopedIds(govRoots, state, base!.facts);
       const evidence = await scopedSemanticEvidence(deps.env, base!.snapshots, materialIds);
       const govFacts = base!.facts.filter(f => reachable.has(f.factId));
