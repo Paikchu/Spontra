@@ -1,5 +1,5 @@
-import { modelFor, reasoningFor, type ReasoningEffort } from "../../../ai/config.ts";
-import { buildChatCompletionRequest, resolveModelTarget, type ChatCompletionStreamBody } from "../../../ai/providers/index.ts";
+import { modelFor, reasoningFor, toolProviderFor, type ReasoningEffort } from "../../../ai/config.ts";
+import { buildChatCompletionRequest, clampEffortToSupported, resolveModelTarget, type ChatCompletionStreamBody } from "../../../ai/providers/index.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../operations.ts";
 import { judge, JudgeUnavailable } from "./openai.ts";
 import { blockText, issueKey, sentencesOf, type TrackedIssue } from "./document.ts";
@@ -145,11 +145,15 @@ export async function buildBlockReviewInput(env: AnalysisEnv, block: ArtifactBlo
     }
   }
   const model = modelFor(env, "artifact-review"), requestedEffort = reasoningFor(env, "artifact-review");
-  const target = resolveModelTarget(env, model);
-  const effort = target.fixedThinkingLevel ?? reasoningEffort(model, requestedEffort);
+  const target = resolveModelTarget(env, model, { providerId: toolProviderFor(env, "artifact-review") });
+  const requestEffort = target.fixedThinkingLevel
+    ?? (!target.supportedEfforts.length
+      ? null
+      : clampEffortToSupported(requestedEffort, target.supportedEfforts) ?? reasoningEffort(model, requestedEffort));
+  const effort = requestEffort ?? "off";
   const payload = { block: { id: block.id, title: block.title, sentences }, sources, established, found };
   const messages: ReviewMessage[] = [{ role: "system", content: `${REVIEW_SYSTEM}\nReturn one valid JSON object only.` }, { role: "user", content: JSON.stringify(payload) }];
-  const body = buildChatCompletionRequest(target, { model, messages, effort, maxTokens: REVIEW_TOKENS });
+  const body = buildChatCompletionRequest(target, { model, messages, effort: requestEffort, maxTokens: REVIEW_TOKENS });
   const request: Omit<BlockReviewInput, "inputHash" | "requestHash" | "blockHash"> = {
     policy: "artifact-block-review-request.v1", requestPolicy: "artifact-block-review-request.v1",
     block: { id: block.id, title: block.title, html: block.html, sources: [...block.sources] }, stage: `artifact-review-${block.id}`, system: REVIEW_SYSTEM, payload,

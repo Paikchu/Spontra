@@ -2,32 +2,36 @@ import {
   AI_EFFORTS,
   type AiEffort,
   type AiEndpoint,
+  type AiModelOption,
   type AiModelSettings,
   type AiProviderView,
   type AiToolModelRow,
-  type LlmProviderId,
   type ProviderVerifyResult,
 } from "./types/ai-models-admin.ts";
 import { AI_TOOL_NAMES, AI_TOOLS, defaultModelFor, defaultReasoningFor } from "../../ai/config.ts";
 import { listEndpoints } from "../../ai/pi/endpoints.ts";
 import {
-  LLM_PROVIDERS,
-  LLM_PROVIDER_IDS,
+  MAX_CUSTOM_PROVIDERS,
   activateStoredProvider,
+  catalogReasoningProfile,
+  clampEffortToSupported,
+  deleteStoredProvider,
+  discoverModelCapabilities,
+  inferProtocolFromUrl,
   isValidModelId,
+  isValidProviderId,
   knownModelChoices,
   listStoredProviders,
   resolveProviders,
   saveStoredProvider,
+  updateProviderCapabilities,
 } from "../../ai/providers/index.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { authenticateAdmin } from "./auth.ts";
 import { json } from "./http.ts";
 
-type Row = { tool: string; model: string | null; effort: string | null; updated_at: string };
+type Row = { tool: string; provider_id?: string | null; model: string | null; effort: string | null; updated_at: string };
 const isEffort = (value: unknown): value is AiEffort => typeof value === "string" && (AI_EFFORTS as readonly string[]).includes(value);
-const isProviderId = (value: unknown): value is LlmProviderId =>
-  typeof value === "string" && (LLM_PROVIDER_IDS as readonly string[]).includes(value);
 
 function publicEndpoint(row: { name: string; url: string; apiKey: string; thinkingLevel: AiEffort }, updatedAt: string): AiEndpoint {
   const hint = row.apiKey.length > 4 ? row.apiKey.slice(-4) : "";
@@ -46,10 +50,67 @@ function normalizeHttpUrl(raw: unknown): string | null {
   return parsed.origin + parsed.pathname.replace(/\/+$/, "");
 }
 
-/** Every AI tool, provider configuration, and custom endpoint read from D1 + env. */
+function generateProviderId(name: string, existingIds: ReadonlySet<string>): string {
+  const ascii = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 28);
+  const base = ascii || "provider";
+  if (!existingIds.has(base) && isValidProviderId(base)) return base;
+  for (let i = 2; i < 100; i++) {
+    const candidate = `${base.slice(0, 40)}-${i}`;
+    if (!existingIds.has(candidate) && isValidProviderId(candidate)) return candidate;
+  }
+  return `p-${crypto.randomUUID().slice(0, 12)}`;
+}
+
+async function readToolRows(db: D1Database): Promise<Row[]> {
+  const next = await db
+    .prepare("SELECT tool, provider_id, model, effort, updated_at FROM ai_tool_settings")
+    .bind()
+    .all<Row>()
+    .catch(() => null);
+  if (next) return next.results;
+  const legacy = await db
+    .prepare("SELECT tool, model, effort, updated_at FROM ai_tool_settings")
+    .bind()
+    .all<Row>()
+    .catch(() => null);
+  return legacy?.results ?? [];
+}
+
+/** Materializes the implicit built-in DeepSeek slot on first write so user slots remain editable/deletable alongside it. */
+async function ensureStoredSeeded(
+  db: D1Database,
+  env: AnalysisEnv,
+  nowIso: string,
+): Promise<ReturnType<typeof listStoredProviders> extends Promise<infer T> ? T : never> {
+  const storedList = await listStoredProviders(db);
+  if (storedList.length > 0) return storedList;
+  const { providers } = resolveProviders(env, []);
+  const def = providers[0]!;
+  await saveStoredProvider(db, {
+    providerId: def.id,
+    name: def.name,
+    baseUrl: def.baseUrl,
+    apiKey: "",
+    modelName: def.modelName,
+    supportedEfforts: def.supportedEfforts,
+    defaultEffort: def.defaultEffort,
+    effortSource: def.effortSource,
+    sortOrder: 0,
+    activate: true,
+    updatedAt: nowIso,
+  });
+  return listStoredProviders(db);
+}
+
+/** Every AI tool, custom provider configuration, discovered reasoning efforts, and legacy custom endpoints. */
 export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise<AiModelSettings> {
   const [rows, endpoints, storedProviders, stamps] = await Promise.all([
-    db.prepare("SELECT tool, model, effort, updated_at FROM ai_tool_settings").bind().all<Row>().catch(() => null),
+    readToolRows(db),
     listEndpoints(db),
     listStoredProviders(db),
     db.prepare("SELECT name, updated_at FROM ai_endpoints").all<{ name: string; updated_at: string }>().catch(() => null),
@@ -59,43 +120,103 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
     AI_ENDPOINTS: JSON.stringify(endpoints),
     AI_PROVIDERS: JSON.stringify(storedProviders),
   };
-  const { activeProviderId, providers: resolvedMap } = resolveProviders(envWithProviders, storedProviders);
+  const { activeProviderId, providers: resolvedList } = resolveProviders(envWithProviders, storedProviders);
+  const activeResolved = resolvedList.find((p) => p.id === activeProviderId) ?? resolvedList[0]!;
+  const providerById = new Map(resolvedList.map((p) => [p.id, p]));
   const models = knownModelChoices(envWithProviders, endpoints, storedProviders);
-  const names = new Set<string>(models);
-  const stored = new Map((rows?.results ?? []).map((row) => [row.tool, row]));
+  const endpointNames = new Set(endpoints.map((endpoint) => endpoint.name));
+  const stored = new Map(rows.map((row) => [row.tool, row]));
+
+  const providers: AiProviderView[] = resolvedList.map((p) => ({
+    id: p.id,
+    name: p.name,
+    label: p.name,
+    protocol: p.protocol,
+    baseUrl: p.baseUrl,
+    hasKey: p.hasKey,
+    keyHint: p.keyHint,
+    keySource: p.keySource,
+    modelName: p.modelName,
+    defaultAnalysisModel: p.modelName,
+    defaultReasoningModel: p.modelName,
+    supportedEfforts: p.supportedEfforts,
+    defaultEffort: p.defaultEffort,
+    effortSource: p.effortSource,
+    isActive: p.isActive,
+    isBuiltInDefault: p.isBuiltInDefault,
+    sortOrder: p.sortOrder,
+    updatedAt: p.updatedAt,
+  }));
+
+  const modelOptions: AiModelOption[] = resolvedList.map((p) => ({
+    key: `${p.id}::${p.modelName}`,
+    providerId: p.id,
+    providerName: p.name,
+    modelName: p.modelName,
+    protocol: p.protocol,
+    supportedEfforts: p.supportedEfforts,
+    defaultEffort: p.defaultEffort,
+    effortSource: p.effortSource,
+    isActiveProvider: p.isActive,
+  }));
+
   const tools: AiToolModelRow[] = AI_TOOL_NAMES.map((tool) => {
     const row = stored.get(tool);
-    const validStored = Boolean(row?.model && (names.has(row.model) || (row.model.includes("/") && isValidModelId(row.model))));
+    const chosenProvider = row?.provider_id ? providerById.get(row.provider_id) : undefined;
+    const legacyMatchedProvider = !chosenProvider && row?.model
+      ? (resolvedList.find((p) => p.modelName === row.model && p.isActive) ??
+        resolvedList.find((p) => p.modelName === row.model))
+      : undefined;
+    const matchedProvider = chosenProvider ?? legacyMatchedProvider;
+    const hasEndpoint = Boolean(row?.model && endpointNames.has(row.model));
+
+    const effectiveProviderId = matchedProvider ? matchedProvider.id : null;
+    const effectiveModel = chosenProvider
+      ? chosenProvider.modelName
+      : matchedProvider
+        ? matchedProvider.modelName
+        : hasEndpoint && row?.model
+          ? row.model
+          : null;
+
+    const targetProvider = matchedProvider ?? activeResolved;
+    const endpoint = !matchedProvider && hasEndpoint && row?.model
+      ? endpoints.find((ep) => ep.name === row.model)
+      : undefined;
+    const supportedEfforts: AiEffort[] = endpoint
+      ? [endpoint.thinkingLevel]
+      : targetProvider.supportedEfforts;
+
+    const defaultEffort = defaultReasoningFor(envWithProviders, tool);
+    const effectiveDefaultEffort = supportedEfforts.length
+      ? (clampEffortToSupported(defaultEffort, supportedEfforts) ?? targetProvider.defaultEffort ?? supportedEfforts[0] ?? null)
+      : null;
+
+    const storedEffort = isEffort(row?.effort) && supportedEfforts.includes(row.effort) ? row.effort : null;
+
     return {
       tool,
       label: AI_TOOLS[tool].label,
+      defaultProviderId: activeResolved.id,
+      defaultProviderName: activeResolved.name,
       defaultModel: defaultModelFor(envWithProviders, tool),
-      defaultEffort: defaultReasoningFor(envWithProviders, tool),
-      model: validStored ? row!.model! : null,
-      effort: isEffort(row?.effort) ? row.effort : null,
+      defaultEffort,
+      effectiveDefaultEffort,
+      providerId: effectiveProviderId,
+      providerName: matchedProvider?.name ?? null,
+      model: effectiveModel,
+      effort: storedEffort,
+      supportedEfforts,
       updatedAt: row?.updated_at ?? null,
     };
   });
+
   const updated = new Map((stamps?.results ?? []).map((row) => [row.name, row.updated_at]));
-  const providers: AiProviderView[] = LLM_PROVIDER_IDS.map((id) => {
-    const p = resolvedMap[id];
-    return {
-      id: p.id,
-      label: p.label,
-      baseUrl: p.baseUrl,
-      hasKey: p.hasKey,
-      keyHint: p.keyHint,
-      keySource: p.keySource,
-      defaultAnalysisModel: p.defaultAnalysisModel,
-      defaultReasoningModel: p.defaultReasoningModel,
-      suggestedModels: p.suggestedModels,
-      isActive: p.isActive,
-      updatedAt: p.updatedAt,
-    };
-  });
   return {
+    maxProviders: MAX_CUSTOM_PROVIDERS,
     activeProvider: activeProviderId,
     providers,
+    modelOptions,
     tools,
     models,
     efforts: AI_EFFORTS,
@@ -113,6 +234,8 @@ export async function handleAiModelsAdminRequest(request: Request, env: Analysis
   if (path === "/admin/ai/providers" && request.method === "POST") return saveProvider(request, env, now);
   if (path === "/admin/ai/providers/activate" && request.method === "POST") return activateProviderHandler(request, env, now);
   if (path === "/admin/ai/providers/verify" && request.method === "POST") return verifyProviderHandler(request, env);
+  if (path === "/admin/ai/providers/refresh" && request.method === "POST") return refreshProviderHandler(request, env, now);
+  if (path === "/admin/ai/providers/delete" && request.method === "POST") return deleteProviderHandler(request, env, now);
   if (path === "/admin/ai/endpoints" && request.method === "POST") return saveEndpoint(request, env, now);
 
   const removed = /^\/admin\/ai\/endpoints\/(.+)$/.exec(path);
@@ -127,28 +250,70 @@ export async function handleAiModelsAdminRequest(request: Request, env: Analysis
   if (!match || request.method !== "POST") return json({ error: "Not found" }, 404);
   const tool = match[1]!;
   if (!(tool in AI_TOOLS)) return json({ error: "未知的功能。" }, 404);
-  let body: { model?: unknown; effort?: unknown };
+
+  let body: { providerId?: unknown; model?: unknown; effort?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
     return json({ error: "请求格式无效。" }, 400);
   }
-  const [endpoints, providers] = await Promise.all([listEndpoints(env.DB), listStoredProviders(env.DB)]);
-  const known = new Set<string>(knownModelChoices(env, endpoints, providers));
-  const modelValid =
-    body.model === null ||
-    (typeof body.model === "string" && (known.has(body.model) || (body.model.includes("/") && isValidModelId(body.model))));
-  if (!modelValid) return json({ error: "不支持的模型。" }, 400);
-  if (body.effort !== null && !isEffort(body.effort)) return json({ error: "不支持的推理强度。" }, 400);
-  if (body.model === null && body.effort === null) {
+
+  const [endpoints, storedProviders] = await Promise.all([listEndpoints(env.DB), listStoredProviders(env.DB)]);
+  const { activeProviderId, providers } = resolveProviders(env, storedProviders);
+  const active = providers.find((p) => p.id === activeProviderId) ?? providers[0]!;
+
+  let selectedProviderId: string | null = null;
+  let selectedModel: string | null = null;
+  let supportedEfforts: readonly AiEffort[] = active.supportedEfforts;
+
+  if (typeof body.providerId === "string" && body.providerId.trim()) {
+    const provider = providers.find((p) => p.id === body.providerId);
+    if (!provider) return json({ error: "所选模型供应商不存在或已被删除。" }, 400);
+    selectedProviderId = provider.id;
+    selectedModel = provider.modelName;
+    supportedEfforts = provider.supportedEfforts;
+  } else if (body.model !== null && body.model !== undefined) {
+    if (typeof body.model !== "string" || !isValidModelId(body.model)) {
+      return json({ error: "不支持的模型。" }, 400);
+    }
+    const provider = providers.find((p) => p.modelName === body.model);
+    const endpoint = endpoints.find((ep) => ep.name === body.model);
+    if (provider) {
+      selectedProviderId = provider.id;
+      selectedModel = provider.modelName;
+      supportedEfforts = provider.supportedEfforts;
+    } else if (endpoint) {
+      selectedModel = endpoint.name;
+      supportedEfforts = [endpoint.thinkingLevel];
+    } else {
+      return json({ error: "请先在上方添加该供应商与模型。" }, 400);
+    }
+  }
+
+  if (body.effort !== null && body.effort !== undefined) {
+    if (!isEffort(body.effort)) return json({ error: "不支持的推理强度。" }, 400);
+    if (!supportedEfforts.length) {
+      return json({ error: "当前所选模型不支持调整推理强度。" }, 400);
+    }
+    if (!supportedEfforts.includes(body.effort)) {
+      return json({ error: `当前模型仅支持：${supportedEfforts.join(" / ")}。` }, 400);
+    }
+  }
+
+  const savedEffort = body.effort && isEffort(body.effort) ? body.effort : null;
+  if (selectedProviderId === null && selectedModel === null && savedEffort === null) {
     await env.DB.prepare("DELETE FROM ai_tool_settings WHERE tool = ?").bind(tool).run();
   } else {
     await env.DB
       .prepare(
-        `INSERT INTO ai_tool_settings (tool, model, effort, updated_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (tool) DO UPDATE SET model = excluded.model, effort = excluded.effort, updated_at = excluded.updated_at`,
+        `INSERT INTO ai_tool_settings (tool, provider_id, model, effort, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (tool) DO UPDATE SET
+           provider_id = excluded.provider_id,
+           model = excluded.model,
+           effort = excluded.effort,
+           updated_at = excluded.updated_at`,
       )
-      .bind(tool, body.model, body.effort, new Date(now).toISOString())
+      .bind(tool, selectedProviderId, selectedModel, savedEffort, new Date(now).toISOString())
       .run();
   }
   return json(await aiModelSettings(env.DB, env));
@@ -157,11 +322,11 @@ export async function handleAiModelsAdminRequest(request: Request, env: Analysis
 async function saveProvider(request: Request, env: AnalysisEnv, now: number): Promise<Response> {
   let body: {
     provider?: unknown;
+    name?: unknown;
     baseUrl?: unknown;
     apiKey?: unknown;
     clearApiKey?: unknown;
-    defaultAnalysisModel?: unknown;
-    defaultReasoningModel?: unknown;
+    modelName?: unknown;
     activate?: unknown;
   };
   try {
@@ -169,38 +334,100 @@ async function saveProvider(request: Request, env: AnalysisEnv, now: number): Pr
   } catch {
     return json({ error: "请求格式无效。" }, 400);
   }
-  if (!isProviderId(body.provider)) return json({ error: "不支持的模型供应商。" }, 400);
-  const baseUrl = normalizeHttpUrl(body.baseUrl);
-  if (!baseUrl) return json({ error: "API 地址需要是有效的 http 或 https URL。" }, 400);
-  if (!isValidModelId(body.defaultAnalysisModel) || !isValidModelId(body.defaultReasoningModel)) {
-    return json({ error: "默认模型名称格式无效。" }, 400);
+
+  const nowIso = new Date(now).toISOString();
+  const storedList = await ensureStoredSeeded(env.DB!, env, nowIso);
+  const existingIds = new Set(storedList.map((row) => row.providerId));
+
+  const requestedId = typeof body.provider === "string" && body.provider.trim() ? body.provider.trim() : null;
+  if (requestedId && !isValidProviderId(requestedId)) {
+    return json({ error: "供应商 ID 格式无效。" }, 400);
   }
+  const existing = requestedId ? storedList.find((row) => row.providerId === requestedId) : undefined;
+  if (!existing && storedList.length >= MAX_CUSTOM_PROVIDERS) {
+    return json({ error: `最多支持配置 ${MAX_CUSTOM_PROVIDERS} 个底层模型供应商，请先删除或编辑已有供应商。` }, 400);
+  }
+
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (name.length < 1 || name.length > 48) {
+    return json({ error: "供应商名称长度需为 1–48 个字符。" }, 400);
+  }
+  const baseUrl = normalizeHttpUrl(body.baseUrl);
+  if (!baseUrl) {
+    return json({ error: "Base URL 需要是有效的 http 或 https 地址。" }, 400);
+  }
+  if (!isValidModelId(body.modelName)) {
+    return json({ error: "Model Name 格式无效。" }, 400);
+  }
+  const modelName = body.modelName.trim();
+
   const rawKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
   if (rawKey && (rawKey.length < 8 || rawKey.length > 400)) {
     return json({ error: "API Key 长度不对（需 8–400 个字符）。" }, 400);
   }
-  const storedList = await listStoredProviders(env.DB!);
-  const existing = storedList.find((row) => row.providerId === body.provider);
+
   const clearKey = body.clearApiKey === true;
   const storedKey = clearKey ? "" : rawKey || existing?.apiKey || "";
-  const adapter = LLM_PROVIDERS[body.provider];
-  const envKey = env[adapter.envKeyName]?.trim() || "";
+  const protocol = inferProtocolFromUrl(baseUrl);
+  const envKey = protocol === "deepseek"
+    ? env.DEEPSEEK_API_KEY?.trim() || ""
+    : protocol === "openrouter"
+      ? env.OPENROUTER_API_KEY?.trim() || ""
+      : "";
   const effectiveKey = storedKey || envKey;
-  const activate = typeof body.activate === "boolean" ? body.activate : undefined;
 
+  if (!existing && !effectiveKey) {
+    return json({ error: "请填写该供应商的 API Key。" }, 400);
+  }
+  const activate = typeof body.activate === "boolean" ? body.activate : undefined;
   if (activate === true && !effectiveKey) {
-    return json({ error: `激活 ${adapter.label} 前请先填写或配置 API Key。` }, 400);
+    return json({ error: `激活 ${name} 前请先填写或配置 API Key。` }, 400);
   }
 
+  // Always resolve the model's supported reasoning levels (live API query if key available, else catalog/inferred).
+  const capabilities = effectiveKey
+    ? await discoverModelCapabilities({ baseUrl, apiKey: effectiveKey, modelName, providerId: existing?.providerId })
+    : (() => {
+        const caps = catalogReasoningProfile(modelName, protocol);
+        return { ...caps, ok: false };
+      })();
+
+  const providerId = existing?.providerId ?? requestedId ?? generateProviderId(name, existingIds);
+  const sortOrder = existing?.sortOrder ?? storedList.reduce((max, item) => Math.max(max, item.sortOrder + 1), 0);
+
   await saveStoredProvider(env.DB!, {
-    providerId: body.provider,
+    providerId,
+    name,
     baseUrl,
     apiKey: storedKey,
-    defaultAnalysisModel: body.defaultAnalysisModel,
-    defaultReasoningModel: body.defaultReasoningModel,
+    modelName,
+    supportedEfforts: capabilities.supportedEfforts,
+    defaultEffort: capabilities.defaultEffort,
+    effortSource: capabilities.effortSource,
+    sortOrder,
     ...(activate !== undefined ? { activate } : {}),
-    updatedAt: new Date(now).toISOString(),
+    updatedAt: nowIso,
   });
+
+  // Sync any tool rows referencing this provider so model name & effort compatibility stay consistent.
+  if (existing) {
+    await env.DB!
+      .prepare("UPDATE ai_tool_settings SET model = ?, updated_at = ? WHERE provider_id = ?")
+      .bind(modelName, nowIso, providerId)
+      .run()
+      .catch(() => null);
+    const toolRows = await readToolRows(env.DB!);
+    for (const row of toolRows) {
+      if (row.provider_id === providerId && row.effort && (!capabilities.supportedEfforts.includes(row.effort as AiEffort))) {
+        await env.DB!
+          .prepare("UPDATE ai_tool_settings SET effort = NULL, updated_at = ? WHERE tool = ?")
+          .bind(nowIso, row.tool)
+          .run()
+          .catch(() => null);
+      }
+    }
+  }
+
   return json(await aiModelSettings(env.DB!, env));
 }
 
@@ -211,40 +438,114 @@ async function activateProviderHandler(request: Request, env: AnalysisEnv, now: 
   } catch {
     return json({ error: "请求格式无效。" }, 400);
   }
-  if (!isProviderId(body.provider)) return json({ error: "不支持的模型供应商。" }, 400);
-  const storedList = await listStoredProviders(env.DB!);
-  const resolved = resolveProviders(env, storedList).providers[body.provider];
+  if (!isValidProviderId(body.provider)) return json({ error: "无效的供应商标识。" }, 400);
+  const nowIso = new Date(now).toISOString();
+  const storedList = await ensureStoredSeeded(env.DB!, env, nowIso);
+  const resolved = resolveProviders(env, storedList).providers.find((p) => p.id === body.provider);
+  if (!resolved) return json({ error: "未找到指定的模型供应商。" }, 404);
   if (!resolved.hasKey) {
-    return json({ error: `请先为 ${resolved.label} 配置 API Key，再切换为默认供应商。` }, 400);
+    return json({ error: `请先为 ${resolved.name} 配置 API Key，再设为默认供应商。` }, 400);
   }
-  await activateStoredProvider(env.DB!, resolved, new Date(now).toISOString());
+  await activateStoredProvider(env.DB!, resolved.id, nowIso);
   return json(await aiModelSettings(env.DB!, env));
 }
 
 async function verifyProviderHandler(request: Request, env: AnalysisEnv): Promise<Response> {
-  let body: { provider?: unknown; baseUrl?: unknown; apiKey?: unknown; model?: unknown };
+  let body: { provider?: unknown; baseUrl?: unknown; apiKey?: unknown; modelName?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
     return json({ error: "请求格式无效。" }, 400);
   }
-  if (!isProviderId(body.provider)) return json({ error: "不支持的模型供应商。" }, 400);
   const storedList = await listStoredProviders(env.DB!);
-  const resolved = resolveProviders(env, storedList).providers[body.provider];
-  const baseUrl = normalizeHttpUrl(body.baseUrl) ?? resolved.baseUrl;
+  const resolved = typeof body.provider === "string"
+    ? resolveProviders(env, storedList).providers.find((p) => p.id === body.provider)
+    : undefined;
+
+  const baseUrl = normalizeHttpUrl(body.baseUrl) ?? resolved?.baseUrl;
+  if (!baseUrl) return json({ error: "请先填写有效的 Base URL。" }, 400);
+  const protocol = inferProtocolFromUrl(baseUrl);
   const rawKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
-  const apiKey = rawKey || resolved.apiKey;
-  const model = isValidModelId(body.model) ? body.model : undefined;
+  const apiKey = rawKey || resolved?.apiKey || "";
+  const modelName = isValidModelId(body.modelName) ? body.modelName.trim() : (resolved?.modelName ?? "");
+  const fallback = modelName
+    ? catalogReasoningProfile(modelName, protocol)
+    : { supportedEfforts: [] as AiEffort[], defaultEffort: null, effortSource: "none" as const };
+
   if (!apiKey) {
     return json({
       ok: false,
-      provider: body.provider,
-      message: `请先填写或保存 ${resolved.label} API Key。`,
-      modelChecked: model ?? null,
+      provider: resolved?.id ?? protocol,
+      protocol,
+      message: "请先填写 API Key 再验证与拉取推理等级。",
+      modelChecked: modelName || null,
+      ...fallback,
     } satisfies ProviderVerifyResult);
   }
-  const result = await LLM_PROVIDERS[body.provider].verifyCredentials({ baseUrl, apiKey, model });
-  return json(result);
+
+  return json(
+    await discoverModelCapabilities({
+      baseUrl,
+      apiKey,
+      modelName,
+      providerId: resolved?.id,
+    }),
+  );
+}
+
+async function refreshProviderHandler(request: Request, env: AnalysisEnv, now: number): Promise<Response> {
+  let body: { provider?: unknown };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return json({ error: "请求格式无效。" }, 400);
+  }
+  if (!isValidProviderId(body.provider)) return json({ error: "无效的供应商标识。" }, 400);
+  const nowIso = new Date(now).toISOString();
+  const storedList = await ensureStoredSeeded(env.DB!, env, nowIso);
+  const resolved = resolveProviders(env, storedList).providers.find((p) => p.id === body.provider);
+  if (!resolved) return json({ error: "未找到指定的模型供应商。" }, 404);
+  if (!resolved.hasKey) {
+    return json({ error: `请先为 ${resolved.name} 配置 API Key 再刷新推理等级。` }, 400);
+  }
+
+  const result = await discoverModelCapabilities({
+    baseUrl: resolved.baseUrl,
+    apiKey: resolved.apiKey,
+    modelName: resolved.modelName,
+    providerId: resolved.id,
+  });
+  if (!result.ok) {
+    return json({ error: result.message }, 400);
+  }
+
+  await updateProviderCapabilities(env.DB!, resolved.id, {
+    supportedEfforts: result.supportedEfforts,
+    defaultEffort: result.defaultEffort,
+    effortSource: result.effortSource,
+  }, nowIso);
+  return json(await aiModelSettings(env.DB!, env));
+}
+
+async function deleteProviderHandler(request: Request, env: AnalysisEnv, now: number): Promise<Response> {
+  let body: { provider?: unknown };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return json({ error: "请求格式无效。" }, 400);
+  }
+  if (!isValidProviderId(body.provider)) return json({ error: "无效的供应商标识。" }, 400);
+  const nowIso = new Date(now).toISOString();
+  const storedList = await ensureStoredSeeded(env.DB!, env, nowIso);
+  const target = storedList.find((row) => row.providerId === body.provider);
+  if (!target) return json({ error: "未找到要删除的供应商。" }, 404);
+  if (storedList.length <= 1) {
+    return json({ error: "至少需要保留 1 个底层模型供应商。" }, 400);
+  }
+  const remaining = storedList.filter((row) => row.providerId !== body.provider);
+  const promoteId = target.isActive ? (remaining[0]?.providerId ?? null) : null;
+  await deleteStoredProvider(env.DB!, body.provider, promoteId, nowIso);
+  return json(await aiModelSettings(env.DB!, env));
 }
 
 async function saveEndpoint(request: Request, env: AnalysisEnv, now: number): Promise<Response> {

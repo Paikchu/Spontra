@@ -58,7 +58,7 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
       }
       const endpoints = await listEndpoints(db);
       const models = new Set<string>(knownModelChoices(env, endpoints));
-      const openrouterAllowed = resolveProviders(env).providers.openrouter.hasKey && input.model.includes("/") && isValidModelId(input.model);
+      const openrouterAllowed = resolveProviders(env).providers.some((p) => p.protocol === "openrouter" && p.hasKey) && input.model.includes("/") && isValidModelId(input.model);
       if (!models.has(input.model) && !openrouterAllowed) return json({ error: "Unknown per-run model" }, 400);
       if((input.type==="macro"||input.type==="capital-flow")&&input.scope.industryId!==null)return json({error:`${input.type} scope must not have industryId`},400);
       if(input.type==="industry"&&!input.scope.industryId)return json({error:"Industry scope requires industryId"},400);

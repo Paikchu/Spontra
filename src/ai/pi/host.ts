@@ -255,9 +255,16 @@ export class PiHost {
       await this.mountModels();
       this.env.PI_ACTIVE_MODEL = b.loaded.model;
       const target = this.resolvedProviderFor(b.loaded.model);
+      const clampTargetEffort = (effort: string) =>
+        target.supportedEfforts.includes(effort as never)
+          ? effort
+          : target.supportedEfforts[0] ?? "off";
       await (await this.harness.conversation(session.id)).configure({
         model: { provider: target.piProviderId, modelId: b.loaded.model },
-        thinkingLevel: (target.fixedThinkingLevel as ReturnType<typeof piThinkingLevel>) ?? piThinkingLevel(b.loaded.model, b.loaded.effort),
+        thinkingLevel: (target.fixedThinkingLevel as ReturnType<typeof piThinkingLevel>)
+          ?? (target.supportedEfforts.length
+            ? (clampTargetEffort(piThinkingLevel(b.loaded.model, b.loaded.effort)) as ReturnType<typeof piThinkingLevel>)
+            : "off"),
       }, BACKGROUND_CONTEXT);
       this.assertRunning();
       this.db().exec("UPDATE pi_bindings SET startup = ? WHERE operation_id = ?", JSON.stringify({ phase: "model-set", opening: startup.opening } satisfies Startup), operationId);
@@ -945,7 +952,7 @@ export class PiHost {
     const query = typeof (args as { query?: unknown })?.query === "string" ? (args as { query: string }).query : "";
     let batch: { query: string; hits: unknown[]; error: string | null };
     try {
-      const deepseekKey = resolveProviders(this.env).providers.deepseek.apiKey || this.env.DEEPSEEK_API_KEY;
+      const deepseekKey = resolveProviders(this.env).providers.find((p) => p.protocol === "deepseek" && p.hasKey)?.apiKey || this.env.DEEPSEEK_API_KEY;
       if (!deepseekKey) throw new Error("search is not configured");
       const ledger = b.loaded.ledger;
       const provider = new DeepSeekWebProvider({

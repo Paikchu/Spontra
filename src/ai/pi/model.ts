@@ -4,13 +4,15 @@ import { SEC_FALLBACK_MODEL, SEC_MODEL_OUTPUT_TOKENS } from "../../lib/retry-pol
 import {
   DEEPSEEK_SUGGESTED_MODELS,
   LLM_PROVIDERS,
-  OPENROUTER_SUGGESTED_MODELS,
   PI_LEGACY_PROVIDER,
+  catalogReasoningProfile,
   inferCustomThinkingProtocol,
   knownModelChoices,
   resolveModelTarget,
   resolveProviders,
+  thinkingLevelMapFromEfforts,
   type ProviderEnv,
+  type ResolvedProviderConfig,
   type StoredProvider,
 } from "../providers/index.ts";
 import { fixedThinkingMap, type StoredEndpoint } from "./endpoints.ts";
@@ -34,22 +36,67 @@ export function piModels(
   return registry;
 }
 
-function buildCustomEndpointModel(endpoint: StoredEndpoint, env: ModelEnv, piProviderId: string): Model<"openai-completions"> {
-  const protocol = inferCustomThinkingProtocol(endpoint.url);
-  if (protocol === "openrouter") {
-    const config = resolveProviders(env).providers.openrouter;
-    return LLM_PROVIDERS.openrouter.buildPiModel(endpoint.name, { ...config, baseUrl: endpoint.url }, {
+function buildProviderModel(
+  modelId: string,
+  provider: ResolvedProviderConfig,
+  env: ModelEnv,
+  piProviderId = provider.id,
+): Model<"openai-completions"> {
+  const caps = modelId === provider.modelName
+    ? { supportedEfforts: provider.supportedEfforts }
+    : catalogReasoningProfile(modelId, provider.protocol);
+  const config = { baseUrl: provider.baseUrl, supportedEfforts: caps.supportedEfforts };
+
+  if (provider.protocol === "openrouter") {
+    return LLM_PROVIDERS.openrouter.buildPiModel(modelId, config, {
       piProviderId,
-      fixedThinkingLevel: endpoint.thinkingLevel,
       headers: LLM_PROVIDERS.openrouter.headers?.(env),
     });
   }
+  if (provider.protocol === "deepseek") {
+    return LLM_PROVIDERS.deepseek.buildPiModel(modelId, config, { piProviderId });
+  }
+  return {
+    type: "chat",
+    id: modelId,
+    name: modelId,
+    api: "openai-completions",
+    provider: piProviderId,
+    baseUrl: provider.baseUrl,
+    reasoning: caps.supportedEfforts.length > 0,
+    input: ["text"],
+    contextWindow: CONTEXT_WINDOW,
+    maxTokens: TURN_TOKENS,
+    thinkingLevelMap: thinkingLevelMapFromEfforts(caps.supportedEfforts),
+    compat: {
+      supportsStore: false,
+      supportsDeveloperRole: false,
+      maxTokensField: "max_tokens",
+      supportsReasoningEffort: caps.supportedEfforts.length > 0,
+    },
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  };
+}
+
+function buildCustomEndpointModel(
+  endpoint: StoredEndpoint,
+  env: ModelEnv,
+  piProviderId: string,
+): Model<"openai-completions"> {
+  const protocol = inferCustomThinkingProtocol(endpoint.url);
+  if (protocol === "openrouter") {
+    return LLM_PROVIDERS.openrouter.buildPiModel(
+      endpoint.name,
+      { baseUrl: endpoint.url, supportedEfforts: [endpoint.thinkingLevel] },
+      { piProviderId, fixedThinkingLevel: endpoint.thinkingLevel, headers: LLM_PROVIDERS.openrouter.headers?.(env) },
+    );
+  }
   if (protocol === "deepseek") {
-    const config = resolveProviders(env).providers.deepseek;
-    return LLM_PROVIDERS.deepseek.buildPiModel(endpoint.name, { ...config, baseUrl: endpoint.url }, {
-      piProviderId,
-      fixedThinkingLevel: endpoint.thinkingLevel,
-    });
+    return LLM_PROVIDERS.deepseek.buildPiModel(
+      endpoint.name,
+      { baseUrl: endpoint.url, supportedEfforts: [endpoint.thinkingLevel] },
+      { piProviderId, fixedThinkingLevel: endpoint.thinkingLevel },
+    );
   }
   return {
     type: "chat",
@@ -58,7 +105,7 @@ function buildCustomEndpointModel(endpoint: StoredEndpoint, env: ModelEnv, piPro
     api: "openai-completions",
     provider: piProviderId,
     baseUrl: endpoint.url,
-    reasoning: true,
+    reasoning: endpoint.thinkingLevel !== "off",
     input: ["text"],
     contextWindow: CONTEXT_WINDOW,
     maxTokens: TURN_TOKENS,
@@ -67,13 +114,13 @@ function buildCustomEndpointModel(endpoint: StoredEndpoint, env: ModelEnv, piPro
       supportsStore: false,
       supportsDeveloperRole: false,
       maxTokensField: "max_tokens",
-      supportsReasoningEffort: true,
+      supportsReasoningEffort: endpoint.thinkingLevel !== "off",
     },
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
 }
 
-/** Replaces the providers on an open registry so a provider or model saved in the admin is usable without restarting the object. */
+/** Replaces every configured provider on the open registry so admin edits take effect live. */
 export function installPiModels(
   registry: ReturnType<typeof createModels>,
   env: ModelEnv,
@@ -81,80 +128,54 @@ export function installPiModels(
   endpoints: readonly StoredEndpoint[] = [],
   storedProviders?: readonly StoredProvider[],
 ) {
-  const { providers } = resolveProviders(env, storedProviders);
+  const { activeProviderId, providers } = resolveProviders(env, storedProviders);
   const allIds = [...new Set([...ids, ...knownModelChoices(env, endpoints, storedProviders), SEC_FALLBACK_MODEL])];
   const connected = new Map(endpoints.map((endpoint) => [endpoint.name, endpoint]));
 
-  const deepseekIds = [...new Set([
-    ...DEEPSEEK_SUGGESTED_MODELS,
-    providers.deepseek.defaultAnalysisModel,
-    providers.deepseek.defaultReasoningModel,
-    ...allIds.filter((id) => !connected.has(id) && resolveModelTarget(env, id, { endpoints, storedProviders }).providerId === "deepseek"),
-  ])];
-  const deepseekModels = deepseekIds.map((id) =>
-    LLM_PROVIDERS.deepseek.buildPiModel(id, providers.deepseek, { piProviderId: "deepseek" }),
-  );
-  registry.setProvider(createProvider({
-    id: "deepseek",
-    name: "DeepSeek",
-    baseUrl: providers.deepseek.baseUrl,
-    auth: {
-      apiKey: {
-        name: "DeepSeek API key",
-        resolve: async () => providers.deepseek.apiKey
-          ? { auth: { apiKey: providers.deepseek.apiKey, baseUrl: providers.deepseek.baseUrl } }
-          : undefined,
+  for (const provider of providers) {
+    const extraIds = allIds.filter((id) => {
+      if (connected.has(id)) return false;
+      if (id === provider.modelName) return true;
+      if (provider.protocol === "deepseek" && (DEEPSEEK_SUGGESTED_MODELS as readonly string[]).includes(id)) return true;
+      return provider.id === activeProviderId;
+    });
+    const modelIds = [...new Set([provider.modelName, ...extraIds])];
+    const headers = provider.protocol === "openrouter" ? LLM_PROVIDERS.openrouter.headers?.(env) : undefined;
+    registry.setProvider(createProvider({
+      id: provider.id,
+      name: provider.name,
+      baseUrl: provider.baseUrl,
+      ...(headers ? { headers } : {}),
+      auth: {
+        apiKey: {
+          name: `${provider.name} API key`,
+          resolve: async () => provider.apiKey
+            ? { auth: { apiKey: provider.apiKey, baseUrl: provider.baseUrl, ...(headers ? { headers } : {}) } }
+            : undefined,
+        },
       },
-    },
-    models: deepseekModels,
-    api: openAICompletionsApi(),
-  }));
-
-  const openrouterIds = [...new Set([
-    ...OPENROUTER_SUGGESTED_MODELS,
-    providers.openrouter.defaultAnalysisModel,
-    providers.openrouter.defaultReasoningModel,
-    ...allIds.filter((id) => !connected.has(id) && resolveModelTarget(env, id, { endpoints, storedProviders }).providerId === "openrouter"),
-  ])];
-  const openrouterHeaders = LLM_PROVIDERS.openrouter.headers?.(env);
-  const openrouterModels = openrouterIds.map((id) =>
-    LLM_PROVIDERS.openrouter.buildPiModel(id, providers.openrouter, { piProviderId: "openrouter", headers: openrouterHeaders }),
-  );
-  registry.setProvider(createProvider({
-    id: "openrouter",
-    name: "OpenRouter",
-    baseUrl: providers.openrouter.baseUrl,
-    headers: openrouterHeaders,
-    auth: {
-      apiKey: {
-        name: "OpenRouter API key",
-        resolve: async () => providers.openrouter.apiKey
-          ? { auth: { apiKey: providers.openrouter.apiKey, baseUrl: providers.openrouter.baseUrl, ...(openrouterHeaders ? { headers: openrouterHeaders } : {}) } }
-          : undefined,
-      },
-    },
-    models: openrouterModels,
-    api: openAICompletionsApi(),
-  }));
+      models: modelIds.map((id) => buildProviderModel(id, provider, env, provider.id)),
+      api: openAICompletionsApi(),
+    }));
+  }
 
   const legacyAndCustomModels: Model<"openai-completions">[] = [...new Set([...allIds, ...endpoints.map((endpoint) => endpoint.name)])].map((id) => {
     const endpoint = connected.get(id);
     if (endpoint) return buildCustomEndpointModel(endpoint, env, PI_PROVIDER);
     const target = resolveModelTarget(env, id, { endpoints, storedProviders });
-    if (target.providerId === "openrouter") {
-      return LLM_PROVIDERS.openrouter.buildPiModel(id, providers.openrouter, { piProviderId: PI_PROVIDER, headers: openrouterHeaders });
-    }
-    return LLM_PROVIDERS.deepseek.buildPiModel(id, providers.deepseek, { piProviderId: PI_PROVIDER });
+    const owner = providers.find((provider) => provider.id === target.providerId) ?? providers[0]!;
+    return buildProviderModel(id, owner, env, PI_PROVIDER);
   });
+  const active = providers.find((p) => p.id === activeProviderId) ?? providers[0]!;
   registry.setProvider(createProvider({
     id: PI_PROVIDER,
     name: "Spontra",
-    baseUrl: providers.deepseek.baseUrl,
+    baseUrl: active.baseUrl,
     auth: {
       apiKey: {
         name: "Spontra LLM API key",
         resolve: async () => {
-          const activeId = env.PI_ACTIVE_MODEL || providers.deepseek.defaultAnalysisModel;
+          const activeId = env.PI_ACTIVE_MODEL || active.modelName;
           const target = resolveModelTarget(env, activeId, { endpoints, storedProviders });
           return target.apiKey
             ? { auth: { apiKey: target.apiKey, baseUrl: target.baseUrl, ...(target.headers ? { headers: target.headers } : {}) } }

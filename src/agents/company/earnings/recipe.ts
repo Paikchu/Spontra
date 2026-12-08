@@ -284,7 +284,7 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
       const now = new Date().toISOString();
       const headline = state.composer.blocks.find(b => b.id === "summary")?.title || state.composer.artifact.title;
       const filingModel = spec.shadow ? spec.shadowModel ?? modelFor(env, "filing") : modelFor(env, "filing");
-      const summarySource = resolveModelTarget(env, filingModel).providerId === "openrouter" ? "openrouter" : "deepseek";
+      const summarySource = resolveModelTarget(env, filingModel).thinkingProtocol === "openrouter" ? "openrouter" : "deepseek";
       const summary = filingSummary(filing, { headline, text: published.text, overallSignal: state.periodic?.reportCard?.overallSignal ?? null, highlights: state.periodic?.reportCard?.highlights ?? [], source: summarySource, ...(state.category ? { category: state.category } : {}) }, now);
       // A periodic report is also the company memory's source: the memory job is published with the report.
       const memory = profile.id === "periodic" ? await filingMemoryStatements(env, { filing, summary, sessionId: spec.sessionId, readSectionIds: state.read ?? [], material: snapshot }) : [];

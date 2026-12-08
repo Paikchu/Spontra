@@ -2,7 +2,7 @@ import OpenAI from "openai";
 import type { ChatCompletionChunk, ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import type { Stream } from "openai/core/streaming";
 import { type ReasoningEffort } from "./ai/config.ts";
-import { activeProvider, buildChatCompletionRequest, DEEPSEEK_BASE_URL, resolveModelTarget } from "./ai/providers/index.ts";
+import { activeProvider, buildChatCompletionRequest, clampEffortToSupported, DEEPSEEK_BASE_URL, resolveModelTarget } from "./ai/providers/index.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "./ai/runs/usage.ts";
 import { readModelContent, parseModelJson, SecModelOutputError } from "./ai/model-stream.ts";
 import { SecModelHttpError, type ModelRequestOptions } from "./ai/model-recovery.ts";
@@ -304,7 +304,12 @@ async function requestWorkerSecModelContent(
     { role: "assistant", content: options.repair },
     { role: "user", content: "Repair the previous response into one complete JSON object matching the original schema. Preserve its substantive analysis and evidence; fix syntax and complete missing fields from the original inputs. Do not replace the report with a summary. Output the complete repaired object only." },
   );
-  const effort = options?.reasoning === "off" ? null : target.fixedThinkingLevel ?? reasoningEffort(model, options?.reasoning ?? "high");
+  const effort = target.fixedThinkingLevel
+    ?? (!target.supportedEfforts.length
+      ? null
+      : options?.reasoning === "off"
+        ? (target.supportedEfforts.includes("off") ? "off" : null)
+        : clampEffortToSupported(options?.reasoning ?? "high", target.supportedEfforts) ?? reasoningEffort(model, options?.reasoning ?? "high"));
   metrics.maxTokens = options?.maxTokens ?? SEC_MODEL_OUTPUT_TOKENS;
   metrics.reasoning = effort ?? "off";
   metrics.mode = options?.continuation ? "continuation" : options?.repair ? "repair" : "initial";

@@ -2,18 +2,21 @@ import { AI_EFFORTS, AI_MODELS, type AiEffort, type AiModel } from "./models.ts"
 import { listEndpoints, readEndpoints } from "./pi/endpoints.ts";
 import {
   activeProvider,
+  clampEffortToSupported,
   isValidModelId,
+  isValidProviderId,
   knownModelChoices,
   listStoredProviders,
+  resolveModelTarget,
+  resolveProviders,
   type ProviderEnv,
 } from "./providers/index.ts";
 export type ReasoningEffort = AiEffort;
 
 /**
  * Every AI tool, how hard it thinks by default, and which deployment model it defaults to: `analysis`
- * (`SEC_ANALYSIS_MODEL`) for extraction, `reasoning` (`SEC_REASONING_MODEL`, else the analysis model) for planning,
- * review and writing. The admin's model settings (`ai_tool_settings`) override both per tool. A tool not listed here
- * is not an AI tool.
+ * for extraction, `reasoning` for planning, review and writing. The admin's model settings
+ * (`ai_tool_settings`) override provider/model/effort per tool. A tool not listed here is not an AI tool.
  */
 export const AI_TOOLS = {
   /** Business-map proposals for the cross-company category of each disclosed business. */
@@ -54,7 +57,7 @@ export const AI_TOOL_NAMES = Object.keys(AI_TOOLS) as AiTool[];
 
 type ModelEnv = ProviderEnv;
 type SettingsEnv = ProviderEnv & { AI_TOOL_SETTINGS?: string; AI_REASONING?: string };
-export type AiToolSetting = { model?: string; effort?: ReasoningEffort };
+export type AiToolSetting = { providerId?: string; model?: string; effort?: ReasoningEffort };
 
 const isBuiltIn = (value: unknown): value is AiModel => typeof value === "string" && (AI_MODELS as readonly string[]).includes(value);
 const isEffort = (value: unknown): value is ReasoningEffort => typeof value === "string" && (AI_EFFORTS as readonly string[]).includes(value);
@@ -69,8 +72,12 @@ const knownModel = (env: SettingsEnv, value: unknown): value is string =>
 export function aiToolSetting(env: SettingsEnv, tool: AiTool): AiToolSetting {
   if (!env.AI_TOOL_SETTINGS) return {};
   try {
-    const value = (JSON.parse(env.AI_TOOL_SETTINGS) as Record<string, { model?: unknown; effort?: unknown }>)[tool];
-    return { ...(knownModel(env, value?.model) ? { model: value.model } : {}), ...(isEffort(value?.effort) ? { effort: value.effort } : {}) };
+    const value = (JSON.parse(env.AI_TOOL_SETTINGS) as Record<string, { providerId?: unknown; model?: unknown; effort?: unknown }>)[tool];
+    return {
+      ...(isValidProviderId(value?.providerId) ? { providerId: value.providerId } : {}),
+      ...(knownModel(env, value?.model) ? { model: value.model } : {}),
+      ...(isEffort(value?.effort) ? { effort: value.effort } : {}),
+    };
   } catch { return {}; }
 }
 
@@ -80,9 +87,19 @@ export function defaultModelFor(env: ModelEnv, tool: AiTool): string {
   return AI_TOOLS[tool].model === "reasoning" ? active.defaultReasoningModel : active.defaultAnalysisModel;
 }
 
-/** The model a tool runs on: the admin's choice, else the deployment default. */
+/** The explicit provider id chosen for a tool, if any. */
+export function toolProviderFor(env: SettingsEnv, tool: AiTool): string | undefined {
+  return aiToolSetting(env, tool).providerId;
+}
+
+/** The model a tool runs on: the admin's choice, else the active provider's default. */
 export function modelFor(env: ModelEnv & SettingsEnv, tool: AiTool): string {
-  return aiToolSetting(env, tool).model ?? defaultModelFor(env, tool);
+  const setting = aiToolSetting(env, tool);
+  if (setting.providerId) {
+    const selected = resolveProviders(env).providers.find((p) => p.id === setting.providerId);
+    if (selected) return setting.model ?? selected.modelName;
+  }
+  return setting.model ?? defaultModelFor(env, tool);
 }
 
 /** The deployment's effort for a tool: `AI_REASONING` (JSON such as {"business-classification":"high"}) over the built-in level. */
@@ -96,12 +113,17 @@ export function defaultReasoningFor(env: SettingsEnv, tool: AiTool): ReasoningEf
   return AI_TOOLS[tool].reasoning;
 }
 
-/** A tool's effort: the admin's choice, else the deployment default. */
+/** A tool's effort: the admin's choice (if supported), else clamped built-in default for its target model. */
 export function reasoningFor(env: SettingsEnv, tool: AiTool): ReasoningEffort {
-  return aiToolSetting(env, tool).effort ?? defaultReasoningFor(env, tool);
+  const setting = aiToolSetting(env, tool);
+  const model = modelFor(env, tool);
+  const target = resolveModelTarget(env, model, { providerId: setting.providerId });
+  const baseEffort = setting.effort ?? defaultReasoningFor(env, tool);
+  if (!target.supportedEfforts.length) return "off";
+  return clampEffortToSupported(baseEffort, target.supportedEfforts) ?? target.defaultEffort ?? baseEffort;
 }
 
-type Row = { tool: string; model: string | null; effort: string | null };
+type Row = { tool: string; provider_id?: string | null; model: string | null; effort: string | null };
 
 /**
  * Resolves the admin's model settings into `AI_TOOL_SETTINGS`, once per entry point beside the feature switches. A
@@ -109,23 +131,43 @@ type Row = { tool: string; model: string | null; effort: string | null };
  */
 export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Database }>(env: T): Promise<T> {
   if (!env.DB) return env;
-  const [endpoints, providers, rows] = await Promise.all([
+  const [endpoints, providers, rowsNext] = await Promise.all([
     listEndpoints(env.DB),
     listStoredProviders(env.DB),
-    env.DB.prepare("SELECT tool, model, effort FROM ai_tool_settings").bind().all<Row>().catch(() => null),
+    env.DB.prepare("SELECT tool, provider_id, model, effort FROM ai_tool_settings").bind().all<Row>().catch(() => null),
   ]);
+  const rows = rowsNext ?? await env.DB.prepare("SELECT tool, model, effort FROM ai_tool_settings").bind().all<Row>().catch(() => null);
   const withProviders = {
     ...env,
     AI_ENDPOINTS: JSON.stringify(endpoints),
     AI_PROVIDERS: JSON.stringify(providers),
   };
+  const resolved = resolveProviders(withProviders, providers).providers;
+  const providerById = new Map(resolved.map((p) => [p.id, p]));
   const names = new Set<string>(knownModelChoices(withProviders, endpoints, providers));
   const settings: Record<string, AiToolSetting> = {};
+
   for (const row of rows?.results ?? []) {
     if (!(row.tool in AI_TOOLS)) continue;
-    const okModel = Boolean(row.model && (names.has(row.model) || (row.model.includes("/") && isValidModelId(row.model))));
-    const setting = { ...(okModel && row.model ? { model: row.model } : {}), ...(isEffort(row.effort) ? { effort: row.effort } : {}) };
-    if (setting.model || setting.effort) settings[row.tool] = setting;
+    const provider = row.provider_id ? providerById.get(row.provider_id) : undefined;
+    const resolvedModel = provider
+      ? provider.modelName
+      : row.model && (names.has(row.model) || (row.model.includes("/") && isValidModelId(row.model)))
+        ? row.model
+        : undefined;
+    const target = resolvedModel
+      ? resolveModelTarget(withProviders, resolvedModel, { providerId: provider?.id, endpoints, storedProviders: providers })
+      : null;
+    const effortAllowed = Boolean(
+      isEffort(row.effort) &&
+      (!target || target.supportedEfforts.includes(row.effort)),
+    );
+    const setting: AiToolSetting = {
+      ...(provider ? { providerId: provider.id } : {}),
+      ...(resolvedModel ? { model: resolvedModel } : {}),
+      ...(effortAllowed && row.effort ? { effort: row.effort as ReasoningEffort } : {}),
+    };
+    if (setting.providerId || setting.model || setting.effort) settings[row.tool] = setting;
   }
   return { ...withProviders, AI_TOOL_SETTINGS: JSON.stringify(settings) };
 }

@@ -116,7 +116,7 @@ export async function handleFilingShadow(request: Request, env: AnalysisEnv, tic
   const dependencies = await companyResearchDependencyStatements(env, { ticker, resultId: `${id}:v${validated.version}`, dependencies: validated.researchUses.filter(use => use.decision === "adopted"), mappingVersions: validated.spec.publicResearch?.mappingVersions ?? [] });
   const now = new Date().toISOString();
   const shadowModel = run.spec.shadowModel ?? modelFor(env, "filing");
-  const shadowSource = resolveModelTarget(env, shadowModel).providerId === "openrouter" ? "openrouter" : "deepseek";
+  const shadowSource = resolveModelTarget(env, shadowModel).thinkingProtocol === "openrouter" ? "openrouter" : "deepseek";
   const summary = filingSummary(run.spec.filing, { headline: stored.document.blocks.find(block => block.id === "summary")?.title ?? stored.document.title, text: validated.text, source: shadowSource, ...(run.spec.operatorCompletion?{operatorCompletion:run.spec.operatorCompletion}:{}) }, now);
   const material = await readMaterialSnapshot(env, run.spec.material);
   const memory = run.spec.profile === "periodic" ? await filingMemoryStatements(env, { filing: run.spec.filing, summary, sessionId: runId, readSectionIds: validated.work.read, material }) : [];

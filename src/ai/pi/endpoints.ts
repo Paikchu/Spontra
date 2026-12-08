@@ -29,5 +29,6 @@ export function endpointFor(env: { AI_ENDPOINTS?: string }, name: string): Store
 
 /** Every requested level sends the thinking level the admin set for this model. */
 export function fixedThinkingMap(level: string): ThinkingLevelMap {
-  return { off: level, minimal: level, low: level, medium: level, high: level, xhigh: level, max: level };
+  const wire = level === "off" ? "none" : level;
+  return { off: wire, minimal: wire, low: wire, medium: wire, high: wire, xhigh: wire, max: wire };
 }

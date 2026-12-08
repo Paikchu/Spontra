@@ -1,10 +1,17 @@
 import type { Model } from "@earendil-works/pi-ai";
 import type { ChatCompletionCreateParamsStreaming, ChatCompletionMessageParam } from "openai/resources/chat/completions";
+import { AI_EFFORTS, type AiEffort } from "../models.ts";
 
-export const LLM_PROVIDER_IDS = ["deepseek", "openrouter"] as const;
-export type LlmProviderId = (typeof LLM_PROVIDER_IDS)[number];
-export type ResolvedProviderId = LlmProviderId | "custom";
-export type ThinkingProtocol = "deepseek" | "openrouter" | "openai";
+export const MAX_CUSTOM_PROVIDERS = 3;
+export const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+export const MODEL_ID_PATTERN = /^[A-Za-z0-9._:/-]{1,128}$/;
+
+export type ProviderProtocol = "deepseek" | "openrouter" | "openai";
+export type ThinkingProtocol = ProviderProtocol;
+export type LlmProviderId = string;
+export type ResolvedProviderId = string;
+export type EffortSource = "api" | "catalog" | "inferred" | "none";
+export type ProviderKeySource = "admin" | "env" | "none";
 
 /** DeepSeek's OpenAI-compatible Chat Completions endpoint. */
 export const DEEPSEEK_BASE_URL = "https://api.deepseek.com";
@@ -18,8 +25,6 @@ export const OPENROUTER_SUGGESTED_MODELS = [
   "inclusionai/ling-3.2-flash:free",
 ] as const;
 
-export const MODEL_ID_PATTERN = /^[A-Za-z0-9._:/-]{1,128}$/;
-
 export function isValidModelId(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -30,30 +35,77 @@ export function isValidModelId(value: unknown): value is string {
   );
 }
 
+export function isValidProviderId(value: unknown): value is string {
+  return typeof value === "string" && PROVIDER_ID_PATTERN.test(value);
+}
+
+export function normalizeEfforts(values: readonly unknown[]): AiEffort[] {
+  const valid = new Set<AiEffort>();
+  for (const item of values) {
+    if (typeof item !== "string") continue;
+    const normalized = item.trim().toLowerCase();
+    const mapped = normalized === "none" ? "off" : normalized;
+    if ((AI_EFFORTS as readonly string[]).includes(mapped)) {
+      valid.add(mapped as AiEffort);
+    }
+  }
+  return AI_EFFORTS.filter((effort) => valid.has(effort));
+}
+
+export function clampEffortToSupported(requested: AiEffort, supported: readonly AiEffort[]): AiEffort | null {
+  if (!supported.length) return null;
+  if (supported.includes(requested)) return requested;
+  const idx = AI_EFFORTS.indexOf(requested);
+  for (let i = idx + 1; i < AI_EFFORTS.length; i++) {
+    if (supported.includes(AI_EFFORTS[i]!)) return AI_EFFORTS[i]!;
+  }
+  for (let i = idx - 1; i >= 0; i--) {
+    if (supported.includes(AI_EFFORTS[i]!)) return AI_EFFORTS[i]!;
+  }
+  return supported[0] ?? null;
+}
+
+export type ModelReasoningCapabilities = {
+  supportedEfforts: AiEffort[];
+  defaultEffort: AiEffort | null;
+  effortSource: EffortSource;
+};
+
 export type StoredProvider = {
-  providerId: LlmProviderId;
+  providerId: string;
+  name: string;
   baseUrl: string;
   apiKey: string;
+  modelName: string;
   defaultAnalysisModel: string;
   defaultReasoningModel: string;
+  supportedEfforts: AiEffort[];
+  defaultEffort: AiEffort | null;
+  effortSource: EffortSource;
   isActive: boolean;
+  sortOrder: number;
   updatedAt: string;
 };
 
-export type ProviderKeySource = "admin" | "env" | "none";
-
 export type ResolvedProviderConfig = {
-  id: LlmProviderId;
+  id: string;
+  name: string;
   label: string;
+  protocol: ProviderProtocol;
   baseUrl: string;
   apiKey: string;
   keyHint: string;
   keySource: ProviderKeySource;
   hasKey: boolean;
+  modelName: string;
   defaultAnalysisModel: string;
   defaultReasoningModel: string;
-  suggestedModels: readonly string[];
+  supportedEfforts: AiEffort[];
+  defaultEffort: AiEffort | null;
+  effortSource: EffortSource;
   isActive: boolean;
+  isBuiltInDefault: boolean;
+  sortOrder: number;
   updatedAt: string | null;
 };
 
@@ -71,7 +123,8 @@ export type ProviderEnv = {
 
 export type ProviderVerifyResult = {
   ok: boolean;
-  provider: LlmProviderId;
+  provider: string;
+  protocol: ProviderProtocol;
   status?: number;
   message: string;
   keyLabel?: string | null;
@@ -80,6 +133,9 @@ export type ProviderVerifyResult = {
   isFreeTier?: boolean | null;
   modelChecked?: string | null;
   modelAvailable?: boolean | null;
+  supportedEfforts: AiEffort[];
+  defaultEffort: AiEffort | null;
+  effortSource: EffortSource;
   warning?: string | null;
 };
 
@@ -97,35 +153,33 @@ export type ChatCompletionStreamBody = ChatCompletionCreateParamsStreaming & {
 };
 
 export type ResolvedModelTarget = {
-  providerId: ResolvedProviderId;
+  providerId: string;
+  providerName: string;
   piProviderId: string;
   thinkingProtocol: ThinkingProtocol;
   supportsJsonObjectResponseFormat: boolean;
   modelId: string;
   baseUrl: string;
   apiKey: string;
+  supportedEfforts: AiEffort[];
+  defaultEffort: AiEffort | null;
   headers?: Record<string, string>;
   fixedThinkingLevel?: string;
 };
 
 export interface LlmProviderAdapter {
-  readonly id: LlmProviderId;
+  readonly id: "deepseek" | "openrouter";
   readonly label: string;
   readonly defaultBaseUrl: string;
   readonly envKeyName: "DEEPSEEK_API_KEY" | "OPENROUTER_API_KEY";
   readonly thinkingProtocol: ThinkingProtocol;
   readonly supportsJsonObjectResponseFormat: boolean;
   readonly suggestedModels: readonly string[];
-  resolveConfig(env: ProviderEnv, stored?: StoredProvider, isActive?: boolean): ResolvedProviderConfig;
   headers?(env: ProviderEnv): Record<string, string> | undefined;
   buildChatRequest(input: ChatRequestInput): ChatCompletionStreamBody;
   buildPiModel(
     modelId: string,
-    config: ResolvedProviderConfig,
+    config: Pick<ResolvedProviderConfig, "baseUrl" | "supportedEfforts">,
     options?: { piProviderId?: string; fixedThinkingLevel?: string; headers?: Record<string, string> },
   ): Model<"openai-completions">;
-  verifyCredentials(
-    input: { baseUrl: string; apiKey: string; model?: string },
-    fetcher?: typeof fetch,
-  ): Promise<ProviderVerifyResult>;
 }

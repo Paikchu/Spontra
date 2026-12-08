@@ -1,5 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
 import { SidebarInset, SidebarProvider } from "@/web/shared/ui/sidebar";
+import { Tabs, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
+import type { AiModelsTab } from "./ai-models";
 import { AppSidebar, AdminSidebarToggle } from "./app-sidebar";
 import { AdminDisclosure, CompanyEmptyPicker } from "./admin-disclosure";
 import { AdminInbox, useInbox } from "./admin-messages";
@@ -165,6 +167,17 @@ export function BusinessViewAdmin() {
   const bumpStage = useCallback(() => setStageRefresh(n => n + 1), []);
   const auth = { onUnauthorized, onAuthenticated };
   const params = new URLSearchParams(search);
+  const modelsTab: AiModelsTab = section === "models" && params.get("tab") === "tools" ? "tools" : "providers";
+  function setModelsTab(next: AiModelsTab) {
+    const nextParams = new URLSearchParams(search);
+    if (next === "tools") nextParams.set("tab", "tools");
+    else nextParams.delete("tab");
+    const nextQuery = nextParams.size ? `?${nextParams}` : "";
+    const nextUrl = PAGES.models.path + nextQuery;
+    if (nextUrl === window.location.pathname + window.location.search) return;
+    window.history.pushState(null, "", nextUrl);
+    setAddress((prev) => ({ ...prev, search: nextQuery }));
+  }
   let content: ReactNode = null;
   if (page.global || ticker) {
     content = section === "macro" ? <AppMacro refreshKey={stageRefresh}><MacroAdmin {...auth} onMutated={bumpStage}/></AppMacro>
@@ -191,7 +204,7 @@ export function BusinessViewAdmin() {
       : section === "company" ? <BusinessMapCompanies {...auth} companyTicker={ticker}/>
       : section === "l1" ? <FilingMaterials {...auth} ticker={ticker} accession={params.get("accession") ?? ""} source={params.get("source") ?? undefined}/>
       : section === "directory" ? <BusinessMapCompanies {...auth} onOpenCompany={symbol => go("company", symbol)}/>
-      : section === "models" ? <AiModels {...auth}/>
+      : section === "models" ? <AiModels {...auth} activeTab={modelsTab}/>
       : <AdminInbox inbox={inbox} read={read} onOpen={symbol => go("company", symbol)} onOpenMarket={target => go(target)}/>;
   }
   const badgeCount = (inbox?.unread ?? 0) + (inbox?.marketAlerts?.length ?? 0);
@@ -235,7 +248,23 @@ export function BusinessViewAdmin() {
     />
     <SidebarInset className="min-w-0 bg-background" aria-label={page.title}>
       <div className="ra-shell-body min-w-0 px-4 py-6 md:px-8 md:py-8 xl:px-12">
-        <header className="ra-shell-header mb-6 flex min-w-0 items-center gap-3"><AdminSidebarToggle mobileOnly/><h1 className="text-lg! leading-7! font-semibold! tracking-normal!">{page.global || !ticker ? page.title : `${ticker} · ${page.title}`}</h1></header>
+        <header className="ra-shell-header mb-6 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <AdminSidebarToggle mobileOnly/>
+            <h1 className="text-lg! leading-7! font-semibold! tracking-normal!">{page.global || !ticker ? page.title : `${ticker} · ${page.title}`}</h1>
+          </div>
+          {section === "models" && (
+            <Tabs
+              value={modelsTab}
+              onValueChange={(value) => setModelsTab(value === "tools" ? "tools" : "providers")}
+            >
+              <TabsList aria-label="模型配置视图切换">
+                <TabsTrigger value="providers">模型供应商</TabsTrigger>
+                <TabsTrigger value="tools">各功能配置</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          )}
+        </header>
         {error && <p role="alert" className="mb-4 text-sm">{error}</p>}
         <div
           key={`${section}:${page.global ? "" : ticker}:${section === "l1" ? search : section === "stream" ? params.get("tab") ?? "" : ""}`}

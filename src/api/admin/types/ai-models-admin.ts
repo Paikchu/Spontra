@@ -1,65 +1,101 @@
 /**
- * The admin's model settings: active LLM provider, per-provider endpoints/keys, and which model and effort each AI tool
- * uses. A tool without a stored choice follows the active provider's default (`defaultAnalysisModel` /
- * `defaultReasoningModel`) and the tool's built-in effort.
+ * The admin's model settings: up to 3 user-defined custom LLM providers (name, baseUrl, key, modelName,
+ * pre-fetched supported reasoning efforts), active default provider, and per-tool model + effort overrides.
  */
 import { AI_MODELS, AI_EFFORTS, type AiModel, type AiEffort } from "../../../ai/models.ts";
-import type { LlmProviderId, ProviderKeySource, ProviderVerifyResult } from "../../../ai/providers/types.ts";
+import type {
+  EffortSource,
+  LlmProviderId,
+  ProviderKeySource,
+  ProviderProtocol,
+  ProviderVerifyResult,
+} from "../../../ai/providers/types.ts";
 
 export { AI_MODELS, AI_EFFORTS, type AiModel, type AiEffort };
-export type { LlmProviderId, ProviderKeySource, ProviderVerifyResult };
+export type { EffortSource, LlmProviderId, ProviderKeySource, ProviderProtocol, ProviderVerifyResult };
 
 export type AiProviderView = {
-  id: LlmProviderId;
+  id: string;
+  name: string;
   label: string;
+  protocol: ProviderProtocol;
   baseUrl: string;
   hasKey: boolean;
   keyHint: string;
   keySource: ProviderKeySource;
+  modelName: string;
   defaultAnalysisModel: string;
   defaultReasoningModel: string;
-  suggestedModels: readonly string[];
+  supportedEfforts: AiEffort[];
+  defaultEffort: AiEffort | null;
+  effortSource: EffortSource;
   isActive: boolean;
+  isBuiltInDefault: boolean;
+  sortOrder: number;
   updatedAt: string | null;
 };
 
+export type AiModelOption = {
+  key: string;
+  providerId: string;
+  providerName: string;
+  modelName: string;
+  protocol: ProviderProtocol;
+  supportedEfforts: AiEffort[];
+  defaultEffort: AiEffort | null;
+  effortSource: EffortSource;
+  isActiveProvider: boolean;
+};
+
 export type AiProviderUpdateInput = {
-  provider: LlmProviderId;
+  provider?: string;
+  name: string;
   baseUrl: string;
   apiKey?: string;
   clearApiKey?: boolean;
-  defaultAnalysisModel: string;
-  defaultReasoningModel: string;
+  modelName: string;
   activate?: boolean;
 };
 
 export type AiProviderVerifyInput = {
-  provider: LlmProviderId;
-  baseUrl?: string;
+  provider?: string;
+  baseUrl: string;
   apiKey?: string;
-  model?: string;
+  modelName: string;
 };
 
 export type AiToolModelRow = {
   tool: string;
   label: string;
-  /** What the tool runs on with no stored choice. */
+  defaultProviderId: string;
+  defaultProviderName: string;
   defaultModel: string;
   defaultEffort: AiEffort;
-  /** The stored choice; null follows the default. A provider model or connected endpoint name is allowed. */
+  effectiveDefaultEffort: AiEffort | null;
+  providerId: string | null;
+  providerName: string | null;
   model: string | null;
   effort: AiEffort | null;
+  supportedEfforts: AiEffort[];
   updatedAt: string | null;
 };
+
+export type AiToolModelUpdate = {
+  providerId?: string | null;
+  model: string | null;
+  effort: AiEffort | null;
+};
+
+export type AiEndpoint = { name: string; url: string; thinkingLevel: AiEffort; keyHint: string; updatedAt: string };
+export type AiEndpointInput = { name: string; url: string; apiKey: string; thinkingLevel: AiEffort };
+
 export type AiModelSettings = {
-  activeProvider: LlmProviderId;
+  maxProviders: number;
+  activeProvider: string;
   providers: AiProviderView[];
+  modelOptions: AiModelOption[];
   tools: AiToolModelRow[];
-  models: readonly string[];
+  models: string[];
   efforts: readonly AiEffort[];
   endpoints: AiEndpoint[];
 };
-export type AiToolModelUpdate = { model: string | null; effort: AiEffort | null };
-/** A model connected from the admin. The key itself is never sent back. */
-export type AiEndpoint = { name: string; url: string; thinkingLevel: AiEffort; keyHint: string; updatedAt: string };
-export type AiEndpointInput = { name: string; url: string; apiKey: string; thinkingLevel: AiEffort };
