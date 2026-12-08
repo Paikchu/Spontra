@@ -9,6 +9,7 @@ import { AlertTriangle, ArrowUpRightCircle, BoltCircle, ChartBar, ChevronRight, 
 import { Button } from "@/web/shared/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { AdminDisclosure } from "./admin-disclosure";
+import { AdminPageLoading } from "./admin-loading";
 import type { BusinessFlowQuarter, FlowSource } from "@/src/foundation/financials/business-flow-contract";
 import type { TreeNode, TreeRevenueModel, TreeSource } from "@/src/agents/company/business/tree-contract";
 import type {
@@ -493,6 +494,10 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
     );
   }
 
+  if (!dirFeed || (needLegacy && !result)) {
+    return <AdminPageLoading workspace label="正在加载业务地图" />;
+  }
+
   if (directory && businesses.length > 0 && businesses.some(b => b.businessId === directory.defaultBusinessId)) {
     const outlook = directory.companyOutlook;
     const doc = docFeed?.data;
@@ -919,7 +924,7 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
   if (!legacyMap) {
     return (
       <div className="flex min-w-0 flex-col gap-6">
-        {status(dirFeed ? result : undefined, "暂无已发布业务地图")}
+        {status(result, "暂无已发布业务地图")}
         <AdminDisclosure label="业务地图管理">{children}</AdminDisclosure>
       </div>
     );

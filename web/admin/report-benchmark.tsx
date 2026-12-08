@@ -35,7 +35,6 @@ import "./report-benchmark.css";
 type TabKey = "subitems" | "visual" | "history" | "article" | "feedback";
 type EmptyRubricTrack = "content" | "visual";
 type FeedbackTrackFilter = "all" | "content" | "visual";
-type PreviewWidth = "auto" | "1024" | "390";
 type LightboxTarget = {
   shot: VisualScreenshot;
   resolvedSrc: string;
@@ -238,13 +237,12 @@ function RubricTables({
   );
 }
 
-function ArticleView({ version, previewWidth }: { version: BenchmarkVersion; previewWidth: PreviewWidth }) {
+function ArticleView({ version }: { version: BenchmarkVersion }) {
   if (version.rawArticle.format === "html") {
     return (
       <div className="rb-article-frame-wrap">
         <iframe
           className="rb-article-frame"
-          style={previewWidth === "auto" ? undefined : { width: `${previewWidth}px`, maxWidth: "100%" }}
           sandbox=""
           title={`${version.versionId} 原始文章`}
           srcDoc={version.rawArticle.content}
@@ -306,7 +304,6 @@ export function ReportBenchmark({
   const [tab, setTab] = useState<TabKey>("subitems");
   const [emptyTrack, setEmptyTrack] = useState<EmptyRubricTrack>("content");
   const [splitArticle, setSplitArticle] = useState(false);
-  const [previewWidth, setPreviewWidth] = useState<PreviewWidth>("auto");
   const [splitShots, setSplitShots] = useState(false);
   const [feedbackFilter, setFeedbackFilter] = useState<FeedbackTrackFilter>("all");
   const [lightboxShot, setLightboxShot] = useState<LightboxTarget | null>(null);
@@ -641,10 +638,6 @@ export function ReportBenchmark({
     ? normalizePairwise(visualSummary.entries[0]!.data.pairwiseVsPrev)
     : null;
 
-  const hasHtmlArticle = Boolean(
-    activeVersion?.rawArticle.format === "html"
-    || (splitArticle && compareVersion?.rawArticle.format === "html"),
-  );
   const hasArticleRaw = Boolean(activeVersion?.rawArticle.content?.trim().length);
 
   function renderBenchmarkOption(v: BenchmarkVersion) {
@@ -1300,31 +1293,16 @@ export function ReportBenchmark({
 
             {effectiveTab === "article" && hasArticleRaw && (
               <div>
-                {(compareVersion || hasHtmlArticle) && (
+                {compareVersion && (
                   <div className="rb-article-toolbar">
-                    {compareVersion && (
-                      <button
-                        type="button"
-                        className="fm-button"
-                        aria-pressed={splitArticle}
-                        onClick={() => setSplitArticle(s => !s)}
-                      >
-                        {splitArticle ? "切回单栏阅读" : `与 ${versionLabel(compareVersion)} 并排对照`}
-                      </button>
-                    )}
-                    {hasHtmlArticle && (
-                      <div className="rb-seg" role="group" aria-label="HTML 预览宽度">
-                        <button type="button" aria-pressed={previewWidth === "auto"} onClick={() => setPreviewWidth("auto")}>
-                          自适应
-                        </button>
-                        <button type="button" aria-pressed={previewWidth === "1024"} onClick={() => setPreviewWidth("1024")}>
-                          1024px
-                        </button>
-                        <button type="button" aria-pressed={previewWidth === "390"} onClick={() => setPreviewWidth("390")}>
-                          390px
-                        </button>
-                      </div>
-                    )}
+                    <button
+                      type="button"
+                      className="fm-button"
+                      aria-pressed={splitArticle}
+                      onClick={() => setSplitArticle(s => !s)}
+                    >
+                      {splitArticle ? "切回单栏阅读" : `与 ${versionLabel(compareVersion)} 并排对照`}
+                    </button>
                   </div>
                 )}
                 <div className={`rb-article-grid${splitArticle && compareVersion ? " split" : ""}`}>
@@ -1337,7 +1315,7 @@ export function ReportBenchmark({
                           {compareVisualSummary ? ` · 视觉 ${formatScore(compareVisualSummary.meanScore)}` : ""}
                         </span>
                       </div>
-                      <ArticleView version={compareVersion} previewWidth={previewWidth} />
+                      <ArticleView version={compareVersion} />
                     </div>
                   )}
                   <div className="rb-article-pane">
@@ -1349,7 +1327,7 @@ export function ReportBenchmark({
                         {visualSummary ? ` · 视觉 ${formatScore(visualSummary.meanScore)}` : ""}
                       </span>
                     </div>
-                    <ArticleView version={activeVersion} previewWidth={previewWidth} />
+                    <ArticleView version={activeVersion} />
                   </div>
                 </div>
               </div>

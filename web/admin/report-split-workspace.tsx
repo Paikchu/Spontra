@@ -200,7 +200,7 @@ export function ReportSplitWorkspace({
   const leftPaneClass = articlePaneClassName ? `stream-article-pane ${articlePaneClassName}` : "stream-article-pane";
 
   return (
-    <article className={rootClass} aria-label={ariaLabel}>
+    <article className={rootClass} aria-label={ariaLabel} data-report-layout>
       <div className="stream-detail-bar">
         <div className="stream-detail-identity">
           {backLabel && onBack && (

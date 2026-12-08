@@ -14,6 +14,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
 import type { FilingReportSourceRef, PublicFilingDigest, PublicFilingDetail } from "@/src/agents/company/earnings/filings-contract";
 import type { CompanyEvent, EventsResponse } from "@/src/agents/company/earnings/sec-events/events-contract";
 import { ArtifactDocumentFrame } from "@/web/preview/ArtifactFrame";
+import { AdminPageLoading } from "./admin-loading";
 import { ArticleTracePanel } from "./article-trace";
 import { ModelVendorIcon, resolveModelVendor } from "./model-vendor";
 import {
@@ -49,7 +50,6 @@ import "./stream-stage.css";
 
 const ReportBenchmark = lazy(() => import("./report-benchmark").then(m => ({ default: m.ReportBenchmark })));
 
-type PreviewWidth = "auto" | "1024" | "390";
 type InspectorPanel = SplitInspectorPanel;
 type StreamRouteState = {
   filingId: string | null;
@@ -329,7 +329,6 @@ export function AppStream({
   const [dismissedAutoBenchmark, setDismissedAutoBenchmark] = useState(false);
   const [inspectorPanelState, setInspectorPanelState] = useState<{ filingId: string; open: boolean | null }>({ filingId: "", open: null });
   const [compareState, setCompareState] = useState<{ entryKey: string; versionId: string }>({ entryKey: "", versionId: "auto" });
-  const [previewWidth, setPreviewWidth] = useState<PreviewWidth>("auto");
   const [retryNonce, setRetryNonce] = useState(0);
   const [benchmarkDataset, setBenchmarkDataset] = useState<BenchmarkDataset | null>(() => getLoadedBenchmarkDataset());
 
@@ -763,21 +762,6 @@ export function AppStream({
     ) : null
   ) : null;
 
-  const streamExtraControls = !isInsider && displayedArtifact ? (
-    <div className="stream-seg" role="group" aria-label="原文预览宽度">
-      {(["auto", "1024", "390"] as const).map(w => (
-        <button
-          key={w}
-          type="button"
-          aria-pressed={previewWidth === w}
-          onClick={() => setPreviewWidth(w)}
-        >
-          {w === "auto" ? "自适应" : `${w}px`}
-        </button>
-      ))}
-    </div>
-  ) : null;
-
   return <div className="stream-stage">
     {!active && <div className="stream-tabs-bar">
       <Tabs value={mode} onValueChange={setMode}>
@@ -796,7 +780,6 @@ export function AppStream({
         onBack={closeStory}
         contextText={`${ticker} · ${active.date} · ${active.isEarnings ? ["财报研读", active.periodLabel].filter(Boolean).join(" · ") : active.form}`}
         versionControl={streamVersionControl}
-        extraControls={streamExtraControls}
         historyNotice={isD1Historical ? {
           label: `正在查看历史文章${historicalEditionHash ? ` ${historicalEditionHash}` : ""}${historicalEditionPublishedAt ? ` · ${fmtDateTime(historicalEditionPublishedAt)}` : ""}${historicalEditionModel ? ` · ${historicalEditionModel}` : ""}`,
           onReturn: returnToLive,
@@ -861,9 +844,7 @@ export function AppStream({
         )}
         {displayedArtifact ? (
           <div className="stream-viewport-stage">
-            <div className="stream-viewport-frame" data-width={previewWidth}>
-              <ArtifactDocumentFrame artifact={displayedArtifact} hostTitle={active.title} />
-            </div>
+            <ArtifactDocumentFrame artifact={displayedArtifact} hostTitle={active.title} />
           </div>
         ) : (
           <div className="stream-fallback-body">
@@ -934,7 +915,8 @@ export function AppStream({
         )}
       </ReportSplitWorkspace>
     ) : <>
-      {(!filings || !events || filings.failure || events.failure) && status(filings?.failure ? filings : events?.failure ? events : undefined, "")}
+      {(filings?.failure || events?.failure) && status(filings?.failure ? filings : events, "")}
+      {(!filings || !events) && !entries.length && !filings?.failure && !events?.failure && <AdminPageLoading label="正在加载动态" />}
       {!entries.length && filings?.data && events?.data && <p className={muted}>暂无已发布动态</p>}
       {showStandaloneBenchmarkFallback && (
         <section className="flex flex-col gap-3" aria-label="本地评测档案">

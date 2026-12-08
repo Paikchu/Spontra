@@ -669,36 +669,6 @@
   gap: var(--space-3);
   margin-bottom: var(--space-3);
 }
-.rb-seg {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px;
-  border-radius: var(--sp-radius-sm);
-  background: var(--secondary);
-}
-.rb-seg > button {
-  height: 26px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: calc(var(--sp-radius-sm) - 2px);
-  background: transparent;
-  color: var(--muted-foreground);
-  font-size: 12.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  transition: color 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.rb-seg > button:hover { color: var(--foreground); }
-.rb-seg > button[aria-pressed="true"] {
-  background: var(--background);
-  color: var(--foreground);
-  font-weight: 600;
-}
-@media (forced-colors: active) {
-  .rb-seg > button[aria-pressed="true"] {
-    outline: 1px solid ButtonText;
-  }
-}
 .rb-article-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -917,15 +887,13 @@ dialog.rb-lightbox::backdrop {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .rb-views .ra-segmented > button,
-  .rb-seg > button {
+  .rb-views .ra-segmented > button {
     transition: none;
   }
 }
 @media (pointer: coarse) {
   .rb-history-select,
   .rb-views .ra-segmented > button,
-  .rb-seg > button,
   .rb-article-toolbar .fm-button, .rb-shots-toolbar .fm-button,
   .rb-lightbox-head .fm-button { min-height: 44px; }
 }

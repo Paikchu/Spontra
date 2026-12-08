@@ -4,6 +4,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
 import type { AiModelsTab } from "./ai-models";
 import { AppSidebar } from "./app-sidebar";
 import { AdminPageHeader } from "./admin-header";
+import { AdminPageLoading } from "./admin-loading";
 import { AdminDisclosure, CompanyEmptyPicker } from "./admin-disclosure";
 import { AdminInbox, useInbox } from "./admin-messages";
 import { addressTicker } from "./address-ticker";
@@ -269,7 +270,7 @@ export function BusinessViewAdmin() {
           className="ra-main"
           data-section={section}
         >
-          <Suspense fallback={<p className="text-sm text-muted-foreground" role="status">加载中…</p>}>
+          <Suspense fallback={<AdminPageLoading workspace={Boolean(ticker) && (section === "valuation" || section === "business")} />}>
             {content ?? <CompanyEmptyPicker sectionTitle={page.title} recentTickers={recentTickers} onSelect={symbol => go(section, symbol)} {...auth} />}
           </Suspense>
         </div>

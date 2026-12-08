@@ -26,6 +26,7 @@ import type { ValuationPriceGuide } from "@/src/agents/company/valuation/price-g
 import type { AiCompanyDetail, ValuationTriggerOutcome, ValuationTriggerStatus } from "@/src/api/admin/types/ai-runs-admin";
 import { adminApi, AdminApiError } from "./admin-api";
 import { AdminDisclosure } from "./admin-disclosure";
+import { AdminPageLoading } from "./admin-loading";
 import { ArticleTracePanel } from "./article-trace";
 import { usePublicFeedCache } from "./public-feed-cache";
 import {
@@ -2302,6 +2303,8 @@ export function AppValuation({
   ) : null;
 
   if (!displayReport) {
+    if (!pub) return <AdminPageLoading workspace label="正在加载估值" />;
+
     return (
       <div ref={topRef} className="val-stage">
         {versions.length > 0 && headerVersionControl}
@@ -2311,8 +2314,8 @@ export function AppValuation({
             ? `读取历史估值版本失败：${historicalError}`
             : pub?.failure
               ? "读取估值失败，请刷新重试"
-              : !pub || historicalLoading
-                ? "加载估值中…"
+              : historicalLoading
+                ? "正在加载历史估值…"
                 : val?.availability === "preparing"
                   ? "估值准备中"
                   : "暂无已发布估值"}
