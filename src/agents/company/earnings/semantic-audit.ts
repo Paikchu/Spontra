@@ -776,7 +776,7 @@ export async function filingSemanticAudit(deps: AuditDeps, state: FilingAuditSta
     const snapshotIds = base.snapshots.map(s => s.ref);
 
     // Stage 1: Per-block scoped audit (parallel + R2 cached by block content & scoped evidence).
-    const blockStagePromise = pool(base.report, 4, async (block) => {
+    const blockStagePromise = pool(base.report, 3, async (block) => {
       const ownedComputations = base!.computations.filter(c => c.usedBy.includes(block.id)).map(c => c.id);
       const roots = [...new Set([
         ...block.sources,
@@ -828,7 +828,7 @@ export async function filingSemanticAudit(deps: AuditDeps, state: FilingAuditSta
         digestInputs: { blockId: block.id },
         model,
         runId: deps.runId,
-        timeoutMs: 240_000,
+        timeoutMs: 420_000,
       });
       const issues = collectSemanticIssues(res.answer, state, {
         report: [block],
@@ -917,7 +917,7 @@ export async function filingSemanticAudit(deps: AuditDeps, state: FilingAuditSta
         digestInputs: { stage: "consistency" },
         model,
         runId: deps.runId,
-        timeoutMs: 240_000,
+        timeoutMs: 420_000,
       });
       const issues = collectSemanticIssues(res.answer, state, {
         report: base!.report,
@@ -1003,7 +1003,7 @@ export async function filingSemanticAudit(deps: AuditDeps, state: FilingAuditSta
         digestInputs: { stage: "omission", coverageKey },
         model,
         runId: deps.runId,
-        timeoutMs: 300_000,
+        timeoutMs: 480_000,
       });
       const issues = collectSemanticIssues(res.answer, state, {
         report: base!.report,
