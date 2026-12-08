@@ -47,6 +47,8 @@ type ProviderFormState = {
   baseUrl: string;
   apiKey: string;
   modelName: string;
+  routingOnly: string;
+  allowFallbacks: boolean;
 };
 
 function editFormFromProvider(p: AiProviderView): ProviderFormState {
@@ -57,6 +59,8 @@ function editFormFromProvider(p: AiProviderView): ProviderFormState {
     baseUrl: p.baseUrl,
     apiKey: "",
     modelName: p.modelName,
+    routingOnly: p.providerRouting?.only?.join(", ") ?? "",
+    allowFallbacks: p.providerRouting?.allow_fallbacks ?? true,
   };
 }
 
@@ -68,6 +72,8 @@ function blankAddForm(): ProviderFormState {
     baseUrl: "",
     apiKey: "",
     modelName: "",
+    routingOnly: "",
+    allowFallbacks: true,
   };
 }
 
@@ -90,6 +96,7 @@ export function AiModels({
   const formBaseUrlId = useId();
   const formApiKeyId = useId();
   const formApiKeyHelpId = useId();
+  const formRoutingOnlyId = useId();
 
   const [data, setData] = useState<AiModelSettings | null>(null);
   const [error, setError] = useState("");
@@ -155,6 +162,17 @@ export function AiModels({
     setError("");
     setNotice("");
     try {
+      const isOpenRouter = providerForm.baseUrl.trim().toLowerCase().includes("openrouter.ai");
+      const onlyList = providerForm.routingOnly
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const providerRouting = isOpenRouter && (onlyList.length > 0 || !providerForm.allowFallbacks)
+        ? {
+            ...(onlyList.length > 0 ? { only: onlyList } : {}),
+            ...(!providerForm.allowFallbacks ? { allow_fallbacks: false } : {}),
+          }
+        : null;
       const next = await adminApi<AiModelSettings>("ai/providers", {
         method: "POST",
         body: JSON.stringify({
@@ -162,6 +180,7 @@ export function AiModels({
           name: providerForm.name.trim(),
           baseUrl: providerForm.baseUrl.trim(),
           modelName: providerForm.modelName.trim(),
+          ...(isOpenRouter ? { providerRouting } : {}),
           ...(providerForm.apiKey.trim() ? { apiKey: providerForm.apiKey.trim() } : {}),
           ...(options.clearApiKey ? { clearApiKey: true } : {}),
           ...(options.activate !== undefined ? { activate: options.activate } : {}),
@@ -551,6 +570,15 @@ export function AiModels({
                       <span>{effortsText(p.supportedEfforts)}</span>
                       <span className="ml-1.5 text-muted-foreground">· {EFFORT_SOURCE_LABEL[p.effortSource]}</span>
                     </dd>
+                    {p.providerRouting && (
+                      <>
+                        <dt className="text-muted-foreground">上游路由</dt>
+                        <dd className="truncate font-mono text-muted-foreground" title={JSON.stringify(p.providerRouting)}>
+                          {p.providerRouting.only?.join(", ") || "自动"}
+                          {p.providerRouting.allow_fallbacks === false ? " · 禁回退" : ""}
+                        </dd>
+                      </>
+                    )}
                   </dl>
                 </div>
 
@@ -713,6 +741,36 @@ export function AiModels({
                 密钥仅保存在服务端 D1，页面只显示末 4 位。
               </span>
             </div>
+
+            {providerForm.baseUrl.toLowerCase().includes("openrouter.ai") && (
+              <div className="sm:col-span-2 grid gap-3 rounded-md border border-border/70 p-3 sm:grid-cols-2">
+                <div className="flex min-w-0 flex-col gap-1.5 text-sm">
+                  <label htmlFor={formRoutingOnlyId} className="font-medium">
+                    上游路由（only，逗号分隔，可选）
+                  </label>
+                  <Input
+                    id={formRoutingOnlyId}
+                    name="routingOnly"
+                    value={providerForm.routingOnly}
+                    placeholder="例如：wafer/us"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    onChange={(e) => setProviderForm((f) => ({ ...f, routingOnly: e.target.value }))}
+                  />
+                </div>
+                <div className="flex items-end pb-1.5 text-sm">
+                  <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={!providerForm.allowFallbacks}
+                      onChange={(e) => setProviderForm((f) => ({ ...f, allowFallbacks: !e.target.checked }))}
+                    />
+                    禁止上游回退（allow_fallbacks: false）
+                  </label>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">

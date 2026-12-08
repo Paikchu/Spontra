@@ -115,8 +115,11 @@ export function catalogSupportsVision(modelId: string, protocol?: ProviderProtoc
   if (!normalized) return false;
   const exact = findCatalogEntry(modelId, true);
   if (exact) return exact.supportsImage;
-  if (protocol === "deepseek" || normalized.startsWith("deepseek")) {
-    return normalized === DEEPSEEK_VISION_MODEL || normalized.includes("deepseek-flash") || normalized.includes("vision");
+  if (normalized.includes("v4.1-flash") || normalized === DEEPSEEK_VISION_MODEL || normalized.includes("deepseek-flash") || normalized.includes("vision")) {
+    return true;
+  }
+  if (protocol === "deepseek" || (protocol !== "openrouter" && normalized.startsWith("deepseek"))) {
+    return false;
   }
   const fuzzy = findCatalogEntry(modelId, false);
   if (fuzzy) return fuzzy.supportsImage;

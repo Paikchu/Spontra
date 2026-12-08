@@ -46,7 +46,11 @@ function buildProviderModel(
   const caps = modelId === provider.modelName
     ? { supportedEfforts: provider.supportedEfforts }
     : catalogReasoningProfile(modelId, provider.protocol);
-  const config = { baseUrl: provider.baseUrl, supportedEfforts: caps.supportedEfforts };
+  const config = {
+    baseUrl: provider.baseUrl,
+    supportedEfforts: caps.supportedEfforts,
+    ...(provider.providerRouting ? { providerRouting: provider.providerRouting } : {}),
+  };
 
   if (provider.protocol === "openrouter") {
     return LLM_PROVIDERS.openrouter.buildPiModel(modelId, config, {

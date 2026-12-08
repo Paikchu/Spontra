@@ -39,6 +39,7 @@ export type PeriodicState = {
   materials: MaterialRef[]; markdownRead: boolean; incomingRead?: boolean; incomingReadIds?: string[]; tablesFound: boolean; tablesRead: string[]; charted?: string[];
   chartRefs?: Record<string, string[]>;
   semanticAuditReceipt?: { digest: string | null; key: string | null; verdict: "pass" | "fail" | "unavailable"; complete: boolean };
+  omissionAuditPassed?: { coverageKey: string; key: string };
 };
 export const openPeriodic = (): PeriodicState => ({ leads: [], evidence: [], computed: {}, facts: {}, texts: {}, materials: [], markdownRead: false, incomingRead: false, tablesFound: false, tablesRead: [] });
 type State = { composer: ComposerState; read?: string[]; periodic?: PeriodicState };

@@ -29,6 +29,7 @@ import {
   isValidProviderId,
   knownModelChoices,
   listStoredProviders,
+  normalizeProviderRouting,
   resolveProviders,
   saveStoredProvider,
   updateProviderCapabilities,
@@ -179,6 +180,7 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
     supportedEfforts: p.supportedEfforts,
     defaultEffort: p.defaultEffort,
     effortSource: p.effortSource,
+    ...(p.providerRouting ? { providerRouting: p.providerRouting } : {}),
     isActive: p.isActive,
     isBuiltInDefault: p.isBuiltInDefault,
     sortOrder: p.sortOrder,
@@ -443,6 +445,7 @@ async function saveProvider(request: Request, env: AnalysisEnv, now: number): Pr
     apiKey?: unknown;
     clearApiKey?: unknown;
     modelName?: unknown;
+    providerRouting?: unknown;
     activate?: unknown;
   };
   try {
@@ -487,6 +490,9 @@ async function saveProvider(request: Request, env: AnalysisEnv, now: number): Pr
   const clearKey = body.clearApiKey === true;
   const storedKey = clearKey ? "" : rawKey || existing?.apiKey || "";
   const protocol = inferProtocolFromUrl(baseUrl);
+  const providerRouting = protocol === "openrouter"
+    ? (body.providerRouting === undefined ? (existing?.providerRouting ?? null) : normalizeProviderRouting(body.providerRouting))
+    : null;
   const envKey = envFallbackKey(env, protocol, baseUrl);
   const effectiveKey = storedKey || envKey;
 
@@ -518,6 +524,7 @@ async function saveProvider(request: Request, env: AnalysisEnv, now: number): Pr
     supportedEfforts: capabilities.supportedEfforts,
     defaultEffort: capabilities.defaultEffort,
     effortSource: capabilities.effortSource,
+    providerRouting,
     sortOrder,
     ...(activate !== undefined ? { activate } : {}),
     updatedAt: nowIso,

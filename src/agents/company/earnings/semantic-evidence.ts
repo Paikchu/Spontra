@@ -277,8 +277,22 @@ function instanceResidual(text: string, snapshot: MaterialSnapshot, source: Mate
   return { kind: "normalized-xbrl-instance", attributes: root.rawAttributes, matched, residual, parserIssues: markup.issues.map(item => ({ ...item })) };
 }
 
-/** Full business material from frozen snapshots. Layout and duplicate archive copies do not repeat their semantics. */
-export async function semanticEvidence(env: Pick<AnalysisEnv, "SEC_FILINGS">, snapshots: MaterialSnapshot[]): Promise<SemanticEvidence> {
+async function readSnapshotBlockText(env: Pick<AnalysisEnv, "SEC_FILINGS">, snapshot: MaterialSnapshot, block: MaterialIndexedBlock): Promise<string> {
+  if (block.storage === "inline") return block.text;
+  if (!block.range || block.range.offset + block.range.length > snapshot.markdown.bytes) throw new Error(`SEMANTIC_BLOCK_INCOMPLETE:${block.id}`);
+  const object = await env.SEC_FILINGS.get(snapshot.markdown.key, { range: { offset: block.range.offset, length: block.range.length } });
+  if (!object) throw new Error(`SEMANTIC_BLOCK_MISSING:${block.id}`);
+  const bytes = new Uint8Array(await object.arrayBuffer());
+  if (bytes.byteLength !== block.range.length || await materialDigest(bytes) !== block.range.sha256) throw new Error(`SEMANTIC_BLOCK_CHANGED:${block.id}`);
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
+async function buildSemanticEvidence(
+  env: Pick<AnalysisEnv, "SEC_FILINGS">,
+  snapshots: MaterialSnapshot[],
+  options: { targetBlockIds?: ReadonlySet<string>; slimOmissionOnly?: boolean } = {},
+): Promise<SemanticEvidence> {
+  const { targetBlockIds, slimOmissionOnly = false } = options;
   const corpus: SemanticCorpus = { filings: [], documents: [], entries: [], bindings: {}, technical: [] }, aliases: Record<string, string> = {};
   const entries = new Map<string, string>();
   const add = (entry: CorpusEntry, block: Pick<MaterialIndexedBlock, "id" | "documentId" | "title" | "path">) => {
@@ -292,31 +306,48 @@ export async function semanticEvidence(env: Pick<AnalysisEnv, "SEC_FILINGS">, sn
   for (const snapshot of snapshots) {
     corpus.filings.push({ ref: snapshot.ref, filing: snapshot.filing });
     corpus.documents.push(...snapshot.documents.map(source => ({ id: source.id, filename: source.filename, type: source.type, url: source.url, material: snapshot.ref })));
-    const textOf = async (block: MaterialIndexedBlock) => {
-      if (block.storage === "inline") return block.text;
-      if (!block.range || block.range.offset + block.range.length > snapshot.markdown.bytes) throw new Error(`SEMANTIC_BLOCK_INCOMPLETE:${block.id}`);
-      const object = await env.SEC_FILINGS.get(snapshot.markdown.key, { range: { offset: block.range.offset, length: block.range.length } });
-      if (!object) throw new Error(`SEMANTIC_BLOCK_MISSING:${block.id}`);
-      const bytes = new Uint8Array(await object.arrayBuffer());
-      if (bytes.byteLength !== block.range.length || await materialDigest(bytes) !== block.range.sha256) throw new Error(`SEMANTIC_BLOCK_CHANGED:${block.id}`);
-      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    };
+    const textOf = (block: MaterialIndexedBlock) => readSnapshotBlockText(env, snapshot, block);
     const sources = new Map(snapshot.documents.map(source => [source.id, source]));
     const tables = new Map(snapshot.tables.map(table => [table.tableId, table]));
+    const duplicateToTarget = new Map(snapshot.coverage.duplicates.map(dup => [dup.blockId, dup.target]));
+    const expandedTargets = targetBlockIds ? new Set(targetBlockIds) : null;
+    if (expandedTargets) {
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const id of [...expandedTargets]) {
+          const dupTarget = duplicateToTarget.get(id);
+          if (dupTarget && !expandedTargets.has(dupTarget)) {
+            expandedTargets.add(dupTarget);
+            changed = true;
+          }
+        }
+      }
+    }
+    const wantBlock = (id: string, tableId?: string | null) =>
+      !expandedTargets || expandedTargets.has(id) || Boolean(tableId && expandedTargets.has(tableId));
     const inventories: Array<{ id: string; data: Inventory }> = [];
-    for (const block of snapshot.blocks.filter(item => item.title === "Inline XBRL facts, contexts, units and footnotes" && item.kind === "code")) {
-      const data = inventorySchema.parse(JSON.parse(unfence(await textOf(block))));
-      inventories.push({ id: block.id, data });
-      add({ id: block.id, kind: "inline-xbrl", data: compactInventory(data, block.id, aliases) }, block);
+    if (!slimOmissionOnly) {
+      for (const block of snapshot.blocks.filter(item => item.title === "Inline XBRL facts, contexts, units and footnotes" && item.kind === "code" && wantBlock(item.id))) {
+        const data = inventorySchema.parse(JSON.parse(unfence(await textOf(block))));
+        inventories.push({ id: block.id, data });
+        add({ id: block.id, kind: "inline-xbrl", data: compactInventory(data, block.id, aliases) }, block);
+      }
     }
     for (const block of snapshot.blocks) {
       if (inventories.some(item => item.id === block.id)) continue;
       if (block.kind === "table") {
-        const table = tables.get(block.tableId ?? block.id);
+        const refId = block.tableId ?? block.id;
+        if (!wantBlock(block.id, refId)) continue;
+        const table = tables.get(refId);
         if (!table) throw new Error(`SEMANTIC_TABLE_MISSING:${block.id}`);
         add({ id: block.id, kind: "table", title: table.title, table: table.table }, block);
-      } else if (block.kind === "paragraph" || block.kind === "image") add({ id: block.id, kind: block.kind, text: await textOf(block) }, block);
-      else {
+      } else if (block.kind === "paragraph" || block.kind === "image") {
+        if (!wantBlock(block.id)) continue;
+        add({ id: block.id, kind: block.kind, text: await textOf(block) }, block);
+      } else {
+        if (slimOmissionOnly) continue;
+        if (!wantBlock(block.id)) continue;
         const text = unfence(await textOf(block)), source = sources.get(block.documentId);
         if (!source) throw new Error(`SEMANTIC_DOCUMENT_MISSING:${block.documentId}`);
         const technical = technicalCode(source, text);
@@ -327,14 +358,37 @@ export async function semanticEvidence(env: Pick<AnalysisEnv, "SEC_FILINGS">, sn
         else add({ id: block.id, kind: "residual", text }, block);
       }
     }
-    for (const table of snapshot.tables) if (!corpus.bindings[table.tableId]) add({ id: table.tableId, kind: "table", title: table.title, table: table.table }, { id: table.tableId, documentId: table.documentId, title: table.title, path: [] });
+    for (const table of snapshot.tables) {
+      if (!corpus.bindings[table.tableId] && wantBlock(table.tableId, table.tableId)) {
+        add({ id: table.tableId, kind: "table", title: table.title, table: table.table }, { id: table.tableId, documentId: table.documentId, title: table.title, path: [] });
+      }
+    }
     for (const duplicate of snapshot.coverage.duplicates) {
+      if (expandedTargets && !expandedTargets.has(duplicate.blockId)) continue;
       const target = aliases[duplicate.target];
-      if (!target) throw new Error(`SEMANTIC_ALIAS_MISSING:${duplicate.blockId}:${duplicate.target}`);
+      if (!target) {
+        if (expandedTargets || slimOmissionOnly) continue;
+        throw new Error(`SEMANTIC_ALIAS_MISSING:${duplicate.blockId}:${duplicate.target}`);
+      }
       aliases[duplicate.blockId] = target;
     }
   }
   return { materials: snapshots.map(snapshot => snapshot.ref), corpus, aliases };
+}
+
+/** Full business material from frozen snapshots. Layout and duplicate archive copies do not repeat their semantics. */
+export async function semanticEvidence(env: Pick<AnalysisEnv, "SEC_FILINGS">, snapshots: MaterialSnapshot[]): Promise<SemanticEvidence> {
+  return buildSemanticEvidence(env, snapshots);
+}
+
+/** Scoped evidence loader containing only the paragraphs, tables, and cited blocks referenced by a single block or summary check. */
+export async function scopedSemanticEvidence(env: Pick<AnalysisEnv, "SEC_FILINGS">, snapshots: MaterialSnapshot[], targetBlockIds: ReadonlySet<string>): Promise<SemanticEvidence> {
+  return buildSemanticEvidence(env, snapshots, { targetBlockIds });
+}
+
+/** Slimmed current-filing corpus (readable paragraphs, images, and compact tables; no raw XBRL inventories or residual markup) for omission detection. */
+export async function slimCurrentFilingEvidence(env: Pick<AnalysisEnv, "SEC_FILINGS">, snapshot: MaterialSnapshot): Promise<SemanticEvidence> {
+  return buildSemanticEvidence(env, [snapshot], { slimOmissionOnly: true });
 }
 
 /** The audit wire format shares table bodies and uses dictionary indices for repeated source references. */

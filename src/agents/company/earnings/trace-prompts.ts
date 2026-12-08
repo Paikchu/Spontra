@@ -142,15 +142,23 @@ function specForAuxStage(stage: string): AuxPromptSpec | null {
       },
     };
   }
-  if (stage === "filing-semantic-audit") {
+  if (stage === "filing-semantic-audit" || stage.startsWith("filing-block-audit-") || stage === "filing-consistency-audit" || stage === "filing-omission-audit") {
+    const label = stage.startsWith("filing-block-audit-")
+      ? "区块语义与计算审计 (Plan A Stage 1)"
+      : stage === "filing-consistency-audit"
+        ? "跨区块口径与结论一致性审计 (Plan A Stage 2)"
+        : stage === "filing-omission-audit"
+          ? "当期漏项与否定披露审计 (Plan A Stage 3)"
+          : "全文语义与一致性审计";
+    const key = stage.startsWith("filing-block-audit-") ? "aux:filing-block-audit" : `aux:${stage}`;
     return {
-      key: "aux:filing-semantic-audit",
-      label: "全文语义与一致性审计",
+      key,
+      label,
       systemPrompt: SEMANTIC_AUDIT_SYSTEM,
       limits: {
         maxOutputTokens: 16_000,
-        wallMs: 420_000,
-        outputFormat: "json_schema (strict)",
+        wallMs: 240_000,
+        outputFormat: "json_object",
         extraRules: [
           { label: "审计策略", value: SEMANTIC_AUDIT_POLICY },
         ],

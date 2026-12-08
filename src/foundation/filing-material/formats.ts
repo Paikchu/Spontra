@@ -80,6 +80,7 @@ async function vision(
     provider: resolved.target.providerId,
     model: resolved.target.modelId,
     effort: resolved.effort ?? "off",
+    ...(resolved.target.providerRouting ? { providerRouting: resolved.target.providerRouting } : {}),
     prompt,
     payload,
     image: imageDigest,
@@ -126,6 +127,9 @@ async function vision(
     } else if (resolved.effort && resolved.effort !== "off") {
       body.reasoning_effort = reasoningEffort(resolved.target.modelId, resolved.effort) as ChatCompletionCreateParamsNonStreaming["reasoning_effort"];
     }
+  }
+  if (isOpenrouter && resolved.target.providerRouting) {
+    body.provider = resolved.target.providerRouting;
   }
   let response: unknown;
   let usage: ChatCompletion["usage"], finishReason: string | null = null, callError: string | undefined;

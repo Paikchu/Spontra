@@ -153,6 +153,7 @@ function resolveStoredRow(env: ProviderEnv, row: StoredProvider, isActive: boole
     supportedEfforts,
     defaultEffort,
     effortSource,
+    ...(row.providerRouting ? { providerRouting: row.providerRouting } : {}),
     isActive,
     isBuiltInDefault: false,
     sortOrder: row.sortOrder,
@@ -240,6 +241,7 @@ export function resolveModelTarget(
         apiKey: explicit.apiKey,
         supportedEfforts: caps.supportedEfforts,
         defaultEffort: caps.defaultEffort,
+        ...(explicit.providerRouting ? { providerRouting: explicit.providerRouting } : {}),
         ...(explicit.protocol === "openrouter" ? { headers: LLM_PROVIDERS.openrouter.headers?.(env) } : {}),
       };
     }
@@ -287,6 +289,7 @@ export function resolveModelTarget(
     apiKey: matched.apiKey,
     supportedEfforts: caps.supportedEfforts,
     defaultEffort: caps.defaultEffort,
+    ...(matched.providerRouting ? { providerRouting: matched.providerRouting } : {}),
     ...(matched.protocol === "openrouter" ? { headers: LLM_PROVIDERS.openrouter.headers?.(env) } : {}),
   };
 }
@@ -317,6 +320,7 @@ export function buildChatCompletionRequest(
       ...(supportsReasoning
         ? { reasoning: { effort: effectiveEffort === null || effectiveEffort === "off" ? "none" : effectiveEffort } }
         : {}),
+      ...(target.providerRouting ? { provider: target.providerRouting } : {}),
       max_tokens: input.maxTokens,
       stream: true,
       stream_options: { include_usage: true },

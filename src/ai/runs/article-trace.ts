@@ -325,8 +325,12 @@ export function auxCallsFromUsageRows(
 
 function auxStageLabel(stage: string): string {
   if (stage.startsWith("artifact-review-")) return `区块内容审校 (${stage.slice("artifact-review-".length)})`;
+  if (stage.startsWith("filing-block-audit-")) return `区块语义与计算审计 (${stage.slice("filing-block-audit-".length)})`;
+  if (stage === "filing-consistency-audit") return "跨区块口径与结论一致性审计";
+  if (stage === "filing-omission-audit") return "当期漏项与否定披露审计";
   if (stage.startsWith("artifact-arbiter-")) return `审校裁决 (${stage.slice("artifact-arbiter-".length)})`;
   if (stage === "filing-semantic-audit") return "全文语义与一致性审计";
+  if (stage === "artifact-visual") return "浏览器多视口视觉质检";
   if (stage === "topic-router") return "披露路由分类";
   if (stage === "earnings-release-questions") return "业绩会追踪问题核验";
   if (stage === "memory-extract") return "公司记忆抽取";

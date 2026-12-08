@@ -2,7 +2,9 @@ import type { AiEffort } from "../models.ts";
 import {
   isValidProviderId,
   normalizeEfforts,
+  normalizeProviderRouting,
   type EffortSource,
+  type OpenRouterProviderRouting,
   type StoredProvider,
 } from "./types.ts";
 
@@ -16,6 +18,7 @@ type ProviderRowNext = {
   supported_efforts?: string | null;
   default_effort?: string | null;
   effort_source?: string | null;
+  provider_routing?: string | null;
   is_active: number;
   enabled?: number | null;
   sort_order?: number | null;
@@ -43,6 +46,7 @@ function rowToStoredProvider(row: ProviderRowNext, index: number): StoredProvide
   const modelName = row.default_analysis_model || row.default_reasoning_model;
   const supportedEfforts = parseEffortsJson(row.supported_efforts);
   const defaultEffort = normalizeEfforts([row.default_effort])[0] ?? null;
+  const providerRouting = normalizeProviderRouting(row.provider_routing);
   return {
     providerId: row.provider_id,
     name: row.display_name?.trim() || (row.provider_id === "deepseek" ? "DeepSeek" : row.provider_id === "openrouter" ? "OpenRouter" : row.provider_id),
@@ -54,6 +58,7 @@ function rowToStoredProvider(row: ProviderRowNext, index: number): StoredProvide
     supportedEfforts,
     defaultEffort,
     effortSource: normalizeEffortSource(row.effort_source),
+    ...(providerRouting ? { providerRouting } : {}),
     isActive: Boolean(row.is_active),
     enabled: row.enabled === undefined || row.enabled === null ? true : row.enabled !== 0,
     sortOrder: typeof row.sort_order === "number" ? row.sort_order : index,
@@ -61,8 +66,25 @@ function rowToStoredProvider(row: ProviderRowNext, index: number): StoredProvide
   };
 }
 
-/** Rows saved from the admin. Falls back gracefully before 0076/0075/0074 migrations apply. */
+/** Rows saved from the admin. Falls back gracefully before 0078/0076/0075/0074 migrations apply. */
 export async function listStoredProviders(db: D1Database): Promise<StoredProvider[]> {
+  const nextRowsWithRouting = await db
+    .prepare(
+      `SELECT provider_id, display_name, base_url, api_key, default_analysis_model, default_reasoning_model,
+              supported_efforts, default_effort, effort_source, provider_routing, is_active, enabled, sort_order, updated_at
+       FROM ai_providers
+       ORDER BY sort_order ASC, updated_at ASC, provider_id ASC`,
+    )
+    .all<ProviderRowNext>()
+    .catch(() => null);
+
+  if (nextRowsWithRouting) {
+    return nextRowsWithRouting.results.flatMap((row, idx) => {
+      const parsed = rowToStoredProvider(row, idx);
+      return parsed ? [parsed] : [];
+    });
+  }
+
   const nextRowsWithEnabled = await db
     .prepare(
       `SELECT provider_id, display_name, base_url, api_key, default_analysis_model, default_reasoning_model,
@@ -128,6 +150,7 @@ export function readStoredProviders(env: { AI_PROVIDERS?: string }): StoredProvi
         ).map((row, idx) => {
           const modelName = row.modelName || row.defaultAnalysisModel || row.defaultReasoningModel;
           const supportedEfforts = Array.isArray(row.supportedEfforts) ? normalizeEfforts(row.supportedEfforts) : [];
+          const providerRouting = normalizeProviderRouting(row.providerRouting);
           return {
             providerId: row.providerId,
             name: row.name?.trim() || row.providerId,
@@ -139,6 +162,7 @@ export function readStoredProviders(env: { AI_PROVIDERS?: string }): StoredProvi
             supportedEfforts,
             defaultEffort: row.defaultEffort ? (normalizeEfforts([row.defaultEffort])[0] ?? null) : null,
             effortSource: normalizeEffortSource(row.effortSource),
+            ...(providerRouting ? { providerRouting } : {}),
             isActive: Boolean(row.isActive),
             enabled: row.enabled !== false,
             sortOrder: typeof row.sortOrder === "number" ? row.sortOrder : idx,
@@ -162,6 +186,7 @@ export async function saveStoredProvider(
     supportedEfforts: readonly AiEffort[];
     defaultEffort: AiEffort | null;
     effortSource: EffortSource;
+    providerRouting?: OpenRouterProviderRouting | null;
     sortOrder?: number;
     activate?: boolean;
     updatedAt: string;
@@ -169,15 +194,16 @@ export async function saveStoredProvider(
 ): Promise<void> {
   const sortOrder = input.sortOrder ?? 0;
   const effortsJson = JSON.stringify(normalizeEfforts(input.supportedEfforts));
-  const runUpsert = async (withEnabled: boolean) => {
+  const routingJson = input.providerRouting ? JSON.stringify(input.providerRouting) : null;
+  const runUpsert = async (withEnabled: boolean, withRouting: boolean) => {
     const upsert = db
       .prepare(
         `INSERT INTO ai_providers (
            provider_id, display_name, base_url, api_key,
            default_analysis_model, default_reasoning_model,
            supported_efforts, default_effort, effort_source,
-           is_active, ${withEnabled ? "enabled, " : ""}sort_order, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${withEnabled ? "1, " : ""}?, ?)
+           ${withRouting ? "provider_routing, " : ""}is_active, ${withEnabled ? "enabled, " : ""}sort_order, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${withRouting ? "?, " : ""}?, ${withEnabled ? "1, " : ""}?, ?)
          ON CONFLICT (provider_id) DO UPDATE SET
            display_name = excluded.display_name,
            base_url = excluded.base_url,
@@ -187,6 +213,7 @@ export async function saveStoredProvider(
            supported_efforts = excluded.supported_efforts,
            default_effort = excluded.default_effort,
            effort_source = excluded.effort_source,
+           ${withRouting ? "provider_routing = excluded.provider_routing," : ""}
            is_active = ${input.activate === undefined ? "ai_providers.is_active" : "excluded.is_active"},
            ${withEnabled ? "enabled = 1," : ""}
            sort_order = excluded.sort_order,
@@ -202,6 +229,7 @@ export async function saveStoredProvider(
         effortsJson,
         input.defaultEffort,
         input.effortSource,
+        ...(withRouting ? [routingJson] : []),
         input.activate ? 1 : 0,
         sortOrder,
         input.updatedAt,
@@ -218,9 +246,13 @@ export async function saveStoredProvider(
   };
 
   try {
-    await runUpsert(true);
+    await runUpsert(true, true);
   } catch {
-    await runUpsert(false);
+    try {
+      await runUpsert(true, false);
+    } catch {
+      await runUpsert(false, false);
+    }
   }
 }
 

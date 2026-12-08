@@ -87,6 +87,9 @@ export async function judge<T>(env: JudgeEnv, call: JudgeCall): Promise<T> {
         baseRequest.reasoning_effort = reasoningEffort(model, effectiveEffort) as ChatCompletionCreateParamsNonStreaming["reasoning_effort"];
       }
     }
+    if (isOpenrouter && target.providerRouting) {
+      baseRequest.provider = target.providerRouting;
+    }
     const response = await client.chat.completions.create(baseRequest as unknown as ChatCompletionCreateParamsNonStreaming);
     usage = response.usage;
     const choice = response.choices[0];

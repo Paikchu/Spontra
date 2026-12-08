@@ -74,6 +74,50 @@ export type ModelReasoningCapabilities = {
   effortSource: EffortSource;
 };
 
+export type OpenRouterProviderRouting = {
+  only?: string[];
+  order?: string[];
+  ignore?: string[];
+  allow_fallbacks?: boolean;
+  require_parameters?: boolean;
+  data_collection?: "allow" | "deny";
+  zdr?: boolean;
+  quantizations?: string[];
+  sort?: "price" | "throughput" | "latency";
+};
+
+function stringList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out = [...new Set(raw.filter((v): v is string => typeof v === "string").map((s) => s.trim()).filter((s) => s.length > 0 && s.length <= 64))];
+  return out.length > 0 ? out : undefined;
+}
+
+export function normalizeProviderRouting(raw: unknown): OpenRouterProviderRouting | null {
+  let obj: unknown = raw;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try { obj = JSON.parse(trimmed); } catch { return null; }
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+  const rec = obj as Record<string, unknown>;
+  const out: OpenRouterProviderRouting = {};
+  const only = stringList(rec.only);
+  const order = stringList(rec.order);
+  const ignore = stringList(rec.ignore);
+  const quantizations = stringList(rec.quantizations);
+  if (only) out.only = only;
+  if (order) out.order = order;
+  if (ignore) out.ignore = ignore;
+  if (quantizations) out.quantizations = quantizations;
+  if (typeof rec.allow_fallbacks === "boolean") out.allow_fallbacks = rec.allow_fallbacks;
+  if (typeof rec.require_parameters === "boolean") out.require_parameters = rec.require_parameters;
+  if (typeof rec.zdr === "boolean") out.zdr = rec.zdr;
+  if (rec.data_collection === "allow" || rec.data_collection === "deny") out.data_collection = rec.data_collection;
+  if (rec.sort === "price" || rec.sort === "throughput" || rec.sort === "latency") out.sort = rec.sort;
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 export type StoredProvider = {
   providerId: string;
   name: string;
@@ -85,6 +129,7 @@ export type StoredProvider = {
   supportedEfforts: AiEffort[];
   defaultEffort: AiEffort | null;
   effortSource: EffortSource;
+  providerRouting?: OpenRouterProviderRouting | null;
   isActive: boolean;
   enabled?: boolean;
   sortOrder: number;
@@ -107,6 +152,7 @@ export type ResolvedProviderConfig = {
   supportedEfforts: AiEffort[];
   defaultEffort: AiEffort | null;
   effortSource: EffortSource;
+  providerRouting?: OpenRouterProviderRouting | null;
   isActive: boolean;
   isBuiltInDefault: boolean;
   sortOrder: number;
@@ -156,6 +202,7 @@ export type ChatRequestInput = {
 export type ChatCompletionStreamBody = ChatCompletionCreateParamsStreaming & {
   thinking?: { type: "enabled" | "disabled" };
   reasoning?: { effort: string };
+  provider?: OpenRouterProviderRouting;
 };
 
 export type ResolvedModelTarget = {
@@ -169,6 +216,7 @@ export type ResolvedModelTarget = {
   apiKey: string;
   supportedEfforts: AiEffort[];
   defaultEffort: AiEffort | null;
+  providerRouting?: OpenRouterProviderRouting | null;
   headers?: Record<string, string>;
   fixedThinkingLevel?: string;
 };
@@ -185,7 +233,7 @@ export interface LlmProviderAdapter {
   buildChatRequest(input: ChatRequestInput): ChatCompletionStreamBody;
   buildPiModel(
     modelId: string,
-    config: Pick<ResolvedProviderConfig, "baseUrl" | "supportedEfforts">,
+    config: Pick<ResolvedProviderConfig, "baseUrl" | "supportedEfforts" | "providerRouting">,
     options?: { piProviderId?: string; fixedThinkingLevel?: string; headers?: Record<string, string> },
   ): Model<"openai-completions">;
 }

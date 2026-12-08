@@ -6,13 +6,14 @@ import { AI_MODELS, AI_EFFORTS, type AiModel, type AiEffort } from "../../../ai/
 import type {
   EffortSource,
   LlmProviderId,
+  OpenRouterProviderRouting,
   ProviderKeySource,
   ProviderProtocol,
   ProviderVerifyResult,
 } from "../../../ai/providers/types.ts";
 
 export { AI_MODELS, AI_EFFORTS, type AiModel, type AiEffort };
-export type { EffortSource, LlmProviderId, ProviderKeySource, ProviderProtocol, ProviderVerifyResult };
+export type { EffortSource, LlmProviderId, OpenRouterProviderRouting, ProviderKeySource, ProviderProtocol, ProviderVerifyResult };
 
 export type AiProviderView = {
   id: string;
@@ -29,6 +30,7 @@ export type AiProviderView = {
   supportedEfforts: AiEffort[];
   defaultEffort: AiEffort | null;
   effortSource: EffortSource;
+  providerRouting?: OpenRouterProviderRouting | null;
   isActive: boolean;
   isBuiltInDefault: boolean;
   sortOrder: number;
@@ -55,6 +57,7 @@ export type AiProviderUpdateInput = {
   apiKey?: string;
   clearApiKey?: boolean;
   modelName: string;
+  providerRouting?: OpenRouterProviderRouting | null;
   activate?: boolean;
 };
 

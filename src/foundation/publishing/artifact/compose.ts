@@ -50,6 +50,8 @@ export type ComposerSetup<S extends { composer: ComposerState }> = {
   hardPrecheck?(state: S): string | null;
   /** A producer's full-document publication audit, independent of incremental block reviews. */
   audit?(state: S): Promise<TrackedIssue[]>;
+  /** When true, `setup.audit` already covers per-block evidence & computation checks so `finish()` skips redundant pre-audit `settleContent()`. */
+  auditCoversBlocks?: boolean;
   /** Registers a source the document cites but the session has not read by name (a fact, a computed figure); false when there is none. */
   resolve?(id: string, state: S): Promise<boolean>;
   /** The exact numbers a cited source stands for (a fact's value), when it is one figure and not a text; a cited figure must be one of them. */
@@ -140,7 +142,10 @@ async function operatorDigest<S extends { composer: ComposerState }>(state: S): 
   const input = JSON.parse(packState(state)) as { composer: Record<string, unknown>; periodic?: Record<string, unknown> };
   for (const key of ["operatorValidation", "open", "ladder", "hidden", "phase", "turns", "published", "rounds", "passed", "reviews", "changes", "settledBy", "log"]) delete input.composer[key];
   for (const block of input.composer.blocks as Array<Record<string, unknown>>) delete block.state;
-  if (input.periodic) delete input.periodic.semanticAuditReceipt;
+  if (input.periodic) {
+    delete input.periodic.semanticAuditReceipt;
+    delete input.periodic.omissionAuditPassed;
+  }
   const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical)
     : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, canonical(item)])) : value;
   return sha256(JSON.stringify(canonical(input)));
@@ -450,11 +455,21 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
     // written, and a block the recipe does not name stays behind the one it followed.
     orderBlocks(state);
     c.phase = "content";
-    const { notes: content } = await settleContent(state, lowBudget(state));
-    if (content.length) return fail(`Not published yet. The evidence review found problems. ${reviewInstructions(setup.settlement ?? "harness")}\n\n${content.join("\n\n")}\n\nCall apply_fixes with no arguments to accept every correction at once, change what it could not apply with edit_block, then call finish again.`);
+    if (!setup.auditCoversBlocks || !setup.audit) {
+      const { notes: content } = await settleContent(state, lowBudget(state));
+      if (content.length) return fail(`Not published yet. The evidence review found problems. ${reviewInstructions(setup.settlement ?? "harness")}\n\n${content.join("\n\n")}\n\nCall apply_fixes with no arguments to accept every correction at once, change what it could not apply with edit_block, then call finish again.`);
+    }
     if (setup.audit) {
       const issues = await auditDocument(state);
       if (issues.length) return fail(`Not published yet. The independent filing audit found problems:\n\n${issues.map(issue => `Block "${issue.block}": ${issue.quote ? `"${issue.quote}". ` : ""}${issue.problem}${issue.replacement ? ` Correction: ${issue.replacement}` : issue.suggestion ? ` Suggestion: ${issue.suggestion}` : ""}`).join("\n\n")}\n\nUse view_issue and the normal research and editing tools to correct the report, then call finish again.`);
+      if (setup.auditCoversBlocks) {
+        for (const b of c.blocks) {
+          if (b.state === "draft") {
+            b.state = "passed";
+            delete c.open[b.id];
+          }
+        }
+      }
     }
     c.phase = "render";
     if (setup.publicationMode === "shadow") {

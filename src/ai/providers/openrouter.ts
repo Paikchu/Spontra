@@ -2,7 +2,7 @@ import type { Model } from "@earendil-works/pi-ai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { SEC_MODEL_OUTPUT_TOKENS } from "../../lib/retry-policy.ts";
 import { fixedThinkingMap } from "../pi/endpoints.ts";
-import { thinkingLevelMapFromEfforts } from "./capabilities.ts";
+import { catalogSupportsVision, thinkingLevelMapFromEfforts } from "./capabilities.ts";
 import {
   OPENROUTER_BASE_URL,
   OPENROUTER_SUGGESTED_MODELS,
@@ -13,7 +13,7 @@ import {
   type ResolvedProviderConfig,
 } from "./types.ts";
 
-const CONTEXT_WINDOW = 128_000;
+const CONTEXT_WINDOW = 256_000;
 
 let openrouterCatalogCache: readonly Model<"openai-completions">[] | undefined;
 
@@ -55,7 +55,7 @@ export const openrouterAdapter: LlmProviderAdapter = {
 
   buildPiModel(
     modelId: string,
-    config: Pick<ResolvedProviderConfig, "baseUrl" | "supportedEfforts">,
+    config: Pick<ResolvedProviderConfig, "baseUrl" | "supportedEfforts" | "providerRouting">,
     options?: { piProviderId?: string; fixedThinkingLevel?: string; headers?: Record<string, string> },
   ): Model<"openai-completions"> {
     const catalog = openrouterCatalog().find((model) => model.id === modelId);
@@ -71,7 +71,7 @@ export const openrouterAdapter: LlmProviderAdapter = {
       baseUrl: config.baseUrl,
       ...(options?.headers ? { headers: options.headers } : {}),
       reasoning: config.supportedEfforts.length > 0,
-      input: catalog?.input ?? ["text"],
+      input: catalog?.input ?? (catalogSupportsVision(modelId, "openrouter") ? ["text", "image"] : ["text"]),
       contextWindow: CONTEXT_WINDOW,
       maxTokens: SEC_MODEL_OUTPUT_TOKENS,
       thinkingLevelMap,
@@ -84,6 +84,7 @@ export const openrouterAdapter: LlmProviderAdapter = {
         thinkingFormat: "openrouter",
         supportsStrictMode: false,
         sendSessionAffinityHeaders: true,
+        ...(config.providerRouting ? { openRouterRouting: config.providerRouting } : {}),
       },
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     };
