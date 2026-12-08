@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { modelFor, reasoningFor } from "../../../ai/config.ts";
+import { effectiveProviderFor, modelFor, reasoningFor } from "../../../ai/config.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../operations.ts";
 import type { MaterialSnapshot } from "../../../foundation/filing-material/contract.ts";
 import { readFilingMarkdown } from "../../../foundation/filing-material/read.ts";
@@ -360,6 +360,7 @@ export async function routeIncomingSource(
     30_000,
     {
       maxTokens: 600,
+      providerId: effectiveProviderFor(env, "topic-router"),
       reasoning: reasoningFor(env, "topic-router"),
       ticker,
       ...(options.runId ? { runId: options.runId } : {}),

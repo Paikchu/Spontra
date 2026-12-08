@@ -1,26 +1,60 @@
 import OpenAI from "openai";
 import type { ChatCompletion, ChatCompletionContentPart, ChatCompletionCreateParamsNonStreaming } from "openai/resources/chat/completions";
+import { effectiveProviderFor, modelFor, reasoningFor, type AiTool, type ReasoningEffort } from "../../../ai/config.ts";
+import { clampEffortToSupported, resolveModelTarget, type ProviderEnv, type ResolvedModelTarget } from "../../../ai/providers/index.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "../../../ai/runs/usage.ts";
 import { reasoningEffort } from "../../../ai/pi/reasoning.ts";
 
-export type JudgeEnv = { OPENAI_API_KEY?: string; OPENAI_REVIEW_MODEL?: string; DB?: D1Database; MODEL_REQUEST_GATE?: () => Promise<void> };
+export type JudgeTool = Extract<AiTool, "artifact-visual" | "artifact-arbiter" | "filing-handoff-review">;
+export type JudgeEnv = ProviderEnv & { AI_TOOL_SETTINGS?: string; AI_REASONING?: string; DB?: D1Database; MODEL_REQUEST_GATE?: () => Promise<void> };
 export type ImageInput = { mediaType: "image/jpeg" | "image/png"; base64: string };
 export type JudgeCall = {
+  tool?: JudgeTool;
   stage: string; system: string; text: string; images?: ImageInput[];
-  schema: Record<string, unknown>; effort?: "low" | "medium" | "high" | "xhigh" | "max"; maxTokens?: number;
+  schema: Record<string, unknown>; effort?: ReasoningEffort; maxTokens?: number;
   timeoutMs?: number; maxRetries?: number;
   ledger: { kind: string; ticker?: string; runId?: string };
 };
 
 export class JudgeUnavailable extends Error {}
 
-export const judgeConfigured = (env: JudgeEnv) => Boolean(env.OPENAI_API_KEY && env.OPENAI_REVIEW_MODEL);
+function resolveJudgeTarget(
+  env: JudgeEnv,
+  tool: JudgeTool = "artifact-visual",
+  callEffort?: ReasoningEffort,
+): { target: ResolvedModelTarget; effectiveEffort: string } {
+  const model = modelFor(env, tool);
+  const providerId = effectiveProviderFor(env, tool);
+  const target = resolveModelTarget(env, model, { providerId });
+  const requested = tool ? reasoningFor(env, tool) : (callEffort ?? "medium");
+  const clamped = target.supportedEfforts.length
+    ? (clampEffortToSupported(requested, target.supportedEfforts) ?? target.defaultEffort ?? reasoningEffort(target.modelId, requested))
+    : null;
+  const effectiveEffort = clamped ?? "off";
+  return { target, effectiveEffort };
+}
+
+export const judgeConfigured = (env: JudgeEnv, tool: JudgeTool = "artifact-visual") => {
+  const { target } = resolveJudgeTarget(env, tool);
+  return Boolean(target.apiKey && target.modelId);
+};
 
 export async function judge<T>(env: JudgeEnv, call: JudgeCall): Promise<T> {
-  const apiKey = env.OPENAI_API_KEY, model = env.OPENAI_REVIEW_MODEL;
-  if (!apiKey || !model) throw new JudgeUnavailable("OPENAI_API_KEY and OPENAI_REVIEW_MODEL are required");
-  const client = new OpenAI({ apiKey, maxRetries: call.maxRetries ?? 2, timeout: call.timeoutMs ?? 5 * 60_000,
-    ...(env.MODEL_REQUEST_GATE ? { fetch: async (input: RequestInfo | URL, init?: RequestInit) => { await env.MODEL_REQUEST_GATE!(); return fetch(input, init); } } : {}),
+  const { target, effectiveEffort } = resolveJudgeTarget(env, call.tool ?? "artifact-visual", call.effort);
+  const apiKey = target.apiKey, model = target.modelId;
+  if (!apiKey || !model) {
+    throw new JudgeUnavailable(`${target.providerName} API key and model are required for ${call.tool ?? "artifact-visual"}`);
+  }
+  const gatedFetch = env.MODEL_REQUEST_GATE
+    ? async (input: RequestInfo | URL, init?: RequestInit) => { await env.MODEL_REQUEST_GATE!(); return fetch(input, init); }
+    : undefined;
+  const client = new OpenAI({
+    apiKey,
+    baseURL: target.baseUrl,
+    maxRetries: call.maxRetries ?? 2,
+    timeout: call.timeoutMs ?? 5 * 60_000,
+    ...(target.headers ? { defaultHeaders: target.headers } : {}),
+    ...(gatedFetch ? { fetch: gatedFetch } : {}),
   });
   const started = Date.now();
   const content: ChatCompletionContentPart[] = [
@@ -29,13 +63,31 @@ export async function judge<T>(env: JudgeEnv, call: JudgeCall): Promise<T> {
   ];
   let usage: ChatCompletion["usage"], finish: string | null = null, error: string | undefined;
   try {
-    const effort = reasoningEffort(model, call.effort ?? "medium");
-    const request: ChatCompletionCreateParamsNonStreaming = {
-      model, max_completion_tokens: call.maxTokens ?? 16_000, reasoning_effort: effort as ChatCompletionCreateParamsNonStreaming["reasoning_effort"],
-      messages: [{ role: "system", content: call.system }, { role: "user", content }],
-      response_format: { type: "json_schema", json_schema: { name: "artifact_judgement", strict: true, schema: call.schema } },
+    const supportsReasoning = target.supportedEfforts.length > 0;
+    const isDeepseek = target.thinkingProtocol === "deepseek";
+    const isOpenrouter = target.thinkingProtocol === "openrouter";
+    const systemPrompt = isDeepseek
+      ? `${call.system}\nReturn one valid JSON object matching this schema:\n${JSON.stringify(call.schema)}`
+      : call.system;
+    const maxTokens = call.maxTokens ?? 16_000;
+    const baseRequest: Record<string, unknown> = {
+      model,
+      messages: [{ role: "system", content: systemPrompt }, { role: "user", content }],
+      response_format: isDeepseek
+        ? { type: "json_object" }
+        : { type: "json_schema", json_schema: { name: "artifact_judgement", strict: true, schema: call.schema } },
+      ...(isOpenrouter || isDeepseek ? { max_tokens: maxTokens } : { max_completion_tokens: maxTokens }),
     };
-    const response = await client.chat.completions.create(request);
+    if (supportsReasoning) {
+      if (isOpenrouter) {
+        baseRequest.reasoning = { effort: effectiveEffort === "off" ? "none" : effectiveEffort };
+      } else if (isDeepseek) {
+        baseRequest.thinking = { type: effectiveEffort === "off" ? "disabled" : "enabled" };
+      } else if (effectiveEffort !== "off") {
+        baseRequest.reasoning_effort = reasoningEffort(model, effectiveEffort) as ChatCompletionCreateParamsNonStreaming["reasoning_effort"];
+      }
+    }
+    const response = await client.chat.completions.create(baseRequest as unknown as ChatCompletionCreateParamsNonStreaming);
     usage = response.usage;
     const choice = response.choices[0];
     finish = choice?.finish_reason ?? null;
@@ -46,7 +98,7 @@ export async function judge<T>(env: JudgeEnv, call: JudgeCall): Promise<T> {
     error = caught instanceof Error ? caught.message.slice(0, 200) : String(caught);
     throw caught instanceof JudgeUnavailable ? caught : new JudgeUnavailable(error);
   } finally {
-    await recordAiUsage(env, aiUsageFromMetrics({ stage: call.stage, model, reasoning: reasoningEffort(model, call.effort ?? "medium"), finishReason: finish, usage, ...(error ? { error } : {}) },
-      { at: new Date(started).toISOString(), durationMs: Date.now() - started, provider: "openai", ...call.ledger }));
+    await recordAiUsage(env, aiUsageFromMetrics({ stage: call.stage, model, reasoning: effectiveEffort, finishReason: finish, usage, ...(error ? { error } : {}) },
+      { at: new Date(started).toISOString(), durationMs: Date.now() - started, provider: target.providerId, ...call.ledger }));
   }
 }

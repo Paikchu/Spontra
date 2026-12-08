@@ -17,6 +17,7 @@ type ProviderRowNext = {
   default_effort?: string | null;
   effort_source?: string | null;
   is_active: number;
+  enabled?: number | null;
   sort_order?: number | null;
   updated_at: string;
 };
@@ -54,13 +55,31 @@ function rowToStoredProvider(row: ProviderRowNext, index: number): StoredProvide
     defaultEffort,
     effortSource: normalizeEffortSource(row.effort_source),
     isActive: Boolean(row.is_active),
+    enabled: row.enabled === undefined || row.enabled === null ? true : row.enabled !== 0,
     sortOrder: typeof row.sort_order === "number" ? row.sort_order : index,
     updatedAt: row.updated_at,
   };
 }
 
-/** Rows saved from the admin. Falls back gracefully before 0075/0074 migrations apply. */
+/** Rows saved from the admin. Falls back gracefully before 0076/0075/0074 migrations apply. */
 export async function listStoredProviders(db: D1Database): Promise<StoredProvider[]> {
+  const nextRowsWithEnabled = await db
+    .prepare(
+      `SELECT provider_id, display_name, base_url, api_key, default_analysis_model, default_reasoning_model,
+              supported_efforts, default_effort, effort_source, is_active, enabled, sort_order, updated_at
+       FROM ai_providers
+       ORDER BY sort_order ASC, updated_at ASC, provider_id ASC`,
+    )
+    .all<ProviderRowNext>()
+    .catch(() => null);
+
+  if (nextRowsWithEnabled) {
+    return nextRowsWithEnabled.results.flatMap((row, idx) => {
+      const parsed = rowToStoredProvider(row, idx);
+      return parsed ? [parsed] : [];
+    });
+  }
+
   const nextRows = await db
     .prepare(
       `SELECT provider_id, display_name, base_url, api_key, default_analysis_model, default_reasoning_model,
@@ -121,6 +140,7 @@ export function readStoredProviders(env: { AI_PROVIDERS?: string }): StoredProvi
             defaultEffort: row.defaultEffort ? (normalizeEfforts([row.defaultEffort])[0] ?? null) : null,
             effortSource: normalizeEffortSource(row.effortSource),
             isActive: Boolean(row.isActive),
+            enabled: row.enabled !== false,
             sortOrder: typeof row.sortOrder === "number" ? row.sortOrder : idx,
             updatedAt: row.updatedAt || "",
           };
@@ -149,50 +169,111 @@ export async function saveStoredProvider(
 ): Promise<void> {
   const sortOrder = input.sortOrder ?? 0;
   const effortsJson = JSON.stringify(normalizeEfforts(input.supportedEfforts));
-  const upsert = db
-    .prepare(
-      `INSERT INTO ai_providers (
-         provider_id, display_name, base_url, api_key,
-         default_analysis_model, default_reasoning_model,
-         supported_efforts, default_effort, effort_source,
-         is_active, sort_order, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (provider_id) DO UPDATE SET
-         display_name = excluded.display_name,
-         base_url = excluded.base_url,
-         api_key = excluded.api_key,
-         default_analysis_model = excluded.default_analysis_model,
-         default_reasoning_model = excluded.default_reasoning_model,
-         supported_efforts = excluded.supported_efforts,
-         default_effort = excluded.default_effort,
-         effort_source = excluded.effort_source,
-         is_active = ${input.activate === undefined ? "ai_providers.is_active" : "excluded.is_active"},
-         sort_order = excluded.sort_order,
-         updated_at = excluded.updated_at`,
-    )
-    .bind(
-      input.providerId,
-      input.name,
-      input.baseUrl,
-      input.apiKey,
-      input.modelName,
-      input.modelName,
-      effortsJson,
-      input.defaultEffort,
-      input.effortSource,
-      input.activate ? 1 : 0,
-      sortOrder,
-      input.updatedAt,
-    );
+  const runUpsert = async (withEnabled: boolean) => {
+    const upsert = db
+      .prepare(
+        `INSERT INTO ai_providers (
+           provider_id, display_name, base_url, api_key,
+           default_analysis_model, default_reasoning_model,
+           supported_efforts, default_effort, effort_source,
+           is_active, ${withEnabled ? "enabled, " : ""}sort_order, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${withEnabled ? "1, " : ""}?, ?)
+         ON CONFLICT (provider_id) DO UPDATE SET
+           display_name = excluded.display_name,
+           base_url = excluded.base_url,
+           api_key = excluded.api_key,
+           default_analysis_model = excluded.default_analysis_model,
+           default_reasoning_model = excluded.default_reasoning_model,
+           supported_efforts = excluded.supported_efforts,
+           default_effort = excluded.default_effort,
+           effort_source = excluded.effort_source,
+           is_active = ${input.activate === undefined ? "ai_providers.is_active" : "excluded.is_active"},
+           ${withEnabled ? "enabled = 1," : ""}
+           sort_order = excluded.sort_order,
+           updated_at = excluded.updated_at`,
+      )
+      .bind(
+        input.providerId,
+        input.name,
+        input.baseUrl,
+        input.apiKey,
+        input.modelName,
+        input.modelName,
+        effortsJson,
+        input.defaultEffort,
+        input.effortSource,
+        input.activate ? 1 : 0,
+        sortOrder,
+        input.updatedAt,
+      );
 
-  if (input.activate) {
-    await db.batch([
-      db.prepare("UPDATE ai_providers SET is_active = 0 WHERE is_active != 0"),
-      upsert,
-    ]);
-  } else {
-    await upsert.run();
+    if (input.activate) {
+      await db.batch([
+        db.prepare("UPDATE ai_providers SET is_active = 0 WHERE is_active != 0"),
+        upsert,
+      ]);
+    } else {
+      await upsert.run();
+    }
+  };
+
+  try {
+    await runUpsert(true);
+  } catch {
+    await runUpsert(false);
   }
+}
+
+export async function dismissStoredProvider(
+  db: D1Database,
+  input: {
+    providerId: string;
+    name: string;
+    baseUrl: string;
+    modelName: string;
+    supportedEfforts: readonly AiEffort[];
+    defaultEffort: AiEffort | null;
+    effortSource: EffortSource;
+    sortOrder?: number;
+    promoteId: string | null;
+    updatedAt: string;
+  },
+): Promise<void> {
+  const statements: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `INSERT INTO ai_providers (
+           provider_id, display_name, base_url, api_key,
+           default_analysis_model, default_reasoning_model,
+           supported_efforts, default_effort, effort_source,
+           is_active, enabled, sort_order, updated_at
+         ) VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, 0, 0, ?, ?)
+         ON CONFLICT (provider_id) DO UPDATE SET
+           api_key = '',
+           is_active = 0,
+           enabled = 0,
+           updated_at = excluded.updated_at`,
+      )
+      .bind(
+        input.providerId,
+        input.name,
+        input.baseUrl,
+        input.modelName,
+        input.modelName,
+        JSON.stringify(normalizeEfforts(input.supportedEfforts)),
+        input.defaultEffort,
+        input.effortSource,
+        input.sortOrder ?? 1,
+        input.updatedAt,
+      ),
+    db.prepare("DELETE FROM ai_tool_settings WHERE provider_id = ?").bind(input.providerId),
+  ];
+  if (input.promoteId) {
+    statements.push(
+      db.prepare("UPDATE ai_providers SET is_active = 1, updated_at = ? WHERE provider_id = ?").bind(input.updatedAt, input.promoteId),
+    );
+  }
+  await db.batch(statements);
 }
 
 export async function activateStoredProvider(

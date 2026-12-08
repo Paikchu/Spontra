@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../../operations.ts";
 import type { TaskContext, TaskOutcome } from "../../../../pipeline/tasks.ts";
-import { modelFor, reasoningFor } from "../../../../ai/config.ts";
+import { effectiveProviderFor, modelFor, reasoningFor } from "../../../../ai/config.ts";
 import { resolveModelTarget } from "../../../../ai/providers/index.ts";
 import { aiUsageFromMetrics } from "../../../../ai/runs/usage.ts";
 import { buildArticleTrace, emptyUsage, normalizeUsage, saveArticleTrace } from "../../../../ai/runs/article-trace.ts";
@@ -111,6 +111,7 @@ function createTrackedGuideModel(
   steps: TraceStep[],
 ): Model {
   const modelId = modelFor(env, "explainer");
+  const providerId = effectiveProviderFor(env, "explainer");
   const effort = reasoningFor(env, "explainer");
   return async (stage, task, payload) => {
     const startedMs = Date.now();
@@ -126,6 +127,7 @@ function createTrackedGuideModel(
         modelId,
         240_000,
         {
+          providerId,
           ticker,
           kind: "explainer",
           runId,
@@ -136,7 +138,7 @@ function createTrackedGuideModel(
       );
       const endedMs = Date.now();
       const durationMs = Math.max(0, Number(capturedMetrics?.["elapsedMs"] ?? (endedMs - startedMs)));
-      const resolvedProvider = resolveModelTarget(env, modelId).providerId;
+      const resolvedProvider = resolveModelTarget(env, modelId, { providerId }).providerId;
       const usageRow = capturedMetrics
         ? aiUsageFromMetrics(capturedMetrics, { at: startedAt, durationMs, provider: resolvedProvider, ticker, kind: "explainer", runId })
         : null;
@@ -171,7 +173,7 @@ function createTrackedGuideModel(
     } catch (error) {
       const endedMs = Date.now();
       const durationMs = Math.max(0, Number(capturedMetrics?.["elapsedMs"] ?? (endedMs - startedMs)));
-      const resolvedProvider = resolveModelTarget(env, modelId).providerId;
+      const resolvedProvider = resolveModelTarget(env, modelId, { providerId }).providerId;
       const usageRow = capturedMetrics
         ? aiUsageFromMetrics(capturedMetrics, { at: startedAt, durationMs, provider: resolvedProvider, ticker, kind: "explainer", runId })
         : null;

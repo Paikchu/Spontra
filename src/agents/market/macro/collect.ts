@@ -2,6 +2,7 @@ import { withRuns } from "../../../ai/durable-runs/binding.ts";
 import { requireDb } from "../../../core.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
+import { effectiveProviderFor, modelFor, reasoningFor } from "../../../ai/config.ts";
 import { freezePublicResearchInput, type PublicResearchRunInput } from "../shared/engine.ts";
 import { listPublicResearch } from "../shared/store.ts";
 import { MACRO_SERIES_CATALOG } from "./catalog.ts";
@@ -181,8 +182,9 @@ export async function triggerMacroResearchRun(
     question:
       opts?.reason
       ?? `Produce a disciplined institutional macro & valuation-anchor research stage as of ${snapshot.asOf}. Combine frozen 6-pillar telemetry (growth, inflation, Treasury curve, credit/ERP, FX/commodities, policy) with verified primary web intelligence and emit valuation-aligned discount/growth/scenario claims plus stageSpec for snapshot ${snapshot.snapshotId}.`,
-    model: "deepseek-v4-pro",
-    effort: "high",
+    model: modelFor(env, "macro"),
+    effort: reasoningFor(env, "macro"),
+    providerId: effectiveProviderFor(env, "macro"),
     maxCalls: 96,
     maxTokens: 2_000_000,
     sourceUrls: [],

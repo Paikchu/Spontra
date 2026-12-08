@@ -842,6 +842,7 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
       else {
         try {
           ruling = await judge<{ issueStands: boolean; reason: string }>(setup.env, {
+            tool: "artifact-arbiter",
             stage: `artifact-arbiter-${id}`, effort: "high", ledger: { kind: "artifact-arbiter", ticker: c.artifact.ticker, ...(setup.ledger.runId ? { runId: setup.ledger.runId } : {}) },
             system: "You arbitrate one design remark about a research report block. The remark stands unless the author's reason shows it is mistaken for this block as written. Judge only this remark.",
             schema: { type: "object", additionalProperties: false, required: ["issueStands", "reason"], properties: { issueStands: { type: "boolean" }, reason: { type: "string" } } },

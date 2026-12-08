@@ -5,6 +5,8 @@ import type { PublicReportVersion, PublicResearchDraft, ResearchReview, Research
 import { publicClaimUsable, validatePublicResearchDraft } from "./runtime.ts";
 import { publicResearchDraftSchema, researchDependencySchema, sourceSnapshotSchema } from "./schema.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
+import { effectiveProviderFor } from "../../../ai/config.ts";
+import { AI_EFFORTS } from "../../../ai/models.ts";
 import type { PiLoaded } from "../../../ai/pi/host.ts";
 import { runRecipeSession } from "../../../ai/pi/runs.ts";
 import type { WorkflowStepLike } from "../../../lib/workflow-core.ts";
@@ -43,7 +45,7 @@ const stamp = z.string().datetime({ offset: true }).transform(value => new Date(
 export const publicResearchRunSchema = z.object({
   reportId: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/), type: z.enum(["macro", "industry", "capital-flow"]),
   scope: publicResearchDraftSchema.shape.scope, asOf: stamp, language: z.enum(["en", "zh-CN"]).default("zh-CN"),
-  question: z.string().min(10).max(12000), model: z.string().min(1).max(80).default("deepseek-v4-pro"), effort: z.enum(["high", "max"]).default("high"),
+  question: z.string().min(10).max(12000), model: z.string().min(1).max(80).default("deepseek-v4-pro"), effort: z.enum(AI_EFFORTS).default("high"), providerId: z.string().min(1).max(64).optional(),
   maxCalls: z.number().int().min(24).max(120).default(96), maxTokens: z.number().int().min(200000).max(4000000).default(2000000),
   sourceUrls: z.array(z.object({ url: z.string().url().startsWith("https://"), title: z.string().min(1), publishedAt: stamp.optional() })).max(30).default([]),
   allowedDomains: z.array(z.string().regex(/^[a-z0-9.-]+\.[a-z]{2,}$/)).min(1).max(40),
@@ -351,7 +353,7 @@ export function createPublicResearchLoader(strategies: MarketResearchStrategies)
       nudge: "Continue with tools. Finish by submitting the role's structured result; state concrete gaps instead of inventing evidence.",
     };
     return {
-      recipe, input: spec, strictBudget: true, model: run.model, effort: run.effort, ledger: { kind: "public-research", runId: run.runId },
+      recipe, input: spec, strictBudget: true, providerId: run.providerId ?? effectiveProviderFor(env, run.type), model: run.model, effort: run.effort, ledger: { kind: "public-research", runId: run.runId },
       reserve: async () => {
         const row = await env.DB!.prepare("UPDATE public_research_runs SET calls_reserved=calls_reserved+1,updated_at=? WHERE run_id=? AND state='running' AND calls_reserved<max_calls RETURNING calls_reserved").bind(now(), run.runId).first();
         return !!row;

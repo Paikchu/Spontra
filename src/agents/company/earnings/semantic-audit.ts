@@ -8,7 +8,7 @@ import type { FrozenCompanyResearch } from "../../market/shared/contract.ts";
 import { frozenPublicResearchSource, isPublicResearchSourceId } from "../../market/shared/index.ts";
 import { nodeText, parseHtml, type HtmlNode } from "../../../foundation/publishing/artifact-runtime/html.ts";
 import { blockText, issueKey, type ComposerState, type TrackedIssue } from "../../../foundation/publishing/artifact/document.ts";
-import { modelFor } from "../../../ai/config.ts";
+import { effectiveProviderFor, modelFor, reasoningFor } from "../../../ai/config.ts";
 import { JudgeUnavailable } from "../../../foundation/publishing/artifact/openai.ts";
 import { recordCheck } from "../../../foundation/publishing/artifact/store.ts";
 import { readMaterialSnapshot } from "../../../foundation/filing-material";
@@ -333,7 +333,8 @@ export async function filingSemanticAudit(deps: AuditDeps, state: FilingAuditSta
         model,
         480_000,
         {
-          reasoning: "low",
+          providerId: effectiveProviderFor(deps.env, "artifact-review"),
+          reasoning: reasoningFor(deps.env, "artifact-review"),
           ticker: deps.snapshot.ref.ticker,
           runId: deps.runId,
           kind: "filing-semantic-audit",

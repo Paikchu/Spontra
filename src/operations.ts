@@ -259,6 +259,7 @@ export async function callWorkerSecModel(
  * name when a caller leaves it out.
  */
 export type ModelCallTuning = {
+  providerId?: string;
   maxTokens?: number; reasoning?: ReasoningEffort | "off"; onMetrics?: (metrics: Readonly<Record<string, unknown>>) => void;
   captureReasoning?: boolean;
   ticker?: string; runId?: string; kind?: string;
@@ -274,7 +275,7 @@ async function requestWorkerSecModelContent(
   payload: unknown,
   modelOverride?: string,
   executionBudgetMs = SEC_MODEL_EXECUTION_BUDGET_MS,
-  options?: Partial<ModelRequestOptions> & Pick<ModelCallTuning, "onMetrics" | "captureReasoning" | "reasoning" | "ticker" | "runId" | "kind">,
+  options?: Partial<ModelRequestOptions> & Pick<ModelCallTuning, "providerId" | "onMetrics" | "captureReasoning" | "reasoning" | "ticker" | "runId" | "kind">,
 ): Promise<string> {
   const started = Date.now();
   const controller = new AbortController();
@@ -282,7 +283,7 @@ async function requestWorkerSecModelContent(
   const budgetTimer = setTimeout(() => { timeoutKind = "execution-budget"; controller.abort(); }, executionBudgetMs);
   const firstTimer = setTimeout(() => { timeoutKind = "first-response"; controller.abort(); }, SEC_MODEL_FIRST_RESPONSE_MS);
   const model = modelOverride || activeProvider(env).defaultAnalysisModel;
-  const target = resolveModelTarget(env, model);
+  const target = resolveModelTarget(env, model, { providerId: options?.providerId });
   const apiKey = target.apiKey;
   if (!apiKey) throw new Error(`SEC pipeline provider ${target.providerId} API key is not configured`);
   const metrics: Record<string, unknown> = { stage, model, provider: target.providerId, inputCharacters: JSON.stringify(payload).length };

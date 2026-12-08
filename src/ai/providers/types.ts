@@ -17,6 +17,8 @@ export type ProviderKeySource = "admin" | "env" | "none";
 export const DEEPSEEK_BASE_URL = "https://api.deepseek.com";
 /** OpenRouter's OpenAI-compatible Chat Completions endpoint. */
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
+/** OpenAI's official Chat Completions API endpoint. */
+export const OPENAI_BASE_URL = "https://api.openai.com/v1";
 
 export const DEEPSEEK_SUGGESTED_MODELS = ["deepseek-flash", "deepseek-v4-pro"] as const;
 export const OPENROUTER_DEFAULT_MODEL = "inclusionai/ling-3.2-flash";
@@ -83,6 +85,7 @@ export type StoredProvider = {
   defaultEffort: AiEffort | null;
   effortSource: EffortSource;
   isActive: boolean;
+  enabled?: boolean;
   sortOrder: number;
   updatedAt: string;
 };
@@ -112,6 +115,8 @@ export type ResolvedProviderConfig = {
 export type ProviderEnv = {
   DEEPSEEK_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
+  OPENAI_API_KEY?: string;
+  OPENAI_REVIEW_MODEL?: string;
   PI_MODEL_BASE_URL?: string;
   PI_ACTIVE_MODEL?: string;
   SEC_ANALYSIS_MODEL?: string;

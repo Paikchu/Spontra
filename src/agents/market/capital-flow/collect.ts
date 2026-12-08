@@ -1,6 +1,7 @@
 import { withRuns } from "../../../ai/durable-runs/binding.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
+import { effectiveProviderFor, modelFor, reasoningFor } from "../../../ai/config.ts";
 import { freezePublicResearchInput, type PublicResearchRunInput } from "../shared/engine.ts";
 import { listPublicResearch, readPublicResearch } from "../shared/store.ts";
 import { getCatalogSeries } from "./catalog.ts";
@@ -303,8 +304,9 @@ export async function triggerCapitalFlowResearchRun(
     asOf,
     language: input.language,
     question,
-    model: input.model,
-    effort: input.effort,
+    model: input.model || modelFor(env, "capital-flow"),
+    effort: input.effort || reasoningFor(env, "capital-flow"),
+    providerId: input.providerId || (!input.model ? effectiveProviderFor(env, "capital-flow") : undefined),
     maxCalls: 96,
     maxTokens: 2_000_000,
     sourceUrls: [],

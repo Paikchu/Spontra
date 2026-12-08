@@ -4,11 +4,12 @@ import {
   type AiEndpoint,
   type AiModelOption,
   type AiModelSettings,
+  type AiPlatformModel,
   type AiProviderView,
   type AiToolModelRow,
   type ProviderVerifyResult,
 } from "./types/ai-models-admin.ts";
-import { AI_TOOL_NAMES, AI_TOOLS, defaultModelFor, defaultReasoningFor } from "../../ai/config.ts";
+import { AI_TOOL_NAMES, AI_TOOLS, defaultModelFor, defaultProviderFor, defaultReasoningFor, type AiTool } from "../../ai/config.ts";
 import { listEndpoints } from "../../ai/pi/endpoints.ts";
 import {
   MAX_CUSTOM_PROVIDERS,
@@ -17,7 +18,11 @@ import {
   clampEffortToSupported,
   deleteStoredProvider,
   discoverModelCapabilities,
+  dismissStoredProvider,
+  envFallbackKey,
+  hasEnvOpenAiProvider,
   inferProtocolFromUrl,
+  isOfficialOpenAiUrl,
   isValidModelId,
   isValidProviderId,
   knownModelChoices,
@@ -26,6 +31,8 @@ import {
   saveStoredProvider,
   updateProviderCapabilities,
 } from "../../ai/providers/index.ts";
+import { EMBEDDING_MODEL } from "../../agents/company/business/index.ts";
+import { MATERIAL_VISION_MODEL } from "../../foundation/filing-material/index.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { authenticateAdmin } from "./auth.ts";
 import { json } from "./http.ts";
@@ -81,30 +88,34 @@ async function readToolRows(db: D1Database): Promise<Row[]> {
   return legacy?.results ?? [];
 }
 
-/** Materializes the implicit built-in DeepSeek slot on first write so user slots remain editable/deletable alongside it. */
+/** Materializes all currently visible env-backed slots so admin edits/deletes remain durable without dropping siblings. */
 async function ensureStoredSeeded(
   db: D1Database,
   env: AnalysisEnv,
   nowIso: string,
 ): Promise<ReturnType<typeof listStoredProviders> extends Promise<infer T> ? T : never> {
   const storedList = await listStoredProviders(db);
-  if (storedList.length > 0) return storedList;
-  const { providers } = resolveProviders(env, []);
-  const def = providers[0]!;
-  await saveStoredProvider(db, {
-    providerId: def.id,
-    name: def.name,
-    baseUrl: def.baseUrl,
-    apiKey: "",
-    modelName: def.modelName,
-    supportedEfforts: def.supportedEfforts,
-    defaultEffort: def.defaultEffort,
-    effortSource: def.effortSource,
-    sortOrder: 0,
-    activate: true,
-    updatedAt: nowIso,
-  });
-  return listStoredProviders(db);
+  const byId = new Set(storedList.map((row) => row.providerId));
+  const { providers } = resolveProviders(env, storedList);
+  let seeded = false;
+  for (const def of providers) {
+    if (byId.has(def.id)) continue;
+    await saveStoredProvider(db, {
+      providerId: def.id,
+      name: def.name,
+      baseUrl: def.baseUrl,
+      apiKey: "",
+      modelName: def.modelName,
+      supportedEfforts: def.supportedEfforts,
+      defaultEffort: def.defaultEffort,
+      effortSource: def.effortSource,
+      sortOrder: def.sortOrder,
+      activate: storedList.length === 0 && def.isActive,
+      updatedAt: nowIso,
+    });
+    seeded = true;
+  }
+  return seeded ? listStoredProviders(db) : storedList;
 }
 
 /** Every AI tool, custom provider configuration, discovered reasoning efforts, and legacy custom endpoints. */
@@ -121,7 +132,6 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
     AI_PROVIDERS: JSON.stringify(storedProviders),
   };
   const { activeProviderId, providers: resolvedList } = resolveProviders(envWithProviders, storedProviders);
-  const activeResolved = resolvedList.find((p) => p.id === activeProviderId) ?? resolvedList[0]!;
   const providerById = new Map(resolvedList.map((p) => [p.id, p]));
   const models = knownModelChoices(envWithProviders, endpoints, storedProviders);
   const endpointNames = new Set(endpoints.map((endpoint) => endpoint.name));
@@ -179,7 +189,8 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
           ? row.model
           : null;
 
-    const targetProvider = matchedProvider ?? activeResolved;
+    const toolDefaultProvider = defaultProviderFor(envWithProviders, tool);
+    const targetProvider = matchedProvider ?? toolDefaultProvider;
     const endpoint = !matchedProvider && hasEndpoint && row?.model
       ? endpoints.find((ep) => ep.name === row.model)
       : undefined;
@@ -197,8 +208,8 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
     return {
       tool,
       label: AI_TOOLS[tool].label,
-      defaultProviderId: activeResolved.id,
-      defaultProviderName: activeResolved.name,
+      defaultProviderId: toolDefaultProvider.id,
+      defaultProviderName: toolDefaultProvider.name,
       defaultModel: defaultModelFor(envWithProviders, tool),
       defaultEffort,
       effectiveDefaultEffort,
@@ -211,6 +222,25 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
     };
   });
 
+  const platformModels: AiPlatformModel[] = [
+    {
+      id: "business-tags-embedding",
+      label: "业务标签向量嵌入",
+      provider: "Cloudflare Workers AI",
+      modelName: EMBEDDING_MODEL,
+      purpose: "1024 维标签向量检索（绑定 Vectorize TAGS_INDEX，维度固定）",
+      available: Boolean(env.AI && env.TAGS_INDEX),
+    },
+    {
+      id: "filing-material-vision",
+      label: "原始文件图表视觉解析",
+      provider: "Cloudflare Workers AI",
+      modelName: MATERIAL_VISION_MODEL,
+      purpose: "SEC 原始文件图片/图表 OCR 与结构化提取",
+      available: Boolean(env.AI),
+    },
+  ];
+
   const updated = new Map((stamps?.results ?? []).map((row) => [row.name, row.updated_at]));
   return {
     maxProviders: MAX_CUSTOM_PROVIDERS,
@@ -221,6 +251,7 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
     models,
     efforts: AI_EFFORTS,
     endpoints: endpoints.map((endpoint) => publicEndpoint(endpoint, updated.get(endpoint.name) ?? "")),
+    platformModels,
   };
 }
 
@@ -259,12 +290,17 @@ export async function handleAiModelsAdminRequest(request: Request, env: Analysis
   }
 
   const [endpoints, storedProviders] = await Promise.all([listEndpoints(env.DB), listStoredProviders(env.DB)]);
-  const { activeProviderId, providers } = resolveProviders(env, storedProviders);
-  const active = providers.find((p) => p.id === activeProviderId) ?? providers[0]!;
+  const { providers } = resolveProviders(env, storedProviders);
+  const envWithProviders: AnalysisEnv = {
+    ...env,
+    AI_ENDPOINTS: JSON.stringify(endpoints),
+    AI_PROVIDERS: JSON.stringify(storedProviders),
+  };
+  const toolDefault = defaultProviderFor(envWithProviders, tool as AiTool);
 
   let selectedProviderId: string | null = null;
   let selectedModel: string | null = null;
-  let supportedEfforts: readonly AiEffort[] = active.supportedEfforts;
+  let supportedEfforts: readonly AiEffort[] = toolDefault.supportedEfforts;
 
   if (typeof body.providerId === "string" && body.providerId.trim()) {
     const provider = providers.find((p) => p.id === body.providerId);
@@ -337,6 +373,7 @@ async function saveProvider(request: Request, env: AnalysisEnv, now: number): Pr
 
   const nowIso = new Date(now).toISOString();
   const storedList = await ensureStoredSeeded(env.DB!, env, nowIso);
+  const enabledList = storedList.filter((row) => row.enabled !== false);
   const existingIds = new Set(storedList.map((row) => row.providerId));
 
   const requestedId = typeof body.provider === "string" && body.provider.trim() ? body.provider.trim() : null;
@@ -344,7 +381,8 @@ async function saveProvider(request: Request, env: AnalysisEnv, now: number): Pr
     return json({ error: "供应商 ID 格式无效。" }, 400);
   }
   const existing = requestedId ? storedList.find((row) => row.providerId === requestedId) : undefined;
-  if (!existing && storedList.length >= MAX_CUSTOM_PROVIDERS) {
+  const isEditingEnabled = Boolean(existing && existing.enabled !== false);
+  if (!isEditingEnabled && enabledList.length >= MAX_CUSTOM_PROVIDERS) {
     return json({ error: `最多支持配置 ${MAX_CUSTOM_PROVIDERS} 个底层模型供应商，请先删除或编辑已有供应商。` }, 400);
   }
 
@@ -369,11 +407,7 @@ async function saveProvider(request: Request, env: AnalysisEnv, now: number): Pr
   const clearKey = body.clearApiKey === true;
   const storedKey = clearKey ? "" : rawKey || existing?.apiKey || "";
   const protocol = inferProtocolFromUrl(baseUrl);
-  const envKey = protocol === "deepseek"
-    ? env.DEEPSEEK_API_KEY?.trim() || ""
-    : protocol === "openrouter"
-      ? env.OPENROUTER_API_KEY?.trim() || ""
-      : "";
+  const envKey = envFallbackKey(env, protocol, baseUrl);
   const effectiveKey = storedKey || envKey;
 
   if (!existing && !effectiveKey) {
@@ -466,7 +500,7 @@ async function verifyProviderHandler(request: Request, env: AnalysisEnv): Promis
   if (!baseUrl) return json({ error: "请先填写有效的 Base URL。" }, 400);
   const protocol = inferProtocolFromUrl(baseUrl);
   const rawKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
-  const apiKey = rawKey || resolved?.apiKey || "";
+  const apiKey = rawKey || resolved?.apiKey || envFallbackKey(env, protocol, baseUrl);
   const modelName = isValidModelId(body.modelName) ? body.modelName.trim() : (resolved?.modelName ?? "");
   const fallback = modelName
     ? catalogReasoningProfile(modelName, protocol)
@@ -537,14 +571,30 @@ async function deleteProviderHandler(request: Request, env: AnalysisEnv, now: nu
   if (!isValidProviderId(body.provider)) return json({ error: "无效的供应商标识。" }, 400);
   const nowIso = new Date(now).toISOString();
   const storedList = await ensureStoredSeeded(env.DB!, env, nowIso);
-  const target = storedList.find((row) => row.providerId === body.provider);
+  const enabledList = storedList.filter((row) => row.enabled !== false);
+  const target = enabledList.find((row) => row.providerId === body.provider);
   if (!target) return json({ error: "未找到要删除的供应商。" }, 404);
-  if (storedList.length <= 1) {
+  if (enabledList.length <= 1) {
     return json({ error: "至少需要保留 1 个底层模型供应商。" }, 400);
   }
-  const remaining = storedList.filter((row) => row.providerId !== body.provider);
+  const remaining = enabledList.filter((row) => row.providerId !== body.provider);
   const promoteId = target.isActive ? (remaining[0]?.providerId ?? null) : null;
-  await deleteStoredProvider(env.DB!, body.provider, promoteId, nowIso);
+  if ((target.providerId === "openai" || isOfficialOpenAiUrl(target.baseUrl)) && hasEnvOpenAiProvider(env)) {
+    await dismissStoredProvider(env.DB!, {
+      providerId: target.providerId,
+      name: target.name,
+      baseUrl: target.baseUrl,
+      modelName: target.modelName,
+      supportedEfforts: target.supportedEfforts,
+      defaultEffort: target.defaultEffort,
+      effortSource: target.effortSource,
+      sortOrder: target.sortOrder,
+      promoteId,
+      updatedAt: nowIso,
+    });
+  } else {
+    await deleteStoredProvider(env.DB!, body.provider, promoteId, nowIso);
+  }
   return json(await aiModelSettings(env.DB!, env));
 }
 

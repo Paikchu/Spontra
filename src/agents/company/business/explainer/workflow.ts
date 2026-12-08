@@ -1,4 +1,4 @@
-import { modelFor, reasoningFor } from "../../../../ai/config.ts";
+import { effectiveProviderFor, modelFor, reasoningFor } from "../../../../ai/config.ts";
 import { treeLibrary } from "../tree/source.ts";
 import type { BusinessExplainerResponse } from "../explainer-contract.ts";
 import type { PublicBusinessFlow } from "../../../../foundation/financials/business-flow-contract.ts";
@@ -71,7 +71,7 @@ export async function executeBusinessExplainerWorkflow(params: BusinessExplainer
     ticker: params.ticker, companyName: issuerNames(await companyName(requireDb(env), params.ticker) ?? params.ticker)[0]!, nodes: input.nodes,
     filings: input.filings, search: researchSearch(env), modelVersion, fingerprint: params.fingerprint, now,
     filingLibrary: treeLibrary(env, params.ticker, input.filings, { pinKey: runId ?? params.fingerprint }),
-    model: (stage, system, payload) => callWorkerSecModel(env, fetcher, stage, system, payload, modelVersion, 5 * 60_000, { reasoning: reasoningFor(env, "explainer"), ticker: params.ticker, runId }),
+    model: (stage, system, payload) => callWorkerSecModel(env, fetcher, stage, system, payload, modelVersion, 5 * 60_000, { providerId: effectiveProviderFor(env, "explainer"), reasoning: reasoningFor(env, "explainer"), ticker: params.ticker, runId }),
     stage: (name, callback) => step.do(`explainer-${name}`, callback),
   });
   if (!readBusinessExplainer(explainer, params.ticker)) throw new Error("Business explainer failed its public contract.");

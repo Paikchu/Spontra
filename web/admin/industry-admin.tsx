@@ -16,7 +16,7 @@ import type {
   PublicResearchRead,
   ResearchReview,
 } from "@/src/agents/market/shared/contract";
-import type { AiModelSettings } from "@/src/api/admin/types/ai-models-admin";
+import type { AiEffort, AiModelSettings } from "@/src/api/admin/types/ai-models-admin";
 import { adminApi, AdminApiError } from "./admin-api";
 import { useOnReturn, usePageActive } from "./admin-page";
 
@@ -584,7 +584,8 @@ function TriggerIndustryDialog({
   const [question, setQuestion] = useState("评估北美算力资本开支周期与先进制程供给约束对核心半导体产业链的未来四个季度景气传导。");
   const [language, setLanguage] = useState<"zh-CN" | "en">("zh-CN");
   const [model, setModel] = useState("deepseek-v4-pro");
-  const [effort, setEffort] = useState<"high" | "max">("high");
+  const [effort, setEffort] = useState<AiEffort>("high");
+  const [availableEfforts, setAvailableEfforts] = useState<AiEffort[]>(["high", "max"]);
   const [allowedDomains, setAllowedDomains] = useState(DEFAULT_INDUSTRY_DOMAINS);
   const [models, setModels] = useState<string[]>(["deepseek-v4-pro", "deepseek-flash"]);
   const [submitting, setSubmitting] = useState(false);
@@ -596,8 +597,19 @@ function TriggerIndustryDialog({
     void adminApi<AiModelSettings>("ai/models", { signal: ctrl.signal })
       .then(cfg => {
         if (ctrl.signal.aborted) return;
-        const list = [...new Set([...cfg.models, ...cfg.endpoints.map(e => e.name)])];
+        const row = cfg.tools.find(t => t.tool === "industry");
+        const configuredModel = row ? (row.model ?? row.defaultModel) : null;
+        const list = [...new Set([
+          ...(configuredModel ? [configuredModel] : []),
+          ...cfg.models,
+          ...cfg.endpoints.map(e => e.name),
+        ])];
         if (list.length > 0) setModels(list);
+        if (row) {
+          setModel(row.model ?? row.defaultModel);
+          setEffort(row.effort ?? row.effectiveDefaultEffort ?? "high");
+          if (row.supportedEfforts.length > 0) setAvailableEfforts(row.supportedEfforts);
+        }
       })
       .catch(() => { /* ignore optional model list load failure */ });
     return () => ctrl.abort();
@@ -684,11 +696,14 @@ function TriggerIndustryDialog({
             </div>
             <div className="flex flex-col gap-1 text-xs font-medium">
               <span>推理强度</span>
-              <Select value={effort} onValueChange={v => setEffort(v as "high" | "max")}>
+              <Select value={effort} onValueChange={v => setEffort(v as AiEffort)}>
                 <SelectTrigger aria-label="行业研究推理强度" className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="high">高</SelectItem>
-                  <SelectItem value="max">最高</SelectItem>
+                  {availableEfforts.map(e => (
+                    <SelectItem key={e} value={e}>
+                      {e}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>

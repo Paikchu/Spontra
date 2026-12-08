@@ -20,6 +20,7 @@ import type {
   CapitalFlowSyncResult,
   FlowBasis,
 } from "@/src/agents/market/capital-flow/contract";
+import type { AiEffort, AiModelSettings } from "@/src/api/admin/types/ai-models-admin";
 import { adminApi, AdminApiError } from "./admin-api";
 import { useOnReturn, usePageActive } from "./admin-page";
 
@@ -978,10 +979,27 @@ function RunsAndVersionsPanel({
   const [reportId, setReportId] = useState("capital-flow-global");
   const [language, setLanguage] = useState<"zh-CN" | "en">("zh-CN");
   const [model, setModel] = useState("deepseek-v4-pro");
-  const [effort, setEffort] = useState<"high" | "max">("high");
+  const [effort, setEffort] = useState<AiEffort>("high");
+  const [availableEfforts, setAvailableEfforts] = useState<AiEffort[]>(["high", "max"]);
   const [question, setQuestion] = useState("");
   const [withdrawTarget, setWithdrawTarget] = useState<AdminReportRow | null>(null);
   const [withdrawReason, setWithdrawReason] = useState("");
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    void adminApi<AiModelSettings>("ai/models", { signal: ctrl.signal })
+      .then(cfg => {
+        if (ctrl.signal.aborted) return;
+        const row = cfg.tools.find(t => t.tool === "capital-flow");
+        if (!row) return;
+        setModel(row.model ?? row.defaultModel);
+        const eff = row.effort ?? row.effectiveDefaultEffort ?? "high";
+        setEffort(eff);
+        if (row.supportedEfforts.length > 0) setAvailableEfforts(row.supportedEfforts);
+      })
+      .catch(() => { /* ignore optional model defaults load failure */ });
+    return () => ctrl.abort();
+  }, []);
 
   async function triggerRun(event: FormEvent) {
     event.preventDefault();
@@ -1062,13 +1080,16 @@ function RunsAndVersionsPanel({
           </label>
           <div className="flex flex-col gap-1 text-xs font-medium">
             <span>推理强度</span>
-            <Select value={effort} onValueChange={value => setEffort(value as "high" | "max")}>
+            <Select value={effort} onValueChange={value => setEffort(value as AiEffort)}>
               <SelectTrigger aria-label="推理强度" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="high">高</SelectItem>
-                <SelectItem value="max">最高</SelectItem>
+                {availableEfforts.map(e => (
+                  <SelectItem key={e} value={e}>
+                    {e}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>

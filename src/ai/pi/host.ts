@@ -49,6 +49,7 @@ export type PiLoaded<S = any> = {
   input: unknown;
   /** Re-attaches what the stored state cannot carry (callbacks). */
   hydrate?(state: S): void;
+  providerId?: string;
   model: string;
   effort: string;
   ledger: { kind: string; ticker?: string; runId?: string; userHash?: string; conversationId?: string };
@@ -68,6 +69,8 @@ type Env = {
   DB?: D1Database;
   DEEPSEEK_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
+  OPENAI_API_KEY?: string;
+  OPENAI_REVIEW_MODEL?: string;
   PI_MODEL_BASE_URL?: string;
   PI_ACTIVE_MODEL?: string;
   SEC_ANALYSIS_MODEL?: string;
@@ -254,7 +257,7 @@ export class PiHost {
       if (!b) throw new Error(`pi: session ${row.conversation} cannot be rebuilt`);
       await this.mountModels();
       this.env.PI_ACTIVE_MODEL = b.loaded.model;
-      const target = this.resolvedProviderFor(b.loaded.model);
+      const target = this.resolvedProviderFor(b.loaded.model, b.loaded.providerId);
       const clampTargetEffort = (effort: string) =>
         target.supportedEfforts.includes(effort as never)
           ? effort
@@ -718,8 +721,8 @@ export class PiHost {
     try { await work(); } catch (error) { console.error(JSON.stringify({ event: "pi-host", error: error instanceof Error ? error.message : String(error) })); }
   }
 
-  private resolvedProviderFor(modelId: string) {
-    return resolveModelTarget(this.env, modelId);
+  private resolvedProviderFor(modelId: string, providerId?: string) {
+    return resolveModelTarget(this.env, modelId, { providerId });
   }
 
   /** One model request: the turn is counted, and whether the round it brings is the last is decided now. */
@@ -737,7 +740,7 @@ export class PiHost {
     b.loaded.recipe.onTurn?.(b.state, b.turns);
     b.round = [];
     b.requestAt = Date.now();
-    this.traces.beginTurn(b, b.loaded.model, b.turns, this.resolvedProviderFor(b.loaded.model).providerId);
+    this.traces.beginTurn(b, b.loaded.model, b.turns, this.resolvedProviderFor(b.loaded.model, b.loaded.providerId).providerId);
     this.db().exec("DELETE FROM pi_calls WHERE conversation = ?", conversation);
     const { budget } = b.loaded.recipe;
     if (b.turns >= budget.turns || Date.now() - b.startedAt > budget.wallMs || (budget.tokens !== undefined && b.spent >= budget.tokens)) b.lastRound = true;
@@ -765,7 +768,7 @@ export class PiHost {
     const failed = message.stopReason === "error" || message.stopReason === "aborted";
     const totalInput = (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
     const pendingCompactions = this.drainPendingCompactions(b.conversation);
-    const provider = this.resolvedProviderFor(b.loaded.model).providerId;
+    const provider = this.resolvedProviderFor(b.loaded.model, b.loaded.providerId).providerId;
     this.saveTurnTrace(b.conversation, {
       step: b.turns,
       phase: b.loaded.recipe.id,
@@ -903,7 +906,7 @@ export class PiHost {
         phase: b.loaded.recipe.id,
         kind: "pi-turn" as const,
         model: b.loaded.model,
-        provider: this.resolvedProviderFor(b.loaded.model).providerId,
+        provider: this.resolvedProviderFor(b.loaded.model, b.loaded.providerId).providerId,
         effort: b.loaded.effort,
         startedAt: executed.startedAt,
         endedAt: new Date().toISOString(),

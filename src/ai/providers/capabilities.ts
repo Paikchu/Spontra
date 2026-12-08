@@ -219,19 +219,9 @@ function capabilitiesFromRemoteModel(entry: RemoteModelEntry, modelName: string,
   return catalogReasoningProfile(modelName, protocol);
 }
 
-const EFFORT_ZH: Record<AiEffort, string> = {
-  off: "关闭",
-  minimal: "极低",
-  low: "低",
-  medium: "中",
-  high: "高",
-  xhigh: "很高",
-  max: "最高",
-};
-
 function formatEffortsSummary(caps: ModelReasoningCapabilities): string {
   if (!caps.supportedEfforts.length) return "该模型不支持调整推理强度";
-  return `推理等级：${caps.supportedEfforts.map((e) => EFFORT_ZH[e]).join(" / ")}`;
+  return `推理等级：${caps.supportedEfforts.join(" / ")}`;
 }
 
 /** Verifies API credentials against the target endpoint and fetches supported reasoning levels for `modelName`. */

@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AnalysisEnv } from "../../operations.ts";
 import { authenticateAdmin } from "../../api/admin/auth.ts";
 import { json } from "../../api/admin/http.ts";
+import { effectiveProviderFor, modelFor, reasoningFor } from "../../ai/config.ts";
 import { isValidModelId, knownModelChoices, resolveProviders } from "../../ai/providers/index.ts";
 import { listEndpoints } from "../../ai/pi/endpoints.ts";
 import { sha256 } from "../../lib/sha256.ts";
@@ -48,7 +49,14 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
     const company=/^\/admin\/public-research\/companies\/([A-Z0-9.-]{1,12})\/context$/.exec(path);
     if(company&&request.method==="GET")return json(await freezeCompanyResearch(env,company[1]!,new URL(request.url).searchParams.get("asOf")??new Date().toISOString()));
     if(path==="/admin/public-research/runs"&&request.method==="POST"){
-      const input=publicResearchRunSchema.parse(await request.json());
+      const rawBody = await request.json() as Record<string, unknown>;
+      const runType = rawBody?.type === "macro" || rawBody?.type === "industry" || rawBody?.type === "capital-flow" ? rawBody.type : "industry";
+      const seededBody = {
+        ...rawBody,
+        ...(typeof rawBody?.model === "string" && rawBody.model.trim() ? {} : { model: modelFor(env, runType), providerId: effectiveProviderFor(env, runType) }),
+        ...(typeof rawBody?.effort === "string" && rawBody.effort.trim() ? {} : { effort: reasoningFor(env, runType) }),
+      };
+      const input=publicResearchRunSchema.parse(seededBody);
       if(Date.parse(input.asOf)>Date.now())return json({error:"Research asOf cannot be in the future"},400);
       // An explicit enrichment already pins its parent, cutoff and dependencies. Replay its immutable admission before live freshness checks.
       if(input.enrichment){
@@ -58,8 +66,10 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
       }
       const endpoints = await listEndpoints(db);
       const models = new Set<string>(knownModelChoices(env, endpoints));
-      const openrouterAllowed = resolveProviders(env).providers.some((p) => p.protocol === "openrouter" && p.hasKey) && input.model.includes("/") && isValidModelId(input.model);
-      if (!models.has(input.model) && !openrouterAllowed) return json({ error: "Unknown per-run model" }, 400);
+      const { providers } = resolveProviders(env);
+      const openrouterAllowed = providers.some((p) => p.protocol === "openrouter" && p.hasKey) && input.model.includes("/") && isValidModelId(input.model);
+      const openaiAllowed = providers.some((p) => p.protocol === "openai" && p.hasKey) && isValidModelId(input.model);
+      if (!models.has(input.model) && !openrouterAllowed && !openaiAllowed) return json({ error: "Unknown per-run model" }, 400);
       if((input.type==="macro"||input.type==="capital-flow")&&input.scope.industryId!==null)return json({error:`${input.type} scope must not have industryId`},400);
       if(input.type==="industry"&&!input.scope.industryId)return json({error:"Industry scope requires industryId"},400);
       const runner=binding(env);if(!runner)return json({error:"Durable research runner unavailable"},503);

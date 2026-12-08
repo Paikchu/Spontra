@@ -2,7 +2,7 @@ import { SECTOR_LABELS, TAG_FACET_LABELS } from "../tags-contract.ts";
 import { INDUSTRY_CATEGORIES } from "../classification-contract.ts";
 import { buildUnits, checkTags, nameGuard, readAssignments, readTagReview, TAG_LIMITS, type TagDraft, type TagScope } from "../tags-runtime.ts";
 import { issuerNames } from "../tree-runtime.ts";
-import { modelFor, reasoningFor } from "../../../../ai/config.ts";
+import { effectiveProviderFor, modelFor, reasoningFor } from "../../../../ai/config.ts";
 import { companyName, securities } from "../../../../lib/catalog/issuer-directory.ts";
 import { SecModelOutputError } from "../../../../ai/model-stream.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../../operations.ts";
@@ -45,7 +45,7 @@ export async function trackedNames(db: D1Database): Promise<(text: string) => st
 
 async function call(env: AnalysisEnv, fetcher: typeof fetch, stage: string, system: string, payload: unknown, tool: "business-tags" | "business-tags-review", ticker: string) {
   for (const attempt of [1, 2]) {
-    try { return await callWorkerSecModel(env, fetcher, `${stage}-${attempt}`, system, payload, modelFor(env, tool), 5 * 60_000, { reasoning: reasoningFor(env, tool), ticker, kind: "business-tags" }); }
+    try { return await callWorkerSecModel(env, fetcher, `${stage}-${attempt}`, system, payload, modelFor(env, tool), 5 * 60_000, { providerId: effectiveProviderFor(env, tool), reasoning: reasoningFor(env, tool), ticker, kind: "business-tags" }); }
     catch (error) { if (!(error instanceof SecModelOutputError) || attempt === 2) throw error; }
   }
   return null;

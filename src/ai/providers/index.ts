@@ -8,6 +8,7 @@ import { readStoredProviders } from "./store.ts";
 import {
   DEEPSEEK_BASE_URL,
   DEEPSEEK_SUGGESTED_MODELS,
+  OPENAI_BASE_URL,
   type ChatCompletionStreamBody,
   type ChatRequestInput,
   type LlmProviderAdapter,
@@ -30,6 +31,7 @@ export { openrouterAdapter } from "./openrouter.ts";
 export {
   activateStoredProvider,
   deleteStoredProvider,
+  dismissStoredProvider,
   listStoredProviders,
   readStoredProviders,
   saveStoredProvider,
@@ -48,9 +50,22 @@ export function inferCustomThinkingProtocol(url: string): ThinkingProtocol {
   return inferProtocolFromUrl(url);
 }
 
-function envFallbackKey(env: ProviderEnv, protocol: ThinkingProtocol): string {
+export function isOfficialOpenAiUrl(url: string): boolean {
+  try {
+    return new URL(url.trim()).hostname.toLowerCase() === "api.openai.com";
+  } catch {
+    return false;
+  }
+}
+
+export function hasEnvOpenAiProvider(env: ProviderEnv): boolean {
+  return Boolean(env.OPENAI_REVIEW_MODEL?.trim() || env.OPENAI_API_KEY?.trim());
+}
+
+export function envFallbackKey(env: ProviderEnv, protocol: ThinkingProtocol, baseUrl = ""): string {
   if (protocol === "deepseek") return env.DEEPSEEK_API_KEY?.trim() || "";
   if (protocol === "openrouter") return env.OPENROUTER_API_KEY?.trim() || "";
+  if (protocol === "openai" && isOfficialOpenAiUrl(baseUrl)) return env.OPENAI_API_KEY?.trim() || "";
   return "";
 }
 
@@ -82,10 +97,37 @@ function builtInDeepseekProvider(env: ProviderEnv, isActive = true): ResolvedPro
   };
 }
 
+function builtInOpenAiProvider(env: ProviderEnv, isActive = false): ResolvedProviderConfig {
+  const apiKey = env.OPENAI_API_KEY?.trim() || "";
+  const modelName = env.OPENAI_REVIEW_MODEL?.trim() || "gpt-6.1-terra";
+  const caps = catalogReasoningProfile(modelName, "openai");
+  return {
+    id: "openai",
+    name: "OpenAI",
+    label: "OpenAI",
+    protocol: "openai",
+    baseUrl: OPENAI_BASE_URL,
+    apiKey,
+    keyHint: apiKey.length > 4 ? apiKey.slice(-4) : "",
+    keySource: apiKey ? "env" : "none",
+    hasKey: apiKey.length > 0,
+    modelName,
+    defaultAnalysisModel: modelName,
+    defaultReasoningModel: modelName,
+    supportedEfforts: caps.supportedEfforts,
+    defaultEffort: caps.defaultEffort,
+    effortSource: caps.effortSource,
+    isActive,
+    isBuiltInDefault: true,
+    sortOrder: 1,
+    updatedAt: null,
+  };
+}
+
 function resolveStoredRow(env: ProviderEnv, row: StoredProvider, isActive: boolean): ResolvedProviderConfig {
   const protocol = inferProtocolFromUrl(row.baseUrl);
   const adminKey = row.apiKey.trim();
-  const envKey = envFallbackKey(env, protocol);
+  const envKey = envFallbackKey(env, protocol, row.baseUrl);
   const apiKey = adminKey || envKey;
   const modelName = row.modelName || row.defaultAnalysisModel || SEC_FALLBACK_MODEL;
   const catalog = catalogReasoningProfile(modelName, protocol);
@@ -122,13 +164,26 @@ export function resolveProviders(
   storedInput?: readonly StoredProvider[],
 ): { activeProviderId: string; providers: ResolvedProviderConfig[] } {
   const storedList = storedInput ?? readStoredProviders(env);
-  if (!storedList.length) {
-    const builtIn = builtInDeepseekProvider(env, true);
-    return { activeProviderId: builtIn.id, providers: [builtIn] };
+  const disabledIds = new Set(storedList.filter((row) => row.enabled === false).map((row) => row.providerId));
+  const enabledStored = storedList.filter((row) => row.enabled !== false);
+
+  if (!enabledStored.length) {
+    const providers: ResolvedProviderConfig[] = [builtInDeepseekProvider(env, true)];
+    if (hasEnvOpenAiProvider(env) && !disabledIds.has("openai")) {
+      providers.push(builtInOpenAiProvider(env, false));
+    }
+    return { activeProviderId: providers[0]!.id, providers };
   }
 
-  const activeRow = storedList.find((row) => row.isActive) ?? storedList[0]!;
-  const providers = storedList.map((row) => resolveStoredRow(env, row, row.providerId === activeRow.providerId));
+  const activeRow = enabledStored.find((row) => row.isActive) ?? enabledStored[0]!;
+  const providers = enabledStored.map((row) => resolveStoredRow(env, row, row.providerId === activeRow.providerId));
+  if (
+    hasEnvOpenAiProvider(env) &&
+    !disabledIds.has("openai") &&
+    !providers.some((p) => p.id === "openai" || isOfficialOpenAiUrl(p.baseUrl))
+  ) {
+    providers.push(builtInOpenAiProvider(env, false));
+  }
   return { activeProviderId: activeRow.providerId, providers };
 }
 

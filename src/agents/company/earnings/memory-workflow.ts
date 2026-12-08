@@ -1,5 +1,5 @@
 import { featureTickersFor } from "../../../foundation/financials/data/company-policy.ts";
-import { defaultModelFor, modelFor, reasoningFor } from "../../../ai/config.ts";
+import { effectiveProviderFor, modelFor, reasoningFor } from "../../../ai/config.ts";
 import { D1SecRepository } from "./sec/d1.ts";
 import { normalizeMemoryExtraction } from "./sec/memory.ts";
 import { assertFeatureTicker, requireDb, type SecMemoryWorkflowParams } from "../../../core.ts";
@@ -30,14 +30,14 @@ export async function executeSecMemoryWorkflow(
   const validEvidenceIds = prior ? new Set((source as FilingMemorySource).evidence.map((e) => e.id)) : collectValidEvidenceIds(source);
   const priorMemoryIds = prior ? new Set(prior.map((item) => String(item.memoryId))) : collectPriorMemoryIds(source);
   const extraction = await step.do(`memory-extract:${params.jobId}`, async (context) => {
-    const execution = modelExecutionForAttempt(context?.attempt ?? 1, defaultModelFor(env, "memory"));
+    const execution = modelExecutionForAttempt(context?.attempt ?? 1, modelFor(env, "memory"));
     // Durable retries can outlive the original lease. Renew ownership before
     // another long model call so the sweeper cannot launch a competing writer. The token is the one the claim step
     // recorded: `ownerToken` above is minted again whenever the engine replays `run()`, so it cannot prove ownership.
     if (execution.attempt > 1 && !await repository.claimMemoryJob(params.jobId, claim.ownerToken, new Date(), SEC_MEMORY_MODEL_LEASE_MS, featureTickersFor(env, "filings"))) {
       throw new Error("Memory lease ownership changed before model retry");
     }
-    const value = await callWorkerSecModel(env, fetcher, "memory-extract", memoryExtractionSystemPrompt(), prior ? filingReportMemorySource(source as FilingMemorySource, prior) : compactMemorySource(source), execution.model || modelFor(env, "memory"), undefined, { reasoning: reasoningFor(env, "memory"), ticker: claim.ticker, runId: workflowInstanceId, kind: "memory" });
+    const value = await callWorkerSecModel(env, fetcher, "memory-extract", memoryExtractionSystemPrompt(), prior ? filingReportMemorySource(source as FilingMemorySource, prior) : compactMemorySource(source), execution.model || modelFor(env, "memory"), undefined, { providerId: effectiveProviderFor(env, "memory"), reasoning: reasoningFor(env, "memory"), ticker: claim.ticker, runId: workflowInstanceId, kind: "memory" });
     return normalizeMemoryExtraction(value, validEvidenceIds, priorMemoryIds);
   });
   const committed = await step.do(`memory-commit:${params.jobId}`, async () => {

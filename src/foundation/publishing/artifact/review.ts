@@ -1,4 +1,4 @@
-import { modelFor, reasoningFor, toolProviderFor, type ReasoningEffort } from "../../../ai/config.ts";
+import { effectiveProviderFor, modelFor, reasoningFor, type ReasoningEffort } from "../../../ai/config.ts";
 import { buildChatCompletionRequest, clampEffortToSupported, resolveModelTarget, type ChatCompletionStreamBody } from "../../../ai/providers/index.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../operations.ts";
 import { judge, JudgeUnavailable } from "./openai.ts";
@@ -145,7 +145,8 @@ export async function buildBlockReviewInput(env: AnalysisEnv, block: ArtifactBlo
     }
   }
   const model = modelFor(env, "artifact-review"), requestedEffort = reasoningFor(env, "artifact-review");
-  const target = resolveModelTarget(env, model, { providerId: toolProviderFor(env, "artifact-review") });
+  const providerId = effectiveProviderFor(env, "artifact-review");
+  const target = resolveModelTarget(env, model, { providerId });
   const requestEffort = target.fixedThinkingLevel
     ?? (!target.supportedEfforts.length
       ? null
@@ -172,7 +173,7 @@ export async function reviewBlock(env: AnalysisEnv, block: ArtifactBlock, read: 
   context.onInput?.(input);
   const text = blockText(block.html);
   const answer = await callWorkerSecModel(env, fetch, input.stage, input.system, input.payload,
-    input.model, input.timeoutMs, { reasoning: input.requestedEffort, maxTokens: input.maxTokens, ...ledger, kind: "artifact-review" });
+    input.model, input.timeoutMs, { providerId: effectiveProviderFor(env, "artifact-review"), reasoning: input.requestedEffort, maxTokens: input.maxTokens, ...ledger, kind: "artifact-review" });
   if(context.requireComplete&&(!Array.isArray(answer.issues)||answer.issues.some(raw=>!raw||typeof raw!=="object"||typeof(raw as Record<string,unknown>).problem!=="string"||!String((raw as Record<string,unknown>).problem).trim()||!["major","minor"].includes(String((raw as Record<string,unknown>).severity)))))throw new JudgeUnavailable("The independent block review did not return a complete issues result");
   const issues = Array.isArray(answer.issues) ? answer.issues : [];
   return issues.flatMap((raw): TrackedIssue[] => {
@@ -202,6 +203,7 @@ export async function arbitrate(env: AnalysisEnv, issue: TrackedIssue, block: Ar
   const excerpts = (await Promise.all(block.sources.slice(0, 6).map(async id => ({ id, source: await read(id) })))).flatMap(({ id, source }) => source ? [{ id, title: source.title, text: source.text.slice(0, 10_000) }] : []);
   try {
     return await judge<{ issueStands: boolean; reason: string }>(env, {
+      tool: "artifact-arbiter",
       stage: `artifact-arbiter-${block.id}`, system: ARBITER_SYSTEM, effort: "high", schema: ARBITER_SCHEMA, ledger: { kind: "artifact-arbiter", ticker: ledger.ticker, ...(ledger.runId ? { runId: ledger.runId } : {}) },
       text: JSON.stringify({ issue: { problem: issue.problem, quote: issue.quote ?? null, suggestion: issue.suggestion ?? null }, passage: blockText(block.html), argument: argument.slice(0, 3000), quotations: checked, sources: excerpts }),
     });

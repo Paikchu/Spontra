@@ -9,7 +9,7 @@ import { companyResearchDependencyStatements } from "../../market/shared/index.t
 import type { FrozenCompanyResearch } from "../../market/shared/contract.ts";
 import { publicResearchTools, PUBLIC_RESEARCH_GUIDE, type ResearchContextState } from "../../market/shared/index.ts";
 import { z } from "zod";
-import { modelFor } from "../../../ai/config.ts";
+import { effectiveProviderFor, modelFor, reasoningFor } from "../../../ai/config.ts";
 import { webTools, type WebToolState } from "../../../ai/compose/tools.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { handPolicy, handTool, type HandResult } from "../../../ai/pi/hand-tools.ts";
@@ -284,7 +284,7 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
       const now = new Date().toISOString();
       const headline = state.composer.blocks.find(b => b.id === "summary")?.title || state.composer.artifact.title;
       const filingModel = spec.shadow ? spec.shadowModel ?? modelFor(env, "filing") : modelFor(env, "filing");
-      const summarySource = resolveModelTarget(env, filingModel).thinkingProtocol === "openrouter" ? "openrouter" : "deepseek";
+      const summarySource = resolveModelTarget(env, filingModel, { providerId: spec.shadow ? undefined : effectiveProviderFor(env, "filing") }).thinkingProtocol === "openrouter" ? "openrouter" : "deepseek";
       const summary = filingSummary(filing, { headline, text: published.text, overallSignal: state.periodic?.reportCard?.overallSignal ?? null, highlights: state.periodic?.reportCard?.highlights ?? [], source: summarySource, ...(state.category ? { category: state.category } : {}) }, now);
       // A periodic report is also the company memory's source: the memory job is published with the report.
       const memory = profile.id === "periodic" ? await filingMemoryStatements(env, { filing, summary, sessionId: spec.sessionId, readSectionIds: state.read ?? [], material: snapshot }) : [];
@@ -447,7 +447,7 @@ export async function filingLoader(spec: FilingSpec, env: AnalysisEnv): Promise<
   ].map(ref => [`${ref.accession}:${ref.version}`, ref])).values()];
   const priorSnapshots = await Promise.all(priorRefs.filter(ref => ref.accession !== snapshot.ref.accession || ref.version !== snapshot.ref.version).map(ref => readMaterialSnapshot(env, ref)));
   return {
-    recipe: filingRecipe(env, spec, profile, snapshot, base, resumed, priorSnapshots), input: spec, effort: spec.shadow ? spec.shadowEffort ?? profile.reasoning : profile.reasoning, model: spec.shadow ? spec.shadowModel ?? modelFor(env, "filing") : modelFor(env, "filing"), ledger: { kind: "filing", ticker: spec.ticker, runId: spec.sessionId },
+    recipe: filingRecipe(env, spec, profile, snapshot, base, resumed, priorSnapshots), input: spec, effort: spec.shadow ? spec.shadowEffort ?? reasoningFor(env, "filing") : reasoningFor(env, "filing"), model: spec.shadow ? spec.shadowModel ?? modelFor(env, "filing") : modelFor(env, "filing"), ...(spec.shadow ? {} : { providerId: effectiveProviderFor(env, "filing") }), ledger: { kind: "filing", ticker: spec.ticker, runId: spec.sessionId },
     ...(spec.shadow ? { strictBudget: true as const, reserve: async () => {
       if (env.MODEL_REQUEST_GATE) {
         try { await env.MODEL_REQUEST_GATE(); return true; } catch { return false; }

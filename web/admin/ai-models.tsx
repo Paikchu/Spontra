@@ -25,15 +25,6 @@ const MODEL_LABEL: Record<AiModel, string> = {
   "deepseek-flash": "DeepSeek Flash",
   "deepseek-v4-pro": "DeepSeek V4 Pro",
 };
-const EFFORT_LABEL: Record<AiEffort, string> = {
-  off: "关闭",
-  minimal: "极低",
-  low: "低",
-  medium: "中",
-  high: "高",
-  xhigh: "很高",
-  max: "最高",
-};
 const KEY_SOURCE_LABEL: Record<AiProviderView["keySource"], string> = {
   admin: "后台配置",
   env: "环境变量",
@@ -47,7 +38,7 @@ const EFFORT_SOURCE_LABEL: Record<EffortSource, string> = {
 };
 const modelNameLabel = (model: string) => MODEL_LABEL[model as AiModel] ?? model;
 const effortsText = (efforts: readonly AiEffort[]) =>
-  efforts.length > 0 ? efforts.map((e) => EFFORT_LABEL[e]).join(" / ") : "不支持推理";
+  efforts.length > 0 ? efforts.join(" / ") : "不支持推理";
 
 type ProviderFormState = {
   mode: "add" | "edit";
@@ -294,8 +285,9 @@ export function AiModels({
 
   async function onToolModelChange(row: AiToolModelRow, value: string) {
     if (value === "__default__") {
-      const active = data?.providers.find((p) => p.id === data.activeProvider);
-      const keepEffort = row.effort && active?.supportedEfforts.includes(row.effort) ? row.effort : null;
+      const defProvider = data?.providers.find((p) => p.id === row.defaultProviderId)
+        ?? data?.providers.find((p) => p.id === data.activeProvider);
+      const keepEffort = row.effort && defProvider?.supportedEfforts.includes(row.effort) ? row.effort : null;
       await saveTool(row, { providerId: null, model: null, effort: keepEffort });
       return;
     }
@@ -303,7 +295,13 @@ export function AiModels({
     const option = data?.modelOptions.find((opt) => opt.key === value);
     if (option) {
       const keepEffort = row.effort && option.supportedEfforts.includes(row.effort) ? row.effort : null;
-      await saveTool(row, { providerId: option.providerId, model: option.modelName, effort: keepEffort });
+      const isDefaultChoice = option.providerId === row.defaultProviderId && option.modelName === row.defaultModel;
+      await saveTool(
+        row,
+        isDefaultChoice
+          ? { providerId: null, model: null, effort: keepEffort }
+          : { providerId: option.providerId, model: option.modelName, effort: keepEffort },
+      );
       return;
     }
 
@@ -346,7 +344,9 @@ export function AiModels({
     providerForm.mode === "edit" ? data?.providers.find((p) => p.id === providerForm.provider) : undefined;
 
   const toolModelValue = (row: AiToolModelRow): string => {
-    if (!row.model && !row.providerId) return "__default__";
+    if (!row.model && !row.providerId) {
+      return data?.modelOptions.find((opt) => opt.providerId === row.defaultProviderId)?.key ?? "__default__";
+    }
     if (row.providerId) {
       const exact = data?.modelOptions.find((opt) => opt.providerId === row.providerId);
       if (exact) return exact.key;
@@ -354,7 +354,7 @@ export function AiModels({
     if (row.model && data?.endpoints.some((ep) => ep.name === row.model)) {
       return `endpoint::${row.model}`;
     }
-    return "__default__";
+    return data?.modelOptions.find((opt) => opt.providerId === row.defaultProviderId)?.key ?? "__default__";
   };
 
   const refreshButton = (
@@ -374,8 +374,8 @@ export function AiModels({
   if (activeTab === "tools") {
     return (
       <section className="flex min-w-0 flex-col gap-6" role="tabpanel" aria-label="各功能模型与推理配置">
-        <header className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex flex-col gap-1">
+        <header className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
             <div className="flex items-center gap-2.5">
               <h2 className="text-base! font-semibold" id="am-tool-heading">各功能的模型与推理配置</h2>
               {data && (
@@ -388,7 +388,7 @@ export function AiModels({
               模型下拉包含已配置的所有供应商模型；推理强度下拉按所选模型预拉取到的能力列表限制可选项。
             </p>
           </div>
-          <div className="flex items-center gap-2">{refreshButton}</div>
+          <div className="flex shrink-0 items-center gap-2">{refreshButton}</div>
         </header>
 
         {error && <p className="ra-error ra-error-banner am-state mb-0!" role="alert">{error}</p>}
@@ -400,42 +400,42 @@ export function AiModels({
               <TableHeader>
                 <TableRow>
                   <TableHead scope="col">功能</TableHead>
-                  <TableHead scope="col">供应商 / 模型</TableHead>
+                  <TableHead scope="col">模型 / 供应商</TableHead>
                   <TableHead scope="col">推理强度</TableHead>
-                  <TableHead scope="col">更新时间</TableHead>
-                  <TableHead scope="col">操作</TableHead>
+                  <TableHead scope="col" className="hidden lg:table-cell">更新时间</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {data.tools.map((row) => {
                   const supportsReasoning = row.supportedEfforts.length > 0;
-                  const defaultEffortLabel = row.effectiveDefaultEffort
-                    ? EFFORT_LABEL[row.effectiveDefaultEffort]
-                    : "不支持推理";
+                  const effectiveEffortValue = row.effort ?? row.effectiveDefaultEffort ?? row.supportedEfforts[0] ?? "";
+                  const hasDefaultInOptions = data.modelOptions.some((opt) => opt.providerId === row.defaultProviderId);
                   return (
                     <TableRow key={row.tool} aria-busy={busy === row.tool}>
-                      <TableHead scope="row"><strong>{row.label}</strong></TableHead>
+                      <TableHead scope="row" className="whitespace-normal!"><strong>{row.label}</strong></TableHead>
                       <TableCell>
                         <Select
                           value={toolModelValue(row)}
                           disabled={busy === row.tool}
                           onValueChange={(value) => void onToolModelChange(row, value)}
                         >
-                          <SelectTrigger aria-label={`${row.label}的模型`} className="w-80 max-w-full">
+                          <SelectTrigger aria-label={`${row.label}的模型`} className="w-52 lg:w-64 max-w-full">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="__default__">
-                              默认 · {row.defaultProviderName}（{modelNameLabel(row.defaultModel)}）
-                            </SelectItem>
+                            {!hasDefaultInOptions && (
+                              <SelectItem value="__default__">
+                                {modelNameLabel(row.defaultModel)} · {row.defaultProviderName}
+                              </SelectItem>
+                            )}
                             {data.modelOptions.map((option: AiModelOption) => (
                               <SelectItem key={option.key} value={option.key}>
-                                {option.providerName} · {modelNameLabel(option.modelName)}
+                                {modelNameLabel(option.modelName)} · {option.providerName}
                               </SelectItem>
                             ))}
                             {data.endpoints.map((ep) => (
                               <SelectItem key={`ep:${ep.name}`} value={`endpoint::${ep.name}`}>
-                                旧接入 · {ep.name}
+                                {ep.name} · 旧接入
                               </SelectItem>
                             ))}
                           </SelectContent>
@@ -444,29 +444,28 @@ export function AiModels({
                       <TableCell>
                         {supportsReasoning ? (
                           <Select
-                            value={row.effort ?? "__default__"}
+                            value={effectiveEffortValue}
                             disabled={busy === row.tool}
                             onValueChange={(value) =>
                               void saveTool(row, {
                                 providerId: row.providerId,
                                 model: row.model,
-                                effort: value === "__default__" ? null : (value as AiEffort),
+                                effort: value === row.effectiveDefaultEffort ? null : (value as AiEffort),
                               })
                             }
                           >
-                            <SelectTrigger aria-label={`${row.label}的推理强度`} className="w-44 max-w-full">
+                            <SelectTrigger aria-label={`${row.label}的推理强度`} className="w-28 lg:w-32 max-w-full">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="__default__">默认 · {defaultEffortLabel}</SelectItem>
                               {row.supportedEfforts.map((effort) => (
-                                <SelectItem key={effort} value={effort}>{EFFORT_LABEL[effort]}</SelectItem>
+                                <SelectItem key={effort} value={effort}>{effort}</SelectItem>
                               ))}
                             </SelectContent>
                           </Select>
                         ) : (
                           <Select value="__none__" disabled>
-                            <SelectTrigger aria-label={`${row.label}的推理强度`} className="w-44 max-w-full">
+                            <SelectTrigger aria-label={`${row.label}的推理强度`} className="w-28 lg:w-32 max-w-full">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -475,20 +474,7 @@ export function AiModels({
                           </Select>
                         )}
                       </TableCell>
-                      <TableCell className="am-date">{row.updatedAt ? financialDate(row.updatedAt) : "—"}</TableCell>
-                      <TableCell>
-                        {(row.providerId || row.model || row.effort) && (
-                          <Button
-                            variant="outline"
-                            type="button"
-                            disabled={busy === row.tool}
-                            onClick={() => void saveTool(row, { providerId: null, model: null, effort: null })}
-                            aria-label={`恢复默认（${row.label}）`}
-                          >
-                            恢复默认
-                          </Button>
-                        )}
-                      </TableCell>
+                      <TableCell className="am-date hidden lg:table-cell">{row.updatedAt ? financialDate(row.updatedAt) : "—"}</TableCell>
                     </TableRow>
                   );
                 })}
@@ -834,7 +820,7 @@ export function AiModels({
                   <SelectTrigger id={thinkingId} className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {data.efforts.map((effort) => (
-                      <SelectItem key={effort} value={effort}>{EFFORT_LABEL[effort]}</SelectItem>
+                      <SelectItem key={effort} value={effort}>{effort}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -848,7 +834,7 @@ export function AiModels({
                 <li className="flex flex-wrap items-center gap-3 py-2 text-sm" key={endpoint.name}>
                   <strong>{endpoint.name}</strong>
                   <span className="break-all text-muted-foreground">{endpoint.url}</span>
-                  <span>推理强度 {EFFORT_LABEL[endpoint.thinkingLevel]}</span>
+                  <span>推理强度 {endpoint.thinkingLevel}</span>
                   <span>{endpoint.keyHint ? `密钥 …${endpoint.keyHint}` : "已保存密钥"}</span>
                   <Button
                     variant="outline"
@@ -864,6 +850,37 @@ export function AiModels({
             </ul>
           </div>
         </AdminDisclosure>
+      )}
+
+      {data && data.platformModels.length > 0 && (
+        <div className="flex flex-col gap-3 pt-2" role="region" aria-label="平台内置模型（Cloudflare Workers AI）">
+          <div className="flex flex-col gap-0.5">
+            <h3 className="text-sm font-semibold">平台内置模型（Cloudflare Workers AI）</h3>
+            <p className="text-xs text-muted-foreground">
+              由 Worker 环境绑定与向量索引维度直接决定，无需在此填写外部密钥。
+            </p>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {data.platformModels.map((item) => (
+              <div key={item.id} className="flex flex-col gap-2 rounded-md border border-border p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <strong className="text-sm font-semibold">{item.label}</strong>
+                  <span className="ra-badge" data-status={item.available ? "reviewed" : "caution"}>
+                    {item.available ? "已绑定" : "未绑定"}
+                  </span>
+                </div>
+                <dl className="grid grid-cols-[4.75rem_1fr] gap-x-2.5 gap-y-1 text-xs">
+                  <dt className="text-muted-foreground">提供方</dt>
+                  <dd>{item.provider}</dd>
+                  <dt className="text-muted-foreground">模型名</dt>
+                  <dd className="truncate font-mono font-medium" title={item.modelName}>{item.modelName}</dd>
+                  <dt className="text-muted-foreground">用途</dt>
+                  <dd className="text-muted-foreground">{item.purpose}</dd>
+                </dl>
+              </div>
+            ))}
+          </div>
+        </div>
       )}
     </section>
   );

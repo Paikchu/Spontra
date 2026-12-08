@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AI_EFFORTS } from "../../../ai/models.ts";
 import {
   CAPITAL_FLOW_CHART_TYPES,
   CAPITAL_FLOW_PILLARS,
@@ -70,7 +71,8 @@ export const capitalFlowTriggerRunSchema = z.object({
   reportId: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/).default("capital-flow-global"),
   asOf: z.string().datetime({ offset: true }).optional(),
   language: z.enum(["zh-CN", "en"]).default("zh-CN"),
-  model: z.string().min(1).max(80).default("deepseek-v4-pro"),
-  effort: z.enum(["high", "max"]).default("high"),
+  model: z.string().min(1).max(80).optional(),
+  effort: z.enum(AI_EFFORTS).optional(),
+  providerId: z.string().min(1).max(64).optional(),
   question: z.string().min(10).max(12000).optional(),
 });

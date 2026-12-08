@@ -6,7 +6,8 @@ import type { AnalysisEnv } from "../../operations.ts";
 import { materialDigest } from "./store.ts";
 import { verifyMaterialHtmlCoverage } from "./coverage.ts";
 
-const VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it";
+export const MATERIAL_VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it";
+const VISION_MODEL = MATERIAL_VISION_MODEL;
 const PDF_PAGE_VERSION = "pdf-pages.v1";
 const nullableString = z.string().nullable().optional().transform(value => value ?? "");
 const rowSchema = z.object({ label: nullableString, cells: z.array(nullableString) });

@@ -1,4 +1,4 @@
-import { modelFor, reasoningFor } from "../../../../ai/config.ts";
+import { effectiveProviderFor, modelFor, reasoningFor } from "../../../../ai/config.ts";
 import { resolveModelTarget } from "../../../../ai/providers/index.ts";
 import type { BusinessTree, BusinessTreeResponse } from "../tree-contract.ts";
 import type { PublicBusinessFlow } from "../../../../foundation/financials/business-flow-contract.ts";
@@ -88,7 +88,7 @@ export async function treeLoader(spec: TreeSpec, env: AnalysisEnv): Promise<PiLo
     stage: (_name, work) => work(), scope: { scope: `spontra:business-tree:${spec.ticker}`, maxAgeMs: 7 * 24 * 60 * 60_000 },
     business: spec.business, index: spec.index, others: spec.others, single: spec.single,
   };
-  return { recipe: treeRecipe(spec, ctx), input: spec, model: modelFor(env, "tree"), effort: reasoningFor(env, "tree"),
+  return { recipe: treeRecipe(spec, ctx), input: spec, providerId: effectiveProviderFor(env, "tree"), model: modelFor(env, "tree"), effort: reasoningFor(env, "tree"),
     ledger: { kind: "tree", ticker: spec.ticker, ...(spec.runId ? { runId: spec.runId } : {}) } };
 }
 
@@ -97,7 +97,8 @@ export async function executeBusinessTreeWorkflow(params: BusinessTreeParams, st
   // The `tree` feature's companies after the admin's switches (company-policy.ts).
   if (!featureTickersFor(env, "tree").includes(params.ticker) || env.BUSINESS_TREE_ENABLED === "false") return { status: "superseded" };
   const modelVersion = modelFor(env, "tree");
-  const tuning = { reasoning: reasoningFor(env, "tree"), ticker: params.ticker, runId };
+  const providerId = effectiveProviderFor(env, "tree");
+  const tuning = { providerId, reasoning: reasoningFor(env, "tree"), ticker: params.ticker, runId };
   const now = await step.do("tree-time", async () => new Date().toISOString());
   const input = await step.do("tree-input", () => readInput(env, params.ticker));
   // The business list changed after scheduling; the next sweep starts a run for the new list.
@@ -139,7 +140,7 @@ export async function executeBusinessTreeWorkflow(params: BusinessTreeParams, st
               phase: stage,
               kind: "aux-model",
               model: modelVersion,
-              provider: resolveModelTarget(env, modelVersion).providerId,
+              provider: resolveModelTarget(env, modelVersion, { providerId }).providerId,
               effort: tuning.reasoning,
               startedAt,
               endedAt: new Date().toISOString(),

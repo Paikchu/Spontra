@@ -36,7 +36,7 @@ export {
 } from "./classification/index.ts";
 export { BUSINESS_TAGS_VERSION, PEER_MATCH_VERSION } from "./tags-runtime.ts";
 export { tagsCacheKey, tagsPlan, tagsSkipReason } from "./tags/input.ts";
-export { matchCompany } from "./tags/match.ts";
+export { matchCompany, EMBEDDING_MODEL } from "./tags/match.ts";
 export { executeBusinessTagsWorkflow, type BusinessTagsParams } from "./tags/workflow.ts";
 export { GUIDE_RULE_VERSION, generateBusinessGuide } from "./guide/generate.ts";
 export { PEERS_VERSION, publishPeers } from "./peers/projection.ts";

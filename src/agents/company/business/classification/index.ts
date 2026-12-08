@@ -2,7 +2,7 @@ import { INDUSTRY_CATEGORIES, type IndustryCategory, type BusinessLink, type Bus
 import type { MaterialRef } from "../../../../foundation/filing-material/contract.ts";
 import { checkLinks, BUSINESS_CLASSIFICATION_VERSION, readReviews, settleLinks, businessSourceKey, type LinkDraft, type LinkFlowNode, type LinkReview, type SettledLink } from "../classification-runtime.ts";
 import { contentHash } from "../../../../lib/content-hash.ts";
-import { modelFor, reasoningFor } from "../../../../ai/config.ts";
+import { effectiveProviderFor, modelFor, reasoningFor } from "../../../../ai/config.ts";
 import { issuerNames } from "../tree-runtime.ts";
 import { companyName } from "../../../../lib/catalog/issuer-directory.ts";
 import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
@@ -62,7 +62,7 @@ export async function proposeLinks(env: AnalysisEnv, ticker: string, input: NonN
   const raw = await callWorkerSecModel(env, fetcher, "business-classification", SYSTEM, {
     company: issuerNames(await companyName(env.DB!, ticker) ?? ticker)[0], ticker, flow: input.flow, categories: INDUSTRY_CATEGORIES,
     sources: evidence.map(source => ({ id: source.id, title: source.title, path: source.path, text: source.text.slice(0, 3500) })),
-  }, modelFor(env, "business-classification"), 5 * 60_000, { reasoning: reasoningFor(env, "business-classification"), ticker, kind: "business-classification" });
+  }, modelFor(env, "business-classification"), 5 * 60_000, { providerId: effectiveProviderFor(env, "business-classification"), reasoning: reasoningFor(env, "business-classification"), ticker, kind: "business-classification" });
   return { ...checkLinks(raw, ticker, input.flow, new Map(evidence.map(item => [item.id, { text: `${item.path.join(" ")} ${item.text}`, source: item.source }]))), fingerprint: input.fingerprint };
 }
 
@@ -74,7 +74,7 @@ export async function reviewLinks(env: AnalysisEnv, ticker: string, drafts: Link
     company: issuerNames(await companyName(env.DB!, ticker) ?? ticker)[0], ticker, categories: INDUSTRY_CATEGORIES,
     businesses: drafts.map(draft => ({ key: draft.businessKey, name: draft.name, onBusinessMap: !!draft.flowNodeId,
       sources: draft.sources.map(source => { const item = evidence.get(businessSourceKey(source))!; return { id: item.id, path: item.path, text: item.text.slice(0, 3500) }; }) })),
-  }, modelFor(env, "business-classification-review"), 5 * 60_000, { reasoning: reasoningFor(env, "business-classification-review"), ticker, kind: "business-classification-review" });
+  }, modelFor(env, "business-classification-review"), 5 * 60_000, { providerId: effectiveProviderFor(env, "business-classification-review"), reasoning: reasoningFor(env, "business-classification-review"), ticker, kind: "business-classification-review" });
   return Object.fromEntries(readReviews(raw, drafts));
 }
 

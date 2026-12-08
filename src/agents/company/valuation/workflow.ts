@@ -4,7 +4,7 @@ import { PUBLIC_RESEARCH_GUIDE } from "../../market/shared/index.ts";
 import { readLatestMacroValuationPack } from "../../market/macro/index.ts";
 import { valuationPublicResearchTools, valuationPublicResearchGate, valuationPublicDependencies } from "./public-research.ts";
 import { z } from "zod";
-import { modelFor, reasoningFor } from "../../../ai/config.ts";
+import { effectiveProviderFor, modelFor, reasoningFor } from "../../../ai/config.ts";
 import type { Recipe, TurnRecord } from "../../../lib/recipe.ts";
 import type { PiLoaded } from "../../../ai/pi/host.ts";
 import { runRecipeSession } from "../../../ai/pi/runs.ts";
@@ -427,7 +427,7 @@ export async function valuationLoader(spec: ValuationSpec, env: AnalysisEnv): Pr
   };
   const store = new ValuationStore(requireDb(env), env);
   return {
-    recipe, input: "", model: modelFor(env, loop.tool), effort: reasoningFor(env, loop.tool),
+    recipe, input: "", providerId: effectiveProviderFor(env, loop.tool), model: modelFor(env, loop.tool), effort: reasoningFor(env, loop.tool),
     ledger: { kind: loop.tool, ticker: start.input.ticker, ...(spec.runId ? { runId: spec.runId } : {}) },
     // Switched off or re-requested while the run was working: the loop ends after the round in flight.
     reserve: async state => {
@@ -496,7 +496,7 @@ async function redTeam(env: AnalysisEnv, step: WorkflowStepLike, state: Valuatio
   };
   const system = `You are the counter-evidence reviewer of a valuation. From the base case (including segment paths, SOTP adjustments, and share/interest paths when present), the normal fair-value bounds (when supplied), the price-implied path/frontier, peer quality spread, and the registered evidence only, name the two assumptions most likely to be wrong and what in the evidence argues against them. Keep each factor a concise complete phrase under 120 characters, and each why complete grammatical sentences under 650 characters (no trailing fragments) citing registered evidence ids. Check that the normal bounds describe evidenced ordinary operations and are not renamed stress cases or an arbitrary percentage. Reply as JSON: {"weakestAssumptions":[{"factor":"...","why":"...","evidenceIds":["e..."]}],"decisiveCounterEvidence":false,"counterEvidenceIds":["e..."]}. decisiveCounterEvidence is true only when a registered passage contradicts the long-term thesis or the normal operating assumptions and nothing in the rationales or priorResolution answers it. Cite only ids from the evidence list.`;
   const reply = await step.do(stepName, async () => {
-    try { return await callWorkerSecModel(env, fetcher, stepName, system, payload, modelFor(env, "valuation"), MODEL_BUDGET_MS, { reasoning: reasoningFor(env, "valuation"), ticker: state.input.ticker, runId, kind: "valuation" }); }
+    try { return await callWorkerSecModel(env, fetcher, stepName, system, payload, modelFor(env, "valuation"), MODEL_BUDGET_MS, { providerId: effectiveProviderFor(env, "valuation"), reasoning: reasoningFor(env, "valuation"), ticker: state.input.ticker, runId, kind: "valuation" }); }
     catch (error) { if (error instanceof SecModelOutputError) return null; throw error; }
   });
   if (!reply) return null;

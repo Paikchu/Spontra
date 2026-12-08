@@ -89,6 +89,15 @@ export type AiToolModelUpdate = {
 export type AiEndpoint = { name: string; url: string; thinkingLevel: AiEffort; keyHint: string; updatedAt: string };
 export type AiEndpointInput = { name: string; url: string; apiKey: string; thinkingLevel: AiEffort };
 
+export type AiPlatformModel = {
+  id: string;
+  label: string;
+  provider: string;
+  modelName: string;
+  purpose: string;
+  available: boolean;
+};
+
 export type AiModelSettings = {
   maxProviders: number;
   activeProvider: string;
@@ -98,4 +107,5 @@ export type AiModelSettings = {
   models: string[];
   efforts: readonly AiEffort[];
   endpoints: AiEndpoint[];
+  platformModels: AiPlatformModel[];
 };

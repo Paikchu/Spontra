@@ -3,6 +3,7 @@ import { listEndpoints, readEndpoints } from "./pi/endpoints.ts";
 import {
   activeProvider,
   clampEffortToSupported,
+  isOfficialOpenAiUrl,
   isValidModelId,
   isValidProviderId,
   knownModelChoices,
@@ -10,13 +11,14 @@ import {
   resolveModelTarget,
   resolveProviders,
   type ProviderEnv,
+  type ResolvedProviderConfig,
 } from "./providers/index.ts";
 export type ReasoningEffort = AiEffort;
 
 /**
- * Every AI tool, how hard it thinks by default, and which deployment model it defaults to: `analysis`
- * for extraction, `reasoning` for planning, review and writing. The admin's model settings
- * (`ai_tool_settings`) override provider/model/effort per tool. A tool not listed here is not an AI tool.
+ * Every AI tool, how hard it thinks by default, and which deployment role it defaults to: `analysis`
+ * for extraction, `reasoning` for planning/research/writing, `review` for independent OpenAI judge
+ * workflows. The admin's model settings (`ai_tool_settings`) override provider/model/effort per tool.
  */
 export const AI_TOOLS = {
   /** Business-map proposals for the cross-company category of each disclosed business. */
@@ -27,9 +29,8 @@ export const AI_TOOLS = {
   "business-tags": { label: "业务标签", reasoning: "high", model: "reasoning" },
   /** The independent check that each business tag is supported by the passages it cites. */
   "business-tags-review": { label: "业务标签复核", reasoning: "high", model: "reasoning" },
-  "sec-analysis": { label: "财报摘要", reasoning: "high", model: "analysis" },
   memory: { label: "公司记忆", reasoning: "high", model: "analysis" },
-  explainer: { label: "业务解读", reasoning: "high", model: "reasoning" },
+  explainer: { label: "业务解读（含业务指南）", reasoning: "high", model: "reasoning" },
   tree: { label: "业务脑图", reasoning: "high", model: "reasoning" },
   /** The valuation research loop: reads filings and registers evidence; the harness scores nothing it cannot cite. */
   "valuation-research": { label: "估值研究", reasoning: "medium", model: "reasoning" },
@@ -39,8 +40,6 @@ export const AI_TOOLS = {
   filing: { label: "文件分析", reasoning: "high", model: "reasoning" },
   /** Classifying incoming disclosures/news/events into living topics (attach_earnings / attach_event / create_event / ignore). */
   "topic-router": { label: "主题路由", reasoning: "low", model: "analysis" },
-  /** The reading pass of a periodic report: every passage read once against the checklist, for notes and leads (filing-analysis/pack.ts). */
-  "filing-read": { label: "文件精读", reasoning: "medium", model: "reasoning" },
   /** Which statement line is pretax income and which come after taxes; the harness checks the arithmetic. */
   presentation: { label: "报表结构", reasoning: "low", model: "reasoning" },
   /** Where each published line sits in a new filing's tables and which period it reports; the harness reads and reconciles the amounts. */
@@ -49,9 +48,19 @@ export const AI_TOOLS = {
   translate: { label: "中文翻译", reasoning: "low", model: "analysis" },
   /** Analysis artifacts: each block checked against the sources it cites (artifact/review.ts). */
   "artifact-review": { label: "产物证据复核", reasoning: "medium", model: "reasoning" },
-  /** The stage: one reader's turn, reading stored data and laying out a scene. */
-  stage: { label: "舞台对话", reasoning: "low", model: "analysis" },
-} as const satisfies Record<string, { label: string; reasoning: ReasoningEffort; model: "analysis" | "reasoning" }>;
+  /** Independent rendered-screenshot visual review of published HTML artifacts (artifact/qa.ts). */
+  "artifact-visual": { label: "产物视觉审查", reasoning: "medium", model: "review" },
+  /** Independent arbiter rulings when a composer contests a content or visual review issue. */
+  "artifact-arbiter": { label: "产物争议仲裁", reasoning: "high", model: "review" },
+  /** Independent review of follow-up questions handed off from earnings releases (earnings-handoff.ts). */
+  "filing-handoff-review": { label: "财报跟进审核", reasoning: "medium", model: "review" },
+  /** Macro & valuation-anchor public research runs (market/macro). */
+  macro: { label: "宏观研判", reasoning: "high", model: "reasoning" },
+  /** Industry value-chain & sector public research runs (market/industry). */
+  industry: { label: "行业研判", reasoning: "high", model: "reasoning" },
+  /** Global liquidity & capital-flow public research runs (market/capital-flow). */
+  "capital-flow": { label: "资金面研判", reasoning: "high", model: "reasoning" },
+} as const satisfies Record<string, { label: string; reasoning: ReasoningEffort; model: "analysis" | "reasoning" | "review" }>;
 export type AiTool = keyof typeof AI_TOOLS;
 export const AI_TOOL_NAMES = Object.keys(AI_TOOLS) as AiTool[];
 
@@ -81,10 +90,21 @@ export function aiToolSetting(env: SettingsEnv, tool: AiTool): AiToolSetting {
   } catch { return {}; }
 }
 
-/** The deployment's or active provider's default model for a tool, before the admin's per-tool choice. */
+/** The default provider for a tool (`review` tools prefer the configured OpenAI provider when available). */
+export function defaultProviderFor(env: ModelEnv, tool: AiTool): ResolvedProviderConfig {
+  if (AI_TOOLS[tool].model === "review") {
+    const { providers } = resolveProviders(env);
+    const openAi = providers.find((p) => p.id === "openai" || isOfficialOpenAiUrl(p.baseUrl));
+    if (openAi) return openAi;
+  }
+  return activeProvider(env);
+}
+
+/** The deployment's or default provider's model for a tool, before the admin's per-tool choice. */
 export function defaultModelFor(env: ModelEnv, tool: AiTool): string {
-  const active = activeProvider(env);
-  return AI_TOOLS[tool].model === "reasoning" ? active.defaultReasoningModel : active.defaultAnalysisModel;
+  const defProvider = defaultProviderFor(env, tool);
+  if (AI_TOOLS[tool].model === "review") return defProvider.modelName;
+  return AI_TOOLS[tool].model === "reasoning" ? defProvider.defaultReasoningModel : defProvider.defaultAnalysisModel;
 }
 
 /** The explicit provider id chosen for a tool, if any. */
@@ -92,7 +112,12 @@ export function toolProviderFor(env: SettingsEnv, tool: AiTool): string | undefi
   return aiToolSetting(env, tool).providerId;
 }
 
-/** The model a tool runs on: the admin's choice, else the active provider's default. */
+/** The effective provider id a tool runs on: admin's explicit choice, else the tool's default provider. */
+export function effectiveProviderFor(env: SettingsEnv, tool: AiTool): string {
+  return toolProviderFor(env, tool) ?? defaultProviderFor(env, tool).id;
+}
+
+/** The model a tool runs on: the admin's choice, else the tool's default provider model. */
 export function modelFor(env: ModelEnv & SettingsEnv, tool: AiTool): string {
   const setting = aiToolSetting(env, tool);
   if (setting.providerId) {
@@ -117,7 +142,7 @@ export function defaultReasoningFor(env: SettingsEnv, tool: AiTool): ReasoningEf
 export function reasoningFor(env: SettingsEnv, tool: AiTool): ReasoningEffort {
   const setting = aiToolSetting(env, tool);
   const model = modelFor(env, tool);
-  const target = resolveModelTarget(env, model, { providerId: setting.providerId });
+  const target = resolveModelTarget(env, model, { providerId: effectiveProviderFor(env, tool) });
   const baseEffort = setting.effort ?? defaultReasoningFor(env, tool);
   if (!target.supportedEfforts.length) return "off";
   return clampEffortToSupported(baseEffort, target.supportedEfforts) ?? target.defaultEffort ?? baseEffort;
@@ -149,15 +174,18 @@ export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Databas
 
   for (const row of rows?.results ?? []) {
     if (!(row.tool in AI_TOOLS)) continue;
+    const tool = row.tool as AiTool;
     const provider = row.provider_id ? providerById.get(row.provider_id) : undefined;
     const resolvedModel = provider
       ? provider.modelName
       : row.model && (names.has(row.model) || (row.model.includes("/") && isValidModelId(row.model)))
         ? row.model
         : undefined;
-    const target = resolvedModel
-      ? resolveModelTarget(withProviders, resolvedModel, { providerId: provider?.id, endpoints, storedProviders: providers })
-      : null;
+    const target = resolveModelTarget(withProviders, resolvedModel ?? defaultModelFor(withProviders, tool), {
+      providerId: provider?.id ?? defaultProviderFor(withProviders, tool).id,
+      endpoints,
+      storedProviders: providers,
+    });
     const effortAllowed = Boolean(
       isEffort(row.effort) &&
       (!target || target.supportedEfforts.includes(row.effort)),

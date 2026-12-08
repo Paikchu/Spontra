@@ -23,7 +23,7 @@ function readyResponse(env: AnalysisEnv): Response {
   const checks = {
     analysisStore: Boolean(env.DB),
     // Generation needs a model; reads never do, which is why this is not part of `ready`.
-    modelConfigured: Boolean(env.DEEPSEEK_API_KEY || env.OPENROUTER_API_KEY),
+    modelConfigured: Boolean(env.DEEPSEEK_API_KEY || env.OPENROUTER_API_KEY || env.OPENAI_API_KEY),
   };
   // Readiness is about the map's read path. A missing model key leaves published data readable
   // and must not fail the probe.

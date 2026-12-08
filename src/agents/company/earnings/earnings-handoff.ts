@@ -132,6 +132,7 @@ export async function reviewReleaseQuestions(
   }
   const answer = questionReview.parse(
     await judge(env, {
+      tool: "filing-handoff-review",
       stage: "filing-earnings-questions",
       system: reviewPrompt,
       text: JSON.stringify({ period, proposals, sources: Object.fromEntries(originals) }),

@@ -365,7 +365,7 @@ export async function executeFilingOperatorCompletion(params:{runId:string},cont
           await live();await assertBase(env,current);await assertFrozenResearch(env,current,work);
           if(published.degraded.length)throw new Error("An operator shadow cannot use degraded content");
           await saveFilingImpact(env,{spec:current.spec,version:published.version,hash:published.hash,work:{material:current.spec.material,periodic:work.periodic,web:work.web,read:work.read??[]}});
-          pending={spec:current.spec,...published,validatedAt:new Date().toISOString(),researchUses:work.researchUses??[],work:{material:current.spec.material,periodic:work.periodic,web:work.web,read:work.read??[]},operator:{...current.spec.operatorCompletion,reviewModels:{content:modelFor(env,"artifact-review"),semantic:env.OPENAI_REVIEW_MODEL??null,visual:env.OPENAI_REVIEW_MODEL??null}}};
+          pending={spec:current.spec,...published,validatedAt:new Date().toISOString(),researchUses:work.researchUses??[],work:{material:current.spec.material,periodic:work.periodic,web:work.web,read:work.read??[]},operator:{...current.spec.operatorCompletion,reviewModels:{content:modelFor(env,"artifact-review"),semantic:modelFor(env,"artifact-review"),visual:modelFor(env,"artifact-visual")}}};
         });
         let result:ComposerPhaseResult;
         if(name==="corrections"){

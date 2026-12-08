@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { modelFor } from "../../../ai/config.ts";
+import { effectiveProviderFor, modelFor, reasoningFor } from "../../../ai/config.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../operations.ts";
 import { normalizeTicker } from "../../../foundation/financials/runtime/policy.ts";
 import { blockText } from "../../../foundation/publishing/artifact/document.ts";
@@ -127,7 +127,7 @@ export async function extractReportCardForPublishedDocument(
       payload,
       model,
       120_000,
-      { reasoning: "medium", ticker: input.ticker, runId: `backfill-card:${input.ticker}:${input.accessionNumber}`, kind: "filing" },
+      { providerId: effectiveProviderFor(env, "filing"), reasoning: reasoningFor(env, "filing"), ticker: input.ticker, runId: `backfill-card:${input.ticker}:${input.accessionNumber}`, kind: "filing" },
     );
     const checked = validateReportCardPayload(raw, allowed);
     if (checked.ok) return checked.card;

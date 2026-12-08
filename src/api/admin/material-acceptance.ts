@@ -22,6 +22,7 @@ import { recheckFiling } from "../../agents/company/earnings/recheck.ts";
 import { handleMapRead } from "../../interface/index.ts";
 import { TASK_IMPLEMENTATIONS } from "../../pipeline/tasks.ts";
 import { hasConfiguredLlmProvider } from "../../ai/providers/index.ts";
+import { judgeConfigured } from "../../foundation/publishing/artifact/openai.ts";
 import type { AiUsageRow } from "../../ai/runs/usage.ts";
 
 type Env = AnalysisEnv & { TASK_RUNS?: Cloudflare.Env["TASK_RUNS"]; ACCEPTANCE_STORAGE_MODE?: "isolated" | "production" };
@@ -246,7 +247,7 @@ async function exported(env: Env, run: Run, entry: Entry) {
 export async function handleMaterialAcceptance(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   try {
-    if (url.pathname === "/acceptance/health") return json({ service: "SEC material acceptance", storage: env.ACCEPTANCE_STORAGE_MODE ?? "production", modelConfigured: hasConfiguredLlmProvider(env), judgeConfigured: !!env.OPENAI_API_KEY && !!env.OPENAI_REVIEW_MODEL, browserConfigured: !!env.BROWSER, aiConfigured: !!env.AI });
+    if (url.pathname === "/acceptance/health") return json({ service: "SEC material acceptance", storage: env.ACCEPTANCE_STORAGE_MODE ?? "production", modelConfigured: hasConfiguredLlmProvider(env), judgeConfigured: judgeConfigured(env), browserConfigured: !!env.BROWSER, aiConfigured: !!env.AI });
     if (url.pathname === "/acceptance/retire-runs" && request.method === "POST") {
       const { names } = z.object({ names: z.array(z.string().min(1)) }).parse(await request.json());
       if (!env.TASK_RUNS) throw new Error("TaskRunner binding is unavailable");
