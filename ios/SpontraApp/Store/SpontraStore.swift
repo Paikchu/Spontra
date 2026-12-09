@@ -149,8 +149,15 @@ final class SpontraStore {
     var isLoadingPortfolio: Bool = false
     var isDiagnosingPortfolio: Bool = false
     var portfolioError: String?
+    private var inFlightPortfolioTask: Task<Void, Never>?
+    private var inFlightPortfolioDiagnosisId: String?
+    private var portfolioLoadedAt: Date?
+    private var portfolioRequestToken: Int = 0
+    private let portfolioRefreshTTL: TimeInterval = 60
+    private let portfolioEmptyRefreshTTL: TimeInterval = 15
     #if DEBUG
     var debugPortfolioDashboard: PortfolioDashboardDTO?
+    var hasHandledLaunchArticle: Bool = false
     #endif
 
     var displayPortfolioDashboard: PortfolioDashboardDTO? {
@@ -563,27 +570,100 @@ final class SpontraStore {
         }
     }
 
+    func clearPortfolioState() {
+        inFlightPortfolioTask?.cancel()
+        inFlightPortfolioTask = nil
+        inFlightPortfolioDiagnosisId = nil
+        portfolioRequestToken += 1
+        isLoadingPortfolio = false
+        portfolioDashboard = nil
+        portfolioError = nil
+        portfolioLoadedAt = nil
+    }
+
+    func handleAccountSignInChanged(_ signedIn: Bool) {
+        if !signedIn {
+            clearPortfolioState()
+        } else if activeDestination == .portfolio || activeDestination == .home {
+            Task { await loadPortfolio(force: true) }
+        }
+    }
+
+    func handleSceneDidBecomeActive() async {
+        async let reloadAccount: Void = account.reload()
+        async let refreshPortfolio: Void = refreshPortfolioIfVisible()
+        _ = await (reloadAccount, refreshPortfolio)
+    }
+
+    private func refreshPortfolioIfVisible() async {
+        guard account.isSignedIn,
+              activeDestination == .portfolio || activeDestination == .home else {
+            return
+        }
+        await loadPortfolio(force: false)
+    }
+
     func loadPortfolio(force: Bool = false, diagnosisId: String? = nil) async {
         guard !isPortfolioPreviewActive else { return }
         guard account.isSignedIn else {
-            portfolioDashboard = nil
-            portfolioError = nil
+            clearPortfolioState()
             return
         }
-        if isLoadingPortfolio { return }
-        if !force, diagnosisId == nil, portfolioDashboard != nil { return }
+
+        if let existing = inFlightPortfolioTask {
+            if diagnosisId == inFlightPortfolioDiagnosisId || (!force && diagnosisId == nil) {
+                await existing.value
+                return
+            }
+            existing.cancel()
+        }
+
+        if !force,
+           diagnosisId == nil,
+           let existing = portfolioDashboard,
+           let loadedAt = portfolioLoadedAt {
+            let ttl = existing.accounts.isEmpty ? portfolioEmptyRefreshTTL : portfolioRefreshTTL
+            if Date().timeIntervalSince(loadedAt) < ttl {
+                return
+            }
+        }
+
+        portfolioRequestToken += 1
+        let token = portfolioRequestToken
         isLoadingPortfolio = true
         portfolioError = nil
-        defer { isLoadingPortfolio = false }
-        do {
-            portfolioDashboard = try await account.fetchPortfolio(diagnosisId: diagnosisId)
-        } catch is CancellationError {
-            return
-        } catch let error as URLError where error.code == .cancelled {
-            return
-        } catch {
-            portfolioError = error.localizedDescription
+        inFlightPortfolioDiagnosisId = diagnosisId
+
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.portfolioRequestToken == token {
+                    self.isLoadingPortfolio = false
+                    self.inFlightPortfolioTask = nil
+                    self.inFlightPortfolioDiagnosisId = nil
+                }
+            }
+            do {
+                let dashboard = try await self.account.fetchPortfolio(diagnosisId: diagnosisId)
+                guard self.portfolioRequestToken == token, self.account.isSignedIn else { return }
+                self.portfolioDashboard = dashboard
+                self.portfolioLoadedAt = Date()
+                self.portfolioError = nil
+            } catch is CancellationError {
+                return
+            } catch let error as URLError where error.code == .cancelled {
+                return
+            } catch {
+                guard self.portfolioRequestToken == token else { return }
+                if !self.account.isSignedIn {
+                    self.clearPortfolioState()
+                } else {
+                    self.portfolioError = error.localizedDescription
+                }
+            }
         }
+        inFlightPortfolioTask = task
+        await task.value
     }
 
     func diagnosePortfolio() async {
@@ -611,6 +691,7 @@ final class SpontraStore {
                     diagnosisHistory: result.diagnosisHistory,
                     marketContext: existing.marketContext
                 )
+                portfolioLoadedAt = Date()
             } else {
                 await loadPortfolio(force: true)
             }

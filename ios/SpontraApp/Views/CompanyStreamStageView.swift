@@ -208,25 +208,31 @@ struct CompanyStreamStageView: View {
     }
 
     private func openArticleIfRequested() {
-        guard selectedItem == nil && selectedEarningsItem == nil else { return }
+        #if DEBUG
+        guard !store.hasHandledLaunchArticle,
+              selectedItem == nil && selectedEarningsItem == nil else { return }
         let args = ProcessInfo.processInfo.arguments
         let allItems = store.currentStreamBlocks.flatMap(\.items)
         if let idx = args.firstIndex(of: "-openAccession"), idx + 1 < args.count {
             let target = args[idx + 1]
             if let match = allItems.first(where: { $0.accessionNumber == target }) {
+                store.hasHandledLaunchArticle = true
                 selectItem(match)
             }
             return
         }
         if args.contains("-openFirstEarnings"),
            let first = allItems.first(where: { $0.kind == .earningsReport }) {
+            store.hasHandledLaunchArticle = true
             selectItem(first)
             return
         }
         if args.contains("-openFirstArticle"),
            let first = allItems.first(where: { $0.accessionNumber != nil }) {
+            store.hasHandledLaunchArticle = true
             selectItem(first)
         }
+        #endif
     }
 
     private func earningsReportRow(_ item: CompanyStreamItem) -> some View {
@@ -417,12 +423,6 @@ struct CompanyStreamStageView: View {
     }
 }
 
-private enum EarningsDetailTab: String, CaseIterable, Identifiable {
-    case report = "分析报告"
-    case statements = "财务报表"
-    var id: Self { self }
-}
-
 struct EarningsReportFullScreenView: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -432,19 +432,8 @@ struct EarningsReportFullScreenView: View {
     let item: CompanyStreamItem
     let initialDetail: FilingDetailAPIResponse?
 
-    @State private var activeTab: EarningsDetailTab = .report
     @State private var detail: FilingDetailAPIResponse?
     @State private var isLoadingArticle = false
-
-    @State private var flowResponse: CompanyFlowAPIResponse?
-    @State private var capitalResponse: CapitalAPIResponse?
-    @State private var revenueSegments: [String: [StatementRevenueSegment]] = [:]
-    @State private var isLoadingStatements = true
-    @State private var statementsAttempt = 0
-    @State private var statement: CompanyStatement = .profit
-    @State private var selectedPeriodEnd: String?
-    @State private var fallbackToLatest = false
-    @State private var showImpactSheet = false
 
     init(
         ticker: String,
@@ -457,14 +446,6 @@ struct EarningsReportFullScreenView: View {
         _detail = State(initialValue: initialDetail)
     }
 
-    private var resolvedPeriodTarget: StatementPeriodTarget {
-        StatementPeriodTarget(
-            periodEnd: item.periodEnd ?? detail?.filing?.reportBundle?.periodEnd,
-            fiscalYear: item.fiscalYear,
-            fiscalQuarter: item.fiscalQuarter
-        )
-    }
-
     var body: some View {
         NavigationStack {
             ZStack {
@@ -475,26 +456,10 @@ struct EarningsReportFullScreenView: View {
                     detail: detail,
                     isLoadingArticle: isLoadingArticle,
                     topPadding: 14,
-                    bodyFontSize: min(max(articleBodySize, 15), 28)
+                    bodyFontSize: min(max(articleBodySize, 15), 28),
+                    showMetaLine: false,
+                    showSources: false
                 )
-                .opacity(activeTab == .report ? 1 : 0)
-                .allowsHitTesting(activeTab == .report)
-                .accessibilityHidden(activeTab != .report)
-
-                if activeTab == .statements {
-                    EarningsStatementsView(
-                        periodTarget: resolvedPeriodTarget,
-                        periodHeading: item.quarterHeading,
-                        flowResponse: flowResponse,
-                        capitalResponse: capitalResponse,
-                        revenueSegments: revenueSegments,
-                        isLoading: isLoadingStatements,
-                        statement: $statement,
-                        selectedPeriodEnd: $selectedPeriodEnd,
-                        fallbackToLatest: $fallbackToLatest,
-                        onRetry: { statementsAttempt += 1 }
-                    )
-                }
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -519,66 +484,29 @@ struct EarningsReportFullScreenView: View {
                 }
 
                 ToolbarItem(placement: .principal) {
-                    Picker("详情视图", selection: $activeTab) {
-                        ForEach(EarningsDetailTab.allCases) { tab in
-                            Text(tab.rawValue).tag(tab)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(maxWidth: 220)
-                    .sensoryFeedback(.selection, trigger: activeTab)
-                }
+                    HStack(spacing: 8) {
+                        CompanyLogoView(ticker: ticker, size: 24, cornerRadius: 7)
 
-                if activeTab == .report,
-                   let artifact = detail?.artifact,
-                   let chains = artifact.filingImpact?.chains,
-                   !chains.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            DesignTokens.selectionTick()
-                            showImpactSheet = true
-                        } label: {
-                            Text("传导链 \(chains.count)")
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .frame(minHeight: 32)
-                                .background(DesignTokens.Colors.surfaceRaised, in: Capsule())
-                                .overlay(Capsule().strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1))
+                        Text(ticker.uppercased())
+                            .font(.subheadline.weight(.bold).monospacedDigit())
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .lineLimit(1)
+
+                        if !item.quarterHeading.isEmpty {
+                            Text(item.quarterHeading)
+                                .font(.caption.weight(.medium).monospacedDigit())
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(DesignTokens.Colors.elevated, in: Capsule())
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                         }
-                        .accessibilityLabel("查看 \(chains.count) 条投资传导链")
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(ticker.uppercased()) \(item.quarterHeading)")
                 }
             }
-            .sheet(isPresented: $showImpactSheet) {
-                if let artifact = detail?.artifact,
-                   let chains = artifact.filingImpact?.chains,
-                   !chains.isEmpty {
-                    FilingImpactChainsSheet(artifact: artifact, chains: chains)
-                        .presentationDetents([.medium, .large])
-                        .presentationDragIndicator(.visible)
-                        .presentationBackground(DesignTokens.Colors.surfaceRaised)
-                }
-            }
-        }
-        .onAppear {
-            #if DEBUG
-            let args = ProcessInfo.processInfo.arguments
-            if let idx = args.firstIndex(of: "-detailTab"), idx + 1 < args.count,
-               args[idx + 1] == "statements" {
-                activeTab = .statements
-            }
-            if let idx = args.firstIndex(of: "-statement"), idx + 1 < args.count {
-                switch args[idx + 1] {
-                case "profit": statement = .profit
-                case "cash": statement = .cash
-                case "balance": statement = .balance
-                default: break
-                }
-            }
-            #endif
         }
         .task(id: item.id) {
             detail = initialDetail
@@ -596,25 +524,6 @@ struct EarningsReportFullScreenView: View {
             }
             isLoadingArticle = false
         }
-        .task(id: "\(ticker)-\(item.id)-\(statementsAttempt)") {
-            await loadStatements()
-        }
-    }
-
-    private func loadStatements() async {
-        isLoadingStatements = true
-        async let flowTask = try? SpontraAPIClient.shared.fetchCompanyFlow(ticker: ticker)
-        async let capitalTask = try? SpontraAPIClient.shared.fetchCapitalStructure(ticker: ticker)
-
-        let (flowRes, capRes) = await (flowTask, capitalTask)
-        guard !Task.isCancelled else { return }
-        flowResponse = flowRes
-        capitalResponse = capRes
-        revenueSegments = StatementRevenueSegments.byPeriod(
-            flow: flowRes?.allFlowQuarters ?? [],
-            history: flowRes?.history?.quarters ?? []
-        )
-        isLoadingStatements = false
     }
 }
 
@@ -707,22 +616,8 @@ private struct FilingReportBodyView: View {
     let isLoadingArticle: Bool
     let topPadding: CGFloat
     let bodyFontSize: CGFloat
-
-    @State private var jumpTargetBlock: String?
-    @State private var jumpNonce: Int = 0
-
-    private static let orderedSections: [(id: String, label: String)] = [
-        ("summary", "总览"),
-        ("highlights", "亮点"),
-        ("risks", "风险"),
-        ("versus-prior", "跨期"),
-        ("overlooked", "附注"),
-        ("what-to-watch", "追踪")
-    ]
-
-    private func availableSections(in html: String) -> [(id: String, label: String)] {
-        Self.orderedSections.filter { html.contains("data-block=\"\($0.id)\"") }
-    }
+    var showMetaLine: Bool = true
+    var showSources: Bool = true
 
     var body: some View {
         if isLoadingArticle {
@@ -735,61 +630,21 @@ private struct FilingReportBodyView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let artifact = detail?.artifact, let html = artifact.html, !html.isEmpty {
             let sources = detail?.filing?.reportBundle?.sources ?? []
-            let sections = availableSections(in: html)
-            VStack(spacing: 0) {
-                if sections.count >= 2 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(sections, id: \.id) { section in
-                                let selected = jumpTargetBlock == section.id
-                                Button {
-                                    DesignTokens.selectionTick()
-                                    jumpTargetBlock = section.id
-                                    jumpNonce += 1
-                                } label: {
-                                    Text(section.label)
-                                        .font(.caption.weight(selected ? .semibold : .medium))
-                                        .foregroundStyle(selected ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 6)
-                                        .frame(minHeight: 32)
-                                        .background(
-                                            selected ? DesignTokens.Colors.surfaceRaised : Color.clear,
-                                            in: Capsule()
-                                        )
-                                        .overlay(
-                                            Capsule().strokeBorder(selected ? DesignTokens.Colors.border : DesignTokens.Colors.hairline, lineWidth: 1)
-                                        )
-                                        .frame(minHeight: 40)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 4)
-                    }
-                    .background(DesignTokens.Colors.canvas)
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(DesignTokens.Colors.hairline).frame(height: 1)
-                    }
-                }
-                ArtifactWebView(
-                    html: html,
-                    css: artifact.css ?? "",
-                    lang: artifact.lang ?? "zh-CN",
-                    metaLine: item.metaLine,
-                    edgarUrl: detail?.filing?.edgarUrl ?? item.edgarUrl,
-                    sources: sources,
-                    reportVersionNumber: detail?.filing?.reportBundle?.version,
-                    isDark: colorScheme == .dark,
-                    topPadding: sections.count >= 2 ? max(8, topPadding - 4) : topPadding,
-                    bodyFontSize: bodyFontSize,
-                    jumpTargetBlock: jumpTargetBlock,
-                    jumpNonce: jumpNonce
-                )
-                .ignoresSafeArea(edges: .bottom)
-            }
+            ArtifactWebView(
+                html: html,
+                css: artifact.css ?? "",
+                lang: artifact.lang ?? "zh-CN",
+                metaLine: item.metaLine,
+                edgarUrl: detail?.filing?.edgarUrl ?? item.edgarUrl,
+                sources: sources,
+                reportVersionNumber: detail?.filing?.reportBundle?.version,
+                isDark: colorScheme == .dark,
+                topPadding: topPadding,
+                bodyFontSize: bodyFontSize,
+                showMetaLine: showMetaLine,
+                showSources: showSources
+            )
+            .ignoresSafeArea(edges: .bottom)
         } else {
             fallbackScrollContent
         }
@@ -798,9 +653,11 @@ private struct FilingReportBodyView: View {
     private var fallbackScrollContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text(item.metaLine)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                if showMetaLine {
+                    Text(item.metaLine)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
 
                 Text(item.title)
                     .font(.headline.weight(.bold))
@@ -829,57 +686,59 @@ private struct FilingReportBodyView: View {
                     }
                 }
 
-                let sources = detail?.filing?.reportBundle?.sources ?? []
-                if !sources.isEmpty {
-                    let versionTag = (detail?.filing?.reportBundle?.version ?? 0) > 1 ? " · v\(detail!.filing!.reportBundle!.version!)" : ""
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("数据来源\(versionTag)")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                if showSources {
+                    let sources = detail?.filing?.reportBundle?.sources ?? []
+                    if !sources.isEmpty {
+                        let versionTag = (detail?.filing?.reportBundle?.version ?? 0) > 1 ? " · v\(detail!.filing!.reportBundle!.version!)" : ""
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("数据来源\(versionTag)")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
 
-                        ForEach(sources) { src in
-                            let labelText = "\(src.form) · \(src.kindLabelZh) · \(src.filingDate)\(src.title.map { " · \($0)" } ?? "")"
-                            if let raw = src.destinationURLString, let url = URL(string: raw) {
-                                Link(destination: url) {
-                                    HStack {
-                                        Image(systemName: "doc.text")
-                                        Text(labelText)
-                                            .font(.footnote.weight(.medium))
-                                            .lineLimit(2)
-                                        Spacer()
-                                        Image(systemName: "arrow.up.right")
-                                            .font(.caption2.weight(.bold))
+                            ForEach(sources) { src in
+                                let labelText = "\(src.form) · \(src.kindLabelZh) · \(src.filingDate)\(src.title.map { " · \($0)" } ?? "")"
+                                if let raw = src.destinationURLString, let url = URL(string: raw) {
+                                    Link(destination: url) {
+                                        HStack {
+                                            Image(systemName: "doc.text")
+                                            Text(labelText)
+                                                .font(.footnote.weight(.medium))
+                                                .lineLimit(2)
+                                            Spacer()
+                                            Image(systemName: "arrow.up.right")
+                                                .font(.caption2.weight(.bold))
+                                        }
+                                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 10)
+                                        .frame(minHeight: 44)
+                                        .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     }
-                                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 10)
-                                    .frame(minHeight: 44)
-                                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                } else {
+                                    Text(labelText)
+                                        .font(.footnote)
+                                        .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 }
-                            } else {
-                                Text(labelText)
-                                    .font(.footnote)
-                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
                             }
                         }
-                    }
-                    .padding(.top, 4)
-                } else if let raw = detail?.filing?.edgarUrl ?? item.edgarUrl, let url = URL(string: raw) {
-                    Link(destination: url) {
-                        HStack {
-                            Image(systemName: "safari")
-                            Text("在 SEC EDGAR 查看原始文件")
-                                .font(.footnote.weight(.semibold))
-                            Spacer()
-                            Image(systemName: "arrow.up.right")
-                                .font(.caption2.weight(.bold))
+                        .padding(.top, 4)
+                    } else if let raw = detail?.filing?.edgarUrl ?? item.edgarUrl, let url = URL(string: raw) {
+                        Link(destination: url) {
+                            HStack {
+                                Image(systemName: "safari")
+                                Text("在 SEC EDGAR 查看原始文件")
+                                    .font(.footnote.weight(.semibold))
+                                Spacer()
+                                Image(systemName: "arrow.up.right")
+                                    .font(.caption2.weight(.bold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
-                        .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(.top, 4)
                     }
-                    .padding(.top, 4)
                 }
             }
             .padding(.horizontal, 20)
@@ -903,8 +762,8 @@ struct ArtifactWebView: UIViewRepresentable {
     let isDark: Bool
     let topPadding: CGFloat
     let bodyFontSize: CGFloat
-    var jumpTargetBlock: String? = nil
-    var jumpNonce: Int = 0
+    var showMetaLine: Bool = true
+    var showSources: Bool = true
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -933,7 +792,9 @@ struct ArtifactWebView: UIViewRepresentable {
             reportVersionNumber: reportVersionNumber,
             isDark: isDark,
             topPadding: topPadding,
-            bodyFontSize: bodyFontSize
+            bodyFontSize: bodyFontSize,
+            showMetaLine: showMetaLine,
+            showSources: showSources
         )
         return webView
     }
@@ -952,7 +813,9 @@ struct ArtifactWebView: UIViewRepresentable {
             reportVersionNumber: reportVersionNumber,
             isDark: isDark,
             topPadding: topPadding,
-            bodyFontSize: bodyFontSize
+            bodyFontSize: bodyFontSize,
+            showMetaLine: showMetaLine,
+            showSources: showSources
         )
         context.coordinator.syncPresentation(
             webView: webView,
@@ -960,7 +823,6 @@ struct ArtifactWebView: UIViewRepresentable {
             topPadding: topPadding,
             bodyFontSize: bodyFontSize
         )
-        context.coordinator.jumpIfNeeded(webView: webView, blockId: jumpTargetBlock, nonce: jumpNonce)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
@@ -968,7 +830,6 @@ struct ArtifactWebView: UIViewRepresentable {
         private var lastIsDark: Bool?
         private var lastTopPadding: CGFloat?
         private var lastBodyFontSize: CGFloat?
-        private var lastJumpNonce: Int = 0
 
         func loadIfNeeded(
             webView: WKWebView,
@@ -981,10 +842,12 @@ struct ArtifactWebView: UIViewRepresentable {
             reportVersionNumber: Int?,
             isDark: Bool,
             topPadding: CGFloat,
-            bodyFontSize: CGFloat
+            bodyFontSize: CGFloat,
+            showMetaLine: Bool,
+            showSources: Bool
         ) {
             let sourceKey = sources.map(\.id).joined(separator: ",")
-            let key = "\(html.hashValue):\(css.hashValue):\(metaLine):\(sourceKey):\(reportVersionNumber ?? 0)"
+            let key = "\(html.hashValue):\(css.hashValue):\(metaLine):\(sourceKey):\(reportVersionNumber ?? 0):\(showMetaLine):\(showSources)"
             guard loadedKey != key else { return }
             loadedKey = key
             lastIsDark = isDark
@@ -1000,7 +863,9 @@ struct ArtifactWebView: UIViewRepresentable {
                 reportVersionNumber: reportVersionNumber,
                 isDark: isDark,
                 topPadding: topPadding,
-                bodyFontSize: bodyFontSize
+                bodyFontSize: bodyFontSize,
+                showMetaLine: showMetaLine,
+                showSources: showSources
             )
             webView.loadHTMLString(doc, baseURL: nil)
         }
@@ -1018,14 +883,6 @@ struct ArtifactWebView: UIViewRepresentable {
               document.documentElement.style.setProperty('--ios-body-size', '\(Int(bodyFontSize.rounded()))px');
             })();
             """
-            webView.evaluateJavaScript(js, completionHandler: nil)
-        }
-
-        func jumpIfNeeded(webView: WKWebView, blockId: String?, nonce: Int) {
-            guard nonce != lastJumpNonce, let blockId, !blockId.isEmpty else { return }
-            lastJumpNonce = nonce
-            let escaped = blockId.replacingOccurrences(of: "\"", with: "")
-            let js = "window.__spontraJumpToBlock && window.__spontraJumpToBlock(\"\(escaped)\");"
             webView.evaluateJavaScript(js, completionHandler: nil)
         }
 
@@ -1072,14 +929,20 @@ struct ArtifactWebView: UIViewRepresentable {
             reportVersionNumber: Int?,
             isDark: Bool,
             topPadding: CGFloat,
-            bodyFontSize: CGFloat
+            bodyFontSize: CGFloat,
+            showMetaLine: Bool,
+            showSources: Bool
         ) -> String {
             let safeLang = lang.filter { $0.isLetter || $0 == "-" }
             let themeClass = isDark ? "dark" : "light"
-            let escapedMeta = escapeHTML(metaLine)
+            let metaBlock = showMetaLine && !metaLine.isEmpty
+                ? "<div class=\"ios-article-meta\">\(escapeHTML(metaLine))</div>"
+                : ""
             let versionTag = (reportVersionNumber ?? 0) > 1 ? " · v\(reportVersionNumber!)" : ""
             let edgarFooter: String
-            if !sources.isEmpty {
+            if !showSources {
+                edgarFooter = ""
+            } else if !sources.isEmpty {
                 let items = sources.map { src -> String in
                     let label = "\(src.form) · \(src.kindLabelZh) · \(src.filingDate)\(src.title.map { " · \($0)" } ?? "")"
                     if let url = src.destinationURLString {
@@ -1121,7 +984,7 @@ struct ArtifactWebView: UIViewRepresentable {
             </head>
             <body>
               <main class="ios-article-shell">
-                <div class="ios-article-meta">\(escapedMeta)</div>
+                \(metaBlock)
                 \(html)
                 \(edgarFooter)
               </main>
@@ -1491,113 +1354,8 @@ struct ArtifactWebView: UIViewRepresentable {
             fill.style.width = Math.max(0, Math.min(100, (value / max) * 100)) + '%';
           }
 
-          // 5. Section jump helper
-          window.__spontraJumpToBlock = (id) => {
-            const target = document.querySelector('section[data-block="' + id + '"]');
-            if (!target) return;
-            target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          };
         })();
         """
-    }
-}
-
-private struct FilingImpactChainsSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let artifact: PublishedArtifactDTO
-    let chains: [FilingInvestmentChainDTO]
-
-    private func t(_ text: String) -> String {
-        artifact.localizedImpactText(text)
-    }
-
-    @ViewBuilder
-    private func chainCard(_ chain: FilingInvestmentChainDTO) -> some View {
-        let isQuantifiable = chain.quantificationStatus == "quantifiable"
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(chain.id)
-                    .font(.caption.monospaced().weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                Spacer()
-                Text(chain.statusLabelZh)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(isQuantifiable ? DesignTokens.Colors.financialUp : DesignTokens.Colors.textSecondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(DesignTokens.Colors.canvas, in: Capsule())
-                    .overlay(Capsule().strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1))
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("修正假设")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                Text(t(chain.revisedAssumption))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("财务与估值传导")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                Text(t(chain.financialEffect))
-                    .font(.footnote)
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(t(chain.valuationEffect))
-                    .font(.footnote)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            DisclosureGroup("新增证据、反证与验证窗口") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("旧假设：\(t(chain.priorAssumption))")
-                        .font(.caption)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    Text("当期证据：\(t(chain.newEvidence))")
-                        .font(.caption)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    Text("反证边界：\(t(chain.counterEvidence))")
-                        .font(.caption)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    Text("下期验证（\(t(chain.window))）：\(t(chain.verification))")
-                        .font(.caption)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                }
-                .padding(.top, 6)
-            }
-            .font(.caption.weight(.medium))
-            .tint(DesignTokens.Colors.textSecondary)
-        }
-        .padding(14)
-        .background(DesignTokens.Colors.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1))
-    }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    ForEach(chains) { chain in
-                        chainCard(chain)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-            }
-            .background(DesignTokens.Colors.surfaceRaised.ignoresSafeArea())
-            .navigationTitle("投资传导链 (\(chains.count))")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
-        }
     }
 }
 

@@ -21,6 +21,24 @@ final class SpontraAccount {
     var watchlist: [String] { profile?.watchlist ?? [] }
 
     init() {
+        #if DEBUG
+        if let debugBearer = ProcessInfo.processInfo.environment["SPONTRA_DEBUG_BEARER"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !debugBearer.isEmpty {
+            self.session = ProfileSession(
+                clientId: "debug-simulator-client",
+                accessToken: debugBearer,
+                refreshToken: nil,
+                expiresAt: Date().addingTimeInterval(3600)
+            )
+            self.profile = SpontraProfile(
+                email: "simulator@businessview.info",
+                displayName: "Simulator",
+                watchlist: []
+            )
+            return
+        }
+        #endif
         let savedSession = ProfileKeychain.read()
         self.session = savedSession
         self.profile = savedSession != nil ? ProfileKeychain.readProfile() : nil
@@ -150,10 +168,10 @@ final class SpontraAccount {
     ) async throws -> T {
         let generation = sessionGeneration
         guard var current = session else { throw ProfileLoginError.expired }
-        if current.expiresAt.timeIntervalSinceNow < 30 {
-            current = try await refreshSession(basedOn: current, generation: generation)
-        }
         do {
+            if current.expiresAt.timeIntervalSinceNow < 30 {
+                current = try await refreshSession(basedOn: current, generation: generation)
+            }
             return try await operation(current)
         } catch ProfileLoginError.expired {
             do {

@@ -18,17 +18,11 @@ struct HomeStageView: View {
         .background(DesignTokens.Colors.canvas)
         .refreshable {
             await store.refreshAll()
-            if store.account.isSignedIn {
-                await store.loadPortfolio(force: true)
-            }
         }
         .task {
-            if !store.isPortfolioPreviewActive, store.account.isSignedIn, store.portfolioDashboard == nil {
+            if !store.isPortfolioPreviewActive, store.account.isSignedIn {
                 await store.loadPortfolio(force: false)
             }
-        }
-        .onChange(of: store.account.isSignedIn) { _, signedIn in
-            Task { await store.loadPortfolio(force: signedIn) }
         }
     }
 

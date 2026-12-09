@@ -86,8 +86,11 @@ struct RootWorkspaceView: View {
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active {
-                Task { await store.account.reload() }
+                Task { await store.handleSceneDidBecomeActive() }
             }
+        }
+        .onChange(of: store.account.isSignedIn) { _, signedIn in
+            store.handleAccountSignInChanged(signedIn)
         }
         .onChange(of: store.account.watchlist) { _, watchlist in
             store.handleWatchlistUpdated(watchlist)

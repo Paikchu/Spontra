@@ -27,7 +27,7 @@ struct PortfolioStageView: View {
                 } else if let dashboard = store.portfolioDashboard {
                     dashboardContent(dashboard)
                 } else {
-                    loadingCard
+                    idleEmptyCard
                 }
             }
             .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
@@ -44,9 +44,6 @@ struct PortfolioStageView: View {
             if !store.isPortfolioPreviewActive, store.account.isSignedIn {
                 await store.loadPortfolio(force: false)
             }
-        }
-        .onChange(of: store.account.isSignedIn) { _, signedIn in
-            Task { await store.loadPortfolio(force: signedIn) }
         }
     }
 
@@ -111,6 +108,28 @@ struct PortfolioStageView: View {
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
+    }
+
+    private var idleEmptyCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("尚未加载持仓数据", systemImage: "briefcase")
+                .font(.headline)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+            Text("点击立即拉取 SnapTrade 账户余额、持仓头寸与风控诊断。")
+                .font(.subheadline)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+            Button("立即加载") {
+                Task { await store.loadPortfolio(force: true) }
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous)
+                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
+        }
     }
 
     // MARK: - 主内容
@@ -551,10 +570,17 @@ struct PortfolioStageView: View {
                     DesignTokens.selectionTick()
                     Task { await store.loadPortfolio(force: true) }
                 } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                        .liquidGlass(Circle())
+                    Group {
+                        if store.isLoadingPortfolio {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+                    .liquidGlass(Circle())
                 }
                 .buttonStyle(.plain)
                 .disabled(store.isLoadingPortfolio)
@@ -602,6 +628,7 @@ struct PortfolioStageView: View {
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

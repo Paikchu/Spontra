@@ -22,6 +22,8 @@ enum ProfileLoginError: LocalizedError {
     case expired
     case forbidden
     case http(Int)
+    case serverMessage(Int, String)
+    case decodingFailed(String)
     case keychain
 
     var errorDescription: String? {
@@ -33,6 +35,8 @@ enum ProfileLoginError: LocalizedError {
         case .expired: "登录已失效，请重新登录。"
         case .forbidden: "当前账号无权访问此持仓数据。"
         case .http(let code): "账号服务暂时无法完成请求（\(code)）。"
+        case .serverMessage(let code, let detail): "\(detail)（\(code)）"
+        case .decodingFailed(let detail): "持仓数据解析失败：\(detail)"
         case .keychain: "无法在此设备上保存登录状态。"
         }
     }
@@ -72,7 +76,20 @@ struct ProfileSession: Codable, Sendable {
 
 @MainActor
 final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationContextProviding {
-    private static let origin = URL(string: "https://account.businessview.info")!
+    private static let origin: URL = {
+        let fallback = URL(string: "https://account.businessview.info")!
+        #if DEBUG
+        if let raw = ProcessInfo.processInfo.environment["SPONTRA_PROFILE_ORIGIN"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty,
+           let parsed = URL(string: raw),
+           let host = parsed.host,
+           !host.isEmpty {
+            return parsed
+        }
+        #endif
+        return fallback
+    }()
     private static let issuer = URL(string: "https://spontra.cloudflareaccess.com")!
     private static let scheme = "com.spontra.ios"
     private static let redirect = "\(scheme):/oauth/callback"
@@ -163,8 +180,13 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         let (data, status) = try await response(to: request, timeout: 25)
         if status == 401 { throw ProfileLoginError.expired }
         if status == 403 { throw ProfileLoginError.forbidden }
-        guard status == 200 else { throw ProfileLoginError.http(status) }
-        return try JSONDecoder().decode(PortfolioDashboardDTO.self, from: data)
+        guard status == 200 else {
+            if let detail = Self.extractServerError(from: data) {
+                throw ProfileLoginError.serverMessage(status, detail)
+            }
+            throw ProfileLoginError.http(status)
+        }
+        return try Self.decodePortfolio(PortfolioDashboardDTO.self, from: data)
     }
 
     func diagnosePortfolio(session: ProfileSession) async throws -> PortfolioDiagnoseResponseDTO {
@@ -175,8 +197,53 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         let (data, status) = try await response(to: request, timeout: 75)
         if status == 401 { throw ProfileLoginError.expired }
         if status == 403 { throw ProfileLoginError.forbidden }
-        guard status == 200 else { throw ProfileLoginError.http(status) }
-        return try JSONDecoder().decode(PortfolioDiagnoseResponseDTO.self, from: data)
+        guard status == 200 else {
+            if let detail = Self.extractServerError(from: data) {
+                throw ProfileLoginError.serverMessage(status, detail)
+            }
+            throw ProfileLoginError.http(status)
+        }
+        return try Self.decodePortfolio(PortfolioDiagnoseResponseDTO.self, from: data)
+    }
+
+    private static func extractServerError(from data: Data) -> String? {
+        struct ErrorEnvelope: Decodable {
+            let error: String?
+        }
+        guard let msg = try? JSONDecoder().decode(ErrorEnvelope.self, from: data).error?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !msg.isEmpty else {
+            return nil
+        }
+        return msg
+    }
+
+    private static func decodePortfolio<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch let error as DecodingError {
+            throw ProfileLoginError.decodingFailed(describeDecodingError(error))
+        } catch {
+            throw ProfileLoginError.decodingFailed(error.localizedDescription)
+        }
+    }
+
+    private static func describeDecodingError(_ error: DecodingError) -> String {
+        let formatPath: ([CodingKey]) -> String = { keys in
+            keys.isEmpty ? "root" : keys.map { $0.intValue.map { "[\($0)]" } ?? $0.stringValue }.joined(separator: ".")
+        }
+        switch error {
+        case .keyNotFound(let key, let ctx):
+            return "缺少字段 \(formatPath(ctx.codingPath + [key]))"
+        case .typeMismatch(_, let ctx):
+            return "字段类型不匹配 \(formatPath(ctx.codingPath))"
+        case .valueNotFound(_, let ctx):
+            return "字段值为空 \(formatPath(ctx.codingPath))"
+        case .dataCorrupted(let ctx):
+            return "格式异常 \(formatPath(ctx.codingPath))"
+        @unknown default:
+            return error.localizedDescription
+        }
     }
 
     private func oauthServer() async throws -> OAuthServer {
