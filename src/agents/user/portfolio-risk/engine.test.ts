@@ -206,3 +206,68 @@ test("normalizePersonalPortfolio handles multi-currency accounts, option multipl
   assert.equal(result.transactions.length, 1);
   assert.equal(result.transactionsTotalCount, 1);
 });
+
+test("normalizePersonalPortfolio falls back to non-null strings when order id, tx date/description, or account kind are missing", () => {
+  const fetched: SnapTradeFetchedPortfolio = {
+    retrievedAt: "2026-12-09T14:00:00.000Z",
+    connections: [],
+    partialFailures: [],
+    accounts: [
+      {
+        account: {
+          kind: undefined,
+          id: "acct-nulls",
+          connection_id: undefined,
+          display_name: "Fallback Test",
+          masked_account_number: null,
+          is_paper: false,
+        } as never,
+        balances: null,
+        positionsAsOf: null,
+        recentOrdersAsOf: null,
+        positions: [],
+        recentOrders: [
+          {
+            brokerage_order_id: null,
+            status: "OPEN",
+            order_type: { kind: "market" },
+            time_in_force: "DAY",
+            price_effect: null,
+            legs: [{ instrument: { kind: "stock", symbol: "AAPL" }, action: "BUY" }],
+          } as never,
+        ],
+        transactions: {
+          data: [
+            {
+              transaction_id: null,
+              type: "DIVIDEND",
+              date: null,
+              description: null,
+              instrument: null,
+              priced_in: null,
+              amount: "12.50",
+              price: null,
+              units: "0",
+              fee: "0",
+              fx_rate: null,
+            } as never,
+          ],
+          pagination: { offset: 0, limit: 50, total: 1 },
+        },
+      },
+    ],
+  };
+
+  const result = normalizePersonalPortfolio({
+    fetched,
+    baseCurrency: "USD",
+    fxRatesToBase: { USD: 1 },
+  });
+
+  assert.equal(result.accounts[0]!.kind, "unknown");
+  assert.equal(result.accounts[0]!.connectionId, "");
+  assert.equal(result.recentOrders[0]!.orderId, "acct-nulls:order:0");
+  assert.equal(result.transactions[0]!.date, "");
+  assert.equal(result.transactions[0]!.description, "");
+  assert.equal(result.transactions[0]!.transactionId, "acct-nulls::0");
+});
