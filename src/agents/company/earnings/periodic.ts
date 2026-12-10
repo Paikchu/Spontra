@@ -11,7 +11,7 @@ import type { ValueUnit } from "../../../lib/findings-runtime.ts";
 import { chartHeight, compilePoints, type PointSeries } from "../../../foundation/publishing/lens/compile.ts";
 import { renderChartSvg } from "../../../foundation/publishing/lens/render.ts";
 import { factText, periodText } from "../../../foundation/filing-material/filing-facts.ts";
-import { readMaterialSnapshot, getFilingMaterial, listFilingMaterials, requestFilingMaterial } from "../../../foundation/filing-material";
+import { readMaterialSnapshot, getFilingMaterial, listFilingMaterials, listFilingAttachments, readCachedAttachmentSource, readFilingAttachment, requestFilingMaterial } from "../../../foundation/filing-material";
 import { readFilingMarkdown, findFilingTables, readFilingTable, searchFilingMarkdown, sourceText, filingMaterialMeta, withPreparedMaterialReadCache } from "../../../foundation/filing-material/read.ts";
 import { readFilingReadable } from "../../../foundation/filing-material/readable.ts";
 import { createAnalysisOperations, type AnalysisEnv } from "../../../operations.ts";
@@ -36,10 +36,12 @@ export type PeriodicState = {
   reportCardReviewed?: boolean;
   leads: Lead[]; evidence: Evidence[]; computed: Record<string, Computed>;
   facts: Record<string, { text: string; value: number; unit?: string }>; texts: Record<string, string>;
+  openedAttachments?: Record<string, { accession: string; attachmentId: string; filename: string; type: string; cacheKey: string; sourceUrl: string }>;
   materials: MaterialRef[]; markdownRead: boolean; incomingRead?: boolean; incomingReadIds?: string[]; tablesFound: boolean; tablesRead: string[]; charted?: string[];
   chartRefs?: Record<string, string[]>;
   semanticAuditReceipt?: { digest: string | null; key: string | null; verdict: "pass" | "fail" | "unavailable"; complete: boolean };
   omissionAuditPassed?: { coverageKey: string; key: string };
+  passedBlockSentences?: Record<string, { fingerprint: string; keys: string[] }>;
 };
 export const openPeriodic = (): PeriodicState => ({ leads: [], evidence: [], computed: {}, facts: {}, texts: {}, materials: [], markdownRead: false, incomingRead: false, tablesFound: false, tablesRead: [] });
 type State = { composer: ComposerState; read?: string[]; periodic?: PeriodicState };
@@ -161,6 +163,18 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
       if (material.ref.accession === accession) state.read = [...new Set([...(state.read ?? []), id])];
       return true;
     }
+    if (id.startsWith("att_")) {
+      const opened = Object.values(s.openedAttachments ?? {}).find(item => id === item.attachmentId || id.startsWith(`${item.attachmentId}#`));
+      if (opened) {
+        const cached = await readCachedAttachmentSource(readEnv, opened.cacheKey, id);
+        if (cached) {
+          s.texts[id] = cached.text;
+          registerSource(state.composer, id, { title: cached.title, url: cached.url, kind: "sec" });
+          if (opened.accession === accession) state.read = [...new Set([...(state.read ?? []), id])];
+          return true;
+        }
+      }
+    }
     return false;
   };
   const valueOf = async (name: string, state: S): Promise<number | undefined> => {
@@ -170,10 +184,22 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
     if (!await resolve(name, state)) return undefined;
     return p(state).facts[name]?.value;
   };
-  const sectionText = async (id: string) => {
+  const sectionText = async (id: string, state?: S) => {
     for (const material of snapshots.values()) {
       const source = await sourceText(deps.env, material, id);
       if (source) return source.text;
+    }
+    if (id.startsWith("att_") && state) {
+      const s = p(state);
+      if (s.texts[id] !== undefined) return s.texts[id]!;
+      const opened = Object.values(s.openedAttachments ?? {}).find(item => id === item.attachmentId || id.startsWith(`${item.attachmentId}#`));
+      if (opened) {
+        const cached = await readCachedAttachmentSource(deps.env, opened.cacheKey, id);
+        if (cached) {
+          s.texts[id] = cached.text;
+          return cached.text;
+        }
+      }
     }
     return null;
   };
@@ -350,6 +376,65 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
         if (page.blockIds.length && page.text.trim()) markIncomingRead(state, material.ref.accession);
         return ok(`${JSON.stringify({ material: page.ref, view: "raw", nextCursor: page.nextCursor, sources: page.blockIds })}\n\n${page.text}`);
       }),
+    handTool<S>({ name: "read_filing_attachment", description: "List or lazily read secondary SEC attachments (EX-10/31/32 exhibits, PDFs, standalone images, ZIP exhibits) not pre-loaded in L1. Call without attachmentId/filename to list available attachments, or pass one (plus optional PDF `pages` like \"1-5\") to extract and register citable source ids on demand.",
+      input_schema: object({ accession: { type: "string" }, attachmentId: { type: "string" }, filename: { type: "string" }, pages: { type: "string", description: "Optional 1-based page range for PDFs (e.g. \"1-5\" or \"2,4\") or inner filename for ZIP archives." }, cursor: { type: "string" }, maxChars: { type: "number" }, useVision: { type: "boolean", description: "Force single-pass Vision OCR on PDF pages containing dense charts/scans." } }) },
+      async (args, state) => {
+        const material = await pick(str(args.accession), state);
+        const attachmentId = str(args.attachmentId) || undefined;
+        const filename = str(args.filename) || undefined;
+        if (!attachmentId && !filename) {
+          return ok(JSON.stringify({
+            ref: material.ref,
+            attachments: listFilingAttachments(material),
+            hint: "Pass attachmentId or filename to read an attachment on demand.",
+          }));
+        }
+        const res = await readFilingAttachment(deps.env, material, {
+          attachmentId,
+          filename,
+          pages: str(args.pages) || undefined,
+          cursor: str(args.cursor) || undefined,
+          ...(args.maxChars !== undefined ? { maxChars: Number(args.maxChars) } : {}),
+          useVision: args.useVision === true,
+        });
+        const s = p(state);
+        (s.openedAttachments ??= {})[res.attachment.id] = {
+          accession: material.ref.accession,
+          attachmentId: res.attachment.id,
+          filename: res.attachment.filename,
+          type: res.attachment.type,
+          cacheKey: res.cacheKey,
+          sourceUrl: res.attachment.url,
+        };
+        for (const item of res.sources) {
+          s.texts[item.sourceId] = item.text;
+          registerSource(state.composer, item.sourceId, { title: item.title, url: item.url, kind: "sec" });
+          if (material.ref.accession === accession) state.read = [...new Set([...(state.read ?? []), item.sourceId])];
+        }
+        for (const table of res.tables) {
+          const text = `${table.title}\n${table.csv}`;
+          s.texts[table.tableId] = text;
+          registerSource(state.composer, table.tableId, { title: table.title, url: res.attachment.url, kind: "sec" });
+          if (material.ref.accession === accession) state.read = [...new Set([...(state.read ?? []), table.tableId])];
+        }
+        if (material.ref.accession === accession && res.sources.length > 0) p(state).markdownRead = true;
+        if (res.sources.length > 0) markIncomingRead(state, material.ref.accession);
+        const header = JSON.stringify({
+          ref: res.ref,
+          attachment: res.attachment,
+          mode: res.mode,
+          totalPages: res.totalPages,
+          pageRange: res.pageRange,
+          nextCursor: res.nextCursor,
+          sources: res.sources.map(x => x.sourceId),
+          tables: res.tables.map(t => t.tableId),
+          ...(res.note ? { note: res.note } : {}),
+        });
+        const tablesText = res.tables.length
+          ? `\n\n### Extracted Tables (${res.tables.length})\n${res.tables.map(t => `[source ${t.tableId}] ${t.title}\n${t.csv}`).join("\n")}`
+          : "";
+        return ok(`${header}\n\n${res.text}${tablesText}`);
+      }),
     handTool<S>({ name: "find_filing_tables", description: "Find the filing's standalone CSV tables by title or description. Each result names a tableId, contents, periods and source. Read the needed tables with read_filing_table.",
       input_schema: object({ accession: { type: "string" }, name: { type: "string" }, description: { type: "string" }, cursor: { type: "string" } }) },
       async (args, state) => {
@@ -416,28 +501,51 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
         for (const h of history) { p(state).facts[h.factId] = { text: factSourceText(h), value: h.value, unit: h.unit }; registerSource(state.composer, h.factId, { title: `${h.label}, ${periodText(h)} (${h.form} filed ${h.filedAt})`, url: null, kind: "data" }); }
         return ok(history.length ? history.map(h => `${h.factId} | ${factText(h)} | ${periodText(h)} | ${h.form} filed ${h.filedAt}`).join("\n") : "No earlier filing reports this line.");
       }),
-    handTool<S>({ name: "compute", description: "Typed four-function arithmetic over pinned fact ids (f…), verified result ids (c…) and dimensionless numbers. Source USDmillions automatically becomes base USD; million shares become individual shares; percent/bps inputs become decimal ratios. Do not manually multiply a scaled source by one million again. unit chooses a compatible output representation: USD yields base dollars; USDmillions yields millions; shares yields individual shares. Unknown/mixed-incompatible dimensions or currencies are rejected. For percent output, a typed ratio or same-unit division with one outer *100 is recognized as explicit percent formatting and never multiplied by 100 twice; arbitrary scalar/amount *100 does not qualify. New results are appended and include raw/effective typed provenance. Saved legacy c results must pass full source-unit replay before reuse; labels or assumptions cannot repair their units.",
-      input_schema: object({ label: { type: "string" }, formula: { type: "string" }, unit: { type: "string" } }, ["label", "formula", "unit"]) },
+    handTool<S>({ name: "compute", description: "Typed four-function arithmetic over pinned fact ids (f…), verified result ids (c…) and dimensionless numbers. Supports single calculation (label, formula, unit) or sequential batch (`items`: [{ label, formula, unit }, ...]) where later items can reference earlier c… ids in the same call. Source USDmillions automatically becomes base USD; million shares become individual shares; percent/bps inputs become decimal ratios. Do not manually multiply a scaled source by one million again. unit chooses a compatible output representation: USD yields base dollars; USDmillions yields millions; shares yields individual shares. Unknown/mixed-incompatible dimensions or currencies are rejected. For percent output, a typed ratio or same-unit division with one outer *100 is recognized as explicit percent formatting and never multiplied by 100 twice; arbitrary scalar/amount *100 does not qualify.",
+      input_schema: object({ label: { type: "string" }, formula: { type: "string" }, unit: { type: "string" }, items: { type: "array", items: object({ label: { type: "string" }, formula: { type: "string" }, unit: { type: "string" } }, ["label", "formula", "unit"]) } }, []) },
       async (args, state) => {
-        const formula = str(args.formula), label = str(args.label).slice(0, 160);
-        if (!formula || !label) return fail("compute needs a label and a formula.");
-        let names: string[];
-        try { names = namesIn(formula); } catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
-        const inputs: Record<string, ArithmeticInput> = {};
-        let result: ReturnType<typeof calculateTyped>;
-        try {
+        const executeOne = async (rawLabel: unknown, rawFormula: unknown, rawUnit: unknown) => {
+          const formula = str(rawFormula), label = str(rawLabel).slice(0, 160), unit = str(rawUnit);
+          if (!formula || !label || !unit) throw new Error("compute needs label, formula and unit.");
+          const names = namesIn(formula);
+          const inputs: Record<string, ArithmeticInput> = {};
           await restore(state);
           for (const name of names) {
-            if (p(state).computed[name]) { const prior = checkedComputed(name, state); inputs[name] = { value: prior.value, unit: prior.unit, kind: "computed" }; }
-            else { if (!await resolve(name, state)) return fail(`"${name}" is not a fact or a result of this session.`); const fact = typedFact(name); if (!fact) return fail(`"${name}" has no typed original fact unit; labels and assumptions do not establish units.`); inputs[name] = fact; }
+            if (p(state).computed[name]) {
+              const prior = checkedComputed(name, state);
+              inputs[name] = { value: prior.value, unit: prior.unit, kind: "computed" };
+            } else {
+              if (!await resolve(name, state)) throw new Error(`"${name}" is not a fact or a result of this session.`);
+              const fact = typedFact(name);
+              if (!fact) throw new Error(`"${name}" has no typed original fact unit; labels and assumptions do not establish units.`);
+              inputs[name] = fact;
+            }
           }
-          result = calculateTyped(formula, inputs, str(args.unit));
-        } catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
-        const s = p(state);
-        const id = `c${Math.max(0, ...Object.keys(s.computed).map(key => /^c\d+$/.test(key) ? Number(key.slice(1)) : 0)) + 1}`;
-        s.computed[id] = { id, label, formula, inputs: result.inputs, value: result.value, unit: str(args.unit), provenance: result.provenance };
-        registerSource(state.composer, id, { title: `Computed: ${label}`, url: null, kind: "data" });
-        return ok(JSON.stringify(s.computed[id]));
+          const result = calculateTyped(formula, inputs, unit);
+          const s = p(state);
+          const id = `c${Math.max(0, ...Object.keys(s.computed).map(key => /^c\d+$/.test(key) ? Number(key.slice(1)) : 0)) + 1}`;
+          s.computed[id] = { id, label, formula, inputs: result.inputs, value: result.value, unit, provenance: result.provenance };
+          registerSource(state.composer, id, { title: `Computed: ${label}`, url: null, kind: "data" });
+          return { id, label, formula, value: result.value, unit, inputs: result.inputs };
+        };
+
+        const batchRaw = Array.isArray(args.items) ? args.items as Array<Record<string, unknown>> : null;
+        if (batchRaw && batchRaw.length > 0) {
+          const results: Array<{ id: string; label: string; formula: string; value: number; unit: string; inputs: Record<string, number> }> = [];
+          try {
+            for (const item of batchRaw) {
+              results.push(await executeOne(item?.label, item?.formula, item?.unit));
+            }
+            return ok(JSON.stringify({ results }));
+          } catch (error) {
+            return fail(`${error instanceof Error ? error.message : String(error)}${results.length ? ` (completed before failure: ${results.map(r => r.id).join(", ")})` : ""}`);
+          }
+        }
+        try {
+          return ok(JSON.stringify(await executeOne(args.label, args.formula, args.unit)));
+        } catch (error) {
+          return fail(error instanceof Error ? error.message : String(error));
+        }
       }),
     handTool<S>({ name: "chart_facts", description: "Draw a chart from verified facts or computed results. Each series is either factId (a tagged fact followed across earlier filings) or points ([{period: \"YYYY-MM-DD\" | undefined, label: \"Segment\" | undefined, ref}] where ref is a fact id or compute id). All series share one unit. type is bar (grouped period bars), line (rates/trends), stacked_bar (2+ series composition), waterfall (1 series step bridge), or diverging_bar (1 series horizontal variance/comparison bars across periods or categories). Place in a block with <figure data-chart=\"id\"></figure>.",
       input_schema: object({ id: { type: "string" }, title: { type: "string" }, type: { type: "string", enum: ["bar", "line", "stacked_bar", "waterfall", "diverging_bar"] }, aspect: { type: "string", enum: ["wide", "square"] },
@@ -494,6 +602,14 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
           }
           if (points.length < 2 || !unit) return fail(`${label}: fewer than two periods or categories could be drawn${str(raw?.factId) ? "; the earlier filings do not report this line the same way" : ""}.`);
           series.push({ id: `s${i + 1}`, label, unit, currency: unit === "USD" || unit === "per_share" ? "USD" : null, points });
+        }
+        const scaleTagPattern = /\(\s*\$?\s*(?:m|mm|mn|millions?|b|bn|billions?|k|thousands?)\s*\)|\bin\s+(?:thousands|millions|billions)\b/i;
+        for (const item of series) {
+          if (item.unit !== "USD") continue;
+          const maxAbs = Math.max(...item.points.map(pt => Math.abs(pt.value)));
+          if (maxAbs >= 1_000_000 && (scaleTagPattern.test(title) || scaleTagPattern.test(item.label))) {
+            return fail(`Chart "${id}" unit/scale mismatch: series "${item.label}" plots base USD values (up to ${Math.round(maxAbs)}) which compilePoints auto-scales into $M/$B, conflicting with hardcoded scale text in "${scaleTagPattern.test(title) ? title : item.label}". Remove the hardcoded scale label such as ($m)/($B) from title/series label and retry.`);
+          }
         }
         const result = compilePoints({ id, title, aspect: args.aspect === "square" ? "square" : "wide", span: months === 12 ? "fiscal_year" : "quarter", mark: markType, series });
         if (!result.chart) return fail(`The chart did not compile:\n${result.errors.map(e => `- ${e}`).join("\n")}`);
@@ -555,7 +671,7 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
         const out: string[] = [];
         for (const raw of list(args.entries) as Array<Record<string, unknown>>) {
           const section = str(raw?.section), quote = str(raw?.quote).slice(0, 600), statement = str(raw?.statement).slice(0, 400);
-          const known = s.texts[section] ?? (/#\d+$/.test(section) && await resolve(section, state) ? s.texts[section] : state.composer.sources[section] ? await sectionText(section) : null);
+          const known = s.texts[section] ?? (/#\d+$/.test(section) && await resolve(section, state) ? s.texts[section] : state.composer.sources[section] ? await sectionText(section, state) : null);
           if (!known) { out.push(`"${statement.slice(0, 40)}…": ${section || "the section"} is not a source you have read`); continue; }
           if (!quoteInText(quote, known)) { out.push(`"${statement.slice(0, 40)}…": the quote is not in ${section} word for word`); continue; }
           const entry: Evidence = { id: `E${s.evidence.length + 1}`, section, ordinal: -1, statement, quote, facts: list(raw?.facts).map(String).filter(f => FACT_ID.test(f)).slice(0, 8), origin: "session" };
@@ -569,7 +685,7 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
       if(at<0)return fail("Existing evidence note required");
       if(await evidenceHash(s.evidence[at]!)!==str(args.expectedOldHash))return fail("Evidence note changed; exact original hash required");
       const section=str(args.section),quote=str(args.quote),statement=str(args.statement),facts=list(args.facts).map(String);
-      const original=await sectionText(section);
+      const original=await sectionText(section, state);
       if(!statement||statement.length>400||!quote||quote.length>600||!original||!quoteInText(quote,original))return fail("Evidence correction requires the exact pinned original quotation and a bounded statement");
       for(const fact of facts)if(!FACT_ID.test(fact)||!await resolve(fact,state))return fail(`Unknown pinned evidence fact ${fact}`);
       await resolve(section,state);

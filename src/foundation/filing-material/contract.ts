@@ -3,8 +3,22 @@ import type { FilingTable, FilingFactRow } from "./filing-content-contract.ts";
 export const MATERIAL_VERSION = "filing-material.v1";
 export const MATERIAL_LAYOUT_VERSION = "deterministic-l1.v1";
 export const MATERIAL_READ_BYTES = 64_000;
-export const MATERIAL_ARCHIVE_INVENTORY_VERSION = "sec-directory-union.v1";
+export const MATERIAL_ARCHIVE_INVENTORY_VERSION = "sec-primary-lazy-attachments.v2";
 export type MaterialRef = { ticker: string; accession: string; version: string };
+export type MaterialAttachmentTier = "lazy-exhibit" | "lazy-pdf" | "lazy-image" | "lazy-archive";
+export type MaterialAttachmentEntry = {
+  id: string;
+  filename: string;
+  type: string;
+  description: string;
+  contentType: string;
+  url: string;
+  bytes: number | null;
+  start: number | null;
+  end: number | null;
+  container: string | null;
+  tier: MaterialAttachmentTier;
+};
 export type MaterialFiling = {
   ticker: string; accession: string; cik: string; form: string; filedAt: string; reportDate: string;
   companyName: string; primaryDocument: string; documentUrl: string; indexUrl: string;
@@ -48,7 +62,15 @@ export type ParsedMaterialDocument = {
 export type MaterialArchiveInventory = {
   inventoryVersion: typeof MATERIAL_ARCHIVE_INVENTORY_VERSION;
   directory: { url: string; rawKey: string; sha256: string; files: string[] };
-  excluded: Array<{ filename: string; reason: "archived-as-complete-submission" | "sec-generated-filing-index" | "sec-generated-filing-header-index" }>;
+  excluded: Array<{
+    filename: string;
+    reason:
+      | "archived-as-complete-submission"
+      | "sec-generated-filing-index"
+      | "sec-generated-filing-header-index"
+      | "sec-generated-xbrl-viewer"
+      | "sec-technical-xbrl-package";
+  }>;
 };
 export type MaterialCoverage = {
   expectedDocuments: number; archivedDocuments: number; documents: MaterialDocumentCoverage[];
@@ -63,6 +85,7 @@ export type MaterialSnapshot = {
   blocks: MaterialIndexedBlock[]; tables: MaterialTable[]; facts: FilingFactRow[];
   markdown: MaterialMarkdown; toc: Array<{ anchor: string; title: string; chars: number; offset: number; kind?: "primary" | "exhibit" | "technical" }>;
   coverage: MaterialCoverage;
+  attachments?: MaterialAttachmentEntry[];
 };
 export type MaterialExtractFile = {
   filename: string;

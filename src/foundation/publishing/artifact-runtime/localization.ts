@@ -1,6 +1,6 @@
 import type { ArtifactDocument } from "../artifact-contract.ts";
 import { nodeText, parseHtml, serializeHtml, type HtmlNode } from "./html.ts";
-import { chartTranslationUnits, localizeArtifactChart, localizeFinancialLabel } from "./chart-localization.ts";
+import { chartTranslationUnits, diagramTranslationUnits, localizeArtifactChart, localizeArtifactDiagram, localizeFinancialLabel } from "./chart-localization.ts";
 
 /** A complete phrase, with its inline markup and figures represented by immutable tokens. */
 export type ArtifactTranslationUnit = { id: string; text: string; context: string; values: Readonly<Record<string, string>> };
@@ -291,6 +291,13 @@ function build(sourceDoc: ArtifactDocument, translations?: ReadonlyMap<string, s
       for (const unit of chartTranslationUnits(chart)) chartMap.set(unit.id, plain(unit.id, unit.text, `${sourceDoc.title} — ${chart.title}`));
       return translations ? localizeArtifactChart(chart, chartMap) : chart;
     }),
+    ...(sourceDoc.diagrams?.length ? {
+      diagrams: sourceDoc.diagrams.map(diagram => {
+        const diagramMap = new Map<string, string>();
+        for (const unit of diagramTranslationUnits(diagram)) diagramMap.set(unit.id, plain(unit.id, unit.text, `${sourceDoc.title} — ${diagram.title}`));
+        return translations ? localizeArtifactDiagram(diagram, diagramMap) : diagram;
+      }),
+    } : {}),
   };
   return { document: result, units };
 }

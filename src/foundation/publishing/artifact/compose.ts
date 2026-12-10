@@ -14,6 +14,16 @@ import { artifactId, previewToken, isArtifactPublicationConflict, publishStateme
 import { judge, JudgeUnavailable } from "./openai.ts";
 import { packState } from "../../../ai/pi/state.ts";
 import { sha256 } from "../../../lib/sha256.ts";
+import {
+  blockContentSignature,
+  checkFactLock,
+  createAddDiagramTool,
+  createStudioTools,
+  documentContentDigest,
+  documentRenderDigest,
+  ensureStudioState,
+} from "../../artifact-studio/index.ts";
+import type { VisualRubric } from "../../visual-qa/index.ts";
 
 /**
  * The composing tools every analysis shares and the harness behind `finish`: the
@@ -62,6 +72,15 @@ export type ComposerSetup<S extends { composer: ComposerState }> = {
   completeInitialSubmission?: boolean;
   /** Finds passages in the producer's material for names and figures a block uses that its cited sources do not hold, for the review. */
   find?(terms: string[], state: S): Promise<Array<{ id: string; title: string; text: string }>>;
+  /** Enables collaborative Stage Designer & Visual QA subagents sharing this ComposerState workspace. */
+  studio?: {
+    enabled?: boolean;
+    sectorGuide?: string;
+    rubric?: VisualRubric;
+    maxDesignerCalls?: number;
+    maxQaCalls?: number;
+    contentDigest?: (state: S) => Promise<string>;
+  };
 };
 
 /** Harness settlement begins after this many reviews of one block (§4.1). */
@@ -201,7 +220,12 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
     const c = state.composer;
     // A source cited by an id the session never read by name (a fact, a computed figure) is looked up before the check.
     if (setup.resolve) for (const m of html.matchAll(/data-(?:ref|source)="([^"]{1,80})"/g)) if (c.sources[m[1]!] === undefined) await setup.resolve(m[1]!, state).catch(() => false);
-    const check = checkBlock(html, { sourceUrl: ref => c.sources[ref] === undefined ? undefined : c.sources[ref]!.url, sourceLabel: ref => c.sources[ref]?.title, charts: new Set(Object.keys(c.charts)) });
+    const check = checkBlock(html, {
+      sourceUrl: ref => c.sources[ref] === undefined ? undefined : c.sources[ref]!.url,
+      sourceLabel: ref => c.sources[ref]?.title,
+      charts: new Set(Object.keys(c.charts)),
+      diagrams: new Set(Object.keys(c.diagrams ?? {})),
+    });
     const { unknownClasses } = await import("./theme.ts");
     const errors = [...check.errors, ...await unknownClasses(check.classes)];
     for (const claim of check.claims) {
@@ -239,7 +263,8 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
 
   const documentCss = async (state: S) => {
     const { compileArtifactCss } = await import("./theme.ts");
-    return compileArtifactCss(state.composer.blocks.flatMap(b => checkBlock(b.html, { sourceUrl: ref => state.composer.sources[ref]?.url ?? null, sourceLabel: ref => state.composer.sources[ref]?.title, charts: new Set(Object.keys(state.composer.charts)) }).classes));
+    const diagrams = new Set(Object.keys(state.composer.diagrams ?? {}));
+    return compileArtifactCss(state.composer.blocks.flatMap(b => checkBlock(b.html, { sourceUrl: ref => state.composer.sources[ref]?.url ?? null, sourceLabel: ref => state.composer.sources[ref]?.title, charts: new Set(Object.keys(state.composer.charts)), diagrams }).classes));
   };
   const saveDraft = async (state: S) => saveVersion(setup.env, toDocument(state.composer, 0), await documentCss(state), "draft", setup.ledger.runId ?? null);
 
@@ -308,7 +333,8 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
   function contentContexts(state: S): (b: ArtifactBlock) => ReviewContext {
     const c = state.composer;
     // What the other blocks already hold, checked by code at their write: a block that restates it needs no second proof.
-    const claims = new Map(c.blocks.map(b => [b.id, checkBlock(b.html, { sourceUrl: ref => c.sources[ref]?.url ?? null, sourceLabel: ref => c.sources[ref]?.title, charts: new Set(Object.keys(c.charts)) }).claims.map(claim =>
+    const diagrams = new Set(Object.keys(c.diagrams ?? {}));
+    const claims = new Map(c.blocks.map(b => [b.id, checkBlock(b.html, { sourceUrl: ref => c.sources[ref]?.url ?? null, sourceLabel: ref => c.sources[ref]?.title, charts: new Set(Object.keys(c.charts)), diagrams }).claims.map(claim =>
       claim.kind === "figure" ? `[${b.id}] ${claim.shown || claim.value} (value ${claim.value}, source ${claim.ref})` : `[${b.id}] "${claim.text.slice(0, 300)}" (source ${claim.source})`)]));
     return b => ({
       ...(setup.operatorValidation ? { requireComplete: true } : {}),
@@ -394,9 +420,9 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
     for (let pass = 0; pass < 3; pass++) {
       (c.rounds ??= { content: 0, render: 0 }).render += 1;
       const draft = await saveDraft(state);
-      let qa = await reviewRendering(setup.env, await renderUrl(state, draft.version), c.blocks.map(b => b.id), setup.ledger);
+      let qa = await reviewRendering(setup.env, await renderUrl(state, draft.version), c.blocks.map(b => b.id), setup.ledger, ...(setup.studio?.rubric ? [{ rubric: setup.studio.rubric }] : [{}]));
       // A rendering that could not be looked at is asked for once more before the blocks give up their layout for it.
-      if (qa.unavailable) { await new Promise(resolve => setTimeout(resolve, 5000)); qa = await reviewRendering(setup.env, await renderUrl(state, draft.version), c.blocks.map(b => b.id), setup.ledger); }
+      if (qa.unavailable) { await new Promise(resolve => setTimeout(resolve, 5000)); qa = await reviewRendering(setup.env, await renderUrl(state, draft.version), c.blocks.map(b => b.id), setup.ledger, ...(setup.studio?.rubric ? [{ rubric: setup.studio.rubric }] : [{}])); }
       await recordCheck(setup.env, c.artifact.kind, c.artifact.ticker, c.artifact.subject, draft.version, "render", pass, { scores: qa.scores, unavailable: qa.unavailable, shots: qa.shots, covered: qa.covered ?? {}, issues: qa.issues, errors: qa.errors ?? [] });
       if (qa.unavailable) {
         if (setup.settlement === "agent") return [`The rendering review was unavailable (${qa.unavailable}). Retry finish to complete the rendering checks.`];
@@ -459,9 +485,21 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
       const { notes: content } = await settleContent(state, lowBudget(state));
       if (content.length) return fail(`Not published yet. The evidence review found problems. ${reviewInstructions(setup.settlement ?? "harness")}\n\n${content.join("\n\n")}\n\nCall apply_fixes with no arguments to accept every correction at once, change what it could not apply with edit_block, then call finish again.`);
     }
+    const studioActive = Boolean(setup.studio?.enabled && !setup.operatorValidation);
     if (setup.audit) {
-      const issues = await auditDocument(state);
-      if (issues.length) return fail(`Not published yet. The independent filing audit found problems:\n\n${issues.map(issue => `Block "${issue.block}": ${issue.quote ? `"${issue.quote}". ` : ""}${issue.problem}${issue.replacement ? ` Correction: ${issue.replacement}` : issue.suggestion ? ` Suggestion: ${issue.suggestion}` : ""}`).join("\n\n")}\n\nUse view_issue and the normal research and editing tools to correct the report, then call finish again.`);
+      const semanticDigest = studioActive
+        ? (setup.studio?.contentDigest ? await setup.studio.contentDigest(state) : await documentContentDigest(c))
+        : null;
+      const hasOpenSemantic = Object.values(c.open).some(list => list.some(i => i.origin === "semantic"));
+      const canReuseSemantic = Boolean(studioActive && semanticDigest && c.studio?.semanticPassDigest === semanticDigest && !hasOpenSemantic);
+      if (!canReuseSemantic) {
+        const issues = await auditDocument(state);
+        if (issues.length) {
+          if (c.studio) c.studio.semanticPassDigest = null;
+          return fail(`Not published yet. The independent filing audit found problems:\n\n${issues.map(issue => `Block "${issue.block}": ${issue.quote ? `"${issue.quote}". ` : ""}${issue.problem}${issue.replacement ? ` Correction: ${issue.replacement}` : issue.suggestion ? ` Suggestion: ${issue.suggestion}` : ""}`).join("\n\n")}\n\nUse view_issue and the normal research and editing tools to correct the report, then call finish again.`);
+        }
+        if (studioActive && semanticDigest) ensureStudioState(c).semanticPassDigest = semanticDigest;
+      }
       if (setup.auditCoversBlocks) {
         for (const b of c.blocks) {
           if (b.state === "draft") {
@@ -477,7 +515,7 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
       const draft = await saveDraft(state);
       const ids = c.blocks.map(b => b.id);
       const { reviewRendering } = await import("./qa.ts");
-      const qa = await reviewRendering(setup.env, await renderUrl(state, draft.version), ids, setup.ledger, { strict: true, requireVisual: true, expectedHash: draft.hash });
+      const qa = await reviewRendering(setup.env, await renderUrl(state, draft.version), ids, setup.ledger, { strict: true, requireVisual: true, expectedHash: draft.hash, ...(setup.studio?.rubric ? { rubric: setup.studio.rubric } : {}) });
       await recordCheck(setup.env, c.artifact.kind, c.artifact.ticker, c.artifact.subject, draft.version, "render", round, { shadow: true, hash: draft.hash, ...qa });
       for (const id of Object.keys(c.open)) {
         c.open[id] = c.open[id]!.filter(issue => issue.kind === "content");
@@ -488,13 +526,22 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
       if (problems.length) return fail(`Not published yet. The rendered report has problems:\n${problems.join("\n")}${qa.scores ? `\nDesign scores: ${Object.entries(qa.scores).map(([key, value]) => `${key} ${value}`).join(", ")}` : ""}\nCorrect the named problems, then call finish again.`);
       return publish(state, draft);
     }
-    const rendering = await settleRendering(state, lowBudget(state));
-    if (rendering.length) return fail(`Not published yet. The rendered report has problems:\n\n${rendering.join("\n\n")}\n\nUse view_issue for details, change the layout with edit_block keeping the words exactly, then call finish again.`);
+    const currentRenderDigest = studioActive ? await documentRenderDigest(c) : null;
+    const hasOpenRender = Object.values(c.open).some(list => list.some(i => i.kind !== "content"));
+    const canReuseRender = Boolean(studioActive && currentRenderDigest && c.studio?.renderPassDigest === currentRenderDigest && !hasOpenRender);
+    if (!canReuseRender) {
+      const rendering = await settleRendering(state, lowBudget(state));
+      if (rendering.length) {
+        if (c.studio) c.studio.renderPassDigest = null;
+        return fail(`Not published yet. The rendered report has problems:\n\n${rendering.join("\n\n")}\n\n${studioActive ? "Forward these visual/layout defects to `talk_to_designer(mode=\"polish_layout_only\")`, verify with `talk_to_visual_qa()`, then call finish again." : "Use view_issue for details, change the layout with edit_block keeping the words exactly, then call finish again."}`);
+      }
+      if (studioActive && currentRenderDigest) ensureStudioState(c).renderPassDigest = currentRenderDigest;
+    }
     return publish(state);
   }
 
-  /** Checks a block's HTML and saves it; the same words laid out again keep the standing the review gave them (§4.2). */
-  async function save(state: S, id: string, html: string, afterId: string, via: string): Promise<Result> {
+  /** Checks a block's HTML and saves it; identical semantic/text signatures keep the prior review standing (§4.2). */
+  async function save(state: S, id: string, html: string, afterId: string, via: string, requireFactLock = false): Promise<Result> {
     const c = state.composer;
     if (!ARTIFACT_BLOCK_ID.test(id)) return fail(`Block ids are lowercase slugs such as "revenue" or "risks-2".`);
     if (c.phase === "published") return fail("The document is published.");
@@ -503,7 +550,14 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
     if (!written) return fail(`"${id}" not saved. Fix and write again:\n${errors.map(e => `- ${e}`).join("\n")}`);
     const at = c.blocks.findIndex(b => b.id === id);
     const before = at >= 0 ? c.blocks[at]! : null;
-    const sameWords = !!before && blockText(before.html) === blockText(written.html);
+    if (requireFactLock) {
+      if (!before) return fail(`Fact-Lock rejected new block "${id}" in layout-only polish mode.`);
+      const lock = checkFactLock(before, written);
+      if (!lock.ok) {
+        return fail(`Fact-Lock rejected edits to "${id}": ${lock.reasons.join("; ")}. Keep prose, numbers, citations, tooltips, and charts identical.`);
+      }
+    }
+    const sameWords = !!before && JSON.stringify(blockContentSignature(before)) === JSON.stringify(blockContentSignature(written));
     if (sameWords && before!.state === "conservative") Object.assign(written, { state: "conservative", ...(before!.note ? { note: before!.note } : {}) });
     else if (sameWords && before!.state !== "draft") written.state = "passed";
     // Every edit that lands is on record: the tool, the block, and what it held before and after (§4.6).
@@ -836,6 +890,46 @@ export function composerHarness<S extends { composer: ComposerState }>(setup: Co
       state.composer.charts[spec.id] = { id: spec.id, title: result.chart.title ?? spec.title ?? "", svg, points: [], compiled: result.chart };
       return ok(`Chart "${spec.id}" compiled${result.notes.length ? ` (${result.notes.join("; ")})` : ""}. Place it with <figure data-chart="${spec.id}"></figure>.`);
     })] : []),
+    createAddDiagramTool<S>(),
+    ...(setup.studio?.enabled && !setup.operatorValidation
+      ? createStudioTools<S>({
+          env: setup.env,
+          ledger: setup.ledger,
+          sectorGuide: setup.studio.sectorGuide,
+          rubric: setup.studio.rubric,
+          requiredBlocks: state => requiredOf(state),
+          maxDesignerCalls: setup.studio.maxDesignerCalls,
+          maxQaCalls: setup.studio.maxQaCalls,
+          readSource: (id, state) => setup.read(id, state),
+          resolveSource: setup.resolve,
+          saveBlock: async (state, id, html, afterId, via, requireFactLock) => {
+            const res = await save(state, id, html, afterId, via, requireFactLock);
+            return { ok: !res.error, observation: res.observation };
+          },
+          ...(setup.chart
+            ? {
+                compileChart: (specRaw, state) => {
+                  const spec = specRaw as unknown as LensChart;
+                  if (!spec || typeof spec !== "object" || typeof spec.id !== "string" || !ARTIFACT_BLOCK_ID.test(spec.id)) {
+                    return { ok: false, observation: "A chart needs an id (lowercase slug) and chart grammar fields." };
+                  }
+                  const result = compileChart(spec, setup.chart!.data, setup.chart!.periodEnd);
+                  if (!result.chart) {
+                    return { ok: false, observation: `The chart did not compile:\n${result.errors.map(e => `- ${e}`).join("\n")}` };
+                  }
+                  const width = 720;
+                  const svg = renderChartSvg(result.chart, { width, height: chartHeight(width, result.chart.aspect) }, { still: true });
+                  state.composer.charts[spec.id] = { id: spec.id, title: result.chart.title ?? spec.title ?? "", svg, points: [], compiled: result.chart };
+                  return { ok: true, id: spec.id, observation: `Chart "${spec.id}" compiled. Place it with <figure data-chart="${spec.id}"></figure>.` };
+                },
+              }
+            : {}),
+          saveDraft: state => saveDraft(state),
+          renderUrl: (state, version) => renderUrl(state, version),
+          recordQaCheck: (state, version, round, payload) =>
+            recordCheck(setup.env, state.composer.artifact.kind, state.composer.artifact.ticker, state.composer.artifact.subject, version, "studio-qa", round, payload),
+        })
+      : []),
     tool<S>("view_issue", "Show the open problems of one block, with the viewport and design scores where they came from the rendering.", { id: { type: "string" } }, ["id"], (a, state) => {
       const issues = state.composer.open[str(a.id)] ?? [];
       return ok(issues.length ? issues.map((i, n) => `${n + 1}. [${i.kind}, ${i.severity}${i.viewport ? `, ${i.viewport}` : ""}] ${i.quote ? `"${i.quote}" — ` : ""}${i.problem}${i.suggestion ? ` Suggestion: ${i.suggestion}` : ""}`).join("\n") : "No open problems.");
@@ -902,8 +996,8 @@ const reviewInstructions = (settlement: ComposerSettlement) => settlement === "a
   : `A block is reviewed ${CONTENT_ROUNDS} times at most, and after its last review the harness removes the sentences still open; sentences the review let stand are not judged again, so change only what is faulted.`;
 
 export const COMPOSER_GUIDE = composerGuide("harness");
-export function composerGuide(settlement: ComposerSettlement): string { return `You build the report as an HTML document of blocks, one block per section, with the tools outline, read_block, write_blocks, edit_block, apply_fixes, remove_block, move_block, view_issue, contest_issue and finish. The document is a file you edit: write several blocks in one write_blocks call, and change a block that exists with edit_block rather than writing it again.
-Markup: shadcn/ui data-display components, written as their HTML with data-slot and Tailwind classes. Use whatever makes the point clearest: headings (h2 for the block title, h3 inside), paragraphs, lists, tables (<div data-slot="table-container"><table data-slot="table"><thead data-slot="table-header"><tr data-slot="table-row"><th data-slot="table-head">…), charts (<figure data-chart="id"></figure> after add_chart), tabs (<div data-slot="tabs"><div data-slot="tabs-list"><button data-slot="tabs-trigger" data-value="a">…</button></div><div data-slot="tabs-content" data-value="a">…</div></div>), accordions (accordion, accordion-item, accordion-trigger as a button, accordion-content), collapsible, tooltip (<span data-slot="tooltip" data-content="plain text">term</span>), progress (<div data-slot="progress" data-value="62" data-max="100"></div>), badge, alert, item, card, separator.
+export function composerGuide(settlement: ComposerSettlement, studioEnabled = false): string { return `You build the report as an HTML document of blocks, one block per section, with the tools outline, read_block, write_blocks, edit_block, apply_fixes, remove_block, move_block, add_diagram, view_issue, contest_issue and finish. The document is a file you edit: write several blocks in one write_blocks call, and change a block that exists with edit_block rather than writing it again.${studioEnabled ? "\n\nStudio 3-Agent Collaboration (Option-A Recommended Workflow):\nYou are the Lead Research Agent sharing this live ArtifactDocument with two specialist subagents:\n1) Complete domain research, verify numbers/sources, build quantitative data charts (`chart_facts` / `add_chart`), and call `set_research_brief(headline, thesis, visualDirection, sections)` with structured section intents, priorities (`hero`/`core`/`supporting`/`appendix`), `keyFigures`, `tables`, `chartIdeas`, `diagramIdeas`, and verified `sourceIds`.\n2) Call `talk_to_designer(message, mode='draft')` so the Stage Designer subagent authors ALL HTML blocks, bespoke Tailwind layouts, and custom conceptual theme-safe SVG diagrams (`add_diagram`) directly into the shared workspace.\n3) Review what Stage Designer built via `outline` / `read_block` (use `talk_to_designer(mode='revise')` or `edit_block` for any factual/emphasis adjustment).\n4) Call `talk_to_visual_qa(message?, focusBlocks?)` to run L0 static checks, headless Chromium multi-viewport measurements, and visual screenshot review.\n5) Forward layout/visual/diagram fixes back to `talk_to_designer(mode='polish_layout_only', focusBlocks?)` (strict Fact-Lock preserves your audited prose/numbers so semantic audit is skipped/preserved!), re-verify via `talk_to_visual_qa()`, then call `finish()`." : ""}
+Markup: shadcn/ui data-display components, written as their HTML with data-slot and Tailwind classes. Use whatever makes the point clearest: headings (h2 for the block title, h3 inside), paragraphs, lists, tables (<div data-slot="table-container"><table data-slot="table"><thead data-slot="table-header"><tr data-slot="table-row"><th data-slot="table-head">…), charts (<figure data-chart="id"></figure> after add_chart), custom conceptual/causal SVG diagrams (<figure data-diagram="id"></figure> after add_diagram, using site CSS theme variables such as var(--foreground), var(--chart-1), var(--gain), var(--loss)), tabs (<div data-slot="tabs"><div data-slot="tabs-list"><button data-slot="tabs-trigger" data-value="a">…</button></div><div data-slot="tabs-content" data-value="a">…</div></div>), accordions (accordion, accordion-item, accordion-trigger as a button, accordion-content), collapsible, tooltip (<span data-slot="tooltip" data-content="plain text">term</span>), progress (<div data-slot="progress" data-value="62" data-max="100"></div>), badge, alert, item, card, separator.
 Classes: Tailwind utilities from the site theme only. Colours are theme names (foreground, muted-foreground, primary, border, card, muted, chart-1…chart-5, gain, loss, caution, brand, highlight); no palette colours and no arbitrary values in brackets. For responsive layout use container variants (@md:grid-cols-2), never sm:/md:/lg:; no dark: variants, no style attribute, no scripts.
 Layouts: where one fits, use a layout the theme styles at every width instead of arranging classes yourself — ${Object.entries(ARTIFACT_PATTERNS).map(([name, p]) => `${name}: ${p.markup}`).join("; ")}. Organise periodic reports as a four-layer reading pyramid rather than a flat wall of paragraphs: (1) open with a concise verdict paragraph plus a 3–4 figure metrics strip and compact focus-grid (Positive vs Risks) so core judgment and tensions land in the first screen; (2) present core financial evidence visually first via compare tables (use th[data-sort] on numeric/percent columns and always include a YoY/Change column), figure-note charts, and tabs when switching perspectives; (3) show prior-quarter and guidance tracking visually with compare tables and progress-row completion bars; (4) fold 3+ secondary risk items or dense footnote/balance-sheet clauses into a default-collapsed disclosure-list accordion whose triggers carry a scannable headline and key numeric anchor in <small>, leaving full details inside accordion-content for on-demand expansion. Never stack more than two plain prose paragraphs without a table, chart, focus-grid, progress-row, or disclosure break.
 Limits checked when a block is saved: an h2 under ${ARTIFACT_LAYOUT_LIMITS.headingChars} characters, at most ${ARTIFACT_LAYOUT_LIMITS.tableColumns} table columns, table cells under ${ARTIFACT_LAYOUT_LIMITS.cellChars} characters (prose goes in a qa list or accordion-content, not a table), at most ${ARTIFACT_LAYOUT_LIMITS.cards} cards and ${ARTIFACT_LAYOUT_LIMITS.badges} badges, no card inside a card.

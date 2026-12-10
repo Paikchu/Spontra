@@ -74,7 +74,7 @@ export async function publishArtifactTranslation(env: AnalysisEnv, source: Artif
     url.searchParams.set("lang", "zh-CN"); url.searchParams.set("token", token);
     // Translation checks exercise the actual report and its interactions, without another content-generation run.
     await requireTranslationScheduled(env, doc.ticker);
-    const { reviewRendering } = await import("../../foundation/publishing/artifact/qa.ts");
+    const { reviewRendering } = await import("../../foundation/visual-qa/index.ts");
     const qa = await reviewRendering(env, url.href, doc.blocks.map(b => b.id), { ticker: doc.ticker, runId }, { visual: false, expectedHash: hash });
     await requireTranslationScheduled(env, doc.ticker);
     await recordCheck(env, doc.kind, doc.ticker, doc.subject, doc.version, "translation:zh-CN", 1, { sourceHash: stored.hash, translatedHash: hash, ...qa });

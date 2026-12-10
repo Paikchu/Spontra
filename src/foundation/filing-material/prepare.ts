@@ -1,9 +1,10 @@
 import { aiToolEnvironment } from "../../ai/config.ts";
-import { MATERIAL_VERSION, MATERIAL_LAYOUT_VERSION, type MaterialBlock, type MaterialCoverage, type MaterialExtractFile, type MaterialFiling, type MaterialSnapshot, type MaterialSource, type MaterialState, type MaterialTable, type ParsedMaterialDocument } from "./contract.ts";
+import { MATERIAL_VERSION, MATERIAL_LAYOUT_VERSION, type MaterialAttachmentEntry, type MaterialAttachmentTier, type MaterialBlock, type MaterialCoverage, type MaterialExtractFile, type MaterialFiling, type MaterialSnapshot, type MaterialSource, type MaterialState, type MaterialTable, type ParsedMaterialDocument } from "./contract.ts";
+import { classifyFilingEntry } from "./classify.ts";
 import { MATERIAL_PARSER_VERSION, documentCoverage, tableCatalogEntry, verifyTableCsv } from "./runtime.ts";
 import type { MaterialKeptBlock } from "./document.ts";
 import type { AnalysisEnv } from "../../operations.ts";
-import { archiveMaterialEntry, archiveZipEntries, loadCachedSources, loadMaterialManifest, manifestKey, readSourceBytes, readSubmissionHeaderBytes, referencedMaterialEntries, saveMaterialManifest, type MaterialManifest } from "./archive.ts";
+import { archiveMaterialEntry, archiveZipEntries, loadCachedSources, loadMaterialManifest, manifestKey, readSourceBytes, readSubmissionHeaderBytes, referencedMaterialEntries, saveMaterialManifest, sourceMimeType, type MaterialManifest } from "./archive.ts";
 import { extractMaterialDocument } from "./formats.ts";
 import { MATERIAL_PREFIX, MATERIAL_PREPARATION_VERSION, materialRecoveryKey, materialReconciliationKey, claimMaterialLease, getFilingMaterial, materialBase, materialDigest, materialSnapshotKey, ownsMaterialLease, publishMaterialState, releaseMaterialLease, requestFilingMaterial, writeMaterialState } from "./store.ts";
 import { writeMaterialMarkdown } from "./markdown.ts";
@@ -74,7 +75,8 @@ export async function readExtractionFiles(
     env.DB ? loadCachedSources(env, filing).catch(() => []) : Promise.resolve([]),
   ]);
   const sourceById = new Map(cachedSources.map(s => [s.id, s]));
-  const items: MaterialExtractFile[] = await Promise.all(manifest.entries.map(async entry => {
+  const eagerEntries = manifest.entries.filter(entry => classifyFilingEntry(filing, { filename: entry.filename, type: entry.type, contentType: sourceMimeType(entry.filename) }) === "eager");
+  const items: MaterialExtractFile[] = await Promise.all(eagerEntries.map(async entry => {
     const id = `d${(await materialDigest(entry.url)).slice(0, 24)}`;
     return {
       filename: entry.filename,
@@ -288,11 +290,40 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
       if (!list) { list = []; cachedZipChildren.set(src.container, list); }
       list.push(src);
     }
+    const lazyAttachments: MaterialAttachmentEntry[] = [...(manifest.attachments ?? [])];
+    const lazyUrls = new Set(lazyAttachments.map(a => a.url));
+    const appendLazy = async (entry: { filename: string; type: string; description?: string; url: string; start: number | null; end: number | null; container: string | null }, tier: MaterialAttachmentTier) => {
+      if (lazyUrls.has(entry.url)) return;
+      lazyUrls.add(entry.url);
+      lazyAttachments.push({
+        id: `att_${(await materialDigest(entry.url)).slice(0, 20)}`,
+        filename: entry.filename,
+        type: entry.type,
+        description: entry.description ?? "",
+        contentType: sourceMimeType(entry.filename),
+        url: entry.url,
+        bytes: entry.start !== null && entry.end !== null ? Math.max(0, entry.end - entry.start) : null,
+        start: entry.start,
+        end: entry.end,
+        container: entry.container,
+        tier,
+      });
+    };
+
+    const eagerEntries = manifest.entries.filter(entry => {
+      const disposition = classifyFilingEntry(filing, { filename: entry.filename, type: entry.type, contentType: sourceMimeType(entry.filename) });
+      return disposition === "eager";
+    });
     for (const entry of manifest.entries) {
+      const disposition = classifyFilingEntry(filing, { filename: entry.filename, type: entry.type, contentType: sourceMimeType(entry.filename) });
+      if (disposition !== "eager" && disposition !== "exclude") await appendLazy(entry, disposition);
+    }
+
+    for (const entry of eagerEntries) {
       const id = `d${(await materialDigest(entry.url)).slice(0, 24)}`;
       registerFile(entry.filename, entry.type, hasCompletedReceiptKey(receipts.get(id)) ? "done" : "pending", entry.container);
     }
-    await progress("已获取 SEC 文件清单，开始提取", "pending");
+    await progress("已获取 SEC 文件清单，开始提取核心正式文件", "pending");
 
     const headerBytes = await readSubmissionHeaderBytes(env, manifest.submission, manifest.headerEnd);
     let cachedSubmissionBytes: Uint8Array | null = null;
@@ -304,8 +335,8 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
     const sources: MaterialSource[] = [manifest.submission], parsed: ParsedMaterialDocument[] = [submissionHeader(manifest.submission, headerBytes, headerBytes.byteLength)];
     let processed = 0;
     const budget = options.maxDocuments ?? 8;
-    for (let index = 0; index < manifest.entries.length; index++) {
-      const entry = manifest.entries[index]!;
+    for (let index = 0; index < eagerEntries.length; index++) {
+      const entry = eagerEntries[index]!;
       const item = registerFile(entry.filename, entry.type, "pending", entry.container);
       const entryId = `d${(await materialDigest(entry.url)).slice(0, 24)}`;
       const source = await archiveMaterialEntry(env, manifest, entry, getSubmissionBytes, {
@@ -320,23 +351,33 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
         item.status = completeExtraction(alreadyParsed) ? "done" : "failed";
         document = alreadyParsed;
       } else {
-        if (processed >= budget) return progress(`extracting source ${index + 1} of ${manifest.entries.length}`, "pending");
+        if (processed >= budget) return progress(`extracting source ${index + 1} of ${eagerEntries.length}`, "pending");
         item.status = "extracting";
-        await progress(`extracting ${entry.filename} (${index + 1}/${manifest.entries.length})`, "pending");
+        await progress(`extracting ${entry.filename} (${index + 1}/${eagerEntries.length})`, "pending");
         rawBytes = await readSourceBytes(env, source);
         document = await extractOnce(env, filing, source, rawBytes, recoveryForSource, options.recoverySources?.[source.filename] ? options.recoveryRequestId : undefined);
         processed++;
         item.status = completeExtraction(document) ? "done" : "failed";
-        await progress(`extracted ${entry.filename} (${index + 1}/${manifest.entries.length})`, "pending");
+        await progress(`extracted ${entry.filename} (${index + 1}/${eagerEntries.length})`, "pending");
         const added = referencedMaterialEntries(manifest, source, rawBytes);
         if (added.length) {
-          manifest.entries.push(...added);
-          for (const extra of added) registerFile(extra.filename, extra.type, "pending", extra.container);
-          await saveMaterialManifest(env, manifest);
+          let addedLazy = false;
+          for (const extra of added) {
+            if (lazyUrls.has(extra.url)) continue;
+            const disposition = classifyFilingEntry(filing, { filename: extra.filename, type: extra.type, contentType: sourceMimeType(extra.filename) });
+            if (disposition === "eager" || disposition === "exclude") continue;
+            await appendLazy(extra, disposition);
+            addedLazy = true;
+          }
+          if (addedLazy) {
+            manifest.attachments = lazyAttachments;
+            await saveMaterialManifest(env, manifest);
+          }
         }
       }
       sources.push(source); parsed.push(document);
-      if (source.contentType === "application/zip" || /\.zip$/i.test(source.filename)) {
+      if ((source.contentType === "application/zip" || /\.zip$/i.test(source.filename))
+        && classifyFilingEntry(filing, { filename: source.filename, type: source.type, contentType: source.contentType }) === "eager") {
         const existingChildren = alreadyParsed ? cachedZipChildren.get(source.id) : undefined;
         const children = existingChildren && existingChildren.length > 0
           ? existingChildren
@@ -383,7 +424,7 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
     });
     if (issues.length) { const state: MaterialState = { status: "blocked", filing, issues, ...(files.length ? { files: withAssemble("failed") } : {}) }; await writeMaterialState(env, state); return state; }
     const version = await materialDigest(JSON.stringify({ ...(reconciliationsList.length ? { reconciliations: reconciliationsList } : {}), version: MATERIAL_VERSION, extractor: EXTRACTOR_VERSION, layout: LAYOUT_VERSION,
-      inventory: { version: manifest.inventory.inventoryVersion, sha256: manifest.inventory.directory.sha256 }, sources: sources.map(source => [source.id, source.sha256]) }));
+      inventory: { version: manifest.inventory.inventoryVersion, sha256: manifest.inventory.directory.sha256 }, sources: sources.map(source => [source.id, source.sha256]), attachments: lazyAttachments.map(a => [a.id, a.filename, a.type, a.tier]) }));
     const ref = { ticker: filing.ticker, accession: filing.accession, version }, base = materialBase(ref);
     let checkedCells = 0;
     for (const table of tables) {
@@ -420,7 +461,7 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
     if (!await ownsMaterialLease(env, filing, owner)) return progress("awaiting active material preparation", "extracting");
     const snapshotKey = materialSnapshotKey(ref), markdownKey = `${base}/filing.md`;
     const document = await writeMaterialMarkdown(env, markdownKey, filing, sources, tables, blocks, organized.kept, organized.duplicates, organized.excluded);
-    const snapshot: MaterialSnapshot = { format: "filing-material.index.v2", ref, filing, createdAt: new Date().toISOString(), documents: sources, tables, facts, ...document, coverage };
+    const snapshot: MaterialSnapshot = { format: "filing-material.index.v2", ref, filing, createdAt: new Date().toISOString(), documents: sources, tables, facts, ...document, coverage, ...(lazyAttachments.length ? { attachments: lazyAttachments } : {}) };
     const catalogSources = new Map(document.blocks.map(block => [block.id, block]));
     const tableCatalog = tables.map(table => tableCatalogEntry(table, catalogSources.get(table.anchor)));
     await Promise.all([

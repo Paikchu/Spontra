@@ -3,7 +3,7 @@ import type { FindingPassage } from "../../lib/findings-contract.ts";
 import type { MaterialRef, MaterialSnapshot, MaterialTable } from "./contract.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { defineTool, type AnyTool } from "../../ai/tools/registry.ts";
-import { getFilingMaterial, listFilingMaterials, readMaterialSnapshot, requestFilingMaterial } from "./";
+import { getFilingMaterial, listFilingAttachments, listFilingMaterials, readFilingAttachment, readMaterialSnapshot, requestFilingMaterial } from "./";
 import { filingMaterialMeta, findFilingTables, materialBlockId, readFilingMarkdown, readFilingTable, searchFilingMarkdown, sourceText } from "./read.ts";
 
 const tableDescription = (table: MaterialTable) => ({ tableId: table.tableId, name: table.title, description: table.description,
@@ -108,5 +108,33 @@ export function materialTools<S>(input: { env: AnalysisEnv; ticker: string | ((s
         while (page.csv.length > 32_000 && rows > 1) { rows = Math.max(1, Math.floor(rows / 2)); page = readFilingTable(snapshot, args.tableId, { ...args, rows }); }
         return { ref: page.ref, table: tableDescription(page.table), csv: page.csv, rowStart: page.rowStart, rowEnd: page.rowEnd, columns: page.columns, cellReference: page.cellReference, nextCursor: page.nextCursor, sources: await register(snapshot, [page.sourceId], ctx.state) };
       }, observe: (_args, value) => `${JSON.stringify({ ref: value.ref, nextCursor: value.nextCursor, rowStart: value.rowStart, rowEnd: value.rowEnd, columns: value.columns, cellReference: value.cellReference, table: value.table, sources: value.sources })}\n\n${value.csv}` }),
+    tool({ name: "read_filing_attachment", description: "List or lazily read secondary SEC attachments (exhibits EX-10/31/32, PDFs, standalone images, ZIP exhibits) that were omitted from L1 preloading. Call without attachmentId/filename to list available attachments, or pass one to extract & cite on demand.",
+      parameters: z.object({ accession: z.string().optional(), attachmentId: z.string().optional(), filename: z.string().optional(), pages: z.string().optional(), cursor: z.string().optional(), maxChars: z.number().int().positive().optional(), useVision: z.boolean().optional() }), concurrencySafe: true,
+      execute: async (args, ctx) => {
+        const snapshot = await load(args.accession, ctx.state);
+        if (!args.attachmentId && !args.filename) {
+          return { ref: snapshot.ref, mode: "list" as const, attachments: listFilingAttachments(snapshot), text: "", tables: [], sources: [], nextCursor: null };
+        }
+        const res = await readFilingAttachment(input.env, snapshot, args);
+        const registeredSources: string[] = [];
+        for (const item of res.sources) {
+          const passage: FindingPassage = {
+            passageId: item.sourceId,
+            documentId: `${snapshot.ref.accession}:${snapshot.ref.version}:${res.attachment.id}`,
+            title: item.title,
+            form: snapshot.filing.form,
+            filedAt: snapshot.filing.filedAt,
+            url: item.url,
+            path: [res.attachment.filename],
+            text: item.text,
+            table: null,
+          };
+          registeredSources.push(`[${await input.register(ctx.state, passage)}] source ${item.sourceId}`);
+        }
+        return { ...res, registeredSources };
+      },
+      observe: (_args, value) => "attachments" in value
+        ? JSON.stringify(value)
+        : `${JSON.stringify({ ref: value.ref, attachment: value.attachment, mode: value.mode, totalPages: value.totalPages, pageRange: value.pageRange, nextCursor: value.nextCursor, note: value.note, sources: value.registeredSources })}\n\n${value.text}${value.tables.length ? `\n\n### Extracted Tables (${value.tables.length})\n${value.tables.map(t => `[${t.tableId}] ${t.title}\n${t.csv}`).join("\n")}` : ""}` }),
   ];
 }

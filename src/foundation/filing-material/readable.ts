@@ -1,4 +1,4 @@
-import type { MaterialIndexedBlock, MaterialSnapshot } from "./contract.ts";
+import type { MaterialAttachmentEntry, MaterialIndexedBlock, MaterialSnapshot } from "./contract.ts";
 import { sourceText } from "./read.ts";
 
 type ReadEnv = Parameters<typeof sourceText>[0];
@@ -6,6 +6,7 @@ type Alias = { sourceId: string; documentId: string; locator: MaterialIndexedBlo
 type TextEntry = { kind: "paragraph" | "image"; sourceId: string; aliases: Alias[]; documentId: string; title: string; path: string[]; text: string };
 type Entry = TextEntry
   | { kind: "document"; source: MaterialSnapshot["documents"][number]; readableDuplicateOf: string | null }
+  | { kind: "attachments-index"; count: number; attachments: Array<Pick<MaterialAttachmentEntry, "id" | "filename" | "type" | "description" | "tier" | "bytes">>; readWith: "read_filing_attachment" }
   | { kind: "archive-directory"; inventory: Omit<NonNullable<MaterialSnapshot["coverage"]["archiveInventory"]>, "directory"> & { directory: Omit<NonNullable<MaterialSnapshot["coverage"]["archiveInventory"]>["directory"], "files"> } }
   | { kind: "archive-file"; filename: string }
   | { kind: "technical-original"; sourceId: string; documentId: string; title: string; readWith: { tool: "read_filing_markdown"; view: "raw"; anchor: string } }
@@ -54,12 +55,25 @@ function inventory(snapshot: MaterialSnapshot) {
       });
     } else if (document.type !== "ZIP-ENTRY") originalDocuments.set(document.filename, { id: document.id, blocks, sequence });
   }
-  const items: Item[] = snapshot.documents.map(source => ({ entry: { kind: "document", source, readableDuplicateOf: duplicateDocuments.get(source.id) ?? null } }));
-  const archive = snapshot.coverage.archiveInventory;
-  if (archive) {
-    const { files, ...directory } = archive.directory;
-    items.push({ entry: { kind: "archive-directory", inventory: { ...archive, directory } } });
-    for (const filename of files) items.push({ entry: { kind: "archive-file", filename } });
+  const items: Item[] = snapshot.documents
+    .filter(source => source.type !== "SUBMISSION")
+    .map(source => ({ entry: { kind: "document", source, readableDuplicateOf: duplicateDocuments.get(source.id) ?? null } }));
+  if (snapshot.attachments?.length) {
+    items.push({
+      entry: {
+        kind: "attachments-index",
+        count: snapshot.attachments.length,
+        attachments: snapshot.attachments.map(a => ({
+          id: a.id,
+          filename: a.filename,
+          type: a.type,
+          description: a.description,
+          tier: a.tier,
+          bytes: a.bytes,
+        })),
+        readWith: "read_filing_attachment",
+      },
+    });
   }
   let readableBlocks = 0, duplicateAliases = 0, technicalOriginals = 0, tableReferences = 0;
   for (const block of snapshot.blocks) {

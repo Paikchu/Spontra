@@ -1,5 +1,17 @@
 export { prepareFilingMaterial, readExtractionFiles, ASSEMBLE_STEP_FILENAME, type PrepareMaterialOptions } from "./prepare.ts";
 export {
+  classifyFilingEntry,
+  isSecDerivedNoise,
+  type FilingEntryDisposition,
+  type SecDerivedNoiseReason,
+} from "./classify.ts";
+export {
+  listFilingAttachments,
+  readFilingAttachment,
+  readCachedAttachmentSource,
+  type AttachmentReadResult,
+} from "./attachment.ts";
+export {
   requestFilingMaterial,
   readFilingMaterialState,
   getFilingMaterial,
@@ -17,4 +29,6 @@ export type {
   MaterialSnapshot,
   MaterialTable,
   MaterialBlock,
+  MaterialAttachmentEntry,
+  MaterialAttachmentTier,
 } from "./contract.ts";

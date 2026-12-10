@@ -331,6 +331,8 @@ function auxStageLabel(stage: string): string {
   if (stage.startsWith("artifact-arbiter-")) return `审校裁决 (${stage.slice("artifact-arbiter-".length)})`;
   if (stage === "filing-semantic-audit") return "全文语义与一致性审计";
   if (stage === "artifact-visual") return "浏览器多视口视觉质检";
+  if (stage.startsWith("artifact-designer")) return "舞台视觉设计子代理";
+  if (stage.startsWith("artifact-visual-qa")) return "视觉质检子代理";
   if (stage === "topic-router") return "披露路由分类";
   if (stage === "earnings-release-questions") return "业绩会追踪问题核验";
   if (stage === "memory-extract") return "公司记忆抽取";

@@ -82,7 +82,7 @@ article[data-artifact] [data-slot="table-container"] { overflow-x: auto; margin:
   article[data-artifact] [data-slot="table-container"] th:first-child, article[data-artifact] [data-slot="table-container"] td:first-child { position: sticky; left: 0; z-index: 1; background: var(--background); }
 }
 article[data-artifact] figure { margin: 12px 0; }
-article[data-artifact] figure svg { width: 100%; height: auto; }
+article[data-artifact] figure svg { display: block; width: 100%; height: auto; max-width: 100%; }
 article[data-artifact] figcaption { font-size: 13px; color: var(--muted-foreground); margin-top: 6px; }
 article[data-artifact] [data-slot="separator"] { height: 1px; background: var(--hairline); margin: 16px 0; }
 :where(article[data-artifact] button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }

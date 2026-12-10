@@ -1,15 +1,18 @@
 import { unzipSync } from "fflate";
 import { z } from "zod";
-import { MATERIAL_ARCHIVE_INVENTORY_VERSION, type MaterialArchiveInventory, type MaterialFiling, type MaterialSource } from "./contract.ts";
+import { MATERIAL_ARCHIVE_INVENTORY_VERSION, type MaterialArchiveInventory, type MaterialAttachmentEntry, type MaterialFiling, type MaterialSource } from "./contract.ts";
+import { classifyFilingEntry, isSecDerivedNoise } from "./classify.ts";
 import { decodeEntities } from "../financials/runtime/disclosure-extraction.ts";
 import { parseSecArchiveDocumentUrl } from "../sec-archive/sec-sources.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { D1CacheStore } from "../storage/sec-cache.ts";
-import { materialEdgarReader, type GatewayOptions } from "../sec-archive";
+import { materialEdgarReader, type GatewayOptions } from "../sec-archive/index.ts";
 import { MATERIAL_PREFIX, materialDigest } from "./store.ts";
+import { decodeUuencoded, sourceMimeType } from "./codec.ts";
+export { decodeUuencoded, sourceMimeType };
 
-export type ManifestEntry = { filename: string; type: string; url: string; start: number | null; end: number | null; container: string | null };
-export type MaterialManifest = { filing: MaterialFiling; entries: ManifestEntry[]; submission: MaterialSource; headerEnd: number; inventory: MaterialArchiveInventory };
+export type ManifestEntry = { filename: string; type: string; description?: string; url: string; start: number | null; end: number | null; container: string | null };
+export type MaterialManifest = { filing: MaterialFiling; entries: ManifestEntry[]; attachments?: MaterialAttachmentEntry[]; submission: MaterialSource; headerEnd: number; inventory: MaterialArchiveInventory };
 
 const directorySchema = z.object({ directory: z.object({ item: z.array(z.object({ name: z.string().min(1) })) }) });
 
@@ -44,13 +47,6 @@ const ascii = (bytes: Uint8Array) => {
   return chunks.join("");
 };
 
-export const sourceMimeType = (filename: string): string => {
-  const ext = filename.split(".").at(-1)?.toLowerCase() ?? "";
-  return ({ htm: "text/html", html: "text/html", txt: "text/plain", xml: "application/xml", xsd: "application/xml", json: "application/json", zip: "application/zip",
-    pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", svg: "image/svg+xml", webp: "image/webp", bmp: "image/bmp",
-    csv: "text/csv", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }[ext]) ?? "application/octet-stream";
-};
-
 function submissionEntries(bytes: Uint8Array, root: string): { entries: ManifestEntry[]; headerEnd: number } {
   const text = ascii(bytes), entries: ManifestEntry[] = [];
   const documents = /<DOCUMENT>/gi;
@@ -63,6 +59,7 @@ function submissionEntries(bytes: Uint8Array, root: string): { entries: Manifest
     const header = text.slice(match.index, headerEnd);
     const filename = /<FILENAME>([^\r\n]+)/i.exec(header)?.[1]?.trim();
     const type = /<TYPE>([^\r\n]+)/i.exec(header)?.[1]?.trim() ?? "DOCUMENT";
+    const description = /<DESCRIPTION>([^\r\n]+)/i.exec(header)?.[1]?.trim() ?? "";
     if (!filename || !opening) throw new Error("SUBMISSION_DOCUMENT_HEADER_INCOMPLETE");
     const start = match.index + opening.index + opening[0].length;
     const close = text.lastIndexOf("</TEXT>", end);
@@ -70,7 +67,7 @@ function submissionEntries(bytes: Uint8Array, root: string): { entries: Manifest
     let contentEnd = close;
     if (bytes[contentEnd - 1] === 10) contentEnd--;
     if (bytes[contentEnd - 1] === 13) contentEnd--;
-    entries.push({ filename, type, url: new URL(filename, root).href, start, end: contentEnd, container: null });
+    entries.push({ filename, type, ...(description ? { description } : {}), url: new URL(filename, root).href, start, end: contentEnd, container: null });
     documents.lastIndex = end + "</DOCUMENT>".length;
   }
   if (!entries.length) throw new Error("SUBMISSION_HAS_NO_DOCUMENTS");
@@ -90,30 +87,10 @@ function indexEntries(html: string, root: string): ManifestEntry[] {
     if (!url.href.startsWith(root)) continue;
     const filename = decodeURIComponent(url.pathname.slice(new URL(root).pathname.length));
     if (!filename || /-index\.html?$/.test(filename)) continue;
-    entries.push({ filename, url: url.href, type: decodeEntities(cells[3]!.replace(/<[^>]*>/g, " ")).trim() || "DOCUMENT", start: null, end: null, container: null });
+    const description = decodeEntities(cells[1]!.replace(/<[^>]*>/g, " ")).trim();
+    entries.push({ filename, url: url.href, type: decodeEntities(cells[3]!.replace(/<[^>]*>/g, " ")).trim() || "DOCUMENT", ...(description ? { description } : {}), start: null, end: null, container: null });
   }
   return entries;
-}
-
-function decodeUuencoded(bytes: Uint8Array): Uint8Array {
-  const text = decode(bytes);
-  const opening = /^begin [0-7]{3} .+\r?$/m.exec(text);
-  if (!opening) return bytes;
-  const out: number[] = [];
-  for (const line of text.slice(opening.index + opening[0].length).split(/\r?\n/)) {
-    if (line === "end") break;
-    if (!line.length) continue;
-    const length = (line.charCodeAt(0) - 32) & 63;
-    let produced = 0;
-    for (let i = 1; produced < length; i += 4) {
-      const a = ((line.charCodeAt(i) - 32) & 63), b = ((line.charCodeAt(i + 1) - 32) & 63);
-      const c = ((line.charCodeAt(i + 2) - 32) & 63), d = ((line.charCodeAt(i + 3) - 32) & 63);
-      for (const value of [(a << 2) | (b >> 4), ((b << 4) | (c >> 2)) & 255, ((c << 6) | d) & 255]) {
-        if (produced++ < length) out.push(value);
-      }
-    }
-  }
-  return new Uint8Array(out);
 }
 
 async function rawExists(env: Pick<AnalysisEnv, "SEC_FILINGS">, key: string): Promise<boolean> {
@@ -154,24 +131,64 @@ export async function loadMaterialManifest(env: AnalysisEnv, filing: MaterialFil
   const submission = await putSource(env, filing, { filename: submissionName, type: "SUBMISSION", url: `${root}${submissionName}`, start: null, end: null, container: null }, bytes, "text/plain");
   const parsed = submissionEntries(bytes, root);
   const union = new Map(parsed.entries.map(entry => [entry.filename, entry]));
-  for (const entry of indexEntries(index, root)) if (entry.filename !== submissionName && !union.has(entry.filename)) union.set(entry.filename, entry);
+  for (const entry of indexEntries(index, root)) {
+    if (entry.filename === submissionName) continue;
+    const existing = union.get(entry.filename);
+    if (!existing) union.set(entry.filename, entry);
+    else if (!existing.description && entry.description) existing.description = entry.description;
+  }
   const excluded: MaterialArchiveInventory["excluded"] = [];
+  const excludedNames = new Set<string>();
+  const addExcluded = (filename: string, reason: MaterialArchiveInventory["excluded"][number]["reason"]) => {
+    if (excludedNames.has(filename)) return;
+    excludedNames.add(filename);
+    excluded.push({ filename, reason });
+  };
   for (const { name: filename } of directory.directory.item) {
-    if (filename === submissionName) { excluded.push({ filename, reason: "archived-as-complete-submission" }); continue; }
+    if (filename === submissionName) { addExcluded(filename, "archived-as-complete-submission"); continue; }
     if (filename === `${filing.accession}-index.htm` || filename === `${filing.accession}-index.html`) {
-      excluded.push({ filename, reason: "sec-generated-filing-index" }); continue;
+      addExcluded(filename, "sec-generated-filing-index"); continue;
     }
     if (filename === `${filing.accession}-index-headers.htm` || filename === `${filing.accession}-index-headers.html`) {
-      excluded.push({ filename, reason: "sec-generated-filing-header-index" }); continue;
+      addExcluded(filename, "sec-generated-filing-header-index"); continue;
     }
+    const noise = isSecDerivedNoise(filename, "SEC-DIRECTORY", filing.primaryDocument);
+    if (noise) { addExcluded(filename, noise); continue; }
     if (!union.has(filename)) union.set(filename, { filename, type: "SEC-DIRECTORY", url: new URL(filename, root).href, start: null, end: null, container: null });
   }
   if (!union.has(filing.primaryDocument)) union.set(filing.primaryDocument, { filename: filing.primaryDocument, type: filing.form, url: filing.documentUrl, start: null, end: null, container: null });
+  const eagerEntries: ManifestEntry[] = [];
+  const attachments: MaterialAttachmentEntry[] = [];
+  for (const entry of union.values()) {
+    const contentType = sourceMimeType(entry.filename);
+    const disposition = classifyFilingEntry(filing, { filename: entry.filename, type: entry.type, contentType });
+    if (disposition === "exclude") {
+      addExcluded(entry.filename, isSecDerivedNoise(entry.filename, entry.type, filing.primaryDocument) ?? "sec-technical-xbrl-package");
+      continue;
+    }
+    if (disposition === "eager") {
+      eagerEntries.push(entry);
+      continue;
+    }
+    attachments.push({
+      id: `att_${(await materialDigest(entry.url)).slice(0, 20)}`,
+      filename: entry.filename,
+      type: entry.type,
+      description: entry.description ?? "",
+      contentType,
+      url: entry.url,
+      bytes: entry.start !== null && entry.end !== null ? Math.max(0, entry.end - entry.start) : null,
+      start: entry.start,
+      end: entry.end,
+      container: entry.container,
+      tier: disposition,
+    });
+  }
   const sha256 = await materialDigest(directoryText), rawKey = `${MATERIAL_PREFIX}sources/${sha256}`;
   await env.SEC_FILINGS.put(rawKey, directoryText, { httpMetadata: { contentType: "application/json" }, onlyIf: { etagDoesNotMatch: "*" } });
   const inventory: MaterialArchiveInventory = { inventoryVersion: MATERIAL_ARCHIVE_INVENTORY_VERSION,
     directory: { url: `${root}index.json`, rawKey, sha256, files: directory.directory.item.map(item => item.name) }, excluded };
-  const manifest: MaterialManifest = { filing, entries: [...union.values()], submission, headerEnd: parsed.headerEnd, inventory };
+  const manifest: MaterialManifest = { filing, entries: eagerEntries, attachments, submission, headerEnd: parsed.headerEnd, inventory };
   await env.SEC_FILINGS.put(key, JSON.stringify(manifest), { httpMetadata: { contentType: "application/json" } });
   await env.SEC_FILINGS.put(`${key.slice(0, -5)}-index.html`, index, { httpMetadata: { contentType: "text/html" } });
   return manifest;
