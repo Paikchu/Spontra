@@ -1,17 +1,31 @@
 import {
   assertPortfolioOwnerAccess,
   diagnoseLivePortfolio,
-  readLivePortfolioDashboard,
+  readPortfolioDashboard,
 } from "../../agents/user/portfolio-risk/index.ts";
 import { verifyAccessClaims } from "../../foundation/auth/cloudflare-access.ts";
 import { readUserProfile, updateUserDisplayName, updateUserWatchlist } from "../services/user/profile.ts";
-import type { InterfaceReadEnv } from "../types.ts";
+import type { InterfaceReadEnv, SiteContext } from "../types.ts";
 
 const root = "/api/profile/v1";
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers });
 
-export async function handleProfileRequest(request: Request, env: InterfaceReadEnv): Promise<Response> {
+function matchesEtag(header: string | null, etag: string): boolean {
+  if (!header) return false;
+  if (header.trim() === "*") return true;
+  const normalizedTarget = etag.replace(/^W\//, "");
+  return header
+    .split(",")
+    .map((candidate) => candidate.trim())
+    .some((candidate) => candidate === etag || candidate.replace(/^W\//, "") === normalizedTarget);
+}
+
+export async function handleProfileRequest(
+  request: Request,
+  env: InterfaceReadEnv,
+  ctx?: SiteContext,
+): Promise<Response> {
   const url = new URL(request.url);
   const { pathname } = url;
   if (pathname === "/" && request.method === "GET") {
@@ -51,11 +65,28 @@ export async function handleProfileRequest(request: Request, env: InterfaceReadE
     const access = assertPortfolioOwnerAccess(env, email);
     if (!access.allowed) return json({ error: access.reason }, 403);
     try {
+      const forceRefresh = url.searchParams.get("refresh") === "1" || url.searchParams.get("refresh") === "true";
       if (isPortfolioGet) {
         const diagnosisId = url.searchParams.get("diagnosisId")?.trim() || undefined;
-        return json(await readLivePortfolioDashboard(env, { diagnosisId }));
+        const { dashboard, etag } = await readPortfolioDashboard(env, {
+          diagnosisId,
+          forceRefresh,
+          waitUntil: ctx ? (promise) => ctx.waitUntil(promise) : undefined,
+        });
+        const portfolioHeaders: Record<string, string> = {
+          ...headers,
+          vary: "Authorization",
+          etag,
+          "x-portfolio-cache-source": dashboard.cache?.source ?? "live",
+          "x-portfolio-refreshing": dashboard.cache?.refreshing ? "1" : "0",
+          ...(dashboard.cache?.syncedAt ? { "x-portfolio-synced-at": dashboard.cache.syncedAt } : {}),
+        };
+        if (!forceRefresh && matchesEtag(request.headers.get("if-none-match"), etag)) {
+          return new Response(null, { status: 304, headers: portfolioHeaders });
+        }
+        return Response.json(dashboard, { status: 200, headers: portfolioHeaders });
       }
-      return json(await diagnoseLivePortfolio(env));
+      return json(await diagnoseLivePortfolio(env, { forceRefresh }));
     } catch (error) {
       return json({ error: error instanceof Error ? error.message : String(error) }, 400);
     }

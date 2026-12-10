@@ -7,7 +7,7 @@ export const portfolioRiskAgentManifest: AgentManifest = {
   tier: "user",
   scope: "user",
   status: "active",
-  description: "面向个人只读 SnapTrade 账户的实时持仓解析、敞口与保证金安全边际监控、压力测试及 AI 诊断智能体（不做原始持仓落库）。",
+  description: "面向个人只读 SnapTrade 账户的持仓解析、敞口与保证金安全边际监控、压力测试及 AI 诊断智能体（D1 快照缓存 + SWR 后台刷新）。",
   iosSurface: "用户专属 · 持仓风控（SnapTrade Personal）",
   dependsOn: [
     "company.valuation",

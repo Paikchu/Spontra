@@ -43,7 +43,11 @@ function attachMutationBookmark(response: Response, request: Request, db?: D1Dat
   return next;
 }
 
-async function dispatchBackendAdmin(request: Request, env: AnalysisEnv): Promise<Response> {
+async function dispatchBackendAdmin(
+  request: Request,
+  env: AnalysisEnv,
+  ctx?: { waitUntil(promise: Promise<unknown>): void },
+): Promise<Response> {
   const path = new URL(request.url).pathname;
   const isRead = request.method === "GET" || request.method === "HEAD";
   env = isRead ? withD1ReadSession(env, request) : withD1PrimarySession(env, request);
@@ -74,7 +78,7 @@ async function dispatchBackendAdmin(request: Request, env: AnalysisEnv): Promise
     response = await handleMacroAdminRequest(request, env);
   } else if (path === "/admin/portfolio" || path.startsWith("/admin/portfolio/")) {
     const { handlePortfolioAdminRequest } = await import("./api/admin/portfolio.ts");
-    response = await handlePortfolioAdminRequest(request, env);
+    response = await handlePortfolioAdminRequest(request, env, ctx);
   } else if (path.startsWith("/admin/business-map/")) {
     const { handleBusinessMapAdminRequest } = await import("./api/admin/business-map.ts");
     response = await handleBusinessMapAdminRequest(request, env);
@@ -119,7 +123,8 @@ const worker = {
   async fetch(request: Request, env: AnalysisEnv, ctx?: ExecutionContext) {
     const url = new URL(request.url);
     const path = url.pathname;
-    if (url.hostname === PROFILE_HOST) return handleProfileRequest(request, env);
+    const siteCtx = ctx ? { waitUntil: (promise: Promise<unknown>) => { ctx.waitUntil(promise); } } : undefined;
+    if (url.hostname === PROFILE_HOST) return handleProfileRequest(request, env, siteCtx);
     if (path === "/health") return healthResponse();
     if (path === "/ready") return readyResponse(env);
 
@@ -128,15 +133,15 @@ const worker = {
       const siteEnv = request.method === "GET" || request.method === "HEAD"
         ? withD1ReadSession(env, request)
         : withD1PrimarySession(env, request);
-      const siteCtx = { waitUntil: (promise: Promise<unknown>) => { ctx?.waitUntil(promise); } };
+      const publicSiteCtx = { waitUntil: (promise: Promise<unknown>) => { ctx?.waitUntil(promise); } };
       const cache = typeof caches === "undefined" ? undefined : (caches as CacheStorage & { default: Cache }).default;
-      const response = await handlePublicSiteRequest(request, siteEnv, siteCtx, undefined, cache);
+      const response = await handlePublicSiteRequest(request, siteEnv, publicSiteCtx, undefined, cache);
       return attachMutationBookmark(response, request, siteEnv.DB);
     }
 
     // 2. Browser Admin API (`/api/admin/*`, requires Cloudflare Access in production).
     if (path.startsWith("/api/admin/")) {
-      return handleAdminGatewayRequest(request, env, dispatchBackendAdmin);
+      return handleAdminGatewayRequest(request, env, (req, gatewayEnv) => dispatchBackendAdmin(req, gatewayEnv, siteCtx));
     }
 
     // 3. Retired or unknown `/api/*` routes must never fall through to control handlers below.
@@ -151,7 +156,7 @@ const worker = {
 
     // 5. Direct backend `/admin/*` API calls (signed Bearer session or `/admin/session`).
     if (path === "/admin" || path.startsWith("/admin/")) {
-      return dispatchBackendAdmin(request, env);
+      return dispatchBackendAdmin(request, env, siteCtx);
     }
 
     // 6. Control and refresh routes.
@@ -183,6 +188,7 @@ const worker = {
       { refreshValuationQuotes },
       { refreshCapitalFlowTelemetryAndSchedule },
       { refreshMacroTelemetryAndSchedule },
+      { refreshPortfolioCacheIfDue },
       { flushOutbox },
     ] = await Promise.all([
       import("./pipeline/consumer.ts"),
@@ -190,6 +196,7 @@ const worker = {
       import("./agents/company/valuation/index.ts"),
       import("./agents/market/capital-flow/index.ts"),
       import("./agents/market/macro/index.ts"),
+      import("./agents/user/portfolio-risk/index.ts"),
       import("./pipeline/outbox.ts"),
     ]);
     await pipelineEntry(env);
@@ -203,6 +210,8 @@ const worker = {
       catch (error) { console.error(JSON.stringify({ event: "capital-flow-telemetry", error: error instanceof Error ? error.message : String(error) })); }
       try { console.log(JSON.stringify({ event: "macro-telemetry", ...await refreshMacroTelemetryAndSchedule(env) })); }
       catch (error) { console.error(JSON.stringify({ event: "macro-telemetry", error: error instanceof Error ? error.message : String(error) })); }
+      try { console.log(JSON.stringify({ event: "portfolio-cache", ...await refreshPortfolioCacheIfDue(env) })); }
+      catch (error) { console.error(JSON.stringify({ event: "portfolio-cache", error: error instanceof Error ? error.message : String(error) })); }
       // Filings just discovered go out now rather than at the next invocation.
       await flushOutbox(env).catch((error: unknown) => console.error(JSON.stringify({ event: "pipeline-outbox", error: error instanceof Error ? error.message : String(error) })));
     }

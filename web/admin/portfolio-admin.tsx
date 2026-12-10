@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, XAxis, YAxis } from "recharts";
 import {
   AlertTriangle,
@@ -129,15 +129,20 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
   const [statusMessage, setStatusMessage] = useState("");
   const [accountFilter, setAccountFilter] = useState("all");
   const [assetFilter, setAssetFilter] = useState("all");
+  const swrPolledKeyRef = useRef<string | null>(null);
 
   const loadDashboard = useCallback(
-    async (diagnosisId?: string, showSpinner = true) => {
+    async (diagnosisId?: string, showSpinner = true, forceRefresh = false) => {
       if (showSpinner) {
         setLoading(true);
         setError("");
       }
       try {
-        const query = diagnosisId ? `?${new URLSearchParams({ diagnosisId })}` : "";
+        const params = new URLSearchParams();
+        if (diagnosisId) params.set("diagnosisId", diagnosisId);
+        if (forceRefresh) params.set("refresh", "1");
+        const qs = params.toString();
+        const query = qs ? `?${qs}` : "";
         const data = await adminApi<PortfolioDashboardResponse>(`portfolio/dashboard${query}`);
         if (!activeRef.current) return;
         setDashboard(data);
@@ -158,10 +163,25 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      void loadDashboard(undefined, false);
+      void loadDashboard(undefined, false, false);
     }, 0);
     return () => clearTimeout(timer);
   }, [loadDashboard]);
+
+  useEffect(() => {
+    const cacheMeta = dashboard?.cache;
+    if (!cacheMeta?.refreshing) {
+      swrPolledKeyRef.current = null;
+      return;
+    }
+    const pollKey = cacheMeta.syncedAt ?? dashboard?.retrievedAt ?? "refreshing";
+    if (swrPolledKeyRef.current === pollKey) return;
+    swrPolledKeyRef.current = pollKey;
+    const timer = setTimeout(() => {
+      void loadDashboard(undefined, false, false);
+    }, 3500);
+    return () => clearTimeout(timer);
+  }, [dashboard?.cache, dashboard?.retrievedAt, loadDashboard]);
 
   async function handleRunDiagnosis() {
     setDiagnosing(true);
@@ -184,7 +204,7 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
             }
           : prev,
       );
-      setStatusMessage("已生成并保存最新 AI 组合风控诊断（原始持仓未落库）。");
+      setStatusMessage("已生成并保存最新 AI 组合风控诊断。");
     } catch (err) {
       if (!activeRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
@@ -266,11 +286,17 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
             <BriefcaseDollar size={18} strokeWidth={1.6} aria-hidden="true" />
             <span className="text-sm font-semibold">SnapTrade Personal 只读组合控制台</span>
             <span className="rounded-full bg-secondary px-2.5 py-0.5 text-xs text-secondary-foreground">
-              无原始持仓落库 · 仅存 AI 诊断
+              {dashboard?.cache?.refreshing
+                ? "后台同步中…"
+                : dashboard?.cache?.source === "cache"
+                  ? "D1 缓存命中"
+                  : dashboard?.cache?.source === "stale-cache"
+                    ? "D1 缓存 · 待更新"
+                    : "实时拉取"}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-            <span>应用拉取时间：{fmtDateTime(dashboard?.retrievedAt)}</span>
+            <span>快照同步时间：{fmtDateTime(dashboard?.cache?.syncedAt ?? dashboard?.retrievedAt)}</span>
             {dashboard?.marketContext.macroRegime && (
               <span>
                 宏观体制：{MACRO_REGIME_LABEL[dashboard.marketContext.macroRegime] ?? dashboard.marketContext.macroRegime}
@@ -285,7 +311,7 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void loadDashboard()} disabled={loading}>
+          <Button variant="outline" size="sm" onClick={() => void loadDashboard(undefined, true, true)} disabled={loading}>
             <Refresh size={15} aria-hidden="true" />
             {loading ? "拉取中…" : "刷新实时数据"}
           </Button>
@@ -310,6 +336,12 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
         <div className="flex items-center gap-2 rounded-lg border border-border bg-[var(--gain-soft)] p-3 text-sm text-[var(--gain)]">
           <CheckCircle size={16} aria-hidden="true" />
           <span>{statusMessage}</span>
+        </div>
+      )}
+
+      {dashboard?.cache?.lastSyncError && (
+        <div role="status" className="rounded-lg border border-[var(--caution)] bg-[var(--caution-soft)] px-4 py-2.5 text-xs text-[var(--caution)]">
+          后台同步失败（当前展示最近一次成功缓存快照）：{dashboard.cache.lastSyncError}
         </div>
       )}
 
@@ -581,7 +613,7 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
             {dashboard?.diagnosisHistory && dashboard.diagnosisHistory.length > 1 && (
               <Select
                 value={dashboard.diagnosis?.diagnosisId ?? ""}
-                onValueChange={(id) => void loadDashboard(id)}
+                onValueChange={(id) => void loadDashboard(id, true, false)}
               >
                 <SelectTrigger className="w-64">
                   <SelectValue placeholder="切换历史诊断" />

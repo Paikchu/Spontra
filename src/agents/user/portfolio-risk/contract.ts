@@ -221,6 +221,34 @@ export type PortfolioMarketContext = {
   capitalFlowAsOf: string | null;
 };
 
+export const PORTFOLIO_CACHE_SCHEMA_VERSION = "portfolio-cache.v1" as const;
+
+export type PortfolioCacheSource = "cache" | "stale-cache" | "live" | "unconfigured";
+
+export type PortfolioCacheMetadata = {
+  source: PortfolioCacheSource;
+  syncedAt: string | null;
+  expiresAt: string | null;
+  stale: boolean;
+  refreshing: boolean;
+  ageSeconds: number | null;
+  lastSyncError: string | null;
+};
+
+export type PortfolioCachedPayload = {
+  schemaVersion: typeof PORTFOLIO_CACHE_SCHEMA_VERSION;
+  retrievedAt: string;
+  baseCurrency: string;
+  fxNote: string;
+  partialFailures: PortfolioPartialFailure[];
+  connections: PortfolioConnectionSummary[];
+  accounts: PortfolioAccountSummary[];
+  snapshot: PortfolioRiskSnapshot | null;
+  recentOrders: PortfolioRecentOrder[];
+  transactions: PortfolioTransaction[];
+  transactionsTotalCount: number | null;
+};
+
 export type PortfolioDiagnosisRisk = {
   severity: "high" | "medium" | "low";
   title: string;
@@ -275,4 +303,5 @@ export type PortfolioDashboardResponse = {
   diagnosis: PortfolioAiDiagnosis | null;
   diagnosisHistory: PortfolioDiagnosisSummary[];
   marketContext: PortfolioMarketContext;
+  cache?: PortfolioCacheMetadata;
 };
