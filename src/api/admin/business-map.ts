@@ -82,11 +82,10 @@ async function featureRuns(db: D1Database, now = Date.now()): Promise<Map<string
 /** The newest publication of each feature per company, from where the feature stores it. */
 const PUBLISHED: Record<Feature,string> = {
   filings: "SELECT ticker, max(generated_at) at FROM sec_published_reports GROUP BY ticker",
-  findings: "SELECT substr(cache_key,13) ticker, fetched_at at FROM sec_cache WHERE cache_key >= 'findings:v2:' AND cache_key < 'findings:v2;'",
   tree: "SELECT substr(cache_key,18) ticker, fetched_at at FROM sec_cache WHERE cache_key >= 'business-tree:v1:' AND cache_key < 'business-tree:v1;'",
   valuation: "SELECT c.ticker, v.generated_at at FROM valuation_current c JOIN valuation_versions v ON v.version_id = c.version_id",
 };
-const LAYER_LABEL: Record<Layer,string> = { map: '财报桑基图', filings: 'SEC 文件解析', findings: '关键点', tree: '业务解析', valuation: '估值' };
+const LAYER_LABEL: Record<Layer,string> = { map: '财务报表', filings: '财报', tree: '公司业务', valuation: '估值评估' };
 const DIRECTORY_PAGE = 50;
 /**
  * Every US-listed company in EDGAR's exchange directory, one row per issuer (its first-listed class; the others listed
@@ -260,7 +259,7 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
       const ticker = normalizeTicker(decodeURIComponent(companySwitch[1]!)), feature = companySwitch[2];
       const body = await request.json() as {on?:boolean};
       if (!ticker || !isFeature(feature) || typeof body.on !== 'boolean') return json({error:'公司代码或操作参数无效。'},400);
-      // The ladder: a layer opens only over the layer below it, and closing a layer closes every layer above.
+      // Independent features over `map`: a feature opens only over its required base (`map`), and closing a layer closes any dependents (`layersAbove(feature)`).
       const policy = await companyPolicyEnvironment(env);
       const below = LAYER_REQUIRES[feature];
       const belowOn = below === 'map' ? dataTickersFor(policy).includes(ticker) : !!below && featureCompaniesFor(policy, below).includes(ticker);
@@ -353,7 +352,7 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
     ]);
     const saved=await db.prepare('SELECT ticker,enabled FROM financial_company_setting_requests WHERE request_id=?').bind(body.requestId).first<{ticker:string;enabled:number}>();
     if(saved?.ticker!==ticker||saved.enabled!==Number(body.enabled))return json({error:'操作标识已用于不同请求。'},409);
-    // Layer 1 off closes every layer above it (the ladder); what they wrote stays stored.
+    // Base layer (`map`) off closes all upper features; what they wrote stays stored.
     if(!body.enabled){
       // The updated whitelist already removes this company from resolved feature lists. Close every stored
       // display choice directly, including content kept visible after a failed run.

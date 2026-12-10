@@ -1,10 +1,11 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { Switch } from "@/web/shared/ui/switch";
 import { Popover, PopoverContent, PopoverTrigger } from "@/web/shared/ui/popover";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/web/shared/ui/tooltip";
 import { Button } from "@/web/shared/ui/button";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Warning as AlertTriangle, ArrowDown2 as ChevronDown, Check, ArrowLeft2 as ChevronLeft, ArrowRight2 as ChevronRight, Refresh as RefreshCw, Search, SliderHorizontal as SlidersHorizontal } from "reicon-react";
+import { Warning as AlertTriangle, ArrowDown2 as ChevronDown, ArrowLeft2 as ChevronLeft, ArrowRight2 as ChevronRight, Refresh as RefreshCw, Search, SliderHorizontal as SlidersHorizontal } from "reicon-react";
 import type { BusinessMapCompanies, BusinessMapCompany, BusinessMapDirectory, DirectoryCompany } from '@/src/api/admin/types/business-map-admin';
 import { FEATURES, LAYER_REQUIRES, LAYERS, type Feature, type Layer } from '@/src/foundation/policy/features-contract';
 import { layersAbove } from '@/src/foundation/policy/features-runtime';
@@ -23,7 +24,7 @@ const stages: Record<string,string> = {identify:'识别公司',waiting_issuer:'�
 /** The financial map's preparation in order (financial-maintenance-runner.ts); waiting for the issuer comes before all of it. */
 const TASK_PHASES = ['identify','collect','history','audit'] as const;
 /** Which run a feature's progress line belongs to, when the feature has more than one kind of run. */
-const RUN_LABEL: Record<string,string> = {report:'文件摘要',items:'逐文件分析',findings:'要点',analyst:'分析师卷宗',explainer:'业务解读',tree:'业务脑图',valuation:'估值评估'};
+const RUN_LABEL: Record<string,string> = {report:'文件摘要',items:'逐文件分析',explainer:'业务解读',tree:'业务脑图',valuation:'估值评估'};
 const errors: Record<string,string> = {
   SEC_ISSUER_NOT_FOUND:'SEC 目录无此代码',
   SEC_ACCESS_PAUSED:'SEC 访问受限 · 退避重试',
@@ -55,9 +56,15 @@ const errors: Record<string,string> = {
   DOCUMENT_TOO_LARGE:'文件过大',
 };
 const active = new Set(['queued','running','cancel_requested']);
-/** The five analysis layers, lowest first. */
-const LAYER_LABEL: Record<Layer,string> = {map:'财务报表',filings:'财报',findings:'要点',tree:'公司业务',valuation:'估值评估'};
+/** The four analysis layers: `map` as the data foundation, and three independent features above it. */
+const LAYER_LABEL: Record<Layer,string> = {map:'财务报表',filings:'财报',tree:'公司业务',valuation:'估值评估'};
 const FEATURE_LABEL: Record<Feature,string> = LAYER_LABEL;
+const LAYER_HINT: Record<Layer,string> = {
+  map:'利润、现金流、资产负债表与原始文件（其他功能的数据底座）',
+  filings:'财报摘要、解读、报告与分析记忆',
+  tree:'业务脑图、业务解读与业务指南',
+  valuation:'公司估值评估报告与区间对比',
+};
 /** One problem per code: a filing's code (`<accession>:<code>`) joins the others of the same code, with its filing listed. */
 function groupIssues(codes:string[]):Array<{code:string;label:string;filings:string[]}> {
   const groups=new Map<string,{code:string;label:string;filings:string[]}>();
@@ -80,7 +87,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
   const [loadError,setLoadError]=useState('');
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(''),[refresh,setRefresh]=useState(0);
   const lock=useRef(false),pending=useRef(new Set<string>()),switched=useRef(0),callbacks=useRef({onUnauthorized,onAuthenticated});
-  const pendingCompanies=useRef(new Set<string>());
+  const pendingMap=useRef(new Set<string>());
   // Messages float over the page and leave on their own, so nothing below them moves.
   useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),2500);return()=>clearTimeout(timer);},[notice]);
   useEffect(()=>{if(!error)return;const timer=setTimeout(()=>setError(''),6000);return()=>clearTimeout(timer);},[error]);
@@ -91,7 +98,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     const controller=new AbortController(),started=switched.current;
     void adminApi<BusinessMapCompanies>('business-map/companies',{signal:controller.signal}).then(result=>{
       // A read that started before a switch moved would flip it back; the next read picks the switch up.
-      if(controller.signal.aborted||pending.current.size||switched.current!==started)return;setData(result);setLoadError('');callbacks.current.onAuthenticated();
+      if(controller.signal.aborted||pending.current.size||pendingMap.current.size||switched.current!==started)return;setData(result);setLoadError('');callbacks.current.onAuthenticated();
     }).catch(err=>{if(controller.signal.aborted)return;if(err instanceof AdminApiError&&err.status===401)callbacks.current.onUnauthorized();else setLoadError(err.message);});
     return ()=>controller.abort();
   },[refresh]);
@@ -99,43 +106,48 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     const controller=new AbortController(),started=switched.current;
     const params=new URLSearchParams({filter:query?'all':scope,page:String(page)});if(query)params.set('q',query);
     void adminApi<BusinessMapDirectory>(`business-map/directory?${params}`,{signal:controller.signal}).then(result=>{
-      if(controller.signal.aborted||pending.current.size||switched.current!==started)return;setDirectory(result);
+      if(controller.signal.aborted||pending.current.size||pendingMap.current.size||switched.current!==started)return;setDirectory(result);
     }).catch(err=>{if(controller.signal.aborted)return;if(err instanceof AdminApiError&&err.status===401)callbacks.current.onUnauthorized();else setLoadError(err.message);});
     return ()=>controller.abort();
   },[query,scope,page,refresh]);
   // Every five seconds while a company is being prepared or a layer runs, every thirty otherwise: the list is a heavy read.
   const working=!!data?.companies.some(c=>(c.task&&active.has(c.task.status))||(c.collection&&['queued','running','retry'].includes(c.collection.status))||FEATURES.some(f=>c.features[f].run !== null));
   const shown=usePageActive();
-  useEffect(()=>{const timer=setInterval(()=>{if(!document.hidden&&shown.current&&!lock.current&&!pending.current.size)setRefresh(n=>n+1);},working?5000:30000);return()=>clearInterval(timer);},[working,shown]);
-  useOnReturn(()=>{if(!lock.current&&!pending.current.size)setRefresh(n=>n+1);});
-  /** Layer 1 (the whitelist) on or off for a company, or its financial map prepared again (enabled undefined). */
+  useEffect(()=>{const timer=setInterval(()=>{if(!document.hidden&&shown.current&&!lock.current&&!pending.current.size&&!pendingMap.current.size)setRefresh(n=>n+1);},working?5000:30000);return()=>clearInterval(timer);},[working,shown]);
+  useOnReturn(()=>{if(!lock.current&&!pending.current.size&&!pendingMap.current.size)setRefresh(n=>n+1);});
+  /** Layer 1 (`map`) on or off for a company, or its financial map prepared again (enabled undefined). */
   async function mutate(symbol:string,enabled?:boolean) {
-    if(lock.current||pendingCompanies.current.has(symbol))return;
-    if(enabled===false&&!window.confirm(`关闭 ${symbol} 的财务报表？财报、要点、公司业务与估值评估也将关闭。`))return;
-    lock.current=true;pendingCompanies.current.add(symbol);setBusy(symbol);setError('');setNotice('');
+    if(lock.current||pendingMap.current.has(symbol)||[...pending.current].some(k=>k.startsWith(`${symbol}:`)))return;
+    if(enabled===false&&!window.confirm(`关闭 ${symbol} 的财务报表？财报、公司业务与估值评估也将关闭。`))return;
+    lock.current=true;pendingMap.current.add(symbol);setBusy(symbol);setError('');setNotice('');
     const key=`business-map:${symbol}:${enabled??'prepare'}`,requestId=pendingRequestId(key,storage());
     try {
       await adminApi(enabled===undefined?`financials/companies/${symbol}/actions`:`business-map/companies/${symbol}`,{
         method:'POST',headers:{'idempotency-key':requestId},body:JSON.stringify(enabled===undefined?{action:'extract',requestId}:{enabled,requestId})});
-      completeRequestId(key,storage());switched.current++;setRefresh(n=>n+1);
+      completeRequestId(key,storage());switched.current++;
+      if(enabled!==undefined){
+        setDirectory(d=>d&&{...d,rows:d.rows.map(r=>r.ticker!==symbol?r:{...r,layers:enabled?{...r.layers,map:true}:{...r.layers,map:false,...Object.fromEntries(FEATURES.map(f=>[f,false]))} as Record<Layer,boolean>})});
+        setData(d=>d&&{...d,companies:d.companies.map(c=>c.ticker!==symbol?c:{...c,dataEnabled:enabled,...(enabled?{}:{features:Object.fromEntries(FEATURES.map(f=>[f,{...c.features[f],on:false}])) as BusinessMapCompany['features']})})});
+      }
+      setRefresh(n=>n+1);
       setNotice(enabled===false?`${symbol} 已关闭`:enabled===true?`${symbol} 已开启财务报表`:`${symbol} 重新准备已提交`);
     } catch(err) {
       if(err instanceof AdminApiError&&err.status===401)callbacks.current.onUnauthorized();
       else setError((err as Error).message);
       if(err instanceof AdminApiError&&err.status>=400&&err.status<500)completeRequestId(key,storage());
-    } finally {lock.current=false;pendingCompanies.current.delete(symbol);setBusy('');}
+    } finally {lock.current=false;pendingMap.current.delete(symbol);setBusy('');}
   }
   /**
-   * One layer's switch for one company, or its global generation switch (symbol null). The switch moves at once (closing
-   * a layer closes the ones above); a refused request puts it back and says why. The regular refresh brings run states.
+   * One feature switch for one company, or its global generation switch (symbol null). The switch moves at once (closing
+   * a layer closes any dependents in `layersAbove`); a refused request puts it back and says why. The regular refresh brings run states.
    */
   async function switchFeature(symbol:string|null,feature:Feature,on:boolean) {
     const key=`${symbol??'*'}:${feature}`;
-    if(pending.current.has(key)||symbol&&pendingCompanies.current.has(symbol))return;
+    if(pending.current.has(key)||(symbol&&pendingMap.current.has(symbol)))return;
     const row=symbol?directory?.rows.find(r=>r.ticker===symbol):null,below=LAYER_REQUIRES[feature]!;
     if(symbol&&on&&row&&!row.layers[below]){setError(`请先开启该公司的${LAYER_LABEL[below]}`);return;}
     const before={data,directory};
-    pending.current.add(key);if(symbol)pendingCompanies.current.add(symbol);switched.current++;setError('');
+    pending.current.add(key);switched.current++;setError('');
     setData(d=>d&&applySwitch(d,symbol,feature,on));
     if(symbol)setDirectory(d=>d&&{...d,rows:d.rows.map(r=>r.ticker!==symbol?r:{...r,layers:applyLayers(r.layers,feature,on)})});
     try {await adminApi(symbol?`business-map/companies/${symbol}/features/${feature}`:`business-map/features/${feature}`,{method:'POST',body:JSON.stringify({on})});}
@@ -149,7 +161,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
       });
       if(err instanceof AdminApiError&&err.status===401)callbacks.current.onUnauthorized();else setError((err as Error).message);
     }
-    finally {pending.current.delete(key);if(symbol)pendingCompanies.current.delete(symbol);setRefresh(n=>n+1);}
+    finally {pending.current.delete(key);setRefresh(n=>n+1);}
   }
   /** The project's scheduled-analysis switch, or one company's own (symbol given), which decides for it whatever the project's says. */
   async function switchScheduledAnalysis(symbol:string|null,on:boolean) {
@@ -167,40 +179,6 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     }
     finally {pending.current.delete(key);setRefresh(n=>n+1);}
   }
-  async function setLayerDepth(symbol:string,layers:Record<Layer,boolean>,target:number) {
-    const current=layerDepth(layers);
-    if(target===current)return;
-    if(target===0){await mutate(symbol,false);return;}
-    if(target<current){await switchFeature(symbol,LAYERS[target] as Feature,false);return;}
-    if(lock.current||pendingCompanies.current.has(symbol))return;
-    lock.current=true;pendingCompanies.current.add(symbol);setBusy(symbol);setError('');setNotice('');
-    try {
-      if(current===0){
-        const key=`business-map:${symbol}:true`,requestId=pendingRequestId(key,storage());
-        try {
-          await adminApi(`business-map/companies/${symbol}`,{method:'POST',headers:{'idempotency-key':requestId},body:JSON.stringify({enabled:true,requestId})});
-          completeRequestId(key,storage());
-          setDirectory(d=>d&&{...d,rows:d.rows.map(r=>r.ticker!==symbol?r:{...r,layers:{...r.layers,map:true}})});
-        } catch(err) {
-          if(err instanceof AdminApiError&&err.status>=400&&err.status<500)completeRequestId(key,storage());
-          throw err;
-        }
-      }
-      for(let i=Math.max(1,current);i<target;i++){
-        const feature=LAYERS[i] as Feature;
-        await adminApi(`business-map/companies/${symbol}/features/${feature}`,{method:'POST',body:JSON.stringify({on:true})});
-        setData(d=>d&&applySwitch(d,symbol,feature,true));
-        setDirectory(d=>d&&{...d,rows:d.rows.map(r=>r.ticker!==symbol?r:{...r,layers:applyLayers(r.layers,feature,true)})});
-      }
-      switched.current++;
-      setNotice(`${symbol} 已调整至${LAYER_LABEL[LAYERS[target-1]!]}`);
-    } catch(err) {
-      if(err instanceof AdminApiError&&err.status===401)callbacks.current.onUnauthorized();
-      else setError((err as Error).message);
-    } finally {
-      lock.current=false;pendingCompanies.current.delete(symbol);setBusy('');setRefresh(n=>n+1);
-    }
-  }
   async function judge(symbol:string) {
     if(lock.current)return;lock.current=true;setBusy(symbol);setError('');setNotice('');
     try {await adminApi(`business-map/companies/${symbol}/presentation`,{method:'POST',body:'{}'});setRefresh(n=>n+1);setNotice(`${symbol} 重新判定已提交`);}
@@ -211,6 +189,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
   const rows=(directory?.rows??[]).filter(row=>!companyTicker||row.ticker===companyTicker);
   const scopedRow=companyTicker ? rows[0] : undefined;
   const scopedCompany=companyTicker ? details.get(companyTicker) : undefined;
+  const scopedLayers=scopedRow ? (scopedCompany ? displayedLayers(scopedRow.layers,scopedCompany) : scopedRow.layers) : undefined;
   const globalPaused=data?FEATURES.filter(f=>!data.generation[f]).length+(data.scheduledAnalysis?0:1):0;
   return <section className="bm-admin" aria-label="公司">
     {!companyTicker && <header className="ra-page-header bm-directory-toolbar shrink-0">
@@ -229,29 +208,68 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     {createPortal(<div className="bm-toasts" aria-live="polite">{notice&&<p className="bm-toast" role="status">{notice}</p>}{(error||loadError)&&<p className="bm-toast" data-tone="error" role="alert">{error||loadError}</p>}</div>,document.body)}
     {!companyTicker&&data&&!data.automaticCollection&&<p className="bm-admin-warning">自动采集已暂停</p>}
     {!companyTicker&&data&&FEATURES.some(f=>!data.generation[f])&&<p className="bm-admin-warning">{FEATURES.filter(f=>!data.generation[f]).map(f=>FEATURE_LABEL[f]).join('、')}生成已全局暂停</p>}
-    <p className="bm-admin-sr" id="bm-switch-guide">分析层级为线性阶梯，选择目标层级会自动开启前置层或关闭上层；全局自动生成与运行入口开关位于顶部全局控制菜单。</p>
+    <p className="bm-admin-sr" id="bm-switch-guide">财务报表为各公司的数据底座；开启财务报表后，财报、公司业务、估值评估可按公司分别独立开关；关闭财务报表会同时关闭该公司的其余功能。全局自动生成与定时分析开关位于顶部全局控制菜单。</p>
     {!directory&&!loadError&&<div className="bm-admin-loading" role="status"><span>加载公司</span>{Array.from({length:6},(_,i)=><div key={i} aria-hidden="true"/>)}</div>}
-    {companyTicker&&scopedRow&&<div className="flex min-w-0 flex-col gap-6">
+    {companyTicker&&scopedRow&&scopedLayers&&<div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-center gap-4">
         <div className="flex min-w-0 items-center gap-2"><CompanyLogo symbol={scopedRow.ticker}/><strong>{scopedRow.name || scopedRow.ticker}</strong></div>
-        <LayerSelect ticker={scopedRow.ticker} layers={scopedCompany ? displayedLayers(scopedRow.layers,scopedCompany) : scopedRow.layers} features={scopedCompany?.features} disabled={!!busy} onSelect={depth=>void setLayerDepth(scopedRow.ticker,scopedCompany ? displayedLayers(scopedRow.layers,scopedCompany) : scopedRow.layers,depth)}/>
-        {scopedCompany&&<>
-          <label className="flex items-center gap-2 text-sm"><span>定时分析</span><Switch checked={scopedCompany.scheduledAnalysis} onCheckedChange={on=>void switchScheduledAnalysis(scopedCompany.ticker,on)}/></label>
-          <Button variant="outline" size="sm" disabled={!!busy||!!scopedCompany.task&&active.has(scopedCompany.task.status)||!scopedCompany.dataEnabled} onClick={()=>void mutate(scopedCompany.ticker)}>{scopedCompany.task&&active.has(scopedCompany.task.status)?'准备中':'重新准备'}</Button>
+        <div className="bm-company-switches" role="group" aria-label={`${scopedRow.ticker} 功能开关`}>
+          {LAYERS.map(layer => {
+            const inputId = `bm-scoped-${scopedRow.ticker}-${layer}`;
+            const tag = layerTag(layer, scopedCompany);
+            return <div key={layer} className="bm-company-switch-item">
+              <label htmlFor={inputId}>{LAYER_LABEL[layer]}</label>
+              {tag && <span className="bm-layer-tag" data-tone={tag.tone}>{tag.label}</span>}
+              <LayerSwitchControl
+                id={inputId}
+                ticker={scopedRow.ticker}
+                layer={layer}
+                layers={scopedLayers}
+                company={scopedCompany}
+                disabled={!!busy}
+                onMap={on => void mutate(scopedRow.ticker, on)}
+                onFeature={(feature, on) => void switchFeature(scopedRow.ticker, feature, on)}
+              />
+            </div>;
+          })}
+        </div>
+        {scopedCompany&&scopedLayers.map&&<>
+          <label className="flex items-center gap-2 text-sm"><span>定时分析</span><Switch checked={scopedCompany.scheduledAnalysis} disabled={!!busy} onCheckedChange={on=>void switchScheduledAnalysis(scopedCompany.ticker,on)}/></label>
+          <Button variant="outline" size="sm" disabled={!!busy||!!scopedCompany.task&&active.has(scopedCompany.task.status)} onClick={()=>void mutate(scopedCompany.ticker)}>{scopedCompany.task&&active.has(scopedCompany.task.status)?'准备中':'重新准备'}</Button>
         </>}
       </div>
       {scopedCompany&&<CompanyDetails company={scopedCompany} busy={!!busy} onUnauthorized={unauthorized} onJudge={()=>void judge(scopedCompany.ticker)}/>}
     </div>}
-    {!companyTicker&&rows.length>0&&<div className="min-w-0" tabIndex={0} role="region" aria-label="公司功能管理" aria-describedby="bm-switch-guide"><Table className="min-w-[46rem] [&_td:last-child]:text-right [&_th:last-child]:text-right">
-      <TableHeader><TableRow>
-        <TableHead scope="col">公司</TableHead>
-        <TableHead scope="col">分析层级</TableHead>
+    {!companyTicker&&rows.length>0&&<div className="min-w-0" tabIndex={0} role="region" aria-label="公司功能管理" aria-describedby="bm-switch-guide"><Table className="bm-company-table min-w-[56rem] [&_td:last-child]:text-right [&_th:last-child]:text-right">
+      <TableHeader className="sticky top-0 z-10 bg-background"><TableRow>
+        <TableHead scope="col" className="bm-company-col">公司</TableHead>
+        {LAYERS.map(layer=>{
+          const paused=layer!=='map'&&!!data&&!data.generation[layer];
+          return <TableHead scope="col" key={layer} className="text-center">
+            <Tooltip><TooltipTrigger asChild>
+              <span className="bm-layer-head" tabIndex={0}>{LAYER_LABEL[layer]}{paused&&<i className="bm-layer-paused-dot" aria-label="全局自动生成已暂停"/>}</span>
+            </TooltipTrigger><TooltipContent>{LAYER_HINT[layer]}{paused?'（全局自动生成已暂停）':''}</TooltipContent></Tooltip>
+          </TableHead>;
+        })}
         <TableHead scope="col" className="text-center">定时分析</TableHead>
         <TableHead scope="col">操作</TableHead>
       </TableRow></TableHeader>
-      <TableBody>{rows.map(row=>{const company=details.get(row.ticker);return company&&row.layers.map
-        ?<CompanyRow key={row.ticker} company={company} layers={row.layers} busy={!!busy} onDepth={depth=>void setLayerDepth(company.ticker,displayedLayers(row.layers,company),depth)} onPrepare={()=>void mutate(company.ticker)} onScheduled={on=>void switchScheduledAnalysis(company.ticker,on)} onOpen={onOpenCompany ? ()=>onOpenCompany(row.ticker) : undefined}/>
-        :<Listed key={row.ticker} row={row} onOpen={onOpenCompany ? ()=>onOpenCompany(row.ticker) : undefined} busy={!!busy} onDepth={depth=>void setLayerDepth(row.ticker,row.layers,depth)}/>;})}</TableBody>
+      <TableBody>{rows.map(row=>{
+        const company=details.get(row.ticker);
+        const activeLayers=company?displayedLayers(row.layers,company):row.layers;
+        return <DirectoryRow
+          key={row.ticker}
+          row={row}
+          company={company}
+          layers={activeLayers}
+          busy={!!busy}
+          onMap={on=>void mutate(row.ticker,on)}
+          onFeature={(feature,on)=>void switchFeature(row.ticker,feature,on)}
+          onPrepare={()=>void mutate(row.ticker)}
+          onScheduled={on=>void switchScheduledAnalysis(row.ticker,on)}
+          onOpen={onOpenCompany?()=>onOpenCompany(row.ticker):undefined}
+        />;
+      })}</TableBody>
     </Table></div>}
     {directory&&!rows.length&&<div className="ra-empty" role="status"><Search size={18} strokeWidth={1.5} aria-hidden="true"/><h3>{companyTicker?'暂无公司数据':scope==='scheduled'&&!query?'暂无开启定时分析的公司':'无匹配公司'}</h3></div>}
     {!companyTicker&&directory&&directory.pages>1&&<nav className="bm-admin-pages" aria-label="分页">
@@ -260,12 +278,6 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
       <button className="ra-icon-button" aria-label="下一页" disabled={page>=directory.pages} onClick={()=>setPage(p=>p+1)}><ChevronRight size={18} strokeWidth={1.5}/></button>
     </nav>}
   </section>;
-}
-/** Highest contiguous active layer (0 = off, 1..5 = map..valuation). */
-function layerDepth(layers:Record<Layer,boolean>):number {
-  let depth=0;
-  for(const l of LAYERS){if(!layers[l])break;depth++;}
-  return depth;
 }
 /** Project-wide switches moved out of the table header into a single toolbar menu. */
 function GlobalControls({data,pausedCount,onFeature,onScheduled}:{data:BusinessMapCompanies|null;pausedCount:number;onFeature:(f:Feature,on:boolean)=>void;onScheduled:(on:boolean)=>void}) {
@@ -293,51 +305,95 @@ function GlobalControls({data,pausedCount,onFeature,onScheduled}:{data:BusinessM
     </div>
   </PopoverContent></Popover>;
 }
-/** Single ladder dropdown for a company's five analysis layers. */
-function LayerSelect({ticker,layers,features,disabled,onSelect}:{ticker:string;layers:Record<Layer,boolean>;features?:BusinessMapCompany['features'];disabled:boolean;onSelect:(depth:number)=>void}) {
-  const [open,setOpen]=useState(false);
-  const depth=layerDepth(layers);
-  const failedFeature=features?FEATURES.find(f=>!!features[f].failure):undefined;
-  const activeLabel=depth===0?'未开启':LAYER_LABEL[LAYERS[depth-1]!];
-  return <Popover open={open} onOpenChange={setOpen}><PopoverTrigger asChild><Button variant="outline" size="sm" className="bm-layer-trigger" data-empty={depth===0||undefined} data-failed={!!failedFeature||undefined} aria-label={`${ticker} 分析层级：${activeLabel}`} disabled={disabled}>
-    <span className="bm-layer-pips" aria-hidden="true">
-      {LAYERS.map((l,i)=>{const isFailed=l!=='map'&&!!features?.[l].failure;return <i key={l} data-state={isFailed?'failed':i<depth?'on':'off'}/>;})}
-    </span>
-    <span className="bm-layer-name">{activeLabel}</span>
-    {failedFeature?<span className="bm-layer-alert">{FEATURE_LABEL[failedFeature]}异常</span>:<span className="bm-layer-count ra-mono">{depth}/{LAYERS.length}</span>}
-    <ChevronDown size={18} strokeWidth={1.5} className="bm-layer-caret" aria-hidden="true"/>
-  </Button></PopoverTrigger><PopoverContent align="start" className="w-80 shadow-none">
-    <div className="bm-layer-menu" role="listbox" aria-label={`${ticker} 选择分析层级`}>
-      <button role="option" aria-selected={depth===0} className="bm-layer-option" data-active={depth===0||undefined} onClick={()=>{setOpen(false);onSelect(0);}}>
-        <span className="bm-layer-mark">{depth===0?<Check size={18} strokeWidth={1.5}/>:null}</span>
-        <span className="bm-layer-option-text"><strong>未开启</strong></span>
-        <span className="bm-layer-step ra-mono">0/5</span>
-      </button>
-      {LAYERS.map((l,i)=>{
-        const level=i+1,selected=depth===level,included=level<depth;
-        const feat=l!=='map'?features?.[l]:undefined;
-        const isFailed=!!feat?.failure,isRunning=feat?.run!==null&&feat?.run!==undefined;
-        return <button key={l} role="option" aria-selected={selected} className="bm-layer-option" data-active={selected||undefined} data-included={included||undefined} data-failed={isFailed||undefined} onClick={()=>{setOpen(false);onSelect(level);}}>
-          <span className="bm-layer-mark">{selected?<Check size={18} strokeWidth={1.5}/>:included?<i className="bm-layer-dot"/>:null}</span>
-          <span className="bm-layer-option-text">
-            <strong>{LAYER_LABEL[l]}{isFailed&&<em>失败</em>}{!isFailed&&isRunning&&<em data-tone="run">运行中</em>}</strong>
-          </span>
-          <span className="bm-layer-step ra-mono">{level}/5</span>
-        </button>;
-      })}
-    </div>
-  </PopoverContent></Popover>;
+
+function layerTag(layer:Layer,company?:BusinessMapCompany):{tone:'failed'|'run'|'queued';label:string}|null {
+  const feat=layer!=='map'?company?.features[layer]:undefined;
+  const status=company?.layerStatuses?.[layer];
+  if(feat?.failure||status?.code==='failed')return {tone:'failed',label:'失败'};
+  if(status?.code==='running'||feat?.run==='running')return {tone:'run',label:'运行中'};
+  if(status?.code==='queued'||feat?.run==='queued')return {tone:'queued',label:'排队中'};
+  return null;
 }
-/** A listed company without a financial map yet: can be enabled straight to any layer from the dropdown. */
-function Listed({row,busy,onDepth,onOpen}:{row:DirectoryCompany;busy:boolean;onDepth:(depth:number)=>void;onOpen?:()=>void}) {
-  return <TableRow aria-label={row.ticker}>
-    <TableCell><div className="bm-admin-company-cell"><CompanyLogo symbol={row.ticker}/><span className="bm-admin-name">{onOpen ? <><strong className="ra-mono hidden md:inline">{row.ticker}</strong><Button variant="link" size="sm" className="ra-mono h-auto p-0 md:hidden" aria-label={`查看 ${row.ticker}`} onClick={onOpen}>{row.ticker}</Button></> : <strong className="ra-mono">{row.ticker}</strong>}<small>{row.name}{row.classes.length?` · ${row.classes.join(' ')}`:''}</small></span></div></TableCell>
-    <TableCell><LayerSelect ticker={row.ticker} layers={row.layers} disabled={busy} onSelect={onDepth}/></TableCell>
-    <TableCell className="text-center"><span className="bm-admin-dash">—</span></TableCell>
-    <TableCell>{onOpen&&<Button variant="ghost" size="sm" className="hidden md:inline-flex" onClick={onOpen}>查看公司</Button>}</TableCell>
+
+function LayerSwitchControl({id,ticker,layer,layers,company,disabled,onMap,onFeature}:{id?:string;ticker:string;layer:Layer;layers:Record<Layer,boolean>;company?:BusinessMapCompany;disabled:boolean;onMap:(on:boolean)=>void;onFeature:(feature:Feature,on:boolean)=>void}) {
+  const checked=layers[layer];
+  const below=LAYER_REQUIRES[layer];
+  const blocked=!checked&&!!below&&!layers[below];
+  const feat=layer!=='map'?company?.features[layer]:undefined;
+  const status=company?.layerStatuses?.[layer];
+  const failed=!!feat?.failure||status?.code==='failed';
+  const tip=blocked
+    ? `请先开启${LAYER_LABEL[below!]}`
+    : feat?.failure
+      ? `失败${feat.failure.detail?`：${feat.failure.detail}`:''}（重新开启即可重试）`
+      : status
+        ? `${LAYER_LABEL[layer]}：${status.label}`
+        : `${LAYER_LABEL[layer]}：${checked?'已开启':'未开启'}`;
+  return <Tooltip>
+    <TooltipTrigger asChild>
+      <span className="inline-flex">
+        <Switch
+          id={id}
+          className="bm-layer-switch"
+          checked={checked}
+          disabled={disabled||blocked}
+          data-failed={failed||undefined}
+          aria-label={`${ticker} ${LAYER_LABEL[layer]}`}
+          onCheckedChange={on=>layer==='map'?onMap(on):onFeature(layer,on)}
+        />
+      </span>
+    </TooltipTrigger>
+    <TooltipContent>{tip}</TooltipContent>
+  </Tooltip>;
+}
+
+function DirectoryRow({row,company,layers,busy,onMap,onFeature,onPrepare,onScheduled,onOpen}:{row:DirectoryCompany;company?:BusinessMapCompany;layers:Record<Layer,boolean>;busy:boolean;onMap:(on:boolean)=>void;onFeature:(feature:Feature,on:boolean)=>void;onPrepare:()=>void;onScheduled:(on:boolean)=>void;onOpen?:()=>void}) {
+  const running=!!company?.task&&active.has(company.task.status);
+  const subtitle=company
+    ? (company.name&&company.name!==company.ticker?company.name:'')
+    : `${row.name}${row.classes.length?` · ${row.classes.join(' ')}`:''}`;
+  return <TableRow aria-label={company&&layers.map?`${row.ticker} 数据准备`:row.ticker}>
+    <TableHead scope="row" className="bm-company-col h-auto py-2 font-normal">
+      <div className="bm-admin-company-cell">
+        <CompanyLogo symbol={row.ticker}/>
+        <span className="bm-admin-name">
+          {onOpen ? <><strong className="ra-mono hidden md:inline">{row.ticker}</strong><Button variant="link" size="sm" className="ra-mono h-auto p-0 md:hidden" aria-label={`查看 ${row.ticker}`} onClick={onOpen}>{row.ticker}</Button></> : <strong className="ra-mono">{row.ticker}</strong>}
+          {subtitle&&<small>{subtitle}</small>}
+        </span>
+      </div>
+    </TableHead>
+    {LAYERS.map(layer=>{
+      const tag=layerTag(layer,company);
+      return <TableCell key={layer} className="text-center">
+        <div className="bm-layer-cell">
+          <LayerSwitchControl
+            ticker={row.ticker}
+            layer={layer}
+            layers={layers}
+            company={company}
+            disabled={busy}
+            onMap={onMap}
+            onFeature={onFeature}
+          />
+          {tag&&<span className="bm-layer-tag" data-tone={tag.tone}>{tag.label}</span>}
+        </div>
+      </TableCell>;
+    })}
+    <TableCell className="text-center">
+      {company&&layers.map
+        ? <Switch checked={company.scheduledAnalysis} disabled={busy} aria-label={`${row.ticker} 定时分析`} onCheckedChange={onScheduled}/>
+        : <span className="bm-admin-dash">—</span>}
+    </TableCell>
+    <TableCell>
+      <div className="bm-admin-actions">
+        {onOpen&&<Button variant="ghost" size="sm" className="hidden md:inline-flex" onClick={onOpen}>查看公司</Button>}
+        {company&&layers.map&&<Button variant="outline" size="sm" disabled={busy||running} onClick={onPrepare}>{running?'准备中':'重新准备'}</Button>}
+      </div>
+    </TableCell>
   </TableRow>;
 }
-/** Layer switches after one moved: closing a layer closes every layer above it. */
+
+/** Layer switches after one moved: closing a layer closes any dependents in `layersAbove`. */
 function applyLayers(layers:Record<Layer,boolean>,feature:Feature,on:boolean):Record<Layer,boolean> {
   return {...layers,[feature]:on,...(on?{}:Object.fromEntries(layersAbove(feature).map(l=>[l,false])))};
 }
@@ -380,11 +436,11 @@ function TaskProgress({task}:{task:NonNullable<BusinessMapCompany['task']>}) {
 /** Per-document notes from a scan (a filing without a quarter, a fact format the reader skips): not problems with the data. */
 const NOTE=/^(?:\d{10}-\d{2}-\d{6}:)?(?:NO_DIRECT_COMPARABLE_QUARTER|NO_QUARTERLY_PERIOD|RESTATEMENT_REVIEW_REQUIRED)$|^UNSUPPORTED_SOURCE_FACTS:/;
 
-/** The list with one switch moved: a company's layer (closing it closes every layer above) or a global one. */
+/** The list with one switch moved: a company's feature (closing it closes any dependents) or a global one. */
 function applySwitch(d:BusinessMapCompanies,symbol:string|null,feature:Feature,on:boolean):BusinessMapCompanies {
   if(!symbol)return {...d,generation:{...d.generation,[feature]:on}};
-  // Optimistically move only the switch; task states are replaced by the next server response.
-  const moved=(f:BusinessMapCompany['features'][Feature],value:boolean)=>({...f,on:value});
+  // Optimistically move only the switch (and clear failure on retry); task states are replaced by the next server response.
+  const moved=(f:BusinessMapCompany['features'][Feature],value:boolean)=>({...f,on:value,...(value?{failure:null}:{})});
   const closed=on?[]:layersAbove(feature).filter((l):l is Feature=>l!=='map');
   return {...d,companies:d.companies.map(c=>c.ticker!==symbol?c:{...c,features:{...c.features,[feature]:moved(c.features[feature],on),
     ...Object.fromEntries(closed.map(l=>[l,moved(c.features[l],false)]))}})};
@@ -400,17 +456,7 @@ function restoreSwitch(d:BusinessMapCompanies,before:BusinessMapCompanies,symbol
 }
 
 function displayedLayers(layers:Record<Layer,boolean>, company:BusinessMapCompany):Record<Layer,boolean> {
-  return {...layers,...Object.fromEntries(FEATURES.map(f=>[f,company.features[f].on]))};
-}
-
-function CompanyRow({company:c,layers,busy,onDepth,onPrepare,onScheduled,onOpen}:{company:BusinessMapCompany;layers:Record<Layer,boolean>;busy:boolean;onDepth:(depth:number)=>void;onPrepare:()=>void;onScheduled:(on:boolean)=>void;onOpen?:()=>void}) {
-  const running=!!c.task&&active.has(c.task.status);
-  return <TableRow aria-label={`${c.ticker} 数据准备`}>
-    <TableCell><div className="bm-admin-company-cell"><CompanyLogo symbol={c.ticker}/><span className="bm-admin-name">{onOpen ? <><strong className="ra-mono hidden md:inline">{c.ticker}</strong><Button variant="link" size="sm" className="ra-mono h-auto p-0 md:hidden" aria-label={`查看 ${c.ticker}`} onClick={onOpen}>{c.ticker}</Button></> : <strong className="ra-mono">{c.ticker}</strong>}{c.name&&c.name!==c.ticker&&<small>{c.name}</small>}</span></div></TableCell>
-    <TableCell><LayerSelect ticker={c.ticker} layers={displayedLayers(layers,c)} features={c.features} disabled={busy} onSelect={onDepth}/></TableCell>
-    <TableCell className="text-center"><Switch checked={c.scheduledAnalysis} disabled={busy} aria-label={`${c.ticker} 定时分析`} onCheckedChange={onScheduled}/></TableCell>
-    <TableCell><div className="bm-admin-actions">{onOpen&&<Button variant="ghost" size="sm" className="hidden md:inline-flex" onClick={onOpen}>查看公司</Button>}<Button variant="outline" size="sm" disabled={busy||running||!c.dataEnabled} onClick={onPrepare}>{running?'准备中':'重新准备'}</Button></div></TableCell>
-  </TableRow>;
+  return {...layers,...(company.dataEnabled===layers.map?Object.fromEntries(FEATURES.map(f=>[f,company.features[f].on])):{})};
 }
 
 function CompanyDetails({company:c,busy,onJudge,onUnauthorized}:{company:BusinessMapCompany;busy:boolean;onJudge:()=>void;onUnauthorized:()=>void}) {

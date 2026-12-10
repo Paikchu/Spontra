@@ -21,14 +21,14 @@ export function parseFeatureResolution(value: string | undefined): FeatureResolu
 }
 
 /**
- * Before the admin's switches: the deployment's global flags (SEC_AI_ENABLED for the filings and findings layers,
+ * Before the admin's switches: the deployment's global flags (SEC_AI_ENABLED for the filings layer,
  * BUSINESS_TREE_ENABLED, VALUATION_ENABLED) and no company. The deployment never lists companies; every company is
  * switched on one by one in the admin (`business_feature_settings`).
  */
 function defaultFeatureResolution(env: Omit<PolicyEnv, 'DB'>): FeatureResolution {
   const aiOn = aiIsEnabled(env);
   return {
-    enabled: { filings: aiOn, findings: aiOn, tree: env.BUSINESS_TREE_ENABLED !== 'false', valuation: env.VALUATION_ENABLED !== 'false' },
+    enabled: { filings: aiOn, tree: env.BUSINESS_TREE_ENABLED !== 'false', valuation: env.VALUATION_ENABLED !== 'false' },
     tickers: Object.fromEntries(FEATURES.map(f => [f, []])) as unknown as Record<Feature, string[]>,
   };
 }
@@ -65,7 +65,7 @@ export async function companyPolicyEnvironment<T extends PolicyEnv>(env: T): Pro
     else if (row.generate) sets[row.feature].add(row.ticker);
     else sets[row.feature].delete(row.ticker);
   }
-  // The ladder: a layer runs for a company only while every layer below is on.
+  // A feature runs for a company only while its required base layer (`map`) is on.
   for (const feature of FEATURES) {
     const below = LAYER_REQUIRES[feature];
     const allowed = below === 'map' ? enabledData : sets[below as Feature];

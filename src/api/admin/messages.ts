@@ -1,6 +1,6 @@
 import type { AdminMessage, AdminMessages, MarketAlert } from './types/admin-messages.ts';
-import type { Feature } from '../../foundation/policy/features-contract.ts';
-import { layersAbove } from '../../foundation/policy/features-runtime.ts';
+import { FEATURES, type Feature } from '../../foundation/policy/features-contract.ts';
+import { isFeature, layersAbove } from '../../foundation/policy/features-runtime.ts';
 import type { EventMessage } from '../../pipeline/messages.ts';
 import type { EventType } from '../../pipeline/registry.ts';
 
@@ -47,8 +47,8 @@ export function messageStatements(db: D1Database, events: EventMessage[], at: st
 /**
  * A failed run of a company's feature: noted in the inbox, and, once no automatic retry is left (`switchOff`), the
  * company's switch turned off. A failure with retries still to come leaves the feature on, so the retry runs. Only
- * generation stops; what was written stays shown (`display` keeps its value). Every layer above goes off with it,
- * as the switch does (the ladder). Never throws: bookkeeping must not fail the work it describes.
+ * generation stops; what was written stays shown (`display` keeps its value). Any dependent layers (`layersAbove`) go
+ * off with it. Never throws: bookkeeping must not fail the work it describes.
  */
 export async function recordFeatureFailure(db: D1Database | undefined, ticker: string, feature: Feature | undefined, failure: string, at = new Date().toISOString(), switchOff = true): Promise<void> {
   if (!db || !feature || ticker === '*') return;
@@ -65,20 +65,21 @@ export async function recordFeatureFailure(db: D1Database | undefined, ticker: s
 /** The newest entry per company and feature, for the whitelist's feature states. */
 export async function latestOutcomes(db: D1Database): Promise<Map<string, Pick<AdminMessage, 'outcome' | 'detail' | 'updatedAt'>>> {
   const { results } = await db.prepare(`SELECT ticker, feature, outcome, detail, max(updated_at) updatedAt FROM admin_messages GROUP BY ticker, feature`)
-    .bind().all<{ ticker: string; feature: Feature; outcome: AdminMessage['outcome']; detail: string | null; updatedAt: string }>().catch(() => ({ results: [] }));
-  return new Map(results.map(r => [`${r.feature}:${r.ticker}`, { outcome: r.outcome, detail: r.detail, updatedAt: r.updatedAt }]));
+    .bind().all<{ ticker: string; feature: string; outcome: AdminMessage['outcome']; detail: string | null; updatedAt: string }>().catch(() => ({ results: [] }));
+  return new Map(results.filter((r): r is typeof r & { feature: Feature } => isFeature(r.feature)).map(r => [`${r.feature}:${r.ticker}`, { outcome: r.outcome, detail: r.detail, updatedAt: r.updatedAt }]));
 }
 
 export async function listMessages(db: D1Database): Promise<AdminMessages> {
   const cutoff = new Date(Date.now() - RETENTION_MS).toISOString();
+  const activeFeatures = FEATURES.map(() => '?').join(', ');
   type MarketAlertRow = {
     id: string; reportType: string | null; reportId: string; industryId: string | null;
     state: string; versionState: string | null; version: string | null; detail: string | null; updatedAt: string;
   };
   const [rows, unread, marketRows] = await Promise.all([
     db.prepare(`SELECT id, ticker, feature, outcome, detail, count, created_at createdAt, updated_at updatedAt, read_at readAt FROM admin_messages
-      ORDER BY read_at IS NOT NULL, updated_at DESC LIMIT ?`).bind(LIST_LIMIT).all<AdminMessage>(),
-    db.prepare('SELECT count(*) n FROM admin_messages WHERE read_at IS NULL').bind().first<{ n: number }>(),
+      WHERE feature IN (${activeFeatures}) ORDER BY read_at IS NOT NULL, updated_at DESC LIMIT ?`).bind(...FEATURES, LIST_LIMIT).all<AdminMessage>(),
+    db.prepare(`SELECT count(*) n FROM admin_messages WHERE feature IN (${activeFeatures}) AND read_at IS NULL`).bind(...FEATURES).first<{ n: number }>(),
     db.prepare(`SELECT r.run_id AS id, json_extract(r.params_json, '$.type') AS reportType, r.report_id AS reportId,
       json_extract(r.params_json, '$.scope.industryId') AS industryId, r.state AS state, v.state AS versionState,
       r.result_version AS version, r.error AS detail, r.updated_at AS updatedAt
@@ -104,7 +105,7 @@ export async function listMessages(db: D1Database): Promise<AdminMessages> {
       updatedAt: r.updatedAt,
     }];
   });
-  return { messages: rows.results, unread: unread?.n ?? 0, marketAlerts };
+  return { messages: rows.results.filter(m => isFeature(m.feature)), unread: unread?.n ?? 0, marketAlerts };
 }
 
 /** Marks entries read: the ones named, or every unread one. */

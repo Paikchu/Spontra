@@ -20,7 +20,7 @@ function resolveLayers(map: boolean, choices: ReadonlyMap<Feature, boolean>): Re
   return layers;
 }
 
-/** Display follows the ladder while a failed generation can leave the last publication visible. */
+/** Display follows `LAYER_REQUIRES` over `map` while a failed generation can leave the last publication visible. */
 export async function shownLayers(db: D1Database, ticker: string): Promise<Record<Layer, boolean>> {
   const [company, features] = await Promise.all([
     db.prepare("SELECT enabled FROM financial_company_settings WHERE ticker = ?").bind(ticker).first<{ enabled: number }>(),

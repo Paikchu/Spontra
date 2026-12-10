@@ -2,6 +2,7 @@ import type { TranscriptItem, TranscriptDetail, TranscriptList } from '../transc
 import type { SecFiscalPeriod } from '../report-contract.ts';
 import { dataTickersFor } from '../../../../core.ts';
 import { companyPolicyEnvironment, featureTickersFor } from '../../../../foundation/financials/data/company-policy.ts';
+import { FEATURES } from '../../../../foundation/policy/features-contract.ts';
 import type { AnalysisEnv } from '../../../../operations.ts';
 import { parseFiscalPeriod } from '../sec/fiscal-period.ts';
 import { inFiscalSequence, quarterAfterYearEnd, type FiscalLabel } from '../sec/fiscal-sequence.ts';
@@ -294,10 +295,10 @@ export async function syncTranscript(
   const webAvailable = researchSearchConfigured(env);
   if (env.TRANSCRIPTS_ENABLED !== 'true' || !env.DB || (!env.ALPHA_VANTAGE_API_KEY && !webAvailable)) return { status: 'disabled' };
   const policy = await companyPolicyEnvironment(env);
-  // Calls are layer-2 material: only companies with filing analysis on are fetched (unless explicitly targeted).
+  // Fetch transcripts for companies with any upper feature (`filings`, `tree`, or `valuation`) enabled.
   const targetTicker = options.ticker?.trim().toUpperCase() || null;
   const targetPeriod = options.periodEnd?.slice(0, 10) || null;
-  const enabledTickers = featureTickersFor(policy, 'filings');
+  const enabledTickers = [...new Set(FEATURES.flatMap(f => featureTickersFor(policy, f)))].sort();
   const scopeTickers = targetTicker ? [targetTicker] : enabledTickers;
   if (!scopeTickers.length) return { status: 'idle' };
   const stamp = now.toISOString();

@@ -32,7 +32,6 @@ export function companyLayerStatuses(company: CompanyState, settings: Generation
   return {
     map: mapStatus(company, settings.automaticCollection),
     filings: featureStatus(company.features.filings, settings.generation.filings),
-    findings: featureStatus(company.features.findings, settings.generation.findings),
     tree: featureStatus(company.features.tree, settings.generation.tree),
     valuation: featureStatus(company.features.valuation, settings.generation.valuation),
   };

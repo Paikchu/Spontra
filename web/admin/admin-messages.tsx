@@ -5,7 +5,7 @@ import { adminApi } from "./admin-api";
 import { financialDate } from "./financial-update-history";
 import { Button } from "@/web/shared/ui/button";
 
-const FEATURE_LABEL: Record<Feature, string> = { filings: "财报", findings: "要点", tree: "公司业务", valuation: "估值评估" };
+const FEATURE_LABEL: Record<Feature, string> = { filings: "财报", tree: "公司业务", valuation: "估值评估" };
 const OUTCOME: Record<AdminMessage["outcome"], string> = { succeeded: "生成成功", failed: "生成失败，功能已关闭" };
 const MARKET_TYPE_LABEL: Record<MarketAlert["reportType"], string> = { macro: "宏观", industry: "行业", "capital-flow": "资金面" };
 const MARKET_ALERT_META: Record<MarketAlert["kind"], { label: string; badge: string }> = {

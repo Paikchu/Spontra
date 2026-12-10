@@ -10,8 +10,8 @@ export const MAP_RESOURCES = [...PRIMARY_MAP_RESOURCES, ...STREAM_MAP_RESOURCES,
 export type MapResource = (typeof MAP_RESOURCES)[number];
 export type MapRevisions = Partial<Record<MapResource, string>>;
 
-/** Live display-switch fingerprint (`map,tree,findings,filings,valuation` + `-` + `stageEnabled`), keying cached reads. */
-export const DISPLAY_CONFIG_TOKEN = /^[01]{5}-[01]$/;
+/** Live display-switch fingerprint (`map,filings,tree,valuation` + `-` + `stageEnabled`, also accepting legacy 5-bit tokens), keying cached reads. */
+export const DISPLAY_CONFIG_TOKEN = /^[01]{4,5}-[01]$/;
 
 export type RevisionsResponse = { schemaVersion: "revisions.v1"; ticker: string; revisions: MapRevisions; config?: string };
 
