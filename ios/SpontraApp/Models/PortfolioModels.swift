@@ -264,6 +264,16 @@ struct PortfolioDiagnosisSummaryDTO: Codable, Equatable, Sendable, Identifiable 
     var id: String { diagnosisId }
 }
 
+struct PortfolioCacheMetaDTO: Codable, Equatable, Sendable {
+    let source: String
+    let syncedAt: String?
+    let expiresAt: String?
+    let stale: Bool
+    let refreshing: Bool
+    let ageSeconds: Int?
+    let lastSyncError: String?
+}
+
 struct PortfolioDashboardDTO: Codable, Equatable, Sendable {
     let schemaVersion: String
     let configured: Bool
@@ -280,6 +290,7 @@ struct PortfolioDashboardDTO: Codable, Equatable, Sendable {
     let diagnosis: PortfolioAiDiagnosisDTO?
     let diagnosisHistory: [PortfolioDiagnosisSummaryDTO]
     let marketContext: PortfolioMarketContextDTO
+    let cache: PortfolioCacheMetaDTO?
 }
 
 struct PortfolioDiagnoseResponseDTO: Codable, Equatable, Sendable {
@@ -331,7 +342,8 @@ enum PortfolioPreviewFixtures {
             macroAsOf: "2026-12-08",
             capitalFlowRegime: "neutral_mixed",
             capitalFlowAsOf: "2026-12-08"
-        )
+        ),
+        cache: nil
     )
 
     static let cashOnly = PortfolioDashboardDTO(
@@ -428,7 +440,8 @@ enum PortfolioPreviewFixtures {
             macroAsOf: "2026-12-08",
             capitalFlowRegime: "neutral_mixed",
             capitalFlowAsOf: "2026-12-08"
-        )
+        ),
+        cache: nil
     )
 
     static let populated: PortfolioDashboardDTO = {
@@ -786,7 +799,8 @@ enum PortfolioPreviewFixtures {
                 macroAsOf: "2026-12-08",
                 capitalFlowRegime: "neutral_mixed",
                 capitalFlowAsOf: "2026-12-08"
-            )
+            ),
+            cache: nil
         )
     }()
 }

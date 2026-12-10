@@ -83,7 +83,7 @@ struct PortfolioStageView: View {
     private var loadingCard: some View {
         HStack(spacing: 12) {
             ProgressView().tint(DesignTokens.Colors.techCyan)
-            Text("正在从 SnapTrade 实时拉取账户、持仓与流水…")
+            Text("正在加载持仓与风控数据…")
                 .font(.subheadline)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
         }
@@ -432,7 +432,7 @@ struct PortfolioStageView: View {
                     .font(.headline)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Spacer()
-                Text("实时计算 · 持仓不落库")
+                Text("云端缓存 · 本地加速")
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .padding(.horizontal, 8)
@@ -554,9 +554,29 @@ struct PortfolioStageView: View {
 
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("拉取时间：\(formatTimestamp(dashboard.retrievedAt))")
-                        .font(.caption2)
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    HStack(spacing: 6) {
+                        Text("更新时间：\(formatTimestamp(dashboard.cache?.syncedAt ?? dashboard.retrievedAt))")
+                            .font(.caption2)
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        if store.isRefreshingPortfolioInBackground && !store.isLoadingPortfolio {
+                            HStack(spacing: 4) {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                Text("同步中")
+                                    .font(.caption2.weight(.medium))
+                            }
+                            .foregroundStyle(DesignTokens.Colors.techCyan)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(DesignTokens.Colors.techCyan.opacity(0.12), in: Capsule())
+                        }
+                    }
+                    if let syncErr = dashboard.cache?.lastSyncError, !syncErr.isEmpty {
+                        Text("后台同步暂不可用，当前展示最近缓存快照")
+                            .font(.caption2)
+                            .foregroundStyle(DesignTokens.Colors.financialShift)
+                            .lineLimit(1)
+                    }
                     if let macro = dashboard.marketContext.macroRegime {
                         Text("宏观：\(macroLabel(macro)) · 资金面：\(flowLabel(dashboard.marketContext.capitalFlowRegime))")
                             .font(.caption2)
@@ -735,7 +755,7 @@ struct PortfolioStageView: View {
                     Menu("历史诊断 (\(history.count))") {
                         ForEach(history) { item in
                             Button("\(formatTimestamp(item.createdAt)) · \(item.headline)") {
-                                Task { await store.loadPortfolio(force: true, diagnosisId: item.diagnosisId) }
+                                Task { await store.loadPortfolio(force: false, diagnosisId: item.diagnosisId) }
                             }
                         }
                     }

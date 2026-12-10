@@ -37,6 +37,10 @@ struct HomeStageView: View {
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                     Spacer()
+                    if !store.isPortfolioPreviewActive && store.displayPortfolioDashboard != nil && (store.isLoadingPortfolio || store.isRefreshingPortfolioInBackground) {
+                        ProgressView()
+                            .controlSize(.mini)
+                    }
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(DesignTokens.Colors.textSecondary)

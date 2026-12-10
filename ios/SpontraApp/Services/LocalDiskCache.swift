@@ -5,27 +5,42 @@ struct DiskCacheMeta: Codable, Sendable {
     var etag: String?
     var revision: String?
     var config: String?
+    var owner: String? = nil
 }
 
-/// Lightweight persistent JSON + ETag/revision cache under Library/Caches/com.spontra.ios/api-cache.
+/// Lightweight persistent JSON + ETag/revision cache under Library/Caches/com.spontra.ios.
 /// Stores raw response payloads alongside small metadata files so cold starts render immediately
 /// and subsequent refreshes only download changed resources.
 final class LocalDiskCache: @unchecked Sendable {
-    static let shared = LocalDiskCache()
+    static let shared = LocalDiskCache(subdirectory: "api-cache", fileProtection: false)
+    static let privateAccount = LocalDiskCache(subdirectory: "private-cache", fileProtection: true)
 
     private let directory: URL
+    private let fileProtection: Bool
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     private let queue = DispatchQueue(label: "com.spontra.ios.disk-cache", qos: .userInitiated)
 
-    private init() {
+    private init(subdirectory: String, fileProtection: Bool) {
+        self.fileProtection = fileProtection
         let cachesBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        let dir = cachesBase
+        var dir = cachesBase
             .appendingPathComponent("com.spontra.ios", isDirectory: true)
-            .appendingPathComponent("api-cache", isDirectory: true)
+            .appendingPathComponent(subdirectory, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if fileProtection {
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? dir.setResourceValues(values)
+        }
         self.directory = dir
+    }
+
+    private var writeOptions: Data.WritingOptions {
+        fileProtection
+            ? [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+            : [.atomic]
     }
 
     func load<T: Decodable>(_ type: T.Type, forKey key: String) -> (value: T, meta: DiskCacheMeta)? {
@@ -40,7 +55,7 @@ final class LocalDiskCache: @unchecked Sendable {
                let parsedMeta = try? decoder.decode(DiskCacheMeta.self, from: metaData) {
                 meta = parsedMeta
             } else {
-                meta = DiskCacheMeta(savedAt: .distantPast, etag: nil, revision: nil, config: nil)
+                meta = DiskCacheMeta(savedAt: .distantPast, etag: nil, revision: nil, config: nil, owner: nil)
             }
             return (decoded, meta)
         }
@@ -59,29 +74,46 @@ final class LocalDiskCache: @unchecked Sendable {
         forKey key: String,
         etag: String? = nil,
         revision: String? = nil,
-        config: String? = nil
+        config: String? = nil,
+        owner: String? = nil
     ) {
         let meta = DiskCacheMeta(
             savedAt: Date(),
             etag: etag,
             revision: revision,
-            config: config
+            config: config,
+            owner: owner
         )
+        let options = writeOptions
         queue.async {
             let (dataURL, metaURL) = self.fileURLs(forKey: key)
-            try? data.write(to: dataURL, options: .atomic)
+            try? data.write(to: dataURL, options: options)
             if let metaData = try? self.encoder.encode(meta) {
-                try? metaData.write(to: metaURL, options: .atomic)
+                try? metaData.write(to: metaURL, options: options)
             }
         }
+    }
+
+    func saveValue<T: Encodable>(
+        _ value: T,
+        forKey key: String,
+        etag: String? = nil,
+        revision: String? = nil,
+        config: String? = nil,
+        owner: String? = nil
+    ) {
+        guard let data = try? encoder.encode(value) else { return }
+        saveRaw(data, forKey: key, etag: etag, revision: revision, config: config, owner: owner)
     }
 
     func touch(
         forKey key: String,
         etag: String? = nil,
         revision: String? = nil,
-        config: String? = nil
+        config: String? = nil,
+        owner: String? = nil
     ) {
+        let options = writeOptions
         queue.async {
             let (_, metaURL) = self.fileURLs(forKey: key)
             var current: DiskCacheMeta
@@ -89,14 +121,15 @@ final class LocalDiskCache: @unchecked Sendable {
                let parsed = try? self.decoder.decode(DiskCacheMeta.self, from: metaData) {
                 current = parsed
             } else {
-                current = DiskCacheMeta(savedAt: Date(), etag: nil, revision: nil, config: nil)
+                current = DiskCacheMeta(savedAt: Date(), etag: nil, revision: nil, config: nil, owner: nil)
             }
             current.savedAt = Date()
             if let etag { current.etag = etag }
             if let revision { current.revision = revision }
             if let config { current.config = config }
+            if let owner { current.owner = owner }
             if let metaData = try? self.encoder.encode(current) {
-                try? metaData.write(to: metaURL, options: .atomic)
+                try? metaData.write(to: metaURL, options: options)
             }
         }
     }

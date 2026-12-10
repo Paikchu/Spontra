@@ -144,14 +144,20 @@ final class SpontraStore {
     var loadingMacroSeriesKeys: Set<String> = []
     var macroSeriesErrors: [String: String] = [:]
 
-    // MARK: 持仓风控（SnapTrade Personal 实时只读）
+    // MARK: 持仓风控（SnapTrade Personal 后端 D1 缓存 + 本地磁盘缓存）
+    static let portfolioCacheKey = "portfolio_dashboard_v1"
     var portfolioDashboard: PortfolioDashboardDTO?
     var isLoadingPortfolio: Bool = false
+    var isRefreshingPortfolioInBackground: Bool = false
     var isDiagnosingPortfolio: Bool = false
     var portfolioError: String?
     private var inFlightPortfolioTask: Task<Void, Never>?
     private var inFlightPortfolioDiagnosisId: String?
+    private var inFlightPortfolioRemoteRefresh: Bool = false
+    private var portfolioFollowUpTask: Task<Void, Never>?
+    private var portfolioFollowUpAttempts: Int = 0
     private var portfolioLoadedAt: Date?
+    private var portfolioETag: String?
     private var portfolioRequestToken: Int = 0
     private let portfolioRefreshTTL: TimeInterval = 60
     private let portfolioEmptyRefreshTTL: TimeInterval = 15
@@ -205,6 +211,12 @@ final class SpontraStore {
 
     private let api = SpontraAPIClient.shared
     private let diskCache = LocalDiskCache.shared
+    private let privateCache = LocalDiskCache.privateAccount
+
+    private var normalizedAccountOwner: String? {
+        let email = account.profile?.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return (email?.isEmpty == false) ? email : nil
+    }
 
     init() {
         loadLocalPreferences()
@@ -448,6 +460,25 @@ final class SpontraStore {
         if !selectedTicker.isEmpty {
             hydrateCompanyFromDisk(ticker: selectedTicker)
         }
+        if !account.isSignedIn {
+            privateCache.remove(forKey: Self.portfolioCacheKey)
+        } else if let cachedPortfolio = privateCache.load(PortfolioDashboardDTO.self, forKey: Self.portfolioCacheKey) {
+            let cachedOwner = cachedPortfolio.meta.owner?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let currentOwner = normalizedAccountOwner
+            if let cachedOwner, !cachedOwner.isEmpty,
+               let currentOwner, !currentOwner.isEmpty,
+               cachedOwner != currentOwner {
+                privateCache.remove(forKey: Self.portfolioCacheKey)
+            } else {
+                portfolioDashboard = cachedPortfolio.value
+                portfolioLoadedAt = cachedPortfolio.meta.savedAt
+                portfolioETag = cachedPortfolio.meta.etag
+                let tickers = cachedPortfolio.value.snapshot?.positions.map(\.ticker) ?? []
+                if !tickers.isEmpty {
+                    TickerIconCache.shared.prefetch(tickers: tickers)
+                }
+            }
+        }
     }
 
     private func hydrateCompanyFromDisk(ticker: String) {
@@ -574,18 +605,25 @@ final class SpontraStore {
         inFlightPortfolioTask?.cancel()
         inFlightPortfolioTask = nil
         inFlightPortfolioDiagnosisId = nil
+        inFlightPortfolioRemoteRefresh = false
+        portfolioFollowUpTask?.cancel()
+        portfolioFollowUpTask = nil
+        portfolioFollowUpAttempts = 0
         portfolioRequestToken += 1
         isLoadingPortfolio = false
+        isRefreshingPortfolioInBackground = false
         portfolioDashboard = nil
         portfolioError = nil
         portfolioLoadedAt = nil
+        portfolioETag = nil
+        privateCache.remove(forKey: Self.portfolioCacheKey)
     }
 
     func handleAccountSignInChanged(_ signedIn: Bool) {
         if !signedIn {
             clearPortfolioState()
         } else if activeDestination == .portfolio || activeDestination == .home {
-            Task { await loadPortfolio(force: true) }
+            Task { await loadPortfolio(force: false) }
         }
     }
 
@@ -603,15 +641,33 @@ final class SpontraStore {
         await loadPortfolio(force: false)
     }
 
-    func loadPortfolio(force: Bool = false, diagnosisId: String? = nil) async {
+    func loadPortfolio(
+        force: Bool = false,
+        diagnosisId: String? = nil,
+        bypassLocalTTLOnly: Bool = false
+    ) async {
         guard !isPortfolioPreviewActive else { return }
         guard account.isSignedIn else {
             clearPortfolioState()
             return
         }
 
+        let shouldRequestRemoteRefresh = force && !bypassLocalTTLOnly && diagnosisId == nil
+        if shouldRequestRemoteRefresh || !bypassLocalTTLOnly {
+            portfolioFollowUpAttempts = 0
+        }
+        if shouldRequestRemoteRefresh {
+            portfolioFollowUpTask?.cancel()
+            portfolioFollowUpTask = nil
+            isRefreshingPortfolioInBackground = false
+        }
+
         if let existing = inFlightPortfolioTask {
-            if diagnosisId == inFlightPortfolioDiagnosisId || (!force && diagnosisId == nil) {
+            if !shouldRequestRemoteRefresh && diagnosisId == inFlightPortfolioDiagnosisId {
+                await existing.value
+                return
+            }
+            if shouldRequestRemoteRefresh && inFlightPortfolioRemoteRefresh && diagnosisId == nil {
                 await existing.value
                 return
             }
@@ -619,6 +675,7 @@ final class SpontraStore {
         }
 
         if !force,
+           !bypassLocalTTLOnly,
            diagnosisId == nil,
            let existing = portfolioDashboard,
            let loadedAt = portfolioLoadedAt {
@@ -628,11 +685,19 @@ final class SpontraStore {
             }
         }
 
+        let isForegroundLoad = portfolioDashboard == nil || shouldRequestRemoteRefresh || diagnosisId != nil
+        let previousETag = (!shouldRequestRemoteRefresh && diagnosisId == nil) ? portfolioETag : nil
+
         portfolioRequestToken += 1
         let token = portfolioRequestToken
-        isLoadingPortfolio = true
-        portfolioError = nil
+        if isForegroundLoad {
+            isLoadingPortfolio = true
+            portfolioError = nil
+        } else {
+            isRefreshingPortfolioInBackground = true
+        }
         inFlightPortfolioDiagnosisId = diagnosisId
+        inFlightPortfolioRemoteRefresh = shouldRequestRemoteRefresh
 
         let task = Task<Void, Never> { @MainActor [weak self] in
             guard let self else { return }
@@ -641,29 +706,112 @@ final class SpontraStore {
                     self.isLoadingPortfolio = false
                     self.inFlightPortfolioTask = nil
                     self.inFlightPortfolioDiagnosisId = nil
+                    self.inFlightPortfolioRemoteRefresh = false
+                    if self.portfolioFollowUpTask == nil {
+                        self.isRefreshingPortfolioInBackground = false
+                    }
                 }
             }
             do {
-                let dashboard = try await self.account.fetchPortfolio(diagnosisId: diagnosisId)
+                let result = try await self.account.fetchPortfolio(
+                    diagnosisId: diagnosisId,
+                    refresh: shouldRequestRemoteRefresh,
+                    ifNoneMatch: previousETag
+                )
                 guard self.portfolioRequestToken == token, self.account.isSignedIn else { return }
-                self.portfolioDashboard = dashboard
-                self.portfolioLoadedAt = Date()
-                self.portfolioError = nil
+                switch result {
+                case .modified(let dashboard, let rawData, let etag, let serverRefreshing):
+                    self.portfolioDashboard = dashboard
+                    self.portfolioLoadedAt = Date()
+                    self.portfolioError = nil
+                    if diagnosisId == nil {
+                        self.portfolioETag = etag
+                        self.privateCache.saveRaw(
+                            rawData,
+                            forKey: Self.portfolioCacheKey,
+                            etag: etag,
+                            owner: self.normalizedAccountOwner
+                        )
+                        let tickers = dashboard.snapshot?.positions.map(\.ticker) ?? []
+                        if !tickers.isEmpty {
+                            TickerIconCache.shared.prefetch(tickers: tickers)
+                        }
+                        if serverRefreshing {
+                            self.schedulePortfolioSWRFollowUp()
+                        } else {
+                            self.portfolioFollowUpTask?.cancel()
+                            self.portfolioFollowUpTask = nil
+                            self.portfolioFollowUpAttempts = 0
+                            self.isRefreshingPortfolioInBackground = false
+                        }
+                    } else {
+                        self.portfolioFollowUpTask?.cancel()
+                        self.portfolioFollowUpTask = nil
+                        self.portfolioFollowUpAttempts = 0
+                        self.isRefreshingPortfolioInBackground = false
+                    }
+                case .notModified(let etag, let serverRefreshing):
+                    self.portfolioLoadedAt = Date()
+                    self.portfolioError = nil
+                    if let etag {
+                        self.portfolioETag = etag
+                    }
+                    self.privateCache.touch(
+                        forKey: Self.portfolioCacheKey,
+                        etag: etag,
+                        owner: self.normalizedAccountOwner
+                    )
+                    if serverRefreshing && diagnosisId == nil {
+                        self.schedulePortfolioSWRFollowUp()
+                    } else {
+                        self.portfolioFollowUpTask?.cancel()
+                        self.portfolioFollowUpTask = nil
+                        self.portfolioFollowUpAttempts = 0
+                        self.isRefreshingPortfolioInBackground = false
+                    }
+                }
             } catch is CancellationError {
                 return
             } catch let error as URLError where error.code == .cancelled {
                 return
             } catch {
                 guard self.portfolioRequestToken == token else { return }
-                if !self.account.isSignedIn {
+                if case ProfileLoginError.forbidden = error {
                     self.clearPortfolioState()
-                } else {
+                    self.portfolioError = error.localizedDescription
+                } else if !self.account.isSignedIn {
+                    self.clearPortfolioState()
+                } else if isForegroundLoad {
                     self.portfolioError = error.localizedDescription
                 }
             }
         }
         inFlightPortfolioTask = task
         await task.value
+    }
+
+    private func schedulePortfolioSWRFollowUp() {
+        guard portfolioFollowUpAttempts < 2 else {
+            portfolioFollowUpTask = nil
+            isRefreshingPortfolioInBackground = false
+            return
+        }
+        portfolioFollowUpAttempts += 1
+        let delaySeconds: TimeInterval = portfolioFollowUpAttempts == 1 ? 3.5 : 5.0
+        portfolioFollowUpTask?.cancel()
+        isRefreshingPortfolioInBackground = true
+        portfolioFollowUpTask = Task<Void, Never> { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delaySeconds))
+            guard let self, !Task.isCancelled else { return }
+            self.portfolioFollowUpTask = nil
+            guard self.account.isSignedIn,
+                  self.activeDestination == .portfolio || self.activeDestination == .home else {
+                self.portfolioFollowUpAttempts = 0
+                self.isRefreshingPortfolioInBackground = false
+                return
+            }
+            await self.loadPortfolio(force: false, diagnosisId: nil, bypassLocalTTLOnly: true)
+        }
     }
 
     func diagnosePortfolio() async {
@@ -674,7 +822,7 @@ final class SpontraStore {
         do {
             let result = try await account.diagnosePortfolio()
             if let existing = portfolioDashboard {
-                portfolioDashboard = PortfolioDashboardDTO(
+                let updated = PortfolioDashboardDTO(
                     schemaVersion: existing.schemaVersion,
                     configured: existing.configured,
                     retrievedAt: result.retrievedAt,
@@ -689,9 +837,18 @@ final class SpontraStore {
                     transactionsTotalCount: existing.transactionsTotalCount,
                     diagnosis: result.diagnosis,
                     diagnosisHistory: result.diagnosisHistory,
-                    marketContext: existing.marketContext
+                    marketContext: existing.marketContext,
+                    cache: existing.cache
                 )
+                portfolioDashboard = updated
                 portfolioLoadedAt = Date()
+                portfolioETag = nil
+                privateCache.saveValue(
+                    updated,
+                    forKey: Self.portfolioCacheKey,
+                    etag: nil,
+                    owner: normalizedAccountOwner
+                )
             } else {
                 await loadPortfolio(force: true)
             }

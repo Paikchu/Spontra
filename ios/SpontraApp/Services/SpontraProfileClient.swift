@@ -74,6 +74,11 @@ struct ProfileSession: Codable, Sendable {
     let expiresAt: Date
 }
 
+enum PortfolioFetchResult: Sendable {
+    case modified(dashboard: PortfolioDashboardDTO, rawData: Data, etag: String?, serverRefreshing: Bool)
+    case notModified(etag: String?, serverRefreshing: Bool)
+}
+
 @MainActor
 final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationContextProviding {
     private static let origin: URL = {
@@ -167,17 +172,38 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         return try JSONDecoder().decode(SpontraProfile.self, from: data)
     }
 
-    func fetchPortfolio(session: ProfileSession, diagnosisId: String? = nil) async throws -> PortfolioDashboardDTO {
+    func fetchPortfolio(
+        session: ProfileSession,
+        diagnosisId: String? = nil,
+        refresh: Bool = false,
+        ifNoneMatch: String? = nil
+    ) async throws -> PortfolioFetchResult {
         var endpoint = URL(string: "\(Self.profilePath)/portfolio", relativeTo: Self.origin)!.absoluteURL
+        var queryItems: [URLQueryItem] = []
         if let diagnosisId, !diagnosisId.isEmpty {
+            queryItems.append(.init(name: "diagnosisId", value: diagnosisId))
+        }
+        if refresh {
+            queryItems.append(.init(name: "refresh", value: "1"))
+        }
+        if !queryItems.isEmpty {
             var comps = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
-            comps.queryItems = [.init(name: "diagnosisId", value: diagnosisId)]
+            comps.queryItems = queryItems
             if let withQuery = comps.url { endpoint = withQuery }
         }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "GET"
         request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-        let (data, status) = try await response(to: request, timeout: 25)
+        if !refresh, let ifNoneMatch, !ifNoneMatch.isEmpty {
+            request.setValue(ifNoneMatch, forHTTPHeaderField: "If-None-Match")
+        }
+        let (data, http) = try await responseWithHTTP(to: request, timeout: 25)
+        let status = http.statusCode
+        let responseETag = http.value(forHTTPHeaderField: "ETag")
+        let headerRefreshing = http.value(forHTTPHeaderField: "X-Portfolio-Refreshing") == "1"
+        if status == 304 {
+            return .notModified(etag: responseETag ?? ifNoneMatch, serverRefreshing: headerRefreshing)
+        }
         if status == 401 { throw ProfileLoginError.expired }
         if status == 403 { throw ProfileLoginError.forbidden }
         guard status == 200 else {
@@ -186,7 +212,13 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
             }
             throw ProfileLoginError.http(status)
         }
-        return try Self.decodePortfolio(PortfolioDashboardDTO.self, from: data)
+        let dashboard = try Self.decodePortfolio(PortfolioDashboardDTO.self, from: data)
+        return .modified(
+            dashboard: dashboard,
+            rawData: data,
+            etag: responseETag,
+            serverRefreshing: headerRefreshing || (dashboard.cache?.refreshing ?? false)
+        )
     }
 
     func diagnosePortfolio(session: ProfileSession) async throws -> PortfolioDiagnoseResponseDTO {
@@ -295,6 +327,11 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
     }
 
     private func response(to original: URLRequest, timeout: TimeInterval = 15) async throws -> (Data, Int) {
+        let (data, http) = try await responseWithHTTP(to: original, timeout: timeout)
+        return (data, http.statusCode)
+    }
+
+    private func responseWithHTTP(to original: URLRequest, timeout: TimeInterval = 15) async throws -> (Data, HTTPURLResponse) {
         var request = original
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = timeout
@@ -302,7 +339,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         guard let http = response as? HTTPURLResponse, http.url?.host == request.url?.host else {
             throw ProfileLoginError.invalidResponse
         }
-        return (data, http.statusCode)
+        return (data, http)
     }
 
     private func decodeOAuth<T: Decodable>(_ data: Data) throws -> T {

@@ -64,6 +64,7 @@ final class SpontraAccount {
             inFlightRefresh = nil
             inFlightReload = nil
             isReloading = false
+            LocalDiskCache.privateAccount.remove(forKey: SpontraStore.portfolioCacheKey)
             try ProfileKeychain.clear()
             session = nil
             profile = nil
@@ -151,9 +152,18 @@ final class SpontraAccount {
         }
     }
 
-    func fetchPortfolio(diagnosisId: String? = nil) async throws -> PortfolioDashboardDTO {
+    func fetchPortfolio(
+        diagnosisId: String? = nil,
+        refresh: Bool = false,
+        ifNoneMatch: String? = nil
+    ) async throws -> PortfolioFetchResult {
         try await withAuthorizedSession { session in
-            try await client.fetchPortfolio(session: session, diagnosisId: diagnosisId)
+            try await client.fetchPortfolio(
+                session: session,
+                diagnosisId: diagnosisId,
+                refresh: refresh,
+                ifNoneMatch: ifNoneMatch
+            )
         }
     }
 
@@ -233,6 +243,7 @@ final class SpontraAccount {
 
     private func expireSession() {
         inFlightRefresh = nil
+        LocalDiskCache.privateAccount.remove(forKey: SpontraStore.portfolioCacheKey)
         try? ProfileKeychain.clear()
         session = nil
         profile = nil
