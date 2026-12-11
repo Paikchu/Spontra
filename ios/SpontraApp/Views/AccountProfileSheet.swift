@@ -36,6 +36,7 @@ struct AccountProfileSheet: View {
                     watchlistSection
                 }
                 appearanceSection
+                supportSection
                 if let error = store.account.error {
                     Text(error)
                         .font(.footnote)
@@ -154,6 +155,14 @@ struct AccountProfileSheet: View {
                     Label(preference.label, systemImage: preference.icon)
                         .tag(preference)
                 }
+            }
+        }
+    }
+
+    private var supportSection: some View {
+        Section("关于与支持") {
+            Link(destination: URL(string: "https://businessview.info/spontra-ios/")!) {
+                Label("隐私政策与支持", systemImage: "info.circle")
             }
         }
     }

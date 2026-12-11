@@ -57,7 +57,7 @@ struct ValuationStageView: View {
             .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
             .padding(.top, DesignTokens.Layout.topSafeClearance)
-            .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
+            .padding(.bottom, DesignTokens.Layout.companyDockClearance)
             .frame(maxWidth: .infinity)
         }
         .modifier(CompanyStageRefresh())

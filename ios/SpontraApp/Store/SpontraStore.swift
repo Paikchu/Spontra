@@ -41,7 +41,6 @@ enum CompanySubView: CaseIterable, Identifiable, Hashable {
     case valuation  // 公司估值
     case stream     // 公司动态（财报 + 管理层动态）
     case businessMap
-    case eventStream
 
     var id: Self { self }
 
@@ -50,9 +49,16 @@ enum CompanySubView: CaseIterable, Identifiable, Hashable {
         case .valuation: "估值"
         case .stream: "动态"
         case .businessMap: "业务地图"
-        case .eventStream: "事件流"
         }
     }
+}
+
+struct SidebarCompanyItem: Identifiable, Hashable {
+    let company: HomeCompanyDTO
+    let isWatched: Bool
+    let isHeld: Bool
+
+    var id: String { company.ticker }
 }
 
 enum ColorSchemePreference: String, CaseIterable, Identifiable {
@@ -242,6 +248,73 @@ final class SpontraStore {
         return companies.filter { !watched.contains($0.ticker) }
     }
 
+    /// 过滤掉 ETF、期权、现金、债券、数字资产等非个股持仓，仅保留个股代码（按多账户合并后总市值降序）。
+    static func isIndividualStockPosition(_ pos: PortfolioPositionDTO) -> Bool {
+        let ticker = pos.ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !ticker.isEmpty else { return false }
+        guard !pos.cashEquivalent else { return false }
+        guard pos.assetType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "equity" else {
+            return false
+        }
+        guard abs(pos.quantity) > 1e-9 || abs(pos.estimatedBaseMarketValue) > 1e-6 else {
+            return false
+        }
+        let descriptor = [pos.sector, pos.description].compactMap { $0 }.joined(separator: " ")
+        if !descriptor.isEmpty,
+           descriptor.range(
+               of: #"(^|[\s(/\-,])(etf|etn|etp|index\s+fund|mutual\s+fund|money\s+market|treasury\s+bill)($|[\s)/\-,])|指数与\s*etf"#,
+               options: [.regularExpression, .caseInsensitive]
+           ) != nil {
+            return false
+        }
+        return true
+    }
+
+    var portfolioEquityTickers: [String] {
+        let positions = displayPortfolioDashboard?.snapshot?.positions ?? []
+        var totalsByTicker: [String: Double] = [:]
+        for pos in positions where Self.isIndividualStockPosition(pos) {
+            let ticker = pos.ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            totalsByTicker[ticker, default: 0] += abs(pos.estimatedBaseMarketValue)
+        }
+        return totalsByTicker
+            .sorted { lhs, rhs in
+                if lhs.value != rhs.value { return lhs.value > rhs.value }
+                return lhs.key < rhs.key
+            }
+            .map(\.key)
+    }
+
+    /// 侧边栏公司列表：默认合并自选公司与用户持仓中的个股（去重，自选优先，持仓按市值降序）。
+    var sidebarCompanies: [SidebarCompanyItem] {
+        let companyMap = Dictionary(
+            uniqueKeysWithValues: companies.map { ($0.ticker.uppercased(), $0) }
+        )
+        let watchedOrder = watchlistTickers.map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        }
+        let watchedSet = Set(watchedOrder)
+        let heldOrder = portfolioEquityTickers
+        let heldSet = Set(heldOrder)
+
+        var seen: Set<String> = []
+        var result: [SidebarCompanyItem] = []
+
+        for ticker in watchedOrder {
+            guard !seen.contains(ticker), let company = companyMap[ticker] else { continue }
+            seen.insert(ticker)
+            result.append(SidebarCompanyItem(company: company, isWatched: true, isHeld: heldSet.contains(ticker)))
+        }
+
+        for ticker in heldOrder {
+            guard !seen.contains(ticker), let company = companyMap[ticker] else { continue }
+            seen.insert(ticker)
+            result.append(SidebarCompanyItem(company: company, isWatched: false, isHeld: true))
+        }
+
+        return result
+    }
+
     var currentValuation: ValuationAPIResponse? {
         valuationsByTicker[selectedTicker]
     }
@@ -309,9 +382,6 @@ final class SpontraStore {
             case "businessMap":
                 activeDestination = .company
                 companySubView = .businessMap
-            case "eventStream", "events":
-                activeDestination = .company
-                companySubView = .eventStream
             default:
                 break
             }
@@ -383,7 +453,7 @@ final class SpontraStore {
 
     func selectDestination(_ destination: WorkspaceDestination) {
         if destination == .company, selectedTicker.isEmpty {
-            guard let fallback = watchlistCompanies.first?.ticker ?? companies.first?.ticker else { return }
+            guard let fallback = sidebarCompanies.first?.company.ticker ?? companies.first?.ticker else { return }
             selectedTicker = fallback
         }
         activeDestination = destination
@@ -447,7 +517,7 @@ final class SpontraStore {
             companies = sortedCompanies(cachedHome.value.companies)
             if activeDestination == .company,
                selectedTicker.isEmpty || !companies.contains(where: { $0.ticker == selectedTicker }),
-               let fallback = watchlistCompanies.first?.ticker ?? companies.first?.ticker {
+               let fallback = sidebarCompanies.first?.company.ticker ?? companies.first?.ticker {
                 selectedTicker = fallback
             }
         }
@@ -561,7 +631,7 @@ final class SpontraStore {
                     diskCache.saveRaw(data, forKey: homeCacheKey, etag: etag)
                     if activeDestination == .company,
                        selectedTicker.isEmpty || !companies.contains(where: { $0.ticker == selectedTicker }),
-                       let fallback = watchlistCompanies.first?.ticker ?? companies.first?.ticker {
+                       let fallback = sidebarCompanies.first?.company.ticker ?? companies.first?.ticker {
                         selectedTicker = fallback
                     }
                 case .notModified(let etag):
@@ -599,6 +669,9 @@ final class SpontraStore {
         } else if activeDestination == .portfolio {
             await loadPortfolio(force: false)
         }
+        if account.isSignedIn, !isPortfolioPreviewActive, activeDestination != .portfolio {
+            Task { await loadPortfolio(force: false) }
+        }
     }
 
     func clearPortfolioState() {
@@ -622,7 +695,7 @@ final class SpontraStore {
     func handleAccountSignInChanged(_ signedIn: Bool) {
         if !signedIn {
             clearPortfolioState()
-        } else if activeDestination == .portfolio || activeDestination == .home {
+        } else {
             Task { await loadPortfolio(force: false) }
         }
     }
@@ -634,8 +707,7 @@ final class SpontraStore {
     }
 
     private func refreshPortfolioIfVisible() async {
-        guard account.isSignedIn,
-              activeDestination == .portfolio || activeDestination == .home else {
+        guard account.isSignedIn else {
             return
         }
         await loadPortfolio(force: false)

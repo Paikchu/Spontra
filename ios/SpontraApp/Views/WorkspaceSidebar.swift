@@ -100,33 +100,25 @@ struct WorkspaceSidebar: View {
             } header: {
                 watchlistTitle
             }
-
-            Section {
-                privacyAndSupport
-                    .listRowInsets(EdgeInsets(top: 2, leading: isDocked ? 6 : 14, bottom: 2, trailing: 14))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .scrollIndicators(.hidden)
     }
 
-    private var privacyAndSupport: some View {
-        Link(destination: URL(string: "https://businessview.info/spontra-ios/")!) {
-            Label("隐私政策与支持", systemImage: "info.circle")
-                .font(.footnote)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .padding(.leading, rowInset)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
     private var watchlistTitle: some View {
-        Text("自选公司")
+        let items = store.sidebarCompanies
+        let hasWatched = items.contains(where: \.isWatched)
+        let hasHeldOnly = items.contains(where: { $0.isHeld && !$0.isWatched })
+        let title = if hasWatched && hasHeldOnly {
+            "自选与持仓"
+        } else if !hasWatched && hasHeldOnly {
+            "持仓公司"
+        } else {
+            "自选公司"
+        }
+
+        return Text(title)
             .font(.footnote.weight(.semibold))
             .foregroundStyle(DesignTokens.Colors.textSecondary)
             .textCase(nil)
@@ -136,16 +128,16 @@ struct WorkspaceSidebar: View {
 
     @ViewBuilder
     private var watchlistRows: some View {
-        let companies = store.watchlistCompanies
-        if !companies.isEmpty {
-            ForEach(companies) { company in
-                companyRow(company)
+        let items = store.sidebarCompanies
+        if !items.isEmpty {
+            ForEach(items) { item in
+                companyRow(item)
             }
-        } else if store.isBootstrapping || (store.account.isSignedIn && store.account.profile == nil && store.account.isBusy) {
+        } else if store.isBootstrapping || (store.account.isSignedIn && ((store.account.profile == nil && store.account.isBusy) || (store.isLoadingPortfolio && store.displayPortfolioDashboard == nil))) {
             HStack(spacing: 8) {
                 ProgressView()
                     .tint(DesignTokens.Colors.techCyan)
-                Text("加载自选...")
+                Text("加载公司...")
                     .font(.subheadline)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
@@ -163,7 +155,8 @@ struct WorkspaceSidebar: View {
         }
     }
 
-    private func companyRow(_ company: HomeCompanyDTO) -> some View {
+    private func companyRow(_ item: SidebarCompanyItem) -> some View {
+        let company = item.company
         let isSelected = store.activeDestination == .company && company.ticker == store.selectedTicker
         let labelLayout = isDocked || dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
@@ -187,20 +180,49 @@ struct WorkspaceSidebar: View {
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .lineLimit(2)
                 }
+
+                if item.isHeld {
+                    Spacer(minLength: 4)
+                    Text("持仓")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(DesignTokens.Colors.techCyan)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(DesignTokens.Colors.techCyan.opacity(0.14), in: Capsule())
+                        .fixedSize()
+                }
             }
         }
+        .accessibilityLabel(item.isHeld ? "\(company.ticker) \(company.displayName)，持仓" : "\(company.ticker) \(company.displayName)")
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) {
-                store.toggleWatchlist(company.ticker)
-            } label: {
-                Label("移出自选", systemImage: "star.slash")
+            if item.isWatched {
+                Button(role: .destructive) {
+                    store.toggleWatchlist(company.ticker)
+                } label: {
+                    Label("移出自选", systemImage: "star.slash")
+                }
+            } else {
+                Button {
+                    store.toggleWatchlist(company.ticker)
+                } label: {
+                    Label("加入自选", systemImage: "star")
+                }
+                .tint(DesignTokens.Colors.techCyan)
             }
         }
         .contextMenu {
-            Button(role: .destructive) {
-                store.toggleWatchlist(company.ticker)
-            } label: {
-                Label("移出自选", systemImage: "star.slash")
+            if item.isWatched {
+                Button(role: .destructive) {
+                    store.toggleWatchlist(company.ticker)
+                } label: {
+                    Label("移出自选", systemImage: "star.slash")
+                }
+            } else {
+                Button {
+                    store.toggleWatchlist(company.ticker)
+                } label: {
+                    Label("加入自选", systemImage: "star")
+                }
             }
         }
     }
@@ -293,24 +315,21 @@ struct MenuBottomFloatingBar: View {
             Spacer(minLength: 0)
 
             Button {
-                store.companyLookupSheet = .search
+                store.companyLookupSheet = .manage
             } label: {
-                toolIcon("magnifyingglass")
+                Image(systemName: "plus")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(
+                        width: DesignTokens.Layout.bottomPillHeight,
+                        height: DesignTokens.Layout.bottomPillHeight
+                    )
+                    .liquidGlass(Circle(), tint: DesignTokens.Colors.techBlue)
             }
             .buttonStyle(LiquidGlassPressStyle())
-            .accessibilityLabel("搜索公司")
+            .accessibilityLabel("添加个股")
+            .accessibilityIdentifier("sidebar-add-stock")
         }
-    }
-
-    private func toolIcon(_ symbol: String) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(DesignTokens.Colors.textPrimary)
-            .frame(
-                width: DesignTokens.Layout.bottomPillHeight,
-                height: DesignTokens.Layout.bottomPillHeight
-            )
-            .liquidGlass(Circle())
     }
 }
 
@@ -397,7 +416,7 @@ struct TickerWatchlistManagerSheet: View {
                 searchBar
             }
             .background(DesignTokens.Colors.canvas.ignoresSafeArea())
-            .navigationTitle(mode == .search ? "搜索公司" : "搜索与管理自选")
+            .navigationTitle(mode == .search ? "搜索公司" : "添加个股")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

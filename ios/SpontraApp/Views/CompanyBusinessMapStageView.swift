@@ -312,7 +312,7 @@ private struct BusinessMapPage<Content: View>: View {
             .frame(maxWidth: 680, alignment: .leading)
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
             .padding(.top, 12)
-            .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
+            .padding(.bottom, DesignTokens.Layout.companyDockClearance)
             .frame(maxWidth: .infinity)
         }
         .background(DesignTokens.Colors.canvas)

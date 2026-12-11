@@ -114,7 +114,7 @@ struct CompanyStreamStageView: View {
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
             .frame(maxWidth: .infinity)
             .padding(.top, DesignTokens.Layout.topSafeClearance)
-            .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
+            .padding(.bottom, DesignTokens.Layout.companyDockClearance)
         }
         .modifier(CompanyStageRefresh())
         .overlay(alignment: .bottom) {
