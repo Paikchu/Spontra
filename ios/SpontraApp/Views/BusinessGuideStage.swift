@@ -56,7 +56,7 @@ struct BusinessGuideStage: View {
             .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
             .padding(.top, DesignTokens.Layout.topSafeClearance)
-            .padding(.bottom, DesignTokens.Layout.companyDockClearance)
+            .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
             .frame(maxWidth: .infinity)
         }
         .background(DesignTokens.Colors.canvas.ignoresSafeArea())

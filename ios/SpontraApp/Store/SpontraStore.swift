@@ -125,6 +125,7 @@ final class SpontraStore {
     var isMenuOpen: Bool = false
     var companyLookupSheet: CompanyLookupSheet?
     var colorSchemePreference: ColorSchemePreference = .system
+    var sidebarCompanyOrder: [String] = []
 
     // MARK: 公司目录与账号
     var companies: [HomeCompanyDTO] = []
@@ -206,6 +207,7 @@ final class SpontraStore {
 
     private let watchlistKey = "spontra.ios.watchlist.v1"
     private let themeKey = "spontra.ios.theme.v1"
+    private let sidebarOrderKey = "spontra.ios.sidebarCompanyOrder.v1"
     private let homeCacheKey = "home_zh-CN"
     private let researchListCacheKey = "research_list_v2"
     private let capitalFlowStageCacheKey = "capital_flow_stage_zh-CN"
@@ -312,7 +314,33 @@ final class SpontraStore {
             result.append(SidebarCompanyItem(company: company, isWatched: false, isHeld: true))
         }
 
-        return result
+        guard !sidebarCompanyOrder.isEmpty else {
+            return result
+        }
+
+        var rankByTicker: [String: Int] = [:]
+        for (idx, ticker) in sidebarCompanyOrder.enumerated() where rankByTicker[ticker] == nil {
+            rankByTicker[ticker] = idx
+        }
+        let orderedPart = result
+            .filter { rankByTicker[$0.company.ticker.uppercased()] != nil }
+            .sorted {
+                (rankByTicker[$0.company.ticker.uppercased()] ?? Int.max)
+                    < (rankByTicker[$1.company.ticker.uppercased()] ?? Int.max)
+            }
+        let unorderedPart = result.filter { rankByTicker[$0.company.ticker.uppercased()] == nil }
+        return orderedPart + unorderedPart
+    }
+
+    func moveSidebarCompanies(from source: IndexSet, to destination: Int) {
+        var ordered = sidebarCompanies.map { $0.company.ticker.uppercased() }
+        guard !ordered.isEmpty else { return }
+        ordered.move(fromOffsets: source, toOffset: destination)
+        let visibleSet = Set(ordered)
+        let trailingUnseen = sidebarCompanyOrder.filter { !visibleSet.contains($0) }
+        sidebarCompanyOrder = ordered + trailingUnseen
+        UserDefaults.standard.set(sidebarCompanyOrder, forKey: sidebarOrderKey)
+        DesignTokens.selectionTick()
     }
 
     var currentValuation: ValuationAPIResponse? {
@@ -345,6 +373,15 @@ final class SpontraStore {
         if let rawTheme = UserDefaults.standard.string(forKey: themeKey),
            let pref = ColorSchemePreference(rawValue: rawTheme) {
             colorSchemePreference = pref
+        }
+        if let savedOrder = UserDefaults.standard.stringArray(forKey: sidebarOrderKey) {
+            var seen: Set<String> = []
+            sidebarCompanyOrder = savedOrder.compactMap { raw in
+                let ticker = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                guard !ticker.isEmpty, !seen.contains(ticker) else { return nil }
+                seen.insert(ticker)
+                return ticker
+            }
         }
     }
 

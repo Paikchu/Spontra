@@ -133,6 +133,9 @@ struct WorkspaceSidebar: View {
             ForEach(items) { item in
                 companyRow(item)
             }
+            .onMove { source, destination in
+                store.moveSidebarCompanies(from: source, to: destination)
+            }
         } else if store.isBootstrapping || (store.account.isSignedIn && ((store.account.profile == nil && store.account.isBusy) || (store.isLoadingPortfolio && store.displayPortfolioDashboard == nil))) {
             HStack(spacing: 8) {
                 ProgressView()
@@ -180,20 +183,9 @@ struct WorkspaceSidebar: View {
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .lineLimit(2)
                 }
-
-                if item.isHeld {
-                    Spacer(minLength: 4)
-                    Text("持仓")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(DesignTokens.Colors.techCyan)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(DesignTokens.Colors.techCyan.opacity(0.14), in: Capsule())
-                        .fixedSize()
-                }
             }
         }
-        .accessibilityLabel(item.isHeld ? "\(company.ticker) \(company.displayName)，持仓" : "\(company.ticker) \(company.displayName)")
+        .accessibilityLabel("\(company.ticker) \(company.displayName)")
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             if item.isWatched {
                 Button(role: .destructive) {
@@ -210,20 +202,26 @@ struct WorkspaceSidebar: View {
                 .tint(DesignTokens.Colors.techCyan)
             }
         }
-        .contextMenu {
-            if item.isWatched {
-                Button(role: .destructive) {
-                    store.toggleWatchlist(company.ticker)
-                } label: {
-                    Label("移出自选", systemImage: "star.slash")
-                }
-            } else {
-                Button {
-                    store.toggleWatchlist(company.ticker)
-                } label: {
-                    Label("加入自选", systemImage: "star")
-                }
+        .onDrag {
+            DesignTokens.lightImpact()
+            return NSItemProvider(object: company.ticker as NSString)
+        } preview: {
+            HStack(spacing: 10) {
+                CompanyLogoView(ticker: company.ticker, size: 22, cornerRadius: 6)
+                Text(company.ticker)
+                    .font(.system(size: companyTitleSize, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                Text(company.displayName)
+                    .font(isDocked ? .caption : .subheadline)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineLimit(1)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(
+                DesignTokens.Colors.elevated,
+                in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
+            )
         }
     }
 
