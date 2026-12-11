@@ -176,8 +176,6 @@ struct RootWorkspaceView: View {
                     MacroStageView()
                 case .industry:
                     ResearchStageView(kind: .industry)
-                case .capitalFlow:
-                    CapitalFlowStageView()
                 case .company:
                     TabView(selection: companySubView) {
                         Tab(value: CompanySubView.valuation) {
@@ -237,7 +235,6 @@ struct RootWorkspaceView: View {
         case .portfolio: "持仓"
         case .macro: "宏观"
         case .industry: "行业"
-        case .capitalFlow: "资金面"
         case .company: currentTicker
         }
 
@@ -342,7 +339,6 @@ struct RootWorkspaceView: View {
                     case .portfolio: "briefcase.fill"
                     case .macro: "globe.asia.australia.fill"
                     case .industry: "square.grid.2x2.fill"
-                    case .capitalFlow: "arrow.left.arrow.right.circle.fill"
                     case .company: ""
                     }
                     Image(systemName: symbolName)

@@ -84,15 +84,6 @@ struct WorkspaceSidebar: View {
                     DesignTokens.selectionTick()
                     store.selectDestination(.industry)
                 }
-
-                primaryEntryRow(
-                    icon: "arrow.left.arrow.right.circle",
-                    title: "资金面",
-                    isSelected: store.activeDestination == .capitalFlow
-                ) {
-                    DesignTokens.selectionTick()
-                    store.selectDestination(.capitalFlow)
-                }
             }
 
             Section {

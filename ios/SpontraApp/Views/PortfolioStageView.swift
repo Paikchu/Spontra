@@ -308,7 +308,7 @@ struct PortfolioStageView: View {
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
                     if let macro = dashboard.marketContext.macroRegime {
-                        Text("宏观：\(macroLabel(macro)) · 资金面：\(flowLabel(dashboard.marketContext.capitalFlowRegime))")
+                        Text("宏观：\(macroLabel(macro)) · 流动性：\(liquidityLabel(dashboard.marketContext.liquidityRegime))")
                             .font(.caption2)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                     }
@@ -419,7 +419,7 @@ struct PortfolioStageView: View {
             ("chart.pie.fill", "净资产与多空敞口", "总净值、现金占比、Top1/Top5 集中度"),
             ("shield.lefthalf.filled", "保证金与压力测试", "安全边际、杠杆率、Beta 与情景回撤"),
             ("list.bullet.rectangle.portrait", "持仓与估值联动", "股票/ETF/期权明细，直达站内研报"),
-            ("sparkles", "AI 组合风控诊断", "结合宏观与资金面一键生成风险建议"),
+            ("sparkles", "AI 组合风控诊断", "结合宏观与流动性一键生成风险建议"),
         ]
         let columns = [
             GridItem(.flexible(), spacing: 10),
@@ -578,7 +578,7 @@ struct PortfolioStageView: View {
                             .lineLimit(1)
                     }
                     if let macro = dashboard.marketContext.macroRegime {
-                        Text("宏观：\(macroLabel(macro)) · 资金面：\(flowLabel(dashboard.marketContext.capitalFlowRegime))")
+                        Text("宏观：\(macroLabel(macro)) · 流动性：\(liquidityLabel(dashboard.marketContext.liquidityRegime))")
                             .font(.caption2)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                     }
@@ -1218,7 +1218,7 @@ struct PortfolioStageView: View {
         }
     }
 
-    private func flowLabel(_ raw: String?) -> String {
+    private func liquidityLabel(_ raw: String?) -> String {
         switch raw {
         case "risk_on_easing": "宽松"
         case "neutral_mixed": "中性"
