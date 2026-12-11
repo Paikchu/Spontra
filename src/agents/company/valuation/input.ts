@@ -1,4 +1,4 @@
-import { readPeriodExtract } from "../earnings/index.ts";
+import { buildPeriodExtract, readPeriodExtract } from "../earnings/index.ts";
 import type { FindingRef } from "../../../lib/findings-contract.ts";
 import type { DiagnosticMetric, FactorDistribution, ManagementTargetSet, PeerSelectionBasis, PeriodType, PostmortemEntry, ValuationFact, ValuationPublication } from "./contract.ts";
 import type { BalanceSheet, RpoDisclosure } from "../../../foundation/financials/capital-structure-contract.ts";
@@ -112,7 +112,7 @@ const num = (value: string | number | null | undefined): number | null => { if (
  */
 export async function readValuationData(env: AnalysisEnv, ticker: string): Promise<{ data: FindingData; snapshot: SecHistorySnapshot | null } | null> {
   const db = requireDb(env);
-  const extract = await readPeriodExtract(db, ticker);
+  const extract = await readPeriodExtract(db, ticker) ?? await buildPeriodExtract(env, ticker);
   if (!extract?.data.quarters.length) return null;
   const history = await new D1CacheStore(db).getCache<SecHistorySnapshot>(secFundamentalsKey(ticker)).then(r => r?.payload ?? null).catch(() => null);
   return { data: extract.data, snapshot: history };

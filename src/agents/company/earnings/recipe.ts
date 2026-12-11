@@ -42,6 +42,7 @@ import { createBashPiLoaded } from "./bash-recipe.ts";
 import { shadowResumeEnvironment } from "./shadow-budget.ts";
 import { SHADOW_RESUME_CALLS } from "./shadow-resume.ts";
 import { sha256 } from "../../../lib/sha256.ts";
+import { documentContentDigest, studioConfigForSector } from "../../../foundation/artifact-studio/index.ts";
 import { saveFilingImpact } from "./impact-publication.ts";
 import type { ShadowContextExtension } from "./shadow-context.ts";
 
@@ -267,13 +268,31 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
       await env.SEC_FILINGS.put(`research-shadow/${spec.sessionId}/validated.json`, JSON.stringify({ spec, ...published, validatedAt: new Date().toISOString(), researchUses: state.researchUses ?? [], work: { material: snapshot.ref, periodic: state.periodic, web: state.web, read: state.read ?? [] } }));
     },
     env, chart: null, ledger: { ticker, runId: spec.sessionId }, budgetTurns: profile.turns, settlement: "agent",
-    research: ["read_filing_markdown", "find_filing_tables", "read_filing_table", "grep", "filing_history", "query_facts", "fact_history", "read_transcript", ...(externalSources.length ? ["read_topic_source"] : [])],
+    research: ["read_filing_markdown", "read_filing_attachment", "find_filing_tables", "read_filing_table", "grep", "filing_history", "query_facts", "fact_history", "read_transcript", ...(externalSources.length ? ["read_topic_source"] : [])],
     previewQuery: `report=${encodeURIComponent(subject)}`,
     find: terms => find(terms),
     resolve: periodic.resolve, figure: periodic.figure, ...(profile.id === "periodic" && !isEvolution ? { required: () => PERIODIC_BLOCKS, completeInitialSubmission: !operator } : profile.id === "periodic" ? { required: () => PERIODIC_BLOCKS } : {}), precheck: state => (flow?.releasePeriod && !state.copy ? "Record the outstanding statutory-filing questions first." : periodic.precheck(state)),
     hardPrecheck: state => publicContext.precheck(state) ?? periodic.impactPrecheck(state) ?? (state.periodic?.investmentChains?.length ? null : "Record a supported investment impact chain before publishing."),
     auditCoversBlocks: !operator,
     audit: state => filingSemanticAudit({ env, snapshot, runId: spec.sessionId, required: profile.id === "periodic" ? PERIODIC_BLOCKS : ["summary"], publicResearch: spec.publicResearch, expectations: spec.expectations }, state),
+    ...(!operator ? {
+      studio: studioConfigForSector<FilingState>("filing-report", {
+        contentDigest: async (state: FilingState) => {
+          const docDigest = await documentContentDigest(state.composer);
+          const p = state.periodic;
+          return sha256(JSON.stringify({
+            docDigest,
+            computed: p?.computed ?? null,
+            impactComputations: p?.impactComputations ?? null,
+            investmentChains: p?.investmentChains ?? null,
+            reportCard: p?.reportCard ?? null,
+            chartRefs: p?.chartRefs ?? null,
+            evidence: p?.evidence ?? null,
+            questions: state.copy?.questions ?? null,
+          }));
+        },
+      }),
+    } : {}),
     read: async (id, state) => {
       const publicSource = publicContext.read(id);
       if (publicSource) return publicSource;
@@ -331,8 +350,8 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
     budget: { turns: profile.turns, wallMs: profile.wallMs },
     resultChars: 90_000,
     callsPerTurn: Infinity,
-    concurrent: ["financial_movers", "diff_prior_filing", "read_filing_markdown", "find_filing_tables", "read_filing_table", "grep", "filing_history", "query_facts", "fact_history", "read_transcript", ...(externalSources.length ? ["read_topic_source"] : []), "read_evidence", "list_leads", "read_block", "outline", "view_issue"],
-    system: () => (flow ? ["You own the entire report: investigate the filing, write the HTML, build its figures, and repair the rendered layout yourself. For material trends with comparable sourced periods, call chart_facts and insert its figure beside the analytical paragraph. Use the comparison table for precise amounts and the chart for the trend.", flow.releasePeriod?"Use record_earnings_questions before finish.":"",flow.handoff?"Close each inherited question and write its evidence-backed finding or remaining gap in versus-prior.":""].join("\n")+"\n" : "") + (spec.expectations ? EXPECTATIONS_GUIDE + "\n" : "") + (profile.id === "periodic" ? `${PERIODIC_SYSTEM(ticker)}\n\n${composerGuide("agent")}\n${PERIODIC_EVIDENCE}\n${PUBLIC_RESEARCH_GUIDE}` : `${FILING_SYSTEM(ticker)}\n${profile.prompt}\n\n${composerGuide("agent")}\n${PERIODIC_EVIDENCE}\n${PUBLIC_RESEARCH_GUIDE}`),
+    concurrent: ["financial_movers", "diff_prior_filing", "read_filing_markdown", "read_filing_attachment", "find_filing_tables", "read_filing_table", "grep", "filing_history", "query_facts", "fact_history", "read_transcript", ...(externalSources.length ? ["read_topic_source"] : []), "read_evidence", "list_leads", "read_block", "outline", "view_issue"],
+    system: () => (flow ? [operator ? "You own the entire report: investigate the filing, write the HTML, build its figures, and repair the rendered layout yourself. For material trends with comparable sourced periods, call chart_facts and insert its figure beside the analytical paragraph. Use the comparison table for precise amounts and the chart for the trend." : "You own the research accuracy and thesis of the report: investigate the filing deeply, compute verified metrics, build quantitative charts via chart_facts, publish your verified narrative and section structure via set_research_brief, partner with talk_to_designer to author bespoke HTML layouts and custom diagrams, verify rendering with talk_to_visual_qa, and finalize with finish.", flow.releasePeriod?"Use record_earnings_questions before finish.":"",flow.handoff?"Close each inherited question and write its evidence-backed finding or remaining gap in versus-prior.":""].join("\n")+"\n" : "") + (spec.expectations ? EXPECTATIONS_GUIDE + "\n" : "") + (profile.id === "periodic" ? `${PERIODIC_SYSTEM(ticker)}\n\n${composerGuide("agent", !operator)}\n${PERIODIC_EVIDENCE}\n${PUBLIC_RESEARCH_GUIDE}` : `${FILING_SYSTEM(ticker)}\n${profile.prompt}\n\n${composerGuide("agent", !operator)}\n${PERIODIC_EVIDENCE}\n${PUBLIC_RESEARCH_GUIDE}`),
     open: () => {
       if (resumed) {
         if (spec.shadow && spec.shadowContextExtension&&!spec.operatorCompletion) {
@@ -393,8 +412,8 @@ function filingRecipe(env: AnalysisEnv, spec: FilingSpec, profile: FilingProfile
     onTurn: (s, turn) => { s.composer.turns = turn; },
     settled: s => s.composer.phase === "published" || !!s.composer.publicationConflict || Boolean(s.noRevision),
     settle: s => s.composer.phase === "published" || !!s.composer.publicationConflict || Boolean(s.noRevision),
-    nudge: spec.mode === "resume" ? "Complete only the saved report's targeted repairs, then call finish early. Reuse saved evidence and read an original passage only to resolve a specific gap; independent reviews share the same provider allowance." : isEvolution ? "Inspect the existing published Artifact with outline/read_block, thoroughly read the newly arrived source(s) (Prepared Remarks and Q&A), and either batch surgical updates across affected blocks and call finish OR call confirm_no_revision if no material revision is needed." : profile.id === "periodic" ? "Continue the same research: finish the sources, facts, computations and context, then submit the complete report in one write_blocks call and call finish. If the report exists, batch every needed focused correction together before calling finish again." : "Continue reading and writing blocks, then call finish.",
-    budgetLine: (s, left) => `${defaultBudgetLine(left)}${spec.mode === "resume" && s.composer.phase !== "published" ? " Independent reviews, retries and compaction also consume the shared provider-request limit; turns left are not provider requests left." : ""}${periodic && s.composer.phase !== "published" ? periodic.standing(s) : ""}${s.composer.phase === "published" ? "" : !s.composer.blocks.length && s.composer.turns >= (isEvolution ? 20 : 35) ? profile.id === "periodic" ? " Submit the complete report in one write_blocks call now, then call finish; leave turns for focused corrections." : " Write the blocks now with write_blocks: the review at finish and its fixes need the turns that are left." : s.composer.blocks.length && s.composer.turns >= (spec.mode === "resume" ? Math.floor(profile.turns / 2) : isEvolution ? 35 : 60) ? " Batch every remaining targeted fix across blocks together before calling finish again so independent audit rounds do not exhaust the budget." : ""}`,
+    nudge: spec.mode === "resume" ? "Complete only the saved report's targeted repairs, then call finish early. Reuse saved evidence and read an original passage only to resolve a specific gap; independent reviews share the same provider allowance." : isEvolution ? "Inspect the existing published Artifact with outline/read_block, thoroughly read the newly arrived source(s) (Prepared Remarks and Q&A), and either batch surgical updates across affected blocks and call finish OR call confirm_no_revision if no material revision is needed." : profile.id === "periodic" ? (!operator ? "Continue the same research: finish the sources, facts, computations and context, then publish your brief with set_research_brief, collaborate with talk_to_designer(mode=\"draft\") and talk_to_visual_qa(), and call finish. If the report exists, update affected blocks or ask talk_to_designer(mode=\"revise\" / \"polish_layout_only\") before calling finish again." : "Continue the same research: finish the sources, facts, computations and context, then submit the complete report in one write_blocks call and call finish. If the report exists, batch every needed focused correction together before calling finish again.") : "Continue reading and writing blocks, then call finish.",
+    budgetLine: (s, left) => `${defaultBudgetLine(left)}${spec.mode === "resume" && s.composer.phase !== "published" ? " Independent reviews, retries and compaction also consume the shared provider-request limit; turns left are not provider requests left." : ""}${periodic && s.composer.phase !== "published" ? periodic.standing(s) : ""}${s.composer.phase === "published" ? "" : !s.composer.blocks.length && s.composer.turns >= (isEvolution ? 20 : 35) ? profile.id === "periodic" ? (!operator ? " Call set_research_brief and talk_to_designer(mode=\"draft\") now to build the report, inspect with talk_to_visual_qa(), and call finish." : " Submit the complete report in one write_blocks call now, then call finish; leave turns for focused corrections.") : " Write the blocks now with write_blocks: the review at finish and its fixes need the turns that are left." : s.composer.blocks.length && s.composer.turns >= (spec.mode === "resume" ? Math.floor(profile.turns / 2) : isEvolution ? 35 : 60) ? " Batch every remaining targeted fix across blocks together before calling finish again so independent audit rounds do not exhaust the budget." : ""}`,
     afterRun: async (s) => {
       if (spec.shadow) {
         if (s.composer.phase !== "published" && !s.noRevision) await env.SEC_FILINGS.put(`research-shadow/${spec.sessionId}/failed.json`, JSON.stringify({ status: "failed", reason: "Session ended without a validated shadow", at: new Date().toISOString() }));

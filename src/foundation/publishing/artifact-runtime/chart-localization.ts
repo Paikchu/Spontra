@@ -1,4 +1,4 @@
-import type { ArtifactChart } from "../artifact-contract.ts";
+import type { ArtifactChart, ArtifactDiagram } from "../artifact-contract.ts";
 import type { CompiledAxis, CompiledChart, CompiledSeries } from "../lens-frame-contract.ts";
 import { compactMoney, compactNumber, currencyName } from "../../../lib/locale.ts";
 import { chartHeight } from "../lens/compile.ts";
@@ -138,4 +138,37 @@ export function localizeArtifactChart(chart: ArtifactChart, translations: Readon
   };
   const width = 720;
   return { ...chart, title, points, compiled, svg: renderChartSvg(compiled, { width, height: chartHeight(width, compiled.aspect) }, { still: true, locale: "zh-CN" }) };
+}
+
+const diagramKey = (diagram: ArtifactDiagram, field: string) => `diagram:${diagram.id}:${field}`;
+
+export function diagramTranslationUnits(diagram: ArtifactDiagram): ChartTranslationUnit[] {
+  const out: ChartTranslationUnit[] = [];
+  const add = (field: string, value: string | undefined) => {
+    if (value && english(value) && localizeFinancialLabel(value) === null) out.push({ id: diagramKey(diagram, field), text: value });
+  };
+  add("title", diagram.title);
+  add("caption", diagram.caption);
+  for (const part of svgTexts(diagram.svg)) add(part.id, part.text);
+  return out;
+}
+
+export function localizeArtifactDiagram(diagram: ArtifactDiagram, translations: ReadonlyMap<string, string>): ArtifactDiagram {
+  const text = (field: string, source: string) => {
+    const numeric = localizeFinancialLabel(source);
+    if (numeric !== null) return numeric;
+    if (!english(source)) return source;
+    const translated = translations.get(diagramKey(diagram, field));
+    if (translated === undefined) throw new Error(`Missing diagram translation: ${diagramKey(diagram, field)}`);
+    return translated;
+  };
+  const title = text("title", diagram.title);
+  const caption = diagram.caption === undefined ? undefined : text("caption", diagram.caption);
+  const parts = svgTexts(diagram.svg).sort((a, b) => b.from - a.from);
+  let svg = diagram.svg;
+  for (const part of parts) {
+    const localized = text(part.id, part.text);
+    if (localized !== part.text) svg = svg.slice(0, part.from) + escape(localized) + svg.slice(part.to);
+  }
+  return { ...diagram, title, ...(caption !== undefined ? { caption } : {}), svg };
 }

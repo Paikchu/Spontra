@@ -84,9 +84,9 @@ export const TASKS: Record<TaskName, TaskMeta> = {
   "fundamentals": { emits: ["fundamentals.updated"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "map" },
   // Current reports and Form 4 filings for the map's event rail, and every company's filings list; no model.
   "events": { emits: ["events.published", "filings.indexed", "content.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "map" },
-  // Layer 2's per-period extract: the eight quarters, the ledger every finding's figures come from and the checkup's
-  // flags, cut from layer 1's publication so the layers above never read layer 1; no model.
-  "extract": { emits: ["extract.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "filings" },
+  // Deterministic per-period extract: the eight quarters, the ledger every finding's figures come from and the checkup's
+  // flags, cut from layer 1's publication; no model.
+  "extract": { emits: ["extract.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "map" },
   // Starts report memory for a published periodic report; the memory Workflow starts the company analysis itself.
   "memory": { emits: [], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "filings" },
   // Model-written explanations of each disclosed business (Workflow).
@@ -156,6 +156,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
     { task: "business-guide" },
   ],
   "map.derived": [{ task: "business-guide" }, { task: "extract" }, { task: "peers" }, { task: "valuation" }],
+  "extract.published": [{ task: "valuation" }],
   "fundamentals.updated": [{ task: "extract" }, { task: "peers" }, { task: "valuation" }],
   "business.guide.requested": [{ task: "business-guide" }],
   "business.guide.published": [{ task: "valuation" }],
@@ -168,7 +169,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   "feature.settings": [
     // Layer 2 reads the prepared Markdown materials.
     { task: "business-classification", when: e => e.detail?.feature === "filings" },
-    { task: "extract", when: e => e.detail?.feature === "filings" },
+    { task: "extract", when: e => e.detail?.feature === "filings" || e.detail?.feature === "valuation" },
     { task: "filing-analysis", when: e => e.detail?.feature === "filings" },
     { task: "memory", when: e => e.detail?.feature === "filings" },
     { task: "explainer", when: e => e.detail?.feature === "tree" },

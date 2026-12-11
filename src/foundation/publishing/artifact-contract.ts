@@ -10,7 +10,15 @@ import type { Locale } from "../../lib/locale.ts";
 
 export const ARTIFACT_SCHEMA = "analysis-artifact.v1";
 
-export const ARTIFACT_KINDS = ["filing-report"] as const;
+export const ARTIFACT_KINDS = [
+  "filing-report",
+  "business-guide",
+  "valuation-report",
+  "macro-brief",
+  "industry-report",
+  "capital-flow-brief",
+  "portfolio-risk-report",
+] as const;
 export type ArtifactKind = typeof ARTIFACT_KINDS[number];
 
 /**
@@ -19,6 +27,12 @@ export type ArtifactKind = typeof ARTIFACT_KINDS[number];
  */
 export const ARTIFACT_REQUIRED_BLOCKS: Record<ArtifactKind, readonly string[]> = {
   "filing-report": ["summary"],
+  "business-guide": ["overview"],
+  "valuation-report": ["summary"],
+  "macro-brief": ["summary"],
+  "industry-report": ["summary"],
+  "capital-flow-brief": ["summary"],
+  "portfolio-risk-report": ["summary"],
 };
 
 /** Block ids are short slugs; the order of blocks is the document's order. */
@@ -41,7 +55,7 @@ export const ARTIFACT_ATTRIBUTES: Record<string, readonly string[]> = {
   data: ["value", "data-ref", "data-unit", "data-origin"],
   blockquote: ["data-source"],
   cite: ["data-source"],
-  figure: ["data-chart", "data-aspect"],
+  figure: ["data-chart", "data-diagram", "data-aspect"],
   th: ["colspan", "rowspan", "scope", "data-sort"],
   td: ["colspan", "rowspan", "data-sort-value"],
   div: ["data-value", "data-default", "data-type", "data-sortable", "data-max"],
@@ -68,7 +82,7 @@ export const ARTIFACT_SLOTS: Record<string, ArtifactSlot> = {
   "table-cell": { parent: "table" }, "table-caption": { parent: "table" },
   "progress": {}, "progress-indicator": { parent: "progress" },
   "aspect-ratio": {}, "scroll-area": {},
-  "chart": {},
+  "chart": {}, "diagram": {},
   "tabs": { interactive: true }, "tabs-list": { interactive: true, parent: "tabs" }, "tabs-trigger": { interactive: true, parent: "tabs" },
   "tabs-content": { interactive: true, parent: "tabs" },
   "accordion": { interactive: true }, "accordion-item": { interactive: true, parent: "accordion" },
@@ -97,7 +111,7 @@ export const ARTIFACT_PATTERNS: Record<string, { on: readonly string[]; markup: 
 };
 
 /** What code can tell about a layout before it is drawn; a block past one of these is not saved. */
-export const ARTIFACT_LAYOUT_LIMITS = { headingChars: 130, subheadingChars: 100, tableColumns: 6, cellChars: 260, wordChars: 40, cards: 4, badges: 6 } as const;
+export const ARTIFACT_LAYOUT_LIMITS = { headingChars: 130, subheadingChars: 100, tableColumns: 6, cellChars: 260, wordChars: 40, cards: 8, badges: 12 } as const;
 
 /**
  * Class rules. Responsive styles use container queries, because the stage is narrower than the viewport; colours come
@@ -136,6 +150,14 @@ export type ArtifactChart = {
   points: Array<{ series: string; period: string; text: string }>;
   /** Frozen values and scales let another language redraw the same chart without reading newer financial data. */
   compiled?: CompiledChart;
+};
+
+/** A custom conceptual or structural SVG diagram authored with site theme CSS variables. */
+export type ArtifactDiagram = {
+  id: string;
+  title: string;
+  svg: string;
+  caption?: string;
 };
 
 export type ArtifactResearchContext = {
@@ -196,6 +218,7 @@ export type ArtifactDocument = {
   title: string;
   blocks: ArtifactBlock[];
   charts: ArtifactChart[];
+  diagrams?: ArtifactDiagram[];
   /** Sources the blocks cite: id, label and, for a public source, its URL. */
   sources: Array<{ id: string; title: string; url: string | null; kind: "sec" | "web" | "data" }>;
   /** Keyed by `<data data-ref="...">`: origin metadata (`source` SEC reference or `computed` sandbox code). */

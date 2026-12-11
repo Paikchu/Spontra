@@ -9,8 +9,8 @@ import { ARTIFACT_ATTRIBUTES, ARTIFACT_ELEMENTS, type ArtifactFrameMessage, type
  */
 const post = (message: ArtifactFrameMessage) => window.parent.postMessage(message, "*");
 const ELEMENTS = new Set<string>([...ARTIFACT_ELEMENTS, "article", "section"]);
-// The harness draws charts as SVG with their own <style>; only inside figure[data-chart] are these allowed.
-const SVG = new Set(["svg", "g", "path", "rect", "line", "polyline", "polygon", "circle", "text", "tspan", "title", "defs", "lineargradient", "stop", "clippath", "desc", "style"]);
+// The harness draws charts as SVG with their own <style>; custom diagrams allow safe SVG without <style>.
+const SVG = new Set(["svg", "g", "path", "rect", "line", "polyline", "polygon", "circle", "ellipse", "text", "tspan", "title", "defs", "lineargradient", "radialgradient", "stop", "clippath", "marker", "desc", "style"]);
 let renderSeq = 0;
 let clickWired = false;
 let resizeObserver: ResizeObserver | null = null;
@@ -220,11 +220,13 @@ function sanitize(root: Element) {
   for (const el of [...root.querySelectorAll("*")]) {
     const tag = el.tagName.toLowerCase();
     const inChart = !!el.closest("figure[data-chart]");
-    if (!ELEMENTS.has(tag) && !(inChart && SVG.has(tag))) { el.remove(); continue; }
+    const inDiagram = !!el.closest("figure[data-diagram]");
+    const svgAllowed = SVG.has(tag) && (inChart || (inDiagram && tag !== "style"));
+    if (!ELEMENTS.has(tag) && !svgAllowed) { el.remove(); continue; }
     const allowed = new Set([...(ARTIFACT_ATTRIBUTES["*"] ?? []), ...(ARTIFACT_ATTRIBUTES[tag] ?? []), "data-block", "data-state", "data-sources", "data-artifact", "data-ticker", "data-subject", "data-version"]);
     for (const { name, value } of [...el.attributes]) {
       const lower = name.toLowerCase();
-      const svgAttr = inChart && SVG.has(tag) && !lower.startsWith("on") && !/^(href|xlink:href|style)$/.test(lower);
+      const svgAttr = svgAllowed && !lower.startsWith("on") && !/^(href|xlink:href|style)$/.test(lower);
       if (!allowed.has(lower) && !svgAttr) el.removeAttribute(name);
       if (lower === "href" && !/^https:\/\//.test(value)) el.removeAttribute(name);
     }

@@ -181,6 +181,7 @@ function formatOrderType(orderType: OrderTypeConfiguration | undefined): {
 
 function normalizeRecentOrder(
   order: AccountOrder,
+  idx: number,
   accountId: string,
   accountName: string,
   brokerageName: string,
@@ -192,7 +193,7 @@ function normalizeRecentOrder(
     (extractSymbolFromInstrument(legInstrument) || "UNKNOWN");
   const orderTypeInfo = formatOrderType(order.order_type);
   return {
-    orderId: order.brokerage_order_id,
+    orderId: order.brokerage_order_id || `${accountId}:order:${idx}`,
     accountId,
     accountName,
     brokerageName,
@@ -224,14 +225,16 @@ function normalizeTransaction(
 ): PortfolioTransaction {
   const symbol = extractSymbolFromInstrument(tx.instrument) || null;
   const currency = extractCurrencyFromInstrument(tx.priced_in) ?? extractCurrencyFromInstrument(tx.instrument);
+  const date = typeof tx.date === "string" ? tx.date : "";
+  const description = typeof tx.description === "string" ? tx.description : "";
   return {
-    transactionId: tx.transaction_id || `${accountId}:${tx.date}:${idx}`,
+    transactionId: tx.transaction_id || `${accountId}:${date}:${idx}`,
     accountId,
     accountName,
     brokerageName,
     type: String(tx.type ?? "other").toLowerCase(),
-    date: tx.date,
-    description: tx.description || "",
+    date,
+    description,
     symbol,
     units: parseDecimal(tx.units),
     price: parseDecimal(tx.price),
@@ -442,8 +445,8 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
       });
     }
 
-    for (const order of bundle.recentOrders) {
-      recentOrders.push(normalizeRecentOrder(order, account.id, accountName, brokerageName));
+    for (let i = 0; i < bundle.recentOrders.length; i++) {
+      recentOrders.push(normalizeRecentOrder(bundle.recentOrders[i]!, i, account.id, accountName, brokerageName));
     }
 
     if (bundle.transactions) {
@@ -476,10 +479,10 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
       isTimestampStale(bundle.positionsAsOf, retrievedAtMs, staleAfterHours);
 
     accounts.push({
-      accountId: account.id,
-      connectionId: account.connection_id,
+      accountId: account.id || `account:${accounts.length}`,
+      connectionId: account.connection_id || "",
       brokerageName,
-      kind: account.kind,
+      kind: account.kind || "unknown",
       displayName: accountName,
       maskedNumber: account.masked_account_number ?? "",
       status: account.status ?? null,

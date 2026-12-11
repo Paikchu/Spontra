@@ -96,6 +96,8 @@ export type BlockContext = {
   sourceLabel?(id: string): string | undefined;
   /** Charts compiled in this run, by id. */
   charts: ReadonlySet<string>;
+  /** Custom diagrams authored in this run, by id. */
+  diagrams?: ReadonlySet<string>;
   /** When true, every `<data>` element must declare `data-origin="source" | "computed"`. */
   requireDataOrigin?: boolean;
   /** Checks whether a computed `data-ref` is backed by a verified computation record. */
@@ -189,7 +191,7 @@ export function checkBlock(source: string, ctx: BlockContext): BlockCheck {
     for (const node of nodes) {
       if (node.type === "text") continue;
       const { tag } = node;
-      if (!ELEMENTS.has(tag)) { errors.push(`<${tag}> is not allowed${tag === "svg" || tag === "img" ? "; charts come from add_chart and are placed with <figure data-chart=\"id\"></figure>" : tag === "script" || tag === "style" ? "; interaction and styling come from the components and classes" : ""}`); continue; }
+      if (!ELEMENTS.has(tag)) { errors.push(`<${tag}> is not allowed${tag === "svg" || tag === "img" ? "; data charts come from add_chart (<figure data-chart=\"id\"></figure>) and custom diagrams from add_diagram (<figure data-diagram=\"id\"></figure>)" : tag === "script" || tag === "style" ? "; interaction and styling come from the components and classes" : ""}`); continue; }
       const allowed = new Set([...(ARTIFACT_ATTRIBUTES["*"] ?? []), ...(ARTIFACT_ATTRIBUTES[tag] ?? [])]);
       for (const [name, value] of node.attrs) {
         if (!allowed.has(name)) { errors.push(`<${tag} ${name}>: attribute not allowed${name === "style" ? "; use classes" : name.startsWith("on") ? "" : name.startsWith("aria-") ? "; the component script sets ARIA attributes" : ""}`); continue; }
@@ -257,6 +259,12 @@ export function checkBlock(source: string, ctx: BlockContext): BlockCheck {
         if (!ctx.charts.has(id)) errors.push(`<figure data-chart="${id}">: no chart with this id; call add_chart first`);
         if (node.children.some(c => c.type === "element" || c.text.trim())) errors.push(`<figure data-chart="${id}"> stays empty; the harness draws the chart into it`);
         node.attrs = node.attrs.filter(([k]) => k !== "data-slot"); node.attrs.push(["data-slot", "chart"]);
+      }
+      if (tag === "figure" && attr(node, "data-diagram") !== undefined) {
+        const id = attr(node, "data-diagram")!;
+        if (!ctx.diagrams?.has(id)) errors.push(`<figure data-diagram="${id}">: no diagram with this id; call add_diagram first`);
+        if (node.children.some(c => c.type === "element" || c.text.trim())) errors.push(`<figure data-diagram="${id}"> stays empty; the harness draws the diagram into it`);
+        node.attrs = node.attrs.filter(([k]) => k !== "data-slot"); node.attrs.push(["data-slot", "diagram"]);
       }
       if ((tag === "span" || tag === "abbr") && attr(node, "data-content") !== undefined && slot !== "tooltip" && slot !== "hover-card") errors.push(`<${tag} data-content> is a tooltip only with data-slot="tooltip"`);
       if (!title && (tag === "h2" || tag === "h3")) title = nodeText(node.children).trim().slice(0, 120);

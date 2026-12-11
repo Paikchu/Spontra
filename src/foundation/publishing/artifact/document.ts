@@ -1,5 +1,6 @@
 import type { ArtifactResearchContext, DataProvenanceEntry } from "../artifact-contract.ts";
-import { ARTIFACT_SCHEMA, ARTIFACT_SLOTS, type ArtifactBlock, type ArtifactChart, type ArtifactDocument, type ArtifactIssue, type ArtifactKind } from "../artifact-contract.ts";
+import { ARTIFACT_SCHEMA, ARTIFACT_SLOTS, type ArtifactBlock, type ArtifactChart, type ArtifactDiagram, type ArtifactDocument, type ArtifactIssue, type ArtifactKind } from "../artifact-contract.ts";
+import type { ArtifactStudioState } from "../../artifact-studio/types.ts";
 import { nodeText, parseHtml, serializeHtml, type HtmlNode } from "../artifact-runtime/html.ts";
 
 /** A problem held against a block until it is fixed, contested or settled by the harness. */
@@ -16,6 +17,8 @@ export type ComposerState = {
   artifact: { kind: ArtifactKind; ticker: string; subject: string; title: string; lang: string };
   blocks: ArtifactBlock[];
   charts: Record<string, ArtifactChart>;
+  diagrams?: Record<string, ArtifactDiagram>;
+  studio?: ArtifactStudioState;
   sources: Record<string, { title: string; url: string | null; kind: "sec" | "web" | "data" }>;
   dataProvenance?: Record<string, DataProvenanceEntry>;
   /** Open issues by block. */
@@ -41,16 +44,18 @@ export type ComposerState = {
 };
 
 export function openComposer(artifact: ComposerState["artifact"]): ComposerState {
-  return { artifact, blocks: [], charts: {}, sources: {}, open: {}, ladder: {}, hidden: [], phase: "compose", turns: 0, published: null, rounds: { content: 0, render: 0 }, log: [] };
+  return { artifact, blocks: [], charts: {}, diagrams: {}, sources: {}, open: {}, ladder: {}, hidden: [], phase: "compose", turns: 0, published: null, rounds: { content: 0, render: 0 }, log: [] };
 }
 
 export const registerSource = (state: ComposerState, id: string, source: ComposerState["sources"][string]) => { state.sources[id] = source; };
 
 export function toDocument(state: ComposerState, version: number): ArtifactDocument {
+  const diagrams = Object.values(state.diagrams ?? {});
   return {
     ...(state.researchContext ? { researchContext: state.researchContext } : {}),
     schema: ARTIFACT_SCHEMA, kind: state.artifact.kind, ticker: state.artifact.ticker, subject: state.artifact.subject, version,
     lang: state.artifact.lang, title: state.artifact.title, blocks: state.blocks, charts: Object.values(state.charts),
+    ...(diagrams.length ? { diagrams } : {}),
     sources: Object.entries(state.sources).map(([id, s]) => ({ id, ...s })),
     ...(state.dataProvenance && Object.keys(state.dataProvenance).length ? { dataProvenance: state.dataProvenance } : {}),
   };
@@ -58,13 +63,19 @@ export function toDocument(state: ComposerState, version: number): ArtifactDocum
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-/** The document as the frame renders it: one article of sections, with the harness's charts drawn into their figures. */
-export function documentHtml(doc: Pick<ArtifactDocument, "kind" | "ticker" | "subject" | "version" | "lang" | "blocks" | "charts">): string {
+/** The document as the frame renders it: one article of sections, with the harness's charts and diagrams drawn into their figures. */
+export function documentHtml(doc: Pick<ArtifactDocument, "kind" | "ticker" | "subject" | "version" | "lang" | "blocks" | "charts" | "diagrams">): string {
   const charts = new Map(doc.charts.map(c => [c.id, c]));
+  const diagrams = new Map((doc.diagrams ?? []).map(d => [d.id, d]));
   const blocks = doc.blocks.map(block => {
-    const html = block.html.replace(/<figure data-chart="([^"]+)"([^>]*)><\/figure>/g, (_m, id: string, rest: string) => {
+    let html = block.html.replace(/<figure data-chart="([^"]+)"([^>]*)><\/figure>/g, (_m, id: string, rest: string) => {
       const chart = charts.get(id);
       return chart ? `<figure data-chart="${esc(id)}"${rest}>${chart.svg}${chart.title ? `<figcaption>${esc(chart.title)}</figcaption>` : ""}</figure>` : "";
+    });
+    html = html.replace(/<figure data-diagram="([^"]+)"([^>]*)><\/figure>/g, (_m, id: string, rest: string) => {
+      const diagram = diagrams.get(id);
+      const caption = diagram?.caption ?? diagram?.title;
+      return diagram ? `<figure data-diagram="${esc(id)}"${rest}>${diagram.svg}${caption ? `<figcaption>${esc(caption)}</figcaption>` : ""}</figure>` : "";
     });
     return `<section data-block="${esc(block.id)}" data-state="${block.state}" data-sources="${esc(block.sources.join(" "))}">${html}</section>`;
   }).join("");

@@ -1,9 +1,14 @@
 export { portfolioRiskAgentManifest } from "./manifest.ts";
-export { PORTFOLIO_RISK_ISOLATION } from "./contract.ts";
+export { PORTFOLIO_CACHE_SCHEMA_VERSION, PORTFOLIO_RISK_ISOLATION } from "./contract.ts";
 export type * from "./contract.ts";
 export {
   assertPortfolioOwnerAccess,
+  computePortfolioDashboardEtag,
   diagnoseLivePortfolio,
   readLivePortfolioDashboard,
+  readPortfolioDashboard,
+  refreshPortfolioCacheIfDue,
+  type PortfolioCronRefreshResult,
   type PortfolioRuntimeEnv,
+  type ReadPortfolioDashboardOptions,
 } from "./service.ts";

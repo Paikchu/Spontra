@@ -47,8 +47,8 @@ const storedFingerprint = (env: AnalysisEnv, key: string) => async () =>
  * once per lower publication.
  */
 const LAYER_TASKS = {
-  map: ["collect", "archive", "history", "map-derive", "fundamentals", "events", "presentation"],
-  filings: ["business-classification", "business-tags", "filing-analysis", "memory", "extract"],
+  map: ["collect", "archive", "history", "map-derive", "fundamentals", "events", "presentation", "extract"],
+  filings: ["business-classification", "business-tags", "filing-analysis", "memory"],
 } as const;
 /** A run waiting in a lower layer longer than this is stuck, not settling, and no longer holds the layers above. */
 const SETTLING_MS = 6 * 60 * MINUTE;

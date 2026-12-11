@@ -165,7 +165,7 @@ function specForAuxStage(stage: string): AuxPromptSpec | null {
       },
     };
   }
-  if (stage === "artifact-visual") {
+  if (stage === "artifact-visual" || stage.startsWith("artifact-visual-qa")) {
     return {
       key: "aux:artifact-visual",
       label: "浏览器多视口视觉质检",
@@ -179,6 +179,18 @@ function specForAuxStage(stage: string): AuxPromptSpec | null {
           { label: "检验视口", value: ARTIFACT_VISUAL_LIMITS.viewports.join(" / ") },
           { label: "通过标准", value: ARTIFACT_VISUAL_LIMITS.passRule },
         ],
+      },
+    };
+  }
+  if (stage.startsWith("artifact-designer")) {
+    return {
+      key: "aux:artifact-designer",
+      label: "舞台视觉设计子代理",
+      systemPrompt: "Stage Designer subagent collaborating with the lead research agent to arrange Tailwind layout, charts, and custom theme-safe SVG diagrams.",
+      limits: {
+        maxOutputTokens: 16_000,
+        wallMs: 240_000,
+        outputFormat: "tool_loop",
       },
     };
   }

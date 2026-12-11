@@ -52,8 +52,10 @@ export const AI_TOOLS = {
   translate: { label: "中文翻译", reasoning: "low", model: "analysis" },
   /** Analysis artifacts: each block checked against the sources it cites (artifact/review.ts). */
   "artifact-review": { label: "产物证据复核", reasoning: "medium", model: "reasoning" },
-  /** Independent rendered-screenshot visual review of published HTML artifacts (artifact/qa.ts). */
+  /** Independent rendered-screenshot visual review of published HTML artifacts (visual-qa/). */
   "artifact-visual": { label: "产物视觉审查", reasoning: "medium", model: "review" },
+  /** Stage Designer subagent collaborating with the lead research agent on layout and custom SVG diagrams. */
+  "artifact-designer": { label: "舞台视觉设计", reasoning: "medium", model: "reasoning" },
   /** Independent arbiter rulings when a composer contests a content or visual review issue. */
   "artifact-arbiter": { label: "产物争议仲裁", reasoning: "high", model: "review" },
   /** Independent review of follow-up questions handed off from earnings releases (earnings-handoff.ts). */

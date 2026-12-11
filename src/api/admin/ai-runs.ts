@@ -11,7 +11,7 @@ import { AiRunStore, publishedAt, summarize, TERMINAL } from "../../ai/runs/stor
 import { businessExplainerFingerprint, readBusinessExplainerResponse } from "../../agents/company/business/explainer/workflow.ts";
 import { FEATURES, type Feature } from "../../foundation/policy/features-contract.ts";
 import { featureEnabled, featureTickersFor } from "../../foundation/financials/data/company-policy.ts";
-const FEATURE_NAME: Record<Feature, string> = { filings: "SEC 文件解析", findings: "关键点", tree: "业务解析", valuation: "估值评估" };
+const FEATURE_NAME: Record<Feature, string> = { filings: "SEC 文件解析", tree: "业务解析", valuation: "估值评估" };
 import { businessTreeFingerprint, readBusinessTreeResponse } from "../../agents/company/business/tree/workflow.ts";
 import { securities } from "../../lib/catalog/issuer-directory.ts";
 import type { AiWorkflowBinding, AnalysisEnv } from "../../operations.ts";

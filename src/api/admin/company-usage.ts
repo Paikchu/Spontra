@@ -29,7 +29,7 @@ export async function readCompanyUsage(db: D1Database, ticker: string): Promise<
     FROM ai_usage WHERE ticker = ? GROUP BY kind`).bind(ticker).all<UsageGroup>();
   const result: BusinessMapUsage = {
     ticker, firstAt: null, lastAt: null,
-    layers: { map: empty(), filings: empty(), findings: empty(), tree: empty(), valuation: empty() },
+    layers: { map: empty(), filings: empty(), tree: empty(), valuation: empty() },
     unassigned: empty(),
   };
   for (const row of results) {

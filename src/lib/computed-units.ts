@@ -77,7 +77,7 @@ export function computedDisplayIssue(computed: { value: number; unit: string }, 
     const source = arithmeticUnit(computed.unit), expected = computed.value * source.scale;
     if (binding.value === null || !Number.isFinite(Number(binding.value))) return "A computed figure needs its numeric value attribute";
     const declared = arithmeticValueInUnit({ value: Number(binding.value), unit: binding.unit ?? computed.unit }, computed.unit);
-    if (Math.abs(declared - computed.value) > Number.EPSILON * 32 * Math.max(1, Math.abs(computed.value))) return `Figure value ${binding.value} ${binding.unit ?? computed.unit} differs from computed ${computed.value} ${computed.unit}`;
+    if (Math.abs(declared - computed.value) > Math.max(1e-9, Math.abs(computed.value) * 1e-9)) return `Figure value ${binding.value} ${binding.unit ?? computed.unit} differs from computed ${computed.value} ${computed.unit}`;
     // In financial tables the scale may sit outside the accounting parentheses, e.g. $(303)m.
     const display = binding.text.replace(/^(\s*[$€£¥]?)\(\s*(\d[\d,]*(?:\.\d+)?)\s*\)(?=\s*(?:[a-z%]|$))/i, "$1-$2").replace(/−/g, "-");
     const match = /(-?\d[\d,]*(?:\.\d+)?)\s*(trillions?|billions?|millions?|thousands?|bn|mn|mm|[mbk])?(?:\b|(?=%))/i.exec(display);

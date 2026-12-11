@@ -3,6 +3,7 @@ import type { MaterialIndexedBlock, MaterialRef, MaterialSnapshot, MaterialSourc
 import type { FilingTable } from "../../../foundation/filing-material/filing-content-contract.ts";
 import { decodeEntities, descendants, nodeText, parseMarkup, type Element } from "../../../foundation/financials/runtime/disclosure-extraction.ts";
 import { parseMaterialHtml } from "../../../foundation/filing-material/runtime.ts";
+import { classifyFilingEntry, isSecDerivedNoise } from "../../../foundation/filing-material/classify.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { materialDigest } from "../../../foundation/filing-material/store.ts";
 
@@ -304,8 +305,21 @@ async function buildSemanticEvidence(
     corpus.bindings[block.id] = { entry: canonical, documentId: block.documentId, title: block.title, path: block.path };
   };
   for (const snapshot of snapshots) {
+    const excludedOmissionDocIds = new Set<string>();
+    if (slimOmissionOnly) {
+      for (const source of snapshot.documents) {
+        if (
+          source.type === "SUBMISSION"
+          || isSecDerivedNoise(source.filename, source.type, snapshot.filing.primaryDocument) !== null
+          || /^EX-3[12]/i.test(source.type)
+          || classifyFilingEntry(snapshot.filing, source) !== "eager"
+        ) {
+          excludedOmissionDocIds.add(source.id);
+        }
+      }
+    }
     corpus.filings.push({ ref: snapshot.ref, filing: snapshot.filing });
-    corpus.documents.push(...snapshot.documents.map(source => ({ id: source.id, filename: source.filename, type: source.type, url: source.url, material: snapshot.ref })));
+    corpus.documents.push(...snapshot.documents.filter(source => !excludedOmissionDocIds.has(source.id)).map(source => ({ id: source.id, filename: source.filename, type: source.type, url: source.url, material: snapshot.ref })));
     const textOf = (block: MaterialIndexedBlock) => readSnapshotBlockText(env, snapshot, block);
     const sources = new Map(snapshot.documents.map(source => [source.id, source]));
     const tables = new Map(snapshot.tables.map(table => [table.tableId, table]));
@@ -349,6 +363,7 @@ async function buildSemanticEvidence(
     }
     for (const block of snapshot.blocks) {
       if (inventories.some(item => item.id === block.id)) continue;
+      if (slimOmissionOnly && excludedOmissionDocIds.has(block.documentId)) continue;
       if (block.kind === "table") {
         const refId = block.tableId ?? block.id;
         if (!wantBlock(block.id, refId)) continue;
@@ -372,6 +387,7 @@ async function buildSemanticEvidence(
       }
     }
     for (const table of snapshot.tables) {
+      if (slimOmissionOnly && excludedOmissionDocIds.has(table.documentId)) continue;
       if (!corpus.bindings[table.tableId] && wantBlock(table.tableId, table.tableId)) {
         add({ id: table.tableId, kind: "table", title: table.title, table: table.table }, { id: table.tableId, documentId: table.documentId, title: table.title, path: [] });
       }

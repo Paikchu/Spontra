@@ -1,5 +1,5 @@
 import { readYahooChart, yahooChartUrl } from "../../../foundation/financials/market/yahoo.ts";
-import { readEventsResponse } from "../../company/earnings/index.ts";
+import { readEventsResponse } from "../../company/earnings/reader.ts";
 import { readValuationResponse } from "../../company/valuation/index.ts";
 import { readLatestSnapshot as readLatestCapitalFlowSnapshot } from "../../market/capital-flow/index.ts";
 import { readLatestMacroSnapshotRecord } from "../../market/macro/index.ts";
@@ -20,6 +20,18 @@ const FALLBACK_RATES_TO_USD: Record<string, number> = {
   TWD: 0.031,
 };
 
+const FX_CACHE_TTL_MS = 15 * 60_000;
+const FX_CACHE_MAX_ENTRIES = 64;
+const fxRateIsolateCache = new Map<string, { rate: number; expiresAt: number }>();
+
+function setFxIsolateCache(key: string, rate: number, nowMs: number): void {
+  if (fxRateIsolateCache.size >= FX_CACHE_MAX_ENTRIES) {
+    const oldest = fxRateIsolateCache.keys().next().value;
+    if (oldest) fxRateIsolateCache.delete(oldest);
+  }
+  fxRateIsolateCache.set(key, { rate, expiresAt: nowMs + FX_CACHE_TTL_MS });
+}
+
 export async function resolveFxRatesToBase(
   currencies: Iterable<string>,
   baseCurrency: string,
@@ -30,15 +42,36 @@ export async function resolveFxRatesToBase(
   const out: Record<string, number> = { [base]: 1 };
   if (!unique.length) return out;
 
+  const useIsolateCache = fetcher === fetch;
+  const nowMs = Date.now();
+  const pending: string[] = [];
+
+  for (const cur of unique) {
+    const cacheKey = `${cur}:${base}`;
+    if (useIsolateCache) {
+      const cached = fxRateIsolateCache.get(cacheKey);
+      if (cached && cached.expiresAt > nowMs) {
+        out[cur] = cached.rate;
+        continue;
+      }
+    }
+    pending.push(cur);
+  }
+
+  if (!pending.length) return out;
+
   const baseUsdRate = FALLBACK_RATES_TO_USD[base] ?? 1;
   await Promise.all(
-    unique.map(async (cur) => {
+    pending.map(async (cur) => {
       const pair = `${cur}${base}=X`;
       try {
         const chart = await readYahooChart(yahooChartUrl(pair, { range: "5d", interval: "1d" }), fetcher, new Date());
         const last = chart?.points.at(-1)?.close;
         if (typeof last === "number" && Number.isFinite(last) && last > 0) {
           out[cur] = last;
+          if (useIsolateCache) {
+            setFxIsolateCache(`${cur}:${base}`, last, nowMs);
+          }
           return;
         }
       } catch {
@@ -82,28 +115,48 @@ export async function loadPortfolioTickerEnrichments(
   if (!tickers.length) return {};
 
   const placeholders = tickers.map(() => "?").join(", ");
-  const [coveredRows, sectorRows, filingRows] = await Promise.all([
-    db.prepare(`SELECT ticker FROM valuation_current WHERE ticker IN (${placeholders}) AND version_id IS NOT NULL`)
-      .bind(...tickers)
-      .all<{ ticker: string }>()
-      .catch(() => ({ results: [] as Array<{ ticker: string }> })),
-    db.prepare(`SELECT ticker, sectors FROM sec_business_units WHERE ticker IN (${placeholders})`)
-      .bind(...tickers)
-      .all<{ ticker: string; sectors: string }>()
-      .catch(() => ({ results: [] as Array<{ ticker: string; sectors: string }> })),
-    db.prepare(
-      `SELECT ticker, form, filing_date FROM sec_filings
-       WHERE ticker IN (${placeholders})
-       ORDER BY filing_date DESC`,
+  const coveredStmt = db
+    .prepare(`SELECT ticker FROM valuation_current WHERE ticker IN (${placeholders}) AND version_id IS NOT NULL`)
+    .bind(...tickers);
+  const sectorStmt = db
+    .prepare(`SELECT ticker, sectors FROM sec_business_units WHERE ticker IN (${placeholders})`)
+    .bind(...tickers);
+  const filingStmt = db
+    .prepare(
+      `SELECT ticker, form, filing_date
+       FROM (
+         SELECT ticker, form, filing_date,
+                ROW_NUMBER() OVER (PARTITION BY ticker ORDER BY filing_date DESC, accession_number DESC) AS rn
+         FROM sec_filings
+         WHERE ticker IN (${placeholders})
+       )
+       WHERE rn = 1`,
     )
-      .bind(...tickers)
-      .all<{ ticker: string; form: string; filing_date: string }>()
-      .catch(() => ({ results: [] as Array<{ ticker: string; form: string; filing_date: string }> })),
-  ]);
+    .bind(...tickers);
 
-  const coveredSet = new Set(coveredRows.results.map((r) => r.ticker));
+  let coveredResults: Array<{ ticker: string }> = [];
+  let sectorResults: Array<{ ticker: string; sectors: string }> = [];
+  let filingResults: Array<{ ticker: string; form: string; filing_date: string }> = [];
+
+  try {
+    const [coveredRes, sectorRes, filingRes] = await db.batch([coveredStmt, sectorStmt, filingStmt]);
+    coveredResults = (coveredRes?.results ?? []) as Array<{ ticker: string }>;
+    sectorResults = (sectorRes?.results ?? []) as Array<{ ticker: string; sectors: string }>;
+    filingResults = (filingRes?.results ?? []) as Array<{ ticker: string; form: string; filing_date: string }>;
+  } catch {
+    const [coveredRes, sectorRes, filingRes] = await Promise.all([
+      coveredStmt.all<{ ticker: string }>().catch(() => ({ results: [] as Array<{ ticker: string }> })),
+      sectorStmt.all<{ ticker: string; sectors: string }>().catch(() => ({ results: [] as Array<{ ticker: string; sectors: string }> })),
+      filingStmt.all<{ ticker: string; form: string; filing_date: string }>().catch(() => ({ results: [] as Array<{ ticker: string; form: string; filing_date: string }> })),
+    ]);
+    coveredResults = coveredRes.results;
+    sectorResults = sectorRes.results;
+    filingResults = filingRes.results;
+  }
+
+  const coveredSet = new Set(coveredResults.map((r) => r.ticker));
   const sectorMap = new Map<string, string>();
-  for (const row of sectorRows.results) {
+  for (const row of sectorResults) {
     if (sectorMap.has(row.ticker)) continue;
     try {
       const parsed = JSON.parse(row.sectors) as unknown;
@@ -116,7 +169,7 @@ export async function loadPortfolioTickerEnrichments(
   }
 
   const latestFilingMap = new Map<string, { form: string; filingDate: string }>();
-  for (const row of filingRows.results) {
+  for (const row of filingResults) {
     if (!latestFilingMap.has(row.ticker)) {
       latestFilingMap.set(row.ticker, { form: row.form, filingDate: row.filing_date });
     }
