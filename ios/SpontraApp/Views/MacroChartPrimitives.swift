@@ -21,6 +21,26 @@ enum MacroFormat {
         if unit == "USD" {
             return String(format: "$%.2f", value)
         }
+        if unit == "USD Bn" {
+            return abs(value) >= 1000
+                ? String(format: "%.2fT", value / 1000)
+                : String(format: "%.1fB", value)
+        }
+        if unit == "T USD" {
+            return String(format: "%.2fT", value)
+        }
+        if unit == "contracts" {
+            return Int(value.rounded()).formatted(.number.grouping(.automatic))
+        }
+        if unit == "ratio" || unit == "x" {
+            return String(format: "%.2fx", value)
+        }
+        if unit == "net %" {
+            return String(format: "%.1f%%", value)
+        }
+        if unit == "JPY" {
+            return String(format: "%.2f", value)
+        }
         return String(format: "%.2f%@", value, unit.isEmpty ? "" : " \(unit)")
     }
 
@@ -29,6 +49,29 @@ enum MacroFormat {
         let prefix = value > 0 ? "+" : ""
         if unit == "bps" {
             return "\(prefix)\(Int(value.rounded()))bps"
+        }
+        if unit == "%" {
+            return String(format: "\(prefix)%.2fpp", value)
+        }
+        if unit == "USD Bn" {
+            return abs(value) >= 1000
+                ? String(format: "\(prefix)%.2fT", value / 1000)
+                : String(format: "\(prefix)%.1fB", value)
+        }
+        if unit == "T USD" {
+            return String(format: "\(prefix)%.2fT", value)
+        }
+        if unit == "contracts" {
+            return "\(prefix)\(Int(value.rounded()).formatted(.number.grouping(.automatic)))"
+        }
+        if unit == "ratio" || unit == "x" {
+            return String(format: "\(prefix)%.2fx", value)
+        }
+        if unit == "net %" {
+            return String(format: "\(prefix)%.1fpp", value)
+        }
+        if unit == "JPY" {
+            return String(format: "\(prefix)%.2f", value)
         }
         return String(format: "\(prefix)%.2f", value)
     }

@@ -218,8 +218,7 @@ struct PortfolioTransactionDTO: Codable, Equatable, Sendable, Identifiable {
 struct PortfolioMarketContextDTO: Codable, Equatable, Sendable {
     let macroRegime: String?
     let macroAsOf: String?
-    let capitalFlowRegime: String?
-    let capitalFlowAsOf: String?
+    let liquidityRegime: String?
 }
 
 struct PortfolioDiagnosisRiskDTO: Codable, Equatable, Sendable, Identifiable {
@@ -340,8 +339,7 @@ enum PortfolioPreviewFixtures {
         marketContext: PortfolioMarketContextDTO(
             macroRegime: "goldilocks",
             macroAsOf: "2026-12-08",
-            capitalFlowRegime: "neutral_mixed",
-            capitalFlowAsOf: "2026-12-08"
+            liquidityRegime: "neutral_mixed"
         ),
         cache: nil
     )
@@ -438,8 +436,7 @@ enum PortfolioPreviewFixtures {
         marketContext: PortfolioMarketContextDTO(
             macroRegime: "goldilocks",
             macroAsOf: "2026-12-08",
-            capitalFlowRegime: "neutral_mixed",
-            capitalFlowAsOf: "2026-12-08"
+            liquidityRegime: "neutral_mixed"
         ),
         cache: nil
     )
@@ -797,8 +794,7 @@ enum PortfolioPreviewFixtures {
             marketContext: PortfolioMarketContextDTO(
                 macroRegime: "goldilocks",
                 macroAsOf: "2026-12-08",
-                capitalFlowRegime: "neutral_mixed",
-                capitalFlowAsOf: "2026-12-08"
+                liquidityRegime: "neutral_mixed"
             ),
             cache: nil
         )
