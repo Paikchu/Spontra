@@ -472,6 +472,18 @@ export async function filingLoader(spec: FilingSpec, env: AnalysisEnv): Promise<
   const priorSnapshots = await Promise.all(priorRefs.filter(ref => ref.accession !== snapshot.ref.accession || ref.version !== snapshot.ref.version).map(ref => readMaterialSnapshot(env, ref)));
   const useBash = (spec.runtimeMode ?? env.AGENT_RUNTIME_MODE) === "bash" && Boolean(env.SANDBOX);
   if (useBash) {
+    const loadMarkdown = async (snap: MaterialSnapshot): Promise<string | undefined> => {
+      if (!snap.markdown?.key || !snap.blocks.some(b => b.storage !== "inline")) return undefined;
+      const obj = await env.SEC_FILINGS.get(snap.markdown.key).catch(() => null);
+      return obj ? await obj.text() : undefined;
+    };
+    const [snapshotMarkdown, ...priorMarkdownList] = await Promise.all([
+      loadMarkdown(snapshot),
+      ...priorSnapshots.map(loadMarkdown),
+    ]);
+    const priorMarkdowns = Object.fromEntries(
+      priorSnapshots.flatMap((s, idx) => (priorMarkdownList[idx] ? [[s.ref.accession, priorMarkdownList[idx]!]] : [])),
+    );
     const sandboxName = `filing:${spec.sessionId}`;
     const stub = env.SANDBOX!.get(env.SANDBOX!.idFromName(sandboxName)) as unknown as SandboxRpcStub;
     await stub.configureWebProxy(sandboxName, {
@@ -507,8 +519,10 @@ export async function filingLoader(spec: FilingSpec, env: AnalysisEnv): Promise<
       spec,
       profile,
       snapshot,
+      snapshotMarkdown,
       publicationBases,
       priorSnapshots,
+      priorMarkdowns,
       baseDocument: base?.document ?? null,
       getExecutor: () => exec,
       shadowReserve,

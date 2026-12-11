@@ -1,6 +1,5 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import * as cloudflareWorkers from "cloudflare:workers";
-import { DirectoryBackupGateway, Files } from "@cloudflare/sandbox";
 import { installPiTracer, type PiTracer } from "./ai/pi/tracing.ts";
 import { SpontraSandboxController, type SandboxContainerLike, type SandboxExecOptions, type SandboxWebGatewayProps, type SandboxWebPolicy } from "./ai/sandbox/index.ts";
 import { handleMapRead, readHomeDigest } from "./interface/index.ts";
@@ -14,7 +13,6 @@ import { createAdminSession } from "./api/admin/auth.ts";
  * `cloudflare:workers`. The entrypoints and Durable Objects that need that module live here; this is the file
  * Wrangler points `main` at. Every model run is a `TaskRunner` (durable-runs/), one Durable Object per run.
  */
-export { DirectoryBackupGateway };
 export { TaskRunner } from "./ai/durable-runs/runner.ts";
 
 /**
@@ -31,7 +29,6 @@ export class SpontraSandbox extends DurableObject<AnalysisEnv> {
       },
     },
     this.env,
-    (container) => new Files(container as unknown as ConstructorParameters<typeof Files>[0]),
   );
 
   configureWebProxy(sandboxName: string, policy: SandboxWebPolicy) {
@@ -44,6 +41,10 @@ export class SpontraSandbox extends DurableObject<AnalysisEnv> {
 
   writeSandboxFile(path: string, content: string | Uint8Array) {
     return this.controller.writeSandboxFile(path, content);
+  }
+
+  writeSandboxFiles(files: ReadonlyArray<{ path: string; content: string | Uint8Array }>) {
+    return this.controller.writeSandboxFiles(files);
   }
 
   readSandboxFile(path: string) {
@@ -60,6 +61,10 @@ export class SpontraSandbox extends DurableObject<AnalysisEnv> {
 
   existsSandbox(path: string) {
     return this.controller.existsSandbox(path);
+  }
+
+  getWebReads() {
+    return this.controller.getWebReads();
   }
 
   destroySandbox() {

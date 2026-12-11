@@ -35,6 +35,25 @@ export function filingOpening(filing: SecFiling, material: MaterialSnapshot, mod
       },
       mode,
       runtime: "bash",
+      ...(quarterBundle ? {
+        topic: {
+          topicId: quarterBundle.meta.topicId,
+          topicKind: quarterBundle.meta.topicKind,
+          artifactSubject: quarterBundle.meta.artifactSubject,
+          periodEnd: quarterBundle.meta.periodEnd,
+          companionFilings: quarterBundle.companionMaterials.map(m => ({
+            accession: m.accession,
+            dir: `/workspace/in/prior/${m.accession}/`,
+          })),
+          sources: quarterBundle.meta.sources.map(s => ({
+            sourceId: s.sourceId ?? s.accessionNumber,
+            form: s.form,
+            filingDate: s.filingDate,
+            disclosureKind: s.disclosureKind,
+          })),
+        },
+      } : {}),
+      ...(flow ? { releasePeriod: flow.releasePeriod } : {}),
       workspace: {
         contract: "/workspace/CONTRACT.md",
         inDir: "/workspace/in/filing/",

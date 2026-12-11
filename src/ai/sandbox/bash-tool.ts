@@ -9,10 +9,10 @@ import type {
 } from "./contract.ts";
 import { ensureWorkspaceReady, listOutFiles, syncOutToR2, WORKSPACE_LOGS, WORKSPACE_ROOT } from "./workspace.ts";
 
-export const DEFAULT_STDOUT_SPILL_CHARS = 8_192;
+export const DEFAULT_STDOUT_SPILL_CHARS = 20_000;
 export const DEFAULT_STDERR_SPILL_CHARS = 4_096;
-const HEAD_PREVIEW_CHARS = 3_000;
-const TAIL_PREVIEW_CHARS = 2_000;
+const HEAD_PREVIEW_CHARS = 10_000;
+const TAIL_PREVIEW_CHARS = 6_000;
 const DEFAULT_BASH_TIMEOUT_SEC = 60;
 const MAX_BASH_TIMEOUT_SEC = 300;
 
@@ -24,6 +24,7 @@ export const FREEHAND_RUNTIME_PROMPT = `You are an autonomous analytical agent r
 Every reply either calls the \`bash\` tool or ends your turn to submit your work for deterministic verification and review.
 
 Tool: \`bash\`.
+Call \`bash\` at most once per turn (chain shell steps with \`&&\` or one Python script).
 Use \`bash\` to inspect inputs, run Python scripts, compute metrics, write deliverables, and validate outputs. You can pass \`timeoutSec\` (5–300, default 60) for longer scripts.
 
 Workspace layout (\`/workspace\`):
@@ -33,6 +34,7 @@ Workspace layout (\`/workspace\`):
 - \`/workspace/.logs/\`: full logs for large command outputs automatically spilled here to preserve your context window.
 
 Read \`/workspace/CONTRACT.md\` first to see the exact deliverable schemas, data-provenance rules, and quality requirements for this task.
+Efficiency: batch multi-file exploration (manifest, \`facts.jsonl\` queries, CSV tables, multiple sections) into one Python script per \`bash\` call instead of many small \`head\`/\`sed\`/\`grep\` turns, and batch writing deliverables in 1–3 heredoc/Python turns.
 Before finishing, you may run \`python3 /workspace/check.py\` to catch structural, JSON, HTML, or provenance binding mistakes locally.
 To write multi-line scripts reliably, prefer heredocs (\`cat <<'EOF' > /workspace/out/calc.py\`).
 
@@ -71,7 +73,7 @@ export async function spillOversizedOutput(
   return {
     spilled: true,
     logPath,
-    content: `${head}\n\n... [${omitted} chars / ${lines} total lines spilled to ${logPath}; inspect with rg, head, or tail] ...\n\n${tail}`,
+    content: `${head}\n\n... [${omitted} chars / ${lines} total lines spilled to ${logPath}; inspect with grep, python3, head, or tail] ...\n\n${tail}`,
   };
 }
 

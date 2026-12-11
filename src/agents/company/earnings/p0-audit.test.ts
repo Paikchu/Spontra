@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { capAuditReasoningEffort } from "./semantic-contract.ts";
 import { computedDisplayIssue } from "../../../lib/computed-units.ts";
 
 test("computedDisplayIssue accepts tiny IEEE-754 floating-point noise while catching real numeric mismatches", () => {
@@ -45,4 +46,12 @@ test("prefix-stable audit payload key order places evidence before mutable repor
   const stage1Keys = Object.keys(stage1);
   assert.ok(stage1Keys.indexOf("evidence") < stage1Keys.indexOf("report"));
   assert.ok(stage1Keys.indexOf("alreadyVerifiedSentences") < stage1Keys.indexOf("report"));
+});
+
+test("capAuditReasoningEffort falls back to low when medium is unsupported (e.g. deepseek-flash)", () => {
+  assert.equal(capAuditReasoningEffort("high", ["low", "high", "max"]), "low");
+  assert.equal(capAuditReasoningEffort("max", ["low", "high", "max"]), "low");
+  assert.equal(capAuditReasoningEffort("high", ["low", "medium", "high"]), "medium");
+  assert.equal(capAuditReasoningEffort("low", ["low", "high", "max"]), "low");
+  assert.equal(capAuditReasoningEffort("off", ["low", "high", "max"]), "off");
 });

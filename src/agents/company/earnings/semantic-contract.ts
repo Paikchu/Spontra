@@ -1,5 +1,21 @@
 import { nodeText, parseHtml, type HtmlNode } from "../../../foundation/publishing/artifact-runtime/html.ts";
 import { blockText, type ComposerState } from "../../../foundation/publishing/artifact/document.ts";
+import type { ReasoningEffort } from "../../../ai/config.ts";
+
+/** Caps audit reasoning effort at medium (or low if medium is unsupported) to prevent runaway thinking-token spikes. */
+export function capAuditReasoningEffort(
+  effort: ReasoningEffort | "off",
+  supportedEfforts?: readonly ReasoningEffort[],
+): ReasoningEffort | "off" {
+  if (effort === "high" || effort === "xhigh" || effort === "max") {
+    if (supportedEfforts?.length && !supportedEfforts.includes("medium")) {
+      if (supportedEfforts.includes("low")) return "low";
+      if (supportedEfforts.includes("off")) return "off";
+    }
+    return "medium";
+  }
+  return effort;
+}
 
 export function filingReportSemantics(state: { composer: Pick<ComposerState, "blocks"> }) {
   return state.composer.blocks.map(block => {

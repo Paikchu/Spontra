@@ -11,7 +11,7 @@ import type { MaterialSnapshot } from "../../../foundation/filing-material/contr
 import { openComposer } from "../../../foundation/publishing/artifact/document.ts";
 import { SEC_DOMAIN } from "../../../foundation/sec-archive/sec-sources.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
-import { buildFilingWorkspaceSpec, runFilingBashSubmitGate, type FilingBashState } from "./bash-recipe.ts";
+import { buildFilingCheckScript, buildFilingWorkspaceSpec, filingBashRecipe, runFilingBashSubmitGate, type FilingBashState } from "./bash-recipe.ts";
 import { profileById } from "./profiles.ts";
 import type { FilingSpec } from "./recipe.ts";
 
@@ -161,7 +161,12 @@ function sampleSpec(snapshot: MaterialSnapshot): FilingSpec {
 }
 
 function makeTempFsExecutor(tmpRoot: string): SandboxExecutor {
-  const mapPath = (p: string) => (p.startsWith("/workspace/") ? path.join(tmpRoot, p.slice("/workspace/".length)) : p);
+  const mapPath = (p: string) =>
+    p === "/workspace"
+      ? tmpRoot
+      : p.startsWith("/workspace/")
+        ? path.join(tmpRoot, p.slice("/workspace/".length))
+        : p;
   return {
     async exec(argv) {
       const cmd = (argv[2] ?? argv[0] ?? "").replaceAll("/workspace/", `${tmpRoot}/`);
@@ -415,4 +420,394 @@ out = [{
   assert.equal(auditedCalls, 1);
   assert.equal(publishedCalls, 1);
   assert.equal(passState.composer.phase, "published");
+});
+
+test("filingBashRecipe hydrates companion materials, block provenance tags, chartRefs, and topic metadata", async (t) => {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "spontra-earnings-companion-"));
+  t.after(async () => {
+    await execFileAsync("/bin/bash", ["-lc", `chmod -R u+w "${tmpRoot}"`]).catch(() => undefined);
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  });
+
+  const primary = sampleSnapshot();
+  primary.ref = { ticker: "TEST", accession: "0009999999-26-000002", version: "1" };
+  primary.filing = {
+    ...primary.filing,
+    accession: "0009999999-26-000002",
+    form: "10-Q",
+    filedAt: "2026-05-10",
+  };
+
+  const companion = sampleSnapshot();
+  const cBlock0 = companion.blocks[0]!;
+  companion.blocks[0] = {
+    id: "b_companion_guidance",
+    documentId: cBlock0.documentId,
+    filename: cBlock0.filename,
+    sourceUrl: cBlock0.sourceUrl,
+    path: cBlock0.path,
+    locator: cBlock0.locator,
+    range: cBlock0.range,
+    kind: "paragraph",
+    tableId: null,
+    title: "Q2 Margin Guidance",
+    storage: "inline",
+    text: "Next-quarter gross margin guided to 71.5%.",
+  };
+
+  const spec: FilingSpec = {
+    ...sampleSpec(primary),
+    profile: "periodic",
+    artifactSubject: "earnings:2026-03-31",
+    quarterBundle: {
+      meta: {
+        topicId: "earnings:2026-03-31",
+        topicKind: "earnings",
+        status: "active",
+        version: 1,
+        artifactSubject: "earnings:2026-03-31",
+        periodEnd: "2026-03-31",
+        fiscalPeriod: null,
+        canonicalAccession: "0009999999-26-000002",
+        sources: [
+          { sourceId: primary.ref.accession, accessionNumber: primary.ref.accession, form: "10-Q", filingDate: "2026-05-10", disclosureKind: "periodic-report" },
+          { sourceId: companion.ref.accession, accessionNumber: companion.ref.accession, form: "8-K", filingDate: "2026-05-01", disclosureKind: "earnings-release" },
+        ],
+      },
+      priorArtifactSubject: companion.ref.accession,
+      priorVersion: 1,
+      incomingSourceIds: [primary.ref.accession],
+      companionMaterials: [companion.ref],
+    },
+  };
+
+  const built = buildFilingWorkspaceSpec({
+    spec,
+    profile: profileById("periodic"),
+    snapshot: primary,
+    priorSnapshots: [companion],
+  });
+  const exec = makeTempFsExecutor(tmpRoot);
+  await materializeWorkspace(exec, built.workspaceSpec);
+
+  const companionSection = await exec.readFile(`/workspace/in/prior/${companion.ref.accession}/sections/001-financial-statements.md`);
+  assert.match(companionSection, /\[source: b_companion_guidance\]/);
+  assert.ok(built.validSourceRefs.includes("b_companion_guidance"));
+
+  const recipe = filingBashRecipe({
+    env: {} as unknown as AnalysisEnv,
+    spec,
+    profile: profileById("periodic"),
+    snapshot: primary,
+    publicationBases: [],
+    priorSnapshots: [companion],
+    getExecutor: () => exec,
+  });
+  const opened = recipe.open(spec);
+  assert.equal(opened.periodic?.materials.length, 2);
+});
+
+test("buildFilingCheckScript catches invalid enums/HTML/values and passes 1-point outlook series + multiple unit", async (t) => {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "spontra-check-py-"));
+  t.after(async () => {
+    await execFileAsync("/bin/bash", ["-lc", `chmod -R u+w "${tmpRoot}"`]).catch(() => undefined);
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  });
+
+  const snapshot = sampleSnapshot();
+  const spec = sampleSpec(snapshot);
+  const built = buildFilingWorkspaceSpec({ spec, profile: profileById("current"), snapshot });
+  const exec = makeTempFsExecutor(tmpRoot);
+  await materializeWorkspace(exec, built.workspaceSpec);
+
+  await exec.writeFile(
+    "/workspace/out/calc.py",
+    `import json, os, pathlib
+lines = (pathlib.Path(os.environ["SPONTRA_IN_DIR"]) / "filing" / "facts.jsonl").read_text().strip().splitlines()
+facts = {json.loads(line)["ref"]: json.loads(line) for line in lines}
+rev_to_op = round(facts["f1"]["valueBase"] / facts["f2"]["valueBase"], 2)
+out = [
+  {
+    "id": "calc_rev_op_mult",
+    "label": "Revenue to Operating Income Multiple",
+    "codeSnippet": "round(f1 / f2, 2)",
+    "value": rev_to_op,
+    "unit": "multiple",
+    "inputs": [{"ref": "f1"}, {"ref": "f2"}]
+  },
+  {
+    "id": "calc_neg_pct",
+    "label": "Negative Delta",
+    "codeSnippet": "-80.74",
+    "value": -80.74,
+    "unit": "percent",
+    "inputs": [{"ref": "f1"}]
+  }
+]
+(pathlib.Path(os.environ["SPONTRA_OUT_DIR"]) / "computations.json").write_text(json.dumps(out))
+print("wrote 2 computations")
+`,
+  );
+  const calcRun = await exec.exec([
+    "/bin/bash",
+    "-lc",
+    "SPONTRA_IN_DIR=/workspace/in SPONTRA_OUT_DIR=/workspace/out python3 /workspace/out/calc.py",
+  ]);
+  assert.equal(calcRun.exitCode, 0);
+
+  await exec.writeFile(
+    "/workspace/out/charts/rev-outlook.json",
+    JSON.stringify({
+      id: "rev-outlook",
+      title: "Revenue & Outlook",
+      aspect: "wide",
+      span: "quarter",
+      mark: "bar",
+      series: [
+        {
+          id: "actual",
+          label: "Reported Revenue",
+          unit: "USD",
+          points: [
+            { end: "2025-12-31", value: 1_000_000_000 },
+            { end: "2026-03-31", value: 1_200_000_000 },
+          ],
+        },
+        {
+          id: "outlook",
+          label: "Guidance Midpoint",
+          unit: "USD",
+          points: [{ end: "2026-06-30", value: 1_300_000_000 }],
+        },
+      ],
+    }),
+  );
+
+  // Invalid meta enums + missing <h2> + computed value mismatch should all fail check.py
+  await exec.writeFile(
+    "/workspace/out/meta.json",
+    JSON.stringify({
+      title: "Q1 Summary",
+      category: "earnings",
+      reportCard: {
+        overallSignal: { direction: "up", strength: 2 },
+        highlights: [{ text: "Revenue hit $1.2B", sourceIds: ["f1"] }],
+      },
+      investmentChains: [
+        {
+          id: "chain-1",
+          priorAssumption: "Multiple 3x",
+          newEvidence: "Multiple reached 4x",
+          revisedAssumption: "Multiple 4x",
+          financialEffect: "+1x",
+          valuationEffect: "Neutral",
+          quantificationStatus: "partially quantified in filing",
+          sourceIds: ["f1"],
+          computationRefs: ["calc_rev_op_mult"],
+          missingInputs: [],
+          counterEvidence: "One quarter",
+          verification: "Check next quarter",
+          window: "1Q",
+        },
+      ],
+    }),
+  );
+  await exec.writeFile(
+    "/workspace/out/blocks/summary.html",
+    `<p>Multiple is <data value="99" data-ref="calc_rev_op_mult" data-origin="computed">4.0x</data> and drop is <data value="-80.74" data-ref="calc_neg_pct" data-origin="computed">80.7%</data>.</p><figure data-chart="rev-outlook"></figure>`,
+  );
+
+  const badCheck = await exec.exec([
+    "/bin/bash",
+    "-lc",
+    "SPONTRA_IN_DIR=/workspace/in SPONTRA_OUT_DIR=/workspace/out python3 /workspace/check.py",
+  ]);
+  assert.equal(badCheck.exitCode, 1);
+  assert.match(badCheck.stdout, /invalid category/);
+  assert.match(badCheck.stdout, /highlights\[0\]\.signal/);
+  assert.match(badCheck.stdout, /quantificationStatus/);
+  assert.match(badCheck.stdout, /<h2> heading/);
+  assert.match(badCheck.stdout, /differs from computations\.json/);
+  assert.match(badCheck.stdout, /shown '80\.7%' differs from computed -80\.74 percent/);
+
+  // Fix meta + block -> check.py and full submit gate (1-point outlook + multiple unit) pass
+  await exec.writeFile(
+    "/workspace/out/meta.json",
+    JSON.stringify({
+      title: "Q1 Summary",
+      category: "earnings_update",
+      reportCard: {
+        overallSignal: { direction: "up", strength: 2 },
+        highlights: [{ signal: "positive", text: "Revenue to EBIT multiple at 4.0x", sourceIds: ["f1", "f2"] }],
+      },
+      investmentChains: [
+        {
+          id: "chain-1",
+          priorAssumption: "Multiple 3x",
+          newEvidence: "Multiple reached 4x",
+          revisedAssumption: "Multiple 4x",
+          financialEffect: "+1x",
+          valuationEffect: "Neutral",
+          quantificationStatus: "quantifiable",
+          sourceIds: ["f1", "f2"],
+          computationRefs: ["calc_rev_op_mult"],
+          missingInputs: [],
+          counterEvidence: "One quarter",
+          verification: "Check next quarter",
+          window: "1Q",
+        },
+      ],
+    }),
+  );
+  await exec.writeFile(
+    "/workspace/out/blocks/summary.html",
+    `<h2>Q1 Revenue Reached $1.2B</h2><p>Revenue reached <data value="1200" data-ref="f1" data-origin="source">$1,200m</data> (<data value="4" data-ref="calc_rev_op_mult" data-origin="computed">4.0x</data> operating income).</p><figure data-chart="rev-outlook"></figure>`,
+  );
+
+  const goodCheck = await exec.exec([
+    "/bin/bash",
+    "-lc",
+    "SPONTRA_IN_DIR=/workspace/in SPONTRA_OUT_DIR=/workspace/out python3 /workspace/check.py",
+  ]);
+  assert.equal(goodCheck.exitCode, 0, goodCheck.stdout + goodCheck.stderr);
+
+  const scriptText = buildFilingCheckScript({ requiredBlocks: ["summary"], isEvolution: false, requireEarningsQuestions: false });
+  assert.match(scriptText, /earnings_update/);
+
+  const state: FilingBashState = {
+    operationId: spec.sessionId,
+    sandboxId: `filing:${spec.sessionId}`,
+    composer: openComposer({
+      kind: "filing-report",
+      ticker: spec.ticker,
+      subject: spec.filing.accessionNumber,
+      title: "TEST 8-K",
+      lang: "en",
+    }),
+    web: {},
+    sourceProvenance: built.sourceProvenance,
+    validSourceRefs: built.validSourceRefs,
+  };
+  let publishedOk = false;
+  const gateRes = await runFilingBashSubmitGate(state, exec, { supportsVision: false }, {
+    env: {} as unknown as AnalysisEnv,
+    spec,
+    profile: profileById("current"),
+    snapshot,
+    publicationBases: [],
+    compileCss: async () => "",
+    semanticAudit: async () => [],
+    saveDraft: async () => ({ version: 1, hash: "h-check", html: "<section/>" }),
+    renderReview: async () => null,
+    publish: async () => { publishedOk = true; },
+  });
+  assert.equal(gateRes.ok, true, JSON.stringify(gateRes));
+  assert.equal(publishedOk, true);
+  assert.ok(state.composer.charts["rev-outlook"]);
+});
+
+test("toLegacyComputed preserves narrative block refs and chained computation refs in state.periodic.computed.inputRefs", async (t) => {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "spontra-narrative-lineage-"));
+  t.after(async () => {
+    await execFileAsync("/bin/bash", ["-lc", `chmod -R u+w "${tmpRoot}"`]).catch(() => undefined);
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  });
+
+  const snapshot = sampleSnapshot();
+  const spec = sampleSpec(snapshot);
+  const built = buildFilingWorkspaceSpec({ spec, profile: profileById("current"), snapshot });
+  const exec = makeTempFsExecutor(tmpRoot);
+  await materializeWorkspace(exec, built.workspaceSpec);
+
+  await exec.writeFile(
+    "/workspace/out/calc.py",
+    `import json, os, pathlib
+out = [
+  {
+    "id": "calc_guide_gm_mid",
+    "label": "Guided gross margin midpoint",
+    "codeSnippet": "(71.0 + 72.0) / 2",
+    "value": 71.5,
+    "unit": "percent",
+    "inputs": [{"ref": "b1"}]
+  },
+  {
+    "id": "calc_guide_gm_drop_bps",
+    "label": "Gross margin stepdown bps",
+    "codeSnippet": "(calc_guide_gm_mid - 74.8) * 100",
+    "value": -330.0,
+    "unit": "bps",
+    "inputs": [{"ref": "calc_guide_gm_mid"}, {"ref": "b1"}]
+  }
+]
+(pathlib.Path(os.environ["SPONTRA_OUT_DIR"]) / "computations.json").write_text(json.dumps(out))
+`,
+  );
+  await exec.exec([
+    "/bin/bash",
+    "-lc",
+    "SPONTRA_IN_DIR=/workspace/in SPONTRA_OUT_DIR=/workspace/out python3 /workspace/out/calc.py",
+  ]);
+  await exec.writeFile(
+    "/workspace/out/meta.json",
+    JSON.stringify({
+      title: "Guided Margin Check",
+      category: "earnings_update",
+      investmentChains: [
+        {
+          id: "chain-gm",
+          priorAssumption: "74.8% margin",
+          newEvidence: "71.5% midpoint",
+          revisedAssumption: "Lower margin",
+          financialEffect: "-330 bps",
+          valuationEffect: "Lower gross profit",
+          quantificationStatus: "quantifiable",
+          sourceIds: ["b1"],
+          computationRefs: ["calc_guide_gm_mid", "calc_guide_gm_drop_bps"],
+          missingInputs: [],
+          counterEvidence: "Initial ramp",
+          verification: "Check next Q",
+          window: "1Q",
+        },
+      ],
+    }),
+  );
+  await exec.writeFile(
+    "/workspace/out/blocks/summary.html",
+    `<h2>Guidance Preserves Narrative Refs</h2><p>Midpoint is <data value="71.5" data-ref="calc_guide_gm_mid" data-origin="computed">71.5%</data> (<data value="-330" data-ref="calc_guide_gm_drop_bps" data-origin="computed">-330 bps</data>).</p>`,
+  );
+
+  const state: FilingBashState = {
+    operationId: spec.sessionId,
+    sandboxId: `filing:${spec.sessionId}`,
+    composer: openComposer({
+      kind: "filing-report",
+      ticker: spec.ticker,
+      subject: spec.filing.accessionNumber,
+      title: "TEST 8-K",
+      lang: "en",
+    }),
+    web: {},
+    sourceProvenance: built.sourceProvenance,
+    validSourceRefs: built.validSourceRefs,
+  };
+  let seenInputRefs: string[] = [];
+  const gateRes = await runFilingBashSubmitGate(state, exec, { supportsVision: false }, {
+    env: {} as unknown as AnalysisEnv,
+    spec,
+    profile: profileById("current"),
+    snapshot,
+    publicationBases: [],
+    compileCss: async () => "",
+    semanticAudit: async (s) => {
+      seenInputRefs = s.periodic?.computed.calc_guide_gm_drop_bps?.inputRefs ?? [];
+      return [];
+    },
+    saveDraft: async () => ({ version: 1, hash: "h-lin", html: "<section/>" }),
+    renderReview: async () => null,
+    publish: async () => {},
+  });
+  assert.equal(gateRes.ok, true, JSON.stringify(gateRes));
+  assert.deepEqual(state.periodic?.computed.calc_guide_gm_mid?.inputRefs, ["b1"]);
+  assert.deepEqual(seenInputRefs, ["calc_guide_gm_mid", "b1"]);
 });

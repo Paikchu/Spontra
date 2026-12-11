@@ -40,6 +40,20 @@ export type VisualScreenshot = {
   src: string;
   caption?: string;
 };
+export type BenchmarkRunStatus = "published" | "failed";
+export type BenchmarkRunTelemetry = {
+  turns: number;
+  maxTurns: number;
+  toolCalls?: number;
+  toolErrors?: number;
+  compactions?: number;
+  durationMs?: number;
+  inputTokens?: number;
+  cachedTokens?: number;
+  outputTokens?: number;
+  reasoningTokens?: number;
+  cacheHitRatePct?: number;
+};
 
 export type ContentReview = {
   veto: {
@@ -101,6 +115,11 @@ export type BenchmarkVersion = {
   artifactVersion?: number;
   artifactHash?: string;
   evalRound?: number;
+  runStatus?: BenchmarkRunStatus;
+  runId?: string;
+  failureStage?: string;
+  failureReason?: string;
+  telemetry?: BenchmarkRunTelemetry;
   rawArticle: { format: "markdown" | "html" | "text"; content: string };
   screenshots?: VisualScreenshot[];
   reviews?: BenchmarkJudgeReview[];
@@ -507,6 +526,9 @@ export function formatBenchmarkVersionLabel(
   siblings?: readonly BenchmarkVersion[],
   articleVersionFallback?: number | null,
 ): string {
+  if (version.runStatus === "failed") {
+    return `失败 #${version.versionNumber + 1}`;
+  }
   const mountedArticleVersion = version.artifactVersion ?? articleVersionFallback ?? null;
   if (mountedArticleVersion == null) {
     return `v${version.versionNumber}`;
@@ -560,6 +582,10 @@ export function filterBenchmarkVersionsForArticle(
   const MAX_GAP_MS = 24 * 60 * 60 * 1000;
 
   return sorted.filter(v => {
+    if (v.runStatus === "failed") {
+      const latestEdition = datedEditions.at(-1);
+      return !latestEdition || sameArticleRef(article, latestEdition.item);
+    }
     const bmHash = v.artifactHash?.trim() || null;
     if (bmHash) {
       return bmHash === article.hash || Boolean(article.sourceHash && bmHash === article.sourceHash);

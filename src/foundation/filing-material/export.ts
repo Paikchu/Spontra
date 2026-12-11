@@ -97,6 +97,39 @@ export function buildSourceProvenance(input: MaterialExportInput): Record<string
     };
   });
 
+  for (const table of snapshot.tables) {
+    if (!table.tableId || out[table.tableId]) continue;
+    out[table.tableId] = {
+      origin: "source",
+      ref: table.tableId,
+      label: table.title || table.tableId,
+      filingLabel,
+      statement: table.title || null,
+      period: table.reportDate || snapshot.filing.reportDate || null,
+      url: table.sourceUrl || snapshot.filing.documentUrl,
+      locator: table.anchor ? `#${table.anchor}` : null,
+    };
+  }
+
+  for (const block of snapshot.blocks) {
+    if (!block.id || out[block.id]) continue;
+    const table = block.tableId ? tableById.get(block.tableId) : undefined;
+    out[block.id] = {
+      origin: "source",
+      ref: block.id,
+      label: block.title || (block.path.length ? block.path.join(" > ") : block.id),
+      filingLabel,
+      statement: table?.title || block.path[0] || block.title || null,
+      period: snapshot.filing.reportDate || snapshot.filing.filedAt || null,
+      url: table?.sourceUrl || block.sourceUrl || snapshot.filing.documentUrl,
+      locator: table?.anchor
+        ? `#${table.anchor}`
+        : block.locator?.page !== null && block.locator?.page !== undefined
+          ? `p.${block.locator.page}`
+          : null,
+    };
+  }
+
   return out;
 }
 
@@ -209,7 +242,7 @@ export function exportMaterialWorkspaceFiles(
     });
   });
 
-  // 3. sections/*.md (group text blocks by documentId / top-level title)
+  // 3. sections/*.md (group text blocks by documentId / top-level title, tagging each block id for provenance citations)
   const sectionGroups = new Map<string, { title: string; parts: string[] }>();
   for (const block of snapshot.blocks) {
     const text = blockTextForExport(block, markdownText).trim();
@@ -223,7 +256,7 @@ export function exportMaterialWorkspaceFiles(
     }
     const subheading = block.path.slice(1).join(" > ") || (block.title && block.title !== heading ? block.title : "");
     if (subheading) group.parts.push(`\n## ${subheading}`);
-    group.parts.push(`\n${text}`);
+    group.parts.push(`\n[source: ${block.id}]\n${text}`);
   }
 
   const sectionIndex: Array<{ title: string; path: string }> = [];
@@ -260,10 +293,12 @@ export function exportMaterialWorkspaceFiles(
           tables: snapshot.tables.length,
           sections: sectionIndex.length,
           documents: snapshot.documents.length,
+          attachments: snapshot.attachments?.length ?? 0,
         },
         toc: snapshot.toc,
         tables: tableIndex,
         sections: sectionIndex,
+        ...(snapshot.attachments?.length ? { attachments: snapshot.attachments } : {}),
       },
       null,
       2,

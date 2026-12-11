@@ -21,10 +21,12 @@ export type SandboxExecResult = {
 export type SandboxExecutor = {
   exec(argv: string[], options?: SandboxExecOptions): Promise<SandboxExecResult>;
   writeFile(path: string, content: string | Uint8Array): Promise<void>;
+  writeFiles?(files: ReadonlyArray<{ path: string; content: string | Uint8Array }>): Promise<void>;
   readFile(path: string): Promise<string>;
   readBytes?(path: string): Promise<Uint8Array>;
   mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
   exists?(path: string): Promise<boolean>;
+  getWebReads?(): Promise<Record<string, string>>;
   destroy(): Promise<void>;
 };
 

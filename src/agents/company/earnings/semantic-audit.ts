@@ -6,12 +6,13 @@ import type { MaterialSnapshot } from "../../../foundation/filing-material/contr
 import type { ImpactCalculation } from "../valuation/price-impact-contract.ts";
 import type { FrozenCompanyResearch } from "../../market/shared/contract.ts";
 import { frozenPublicResearchSource, isPublicResearchSourceId } from "../../market/shared/index.ts";
-import { filingReportSemantics } from "./semantic-contract.ts";
+import { capAuditReasoningEffort, filingReportSemantics } from "./semantic-contract.ts";
 import { issueKey, sentencesOf, type ComposerState, type TrackedIssue } from "../../../foundation/publishing/artifact/document.ts";
 import { effectiveProviderFor, modelFor, reasoningFor, type ReasoningEffort } from "../../../ai/config.ts";
+import { resolveModelTarget } from "../../../ai/providers/index.ts";
 import { JudgeUnavailable } from "../../../foundation/publishing/artifact/openai.ts";
 import { recordCheck } from "../../../foundation/publishing/artifact/store.ts";
-import { readCachedAttachmentSource, readMaterialSnapshot } from "../../../foundation/filing-material";
+import { readCachedAttachmentSource, readMaterialSnapshot } from "../../../foundation/filing-material/index.ts";
 import { materialBlockId } from "../../../foundation/filing-material/read.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../operations.ts";
 import { sha256 } from "../../../lib/sha256.ts";
@@ -33,10 +34,7 @@ Verify each claim decisively once; keep internal reasoning concise and avoid cir
 A proposition or definite prediction presented as fact that the evidence does not establish is a failure: quote it, explain the missing basis, and suggest a supported qualification or deletion. Allow clearly labeled reasonable inferences with stated assumptions.
 Never accept an earlier review or numerical agreement as proof of semantic correctness. Never invent a replacement or a fact.`;
 
-/** Caps audit reasoning effort at medium to prevent runaway thinking-token spikes and timeouts. */
-export function capAuditReasoningEffort(effort: ReasoningEffort | "off"): ReasoningEffort | "off" {
-  return effort === "high" || effort === "xhigh" || effort === "max" ? "medium" : effort;
-}
+export { capAuditReasoningEffort };
 
 const GOVERNANCE_AUDIT_RULES = `Audit supplied investmentChains even if omitted from HTML: check sources, assumptions, financial bridge, valuation statement, quantificationStatus and missingInputs. A contract becoming cancellable is not evidence it was cancelled or removed from RPO; an unused prepayment does not automatically cut both revenue and OCF equally; insider sales are not issuer financing/dilution; static interest sensitivity is not a forward forecast without debt/hedge reconciliation (never subtract hedges twice).
 Audit reportCard when supplied: verify overallSignal (core operating direction and 1-3 strength, or neutral) and every highlights item (signal polarity risk/positive/negative/neutral, concise phrasing, verified figures). For miscalibrated overallSignal, report on the summary block quoting "overallSignal", cite contradicting sourceIds, and require updating via set_report_card. For unsupported/polarity-mismatched highlights, report on summary quoting exact text.
@@ -179,6 +177,9 @@ type PreparedAuditBase = {
   usedBy: Map<string, Set<string>>;
 };
 
+const computedInputRefs = (c?: { inputs: Record<string, number>; inputRefs?: string[] }): string[] =>
+  c?.inputRefs?.length ? c.inputRefs : Object.keys(c?.inputs ?? {});
+
 async function prepareAuditBase(
   deps: Pick<AuditDeps, "env" | "snapshot" | "required" | "publicResearch" | "expectations">,
   state: FilingAuditState,
@@ -197,7 +198,7 @@ async function prepareAuditBase(
     owners.add(block);
     usedBy.set(id, owners);
     reachable.add(id);
-    for (const input of Object.keys(state.periodic?.computed[id]?.inputs ?? {})) visit(input, block);
+    for (const input of computedInputRefs(state.periodic?.computed[id])) visit(input, block);
     for (const input of state.periodic?.impactComputations?.[id]?.provenance?.inputs ?? []) visit(input.sourceId, block);
   };
   for (const block of report) {
@@ -220,7 +221,7 @@ async function prepareAuditBase(
   const computations = [...reachable].sort().flatMap<SemanticComputation>(id => {
     const computed = state.periodic?.computed[id], impact = state.periodic?.impactComputations?.[id];
     const owners = [...usedBy.get(id) ?? []].sort();
-    if (computed) return [{ ...computed, inputRefs: Object.keys(computed.inputs), usedBy: owners, ...(computed.codeSnippet ? { codeSnippet: computed.codeSnippet } : {}), ...(computed.scriptPath ? { scriptPath: computed.scriptPath } : {}), impact: null }];
+    if (computed) return [{ ...computed, inputRefs: computedInputRefs(computed), usedBy: owners, ...(computed.codeSnippet ? { codeSnippet: computed.codeSnippet } : {}), ...(computed.scriptPath ? { scriptPath: computed.scriptPath } : {}), impact: null }];
     if (impact) return [{ id, label: `Investment impact ${id}`, formula: Object.values(impact.formulas).join("; "), inputs: {}, inputRefs: [...new Set(impact.provenance?.inputs.map(input => input.sourceId) ?? [])], usedBy: owners, impact }];
     return [];
   });
@@ -690,7 +691,9 @@ async function cachedStageAudit(params: {
   timeoutMs: number;
   maxTokens?: number;
 }): Promise<{ answer: AuditAnswer; digest: string; key: string; reused: boolean }> {
-  const effectiveReasoning = capAuditReasoningEffort(reasoningFor(params.env, "artifact-review"));
+  const providerId = effectiveProviderFor(params.env, "artifact-review");
+  const target = resolveModelTarget(params.env, params.model, { providerId });
+  const effectiveReasoning = capAuditReasoningEffort(reasoningFor(params.env, "artifact-review"), target.supportedEfforts);
   const policyHash = await sha256(`${params.system}\n${JSON.stringify(params.schema)}`);
   const requestHash = await sha256(JSON.stringify(params.payload));
   const digest = await sha256(JSON.stringify({ model: params.model, reasoning: effectiveReasoning, maxTokens: params.maxTokens ?? null, policyHash, requestHash, extra: params.digestInputs }));
@@ -714,7 +717,7 @@ async function cachedStageAudit(params: {
       params.model,
       params.timeoutMs,
       {
-        providerId: effectiveProviderFor(params.env, "artifact-review"),
+        providerId,
         reasoning: effectiveReasoning,
         ...(params.maxTokens ? { maxTokens: params.maxTokens } : {}),
         ticker: params.ticker,
@@ -762,7 +765,7 @@ function collectScopedIds(roots: readonly string[], state: FilingAuditState, fac
   const visit = (id: string) => {
     if (reachable.has(id)) return;
     reachable.add(id);
-    for (const input of Object.keys(state.periodic?.computed[id]?.inputs ?? {})) visit(input);
+    for (const input of computedInputRefs(state.periodic?.computed[id])) visit(input);
     for (const input of state.periodic?.impactComputations?.[id]?.provenance?.inputs ?? []) visit(input.sourceId);
   };
   for (const root of roots) visit(root);
@@ -807,7 +810,6 @@ export async function filingSemanticAudit(deps: AuditDeps, state: FilingAuditSta
         ...block.bindings.map(b => b.ref),
         ...block.charts.flatMap(id => state.periodic?.chartRefs?.[id] ?? []),
         ...ownedComputations,
-        ...(block.id === "summary" ? govRoots : []),
       ])];
       const { reachable, materialIds } = collectScopedIds(roots, state, base!.facts);
       const evidence = await scopedSemanticEvidence(deps.env, base!.snapshots, materialIds);
@@ -867,7 +869,7 @@ export async function filingSemanticAudit(deps: AuditDeps, state: FilingAuditSta
         model,
         runId: deps.runId,
         timeoutMs: 240_000,
-        maxTokens: 12_000,
+        maxTokens: 48_000,
       });
       const issues = collectSemanticIssues(res.answer, state, {
         report: [block],
@@ -1036,7 +1038,7 @@ export async function filingSemanticAudit(deps: AuditDeps, state: FilingAuditSta
         model,
         runId: deps.runId,
         timeoutMs: 240_000,
-        maxTokens: 14_000,
+        maxTokens: 32_000,
       });
       const issues = collectSemanticIssues(res.answer, state, {
         report: base!.report,
@@ -1124,7 +1126,7 @@ export async function filingSemanticAudit(deps: AuditDeps, state: FilingAuditSta
         model,
         runId: deps.runId,
         timeoutMs: 240_000,
-        maxTokens: 10_000,
+        maxTokens: 32_000,
       });
       const issues = collectSemanticIssues(res.answer, state, {
         report: base!.report,

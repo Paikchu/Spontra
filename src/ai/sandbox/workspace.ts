@@ -161,27 +161,49 @@ function resolveWorkspacePath(relOrAbs: string): string {
   return `${WORKSPACE_ROOT}/${relOrAbs.replace(/^\/+/, "")}`;
 }
 
+const MAX_BATCH_BYTES = 1_200_000;
+
 export async function materializeWorkspace(exec: SandboxExecutor, spec: SandboxWorkspaceSpec): Promise<void> {
-  await exec.mkdir(WORKSPACE_IN, { recursive: true });
-  await exec.mkdir(WORKSPACE_OUT, { recursive: true });
-  await exec.mkdir(WORKSPACE_REVIEW, { recursive: true });
-  await exec.mkdir(WORKSPACE_LOGS, { recursive: true });
+  await exec.exec([
+    "/bin/bash",
+    "-lc",
+    `mkdir -p "${WORKSPACE_IN}" "${WORKSPACE_OUT}" "${WORKSPACE_REVIEW}" "${WORKSPACE_LOGS}"`,
+  ]);
 
-  const dirs = new Set<string>();
-  for (const file of spec.files) {
-    dirs.add(parentDir(resolveWorkspacePath(file.path)));
-  }
-  for (const dir of dirs) {
-    await exec.mkdir(dir, { recursive: true });
+  const entries: Array<{ path: string; content: string }> = [
+    ...spec.files.map((file) => ({ path: resolveWorkspacePath(file.path), content: file.content })),
+    { path: `${WORKSPACE_ROOT}/CONTRACT.md`, content: spec.contractMarkdown },
+    { path: `${WORKSPACE_ROOT}/check.py`, content: spec.checkScript ?? DEFAULT_CHECK_SCRIPT },
+  ];
+
+  if (exec.writeFiles) {
+    let batch: Array<{ path: string; content: string }> = [];
+    let batchBytes = 0;
+    for (const entry of entries) {
+      if (batch.length && batchBytes + entry.content.length > MAX_BATCH_BYTES) {
+        await exec.writeFiles(batch);
+        batch = [];
+        batchBytes = 0;
+      }
+      batch.push(entry);
+      batchBytes += entry.content.length;
+    }
+    if (batch.length) {
+      await exec.writeFiles(batch);
+    }
+  } else {
+    const dirs = new Set<string>();
+    for (const file of entries) {
+      dirs.add(parentDir(file.path));
+    }
+    for (const dir of dirs) {
+      await exec.mkdir(dir, { recursive: true });
+    }
+    for (const file of entries) {
+      await exec.writeFile(file.path, file.content);
+    }
   }
 
-  for (const file of spec.files) {
-    const target = resolveWorkspacePath(file.path);
-    await exec.writeFile(target, file.content);
-  }
-
-  await exec.writeFile(`${WORKSPACE_ROOT}/CONTRACT.md`, spec.contractMarkdown);
-  await exec.writeFile(`${WORKSPACE_ROOT}/check.py`, spec.checkScript ?? DEFAULT_CHECK_SCRIPT);
   await exec.exec([
     "/bin/bash",
     "-lc",

@@ -125,7 +125,7 @@ function sampleSnapshot(): MaterialSnapshot {
 
 test("exportMaterialWorkspaceFiles builds deterministic filing workspace and SEC provenance records", () => {
   const exported = exportMaterialWorkspaceFiles(sampleSnapshot());
-  assert.deepEqual(exported.validSourceRefs, ["f1", "f2"]);
+  assert.deepEqual(exported.validSourceRefs, ["f1", "f2", "t1", "b1"]);
 
   const f1 = exported.sourceProvenance.f1!;
   assert.equal(f1.origin, "source");

@@ -53,7 +53,7 @@ export function arithmeticUnit(unit: string): { dimension: Dimension; scale: num
   const name = unit.toLowerCase().replace(/[\s_()]/g, "");
   const scale = (suffix = "") => /^(k|thousands?)$/.test(suffix) ? 1e3 : /^(m|mm|mn|millions?)$/.test(suffix) ? 1e6 : /^(b|bn|billions?)$/.test(suffix) ? 1e9 : 1;
   let dimension: Dimension, factor = 1;
-  if (["ratio", "pure", "number", "decimal", "fraction", "ratedecimal", "x"].includes(name)) dimension = {};
+  if (["ratio", "pure", "number", "decimal", "fraction", "ratedecimal", "x", "multiple", "multiples", "turns", "turn"].includes(name)) dimension = {};
   else if (["percent", "%", "ratepercent", "percentagepoints"].includes(name)) { dimension = {}; factor = 0.01; }
   else if (["bp", "bps", "basispoint", "basispoints"].includes(name)) { dimension = {}; factor = 0.0001; }
   else if (["days", "day", "years", "year"].includes(name)) dimension = { [name.startsWith("day") ? "days" : "years"]: 1 };

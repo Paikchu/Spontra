@@ -204,6 +204,17 @@ export async function handleReportAdminRequest(request: Request, env: AdminEnv, 
     if (!trackedTickersFor(env).includes(ticker)) return json({ error: "该公司未启用 AI 财报分析。" }, 403);
     const requestId = request.headers.get("idempotency-key") ?? "";
     if (!/^[a-f0-9-]{36}$/.test(requestId)) return json({ error: "操作标识无效。" }, 400);
+    if (Number(request.headers.get("content-length") ?? 0) > 4096) return json({ error: "Request too large" }, 413);
+    const rawBody = await request.text().catch(() => "");
+    let parsedBody: { runtimeMode?: unknown; mode?: unknown } = {};
+    if (rawBody.trim()) {
+      try { parsedBody = JSON.parse(rawBody) as { runtimeMode?: unknown; mode?: unknown }; }
+      catch { return json({ error: "请求格式无效。" }, 400); }
+    }
+    const runtimeMode = parsedBody.runtimeMode === "bash" || parsedBody.runtimeMode === "legacy" ? parsedBody.runtimeMode : undefined;
+    const requestedMode = parsedBody.mode === "evolve" || parsedBody.mode === "rewrite" || parsedBody.mode === "revise"
+      ? parsedBody.mode
+      : (action === "revise" ? "revise" : "rewrite");
     const workflowId = `filing-${ticker}-${accession}-${requestId}`;
     const jobId = `${ticker}:${accession}:${jobAnalysisVersionFor(filing.form)}:${workflowId}`;
     const existing = await env.DB.prepare("SELECT status FROM sec_analysis_jobs WHERE job_id = ?").bind(jobId).first<{ status: string }>();
@@ -216,7 +227,7 @@ export async function handleReportAdminRequest(request: Request, env: AdminEnv, 
       ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at
       WHERE sec_cache.fetched_at < ?`).bind(`admin:generate-lock:${ticker}:${accession}`, JSON.stringify({ workflowId }), new Date(now).toISOString(), new Date(now - 60_000).toISOString()).run();
     if (!lock.meta.changes) return json({ error: "这份报告正在提交生成任务，请稍后刷新。" }, 409);
-    try { await startFilingRuns(env as unknown as AnalysisEnv, ticker, { requestedBy: "manual", accession: accession, runId: workflowId, mode: action === "revise" ? "revise" : "rewrite" }); }
+    try { await startFilingRuns(env as unknown as AnalysisEnv, ticker, { requestedBy: "manual", accession: accession, runId: workflowId, mode: requestedMode, ...(runtimeMode ? { runtimeMode } : {}) }); }
     catch { await repository.upsertAnalysisJob({ jobId, ticker, accessionNumber: accession, analysisVersion: jobAnalysisVersionFor(filing.form), status: "failed", currentStage: "queued", attempt: 1, requestedBy: "manual", workflowInstanceId: workflowId, updatedAt: new Date(now).toISOString(), errorCode: "workflow_dispatch_failed", completedAt: new Date(now).toISOString() }); return json({ error: "生成任务未能提交，请稍后重试。" }, 503); }
     return json({ status: "queued", jobId: workflowId, ticker, accessionNumber: accession }, 202);
   } catch {

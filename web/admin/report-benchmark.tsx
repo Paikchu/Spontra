@@ -651,6 +651,7 @@ export function ReportBenchmark({
     return (
       <SelectItem key={v.versionId} value={v.versionId}>
         {versionLabel(v)}
+        {v.runStatus === "failed" ? " · 未发布" : ""}
         {v.isBaseline ? " · 基线" : ""}
         {` · ${fmtShortDateTime(v.createdAt)}`}
         {scores ? ` · ${scores}` : ""}
@@ -859,6 +860,38 @@ export function ReportBenchmark({
             </div>
 
             <div className="rb-goal-block">
+              {activeVersion.runStatus === "failed" && (
+                <div className="rb-failed-run-banner" role="status">
+                  <div className="rb-failed-run-head">
+                    <span className="ra-badge" data-status="failed">未发布 · 失败运行</span>
+                    {activeVersion.failureStage && <span className="ra-badge" data-status="caution">{activeVersion.failureStage}</span>}
+                    {activeVersion.runId && <code className="rb-failed-run-id ra-mono">{activeVersion.runId}</code>}
+                  </div>
+                  {activeVersion.failureReason && (
+                    <p className="rb-failed-run-reason">{activeVersion.failureReason}</p>
+                  )}
+                  {activeVersion.telemetry && (
+                    <div className="rb-failed-run-metrics tabular-nums">
+                      <span>轮次 {activeVersion.telemetry.turns}/{activeVersion.telemetry.maxTurns}</span>
+                      {activeVersion.telemetry.durationMs != null && (
+                        <span>耗时 {(activeVersion.telemetry.durationMs / 60_000).toFixed(1)}m</span>
+                      )}
+                      {activeVersion.telemetry.inputTokens != null && (
+                        <span>
+                          输入 {(activeVersion.telemetry.inputTokens / 1_000_000).toFixed(2)}M
+                          {activeVersion.telemetry.cacheHitRatePct != null ? ` (缓存 ${activeVersion.telemetry.cacheHitRatePct.toFixed(1)}%)` : ""}
+                        </span>
+                      )}
+                      {activeVersion.telemetry.outputTokens != null && (
+                        <span>输出 {Math.round(activeVersion.telemetry.outputTokens / 1000)}K</span>
+                      )}
+                      {activeVersion.telemetry.compactions != null && (
+                        <span>压缩 {activeVersion.telemetry.compactions} 次</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
               <p className="rb-goal-text">{activeVersion.goal}</p>
               {(activeVersion.gitCommit || activeVersion.generatorModel || (activeVersion.artifactVersion != null && activeVersion.artifactVersion !== articleContext?.version)) && (
                 <div className="rb-goal-provenance">
@@ -1245,9 +1278,10 @@ export function ReportBenchmark({
                               <button type="button" className="rb-history-select ra-mono" aria-pressed={v.versionId === activeVersion.versionId}>
                                 {versionLabel(v)}
                               </button>
-                              <span className="text-[11px] text-muted-foreground tabular-nums">
-                                {v.isBaseline ? "基线 · " : ""}{vReviews.length} 评
-                              </span>
+                              <div className="flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
+                                {v.runStatus === "failed" && <span className="ra-badge" data-status="failed">未发布</span>}
+                                <span>{v.isBaseline ? "基线 · " : ""}{vReviews.length} 评</span>
+                              </div>
                             </div>
                           </TableCell>
                           <TableCell>

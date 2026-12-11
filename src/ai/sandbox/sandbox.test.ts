@@ -15,6 +15,7 @@ import {
 } from "./bash-tool.ts";
 import type { SandboxBashToolState, SandboxExecutor, SandboxWebPolicy } from "./contract.ts";
 import { verifySandboxComputations } from "./reexec.ts";
+import { SpontraSandboxController, type SandboxContainerLike } from "./container.ts";
 import { emptySandboxWebState, handleSandboxWebProxy, isSecHost } from "./web-proxy.ts";
 
 const execFileAsync = promisify(execFile);
@@ -286,6 +287,7 @@ out = [
 ]
 out_path = pathlib.Path(os.environ["SPONTRA_OUT_DIR"]) / "computations.json"
 out_path.write_text(json.dumps(out))
+print("wrote 1 computations to", out_path)
 `;
 
   await fsExec.writeFile("/workspace/out/calc.py", validScript);
@@ -329,4 +331,91 @@ out_path.write_text(json.dumps(out))
   });
   assert.equal(badRefRes.ok, false);
   assert.match(badRefRes.errors[0] ?? "", /unknown or non-preceding input ref/i);
+});
+
+test("SpontraSandboxController uses entrypoint=['sleep','infinity'] and supports native exec batch writes and getWebReads", async () => {
+  const startCalls: Array<{ entrypoint?: string[]; enableInternet?: boolean }> = [];
+  const execCalls: string[][] = [];
+  const writtenStdin: string[] = [];
+  const meta = new Map<string, string>();
+  meta.set("web_state", JSON.stringify({
+    used: { searches: 1, webReads: 1 },
+    hits: [],
+    fetched: {
+      w123: {
+        id: "w123",
+        url: "https://example.com/news",
+        title: "Example News",
+        publishedAt: "2026-11-01",
+        text: "Supplier capacity expanded.",
+        sha256: "abc",
+      },
+    },
+  }));
+
+  const fakeContainer: SandboxContainerLike = {
+    running: false,
+    start(opts) {
+      startCalls.push(opts ?? {});
+      (this as { running: boolean }).running = true;
+    },
+    async setInactivityTimeout() {},
+    async interceptOutboundHttp() {},
+    async exec(cmd, opts) {
+      execCalls.push(cmd);
+      let chunks: Uint8Array[] = [];
+      const stdin = opts?.stdin === "pipe"
+        ? new WritableStream<Uint8Array>({
+            write(chunk) { chunks.push(chunk); },
+            close() { writtenStdin.push(Buffer.concat(chunks).toString("utf8")); },
+          })
+        : null;
+      return {
+        stdin,
+        async output() {
+          if (cmd[0] === "test") return { exitCode: 0, stdout: new Uint8Array(), stderr: new Uint8Array() };
+          if (cmd[0] === "python3" && cmd[1] === "-c" && cmd[2]?.includes("sys.stdout.buffer.write")) {
+            return { exitCode: 0, stdout: Buffer.from("hello file"), stderr: new Uint8Array() };
+          }
+          return { exitCode: 0, stdout: new Uint8Array(), stderr: new Uint8Array() };
+        },
+      };
+    },
+    async destroy() {},
+  };
+
+  const controller = new SpontraSandboxController(
+    {
+      storage: {
+        sql: {
+          exec(query: string, ...args: unknown[]) {
+            if (query.startsWith("INSERT")) meta.set(String(args[0]), String(args[1]));
+            if (query.startsWith("SELECT")) {
+              const v = meta.get(String(args[0]));
+              return { toArray: () => (v ? [{ v }] : []) };
+            }
+            return { toArray: () => [] };
+          },
+        } as unknown as SqlStorage,
+      },
+      container: fakeContainer,
+      exports: {},
+    },
+    {} as never,
+  );
+
+  await controller.writeSandboxFiles([
+    { path: "/workspace/in/a.txt", content: "alpha" },
+    { path: "/workspace/in/b.txt", content: "beta" },
+  ]);
+  assert.deepEqual(startCalls[0], { entrypoint: ["sleep", "infinity"], enableInternet: false });
+  assert.equal(writtenStdin.length, 1);
+  const decodedBatch = JSON.parse(writtenStdin[0]!) as Array<{ path: string; b64: string }>;
+  assert.equal(decodedBatch.length, 2);
+  assert.equal(Buffer.from(decodedBatch[0]!.b64, "base64").toString("utf8"), "alpha");
+
+  assert.equal(await controller.readSandboxFile("/workspace/in/a.txt"), "hello file");
+  assert.equal(await controller.existsSandbox("/workspace/in/a.txt"), true);
+  assert.deepEqual(await controller.getWebReads(), { w123: "Supplier capacity expanded." });
+  assert.ok(execCalls.some((c) => c[0] === "python3"));
 });

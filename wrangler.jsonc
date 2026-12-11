@@ -100,7 +100,7 @@
   "containers": [
     {
       "class_name": "SpontraSandbox",
-      "image": "./Dockerfile",
+      "image": "docker.io/library/python:3.12",
       "instance_type": "basic",
       "max_instances": 20
     }

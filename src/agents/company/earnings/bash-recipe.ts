@@ -133,8 +133,8 @@ const pointSeriesSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),
   unit: z.enum(["USD", "percent", "per_share", "shares", "ratio", "points"]),
-  currency: z.string().nullable(),
-  points: z.array(z.object({ end: z.string().min(1), label: z.string().optional(), value: z.number().finite() })).min(2),
+  currency: z.string().nullable().default(null),
+  points: z.array(z.object({ end: z.string().min(1), label: z.string().optional(), value: z.number().finite() })).min(1),
 });
 
 const chartSpecSchema = z.object({
@@ -144,6 +144,7 @@ const chartSpecSchema = z.object({
   span: z.enum(["quarter", "fiscal_year"]),
   mark: z.enum(["bar", "line", "stacked_bar", "waterfall", "diverging_bar"]),
   series: z.array(pointSeriesSchema).min(1),
+  sourceIds: z.array(z.string()).optional(),
 });
 
 function artifactSubjectOf(spec: Pick<FilingSpec, "artifactSubject" | "filing">) {
@@ -158,6 +159,8 @@ export function buildFilingContractMarkdown(options: {
   mode: string;
   requiredBlocks: readonly string[];
   hasPriorSnapshots: boolean;
+  priorAccessions?: ReadonlyArray<{ accession: string; form: string; filedAt: string }>;
+  topicId?: string;
   hasExternalSources: boolean;
   hasExpectations: boolean;
   hasPublicResearch: boolean;
@@ -165,34 +168,50 @@ export function buildFilingContractMarkdown(options: {
   releasePeriod?: string | null;
 }): string {
   const blockList = options.requiredBlocks.join(", ");
+  const companionSummary = options.priorAccessions?.length
+    ? `- \`/workspace/in/prior/<accession>/\`: companion filings (${options.priorAccessions.map(p => `${p.form} ${p.accession} (${p.filedAt})`).join(", ")}). Synthesize ALL companion disclosures (e.g. same-quarter 8-K earnings release, CFO commentary, guidance alongside the 10-Q) into ONE unified quarterly report; cite their \`factId\` / \`block.id\` refs normally.\n`
+    : options.hasPriorSnapshots
+      ? "- `/workspace/in/prior/<accession>/`: prior companion filings for QoQ/YoY comparison.\n"
+      : "";
   return `# Filing Analysis Deliverable Contract
 
-Target: \`${options.ticker}\` · \`${options.form}\` · Accession \`${options.accession}\` · Period End \`${options.reportDate || "N/A"}\` · Mode \`${options.mode}\`
+Target: \`${options.ticker}\` · \`${options.form}\` · Accession \`${options.accession}\` · Period End \`${options.reportDate || "N/A"}\` · Mode \`${options.mode}\`${options.topicId ? ` · Topic \`${options.topicId}\`` : ""}
 
 ## 1. Read-Only Inputs (\`/workspace/in/\`)
-- \`/workspace/in/filing/manifest.json\`: filing metadata, table of contents, table/section indexes.
-- \`/workspace/in/filing/facts.jsonl\`: normalized SEC facts with stable \`ref\`, \`value\`, \`unit\`, \`valueBase\`, \`baseUnit\`, \`shown\`, and SEC \`url\`.
-- \`/workspace/in/filing/sources.json\`: complete \`DataProvenanceSourceEntry\` lookup keyed by \`ref\`.
+- \`/workspace/in/filing/manifest.json\`: filing metadata, table of contents, table/section/attachment indexes.
+- \`/workspace/in/filing/facts.jsonl\`: normalized SEC facts with stable \`ref\` (\`factId\`), \`value\`, \`unit\`, \`valueBase\`, \`baseUnit\`, \`shown\`, and SEC \`url\`.
+- \`/workspace/in/filing/sources.json\`: complete \`DataProvenanceSourceEntry\` lookup keyed by \`ref\` (covers every \`factId\`, \`tableId\`, and narrative \`blockId\`).
 - \`/workspace/in/filing/tables/*.csv\` & \`*.meta.json\`: parsed financial tables.
-- \`/workspace/in/filing/sections/*.md\`: extracted filing narrative & footnotes.
-${options.hasPriorSnapshots ? "- `/workspace/in/prior/<accession>/`: prior companion filings for QoQ/YoY comparison.\n" : ""}${options.hasExternalSources ? "- `/workspace/in/sources/<sourceId>.md`: attached transcripts or external topic sources.\n" : ""}${options.hasExpectations ? "- `/workspace/in/expectations.json`: frozen consensus/guidance expectations.\n" : ""}${options.hasPublicResearch ? "- `/workspace/in/public-research.json`: frozen macro/industry/capital-flow context.\n" : ""}${options.hasPriorReport ? "- `/workspace/in/prior-report/document.json`: prior published report for evolution/revision.\n" : ""}
+- \`/workspace/in/filing/sections/*.md\`: extracted filing narrative & footnotes; each block starts with \`[source: <blockId>]\` so you can cite qualitative passages and non-XBRL figures cleanly.
+${companionSummary}${options.hasExternalSources ? "- `/workspace/in/sources/<sourceId>.md`: attached transcripts or external topic sources.\n" : ""}${options.hasExpectations ? "- `/workspace/in/expectations.json`: frozen consensus/guidance expectations (treat as read-only input; never mention internal words like 'frozen expectations' or 'workspace' in reader-facing prose).\n" : ""}${options.hasPublicResearch ? "- `/workspace/in/public-research.json`: frozen macro/industry/capital-flow context.\n" : ""}${options.hasPriorReport ? "- `/workspace/in/prior-report/document.json`: prior published report for evolution/revision.\n" : ""}
 ### Controlled Web Proxy (Supplemental Non-SEC Context Only)
 - Search: \`curl -sS "http://spontra.internal/web/search?q=..."\`
 - Read hit: \`curl -sS "http://spontra.internal/web/read?hit=h1"\`
 - SEC EDGAR domains are blocked on the proxy; read all SEC filings from \`/workspace/in/\`.
 
 ## 2. Required Outputs (\`/workspace/out/\`)
+- Put scratch scripts, raw dumps, and intermediate grep outputs in \`/tmp/\`, NEVER in \`/workspace/out/\` (keep \`/workspace/out/\` clean for final deliverables only).
+
 1. **Report HTML Blocks** (\`/workspace/out/blocks/<blockId>.html\`):
    - Required blocks: \`${blockList}\`.
-   - Every numerical figure MUST use \`<data>\` with BOTH \`data-ref\` and \`data-origin\`:
-     - Direct SEC fact or reported cell: \`<data value="1200" data-ref="f1" data-origin="source">$1,200m</data>\`
-     - Computed / derived ratio / QoQ / YoY delta: \`<data value="25" data-ref="calc_op_margin" data-origin="computed">25.0%</data>\`
+   - Every block HTML MUST open with a declarative \`<h2>...</h2>\` heading (\`<= 80\` chars). For \`summary.html\`, \`<h2>\` is the one-line report headline (aim for \`<= 12\` English words, no company name, filing type, or date), matching \`title\` in \`/workspace/out/meta.json\`. Keep \`<h3>\`/\`<h4>\` \`<= 80\` chars, tables \`<= 6\` columns, and \`<td>\` cells \`<= 220\` chars.
+   - Every numerical figure MUST use \`<data>\` with finite numeric \`value="..."\`, valid \`data-ref="..."\`, and \`data-origin\`:
+     - Direct SEC fact, table cell, or filing text passage: \`<data value="1200" data-ref="f..." data-origin="source">$1,200m</data>\` (\`data-ref\` MUST exist in \`sources.json\` / \`facts.jsonl\`).
+     - Computed ratio / QoQ / YoY delta / bridge / sensitivity: \`<data value="25" data-ref="calc_op_margin" data-origin="computed">25.0%</data>\` (ONLY reference IDs computed in \`/workspace/out/calc.py\` -> \`computations.json\`, and keep \`value\` matching \`computations.json\` \`value\`!).
+     - Display the exact signed single computed figure inside \`<data data-origin="computed">\` (never wrap a range like \`71.0%–72.0%\` or drop a minus sign on negative deltas like \`-80.7%\` / \`-$417M\`).
+   - Qualitative source links: \`<a data-source="b...">Note 10 Commitments</a>\` (MUST use a readable label, never an opaque hash or raw ref id).
+   - Never claim growth "accelerated" or "decelerated" without citing the prior period's growth rate, and clearly label any forecast/guidance point in charts as a guidance midpoint rather than a reported actual.
    - Forbidden tags: \`script\`, \`style\`, \`iframe\`, \`svg\`, \`img\`. Never write inline \`style="..."\` or \`aria-*\`.
-   - Structure cleanly using \`<dl data-pattern="metrics">\`, \`<div data-pattern="focus-grid">\`, tables, and \`<figure data-chart="<chartId>"></figure>\`.
+   - Institutional visual hierarchy (required for Visual QA pass):
+     - \`summary\`: open with declarative \`<h2>\`, 1 concise verdict \`<p>\`, a 4-item KPI strip \`<dl data-pattern="metrics">\`, and a 2-column \`<div data-pattern="focus-grid">\` contrasting what worked vs. risks/gaps.
+     - \`highlights\`: open with \`<h2>\`, include a clean period comparison \`<table>\` WITH an explicit YoY/QoQ change column (\`% \` or \`bps\`), plus 1–2 structured charts (\`<figure data-chart="<chartId>"></figure>\`, kept empty).
+     - \`overlooked\`: open with \`<h2>\`, group detailed footnotes/commitments/contingencies into an interactive accordion (\`<div data-slot="accordion" data-type="multiple" data-pattern="disclosure-list">\` with \`data-slot="accordion-item"\`, \`data-slot="accordion-trigger"\`, \`data-slot="accordion-content"\`).
+     - \`risks\`, \`versus-prior\`, \`what-to-watch\`: open with \`<h2>\`, concise buy-side prose; state undisclosed gaps honestly without meta/workspace jargon.
 
 2. **Deterministic Python Calculation Script & Ledger** (mandatory whenever any \`data-origin="computed"\` exists):
    - Write \`/workspace/out/calc.py\` using heredoc (\`cat <<'EOF' > /workspace/out/calc.py\`).
    - \`calc.py\` must read inputs strictly from \`os.environ["SPONTRA_IN_DIR"]\` (or \`/workspace/in\`), compute results deterministically (no network, no clock, no randomness), and write \`pathlib.Path(os.environ["SPONTRA_OUT_DIR"]) / "computations.json"\` (falling back to \`/workspace/out/computations.json\` when run directly).
+   - Accepted canonical \`unit\` strings: \`"percent"\`, \`"bps"\`, \`"ratio"\`, \`"x"\`, \`"multiple"\`, \`"days"\`, \`"years"\`, \`"USD"\`, \`"USD_millions"\`, \`"USD_billions"\`, \`"USD/share"\`, \`"shares"\`, \`"shares_millions"\` (or ISO 3-letter currency equivalents).
    - Schema of \`computations.json\` (JSON array):
      \`\`\`json
      [
@@ -206,18 +225,607 @@ ${options.hasPriorSnapshots ? "- `/workspace/in/prior/<accession>/`: prior compa
        }
      ]
      \`\`\`
+   - For percentage/margin/ratio computations with \`"unit": "percent"\`, \`"value"\` is percentage points (e.g. \`25.0\` for \`25.0%\`, \`value="25"\` in \`<data>\`).
    - Run \`SPONTRA_IN_DIR=/workspace/in SPONTRA_OUT_DIR=/workspace/out python3 /workspace/out/calc.py\` and verify exit code 0 before submitting.
 
 3. **Structured Charts (Optional)** (\`/workspace/out/charts/<chartId>.json\`):
-- Compute metrics with \`/workspace/out/calc.py\`; write structured charts (\`"span": "quarter" | "fiscal_year"\`, \`"aspect": "wide" | "square" | "tall"\`).
-     \`{ "id": "rev-trend", "title": "Quarterly Revenue", "aspect": "wide", "span": "quarter", "mark": "bar", "series": [{ "id": "rev", "label": "Revenue", "unit": "USD", "currency": "USD", "points": [{ "end": "2025-12-31", "value": 1000 }, { "end": "2026-03-31", "value": 1200 }] }] }\`
+   - Write structured chart specs (\`"span": "quarter" | "fiscal_year"\`, \`"aspect": "wide" | "square" | "tall"\`, \`"mark": "bar" | "line" | "stacked_bar" | "waterfall" | "diverging_bar"\`, optional \`"sourceIds": ["f1", ...]\`). Avoid repeating identical chart title inside text.
+   - All series in one chart must share the same \`unit\` (\`"USD" | "percent" | "per_share" | "shares" | "ratio" | "points"\`) and span \`2–16\` unique \`end\` periods across all series (a forecast/outlook series may have 1 point if historical series supply the remaining periods).
+   - Example: \`{ "id": "rev-trend", "title": "Quarterly Revenue", "aspect": "wide", "span": "quarter", "mark": "bar", "series": [{ "id": "rev", "label": "Revenue", "unit": "USD", "currency": "USD", "points": [{ "end": "2025-12-31", "value": 1000 }, { "end": "2026-03-31", "value": 1200 }] }] }\`
 
 4. **Report Metadata** (\`/workspace/out/meta.json\`):
-   - JSON object with \`title\`, optional \`category\`, \`reportCard\` (\`{ "overallSignal": { "direction": "up"|"down", "strength": 1|2|3 }, "highlights": [{ "signal": "positive"|"negative"|"risk"|"neutral", "text": "...", "sourceIds": ["f1"] }] }\`), and non-empty \`investmentChains\` array (\`{ id, priorAssumption, newEvidence, revisedAssumption, financialEffect, valuationEffect, quantificationStatus, sourceIds, computationRefs, missingInputs, counterEvidence, verification, window }\`).
-${options.releasePeriod ? `   - Include \`earningsQuestions\`: array of \`{ question, disclosure, source }\` referencing primary source ids.\n` : ""}${options.mode === "evolve" ? `   - If the new source requires no update to \`/workspace/in/prior-report/document.json\`, omit blocks and write \`{ "noRevision": { "reason": "...", "checkedSources": [...] } }\` in \`out/meta.json\`.\n` : ""}
-## 3. Preflight & Submission
-- Run \`python3 /workspace/check.py\` before finishing.
+   - JSON object with exact schema enums:
+     - \`title\`: concise headline string matching \`summary.html\` \`<h2>\`
+     - \`category\`: exact enum \`"earnings_update" | "guidance" | "m&a" | "executive" | "legal" | "other"\` (use \`"earnings_update"\` for quarterly earnings, NEVER \`"earnings"\`)
+     - \`reportCard\`: \`{ "overallSignal": { "direction": "up" | "down", "strength": 1 | 2 | 3 } | null, "highlights": [{ "signal": "positive" | "negative" | "risk" | "neutral", "text": "<= 120 chars", "sourceIds": ["f1"] }] }\` (2–4 highlights; every highlight MUST include \`signal\`)
+     - \`investmentChains\`: non-empty array of \`{ id, priorAssumption, newEvidence, revisedAssumption, financialEffect, valuationEffect, quantificationStatus, sourceIds, computationRefs, missingInputs, counterEvidence, verification, window }\`, where \`quantificationStatus\` MUST be the exact enum \`"quantifiable" | "sensitivity_only" | "not_quantifiable"\` (put caveats in \`missingInputs\`, NOT inside \`quantificationStatus\`).
+${options.releasePeriod ? `   - Include \`earningsQuestions\`: non-empty array of \`{ question, disclosure, source }\` referencing valid primary source ids.\n` : ""}${options.mode === "evolve" ? `   - If the new source requires no update to \`/workspace/in/prior-report/document.json\`, omit blocks and write \`{ "noRevision": { "reason": "...", "checkedSources": [...] } }\` in \`out/meta.json\`.\n` : ""}
+## 3. Execution Discipline & Preflight
+- **Batch reads & writes**: combine related inspection (\`manifest.json\`, \`facts.jsonl\` queries, CSV tables, narrative sections) into one Python script per \`bash\` turn rather than dozens of small \`head\`/\`sed\`/\`grep\` turns, and write \`calc.py\`, charts, \`meta.json\`, and HTML blocks in 1–3 batched turns.
+- Target finishing exploration + initial deliverables + \`python3 /workspace/check.py\` within **15–30 turns** so plenty of headroom remains for semantic-audit and visual-QA repairs (leave at least 15 turns unused).
+- Run \`python3 /workspace/check.py\` before finishing and fix any reported error until it prints \`check.py OK\`.
 - End your turn without calling \`bash\` to submit. All blocks, \`calc.py\` re-execution, semantic audit, and visual rendering QA run automatically; any failures are written to \`/workspace/review/issues.json\` for repair.
+`;
+}
+
+export function buildFilingCheckScript(options: {
+  requiredBlocks: readonly string[];
+  isEvolution: boolean;
+  requireEarningsQuestions: boolean;
+}): string {
+  return `#!/usr/bin/env python3
+import html.parser
+import json
+import math
+import os
+import pathlib
+import re
+import sys
+
+OUT = pathlib.Path(os.environ.get("SPONTRA_OUT_DIR", "/workspace/out"))
+IN = pathlib.Path(os.environ.get("SPONTRA_IN_DIR", "/workspace/in"))
+REQUIRED_BLOCKS = ${JSON.stringify([...options.requiredBlocks])}
+IS_EVOLUTION = ${options.isEvolution ? "True" : "False"}
+REQUIRE_EARNINGS_QUESTIONS = ${options.requireEarningsQuestions ? "True" : "False"}
+
+CATEGORIES = {"earnings_update", "guidance", "m&a", "executive", "legal", "other"}
+HIGHLIGHT_SIGNALS = {"positive", "negative", "risk", "neutral"}
+QUANT_STATUSES = {"quantifiable", "sensitivity_only", "not_quantifiable"}
+CHART_SPANS = {"quarter", "fiscal_year"}
+CHART_ASPECTS = {"wide", "square", "tall"}
+CHART_MARKS = {"bar", "line", "stacked_bar", "waterfall", "diverging_bar"}
+CHART_UNITS = {"USD", "percent", "per_share", "shares", "ratio", "points"}
+CURRENCIES = {
+    "USD", "EUR", "GBP", "JPY", "CNY", "HKD", "TWD", "KRW", "INR", "CAD", "AUD", "CHF", "SEK", "NOK", "DKK",
+    "BRL", "MXN", "SGD", "ILS", "ZAR", "RUB", "NZD", "PLN", "TRY", "IDR", "THB", "MYR", "PHP", "SAR", "AED",
+}
+SCALAR_UNITS = {
+    "ratio", "pure", "number", "decimal", "fraction", "ratedecimal", "x", "multiple", "multiples", "turns", "turn",
+    "percent", "%", "ratepercent", "percentagepoints",
+    "bp", "bps", "basispoint", "basispoints",
+    "days", "day", "years", "year",
+}
+
+
+def valid_unit(unit):
+    if not isinstance(unit, str) or not unit.strip():
+        return False
+    name = re.sub(r"[\\s_()]+", "", unit.lower())
+    if name in SCALAR_UNITS:
+        return True
+    if re.match(r"^shares?(k|thousands?|m|mm|mn|millions?|b|bn|billions?)?$", name):
+        return True
+    m = re.match(r"^([a-z]{3})(k|thousands?|m|mm|mn|millions?|b|bn|billions?)?(/shares?)?$", name)
+    return bool(m and m.group(1).upper() in CURRENCIES)
+
+
+def unit_dim_scale(unit):
+    name = re.sub(r"[\\s_()]+", "", unit.lower())
+    def mult(suf):
+        if not suf:
+            return 1.0
+        if re.match(r"^(k|thousands?)$", suf):
+            return 1e3
+        if re.match(r"^(m|mm|mn|millions?)$", suf):
+            return 1e6
+        if re.match(r"^(b|bn|billions?)$", suf):
+            return 1e9
+        return 1.0
+    if name in ("ratio", "pure", "number", "decimal", "fraction", "ratedecimal", "x", "multiple", "multiples", "turns", "turn"):
+        return ("ratio", 1.0)
+    if name in ("percent", "%", "ratepercent", "percentagepoints"):
+        return ("ratio", 0.01)
+    if name in ("bp", "bps", "basispoint", "basispoints"):
+        return ("ratio", 0.0001)
+    if name in ("day", "days", "year", "years"):
+        return ("days" if name.startswith("day") else "years", 1.0)
+    ms = re.match(r"^shares?(k|thousands?|m|mm|mn|millions?|b|bn|billions?)?$", name)
+    if ms:
+        return ("shares", mult(ms.group(1)))
+    mm = re.match(r"^([a-z]{3})(k|thousands?|m|mm|mn|millions?|b|bn|billions?)?(/shares?)?$", name)
+    if mm and mm.group(1).upper() in CURRENCIES:
+        dim = f"{mm.group(1).upper()}/shares" if mm.group(3) else mm.group(1).upper()
+        return (dim, mult(mm.group(2)))
+    return None
+
+
+def check_computed_display(comp, shown_text):
+    text = re.sub(r"\\s+", " ", shown_text or "").strip()
+    if not text:
+        return None
+    if re.search(r"\\d\\s*(?:[-\\u2013\\u2014]|to)\\s*(?:[$€£¥]?\\d)", text, re.I):
+        return f"displayed range {text!r} must be a single computed figure, not a range"
+    src_ds = unit_dim_scale(comp["unit"])
+    if not src_ds:
+        return None
+    src_dim, src_scale = src_ds
+    expected = float(comp["value"]) * src_scale
+    disp = re.sub(r"^(\\s*[$€£¥]?)\\(\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*\\)(?=\\s*(?:[a-z%]|$))", r"\\1-\\2", text, flags=re.I).replace("\\u2212", "-")
+    m = re.search(r"(-?\\d[\\d,]*(?:\\.\\d+)?)\\s*(trillions?|billions?|millions?|thousands?|bn|mn|mm|[mbk])?(?:\\b|(?=%))", disp, re.I)
+    if not m:
+        return None
+    suf = (m.group(2) or "").lower()
+    upper_tokens = re.findall(r"\\b[A-Z]{3}\\b", disp.upper())
+    explicit_curr = next((t for t in upper_tokens if t in CURRENCIES), None)
+    has_money = bool(explicit_curr or re.search(r"[$€£¥]|\\b(?:dollars?|euros?)\\b", disp, re.I))
+    has_pct = bool(re.search(r"%|\\bpercent\\b", disp, re.I))
+    has_shares = bool(re.search(r"\\bshares?\\b", disp, re.I))
+    has_per_share = bool(re.search(r"\\bper\\s+shares?\\b|/\\s*shares?\\b", disp, re.I))
+    if not (has_money or has_pct or has_shares or suf):
+        return None
+    mult = 1e12 if suf.startswith("t") else 1e9 if re.match(r"^(b|bn|billions?)$", suf) else 1e6 if re.match(r"^(m|mn|mm|millions?)$", suf) else 1e3 if re.match(r"^(k|thousands?)$", suf) else 1.0
+    curr_m = re.match(r"^([A-Z]{3})(?:/|$)", src_dim)
+    src_curr = curr_m.group(1) if curr_m else None
+    if has_money and not src_curr:
+        return "monetary display cannot cite a non-monetary computation"
+    if has_pct:
+        disp_unit = "percent"
+    elif has_money and (explicit_curr or src_curr):
+        disp_unit = f"{explicit_curr or src_curr}{'/shares' if has_per_share else ''}"
+    elif has_shares:
+        disp_unit = "shares"
+    else:
+        disp_unit = comp["unit"]
+    disp_ds = unit_dim_scale(disp_unit)
+    if not disp_ds:
+        return None
+    disp_dim, disp_scale = disp_ds
+    if disp_dim != src_dim:
+        return f"incompatible displayed unit in {shown_text!r} vs {comp['unit']}"
+    prefix = disp[:m.start()]
+    num_str = m.group(1)
+    neg = (not num_str.startswith("-")) and (bool(re.search(r"[-\\u2212]\\s*[$€£¥]\\s*$", prefix)) or (bool(re.match(r"^\\s*\\([^)]*$", prefix)) and disp.strip().endswith(")")))
+    shown_num = float(num_str.replace(",", "")) * mult * (-1.0 if neg else 1.0)
+    normalized = shown_num * disp_scale
+    decimals = len(num_str.split(".")[1]) if "." in num_str else 0
+    tol = max(abs(0.5 * (10.0 ** -decimals) * mult * disp_scale), abs(expected) * 1e-12)
+    if abs(normalized - expected) > tol:
+        return f"shown {shown_text!r} differs from computed {comp['value']} {comp['unit']}"
+    return None
+
+
+def load_valid_sources():
+    refs = set()
+    candidates = [IN / "filing" / "sources.json", *sorted((IN / "prior").glob("*/sources.json"))]
+    for p in candidates:
+        if not p.exists():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if isinstance(data, dict):
+            refs.update(str(k) for k in data.keys())
+        elif isinstance(data, list):
+            for entry in data:
+                if isinstance(entry, dict) and entry.get("ref"):
+                    refs.add(str(entry["ref"]))
+    sources_dir = IN / "sources"
+    if sources_dir.exists():
+        for p in sources_dir.glob("*.md"):
+            refs.add(p.stem)
+    return refs
+
+
+class BlockParser(html.parser.HTMLParser):
+    def __init__(self, path):
+        super().__init__(convert_charrefs=True)
+        self.path = path
+        self.errors = []
+        self.stack = []
+        self.void = {"br", "hr"}
+        self.forbidden = {"script", "style", "iframe", "object", "embed", "svg", "img"}
+        self.data_nodes = []
+        self.source_links = []
+        self.figures = []
+        self.h2_texts = []
+        self.subheadings = []
+        self.td_texts = []
+        self._capture = None
+        self._open_data = None
+        self._tr_cols = None
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if tag in self.forbidden:
+            self.errors.append(f"{self.path}: forbidden tag <{tag}>")
+        if "style" in attr_map:
+            self.errors.append(f"{self.path}: inline style attribute is not allowed on <{tag}>")
+        for k in attr_map:
+            if k.startswith("on") or k.startswith("aria-"):
+                self.errors.append(f"{self.path}: attribute {k} is not allowed on <{tag}>")
+        if tag == "data":
+            self._open_data = {"attrs": attr_map, "buf": []}
+        if tag == "a":
+            self._capture = {"kind": "a", "attrs": attr_map, "buf": []}
+        elif tag in ("h2", "h3", "h4"):
+            self._capture = {"kind": tag, "buf": []}
+        elif tag == "td":
+            self._capture = {"kind": "td", "buf": []}
+        elif tag == "figure" and "data-chart" in attr_map:
+            self._capture = {"kind": "figure", "attrs": attr_map, "buf": [], "has_child": False}
+        elif self._capture and self._capture["kind"] == "figure":
+            self._capture["has_child"] = True
+
+        if tag == "tr":
+            self._tr_cols = 0
+        elif tag in ("td", "th") and self._tr_cols is not None:
+            try:
+                span = int(attr_map.get("colspan") or "1")
+            except Exception:
+                span = 1
+            self._tr_cols += max(1, span)
+
+        if tag not in self.void:
+            self.stack.append(tag)
+
+    def handle_data(self, data):
+        if self._capture is not None:
+            self._capture["buf"].append(data)
+        if self._open_data is not None:
+            self._open_data["buf"].append(data)
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if tag in self.void:
+            return
+        if tag == "data" and self._open_data is not None:
+            dtext = re.sub(r"\\s+", " ", "".join(self._open_data["buf"])).strip()
+            self.data_nodes.append((self._open_data["attrs"], dtext))
+            self._open_data = None
+        if self._capture and self._capture["kind"] == tag:
+            text = re.sub(r"\\s+", " ", "".join(self._capture["buf"])).strip()
+            if tag == "a":
+                self.source_links.append((self._capture["attrs"], text))
+            elif tag == "h2":
+                self.h2_texts.append(text)
+            elif tag in ("h3", "h4"):
+                self.subheadings.append((tag, text))
+            elif tag == "td":
+                self.td_texts.append(text)
+            elif tag == "figure":
+                self.figures.append((self._capture["attrs"], bool(self._capture["has_child"] or text)))
+            self._capture = None
+        if tag == "tr" and self._tr_cols is not None:
+            if self._tr_cols > 6:
+                self.errors.append(f"{self.path}: table row has {self._tr_cols} columns (max 6)")
+            self._tr_cols = None
+        if not self.stack or self.stack[-1] != tag:
+            top = self.stack[-1] if self.stack else "EOF"
+            self.errors.append(f"{self.path}: mismatched closing </{tag}> (expected </{top}>)")
+            return
+        self.stack.pop()
+
+    def finish(self):
+        if self.stack:
+            self.errors.append(f"{self.path}: unclosed tag <{self.stack[-1]}>")
+        if not self.h2_texts:
+            self.errors.append(f"{self.path}: block must contain at least one <h2> heading (<= 80 chars)")
+        for h in self.h2_texts:
+            if len(h) > 80:
+                self.errors.append(f"{self.path}: <h2> is {len(h)} chars (max 80)")
+        for tag, h in self.subheadings:
+            if len(h) > 80:
+                self.errors.append(f"{self.path}: <{tag}> is {len(h)} chars (max 80)")
+        for td in self.td_texts:
+            if len(td) > 220:
+                self.errors.append(f"{self.path}: <td> cell has {len(td)} chars (max 220)")
+
+
+def main():
+    errors = []
+    warnings = []
+    if not OUT.exists():
+        print("check.py FAILED: /workspace/out does not exist yet")
+        return 1
+
+    valid_sources = load_valid_sources()
+
+    # Warn (non-blocking) if large non-standard scratch files sit directly in /workspace/out/
+    expected_top = {"meta.json", "calc.py", "computations.json", "blocks", "charts"}
+    for child in sorted(OUT.iterdir()):
+        if child.name not in expected_top and child.is_file() and child.stat().st_size > 100_000:
+            warnings.append(f"{child}: large scratch file ({child.stat().st_size} bytes) should be placed in /tmp/ rather than /workspace/out/")
+
+    # 1. Validate meta.json early for noRevision shortcut
+    meta_path = OUT / "meta.json"
+    meta = None
+    if not meta_path.exists():
+        errors.append(f"{meta_path}: missing required file")
+    else:
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            errors.append(f"{meta_path}: invalid JSON ({exc})")
+    if isinstance(meta, dict) and meta.get("noRevision") is not None:
+        nr = meta["noRevision"]
+        if not IS_EVOLUTION:
+            errors.append(f"{meta_path}: noRevision is only allowed in evolve mode")
+        elif not isinstance(nr, dict) or not isinstance(nr.get("reason"), str) or len(nr["reason"].strip()) < 15 or not isinstance(nr.get("checkedSources"), list) or not nr["checkedSources"]:
+            errors.append(f"{meta_path}: noRevision requires reason (>= 15 chars) and non-empty checkedSources")
+        if errors:
+            print("check.py FAILED:")
+            for e in errors[:40]:
+                print(f" - {e}")
+            return 1
+        print("check.py OK (noRevision verified)")
+        return 0
+
+    # 2. Validate computations.json
+    computations = {}
+    declared_so_far = set()
+    comp_path = OUT / "computations.json"
+    if comp_path.exists():
+        try:
+            data = json.loads(comp_path.read_text(encoding="utf-8"))
+            items = data if isinstance(data, list) else data.get("computations", []) if isinstance(data, dict) else None
+            if not isinstance(items, list):
+                errors.append(f"{comp_path}: must be a JSON array or {{'computations': [...]}}")
+            else:
+                for idx, item in enumerate(items):
+                    if not isinstance(item, dict):
+                        errors.append(f"{comp_path}[{idx}]: entry must be an object")
+                        continue
+                    cid = str(item.get("id", "")).strip()
+                    if not cid:
+                        errors.append(f"{comp_path}[{idx}]: missing id")
+                    elif cid in computations:
+                        errors.append(f"{comp_path}[{idx}] ({cid}): duplicate computation id")
+                    if not str(item.get("label", "")).strip():
+                        errors.append(f"{comp_path}[{idx}] ({cid}): missing label")
+                    if not str(item.get("codeSnippet", "")).strip():
+                        errors.append(f"{comp_path}[{idx}] ({cid}): missing codeSnippet")
+                    val = item.get("value")
+                    if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(val):
+                        errors.append(f"{comp_path}[{idx}] ({cid}): value must be a finite number")
+                    unit = item.get("unit")
+                    if not valid_unit(unit):
+                        errors.append(f"{comp_path}[{idx}] ({cid}): unsupported unit {unit!r}")
+                    inputs = item.get("inputs")
+                    if not isinstance(inputs, list) or not inputs:
+                        errors.append(f"{comp_path}[{idx}] ({cid}): inputs must be a non-empty list")
+                    else:
+                        for inp in inputs:
+                            ref = str(inp.get("ref", "")).strip() if isinstance(inp, dict) else ""
+                            if not ref:
+                                errors.append(f"{comp_path}[{idx}] ({cid}): input missing ref")
+                            elif valid_sources and ref not in valid_sources and ref not in declared_so_far:
+                                errors.append(f"{comp_path}[{idx}] ({cid}): unknown/non-preceding input ref {ref!r}")
+                    if cid:
+                        computations[cid] = item
+                        declared_so_far.add(cid)
+        except Exception as exc:
+            errors.append(f"{comp_path}: invalid JSON ({exc})")
+
+    # 3. Validate charts/*.json
+    chart_ids = set()
+    charts_dir = OUT / "charts"
+    if charts_dir.exists():
+        for cp in sorted(charts_dir.glob("*.json")):
+            try:
+                c = json.loads(cp.read_text(encoding="utf-8"))
+            except Exception as exc:
+                errors.append(f"{cp}: invalid JSON ({exc})")
+                continue
+            if not isinstance(c, dict):
+                errors.append(f"{cp}: must be a JSON object")
+                continue
+            cid = c.get("id")
+            if not isinstance(cid, str) or not cid.strip():
+                errors.append(f"{cp}: missing string id")
+            else:
+                chart_ids.add(cid)
+            if not isinstance(c.get("title"), str) or not c["title"].strip():
+                errors.append(f"{cp}: missing string title")
+            if c.get("span") not in CHART_SPANS:
+                errors.append(f"{cp}: span must be one of {sorted(CHART_SPANS)}, got {c.get('span')!r}")
+            if c.get("aspect") is not None and c.get("aspect") not in CHART_ASPECTS:
+                errors.append(f"{cp}: aspect must be one of {sorted(CHART_ASPECTS)}, got {c.get('aspect')!r}")
+            mark = c.get("mark")
+            if mark not in CHART_MARKS:
+                errors.append(f"{cp}: mark must be one of {sorted(CHART_MARKS)}, got {mark!r}")
+            series = c.get("series")
+            if not isinstance(series, list) or not series:
+                errors.append(f"{cp}: series must be a non-empty list")
+            else:
+                if mark in ("waterfall", "diverging_bar") and len(series) != 1:
+                    errors.append(f"{cp}: {mark} requires exactly 1 series")
+                if mark == "stacked_bar" and len(series) < 2:
+                    errors.append(f"{cp}: stacked_bar requires at least 2 series")
+                units_seen = set()
+                ends_seen = set()
+                for si, s in enumerate(series):
+                    if not isinstance(s, dict):
+                        errors.append(f"{cp}.series[{si}]: must be an object")
+                        continue
+                    for k in ("id", "label"):
+                        if not isinstance(s.get(k), str) or not s[k].strip():
+                            errors.append(f"{cp}.series[{si}]: missing {k}")
+                    su = s.get("unit")
+                    if su not in CHART_UNITS:
+                        errors.append(f"{cp}.series[{si}]: unit must be in {sorted(CHART_UNITS)}, got {su!r}")
+                    else:
+                        units_seen.add(su)
+                    if s.get("currency") is not None and not isinstance(s.get("currency"), str):
+                        errors.append(f"{cp}.series[{si}]: currency must be string or null")
+                    pts = s.get("points")
+                    if not isinstance(pts, list) or not pts:
+                        errors.append(f"{cp}.series[{si}]: points must be non-empty list")
+                    else:
+                        for pi, pt in enumerate(pts):
+                            if not isinstance(pt, dict) or not isinstance(pt.get("end"), str) or not pt["end"].strip():
+                                errors.append(f"{cp}.series[{si}].points[{pi}]: missing end")
+                            else:
+                                ends_seen.add(pt["end"])
+                            pv = pt.get("value") if isinstance(pt, dict) else None
+                            if not isinstance(pv, (int, float)) or isinstance(pv, bool) or not math.isfinite(pv):
+                                errors.append(f"{cp}.series[{si}].points[{pi}]: value must be finite number")
+                if len(units_seen) > 1:
+                    errors.append(f"{cp}: all series must share one unit, got {sorted(units_seen)}")
+                if len(ends_seen) < 2 or len(ends_seen) > 16:
+                    errors.append(f"{cp}: chart must span 2..16 unique end periods, got {len(ends_seen)}")
+            sids = c.get("sourceIds")
+            if sids is not None:
+                if not isinstance(sids, list) or not all(isinstance(x, str) for x in sids):
+                    errors.append(f"{cp}: sourceIds must be string list")
+                elif valid_sources:
+                    for x in sids:
+                        if x not in valid_sources and x not in computations:
+                            errors.append(f"{cp}: unknown sourceId {x!r}")
+
+    # 4. Validate meta.json full filing schema
+    if isinstance(meta, dict):
+        if meta.get("title") is not None and (not isinstance(meta["title"], str) or not meta["title"].strip()):
+            errors.append(f"{meta_path}: title must be non-empty string")
+        if meta.get("category") is not None and meta["category"] not in CATEGORIES:
+            errors.append(f"{meta_path}: invalid category {meta['category']!r}; allowed: {sorted(CATEGORIES)}")
+        rc = meta.get("reportCard")
+        if rc is not None:
+            if not isinstance(rc, dict):
+                errors.append(f"{meta_path}: reportCard must be an object")
+            else:
+                sig = rc.get("overallSignal")
+                if sig is not None:
+                    if not isinstance(sig, dict) or sig.get("direction") not in ("up", "down") or sig.get("strength") not in (1, 2, 3) or isinstance(sig.get("strength"), bool):
+                        errors.append(f"{meta_path}: reportCard.overallSignal must be {{direction: 'up'|'down', strength: 1|2|3}} or null")
+                hls = rc.get("highlights", [])
+                if not isinstance(hls, list):
+                    errors.append(f"{meta_path}: reportCard.highlights must be a list")
+                else:
+                    for hi, h in enumerate(hls):
+                        if not isinstance(h, dict):
+                            errors.append(f"{meta_path}: reportCard.highlights[{hi}] must be an object")
+                            continue
+                        if h.get("signal") not in HIGHLIGHT_SIGNALS:
+                            errors.append(f"{meta_path}: reportCard.highlights[{hi}].signal must be one of {sorted(HIGHLIGHT_SIGNALS)}, got {h.get('signal')!r}")
+                        if not isinstance(h.get("text"), str) or not h["text"].strip():
+                            errors.append(f"{meta_path}: reportCard.highlights[{hi}].text must be non-empty string")
+                        if h.get("sourceIds") is not None:
+                            if not isinstance(h["sourceIds"], list) or not all(isinstance(x, str) for x in h["sourceIds"]):
+                                errors.append(f"{meta_path}: reportCard.highlights[{hi}].sourceIds must be string list")
+                            elif valid_sources:
+                                for x in h["sourceIds"]:
+                                    if x not in valid_sources and x not in computations:
+                                        errors.append(f"{meta_path}: reportCard.highlights[{hi}] unknown sourceId {x!r}")
+        chains = meta.get("investmentChains")
+        if not isinstance(chains, list) or not chains:
+            errors.append(f"{meta_path}: investmentChains must be a non-empty list")
+        else:
+            req_non_empty = ("id", "priorAssumption", "newEvidence", "revisedAssumption", "financialEffect", "valuationEffect")
+            req_str = ("counterEvidence", "verification", "window")
+            for ci, ch in enumerate(chains):
+                if not isinstance(ch, dict):
+                    errors.append(f"{meta_path}: investmentChains[{ci}] must be an object")
+                    continue
+                for k in req_non_empty:
+                    if not isinstance(ch.get(k), str) or not ch[k].strip():
+                        errors.append(f"{meta_path}: investmentChains[{ci}].{k} must be non-empty string")
+                for k in req_str:
+                    if not isinstance(ch.get(k), str):
+                        errors.append(f"{meta_path}: investmentChains[{ci}].{k} must be string")
+                if ch.get("quantificationStatus") not in QUANT_STATUSES:
+                    errors.append(f"{meta_path}: investmentChains[{ci}].quantificationStatus must be one of {sorted(QUANT_STATUSES)}, got {ch.get('quantificationStatus')!r}")
+                for lk in ("sourceIds", "computationRefs", "missingInputs"):
+                    if not isinstance(ch.get(lk), list) or not all(isinstance(x, str) for x in ch[lk]):
+                        errors.append(f"{meta_path}: investmentChains[{ci}].{lk} must be a list of strings")
+                if isinstance(ch.get("sourceIds"), list) and valid_sources:
+                    for x in ch["sourceIds"]:
+                        if x not in valid_sources and x not in computations:
+                            errors.append(f"{meta_path}: investmentChains[{ci}] unknown sourceId {x!r}")
+                if isinstance(ch.get("computationRefs"), list):
+                    for x in ch["computationRefs"]:
+                        if x not in computations:
+                            errors.append(f"{meta_path}: investmentChains[{ci}] computationRef {x!r} missing in computations.json")
+        eqs = meta.get("earningsQuestions")
+        if REQUIRE_EARNINGS_QUESTIONS and (not isinstance(eqs, list) or not eqs):
+            errors.append(f"{meta_path}: earningsQuestions must be non-empty list for this release period")
+        if isinstance(eqs, list):
+            for qi, q in enumerate(eqs):
+                if not isinstance(q, dict) or not all(isinstance(q.get(k), str) and q[k].strip() for k in ("question", "disclosure", "source")):
+                    errors.append(f"{meta_path}: earningsQuestions[{qi}] needs question, disclosure, source")
+                elif valid_sources and q["source"] not in valid_sources:
+                    errors.append(f"{meta_path}: earningsQuestions[{qi}] unknown source {q['source']!r}")
+
+    # 5. Validate required HTML blocks
+    blocks_dir = OUT / "blocks"
+    used_computed = False
+    for bid in REQUIRED_BLOCKS:
+        html_file = blocks_dir / f"{bid}.html"
+        if not html_file.exists():
+            errors.append(f"{html_file}: missing required block HTML")
+            continue
+        raw = html_file.read_text(encoding="utf-8").strip()
+        if not raw:
+            errors.append(f"{html_file}: required block HTML is empty")
+            continue
+        parser = BlockParser(str(html_file))
+        parser.feed(raw)
+        parser.close()
+        parser.finish()
+        errors.extend(parser.errors)
+        for attrs, dtext in parser.data_nodes:
+            raw_val = attrs.get("value", "")
+            ref = attrs.get("data-ref", "").strip()
+            origin = attrs.get("data-origin", "").strip()
+            try:
+                val = float(raw_val)
+                if not math.isfinite(val):
+                    raise ValueError("non-finite")
+            except Exception:
+                errors.append(f"{html_file}: <data> requires finite numeric value=..., got {raw_val!r}")
+                val = None
+            if not ref:
+                errors.append(f"{html_file}: <data> requires non-empty data-ref")
+            if origin not in ("source", "computed"):
+                errors.append(f"{html_file}: <data data-ref={ref!r}> requires data-origin='source' or 'computed'")
+            elif origin == "computed":
+                used_computed = True
+                if ref not in computations:
+                    errors.append(f"{html_file}: computed <data data-ref={ref!r}> missing in out/computations.json")
+                elif val is not None:
+                    cv = float(computations[ref]["value"])
+                    if abs(val - cv) > max(1e-6, abs(cv) * 1e-6):
+                        errors.append(f"{html_file}: computed <data data-ref={ref!r} value={val}> differs from computations.json ({cv})")
+                    else:
+                        disp_err = check_computed_display(computations[ref], dtext)
+                        if disp_err:
+                            errors.append(f"{html_file}: computed <data data-ref={ref!r}>: {disp_err}")
+            elif origin == "source" and valid_sources and ref and ref not in valid_sources:
+                errors.append(f"{html_file}: source <data data-ref={ref!r}> not found in /workspace/in/**/sources.json")
+        for attrs, text in parser.source_links:
+            sref = attrs.get("data-source", "").strip()
+            if not sref:
+                errors.append(f"{html_file}: <a> requires data-source=...")
+            else:
+                if valid_sources and sref not in valid_sources:
+                    errors.append(f"{html_file}: <a data-source={sref!r}> not found in /workspace/in/**/sources.json")
+                if not text or text == sref or (len(sref) >= 8 and sref in text):
+                    errors.append(f"{html_file}: <a data-source={sref!r}> must have a readable filing label, not raw ref id")
+        for attrs, has_inner in parser.figures:
+            cid = attrs.get("data-chart", "").strip()
+            if cid not in chart_ids:
+                errors.append(f"{html_file}: <figure data-chart={cid!r}> missing compiled /workspace/out/charts/{cid}.json")
+            if has_inner:
+                errors.append(f"{html_file}: <figure data-chart={cid!r}> must stay empty")
+
+    if used_computed and not (OUT / "calc.py").exists():
+        errors.append(f"{OUT / 'calc.py'}: required whenever computed <data> figures are cited")
+
+    for w in warnings:
+        print(f"WARNING: {w}")
+
+    if errors:
+        print("check.py FAILED:")
+        for e in errors[:40]:
+            print(f" - {e}")
+        return 1
+    print(f"check.py OK ({len(REQUIRED_BLOCKS)} blocks, {len(computations)} computation(s), {len(chart_ids)} chart(s) validated)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
 `;
 }
 
@@ -225,7 +833,9 @@ export function buildFilingWorkspaceSpec(deps: {
   spec: FilingSpec;
   profile: FilingProfile;
   snapshot: MaterialSnapshot;
+  snapshotMarkdown?: string;
   priorSnapshots?: readonly MaterialSnapshot[];
+  priorMarkdowns?: Readonly<Record<string, string>>;
   externalSources?: ReadonlyArray<TopicSourceInput>;
   baseDocument?: ArtifactDocument | null;
 }): {
@@ -235,7 +845,10 @@ export function buildFilingWorkspaceSpec(deps: {
 } {
   const { spec, profile, snapshot } = deps;
   const isEvolution = spec.mode === "evolve" && Boolean(deps.baseDocument);
-  const primaryExport = exportMaterialWorkspaceFiles(snapshot, { prefix: "/workspace/in/filing" });
+  const primaryExport = exportMaterialWorkspaceFiles(
+    deps.snapshotMarkdown ? { snapshot, markdownText: deps.snapshotMarkdown } : snapshot,
+    { prefix: "/workspace/in/filing" },
+  );
   const sourceProvenance: Record<string, DataProvenanceSourceEntry> = { ...primaryExport.sourceProvenance };
   const validSourceSet = new Set<string>(primaryExport.validSourceRefs);
   const files: SandboxWorkspaceFile[] = [...primaryExport.files];
@@ -243,7 +856,11 @@ export function buildFilingWorkspaceSpec(deps: {
   const priors = deps.priorSnapshots ?? [];
   for (const prior of priors) {
     const safeAcc = prior.ref.accession.replace(/[^A-Za-z0-9._-]/g, "_");
-    const priorExport = exportMaterialWorkspaceFiles(prior, { prefix: `/workspace/in/prior/${safeAcc}` });
+    const priorMd = deps.priorMarkdowns?.[prior.ref.accession];
+    const priorExport = exportMaterialWorkspaceFiles(
+      priorMd ? { snapshot: prior, markdownText: priorMd } : prior,
+      { prefix: `/workspace/in/prior/${safeAcc}` },
+    );
     files.push(...priorExport.files);
     for (const [ref, entry] of Object.entries(priorExport.sourceProvenance)) {
       if (!sourceProvenance[ref]) sourceProvenance[ref] = entry;
@@ -300,11 +917,18 @@ export function buildFilingWorkspaceSpec(deps: {
     mode: isEvolution ? "evolve" : spec.mode ?? "rewrite",
     requiredBlocks,
     hasPriorSnapshots: priors.length > 0,
+    priorAccessions: priors.map(p => ({ accession: p.filing.accession, form: p.filing.form, filedAt: p.filing.filedAt })),
+    topicId: spec.quarterBundle?.meta.topicId,
     hasExternalSources: externals.length > 0,
     hasExpectations: Boolean(spec.expectations),
     hasPublicResearch: Boolean(spec.publicResearch),
     hasPriorReport: Boolean(deps.baseDocument),
     releasePeriod: spec.copyFlow?.releasePeriod,
+  });
+  const checkScript = buildFilingCheckScript({
+    requiredBlocks,
+    isEvolution,
+    requireEarningsQuestions: Boolean(spec.copyFlow?.releasePeriod),
   });
 
   return {
@@ -312,6 +936,7 @@ export function buildFilingWorkspaceSpec(deps: {
       operationId: spec.sessionId,
       kind: `filing.${profile.id}.bash.v1`,
       contractMarkdown,
+      checkScript,
       files,
     },
     sourceProvenance,
@@ -386,10 +1011,11 @@ function buildComputedProvenanceEntry(
 function toLegacyComputed(
   rec: SandboxComputationRecord,
   sourceProvenance: Record<string, DataProvenanceSourceEntry>,
+  verifiedComputations: Record<string, SandboxComputationRecord> = {},
 ): Computed {
   const inputs: Record<string, number> = {};
   for (const inp of rec.inputs) {
-    const num = inp.valueBase ?? sourceProvenance[inp.ref]?.valueBase;
+    const num = inp.valueBase ?? sourceProvenance[inp.ref]?.valueBase ?? verifiedComputations[inp.ref]?.value;
     if (typeof num === "number" && Number.isFinite(num)) inputs[inp.ref] = num;
   }
   return {
@@ -397,6 +1023,7 @@ function toLegacyComputed(
     label: rec.label,
     formula: rec.codeSnippet,
     inputs,
+    inputRefs: [...new Set(rec.inputs.map((inp) => inp.ref))],
     value: rec.value,
     unit: rec.unit,
     codeSnippet: rec.codeSnippet,
@@ -416,7 +1043,7 @@ async function rejectWithReviewIssues(
   const bulletList = errors.slice(0, 12).map((e) => `- ${e}`).join("\n");
   return {
     ok: false,
-    feedback: `Submit gate failed at [${stage}] (details saved to ${REVIEW_ISSUES_PATH}):\n${bulletList}\nFix every issue in /workspace/out/, re-run calc.py and /workspace/check.py, and end your turn to resubmit.`,
+    feedback: `Submit gate failed at [${stage}] (details saved to ${REVIEW_ISSUES_PATH}):\n${bulletList}\nOnly modify the specific files/blocks cited above; leave already-passing blocks untouched so cached audits are reused. Re-run calc.py and /workspace/check.py, then end your turn to resubmit.`,
     ...(images?.length ? { images } : {}),
   };
 }
@@ -520,6 +1147,8 @@ export async function runFilingBashSubmitGate(
   ]);
   const chartFiles = listRes.exitCode === 0 ? listRes.stdout.split("\n").map((s) => s.trim()).filter(Boolean) : [];
   state.composer.charts = {};
+  const periodic = (state.periodic ??= emptyPeriodic());
+  periodic.chartRefs ??= {};
   const chartErrors: string[] = [];
   for (const chartPath of chartFiles) {
     try {
@@ -553,11 +1182,49 @@ export async function runFilingBashSubmitGate(
         ),
         compiled: compiled.chart,
       };
+      if (parsedChart.sourceIds?.length) {
+        periodic.chartRefs[parsedChart.id] = parsedChart.sourceIds;
+      }
     } catch (err) {
       chartErrors.push(`${chartPath}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   if (chartErrors.length) return rejectWithReviewIssues(exec, "charts", chartErrors);
+
+  // Validate all metadata & chart source/computation references before running semantic audit
+  const metaRefErrors: string[] = [];
+  for (const chain of metaParsed.investmentChains) {
+    for (const ref of chain.sourceIds) {
+      if (!validSourceSet.has(ref) && !reexec.verified[ref]) {
+        metaRefErrors.push(`investmentChain "${chain.id}": unknown sourceId "${ref}"`);
+      }
+    }
+    for (const cid of chain.computationRefs) {
+      if (!reexec.verified[cid]) {
+        metaRefErrors.push(`investmentChain "${chain.id}": computationRef "${cid}" missing in verified computations`);
+      }
+    }
+  }
+  for (const [idx, hl] of (metaParsed.reportCard?.highlights ?? []).entries()) {
+    for (const ref of hl.sourceIds ?? []) {
+      if (!validSourceSet.has(ref) && !reexec.verified[ref]) {
+        metaRefErrors.push(`reportCard.highlights[${idx}]: unknown sourceId "${ref}"`);
+      }
+    }
+  }
+  for (const [idx, eq] of (metaParsed.earningsQuestions ?? []).entries()) {
+    if (!validSourceSet.has(eq.source)) {
+      metaRefErrors.push(`earningsQuestions[${idx}]: unknown source "${eq.source}"`);
+    }
+  }
+  for (const [chartId, refs] of Object.entries(periodic.chartRefs ?? {})) {
+    for (const ref of refs) {
+      if (!validSourceSet.has(ref) && !reexec.verified[ref]) {
+        metaRefErrors.push(`chart "${chartId}": unknown sourceId "${ref}"`);
+      }
+    }
+  }
+  if (metaRefErrors.length) return rejectWithReviewIssues(exec, "meta", metaRefErrors);
 
   // 5. Strict HTML check + dual-track provenance binding
   const chartIds = new Set(Object.keys(state.composer.charts));
@@ -617,6 +1284,16 @@ export async function runFilingBashSubmitGate(
   if (metaParsed.title) state.composer.artifact.title = metaParsed.title;
   if (metaParsed.category) state.category = metaParsed.category;
   state.composer.blocks = blockList;
+  const referencedSourceIds = new Set<string>([
+    ...metaParsed.investmentChains.flatMap((c) => c.sourceIds),
+    ...(metaParsed.reportCard?.highlights.flatMap((h) => h.sourceIds ?? []) ?? []),
+    ...(metaParsed.earningsQuestions?.map((q) => q.source) ?? []),
+    ...Object.values(periodic.chartRefs ?? {}).flat(),
+  ]);
+  for (const ref of referencedSourceIds) {
+    const src = state.sourceProvenance[ref];
+    if (src && !dataProvenance[ref]) dataProvenance[ref] = src;
+  }
   state.composer.sources = Object.fromEntries(
     Object.values(dataProvenance)
       .filter((entry): entry is DataProvenanceSourceEntry => entry.origin === "source")
@@ -624,7 +1301,6 @@ export async function runFilingBashSubmitGate(
   );
   state.composer.dataProvenance = dataProvenance;
 
-  const periodic = (state.periodic ??= emptyPeriodic());
   periodic.investmentChains = metaParsed.investmentChains as PeriodicState["investmentChains"];
   if (metaParsed.reportCard) {
     periodic.reportCard = {
@@ -633,10 +1309,18 @@ export async function runFilingBashSubmitGate(
     };
   }
   periodic.computed = Object.fromEntries(
-    Object.entries(reexec.verified).map(([id, rec]) => [id, toLegacyComputed(rec, state.sourceProvenance)]),
+    Object.entries(reexec.verified).map(([id, rec]) => [id, toLegacyComputed(rec, state.sourceProvenance, reexec.verified)]),
   );
   if (metaParsed.earningsQuestions?.length) {
     state.copy = { questions: metaParsed.earningsQuestions };
+  }
+
+  // Hydrate sandbox web reads before semantic audit so web citations verify cleanly
+  if (exec.getWebReads) {
+    const webReads = await exec.getWebReads().catch(() => ({}));
+    for (const [id, content] of Object.entries(webReads)) {
+      if (state.web[id] === undefined) state.web[id] = content;
+    }
   }
 
   // 6. Plan A independent Semantic Audit
@@ -739,7 +1423,7 @@ export async function runFilingBashSubmitGate(
 
   state.composer.settledBy = "agent";
   state.composer.phase = "published";
-  state.composer.published = { version: draft.version, hash: draft.hash };
+  state.composer.published ??= { version: draft.version, hash: draft.hash };
   return { ok: true };
 }
 
@@ -859,7 +1543,11 @@ async function defaultPublishFilingBash(
           overallSignal: state.periodic?.reportCard?.overallSignal ?? null,
           highlights: state.periodic?.reportCard?.highlights ?? [],
           reportText: text,
-          sources: spec.quarterBundle.meta.sources,
+          sources: spec.quarterBundle.meta.sources.map((s) => ({
+            ...s,
+            checkedAt: s.checkedAt ?? now,
+            incorporatedInVersion: s.incorporatedInVersion ?? saved.version,
+          })),
         },
         now,
       )
@@ -877,6 +1565,8 @@ async function defaultPublishFilingBash(
     state.composer.publicationConflict = true;
     throw new Error("The published report changed during this run. Start a new revision from the current report.");
   }
+
+  state.composer.published = { version: saved.version, hash: saved.hash };
 
   const spent = await db
     .prepare("SELECT SUM(input_tokens - COALESCE(cached_tokens, 0) + output_tokens) n FROM ai_usage WHERE run_id = ?")
@@ -909,22 +1599,28 @@ export function filingBashRecipe(options: {
   spec: FilingSpec;
   profile: FilingProfile;
   snapshot: MaterialSnapshot;
+  snapshotMarkdown?: string;
   publicationBases: readonly ArtifactHead[];
   priorSnapshots?: readonly MaterialSnapshot[];
+  priorMarkdowns?: Readonly<Record<string, string>>;
   baseDocument?: ArtifactDocument | null;
   getExecutor: (state: FilingBashState) => SandboxExecutor;
 }): Recipe<FilingSpec, boolean, FilingBashState> {
-  const { env, spec, profile, snapshot, publicationBases, priorSnapshots, baseDocument, getExecutor } = options;
+  const { env, spec, profile, snapshot, snapshotMarkdown, publicationBases, priorSnapshots, priorMarkdowns, baseDocument, getExecutor } = options;
   const subject = artifactSubjectOf(spec);
   const externalSources = [...(spec.quarterBundle?.externalSources ?? []), ...(spec.incomingSources ?? [])].filter(
     (src, idx, all) => typeof src.text === "string" && all.findIndex((x) => x.sourceId === src.sourceId) === idx,
   );
+  const allMaterialRefs = [snapshot.ref, ...(priorSnapshots ?? []).map((s) => s.ref)];
+  const initialWeb = Object.fromEntries(externalSources.map((ext) => [ext.sourceId, ext.text!.slice(0, 120_000)]));
 
   const built = buildFilingWorkspaceSpec({
     spec,
     profile,
     snapshot,
+    snapshotMarkdown,
     priorSnapshots,
+    priorMarkdowns,
     externalSources,
     baseDocument,
   });
@@ -935,7 +1631,7 @@ export function filingBashRecipe(options: {
     workspaceSpec: () => built.workspaceSpec,
   });
 
-  const maxTurns = Math.min(profile.turns, 60);
+  const maxTurns = profile.id === "periodic" ? Math.min(profile.turns, 120) : Math.min(profile.turns, 70);
   const db = env.DB;
 
   return {
@@ -944,6 +1640,10 @@ export function filingBashRecipe(options: {
     resultChars: 24_000,
     callsPerTurn: 1,
     meter: true,
+    budgetLine: (_s, left) =>
+      left <= 25
+        ? `Budget left: ${left} turn${left === 1 ? "" : "s"}. Stop exploring, finalize /workspace/out/, run calc.py and python3 /workspace/check.py, then end your turn without calling bash so submit gates (semantic audit & visual QA) have repair turns left.`
+        : `Budget left: ${left} turns.`,
     system: () => FREEHAND_RUNTIME_PROMPT,
     open: () => ({
       operationId: spec.sessionId,
@@ -955,8 +1655,8 @@ export function filingBashRecipe(options: {
         title: `${spec.ticker} ${spec.filing.form} ${spec.filing.reportDate || spec.filing.filingDate}`,
         lang: "en",
       }),
-      periodic: emptyPeriodic(),
-      web: {},
+      periodic: { ...emptyPeriodic(), materials: allMaterialRefs },
+      web: initialWeb,
       sourceProvenance: built.sourceProvenance,
       validSourceRefs: built.validSourceRefs,
     }),
@@ -1116,8 +1816,10 @@ export async function createBashPiLoaded(options: {
   spec: FilingSpec;
   profile: FilingProfile;
   snapshot: MaterialSnapshot;
+  snapshotMarkdown?: string;
   publicationBases: readonly ArtifactHead[];
   priorSnapshots?: readonly MaterialSnapshot[];
+  priorMarkdowns?: Readonly<Record<string, string>>;
   baseDocument?: ArtifactDocument | null;
   getExecutor: (state: FilingBashState) => SandboxExecutor;
   shadowReserve?: () => Promise<boolean>;
@@ -1126,17 +1828,20 @@ export async function createBashPiLoaded(options: {
     import("../../../ai/config.ts"),
     import("./store.ts"),
   ]);
-  const { env, spec, profile, snapshot, publicationBases, priorSnapshots, baseDocument, getExecutor, shadowReserve } = options;
+  const { env, spec, profile, snapshot, snapshotMarkdown, publicationBases, priorSnapshots, priorMarkdowns, baseDocument, getExecutor, shadowReserve } = options;
   const recipe = filingBashRecipe({
     env,
     spec,
     profile,
     snapshot,
+    snapshotMarkdown,
     publicationBases,
     priorSnapshots,
+    priorMarkdowns,
     baseDocument,
     getExecutor,
   });
+  const allMaterialRefs = [snapshot.ref, ...(priorSnapshots ?? []).map((s) => s.ref)];
   const model = spec.shadow ? spec.shadowModel ?? modelFor(env, "filing") : modelFor(env, "filing");
   const effort = spec.shadow ? spec.shadowEffort ?? reasoningFor(env, "filing") : reasoningFor(env, "filing");
   return {
@@ -1149,6 +1854,8 @@ export async function createBashPiLoaded(options: {
     ...(shadowReserve ? { strictBudget: true as const, reserve: shadowReserve } : {}),
     hydrate: (s) => {
       s.web ??= {};
+      s.periodic ??= emptyPeriodic();
+      if (!s.periodic.materials?.length) s.periodic.materials = allMaterialRefs;
       s.composer.publicationBases ??= [...publicationBases];
     },
     record: (entry) => {

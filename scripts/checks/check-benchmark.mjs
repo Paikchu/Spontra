@@ -96,8 +96,13 @@ function checkVersions(entry) {
     if (!Number.isInteger(versionNumber) || versionNumber <= last) fail(where, "versionNumber must increase");
     last = versionNumber;
     if (!present(version.rawArticle?.content)) fail(where, "missing original article");
+    const isFailedRun = version.runStatus === "failed";
     const legacy = data.schemaVersion === "filing-benchmark.v2" || history.unmounted.includes(versionId);
-    if (!legacy || [artifactVersion, artifactHash, evalRound].some(v => v != null)) {
+    if (isFailedRun) {
+      if (!present(version.runId) || !present(version.failureReason)) {
+        fail(where, "failed run evaluation requires runId and failureReason");
+      }
+    } else if (!legacy || [artifactVersion, artifactHash, evalRound].some(v => v != null)) {
       if (!hasArticleAttachment(version)) fail(where, "invalid article attachment");
       if (hashes.has(artifactVersion) && hashes.get(artifactVersion) !== artifactHash) fail(where, "article version has conflicting hashes");
       hashes.set(artifactVersion, artifactHash);

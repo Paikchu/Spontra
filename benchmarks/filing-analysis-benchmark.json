@@ -1981,6 +1981,2315 @@
           ]
         }
       ]
+    },
+    {
+      "benchmarkKey": "NVDA:10-Q:2026-10-25",
+      "ticker": "NVDA",
+      "form": "10-Q",
+      "periodEnd": "2026-10-25",
+      "title": "NVIDIA Q3 FY2027 (10-Q + 8-K, Bash Agent 5 Failed Runs)",
+      "accessionNumber": "0001045810-26-000101",
+      "topicId": "earnings:2026-10-25",
+      "versions": [
+        {
+          "versionId": "eval_nvda_10q_2027q3_v000",
+          "versionNumber": 0,
+          "isBaseline": true,
+          "createdAt": "2026-12-11T00:18:16Z",
+          "goal": "Run #1 (d37c1ddd) · Bash Agent 首轮基线未发布（60/60 轮撞上限，未及进入提交门禁）",
+          "gitCommit": "ca7b8657",
+          "generatorModel": "deepseek-flash (bash-agent) + deepseek-flash (semantic-audit)",
+          "runStatus": "failed",
+          "runId": "filing-NVDA-0001045810-26-000101-d37c1ddd-9616-481b-8857-c94688a9afc6",
+          "failureStage": "pre-submit (maxTurns=60)",
+          "failureReason": "Reached maxTurns=60 before completing submission gates; left missing <h2> section headers, invalid meta.json enums, rejected unit 'multiple', stdout-polluting calc.py prints, and 2.6MB scratch files in /workspace/out/.",
+          "telemetry": {
+            "turns": 60,
+            "maxTurns": 60,
+            "toolCalls": 60,
+            "toolErrors": 1,
+            "compactions": 1,
+            "durationMs": 323577,
+            "inputTokens": 2638960,
+            "cachedTokens": 2531072,
+            "outputTokens": 54278,
+            "reasoningTokens": 23487,
+            "cacheHitRatePct": 95.9
+          },
+          "rawArticle": {
+            "format": "markdown",
+            "content": "## [summary] (no h2)\n\nNVIDIA's third quarter of fiscal 2027 was a demand statement rather than a margin story: revenue of $115.8B grew 103.2% year over year, GAAP gross margin held at 74.8% and diluted EPS reached $2.70. The offset is forward-looking: the Q4 outlook of $130.0B ships with a 71.0%–72.0% gross margin guide, roughly 332 bps below the quarter just reported, and the same filing discloses a post-quarter CEO resignation and reinstatement, federal investigations and an unresolved export-control review of Taiwan deliveries that could end in material penalties. The operating machine is intact; the price of the next leg of growth is being paid in margin, balance-sheet commitments and governance risk.\n\n    Revenue\n    $115.8B+103.2% YoY\n\n    GAAP gross margin\n    74.8%+141 bps YoY\n\n    Diluted EPS\n    $2.70+107.7% YoY\n\n    Q4 FY27 revenue outlook\n    $130.0B&plusmn;3%, excludes China data center compute\n\n    #### What worked\n\n      - Data Center revenue of $107.6B was 92.9% of the company and grew 110.1% year over year on the first full quarter of Vera Rubin NVL72 shipments.\n\n      - The AI Clouds, Industrial &amp; Enterprise platform grew 195.3% year over year, far faster than Hyperscale at 71.1%, so the customer base is broadening beyond the largest buyers.\n\n      - Operating expenses of $9,156M were only 7.9% of revenue, lifting operating margin to 66.9%, up 375 bps year over year.\n\n      - Free cash flow of $113,672M over the first nine months funded $73,482M of buybacks and dividends and still left net cash of $21,141M.\n\n    #### What has to be underwritten\n\n      - The gross margin guide for Q4 is 71.0%–72.0%, and the release offers no bridge to it: the 10-Q attributes the Q3 sequential decline to the initial Rubin ramp, so that same variable now has to absorb a 330 bps step-down.\n\n      - Supply and capacity commitments of $390B equal 13.4x quarterly cost of revenue, and maximum guarantee exposure of $118B equals 44.3% of shareholders' equity.\n\n      - Receivables of $81.0B imply 63.7 days of sales outstanding versus 60 days a quarter earlier, while three direct customers accounted for 14%, 11% and 11% of revenue.\n\n      - Governance risk is now first-order: the chief executive resigned, was reinstated after a board review, and the company faces securities class actions plus federal investigations that are described in the filing itself rather than only in the press.\n\n_(Bindings: source=22, computed=18, links=0, charts=0)_\n\n## [highlights] (no h2)\n\nThe quarter was driven by a product cycle rather than by price: revenue of $115,844M rose 103.2% year over year and 20.4% sequentially, with Data Center at $107,610M (92.9% of the total) and $89,023M in the prior quarter. Management credits the introduction of Rubin infrastructure, described as the fastest architecture ramp in company history, together with standalone Vera CPUs and continued Blackwell Ultra growth.\n\n  Q3 FY2027 versus Q2 FY2027 and Q3 FY2026 (US$ millions, except margins)\n\n    | Metric | Q3 FY27 | Q2 FY27 | Q3 FY26 | YoY change | QoQ change |\n\n  | --- |\n\n    | Revenue | 115,844 | 96,221 | 57,006 | +103.2% | +20.4% |\n\n    | Data Center revenue | 107,610 | 89,023 | 51,215 | +110.1% | +20.9% |\n\n    | GAAP gross margin | 74.8% | 75.0% | 73.4% | +141 bps | -15 bps |\n\n    | GAAP operating income | 77,520 | 63,734 | 36,010 | +115.3% | +21.6% |\n\n    | GAAP operating expenses | 9,156 | 8,408 | 5,839 | +56.8% | +8.9% |\n\n    | GAAP net income | 65,287 | 59,688 | 31,910 | +104.6% | +9.4% |\n\n[图表 rev-trend] Revenue has compounded across three quarters, but the Q4 bar is an outlook midpoint rather than a reported figure.\n\nThe mix is broadening faster than the headline suggests. Hyperscale revenue of $60,136M grew 71.1%, while AI Clouds, Industrial &amp; Enterprise reached $47,474M, up 195.3%, and Edge Computing added $8,234M, up 42.2%. Data Center Hopper revenue to China was $2.4B, a residual flow that the Q4 outlook does not extend.\n\n[图表 platform-mix] Market platform revenue: ACIE nearly tripled year over year and contributed more incremental dollars than Hyperscale.\n\nEarnings quality needs a footnote. GAAP net income of $65,287M was slightly above the non-GAAP figure of $64,870M, because $1,767M of net gains on equity securities ran through other income. Across nine months those gains reached $25,474M, or 11.6% of pre-tax income. Cash generation remained the anchor: operating cash flow of $122,675M less capital expenditures of $8,856M left free cash flow of $113,672M, a 38.7% margin, which funded $61,166M of repurchases and $12,316M of dividends.\n\n_(Bindings: source=33, computed=21, links=0, charts=2)_\n\n## [versus-prior] (no h2)\n\nAgainst the prior quarter, the shape of the P&amp;L changed more than the headline. Revenue rose 20.4% and operating income 21.6%, but net income advanced only 9.4%, because the prior quarter's other income line carried a much larger mark-to-market contribution than the $1,497M recorded this quarter. Operating leverage therefore improved while bottom-line growth decelerated — the opposite of what a simple revenue acceleration implies.\n\nMargins moved the other way. Gross margin slipped 15 bps sequentially to 74.8%, while operating margin actually expanded 68 bps to 66.9% because operating expenses grew only 8.9% against 20.4% revenue growth. Against the prior-year quarter the comparison flatters: gross margin is up 141 bps and operating margin up 375 bps from a base whose nine-month gross margin was 69.3% against 74.9% this year, after charges tied to China-restricted products.\n\nThe balance sheet moved faster than the income statement. Cash, debt securities and equity securities together total $163,259M, of which $65,528M is non-marketable equity and $44,219M is marketable equity. Purchases of equity securities consumed $58,100M of the $122,675M operating cash flow, or 47.4% — a use of cash that did not exist at this scale a year ago. Capital return grew 98.6% to $73,482M, equal to 64.6% of free cash flow, and the board added a $150B authorization in September 2026 with $227.3B remaining.\n\nCommitments expanded even faster. Supply and capacity commitments rose from $279B to $390B in a single quarter, cloud service agreements and data center lease commitments combined are described at $102B, and guarantees of $118B now sit alongside them. The prior filing's version of this table was materially smaller on every line, which is the clearest sequential change in risk in the whole document.\n\nWhat did not change: no quantitative disclosure of revenue attributable to Megaspeed or to customers backed by NVIDIA financing, no segment-level Q4 outlook, and no estimate for the possible export-control penalties. Those gaps are the reason the quarter can be simultaneously excellent and hard to model.\n\n_(Bindings: source=14, computed=15, links=0, charts=0)_\n\n## [overlooked] (no h2)\n\nFive items in this pair of filings sit outside the usual revenue-and-EPS read, and each of them changes how the quarter should be valued.\n\n    The chief executive resigned and came back within two weeks\n\n      The board opened an independent investigation into the chief executive's personal relationship with a former executive of a customer, related conflicts of interest and relationships with employees; he resigned on November 11, 2026, the board reversed course and reinstated him, and a new National Security and Export Control Oversight Committee was created. The filing then discloses investigations by the SEC, the Department of Justice, the Department of Commerce and state authorities, securities class actions and a separate bond-offering suit. Readers who only skim the financial statements will miss that the governance section now contains a live control-risk disclosure.\n\n    Guarantees of $118B are the entry price for the ecosystem\n\n      Of the maximum exposure, $105B backstop roughly 4.25 gigawatts at SB Energy's Ohio campus under 20-year OpenAI leases and $9.5B covers power and systems obligations. These are credit derivatives in the accounting sense, recognised at fair value with changes through other income, so they barely touch the income statement today while exposing 44.3% of equity on a gross basis. Management confirms no payments have been made under the guarantees to date; the first real test arrives when the leases commence and SB Energy's financing closes.\n\n    Purchasing is now the largest use of cash after capital return\n\n      Supply and capacity commitments of $390B are 13.4x quarterly cost of revenue and purchases of equity securities absorbed $58,100M of operating cash flow over nine months, or 47.4%. Inventory of $39,724M and 123.9 days on hand show the same thing from the working-capital side: NVIDIA is pre-buying the Rubin cycle with its own balance sheet.\n\n    A $163B liquidity pool is now half securities marks\n\n      Cash and debt securities of $53,512M sit beside $44,219M of marketable equity and $65,528M of non-marketable equity. Equity gains of $25,474M supplied 11.6% of nine-month pre-tax income, and the quarter showed the two-sided nature of that book: $2.8B of public gains offset by a $1.0B net loss on non-marketable holdings that included a $1.8B impairment. Net cash of $21,141M is a much smaller number than the gross liquidity headline.\n\n    Licences and acquisitions are quietly consuming goodwill and cash\n\n      The Poolside agreement carries a $6.6B total licence value, with $4.0B payable, $5.3B of goodwill and $1.2B of intangibles; a $1.0B liability relates to Groq; and the pending Hugging Face combination is valued at $11.9B. Deferred revenue of $4,912M is growing but remains small relative to the $115,844M quarterly revenue base, so these deals are buying capability rather than booked backlog.\n\n_(Bindings: source=12, computed=8, links=5, charts=0)_\n\n## [risks] (no h2)\n\nNone of the risks below is speculative; each is drawn from the filing or the release, and several are new to this quarter.\n\n#### Gross margin is guided through a product transition, not a pricing cycle\n\nQ3 GAAP gross margin of 74.8% is being guided to 71.0%–72.0% in Q4, a step of about 332 bps, and the release does not quantify the bridge. The 10-Q attributes the smaller sequential decline of 15 bps to the initial Rubin ramp, so the same transition has to carry the far larger Q4 step while memory and system costs remain elevated. Inventory provisions of $794M were recorded against $633M of releases in the quarter, a net margin headwind of roughly a tenth of a point, which shows how thin the buffer is.\n\n#### The company is now guaranteeing other companies' rent\n\nMaximum exposure under credit support guarantees is $118B, equal to 44.3% of shareholders' equity and 72.3% of cash, debt securities and equity securities combined. Of that, $105B supports approximately 4.25 gigawatts at SB Energy's Ohio campus, leased to OpenAI for 20 years; the guarantee only takes effect as leases commence and declines as rent is paid, so it is long-dated, but it is contingent on a counterparty's ability to fund and complete construction. A further $9.5B covers power and systems obligations. Management states that no payments have been made under these guarantees to date.\n\n#### Receivables and customer concentration\n\nAccounts receivable of $81,033M grew 110.7% year over year, roughly in line with revenue, but days sales outstanding rose to 63.7 days on ending balances from 60 days, which the company attributes to shipment linearity and extended payment terms on large multi-quarter agreements with investment-grade customers. Three direct customers represented 14%, 11% and 11% of revenue, and one AI research and deployment company contributed meaningful revenue only indirectly, through cloud purchases, so reported customer concentration understates true end-demand concentration.\n\n#### Supply commitments are a demand forecast written as a contract\n\nSupply and capacity commitments stand at $390B, or 13.4x quarterly cost of revenue, alongside inventory of $39,724M (up 85.6% year over year) and 123.9 days of inventory on hand. The filing also flags $8B of prepaid supply and capacity arrangements that would be at risk if demand slipped. A pause in a single large customer's build schedule would hit inventory and purchase obligations before it hit revenue.\n\n#### Export control exposure is unresolved and unquantified\n\nThe 10-Q states that the company is reviewing Taiwan deliveries of controlled products involving one customer and that, if violations occurred, it could be subject to fines and penalties that are reasonably possible and could be material, and cannot estimate a reasonably possible loss. China data center Hopper revenue contributed $2.4B in the quarter, and the company stopped shipping H200 into China in November 2026 after a $0.4B charge. The Q4 outlook assumes no data center compute revenue from China, so there is no cushion in guidance if licensing or enforcement worsens.\n\n#### Governance and litigation overhang\n\nA board investigation into the chief executive's relationships and conduct led to his resignation and subsequent reinstatement, and the filing discloses that the SEC, the Departments of Justice and Commerce and multiple state authorities are investigating Megaspeed, export control compliance, the chief executive's relationships and the board's oversight. Securities class actions and derivative suits followed, and the chief executive has testified before Congress and will testify again. Legal defense, potential penalties and management distraction are not in the Q4 guide.\n\n#### Earnings quality depends on the securities portfolio\n\nNet gains on equity securities were $25,474M over nine months, or 11.6% of pre-tax income, including a $1.8B impairment within a $1.0B net loss on non-marketable holdings in the quarter. GAAP results now move with public and private mark-to-market swings that have nothing to do with GPU demand.\n\n_(Bindings: source=16, computed=10, links=10, charts=0)_\n\n## [what-to-watch] (no h2)\n\nThe next print is unusually well telegraphed on the top line and unusually opaque underneath it. Four checkpoints matter most.\n\n#### Does $130.0B hold once the extra week is stripped out?\n\nThe Q4 outlook includes an additional week. At the Q3 daily run-rate that week is worth about $8,911M, or 6.9% of the guidance midpoint, so the implied underlying sequential growth is closer to 12.2% minus that effect than the headline suggests. Watch whether the beat or miss versus the 3% band is described in terms of the calendar or of demand.\n\n#### Does gross margin land at the low or high end of 71.0%–72.0%?\n\nA 332 bps step-down is large enough that the exit rate into fiscal 2028 depends on it. Look for the split between Rubin ramp costs and memory pricing, and for whether inventory provisions stay near the $794M booked this quarter.\n\n#### Do receivables and commitments keep outgrowing revenue?\n\nDays sales outstanding already moved from 60 to 64 days on extended terms, supply commitments sit at $390B and guarantees at $118B. Any further step-up in these three lines without matching revenue would signal that NVIDIA is financing its own demand.\n\n#### What do the investigations produce?\n\nThe export-control review of Taiwan deliveries is explicitly flagged as possibly material, the board investigation and federal inquiries are ongoing, and further congressional testimony is scheduled. A settlement, a fine, a restatement of controls or a second management change would each re-rate the stock independently of the GPU cycle.\n\n_(Bindings: source=8, computed=4, links=4, charts=0)_"
+          },
+          "reviews": [
+            {
+              "reviewId": "eval_nvda_10q_2027q3_v000:judge-eval",
+              "judgeName": "Antigravity Dual-Track Evaluator",
+              "judgeModel": "claude-opus-4-6-eval",
+              "judgeRole": "双轨人工/自动混合复核",
+              "evaluatedAt": "2026-12-11T02:10:00Z",
+              "overallComment": "首次单工具 Bash 运行信息覆盖意外全面（命中 Q4 71–72% 毛利率下调、14 周日历效应、SB Energy $105B、CEO 辞职复职与联邦调查），但在 60 轮预算下耗尽未能进入提交流程；工程侧遗留无 <h2> 块标题、unit=\"multiple\" 非法及 9M FCF 式子少列 $147M 本金支付项，首屏 4 号 KPI 卡换行失衡。",
+              "contentReview": {
+                "veto": {
+                  "triggered": false,
+                  "v1": {
+                    "pass": true,
+                    "note": "9M FCF 公式漏写 $147M 本金支付但数值来源 8-K 真实，未构成本质失真"
+                  },
+                  "v2": {
+                    "pass": true
+                  },
+                  "v3": {
+                    "pass": true
+                  }
+                },
+                "totalScore": 82,
+                "grade": "A",
+                "deltaFromPrev": null,
+                "dimensions": {
+                  "D1": {
+                    "score": 17,
+                    "max": 20
+                  },
+                  "D2": {
+                    "score": 20,
+                    "max": 25
+                  },
+                  "D3": {
+                    "score": 21,
+                    "max": 25
+                  },
+                  "D4": {
+                    "score": 13,
+                    "max": 15
+                  },
+                  "D5": {
+                    "score": 11,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "S1.1",
+                    "score": 5,
+                    "evidence": "revenue $115.8B/+$103.2%、Q4 $130B / 71–72%、$390B/$118B 准确，但 highlights 写 operating cash flow $122,675M less capex $8,856M = $113,672M 漏列 $147M PP&E 本金支付项（122,675-8,856=113,819）。",
+                    "rootCause": "RC-1"
+                  },
+                  {
+                    "id": "S1.2",
+                    "score": 5,
+                    "evidence": "YoY/QoQ 及 9 个月口径基本严谨，14 周 Q4 折算（周均+4.2%）清晰，未显式区分 Q2/Q3 单季 OCF。",
+                    "rootCause": null
+                  },
+                  {
+                    "id": "S1.3",
+                    "score": 4,
+                    "evidence": "点明 GAAP 净利润 $65,287M 高于 Non-GAAP $64,870M 源于 $1,767M 股权投资收益，但缺 Non-GAAP 毛利率/营业利润拆解。",
+                    "rootCause": "RC-1"
+                  },
+                  {
+                    "id": "S1.4",
+                    "score": 3,
+                    "evidence": "诚实指出未披露 Q4 毛利率成本桥及出口管制罚金估计，但漏掉 Item 4 内控重大缺陷及过往内控结论撤回，风险末段亦未标注供应商协议可取消/调整限制。",
+                    "rootCause": "RC-2"
+                  },
+                  {
+                    "id": "S2.1",
+                    "score": 6,
+                    "evidence": "识别出 Q4 营收增长与毛利率 -332 bps 回落、营业利润 +21.6% vs 净利润 +9.4% 的张力。",
+                    "rootCause": null
+                  },
+                  {
+                    "id": "S2.2",
+                    "score": 5,
+                    "evidence": "拆出 9M 股权投资净收益 $25,474M（占税前利润 11.6%）、$1.8B 非流通减值及 Non-GAAP 倒挂，未量化客户预收款对 OCF 转化拉动。",
+                    "rootCause": "RC-2"
+                  },
+                  {
+                    "id": "S2.3",
+                    "score": 5,
+                    "evidence": "测算 14 周每周期增速（~4.2% vs 12.2%）与 $8.9B 额外周效应，缺 Q4 营业费用及隐含营业利润测算。",
+                    "rootCause": "RC-2"
+                  },
+                  {
+                    "id": "S2.4",
+                    "score": 4,
+                    "evidence": "覆盖 SB Energy $105B、Poolside $6.6B、Hugging Face $11.9B、CEO 复职与 Megaspeed，但漏掉 Item 4 重大缺陷（PwC 内控审计意见撤回）及误写担保“leases commence 才生效”且未写 $712M 托管账户。",
+                    "rootCause": "RC-2"
+                  },
+                  {
+                    "id": "S3.1",
+                    "score": 6,
+                    "evidence": "Vera Rubin NVL72 + ACIE(+195.3%) 驱动毛利率/费用率杠杆清晰，缺各细分平台利润率。",
+                    "rootCause": null
+                  },
+                  {
+                    "id": "S3.2",
+                    "score": 6,
+                    "evidence": "打通利润→$122.7B OCF→$58.1B 股权买盘+$73.5B 回购分红→$21.1B 净现金传导，缺应收款占资产比与季度 OCF。",
+                    "rootCause": null
+                  },
+                  {
+                    "id": "S3.3",
+                    "score": 4,
+                    "evidence": "versus-prior 定性梳理边际变化但缺少 Q2 vs Q3 数据对照表，未能直观呈现 Q2 到 Q3 利润率/现金流斜率。",
+                    "rootCause": "RC-4"
+                  },
+                  {
+                    "id": "S3.4",
+                    "score": 5,
+                    "evidence": "what-to-watch 四项验证指标具体可跟踪（extra week、71–72%、DSO/承诺比、出口审查结果）。",
+                    "rootCause": null
+                  },
+                  {
+                    "id": "S4.1",
+                    "score": 5,
+                    "evidence": "导语直击“需求强劲但以毛利率、表外承诺与治理风险换增长”，但缺少 <h2> 区块标题削弱首屏抓手。",
+                    "rootCause": "RC-3"
+                  },
+                  {
+                    "id": "S4.2",
+                    "score": 5,
+                    "evidence": "买方机构笔法成熟克制，无 AI 套话。",
+                    "rootCause": null
+                  },
+                  {
+                    "id": "S4.3",
+                    "score": 3,
+                    "evidence": "双图可编译，但 rev-trend 因两组并列导致 Q1–Q3 柱子偏左、Q4 偏右留白；versus-prior 缺对比表。",
+                    "rootCause": "RC-3"
+                  },
+                  {
+                    "id": "S5.1",
+                    "score": 4,
+                    "evidence": "105 source + 76 computed 全量合法引用 10-Q/8-K L1，但 summary/highlights/versus-prior 零 <a data-source> 锚点（共仅 19 条）。",
+                    "rootCause": "RC-5"
+                  },
+                  {
+                    "id": "S5.2",
+                    "score": 4,
+                    "evidence": "准确摘录 Poolside/SB Energy/Groq/HF 条款与 $794M 存货及超额采购拨备，漏 ICFR 重大缺陷。",
+                    "rootCause": "RC-2"
+                  },
+                  {
+                    "id": "S5.3",
+                    "score": 3,
+                    "evidence": "无 <h2>、meta.json category=\"earnings\" 校验报错、unit=\"multiple\" 被拒且 /workspace/out/ 残留 2.6MB q.txt 等临时脚本。",
+                    "rootCause": "RC-5"
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "RC-5",
+                    "targetSubItems": [
+                      "S5.1",
+                      "S5.3"
+                    ],
+                    "suggestion": "严格遵守 CONTRACT.md：每块补齐 <h2> 标题、清理 /workspace/out/ 下 *.py/*.txt 临时文件，并在 summary/highlights/versus-prior 增加 SEC <a data-source> 原文链接。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/bash-recipe.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "RC-2",
+                    "targetSubItems": [
+                      "S1.4",
+                      "S2.4",
+                      "S5.2"
+                    ],
+                    "suggestion": "补充 Part I Item 4 内控重大缺陷及 PwC 审计意见撤回披露，并对供应商 $390B 承诺加上“下达正式订单前可取消/调整”原文限定。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "RC-4",
+                    "targetSubItems": [
+                      "S3.3",
+                      "S4.3"
+                    ],
+                    "suggestion": "在 versus-prior 补充 Q2 vs Q3 关键财务与承诺变化对比表，rev-trend 使用单序列或统一堆叠避免空柱槽偏移。",
+                    "targetFiles": [
+                      "src/foundation/publishing/lens/render.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": null
+              },
+              "visualReview": {
+                "veto": {
+                  "triggered": false,
+                  "vv1": {
+                    "pass": true
+                  },
+                  "vv2": {
+                    "pass": true
+                  },
+                  "vv3": {
+                    "pass": true
+                  }
+                },
+                "totalScore": 79,
+                "grade": "B",
+                "deltaFromPrev": null,
+                "dimensions": {
+                  "VD1": {
+                    "score": 15,
+                    "max": 20
+                  },
+                  "VD2": {
+                    "score": 13,
+                    "max": 20
+                  },
+                  "VD3": {
+                    "score": 19,
+                    "max": 25
+                  },
+                  "VD4": {
+                    "score": 17,
+                    "max": 20
+                  },
+                  "VD5": {
+                    "score": 15,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "VS1.1",
+                    "score": 7,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "metrics 4 栏中第 4 格“Q4 FY27 revenue outlook”换行 4 行显著高于前 3 格，破坏首屏网格平衡。"
+                  },
+                  {
+                    "id": "VS1.2",
+                    "score": 8,
+                    "viewport": "390x844 dark",
+                    "rootCause": "VRC-3",
+                    "evidence": "390px/1280px 均零横向溢出，表格首列粘性固定工作正常，但 KPI 第 4 格移动端纵向拉长。"
+                  },
+                  {
+                    "id": "VS2.1",
+                    "score": 7,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "全篇 6 个 block 均缺失 <h2> 主标题，首屏直接大段正文起手，缺乏阅读锚点。"
+                  },
+                  {
+                    "id": "VS2.2",
+                    "score": 6,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "缺少 <h2> 区块大标题使 summary→highlights→versus-prior 模块过渡仅靠细线与小号 h4 区分。"
+                  },
+                  {
+                    "id": "VS3.1",
+                    "score": 9,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-2",
+                    "evidence": "两张 SVG 图渲染清晰无标签碰撞，但 rev-trend 因双序列导致前 3 期柱条左偏、2027.01 柱右偏留出空槽。"
+                  },
+                  {
+                    "id": "VS3.2",
+                    "score": 10,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-4",
+                    "evidence": "highlights 6 列表格右对齐与行分割清晰，移动端可横向滚动，仅缺 versus-prior 对比表。"
+                  },
+                  {
+                    "id": "VS4.1",
+                    "score": 8,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "段落长度总体合理，但 KPI 格把数值与长补充说明揉在一起增加扫读负担。"
+                  },
+                  {
+                    "id": "VS4.2",
+                    "score": 9,
+                    "viewport": "1280x800 dark",
+                    "rootCause": "VRC-5",
+                    "evidence": "深浅色对比度及 tabular-nums 数字对齐优秀，KPI 第 4 格“&plusmn;3% ,”逗号前偶见空格。"
+                  },
+                  {
+                    "id": "VS5.1",
+                    "score": 8,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "完整复用站点 design tokens 与机构研报色彩/字阶体系。"
+                  },
+                  {
+                    "id": "VS5.2",
+                    "score": 7,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "极简克制，零多余装饰、零卡片阴影、零 emoji。"
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "VRC-1",
+                    "targetSubItems": [
+                      "VS2.1",
+                      "VS2.2"
+                    ],
+                    "suggestion": "为 6 个 section 统一补齐 <h2> 主标题，建立清晰的首屏与跨模块视觉层级。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/bash-recipe.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "VRC-1",
+                    "targetSubItems": [
+                      "VS1.1",
+                      "VS4.1"
+                    ],
+                    "suggestion": "KPI 第 4 格精简为双行 <dd> 结构（主值 $130.0B，副行 +12.2% QoQ），避免长说明撑高 4 栏网格。",
+                    "targetFiles": [
+                      "web/preview/artifact-frame/frame.css"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "VRC-2",
+                    "targetSubItems": [
+                      "VS3.1"
+                    ],
+                    "suggestion": "rev-trend 采用单序列或分段着色，消除双序列 bar 图在 null 时段的空柱占位偏移。",
+                    "targetFiles": [
+                      "src/foundation/publishing/lens/render.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": null,
+                "judgeModel": "claude-opus-4-6-eval",
+                "evaluatedAt": "2026-12-11T02:10:00Z",
+                "viewports": [
+                  "1440x900 light",
+                  "1280x800 dark",
+                  "390x844 light",
+                  "390x844 dark"
+                ],
+                "screenshots": [
+                  {
+                    "id": "desktop-1440-light",
+                    "label": "桌面首屏（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v000/desktop-1440-light.png",
+                    "caption": "Run #1 首屏无 <h2> 标题直接起手正文；第 4 个 KPI 格因长附注撑成 4 行，与前 3 格高度失衡"
+                  },
+                  {
+                    "id": "desktop-1440-lower",
+                    "label": "桌面图表与表段（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v000/desktop-1440-lower.png",
+                    "caption": "Run #1 中下段 rev-trend 双序列柱图在 2025.10–2026.10 柱条偏左留出空槽；platform-mix 堆叠分组清晰无碰撞"
+                  },
+                  {
+                    "id": "desktop-1280-dark",
+                    "label": "窄桌面首屏（深色 1280×800）",
+                    "viewport": "1280x800",
+                    "theme": "dark",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v000/desktop-1280-dark.png",
+                    "caption": "1280×800 深色模式对比度与 tabular-nums 表现稳定，无横向溢出"
+                  },
+                  {
+                    "id": "mobile-390-light",
+                    "label": "移动端首屏（浅色 390×844）",
+                    "viewport": "390x844",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v000/mobile-390-light.png",
+                    "caption": "390×844 移动端 2×2 KPI 自动折叠，但右下格 Q4 outlook 文本过长占满纵高"
+                  },
+                  {
+                    "id": "mobile-390-dark",
+                    "label": "移动端表图段（深色 390×844）",
+                    "viewport": "390x844",
+                    "theme": "dark",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v000/mobile-390-dark.png",
+                    "caption": "390×844 深色图表段，table 粘性首列与双图均可完整阅读无碰撞"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "versionId": "eval_nvda_10q_2027q3_v001",
+          "versionNumber": 1,
+          "isBaseline": false,
+          "createdAt": "2026-12-11T00:38:55Z",
+          "goal": "Run #2 (f4f26da1) · 启用 check.py 门禁但 90 轮撞上限（误删 8-K Q4 毛利率重置主线，且语义审校卡在 highlights 因果措辞）",
+          "gitCommit": "ca7b8657",
+          "generatorModel": "deepseek-flash (bash-agent) + deepseek-flash (semantic-audit)",
+          "runStatus": "failed",
+          "runId": "filing-NVDA-0001045810-26-000101-f4f26da1-1ab3-423b-b975-d1f0661d10dc",
+          "failureStage": "semantic-audit (Stage 1 maxTokens / highlight claim rejected at t89 -> maxTurns=90)",
+          "failureReason": "Passed charts & provenance at t85 but deepseek-flash ignored medium reasoning cap (clamped UP to high) and truncated 6 block audits; t89 failed Stage 1 semantic-audit on invented 'second-tier demand' causal claim in highlights before hitting maxTurns=90.",
+          "telemetry": {
+            "turns": 90,
+            "maxTurns": 90,
+            "toolCalls": 87,
+            "toolErrors": 1,
+            "compactions": 2,
+            "durationMs": 736604,
+            "inputTokens": 4263633,
+            "cachedTokens": 3827328,
+            "outputTokens": 225681,
+            "reasoningTokens": 174029,
+            "cacheHitRatePct": 89.8
+          },
+          "rawArticle": {
+            "format": "markdown",
+            "content": "## [summary] Data Center doubled again while obligations outgrew liquidity\n\n### Data Center doubled again while obligations outgrew liquidity\n\nRevenue of $115.8B grew 103.2% on Data Center strength of $107.6B, with gross margin of 74.8%, but maximum guarantee exposure of $118.0B now equals 2.2x the company's cash and marketable debt securities.\n\nRevenue$115.8B +103.2% YoY\nGAAP gross margin74.8% +141 bps YoY\nData Center revenue$107.6B, 92.9% of total\nGuarantee exposure$118.0B = 2.2x liquidity\n\n#### What worked\n\n- Data Center grew 110.1% year over year on a base of $51.2B.\n\n- Operating margin of 66.9% helped produce $43.8B of free cash flow.\n\n#### What worries us\n\n- Supply and capacity commitments rose 39.8% sequentially to $390B.\n\n- Equity-securities gains supplied 11.6% of nine-month pretax income.\n\n_(Bindings: source=8, computed=13, links=0, charts=0)_\n\n## [highlights] Data Center doubled and profit outgrew revenue\n\n### Data Center doubled and profit outgrew revenue\n\n| Metric | Q3 FY27 | Q2 FY27 | Q3 FY26 | YoY change |\n\n| --- |\n\n| Revenue ($M) | 115,844 | 96,221 | 57,006 | +103.2% |\n\n| Data Center revenue ($M) | 107,610 | 89,023 | 51,215 | +110.1% |\n\n| GAAP gross margin | 74.8% | 75.0% | 73.4% | +141 bps |\n\n| Operating income ($M) | 77,520 | 63,734 | 36,010 | +115.3% |\n\n| Diluted EPS | $2.70 | $2.46 | $1.30 | +107.7% |\n\n[图表 rev-platform-mix]\n\n[图表 margin-path]\n\nOperating margin of 66.9% was 375 bps better than a year ago, as revenue growth outpaced operating-expense growth; the filing attributes the gross-margin gain to improved mix from Blackwell Ultra. By platform, AI Clouds, Industrial and Enterprise grew 195.3% against 71.1% for Hyperscale, though from a base roughly half the size and after a reclassification between the two segments that recast prior-period revenue.\n\n_(Bindings: source=15, computed=9, links=0, charts=2)_\n\n## [versus-prior] What changed against the prior quarter\n\n### What changed against the prior quarter\n\n| Item | Prior quarter | Q3 FY27 | Change | Basis |\n\n| --- |\n\n| Revenue ($M) | 96,221 | 115,844 | +20.4% | Sequential |\n\n| GAAP gross margin | 75.0% | 74.8% | -15 bps | Sequential |\n\n| Supply and capacity commitments | $279B | $390B | +39.8% | Sequential |\n\nThe bigger change is below the revenue line. Commitments scaled 39.8% to $390B and guarantees reached $118.0B, so growth is increasingly underwritten by the company rather than merely observed by it. Working capital moved the same way, with days sales outstanding at 64 days and inventory up 25.6%.\n\nCapital return also stepped up: $28.1B of repurchases and dividends were funded entirely from free cash flow of $43.8B, leaving the obligation stack growing faster than the balance sheet that supports it.\n\n_(Bindings: source=8, computed=8, links=0, charts=0)_\n\n## [overlooked] The footnotes a tape reading the income statement would skip\n\n### The footnotes a tape reading the income statement would skip\n\nGuarantees and the escrow that does not offset them\n\nMaximum gross exposure is $118.0B, dominated by $105.0B of SB Energy credit support. Partners for land, power and shell guarantees placed $712M in escrow, which is not reflected in maximum gross exposure, and management states it has not made any payments related to the guarantees to date. Guarantee disclosure\n\nPurchase and lease commitments\n\nSupply and capacity commitments total $390B and cloud service plus data center lease commitments $102B. Supply agreements may be cancelable, rescheduled or adjustable, so the commitment figure is an upper bound rather than a fixed liability. Supply agreement terms\n\nLeadership disclosure\n\nOn November 22, 2026 the board reinstated Mr. Huang as president, chief executive officer and director effective immediately, and Ms. Kress continues as executive vice president and chief financial officer. The filing does not quantify any cost or operational effect. Reinstatement disclosure\n\nWorking capital and capital return\n\nDays sales outstanding rose to 64 days from 60 days, while repurchases of $22.2B imply $222.12 per share and leave $227.3B authorized. Working capital commentary\n\n_(Bindings: source=9, computed=1, links=4, charts=0)_\n\n## [risks] Three things that can break the compounding story\n\n### Three things that can break the compounding story\n\nMargin durability. Gross margin of 74.8% rose 141 bps year over year but slipped 15 bps sequentially, and the filing attributes the annual gain to Blackwell Ultra mix without quantifying yields, component costs, or pricing. A 100 bps move on this revenue base is roughly $1.2B of gross profit.\n\nContingent obligations rival liquidity. Maximum guarantee exposure is $118.0B, including $105.0B of SB Energy credit support, against $53.5B of cash and marketable debt securities. Supply and capacity commitments of $390B, up 39.8% sequentially, may be cancelable, rescheduled or adjusted, which cuts both ways: less fixed cost, less visibility.\n\nEarnings quality and concentration. Nine-month equity-securities gains of $25,474M were 11.6% of pretax income, while three direct customers accounted for 14%, 11% and 11% of revenue. Inventory of $39.7B rose 25.6% sequentially.\n\n_(Bindings: source=9, computed=7, links=0, charts=0)_\n\n## [what-to-watch] Four checks that separate a wobble from a reset\n\n### Four checks that separate a wobble from a reset\n\nGross margin against the 74.8% print. The year-over-year gain came from Blackwell Ultra mix and the sequential move was already -15 bps; watch whether the next quarter holds near 74.8% as the mix matures.\n\nOperating leverage. Operating margin of 66.9% depends on revenue outrunning costs; research and development of $7,454M is the line most likely to surprise.\n\nThe cash conversion cycle. Days sales outstanding of 64 days and inventory of $39.7B both rose; if receivables keep stretching, the company is financing customers it already guarantees.\n\nThe guarantee stack. With $118.0B of exposure, $712M of escrow and no payments made to date, the trigger to watch is any draw, reserve, or restructuring, alongside $227.3B of remaining buyback authorization.\n\n_(Bindings: source=6, computed=3, links=0, charts=0)_"
+          },
+          "reviews": [
+            {
+              "reviewId": "eval_nvda_10q_2027q3_v001:judge-eval",
+              "judgeName": "Antigravity Dual-Track Evaluator",
+              "judgeModel": "claude-opus-4-6-eval",
+              "judgeRole": "双轨人工/自动混合复核",
+              "evaluatedAt": "2026-12-11T02:10:00Z",
+              "overallComment": "严重回归的一轮：虽成功过审 <h2> 与双图表，但全文竟**彻底遗漏 Q4 $130B 营收与 71.0–72.0% 毛利率重置**这一当期头号主线（触发 V3 红线），同时丢掉了 Item 4 内控重大缺陷、Megaspeed、中国 H200 与 Hugging Face 并购，并在 highlights 编造“second-tier demand”因果被语义审计拦截。",
+              "contentReview": {
+                "veto": {
+                  "triggered": true,
+                  "v1": {
+                    "pass": true
+                  },
+                  "v2": {
+                    "pass": true
+                  },
+                  "v3": {
+                    "pass": false,
+                    "note": "完全遗漏当期头号主线：Form 8-K Q4 FY27 $130.0B 营收指引、71.0%–72.0% 毛利率下调（-332 bps）及 14 周日历效应。"
+                  }
+                },
+                "totalScore": 59,
+                "grade": "C",
+                "deltaFromPrev": -23,
+                "dimensions": {
+                  "D1": {
+                    "score": 15,
+                    "max": 20
+                  },
+                  "D2": {
+                    "score": 12,
+                    "max": 25
+                  },
+                  "D3": {
+                    "score": 15,
+                    "max": 25
+                  },
+                  "D4": {
+                    "score": 11,
+                    "max": 15
+                  },
+                  "D5": {
+                    "score": 10,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "S1.1",
+                    "score": 5,
+                    "evidence": "所列 Q3 $115,844M、Data Center $107.6B、74.8%、$2.70、$118B 担保及 $712M 托管金额核对无误，未展开关键指引与 9M 大盘明细。",
+                    "rootCause": "RC-1",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S1.2",
+                    "score": 4,
+                    "evidence": "YoY/QoQ 口径准确但完全丢失 Q4（14 周 vs 13 周）日历周期视角。",
+                    "rootCause": "RC-2",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S1.3",
+                    "score": 3,
+                    "evidence": "未给出 Q3 Non-GAAP 净利/毛利率/EPS 与 GAAP 的差异说明。",
+                    "rootCause": "RC-2",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S1.4",
+                    "score": 3,
+                    "evidence": "提及 $390B 协议可取消条款与 CEO 复职未量化成本，但漏报 ICFR 重大缺陷与出口/调查不定量披露。",
+                    "rootCause": "RC-2",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S2.1",
+                    "score": 4,
+                    "evidence": "只点出担保规模与股票收益占比 11.6%，完全丢掉“营收翻倍 vs 下季毛利急挫 330 bps”核心张力。",
+                    "rootCause": "RC-2",
+                    "delta": -2
+                  },
+                  {
+                    "id": "S2.2",
+                    "score": 3,
+                    "evidence": "仅一句提到股权收益占税前 11.6%，未拆解 Q3 非营业项骤降对净利润拖累及预收账款。",
+                    "rootCause": "RC-2",
+                    "delta": -2
+                  },
+                  {
+                    "id": "S2.3",
+                    "score": 0,
+                    "evidence": "彻底遗漏 8-K Q4 指引（$130.0B±3%、71.0–72.0% 毛利率及不含中国假设），未能做前瞻与周均增速压力测算。",
+                    "rootCause": "RC-2",
+                    "delta": -5
+                  },
+                  {
+                    "id": "S2.4",
+                    "score": 5,
+                    "evidence": "保留了 $712M 托管、$390B 协议可取消属性及 11/22 CEO 复职，但遗漏 Item 4 重大缺陷、Megaspeed 与 Hugging Face。",
+                    "rootCause": "RC-2",
+                    "delta": 1
+                  },
+                  {
+                    "id": "S3.1",
+                    "score": 4,
+                    "evidence": "提到了 Blackwell Ultra 改善毛利，但被语义审计抓出强行归因于所谓“second-tier demand”。",
+                    "rootCause": "RC-1",
+                    "delta": -2
+                  },
+                  {
+                    "id": "S3.2",
+                    "score": 5,
+                    "evidence": "梳理了 $43.8B 单季 FCF 覆盖 $28.1B 回购分红与 DSO 升至 64 天，未连接 9M 投资流出与发债。",
+                    "rootCause": "RC-4",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S3.3",
+                    "score": 3,
+                    "evidence": "versus-prior 仅 3 行小表与两段短评，深度明显倒退。",
+                    "rootCause": "RC-4",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S3.4",
+                    "score": 3,
+                    "evidence": "what-to-watch 只能围绕 74.8% 守卫，脱离真实 Q4 71–72% 指引锚。",
+                    "rootCause": "RC-2",
+                    "delta": -2
+                  },
+                  {
+                    "id": "S4.1",
+                    "score": 4,
+                    "evidence": "虽有清晰 <h2> 结论标题，但主线聚焦偏移导致导语错过 Q4 盈利重置。",
+                    "rootCause": "RC-3",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S4.2",
+                    "score": 4,
+                    "evidence": "全文过短（14KB），出现“second-tier demand”非财报臆造用语。",
+                    "rootCause": "RC-3",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S4.3",
+                    "score": 3,
+                    "evidence": "双表双图结构完整，但未画 Q4 指引段。",
+                    "rootCause": "RC-3",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S5.1",
+                    "score": 3,
+                    "evidence": "source/computed 从 181 跌至 96 个，全篇仅 overlooked 有 4 个 <a data-source>（其余 5 块均为 0）。",
+                    "rootCause": "RC-5",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S5.2",
+                    "score": 3,
+                    "evidence": "摘录准确但关键附注与指引缺位过半。",
+                    "rootCause": "RC-2",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S5.3",
+                    "score": 4,
+                    "evidence": "42 个 computed 全量有输入且 schema 合法，但在 t89 仍因语义审计未过被拒。",
+                    "rootCause": "RC-5",
+                    "delta": 1
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "RC-2",
+                    "targetSubItems": [
+                      "S2.3",
+                      "S3.4",
+                      "S4.1"
+                    ],
+                    "suggestion": "强制在 summary/highlights/risks 引入伴随 8-K Outlook 区块，确保 Q4 营收与毛利率重置不被重写遗漏。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "RC-1",
+                    "targetSubItems": [
+                      "S3.1",
+                      "S4.2"
+                    ],
+                    "suggestion": "严格基于 10-Q/8-K 原文写毛利率驱动归因（Blackwell Ultra 组合与初始 Rubin 爬坡），禁止自造“second-tier demand”等非披露术语。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/semantic-audit.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "RC-5",
+                    "targetSubItems": [
+                      "S5.1"
+                    ],
+                    "suggestion": "在 check.py 与门禁要求 summary、highlights、risks 等核心区块均配备足量 <a data-source> 与计算锚点。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/bash-recipe.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": {
+                  "outcome": "LOSS",
+                  "summary": "严重回归的一轮：虽成功过审 <h2> 与双图表，但全文竟**彻底遗漏 Q4 $130B 营收与 71.0–72.0% 毛利率重置**这一当期头号主线（触发 V3 红线），同时丢掉了 Item 4 内控重大缺陷、Megaspeed、中国 H200 与 Hugging Face 并购，并在 highlights 编造“second-tier demand”因果被语义审计拦截。"
+                }
+              },
+              "visualReview": {
+                "veto": {
+                  "triggered": false,
+                  "vv1": {
+                    "pass": true
+                  },
+                  "vv2": {
+                    "pass": true
+                  },
+                  "vv3": {
+                    "pass": true
+                  }
+                },
+                "totalScore": 82,
+                "grade": "A",
+                "deltaFromPrev": 3,
+                "dimensions": {
+                  "VD1": {
+                    "score": 17,
+                    "max": 20
+                  },
+                  "VD2": {
+                    "score": 16,
+                    "max": 20
+                  },
+                  "VD3": {
+                    "score": 20,
+                    "max": 25
+                  },
+                  "VD4": {
+                    "score": 15,
+                    "max": 20
+                  },
+                  "VD5": {
+                    "score": 14,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "VS1.1",
+                    "score": 8,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "补全 6 块 <h2> 标题，4 格 KPI 高度基本均匀，但正文篇幅过短仅 3820px 高略显单薄。",
+                    "delta": 1
+                  },
+                  {
+                    "id": "VS1.2",
+                    "score": 9,
+                    "viewport": "390x844 dark",
+                    "rootCause": "VRC-3",
+                    "evidence": "手机端 2×2 KPI、图表与表格均零横向溢出、排版舒适。",
+                    "delta": 1
+                  },
+                  {
+                    "id": "VS2.1",
+                    "score": 8,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "首屏层级清晰、focus-grid 与 highlights 表一屏可见，但 KPI 格把主数值与同比增速同放一个 20px 粗体 <dd>。",
+                    "delta": 1
+                  },
+                  {
+                    "id": "VS2.2",
+                    "score": 8,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "各 section 均配备简洁 <h2> 标题与分割线，层级远优于 Run #1。",
+                    "delta": 2
+                  },
+                  {
+                    "id": "VS3.1",
+                    "score": 11,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-2",
+                    "evidence": "Revenue stacked_bar 与 Margin dual line 均无空槽偏移、无任何标签碰撞，但因省略 Q4 未展示前瞻折线。",
+                    "delta": 2
+                  },
+                  {
+                    "id": "VS3.2",
+                    "score": 9,
+                    "viewport": "390x844 dark",
+                    "rootCause": "VRC-4",
+                    "evidence": "桌面表格齐整，但手机端 YoY 列“+107.7%(f)”中 % 与溯源角标换行掉落到下一行。",
+                    "delta": -1
+                  },
+                  {
+                    "id": "VS4.1",
+                    "score": 7,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "每段均短小好读，但过度压缩导致全报告信息密度不足。",
+                    "delta": -1
+                  },
+                  {
+                    "id": "VS4.2",
+                    "score": 8,
+                    "viewport": "390x844 light",
+                    "rootCause": "VRC-4",
+                    "evidence": "字体对比度良好、无乱码，KPI 主值与增幅混在同一粗体 <dd> 内略显拥挤。",
+                    "delta": -1
+                  },
+                  {
+                    "id": "VS5.1",
+                    "score": 8,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "完整复用站点主题变量，深浅两色呈现纯正。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "VS5.2",
+                    "score": 6,
+                    "viewport": null,
+                    "rootCause": "VRC-5",
+                    "evidence": "总体克制，但正文缺少链接锚点（仅 4 个 <a data-source>）令交互质感略干。",
+                    "delta": -1
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "VRC-1",
+                    "targetSubItems": [
+                      "VS2.1",
+                      "VS4.2"
+                    ],
+                    "suggestion": "KPI 卡片严格拆分主数值 <dd> 与次要增速 <dd>，避免增速也按 20px 粗体渲染抢主值焦点。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "VRC-4",
+                    "targetSubItems": [
+                      "VS3.2"
+                    ],
+                    "suggestion": "为 data 数值 + 溯源徽章外层增加 nowrap 保护或压缩表列文案，避免手机端“+107.7%”在百分号后折行。",
+                    "targetFiles": [
+                      "web/preview/artifact-frame/frame.css"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "VRC-2",
+                    "targetSubItems": [
+                      "VS3.1"
+                    ],
+                    "suggestion": "利润率走势图需纳入 Q4 指引中值点并显式标注指引属性。",
+                    "targetFiles": [
+                      "src/foundation/publishing/lens/render.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": {
+                  "outcome": "WIN",
+                  "summary": "严重回归的一轮：虽成功过审 <h2> 与双图表，但全文竟**彻底遗漏 Q4 $130B 营收与 71.0–72.0% 毛利率重置**这一当期头号主线（触发 V3 红线），同时丢掉了 Item 4 内控重大缺陷、Megaspeed、中国 H200 与 Hugging Face 并购，并在 highlights 编造“second-tier demand”因果被语义审计拦截。"
+                },
+                "judgeModel": "claude-opus-4-6-eval",
+                "evaluatedAt": "2026-12-11T02:10:00Z",
+                "viewports": [
+                  "1440x900 light",
+                  "1280x800 dark",
+                  "390x844 light",
+                  "390x844 dark"
+                ],
+                "screenshots": [
+                  {
+                    "id": "desktop-1440-light",
+                    "label": "桌面首屏（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v001/desktop-1440-light.png",
+                    "caption": "Run #2 补齐了清晰的 <h2> 标题与紧凑 4 格 KPI，但 KPI 格把增速与主值混在同一 20px 粗体 <dd> 中，且彻底缺失 Q4 指引"
+                  },
+                  {
+                    "id": "desktop-1440-lower",
+                    "label": "桌面图表与表段（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v001/desktop-1440-lower.png",
+                    "caption": "Run #2 中下段：双图渲染清晰无碰撞（堆叠柱与双折线均准确聚焦最新实绩）"
+                  },
+                  {
+                    "id": "desktop-1280-dark",
+                    "label": "窄桌面首屏（深色 1280×800）",
+                    "viewport": "1280x800",
+                    "theme": "dark",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v001/desktop-1280-dark.png",
+                    "caption": "1280×800 深色首屏视觉重心稳定，highlights 表一屏半露出"
+                  },
+                  {
+                    "id": "mobile-390-light",
+                    "label": "移动端首屏（浅色 390×844）",
+                    "viewport": "390x844",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v001/mobile-390-light.png",
+                    "caption": "390×844 移动端 2×2 KPI 自动折行，阅读流顺畅无横向溢出"
+                  },
+                  {
+                    "id": "mobile-390-dark",
+                    "label": "移动端表图段（深色 390×844）",
+                    "viewport": "390x844",
+                    "theme": "dark",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v001/mobile-390-dark.png",
+                    "caption": "390×844 深色图表段：顶部表格 YoY 列出现“+107.7 / %”折行；两张 SVG 图在窄屏保持清晰"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "versionId": "eval_nvda_10q_2027q3_v002",
+          "versionNumber": 2,
+          "isBaseline": false,
+          "createdAt": "2026-12-11T00:58:21Z",
+          "goal": "Run #3 (6d8cc809) · 首次稳定通过 deterministic 校验并进入全量语义审校，90 轮因 8-K 叙事计算缺少 inputRefs 遭审校驳回",
+          "gitCommit": "ca7b8657",
+          "generatorModel": "deepseek-flash (bash-agent) + deepseek-flash (semantic-audit)",
+          "runStatus": "failed",
+          "runId": "filing-NVDA-0001045810-26-000101-6d8cc809-79b1-49ab-aa88-69e3530c56d2",
+          "failureStage": "semantic-audit (Stage 1 calc_guide_gm_mid empty inputs / block summary fail at t89 -> maxTurns=90)",
+          "failureReason": "5/6 Stage 1 audits passed at low effort, but 'filing-block-audit-summary' hit 24k output limit and 'highlights' failed at t89 because calc_guide_gm_mid lacked Computed.inputRefs (empty inputs []) for the 8-K narrative Q4 gross-margin midpoint.",
+          "telemetry": {
+            "turns": 90,
+            "maxTurns": 90,
+            "toolCalls": 88,
+            "toolErrors": 1,
+            "compactions": 3,
+            "durationMs": 1107667,
+            "inputTokens": 4759450,
+            "cachedTokens": 4301952,
+            "outputTokens": 272786,
+            "reasoningTokens": 208037,
+            "cacheHitRatePct": 90.4
+          },
+          "rawArticle": {
+            "format": "markdown",
+            "content": "## [summary] Rubin Ramp Drives Triple-Digit Growth, Margin Guide Steps Down\n\n### Rubin Ramp Drives Triple-Digit Growth, Margin Guide Steps Down\n\nNVIDIA converted the first Rubin quarter into record revenue of $115,844m, up 103.21% year over year and 20.39% sequentially, with GAAP operating income of $77,520m and diluted EPS of $2.70. The debate is entirely in the forward arithmetic: management guides fourth-quarter revenue to $130,000m but pairs it with a 71.0% to 72.0% gross margin and $11,000m of GAAP operating expense, which nets to an implied operating margin of 63.04%, a 387.91 bps step down. The January quarter also carries an additional week, as the fiscal calendar note confirms, so the 12.22% headline sequential growth is only 4.20% per week.\n\n  Revenue$115,844m103.21% YoY\n  Diluted EPS$2.70107.69% YoY\n  GAAP operating margin66.92%374.88 bps YoY\n  Q4 revenue guide$130,000m12.22% QoQ\n\n    #### What worked\n\n      - Data Center revenue of $107.6B (92.88% of the total) rose 110.00% year over year and 21.00% sequentially on the Rubin and Vera CPU ramp.\n\n      - Gross margin of 74.82% expanded 140.97 bps year over year on Blackwell Ultra mix, before the Rubin dilution described in the gross margin discussion.\n\n      - Free cash flow of $43,831m (37.84% of revenue) funded $22,212m of repurchases and $6,026m of dividends.\n\n      - Compute &amp; Networking revenue of $105,970m grew 108.16% with a segment operating margin of 71.09%.\n\n    #### Risks and gaps\n\n      - The guide implies 63.04% operating margin as operating expense steps up 20.14% into the quarter.\n\n      - Receivables of $81,033m grew 110.66%, faster than revenue, lifting DSO to 64 days from 60 days.\n\n      - Supply commitments of $390B equal 13.37x quarterly cost of revenue, alongside $118.0B of guarantees worth 44.25% of equity.\n\n      - China contributed $11,050m (9.54% of revenue) while the outlook assumes no China Data Center compute at all.\n\n_(Bindings: source=20, computed=26, links=3, charts=0)_\n\n## [highlights] Growth Accelerated While Gross Margin Topped Out\n\n### Growth Accelerated While Gross Margin Topped Out\n\nRevenue growth was the strongest line in the quarter, gross margin slipped, and operating margin still edged higher. Revenue of $115,844m was 103.21% above the year-ago quarter and 20.39% above the July quarter, while Data Center alone contributed $107.6B. Operating leverage did the rest: operating income of $77,520m grew 115.27% year over year against 56.81% operating expense growth.\n\n    | Metric | Q3 FY2027 | Q2 FY2027 | Q3 FY2026 | YoY change | QoQ change |\n\n  | --- |\n\n    | Revenue | $115,844m | $96,221m | $57,006m | 103.21% | 20.39% |\n\n    | Gross margin | 74.82% | 75.00% | 73.40% | 140.97 bps | -15.40 bps |\n\n    | Operating income | $77,520m | $63,734m | $36,010m | 115.27% | 21.63% |\n\n    | GAAP operating margin | 66.92% | 66.24% | 63.17% | 374.88 bps | 68.05 bps |\n\n    | Diluted EPS | $2.70 | $2.46 | $1.30 | 107.69% | 9.76% |\n\n[图表 nvda-revenue-trend]\n\n[图表 nvda-margin-trend]\n\nThe revenue chart makes the setup explicit: $115,844m of third-quarter revenue, a fourth-quarter guide of $130,000m, and nothing heroic required to get there a figure that includes an additional week of selling days, as the outlook preamble states and the fiscal calendar note confirms with a fourteen-week fourth quarter. The margin chart is the offset. Gross margin of 74.82% falls to 71.50% at the guide midpoint, a 332.13 bps step down that management attributes to the initial Rubin ramp in its gross margin commentary.\n\n_(Bindings: source=16, computed=21, links=3, charts=2)_\n\n## [versus-prior] Where Last Quarter's Assumptions Held and Where They Broke\n\n### Where Last Quarter's Assumptions Held and Where They Broke\n\nThree assumptions carried into this quarter from the July update, and only one survived intact. First, demand visibility: the prior read was that supply commitments of $279B already reflected multi-year booked demand. That was directionally right but understated the pace, with commitments now at $390B, a 39.78% increase in a single quarter, and cloud and lease commitments rising to $102B from $74B. The implication is that fiscal 2028 revenue visibility is better than feared, but working capital and prepayment risk are correspondingly larger.\n\nSecond, the margin trajectory: the prior assumption was that a 75% gross margin had become structural. It did not survive contact with Rubin. Gross margin slipped to 74.82% from 75.00% sequentially, a 15.40 bps step down that management attributes to the initial Rubin ramp, and the guide takes it to 71.50%. Operating margin still improved to 66.92% from 66.24% because operating expense growth of 8.90% lagged revenue growth, but the fourth-quarter guide reverses that relationship: operating expense steps up 20.14% against revenue growth of 12.22%.\n\nThird, cash generation quality: operating cash flow of $48,253m doubled year over year, but the cash balance fell to $53,512m from $56.6B as buybacks, dividends, equity stakes and acquisitions absorbed the inflow. The prior assumption that a rising cash pile would fund the buildout is now wrong in direction, and the company instead issued $24,896m of debt in the first nine months, lifting long-term debt to $32,371m and debt to 12.14% of equity.\n\nOne prior gap was closed and one opened. China Data Center compute, assumed near zero, was actually $2,400m of Hopper product, yet the new guide explicitly assumes none. And the receivables question, flagged only as a watch item last quarter, is now the single largest quality issue: 110.66% growth in receivables, DSO of 64 days, and 247.30 bps more receivables per dollar of quarterly revenue than a year ago.\n\n_(Bindings: source=12, computed=13, links=1, charts=0)_\n\n## [overlooked] Footnote Disclosures That Reshape the Balance Sheet\n\n### Footnote Disclosures That Reshape the Balance Sheet\n\nThe disclosures buried below the income statement matter more than the headline beat: the extra week inside the January guide, the scale of supply commitments, the off-balance-sheet guarantee stack, and the pace at which cash is being redirected into acquisitions and minority stakes.\n\n    The January quarter has an extra week\n\n      The outlook preamble states the January quarter includes an additional week and the fiscal calendar note confirms it is a fourteen-week quarter, so the 12.22% guided sequential growth compares fourteen weeks against thirteen. On a per-week basis the guide implies only 4.20% growth, which is a meaningful deceleration from the 20.39% reported this quarter. Consensus-style extrapolation that ignores the calendar will overstate underlying momentum.\n\n    Supply commitments rose forty percent in one quarter\n\n      Supply and capacity commitments rose from $279B to $390B, a 39.78% increase driven primarily by multi-year memory procurement per the supply commitment disclosure, which adds that in certain instances these agreements may be cancelable, rescheduled, or adjustable for our business needs prior to placing firm orders (commitments note). The absolute number is 13.37x quarterly cost of revenue, which converts a demand shortfall into an inventory and prepayment problem rather than a simple revenue miss. The $518B total commitment table adds $74B of uncommenced data center leases, $28B of cloud service agreements and $20B of equity investments.\n\n    Guarantees are now equity-sized\n\n      Guarantee maximum exposure totals $118.0B, equal to 44.25% of shareholders' equity of $266,666m. The guarantees table lists land, power and shell guarantees for neoclouds, $105.0B of SB Energy Corp. credit support guarantees, and power and systems credit support guarantees, and the cloud and lease commitment disclosure shows cloud service and data center lease commitments together of $102B, up from $74B last quarter. None of this touches reported leverage, but the exposure is contingent and unrecorded, so counterparty credit quality is not visible anywhere in the financial statements.\n\n    Poolside and Hugging Face redirect capital\n\n      The Poolside license note records $6.6B of consideration for a non-exclusive license and employee hires, of which $4.0B is payable through November 2027, producing $5.3B of goodwill and $1.2B of developed technology. Separately, the Hugging Face agreement note commits roughly $11.9B of cash subject to regulatory approval. Goodwill rose to $26,451m from $20,832m at fiscal year end, so acquisition accounting is now a visible part of the equity story.\n\n    The dividend went from token to material\n\n      Dividends per share rose to $0.25 from $0.01 a year ago, a 2,400.00% increase that turns a nominal payout into a recurring cash commitment, as the dividend disclosure shows. Cash dividends of $6,026m plus $22,212m of repurchases sum to $28,238m in the cash flow statement, consistent with the $28.1B the release describes as returned, against $227.3B of remaining authorization to be used through fiscal 2028.\n\n    An investment book with a P&amp;L of its own\n\n      Non-marketable securities reached $65,528m, up 194.49% since fiscal year end, while equity purchases of $15,696m absorbed 32.53% of operating cash flow. Third-quarter impairments and unrealized losses on non-marketable positions were $1,846m, net equity securities gains were $1.8B, and the cumulative gain and loss disclosure shows $9.9B of gross unrealized gains against $2.2B of losses. Other income fell to $1,497m from $7,773m in the July quarter, which is why net income grew only 9.38% sequentially despite 21.63% operating income growth.\n\n_(Bindings: source=30, computed=14, links=9, charts=0)_\n\n## [risks] Margins, Receivables and Guarantees Carry the Risk\n\n### Margins, Receivables and Guarantees Carry the Risk\n\nThe quarter's weakest signal is that operating expense growth is re-accelerating just as gross margin rolls over. Third-quarter GAAP operating expense of $9,156m rose 56.81% year over year and 8.90% sequentially, and the guide steps that to $11,000m, a further 20.14% increase. Combined with a 71.50% gross margin, the implied fourth-quarter operating margin is 63.04%, down 387.91 bps. If Rubin yields do not improve through fiscal 2028, the 75% margin structure of the last two quarters is a peak rather than a plateau.\n\nWorking capital is the second pressure point. Accounts receivable of $81,033m grew 110.66% year over year against revenue growth of 103.21%, leaving receivables 247.30 bps higher as a share of quarterly revenue than a year ago, with DSO at 64 days versus 60 days in the July quarter. Management attributes this to Rubin shipment linearity and extended terms on large multi-quarter agreements, but the concentration is real: two direct customers account for 18% and 17% of the receivable balance, and three direct customers represent 14%, 11% and 11% of revenue.\n\n  - Inventory and commitments: inventory of $39,724m is up 25.71% sequentially and 85.60% year over year, equal to 123.93 days. Supply and capacity commitments of $390B, which the commitments note says may in some instances be cancelable, rescheduled or adjustable, are 13.37x one quarter of cost of revenue, and the inventory provision footnote shows $680m of charges this quarter. Total contractual commitments reach $518B, or 4.47x quarterly revenue.\n\n  - Guarantees: maximum exposure of $118.0B equals 44.25% of shareholders' equity, dominated by $105.0B of SB Energy Corp. credit support guarantees, which the guarantees note links to a land, power and shell buildout with SB Energy subsidiaries treated as VIEs. These are contingent, not recorded, liabilities. These are contingent, not recorded, liabilities.\n\n  - China policy: $11,050m of revenue (9.54%) came from China including Hong Kong, of which $2,400m was Data Center Hopper product. The revenue outlook explicitly assumes none of that repeats, so the guide is cleaner but the comparison base is not.\n\n  - Regulatory: the Megaspeed grand jury subpoena and related government inquiries remain unresolved, and the securities class action carries a $107m accrual.\n\n  - Capital intensity: repurchases consumed 46.03% of quarterly operating cash flow and equity securities purchases another 32.53%, which is why cash and marketable debt securities fell $3,088m sequentially despite $43,831m of free cash flow.\n\n_(Bindings: source=19, computed=21, links=6, charts=0)_\n\n## [what-to-watch] Four Tests for the January Quarter\n\n### Four Tests for the January Quarter\n\nThe setup for the next print is unusually well defined, which makes it easy to grade.\n\n  - Revenue versus the $130,000m guide: the range is $126,100m to $133,900m at plus or minus 3%. Given the extra week, watch per-week growth of 4.20% rather than the headline 12.22%; a per-week rate below that pace would signal Rubin supply, not demand, is the binding constraint.\n\n  - Gross margin against 71.0% to 72.0%: a print inside the range with a credible path back above 72% in fiscal 2028 preserves the earnings power case; a print below 71% would confirm that Rubin ramp costs are structural and that the 332.13 bps step down is not the low point.\n\n  - Operating expense discipline: the $11,000m GAAP guide implies 20.14% growth, with research and development already at 6.43% of revenue. The full-year tax rate guide of 16.0% to 18.0% leaves little room for discrete benefits to rescue EPS.\n\n  - Working capital normalization: DSO needs to come back toward 60 days from 64 days and inventory of $39,724m must convert as Rubin ramps. If receivables of $81,033m outgrow revenue again, free cash flow of $43,831m is unlikely to repeat at the same margin of 37.84%.\n\nTwo binary items sit outside the model. The first is China: the guide assumes no Data Center compute revenue there, so any resumption is upside, while tighter export rules would hit the 9.54% of revenue currently shipped into the region. The second is the regulatory overhang, where the Megaspeed proceedings and the pending Hugging Face acquisition both resolve on timelines the company does not control. Finally, with $227.3B of buyback authorization remaining and a stated intent to use it through fiscal 2028, the pace of repurchases is the clearest signal management can send about its own confidence in the margin guide.\n\n_(Bindings: source=14, computed=10, links=2, charts=0)_"
+          },
+          "reviews": [
+            {
+              "reviewId": "eval_nvda_10q_2027q3_v002:judge-eval",
+              "judgeName": "Antigravity Dual-Track Evaluator",
+              "judgeModel": "claude-opus-4-6-eval",
+              "judgeRole": "双轨人工/自动混合复核",
+              "evaluatedAt": "2026-12-11T02:10:00Z",
+              "overallComment": "核心基本面与定量精度大幅修复（完整覆盖 Q4 $130B / 71–72% 毛利率下调、14 周每周期 4.20%、隐含 63.04% 营业利润率、$390B 可取消限制、Megaspeed/中国 $2.4B/$11B/HF/Poolside），达到 216 处溯源锚点；主要短板是漏掉 Item 4 内控重大缺陷与 CEO 复职，且 risks 出现一句整句重复，calc_guide_gm_mid 因框架当时未透传 narrative block inputRefs 被审校否决。",
+              "contentReview": {
+                "veto": {
+                  "triggered": false,
+                  "v1": {
+                    "pass": true
+                  },
+                  "v2": {
+                    "pass": true
+                  },
+                  "v3": {
+                    "pass": true
+                  }
+                },
+                "totalScore": 84,
+                "grade": "A",
+                "deltaFromPrev": 25,
+                "dimensions": {
+                  "D1": {
+                    "score": 18,
+                    "max": 20
+                  },
+                  "D2": {
+                    "score": 20,
+                    "max": 25
+                  },
+                  "D3": {
+                    "score": 22,
+                    "max": 25
+                  },
+                  "D4": {
+                    "score": 12,
+                    "max": 15
+                  },
+                  "D5": {
+                    "score": 12,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "S1.1",
+                    "score": 6,
+                    "evidence": "营收 $115,844M、营业利润 $77,520M、Compute & Networking $105,970M(71.09%)、DSO 64/库存 $39,724M、回购 $22,212M+股息 $6,026M 等全部精确无误。",
+                    "rootCause": null,
+                    "delta": 1
+                  },
+                  {
+                    "id": "S1.2",
+                    "score": 5,
+                    "evidence": "严谨标注 Q4 14 周 vs Q3 13 周折算（+12.22% vs 周均 +4.20%）、YoY/QoQ/YTD 分层清晰。",
+                    "rootCause": null,
+                    "delta": 1
+                  },
+                  {
+                    "id": "S1.3",
+                    "score": 4,
+                    "evidence": "多处显式标注 GAAP 口径及 $1.8B 非流通减值/股权收益干扰，缺 Non-GAAP 与 GAAP 对照数。",
+                    "rootCause": "RC-1",
+                    "delta": 1
+                  },
+                  {
+                    "id": "S1.4",
+                    "score": 3,
+                    "evidence": "给出供应商可取消限定及中国剔除假设，但漏报 Part I Item 4 内控重大缺陷与过往内控结论撤回。",
+                    "rootCause": "RC-2",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S2.1",
+                    "score": 6,
+                    "evidence": "突出“营收 +20.4%/营业利润 +21.6% vs 净利仅 +9.4%”以及“Q4 Opex 反超增速 +20.1% 压制营业利润率 -388 bps”两大核心背离。",
+                    "rootCause": null,
+                    "delta": 2
+                  },
+                  {
+                    "id": "S2.2",
+                    "score": 5,
+                    "evidence": "定量拆解其他收益从 $7,773M 骤降至 $1,497M、$1,846M 非流通减值与股息暴涨 2400%，缺客户预收款对 OCF 结构贡献。",
+                    "rootCause": "RC-2",
+                    "delta": 2
+                  },
+                  {
+                    "id": "S2.3",
+                    "score": 5,
+                    "evidence": "完整算出 $130B±3% ($126.1–$133.9B)、71.5% GM 中值、$11B Opex 下的 63.04% 隐含营业利润率及周均增速，但 calc_guide_gm_mid 在 computations.json 中缺失输入追溯导致审计驳回。",
+                    "rootCause": "RC-5",
+                    "delta": 5
+                  },
+                  {
+                    "id": "S2.4",
+                    "score": 4,
+                    "evidence": "深挖 $105B SB Energy VIE 担保、$518B 总承诺、Poolside/HF 交易与 Megaspeed 大陪审团，但漏掉 Item 4 重大缺陷与 11 月 CEO 辞职复职事件。",
+                    "rootCause": "RC-2",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S3.1",
+                    "score": 6,
+                    "evidence": "Compute & Networking $105,970M（营业利润率 71.09%）+ Rubin 初始爬坡 vs Blackwell Ultra 拆解清晰。",
+                    "rootCause": null,
+                    "delta": 2
+                  },
+                  {
+                    "id": "S3.2",
+                    "score": 6,
+                    "evidence": "三表全打通：单季 OCF $48,253M / FCF $43,831M，却因回购 $22.2B + 股权买盘 $15.7B（占 OCF 32.5%）导致现金环比反降 $3,088M 并举债至 $32.4B。",
+                    "rootCause": null,
+                    "delta": 1
+                  },
+                  {
+                    "id": "S3.3",
+                    "score": 5,
+                    "evidence": "versus-prior 用三项先验假设验证结构（供货可见度、75% GM 破产、现金积累反转）边际洞察锐利，仅缺 Q2 vs Q3 数值简表。",
+                    "rootCause": "RC-4",
+                    "delta": 2
+                  },
+                  {
+                    "id": "S3.4",
+                    "score": 5,
+                    "evidence": "what-to-watch 列出 4 项量化阈值（周均 4.20%、71–72%、$11B Opex + 16–18% 税率、DSO 回落至 60 天）。",
+                    "rootCause": null,
+                    "delta": 2
+                  },
+                  {
+                    "id": "S4.1",
+                    "score": 5,
+                    "evidence": "标题与前 30 秒直接给出 Q4 营收与利润率双算式结论，密度高。",
+                    "rootCause": null,
+                    "delta": 1
+                  },
+                  {
+                    "id": "S4.2",
+                    "score": 4,
+                    "evidence": "行文专业犀利，但 risks 第四条出现整句重复编辑事故（“These are contingent, not recorded, liabilities. These are contingent, not recorded, liabilities.”）。",
+                    "rootCause": "RC-3",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S4.3",
+                    "score": 3,
+                    "evidence": "revenue 与 margin 图表数字精确，但 margin 图跨过 Q4 FY26 与 Q1 FY27 直接连接 Q3 FY26→Q2 FY27 易造成时间轴错觉，rev 图有空柱槽。",
+                    "rootCause": "RC-3",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S5.1",
+                    "score": 5,
+                    "evidence": "111 source + 105 computed + 24 <a data-source> 全部指向合法 L1 ID。",
+                    "rootCause": null,
+                    "delta": 2
+                  },
+                  {
+                    "id": "S5.2",
+                    "score": 4,
+                    "evidence": "高保真摘录供应取消条款、Poolside 期限及大陪审团 $107M 计提，漏 ICFR 重大缺陷。",
+                    "rootCause": "RC-2",
+                    "delta": 1
+                  },
+                  {
+                    "id": "S5.3",
+                    "score": 3,
+                    "evidence": "当时因架构未透传 narrative inputRefs 导致 calc_guide_gm_mid 等关键衍生计算出现空输入数组、未通过门禁。",
+                    "rootCause": "RC-5",
+                    "delta": -1
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "RC-5",
+                    "targetSubItems": [
+                      "S2.3",
+                      "S5.3"
+                    ],
+                    "suggestion": "为所有读取叙事 block 的 calc.py 计算显式写入 inputRefs（8-K outlook b1737...），确保语义审校能看到 Q4 毛利率指引原文（本轮已促成 facts.ts/bash-recipe.ts 修复）。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/facts.ts",
+                      "src/agents/company/earnings/bash-recipe.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "RC-2",
+                    "targetSubItems": [
+                      "S1.4",
+                      "S2.4",
+                      "S5.2"
+                    ],
+                    "suggestion": "核查 Part I Item 4 Controls & Procedures 与 11/22 CEO 复职公告，勿因篇幅或工具切片遗漏治理与审计结论撤回事项。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "RC-3",
+                    "targetSubItems": [
+                      "S4.2",
+                      "S4.3"
+                    ],
+                    "suggestion": "提交前检查段落重复句，并确保折线图仅绘连续季报区间或在断点处明确标注期间跳跃。",
+                    "targetFiles": [
+                      "src/foundation/publishing/lens/render.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": {
+                  "outcome": "WIN",
+                  "summary": "核心基本面与定量精度大幅修复（完整覆盖 Q4 $130B / 71–72% 毛利率下调、14 周每周期 4.20%、隐含 63.04% 营业利润率、$390B 可取消限制、Megaspeed/中国 $2.4B/$11B/HF/Poolside），达到 216 处溯源锚点；主要短板是漏掉 Item 4 内控重大缺陷与 CEO 复职，且 risks 出现一句整句重复，calc_guide_gm_mid 因框架当时未透传 narrative block inputRefs 被审校否决。"
+                }
+              },
+              "visualReview": {
+                "veto": {
+                  "triggered": false,
+                  "vv1": {
+                    "pass": true
+                  },
+                  "vv2": {
+                    "pass": true
+                  },
+                  "vv3": {
+                    "pass": true
+                  }
+                },
+                "totalScore": 84,
+                "grade": "A",
+                "deltaFromPrev": 2,
+                "dimensions": {
+                  "VD1": {
+                    "score": 17,
+                    "max": 20
+                  },
+                  "VD2": {
+                    "score": 17,
+                    "max": 20
+                  },
+                  "VD3": {
+                    "score": 20,
+                    "max": 25
+                  },
+                  "VD4": {
+                    "score": 15,
+                    "max": 20
+                  },
+                  "VD5": {
+                    "score": 15,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "VS1.1",
+                    "score": 8,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "首屏标题、导语、4 格 KPI 与 focus-grid 对齐清晰，整体节奏均衡。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "VS1.2",
+                    "score": 9,
+                    "viewport": "390x844 dark",
+                    "rootCause": "VRC-3",
+                    "evidence": "桌面 1440/1280 与手机 390 深浅四端均零横向溢出、滚动流畅。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "VS2.1",
+                    "score": 8,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "首屏聚焦清晰，但 KPI 卡片未分主值/副值两个 <dd>，导致“66.92%(f)374.88 bps”挤在一行 20px 粗体里。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "VS2.2",
+                    "score": 9,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "6 块 <h2> 与子清单分界清楚，可扫描性强。",
+                    "delta": 1
+                  },
+                  {
+                    "id": "VS3.1",
+                    "score": 10,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-2",
+                    "evidence": "双图全部点位均有数值标注（$81.6B..$130B、73.4%..71.5%）且无碰撞，但柱图留有双序列空槽且折线图跳过 Q4 FY26–Q1 FY27。",
+                    "delta": -1
+                  },
+                  {
+                    "id": "VS3.2",
+                    "score": 10,
+                    "viewport": "390x844 dark",
+                    "rootCause": "VRC-4",
+                    "evidence": "桌面 highlights 6 列表数据齐整，但手机端粘性表头右侧 % 与溯源角标折行。",
+                    "delta": 1
+                  },
+                  {
+                    "id": "VS4.1",
+                    "score": 8,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "长文控制良好（6375px），overlooked 采用 6 段小标题手风琴化，仅 risks 出现一句话重复。",
+                    "delta": 1
+                  },
+                  {
+                    "id": "VS4.2",
+                    "score": 7,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-4",
+                    "evidence": "深浅色对比优异，但 KPI 卡片内主值与增速无间距且同字号粘连（“$2.70(9)107.69%”、“66.92%(f)374.88”）。",
+                    "delta": -1
+                  },
+                  {
+                    "id": "VS5.1",
+                    "score": 8,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "严格遵循设计系统字体、分隔线与色彩语义变量。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "VS5.2",
+                    "score": 7,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "干净克制的机构风排版，无多余视觉噪音。",
+                    "delta": 1
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "VRC-4",
+                    "targetSubItems": [
+                      "VS2.1",
+                      "VS4.2"
+                    ],
+                    "suggestion": "每个 KPI 指标卡使用两个独立 <dd>（主指标 20px、同比/环比增速 12.5px muted），消除粗体数字连粘问题。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "VRC-2",
+                    "targetSubItems": [
+                      "VS3.1"
+                    ],
+                    "suggestion": "利润率折线图需补全连续季度或断开不连续区间，柱状图改单序列避免空柱槽。",
+                    "targetFiles": [
+                      "src/foundation/publishing/lens/render.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "VRC-4",
+                    "targetSubItems": [
+                      "VS3.2"
+                    ],
+                    "suggestion": "收紧 table 单元格内数据与溯源徽章的空白断点控制，避免手机端单列 % 换行。",
+                    "targetFiles": [
+                      "web/preview/artifact-frame/frame.css"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": {
+                  "outcome": "WIN",
+                  "summary": "核心基本面与定量精度大幅修复（完整覆盖 Q4 $130B / 71–72% 毛利率下调、14 周每周期 4.20%、隐含 63.04% 营业利润率、$390B 可取消限制、Megaspeed/中国 $2.4B/$11B/HF/Poolside），达到 216 处溯源锚点；主要短板是漏掉 Item 4 内控重大缺陷与 CEO 复职，且 risks 出现一句整句重复，calc_guide_gm_mid 因框架当时未透传 narrative block inputRefs 被审校否决。"
+                },
+                "judgeModel": "claude-opus-4-6-eval",
+                "evaluatedAt": "2026-12-11T02:10:00Z",
+                "viewports": [
+                  "1440x900 light",
+                  "1280x800 dark",
+                  "390x844 light",
+                  "390x844 dark"
+                ],
+                "screenshots": [
+                  {
+                    "id": "desktop-1440-light",
+                    "label": "桌面首屏（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v002/desktop-1440-light.png",
+                    "caption": "Run #3 首屏结构饱满，但 KPI 格把增速合在主 <dd> 内导致“$2.70(9)107.69%”、“66.92%(f)374.88”紧粘"
+                  },
+                  {
+                    "id": "desktop-1440-lower",
+                    "label": "桌面图表与表段（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v002/desktop-1440-lower.png",
+                    "caption": "Run #3 中下段双图：所有柱点与折线关键点均清晰标注无碰撞；唯一瑕疵是折线图跳过 Q4 FY26/Q1 FY27 等距连接"
+                  },
+                  {
+                    "id": "desktop-1280-dark",
+                    "label": "窄桌面首屏（深色 1280×800）",
+                    "viewport": "1280x800",
+                    "theme": "dark",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v002/desktop-1280-dark.png",
+                    "caption": "1280×800 深色首屏排版紧凑、风险对比栏直接落于首屏下部"
+                  },
+                  {
+                    "id": "mobile-390-light",
+                    "label": "移动端首屏（浅色 390×844）",
+                    "viewport": "390x844",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v002/mobile-390-light.png",
+                    "caption": "390×844 浅色移动端导语偏长（占首屏 65%），2×2 KPI 卡紧接其下"
+                  },
+                  {
+                    "id": "mobile-390-dark",
+                    "label": "移动端表图段（深色 390×844）",
+                    "viewport": "390x844",
+                    "theme": "dark",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v002/mobile-390-dark.png",
+                    "caption": "390×844 深色图表段：顶部表格轻微折行外，双柱线图在窄屏下清晰易读"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "versionId": "eval_nvda_10q_2027q3_v003",
+          "versionNumber": 3,
+          "isBaseline": false,
+          "createdAt": "2026-12-11T01:22:59Z",
+          "goal": "Run #4 (4e3ca856) · 首次 6/6 区块全部完成 Stage 1 语义审校（未触发任何超限），90 轮修完 highlights 差 1 轮未及二次提交",
+          "gitCommit": "ca7b8657",
+          "generatorModel": "deepseek-flash (bash-agent) + deepseek-flash (semantic-audit)",
+          "runStatus": "failed",
+          "runId": "filing-NVDA-0001045810-26-000101-4e3ca856-f929-4a33-bffa-c22251bc88c0",
+          "failureStage": "semantic-audit (Stage 1 all 6 passed after round 1; highlights round 2 'accelerated again' repair hit maxTurns=90)",
+          "failureReason": "All 6 Stage 1 audits completed cleanly at low effort; lost 8 turns on chart currency & check_computed_display fixes then hit maxTurns=90 right after repairing 2 highlights claims without resubmitting.",
+          "telemetry": {
+            "turns": 90,
+            "maxTurns": 90,
+            "toolCalls": 86,
+            "toolErrors": 1,
+            "compactions": 4,
+            "durationMs": 1221683,
+            "inputTokens": 5272829,
+            "cachedTokens": 4576000,
+            "outputTokens": 469530,
+            "reasoningTokens": 363075,
+            "cacheHitRatePct": 86.8
+          },
+          "rawArticle": {
+            "format": "markdown",
+            "content": "## [summary] Record growth meets a guided margin reset and a governance overhang\n\n### Record growth meets a guided margin reset and a governance overhang\n\nRevenue of $115.8 billion grew 103.2% year over year at a 66.9% GAAP operating margin, yet the January-quarter outlook points to 332 bps less gross margin and, on guided operating expenses of $11.0 billion, 388 bps less operating margin. Growth is intact and cash-funded; what changed is the price of it — a $518 billion commitment book that is mostly supply and capacity (commitments discussion) a material weakness in internal control over financial reporting (material weakness), and government investigations that include export-control compliance and the board's oversight (government investigations).\n\nRevenue$115.8bn+20.4% QoQ\nOperating margin66.9%+375 bps YoY\nData Center revenue$107.6bn92.9% of revenue\nQ4 revenue outlook$130.0bn+12.2% QoQ, 4.2% per week\n\nThe outlook compares 14 weeks with 13 weeks in Q3, is guided at plus or minus 3%, and assumes no Data Center compute revenue from China (fourth-quarter outlook).\n\n#### What worked\n\n- Data Center revenue of $107.6 billion rose 110.1% with Rubin described as the fastest architecture ramp in company history (CFO commentary on the Data Center ramp).\n\n- Operating leverage held: opex grew 56.8% against 103.2% revenue growth, lifting operating margin 375 bps year over year.\n\n- Cash generation was exceptional — $48.3 billion of operating cash flow in the quarter and $113.8 billion of nine-month free cash flow funded $58.1 billion of nine-month equity securities purchases and $28.1 billion of third-quarter dividends and buybacks.\n\n#### What did not\n\n- Gross margin is guided to a 71.5% midpoint (a 71.0%–72.0% range) versus 74.8% delivered (fourth-quarter outlook).\n\n- Supply and capacity commitments reached $390 billion, or 13.4x quarterly cost of revenue, primarily for memory and manufacturing facilities (commitments discussion).\n\n- Receivables of $81.0 billion grew 110.7% year to date against 98.7% revenue growth, lifting days sales outstanding to 64 days.\n\n- Internal control over financial reporting carries a material weakness tied to tone at the top (material weakness in internal control).\n\n_(Bindings: source=9, computed=24, links=8, charts=0)_\n\n## [highlights] Growth compounded while the margin line turned\n\n### Growth compounded while the margin line turned\n\nEvery revenue line grew sequentially and year over year. Gross margin improved from a year ago on improved Blackwell Ultra mix but declined slightly sequentially, which management attributes to the initial Rubin ramp (gross margin drivers).\n\nNVIDIA quarterly results, Q3 FY2027 versus Q2 FY2027 and Q3 FY2026\n| Metric | Q3 FY2027 | Q2 FY2027 | Q3 FY2026 | YoY change | QoQ change |\n| --- |\n\n| Revenue | $115.8bn | $96.2bn | $57.0bn | +103.2% | +20.4% |\n\n| GAAP gross margin | 74.8% | 75.0% | 73.4% | +141 bps | -16 bps |\n\n| GAAP operating income | $77.5bn | $63.7bn | $36.0bn | +115.3% | +21.6% |\n\n| GAAP operating margin | 66.9% | 66.2% | 63.2% | +375 bps | +68 bps |\n\n| Net income | $65.3bn | $59.7bn | $31.9bn | +104.6% | +9.4% |\n\n| Diluted EPS | $2.70 | $2.46 | $1.30 | +107.7% | +9.8% |\n\n| Data Center revenue | $107.6bn | $89.0bn | $51.2bn | +110.1% | +20.9% |\n\n| Edge Computing revenue | $8.2bn | $7.2bn | $5.8bn | +42.2% | +14.4% |\n\n[图表 nvda-revenue-trend]\n\n[图表 nvda-margin-trend]\n\n[图表 nvda-platform-mix]\n\n- Mix carried the quarter: Hyperscale contributed $60.1 billion and AI Clouds, Industrial &amp; Enterprise $47.5 billion of Data Center revenue, with management citing Rubin, standalone Vera CPUs and Blackwell Ultra (MD&amp;A revenue discussion).\n\n- Gross margin was +141 bps higher than a year ago on improved Blackwell Ultra mix and 16 bps lower sequentially, reflecting the initial Rubin ramp (gross margin drivers).\n\n- GAAP operating income of $77.5 billion becomes $77.9 billion on a non-GAAP basis, a $363 million adjustment, but non-GAAP net income of $64.9 billion finishes $417 million below GAAP net income because the $1.8 billion of equity gains excluded from non-GAAP results, together with the other-income and tax adjustments in the reconciliation (non-GAAP reconciliation), more than offset the operating add-backs.\n\n- Stock-based compensation of $2.09 billion rose 26.7% year over year but fell to 1.8% of revenue from 2.9%, so share-based cost is shrinking as a share of the business even as absolute compensation rises.\n\n- China contributed 9.5% of revenue including $2.4 billion of Hopper shipments, none of which is assumed in the fourth-quarter outlook.\n\n_(Bindings: source=26, computed=30, links=4, charts=3)_\n\n## [versus-prior] Versus three months ago: more revenue, less margin, far more commitment\n\n### Versus three months ago: more revenue, less margin, far more commitment\n\nOur prior read was that gross margin would hold near 75% through the Rubin ramp because Blackwell Ultra mix was still improving. The quarter delivered that — and management then guided a 71.5% midpoint, a 332 bps step-down that we did not have in our numbers. The revenue trajectory, by contrast, came in ahead of the pace we assumed.\n\n- Sequential quality deteriorated even as revenue accelerated. Revenue rose 20.4% and operating income 21.6%, but net income grew only 9.4% because other income fell -80.7% from $7.8 billion — Q2 other income alone was 13.0% of Q2 net income. Q3 net income excluding equity gains was $63.5 billion.\n\n- Operating leverage improved, gross leverage did not. Opex grew 8.9% sequentially against 20.4% revenue growth, worth 68 bps of operating margin, while gross margin gave back 16 bps.\n\n- Commitments now dwarf the quarterly P&amp;L. Supply and capacity commitments of $390 billion, primarily for memory and manufacturing facilities, lift total commitments to $518 billion, or 4.5x quarterly revenue (commitments note).\n\n- Working capital turned against us. Days sales outstanding moved from 60 to 64 days (CFO commentary on receivables) and inventory from $31.6 billion to $39.7 billion (CFO commentary on inventory).\n\n- Guidance carries a cost step-up as well as a mix problem. Q4 GAAP operating expenses are guided to $11.0 billion, 20.1% above the quarter just reported and more than double the 8.9% sequential pace, or 8.5% of guided revenue versus 7.9% in Q3.\n\n- Guidance moved in a different direction from the print. Q4 revenue of $130.0 billion is 12.2% higher sequentially, but only 4.2% per week once the 14-week quarter is taken into account (basis of presentation note).\n\nNot disclosed: a fourth-quarter gross-margin bridge, the operating-expense split behind the fourth-quarter outlook, and how the SB Energy guarantees would be funded if called. Those gaps limit how precisely the forward margin can be modelled.\n\n_(Bindings: source=5, computed=23, links=4, charts=0)_\n\n## [overlooked] What the press release did not lead with\n\n### What the press release did not lead with\n\nTen disclosures that change how the quarter should be read, ordered by how little attention they usually receive.\n\nThe fourth quarter has fourteen weeks, not thirteen\nQ4 FY2027 is a 14-week quarter in a 53-week fiscal year (basis of presentation note). The $130.0 billion guide is 12.2% sequential growth in dollars but only 4.2% per fiscal week — and a reminder that the extra week supplies about $8.9 billion of the guided increase at the Q3 weekly run-rate.\n\n$105 billion of credit support sits behind one customer's leases\nBeyond the $390 billion of purchase and capacity commitments, the filing discloses guarantees with subsidiaries of SB Energy that are deemed to be variable interest entities, on behalf of a customer that is an affiliate of OpenAI Group PBC, related to leases for approximately 4.25 gigawatts of data-center capacity. NVIDIA's maximum exposure under those guarantees is capped at $105 billion, a contingent obligation that sits outside the $518 billion of contractual commitments (note on SB Energy credit support).\n\nSupply commitments equal 3.3 years of current cost of revenue\n$390 billion of supply and capacity commitments, primarily for memory and manufacturing facilities, is 13.4x quarterly cost of revenue and 3.3 years at the current run-rate — though the filing notes that in certain instances these supply agreements may be cancelable, rescheduled or adjustable for business needs prior to placing firm orders (commitments note).\n\nCustomer prepayments, not margins, explain part of the cash flow\nCustomer advances of $28.5 billion in the first nine months, versus $8.4 billion a year earlier, are cash collected before revenue is recognised (note on customer advances). They flatter the 66.9% conversion of nine-month net income into $122.7 billion of operating cash flow, and they reverse as the prepaid capacity ships.\n\nInventory provisions are running hot ahead of Rubin\nInventory provisions charged to cost of revenue were $680 million in the quarter and $2.3 billion for nine months, alongside $0.4 billion of H200 excess-inventory and purchase-obligation charges tied to China export restrictions (note on H200 charges).\n\nThe investment portfolio is becoming an earnings engine\nNon-marketable securities rose 194.5% to $65.5 billion, or 24.6% of shareholders' equity, funded by $58.1 billion of total equity securities purchases, marketable and non-marketable, equal to 47.4% of operating cash flow. Cumulative gross unrealized gains on the book are $9.9 billion versus $1.4 billion a year ago, alongside $2.2 billion of cumulative losses and impairments, and a November observable transaction alone lifted one holding by $12.7 billion — 19.4% of the carrying value of the whole book.\n\nControl conclusions for two earlier quarters were withdrawn\nBeyond the material weaknesses themselves, management concluded that its January 25, 2026 assessment (management conclusion withdrawn) and PricewaterhouseCoopers' opinion on internal control (auditor opinion withdrawn) should no longer be relied upon, as should the Item 4 conclusions in the April and July 2026 10-Qs (prior quarterly conclusions withdrawn).\n\nTwo large technology payments are not yet in the P&amp;L\nPoolside: a $6.6 billion non-exclusive licence plus employee hires, of which $4.0 billion is payable through November 2027. Hugging Face: $11.9 billion in cash, pending regulatory approval (note on the Hugging Face acquisition). Neither carries disclosed revenue, so the return on roughly $18 billion of outlay is unquantified.\n\nThe release was signed by an interim CEO\nThe November 17 earnings release quotes Colette Kress as interim CEO, five days before the board reinstated Jen-Hsun Huang on November 22 after receiving assurances from senior White House staff (reinstatement disclosure). Investors reading only the 10-Q would not know the quarter was communicated during an CEO vacancy.\n\nDeferred revenue is not the backlog\nDeferred revenue ended the quarter at $4.9 billion after $32.3 billion of additions and $29.9 billion recognised in nine months (note on deferred revenue) — roughly 4% of a single quarter's revenue. Forward visibility sits in the $518 billion of commitments and in customer prepayments, not in the deferred revenue balance most screens track.\n\n_(Bindings: source=23, computed=11, links=12, charts=0)_\n\n## [risks] Five risks the growth headline does not price\n\n### Five risks the growth headline does not price\n\nThe income statement looks clean; the risk is in the plumbing that produced it — supply agreements that in certain instances may be cancelable, rescheduled or adjustable for business needs before firm orders (commitments discussion), credit support extended on behalf of customers, and a material weakness in internal control over financial reporting with the prior effectiveness conclusion withdrawn (withdrawn management conclusion).\n\n- The margin reset may be structural, not seasonal. Guidance of a 71.5% midpoint, from 71.0% to 72.0%, is 332 bps below the quarter just reported, while $390 billion of supply and capacity commitments is primarily for memory and manufacturing facilities (commitments discussion). Each 100 bps of gross margin is worth $1.3 billion of operating income on guided revenue, and the full guided step-down is worth $4.3 billion of gross profit a quarter relative to the margin just delivered, which makes the margin line the most sensitive input to any forward estimate.\n\n- Credit support is embedded in the demand story. NVIDIA has provided guarantees with subsidiaries of SB Energy that are deemed to be variable interest entities, on behalf of a customer that is an affiliate of OpenAI Group PBC, related to leases for approximately 4.25 gigawatts of data-center capacity, with maximum exposure capped at $105 billion (SB Energy credit support). That contingent exposure sits alongside $518 billion of contractual commitments and does not appear in reported leverage.\n\n- Disclosure risk is unresolved. Government entities including the SEC, the Department of Justice, the Commerce Department and state authorities are investigating matters including export-control compliance, the CEO's relationships, decisions and actions, internal controls, and the board's decisions and oversight (government investigations). Separately, management's conclusion that internal control over financial reporting was effective as of January 25, 2026 should no longer be relied upon (withdrawn management conclusion).\n\n- Working capital is absorbing the growth. Receivables of $81.0 billion now equal 21.8% of total assets, days sales outstanding rose to 64 days driven by shipment linearity from the Rubin launch and extended payment terms on large, multi-quarter investment-grade agreements (CFO commentary on receivables), and inventory days reached 124 days on $39.7 billion of inventory.\n\n- A growing share of earnings is mark-to-market. Nine-month gains on equity securities of $25.5 billion equal 13.9% of net income, the non-marketable portfolio grew 194.5% to $65.5 billion, and a single November transaction produced a $12.7 billion unrealized gain that is not in the reported quarter (post-quarter valuation event).\n\n_(Bindings: source=8, computed=9, links=8, charts=0)_\n\n## [what-to-watch] What would change our view next quarter\n\n### What would change our view next quarter\n\n- Whether 71%–72% is a floor. Fourth-quarter guidance sets GAAP gross margin at 71.0%–72.0% (fourth-quarter outlook). A print at or above the midpoint with a quantified Rubin cost curve would restore confidence; another step down would suggest memory costs are outpacing mix. Each 100 bps is worth $1.3 billion of operating income on guided revenue.\n\n- Supply commitments and prepaids. A further increase beyond $390 billion without matching revenue commitments would raise the obsolescence risk that already shows in $2.3 billion of nine-month inventory provisions.\n\n- Receivables discipline. Days sales outstanding at 64 days should stabilise; continued receivable growth above revenue growth would suggest channel or counterparty strain rather than shipment linearity.\n\n- Governance milestones. Conclusion of the independent investigation, any SEC, DOJ or Commerce action, remediation of the material weaknesses (material weaknesses in internal control), and whether the fiscal 2027 annual report can be filed on schedule now that the prior assessment was withdrawn.\n\n- First calls on the SB Energy credit support. Any funding under the SB Energy credit support, or additional credit support, would convert the $105 billion of capped exposure into a balance-sheet question.\n\n- Capital allocation versus liquidity. The company returned $28.1 billion to shareholders in the quarter while holding $29.1 billion of cash and $24.4 billion of marketable debt securities, with $227.3 billion of buyback authorisation remaining (CFO commentary on the buyback) and an $11.9 billion cash acquisition pending.\n\n- China. Guidance excludes all Data Center compute revenue from China; any licensed resumption would be upside to the 9.5% of revenue currently reported from that region.\n\n_(Bindings: source=7, computed=3, links=3, charts=0)_"
+          },
+          "reviews": [
+            {
+              "reviewId": "eval_nvda_10q_2027q3_v003:judge-eval",
+              "judgeName": "Antigravity Dual-Track Evaluator",
+              "judgeModel": "claude-opus-4-6-eval",
+              "judgeRole": "双轨人工/自动混合复核",
+              "evaluatedAt": "2026-12-11T02:10:00Z",
+              "overallComment": "五轮中**内容覆盖最完整、视觉首屏最均衡**的一版：唯一完整挖出 Part I Item 4 内控重大缺陷与 PwC/4 月/7 月结论撤回 + 11/17 Kress 代理 CEO 与 11/22 黄仁勋复职 + $28.5B 客户预付款 + 11 月 $12.7B 非流通估值暴涨 + $105B SB Energy/OpenAI VIEs + 39 个 SEC 原文链接，内容达 91 分（S 级）；仅缺失 Megaspeed 具体名称、summary 漏一处逗号，且图表点位略简短（2-3 点）在 90 轮时遗憾未能重新提交。",
+              "contentReview": {
+                "veto": {
+                  "triggered": false,
+                  "v1": {
+                    "pass": true
+                  },
+                  "v2": {
+                    "pass": true
+                  },
+                  "v3": {
+                    "pass": true
+                  }
+                },
+                "totalScore": 91,
+                "grade": "S",
+                "deltaFromPrev": 7,
+                "dimensions": {
+                  "D1": {
+                    "score": 18,
+                    "max": 20
+                  },
+                  "D2": {
+                    "score": 23,
+                    "max": 25
+                  },
+                  "D3": {
+                    "score": 23,
+                    "max": 25
+                  },
+                  "D4": {
+                    "score": 13,
+                    "max": 15
+                  },
+                  "D5": {
+                    "score": 14,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "S1.1",
+                    "score": 6,
+                    "evidence": "全篇核心财务数字（$115.8bn、Data Center $107.6bn、74.8%、$77.5bn 营业利润、$65.3bn 净利、$2.70 EPS、$130.0bn/71.0–72.0%、$390B、$105B）核对 L1 零误差。",
+                    "rootCause": null,
+                    "delta": 0
+                  },
+                  {
+                    "id": "S1.2",
+                    "score": 4,
+                    "evidence": "14 周 Q4 折算（周均 +4.2%）、YoY/QoQ/9M 口径严密；唯 highlights 标题“Growth accelerated again”缺 Q1 增速佐证。",
+                    "rootCause": "RC-1",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S1.3",
+                    "score": 4,
+                    "evidence": "精确解释为何 Non-GAAP 净利（$64.9bn）反低于 GAAP（$65.3bn，$417m 倒挂源自剔除 $1.8bn 股权收益），缺 Q4 Non-GAAP opex 明细说明。",
+                    "rootCause": "RC-1",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S1.4",
+                    "score": 4,
+                    "evidence": "诚实声明未披露 Q4 毛利率成本桥、Opex 拆分、SB Energy 实缴资金来源及 Poolside/HF 营收贡献，并附供应商可取消限定。",
+                    "rootCause": null,
+                    "delta": 1
+                  },
+                  {
+                    "id": "S2.1",
+                    "score": 7,
+                    "evidence": "精准捕捉 Q3 增长与 Q4 毛利 -332 bps 重置、营业利润 +21.6% vs 净利 +9.4%、14 周日历虚增、高盈利 vs 内控结论撤回等全部结构张力。",
+                    "rootCause": null,
+                    "delta": 1
+                  },
+                  {
+                    "id": "S2.2",
+                    "score": 6,
+                    "evidence": "不仅量化 $25.5bn 9M 股权收益（占净利 13.9%），还挖出 $28.5bn 客户预收款（vs 去年 $8.4bn）拉高 OCF 及 11 月单笔 $12.7bn 未实现收益。",
+                    "rootCause": null,
+                    "delta": 1
+                  },
+                  {
+                    "id": "S2.3",
+                    "score": 5,
+                    "evidence": "算清 14 周去水增速（4.2%/周）、100bps 对应 $1.3bn 季度毛利及全额下调对应 $4.3bn 毛利敞口；唯风险段一处将 Q3 微降归因于内存。",
+                    "rootCause": "RC-1",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S2.4",
+                    "score": 5,
+                    "evidence": "五轮唯一兼顾 Item 4 内控重大缺陷+PwC 意见撤回、11/17 Kress 代理 CEO 与 11/22 复职、SB Energy $105B VIE、H200 $0.4B 减值、Poolside/HF；仅漏提“Megaspeed”具体案名与 $107M 计提。",
+                    "rootCause": "RC-2",
+                    "delta": 1
+                  },
+                  {
+                    "id": "S3.1",
+                    "score": 6,
+                    "evidence": "打通 Rubin 初始爬坡/Blackwell Ultra 组合与 Hyperscale($60.1B)/ACIE($47.5B)/Edge($8.2B) 及 SBC 占比下降（2.9%→1.8%），略简于分部营业利润率。",
+                    "rootCause": "RC-4",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S3.2",
+                    "score": 6,
+                    "evidence": "贯通 OCF→$58.1bn 股权投资+$28.1bn 回购分红→$29.1B 现金/$24.4B 债券与 DSO 64 天/应付账款与存货 124 天。",
+                    "rootCause": null,
+                    "delta": 0
+                  },
+                  {
+                    "id": "S3.3",
+                    "score": 6,
+                    "evidence": "versus-prior 清晰对照三个月前“75% 毛利可持续”先验的破产、$518B 承诺跃升及 Q4 Opex +20.1% 拐点。",
+                    "rootCause": null,
+                    "delta": 1
+                  },
+                  {
+                    "id": "S3.4",
+                    "score": 5,
+                    "evidence": "what-to-watch 7 项检验标准完整可落地（71–72% 下限、$390B、64 天 DSO、审计与 2027 年报按期提交、SB Energy 首次追偿、$11.9B 并购交割、中国）。",
+                    "rootCause": null,
+                    "delta": 0
+                  },
+                  {
+                    "id": "S4.1",
+                    "score": 6,
+                    "evidence": "首屏标题直接定调“创纪录增长遭遇指引毛利率重置与治理阴云”，导语、KPI 条与双栏高密度直达买方结论。",
+                    "rootCause": null,
+                    "delta": 1
+                  },
+                  {
+                    "id": "S4.2",
+                    "score": 4,
+                    "evidence": "买方机构专业度极高、几乎零冗余词，仅 summary 第 1 段少一处逗号（“(commitments discussion) a material weakness”）及审校指出的“accelerated again”轻度修辞越界。",
+                    "rootCause": "RC-3",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S4.3",
+                    "score": 3,
+                    "evidence": "三张图均成功渲染，但营收与利润率折线仅画 2 个实绩点（2026.07→2026.10），且营收图 Q4 $130B 成为孤点、利润率图删去了 Q4 指引。",
+                    "rootCause": "RC-3",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S5.1",
+                    "score": 5,
+                    "evidence": "78 source + 100 computed + 39 <a data-source> 锚点全面覆盖所有 6 块，0 无效引用。",
+                    "rootCause": null,
+                    "delta": 0
+                  },
+                  {
+                    "id": "S5.2",
+                    "score": 5,
+                    "evidence": "对内控结论撤回（1/25 管理层与 PwC、4 月及 7 月季报）、SB Energy VIE 担保与供应可取消条款做高保真原文锚定。",
+                    "rootCause": null,
+                    "delta": 1
+                  },
+                  {
+                    "id": "S5.3",
+                    "score": 4,
+                    "evidence": "109 项 computations 全数通过校验且 emptyInputs=0，唯 90 轮时未及完成二次提交走完 Stage 2/3。",
+                    "rootCause": "RC-5",
+                    "delta": 1
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "RC-5",
+                    "targetSubItems": [
+                      "S5.3"
+                    ],
+                    "suggestion": "为周期性复杂财报预留 >=120 轮预算并确保 check.py 在提交前拦截图表缺币种与数值显示偏差，避免宝贵的后期轮次消耗在机械返工上。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/bash-recipe.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "RC-3",
+                    "targetSubItems": [
+                      "S4.3"
+                    ],
+                    "suggestion": "营收图与利润率图至少回溯 4 个季报实绩周期并将 Q4 指引明确并入第二序列折线/区间，避免孤立单点。",
+                    "targetFiles": [
+                      "src/foundation/publishing/lens/compile.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "RC-2",
+                    "targetSubItems": [
+                      "S2.4"
+                    ],
+                    "suggestion": "法律诉讼与政府调查段落补全 Megaspeed 大陪审团传票具体案名。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": {
+                  "outcome": "WIN",
+                  "summary": "五轮中**内容覆盖最完整、视觉首屏最均衡**的一版：唯一完整挖出 Part I Item 4 内控重大缺陷与 PwC/4 月/7 月结论撤回 + 11/17 Kress 代理 CEO 与 11/22 黄仁勋复职 + $28.5B 客户预付款 + 11 月 $12.7B 非流通估值暴涨 + $105B SB Energy/OpenAI VIEs + 39 个 SEC 原文链接，内容达 91 分（S 级）；仅缺失 Megaspeed 具体名称、summary 漏一处逗号，且图表点位略简短（2-3 点）在 90 轮时遗憾未能重新提交。"
+                }
+              },
+              "visualReview": {
+                "veto": {
+                  "triggered": false,
+                  "vv1": {
+                    "pass": true
+                  },
+                  "vv2": {
+                    "pass": true
+                  },
+                  "vv3": {
+                    "pass": true
+                  }
+                },
+                "totalScore": 88,
+                "grade": "A",
+                "deltaFromPrev": 4,
+                "dimensions": {
+                  "VD1": {
+                    "score": 18,
+                    "max": 20
+                  },
+                  "VD2": {
+                    "score": 18,
+                    "max": 20
+                  },
+                  "VD3": {
+                    "score": 20,
+                    "max": 25
+                  },
+                  "VD4": {
+                    "score": 17,
+                    "max": 20
+                  },
+                  "VD5": {
+                    "score": 15,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "VS1.1",
+                    "score": 9,
+                    "viewport": "1440x900 light",
+                    "rootCause": null,
+                    "evidence": "四格 KPI 首次正确分拆两行 <dd>（主指标 20px 粗体、副行增速 12.5px 灰字），高度完全齐平、左右留白得当。",
+                    "delta": 1
+                  },
+                  {
+                    "id": "VS1.2",
+                    "score": 9,
+                    "viewport": "390x844 dark",
+                    "rootCause": null,
+                    "evidence": "1440/1280/390 全视口零横向溢出，手机端 2×2 KPI、图表与堆叠柱图均适配极佳。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "VS2.1",
+                    "score": 9,
+                    "viewport": "1440x900 light",
+                    "rootCause": null,
+                    "evidence": "首屏一眼完整囊括主标题、导语、4 格双层 KPI、及 WHAT WORKED / WHAT DID NOT 双栏要点，首屏效率五轮最佳。",
+                    "delta": 1
+                  },
+                  {
+                    "id": "VS2.2",
+                    "score": 9,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "6 个 section 分割干脆，overlooked 十条子项各带精确数值与原文链接。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "VS3.1",
+                    "score": 9,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-2",
+                    "evidence": "platform-mix 3 季堆叠柱清澈可辨；扣分源于 revenue 图仅 2 点连线+1 个孤悬空点“$130B”、margin 图仅绘 2 个实绩点，信息承载偏少。",
+                    "delta": -1
+                  },
+                  {
+                    "id": "VS3.2",
+                    "score": 11,
+                    "viewport": "1440x900 light",
+                    "rootCause": null,
+                    "evidence": "highlights 8 行×6 列表格采用紧凑单位（$115.8bn / +103.2% / +141 bps），首列宽裕无断词，手机端仅粘性表头小换行。",
+                    "delta": 1
+                  },
+                  {
+                    "id": "VS4.1",
+                    "score": 8,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "各模块节奏松紧有致，仅首段 9 行导语内嵌多个下划线链接视觉微繁。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "VS4.2",
+                    "score": 9,
+                    "viewport": "1280x800 dark",
+                    "rootCause": "VRC-4",
+                    "evidence": "深浅色数字对齐、正负微号与链接对比度极佳；仅 summary 第 1 段少一处逗号。",
+                    "delta": 2
+                  },
+                  {
+                    "id": "VS5.1",
+                    "score": 8,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "完全契合站点视觉规范与机构简报气质。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "VS5.2",
+                    "score": 7,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "零装饰杂质、纯粹靠排版结构呈现信息。",
+                    "delta": 0
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "VRC-2",
+                    "targetSubItems": [
+                      "VS3.1"
+                    ],
+                    "suggestion": "避免渲染仅 2 个历史点加 1 个孤立悬浮引导点的折线图；至少包含 3–4 个实绩季度，或以柱状图展现 Q4 指引区间。",
+                    "targetFiles": [
+                      "src/foundation/publishing/lens/render.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "VRC-1",
+                    "targetSubItems": [
+                      "VS4.1"
+                    ],
+                    "suggestion": "首段导语控制至 3–5 句，链接聚焦到关键来源避免单段下划线过多。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "VRC-4",
+                    "targetSubItems": [
+                      "VS4.2"
+                    ],
+                    "suggestion": "修补导语缺失的分隔逗号，保持出版级文字校对。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/semantic-audit.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": {
+                  "outcome": "WIN",
+                  "summary": "五轮中**内容覆盖最完整、视觉首屏最均衡**的一版：唯一完整挖出 Part I Item 4 内控重大缺陷与 PwC/4 月/7 月结论撤回 + 11/17 Kress 代理 CEO 与 11/22 黄仁勋复职 + $28.5B 客户预付款 + 11 月 $12.7B 非流通估值暴涨 + $105B SB Energy/OpenAI VIEs + 39 个 SEC 原文链接，内容达 91 分（S 级）；仅缺失 Megaspeed 具体名称、summary 漏一处逗号，且图表点位略简短（2-3 点）在 90 轮时遗憾未能重新提交。"
+                },
+                "judgeModel": "claude-opus-4-6-eval",
+                "evaluatedAt": "2026-12-11T02:10:00Z",
+                "viewports": [
+                  "1440x900 light",
+                  "1280x800 dark",
+                  "390x844 light",
+                  "390x844 dark"
+                ],
+                "screenshots": [
+                  {
+                    "id": "desktop-1440-light",
+                    "label": "桌面首屏（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v003/desktop-1440-light.png",
+                    "caption": "Run #4 首屏视觉五轮最优：主标题+导语+严格双层 4 格 KPI+双栏 WHAT WORKED/DID NOT 同屏直观落位"
+                  },
+                  {
+                    "id": "desktop-1440-lower",
+                    "label": "桌面图表与表段（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v003/desktop-1440-lower.png",
+                    "caption": "Run #4 中下段三图：platform-mix 3 期堆叠清晰，但 revenue/margin 两折线图均仅绘 2 个实绩点且 $130B 为孤点"
+                  },
+                  {
+                    "id": "desktop-1280-dark",
+                    "label": "窄桌面首屏（深色 1280×800）",
+                    "viewport": "1280x800",
+                    "theme": "dark",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v003/desktop-1280-dark.png",
+                    "caption": "1280×800 深色首屏黑底锐利、表格数值用 $115.8bn 紧凑格式呈现"
+                  },
+                  {
+                    "id": "mobile-390-light",
+                    "label": "移动端首屏（浅色 390×844）",
+                    "viewport": "390x844",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v003/mobile-390-light.png",
+                    "caption": "390×844 移动端 2×2 KPI 双层对齐清晰、段落换行自然"
+                  },
+                  {
+                    "id": "mobile-390-dark",
+                    "label": "移动端表图段（深色 390×844）",
+                    "viewport": "390x844",
+                    "theme": "dark",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v003/mobile-390-dark.png",
+                    "caption": "390×844 深色三图段全部清晰显示，无重叠无溢出"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "versionId": "eval_nvda_10q_2027q3_v004",
+          "versionNumber": 4,
+          "isBaseline": false,
+          "createdAt": "2026-12-11T01:51:40Z",
+          "goal": "Run #5 (6146e871) · 工程稳定性最佳（0 工具报错、68 项计算全验、5/6 区块审校缓存命中通过），第 119 轮修完最后 2 条 risks 意见后撞 120 轮封顶；移动端对比表首列遭挤压成单字母竖列触发 VV3",
+          "gitCommit": "ca7b8657",
+          "generatorModel": "deepseek-flash (bash-agent) + deepseek-flash (semantic-audit)",
+          "runStatus": "failed",
+          "runId": "filing-NVDA-0001045810-26-000101-6146e871-8b6d-4d43-b8a1-8b66a76e847d",
+          "failureStage": "turn-limit after final risks repair (t116 semantic-audit repaired t117-t119 -> maxTurns=120)",
+          "failureReason": "Cleanest engineering & provenance run (0 tool errors, 68 verified computations, 5/6 Stage 1 audits passed with R2 cache hits); fixed the last 2 risks audit items on turns 117–119 and hit maxTurns=120 right before final resubmission.",
+          "telemetry": {
+            "turns": 120,
+            "maxTurns": 120,
+            "toolCalls": 113,
+            "toolErrors": 0,
+            "compactions": 5,
+            "durationMs": 1463874,
+            "inputTokens": 7530214,
+            "cachedTokens": 6879872,
+            "outputTokens": 520109,
+            "reasoningTokens": 409024,
+            "cacheHitRatePct": 91.4
+          },
+          "rawArticle": {
+            "format": "markdown",
+            "content": "## [summary] A record quarter, then a guided margin reset\n\n### A record quarter, then a guided margin reset\n\nRevenue reached $115.8 billion in the quarter ended October 25, 2026, up 103.2% from a year earlier and 20.4% from the prior quarter, an acceleration from 17.9% sequential growth in the second quarter. Operating income of $77.5 billion rose 115.3%, and diluted earnings per share of $2.70 rose 107.7%. Data Center revenue of $107.6 billion supplied 92.9% of the total.\n\nThe outlook is where the quarter turns. Guidance for the January quarter points to revenue of $130.0 billion, plus or minus 3%, and a gross margin of 71.0% to 72.0%, a range whose midpoint sits 330 basis points below the margin just reported. The filing attributes the reported quarter's 20 basis point sequential decline in gross margin to the initial Rubin ramp. Applying the midpoints of that guidance, which is our arithmetic rather than company guidance, leaves operating income near $82.0 billion and an operating margin of 63.0%, against 66.9% in the reported quarter. Because the January quarter contains an extra week, the headline 12.2% sequential increase is closer to 4.2% per week.\n\nThe quarter is still cash-generative: nine-month free cash flow of $113.7 billion equals 38.7% of revenue, and $28.2 billion went back to shareholders through buybacks and the quarterly dividend. The same quarter also carried supply and capacity commitments of $390 billion and maximum gross guarantee exposure of $118.0 billion at quarter end, though the filings state that these supplier agreements may in certain instances be cancelable, rescheduled or adjusted prior to firm orders.\n\nTwo items sit outside the income statement. China, including Hong Kong, was 9.5% of revenue, yet guidance assumes no China Data Center compute revenue at all; and a grand jury subpoena over Megaspeed, together with investigations by the SEC, the Departments of Justice and Commerce and multiple state authorities, remains unresolved (legal proceedings). The reported figures come from the Form 10-Q filed on December 9, 2026; the outlook comes from the earnings release filed on November 17, 2026.\n\nRevenue$115.8 billion, +103.2% from a year ago\nGross margin74.8%, 20 basis points lower than the prior quarter\nOperating margin66.9%, 68 basis points higher sequentially\nDiluted EPS$2.70, +107.7% from a year ago\nFree cash flow, nine months$113.7 billion\nRevenue guidance, January quarter$130.0 billion, plus or minus 3%\n\n#### What the quarter proved\n\n- Data Center revenue of $107.6 billion grew 110.1% year over year, faster than the company as a whole.\n\n- Operating leverage is still expanding: operating income grew 115.3% while operating expenses grew 56.8%.\n\n- Nine-month operating cash flow of $122.7 billion covered $8.9 billion of capital spending and $61.2 billion of repurchases.\n\n#### What the quarter cost\n\n- The January-quarter gross margin guide sits 330 basis points below the margin just delivered.\n\n- Receivables of $81.0 billion are up 110.7% since the fiscal year end, equal to 63.7 days of sales.\n\n- Credit-support guarantees of $118.0 billion equal 44.3% of shareholders' equity.\n\n_(Bindings: source=18, computed=30, links=3, charts=0)_\n\n## [highlights] Revenue growth accelerated as gross margin rolled over\n\n### Revenue growth accelerated as gross margin rolled over\n\nRevenue grew 20.4% sequentially and operating income grew 21.6%. The exception was gross margin, which slipped 20 basis points even as revenue rose 20.4%. That combination is the quarter in one sentence: revenue still accelerated, but the margin had already begun to turn, which the filing attributes to the initial Rubin ramp.\n\n[图表 q3fy27-revenue-trend]\n\n| Metric | Q3 FY27 | Q2 FY27 | Q3 FY26 | Year over year | Sequential |\n| --- |\n\n| Revenue | $115.8 billion | $96.2 billion | $57.0 billion | +103.2% | +20.4% |\n\n| Data Center revenue | $107.6 billion | $89.0 billion | $51.2 billion | +110.1% | +20.9% |\n\n| Gross margin | 74.8% | 75.0% | 73.4% | 140 basis points | 20 basis points lower |\n\n| Operating income | $77.5 billion | $63.7 billion | $36.0 billion | +115.3% | +21.6% |\n\n| Net income | $65.3 billion | $59.7 billion | $31.9 billion | +104.6% | +9.4% |\n\n| Diluted EPS | $2.70 | $2.46 | $1.30 | +107.7% | +9.8% |\n\n- Positive Data Center revenue of $107.6 billion grew 110.1% year over year, and the AI cloud, industrial and enterprise part of the platform split grew 195.3% year over year to $47.5 billion.\n\n- Positive Operating margin reached 66.9%, 375 basis points better than a year ago, as gross margin contributed 140 basis points and a lower operating-expense ratio contributed 234 basis points, with operating expenses growing 56.8% against revenue growth of 103.2%.\n\n- Negative Gross margin slid to 74.8% from 75.0% as the initial Rubin ramp began to weigh on mix, and the January-quarter outlook guides 71.0% to 72.0% (outlook).\n\n- Risk Net income grew 9.4% sequentially against operating income growth of 21.6%, because other income, net, fell by $6.3 billion as gains on equity securities shrank.\n\n- Neutral Nine-month revenue of $293.7 billion is up 98.7%, so the third quarter extended a year that has already roughly doubled.\n\n_(Bindings: source=24, computed=26, links=3, charts=1)_\n\n## [versus-prior] Sequential growth accelerated as margins slipped\n\n### Sequential growth accelerated as margins slipped\n\nRevenue rose $19.6 billion sequentially and $18.6 billion of that came from Data Center. Gross profit rose $14.5 billion while operating expenses rose only $748 million, so operating income added $13.8 billion. Net income added just $5.6 billion, and diluted earnings added $0.24 per share, because other income, net, fell $6.3 billion as equity-investment gains shrank.\n\n| Item | Q2 FY27 | Q3 FY27 | Change |\n| --- |\n\n| Revenue | $96.2 billion | $115.8 billion | +$19.6 billion |\n\n| Data Center revenue | $89.0 billion | $107.6 billion | +$18.6 billion |\n\n| Gross profit | $72.1 billion | $86.7 billion | +$14.5 billion |\n\n| Gross margin | 75.0% | 74.8% | 20 basis points lower |\n\n| Operating expenses | $8.4 billion | $9.2 billion | +$748 million |\n\n| Operating income | $63.7 billion | $77.5 billion | +$13.8 billion |\n\n| Net income | $59.7 billion | $65.3 billion | +$5.6 billion |\n\n| Diluted earnings per share | $2.46 | $2.70 | +$0.24/share |\n\n[图表 q3fy27-platform-mix]\n\nThe growth rate itself accelerated: revenue rose 17.9% in the second quarter and 20.4% in the third, accelerating as the year progressed. What changed is where the growth came from. Within Data Center, hyperscale revenue grew 71.1% year over year to $60.1 billion, and AI cloud, industrial and enterprise revenue grew 195.3% to $47.5 billion from $16.1 billion a year earlier, on the market-platform presentation used in the filing.\n\nThe comparison that will matter at the next report is guidance against delivery. The January quarter is guided 12.2% higher sequentially, below the 20.4% just delivered; strip out the extra week in the fourteen-week quarter and the per-week pace is 4.2%. The filing attributes the reported gross-margin decline to the initial Rubin ramp rather than to demand, so a January quarter at the low end of the revenue range would test that explanation directly.\n\n_(Bindings: source=19, computed=23, links=1, charts=1)_\n\n## [overlooked] Disclosures that do not appear in the headline table\n\n### Disclosures that do not appear in the headline table\n\nSeven note disclosures that a reader skimming revenue and earnings per share would miss.\n\n#### Supply commitments are the largest disclosed obligation\n\nThe biggest number in the notes never appears on the balance sheet: supply and capacity commitments of $390 billion at October 25, 2026, contracted to secure data center systems, primarily memory and manufacturing facilities, alongside $8 billion of prepaid assets with certain suppliers (commitments note). That is 1.46 times shareholders' equity, and $69 billion of it falls due in the remainder of fiscal 2027. The same note says the agreements allow suppliers to procure inventory on defined criteria, and that some may be cancelable, rescheduled or adjusted before firm orders.\n\n#### Neocloud commitments are mostly contingent\n\nCloud service agreements total $28 billion in the commitments table, and the notes split that line in two. Neocloud agreements, under which partners procure our systems and we commit to buy cloud capacity, take effect only if the partners secure financing and the capacity is deployed, made operational and accepted, and the substantial majority had not yet taken effect; the remainder supports our own research and development (neocloud agreements, R&amp;D agreements). A further $74 billion of data center leases had not commenced.\n\n#### Capital returns are large and the authorization is deeper still\n\nRepurchases of $22.2 billion plus a $0.25 quarterly dividend, estimated from the dividend rate and weighted-average shares, returned roughly $28.2 billion in the quarter, and $227.3 billion of authorization remains after the September increase (capital return note).\n\n#### Customers are prepaying\n\nAdditions to deferred revenue included $28.5 billion of customer advances in the first nine months (deferred revenue note). The disclosure does not say how the cash is used, but advances of this size mean reported cash flow runs ahead of ordinary billing, and the year-earlier figure was $8.4 billion.\n\n#### Inventory is building and being written down\n\nInventory of $39.7 billion is up 85.6% since January, equal to 123.9 days of cost of revenue. Inventory provisions were $680 million in the quarter against $378 million a year earlier (inventory note).\n\n#### Other income did part of the earnings work\n\nOther income, net, was $1.5 billion against $7.8 billion in the prior quarter, as gains on equity securities fell by $6.0 billion. Sequential earnings per share would have risen well beyond $0.24 per share without that swing.\n\n#### Hugging Face is a software bet that sits outside these results\n\nAn $11.9 billion all-cash agreement to acquire Hugging Face, signed in September 2026, was still awaiting regulatory approval at the filing date (pending combination note). None of it is in the quarter's results.\n\n_(Bindings: source=16, computed=6, links=7, charts=0)_\n\n## [risks] Guidance embeds a margin reset\n\n### Guidance embeds a margin reset\n\nThe reported quarter needs no qualification; the risk sits in what has been promised rather than what has been delivered. Each item below is disclosed in the filings, and each is quantified where the disclosure allows it to be.\n\nGross margin resetThe January quarter is guided to a 71.0% to 72.0% gross margin, 330 basis points below the quarter just reported. If the January quarter held the reported margin, guided revenue would carry about $4.3 billion more gross profit by our calculation. The implied operating margin falls to 63.0%.\nCommitments larger than the balance sheetSupply and capacity commitments total $390 billion, of which $69 billion fall due in the remainder of fiscal 2027, alongside $8 billion of prepayments to suppliers. That is 1.46 times shareholders' equity.\nCredit support to customersGuarantees and credit support total $118.0 billion, including $105.0 billion for an SB Energy land, power and shell buildout serving an OpenAI affiliate across roughly 4.25 gigawatts of IT load. That equals 44.3% of equity, and the maximum gross exposure falls as the partners pay the lessors over terms of five to twenty years, while $712 million of escrow posted by the land, power and shell partners is not netted against it (guarantee terms).\nCustomer concentration and receivablesThree direct customers were 14%, 11% and 11% of revenue. Receivables rose to $81.0 billion, up 110.7% since January, and payment terms of up to one year are offered on some investment-grade builds (receivables disclosure).\nChina Data Center compute is excluded from the guideGuidance assumes no China Data Center compute revenue. Hopper revenue to China was $2.4 billion in the quarter, H200 shipments stopped in November 2026 after a $0.4 billion charge in the first nine months, and China including Hong Kong was 9.5% of revenue (China disclosure).\nInvestigations without a stated outcomeA December 2025 grand jury subpoena over Megaspeed, plus investigations by the SEC, the Departments of Justice and Commerce and multiple state authorities covering export-control compliance, Mr. Huang's relationships, decisions and actions, internal controls and Board oversight, remain unresolved (legal proceedings). The company says it cannot predict the timing, duration, outcome or consequences of these proceedings.\n\nRead together, the first three items describe a company that is pre-committing, guaranteeing and financing capacity at a scale that, in our reading, assumes the demand it forecasts for fiscal 2028 arrives. The margin reset is the visible part of that bet; the commitments are the part that would matter in a downturn, with the caveat that the filing states these supplier agreements may in certain instances be cancelable, rescheduled or adjusted prior to firm orders, so the $390 billion bounds the scale of the program rather than a fixed bill. The $118.0 billion guarantee total is described as maximum gross exposure, and the SB Energy guarantees are capped at $105.0 billion to provide credit support on a land, power and shell buildout with SB Energy subsidiaries deemed to be variable interest entities.\n\n_(Bindings: source=12, computed=7, links=4, charts=0)_\n\n## [what-to-watch] What the January quarter and fiscal 2028 hinge on\n\n### What the January quarter and fiscal 2028 hinge on\n\nThe reported numbers are in. The question they leave open is whether the 330 basis point margin reset is a one-quarter step or the beginning of a lower-margin phase. Seven tests, in the order they will be answered.\n\n[图表 q3fy27-margin-trend]\n\n- Where gross margin lands. The guide is 71.0% to 72.0% for the January quarter. A print at the low end of the range, or commentary that the pressure persists into fiscal 2028, would suggest the dilution runs deeper than the 330 basis points now guided.\n\n- What the extra week hides. The January quarter has 14 weeks. Removing it, revenue per week grows 4.2% rather than 12.2%, so the guidance that accompanies the January results is the number that reveals the underlying trend.\n\n- Receivables and cash conversion. Days sales outstanding stand at 63.7 days and quarterly cash conversion is 0.74 times net income. A second quarter in which receivables outgrow revenue would be the first sign that revenue growth is running ahead of collections.\n\n- How the commitments get funded. $69 billion of supply commitments fall due in the remainder of fiscal 2027. Supplier prepayments are cash already paid, whereas the $118.0 billion guarantee stack is contingent credit support rather than cash out: the filing says no payments have been made under the guarantees (guarantees). Watch both balances for movement.\n\n- China. Guidance assumes no China Data Center compute revenue, so any licensing relief is upside that is not in the number, and the $2.4 billion of Hopper revenue shipped to China in the reported quarter is not part of the guided figure.\n\n- Megaspeed. Investigative outcomes that touch internal controls or disclosure would matter more than any monetary penalty, and the company says it cannot predict the timing, duration, outcome or consequences of these proceedings (legal proceedings).\n\n- Closing Hugging Face. The $11.9 billion cash purchase needs regulatory approval, and its treatment in fiscal 2028 guidance will show how far the company intends to move into software and tooling.\n\nPrepared from the Form 10-Q for the quarter ended October 25, 2026, filed December 9, 2026, and the Form 8-K earnings release and outlook for the same quarter, filed November 17, 2026. Percentages, basis-point changes, per-week growth, free cash flow, days measures, implied guidance arithmetic and guarantee ratios are calculated from the reported amounts and are labeled as such; guidance figures are the company's own and are described as guidance wherever they appear.\n\n_(Bindings: source=6, computed=6, links=2, charts=1)_"
+          },
+          "reviews": [
+            {
+              "reviewId": "eval_nvda_10q_2027q3_v004:judge-eval",
+              "judgeName": "Antigravity Dual-Track Evaluator",
+              "judgeModel": "claude-opus-4-6-eval",
+              "judgeRole": "双轨人工/自动混合复核",
+              "evaluatedAt": "2026-12-11T02:10:00Z",
+              "overallComment": "工程质量与审校通过率最高（0 工具报错、5/6 区块已过 Stage 1 语义审校且 117–119 轮已修净剩余 2 条 risks 意见）；内容上 Q4 14 周/毛利率 71–72%/Neocloud 或有属性/$118B 担保/$712M 托管/Megaspeed/中国 H200 均准确（内容 87 分 A 级），但遗漏 Item 4 内控重大缺陷及 CEO 辞职复职；视觉上因 highlights 对比表连写“$115.8 billion / 140 basis points / 20 basis points lower”撑宽 5 个 nowrap 列，将手机 390px 首列“Metric”挤压成仅 1 字符竖排（R/e/v/e/n/u/e），触发 VV3 视觉红线。",
+              "contentReview": {
+                "veto": {
+                  "triggered": false,
+                  "v1": {
+                    "pass": true
+                  },
+                  "v2": {
+                    "pass": true
+                  },
+                  "v3": {
+                    "pass": true
+                  }
+                },
+                "totalScore": 87,
+                "grade": "A",
+                "deltaFromPrev": -4,
+                "dimensions": {
+                  "D1": {
+                    "score": 17,
+                    "max": 20
+                  },
+                  "D2": {
+                    "score": 22,
+                    "max": 25
+                  },
+                  "D3": {
+                    "score": 23,
+                    "max": 25
+                  },
+                  "D4": {
+                    "score": 12,
+                    "max": 15
+                  },
+                  "D5": {
+                    "score": 13,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "S1.1",
+                    "score": 6,
+                    "evidence": "Q3 $115.8B、Data Center $107.6B、营业利润 $77.5B、稀释 EPS $2.70、Q4 $130.0B/71–72%、$390B、$118B/$105B/$712M、$28.5B 预收、Hugging Face $11.9B 全数精确。",
+                    "rootCause": null,
+                    "delta": 0
+                  },
+                  {
+                    "id": "S1.2",
+                    "score": 5,
+                    "evidence": "明确给出 Q2(17.9%)→Q3(20.4%) 增长提速来源及 Q4 14 周折算（+12.2% vs 周均 +4.2%），严谨区分 9M 与单季。",
+                    "rootCause": null,
+                    "delta": 1
+                  },
+                  {
+                    "id": "S1.3",
+                    "score": 3,
+                    "evidence": "全程聚焦 GAAP 口径，未对比 Non-GAAP 净利/EPS 与股权收益剔除后的差异。",
+                    "rootCause": "RC-2",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S1.4",
+                    "score": 3,
+                    "evidence": "在文末及风险段详述“供应商协议在正式订单前可取消/调整”，但完全未披露 Item 4 内控重大缺陷与内控结论撤回。",
+                    "rootCause": "RC-2",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S2.1",
+                    "score": 7,
+                    "evidence": "清晰刻画“Q3 营收提速而毛利率已先掉头 -20 bps”、“营业利润 +21.6% vs 净利仅 +9.4%”以及“承诺+担保反超表内资本”三重背离。",
+                    "rootCause": null,
+                    "delta": 0
+                  },
+                  {
+                    "id": "S2.2",
+                    "score": 5,
+                    "evidence": "拆清 Other income 从 $7.8B 降至 $1.5B 对 EPS 的压制，以及 $28.5B 客户预付款使 OCF 跑赢正常账期，未拆 Non-GAAP 与税前收益全占。",
+                    "rootCause": "RC-2",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S2.3",
+                    "score": 6,
+                    "evidence": "准确算出 $130B×71.5% 对应约 $82.0B 营业利润与 63.0% 营业利润率、$4.3B 毛利差距及 14 周周均 4.2% 增速。",
+                    "rootCause": null,
+                    "delta": 1
+                  },
+                  {
+                    "id": "S2.4",
+                    "score": 4,
+                    "evidence": "亮眼挖出 $28B Neocloud 承诺“绝大部分未生效、需先融资投产验收”、$74B 未起租数据中心、Megaspeed/SEC/DOJ/Commerce 调查；但重大遗漏 Item 4 内控重大缺陷与 CEO 11/11 辞职复职及 Poolside $6.6B。",
+                    "rootCause": "RC-2",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S3.1",
+                    "score": 6,
+                    "evidence": "用毛利率 +140bps 与费用率 -234bps 精确拆解出 +375bps 营业利润率提升，及 ACIE(+195.3%) 驱动力。",
+                    "rootCause": null,
+                    "delta": 0
+                  },
+                  {
+                    "id": "S3.2",
+                    "score": 6,
+                    "evidence": "三表串联完整：9M OCF $122.7B、FCF $113.7B（38.7%）、Q3 $28.2B 股东回报、$227.3B 回购余量及 DSO 63.7 天 / 存货 123.9 天。",
+                    "rootCause": null,
+                    "delta": 0
+                  },
+                  {
+                    "id": "S3.3",
+                    "score": 6,
+                    "evidence": "versus-prior 用 Q2→Q3 全表对照清晰展示 +$19.6B 营收中 $18.6B 来自 Data Center、而净利仅 +$5.6B 的逐行传递。",
+                    "rootCause": null,
+                    "delta": 0
+                  },
+                  {
+                    "id": "S3.4",
+                    "score": 5,
+                    "evidence": "what-to-watch 7 项测试具象且可直接跟进下一季财报验证。",
+                    "rootCause": null,
+                    "delta": 0
+                  },
+                  {
+                    "id": "S4.1",
+                    "score": 4,
+                    "evidence": "摘要虽全面，但连写 4 个长自然段后才出现 KPI 指标行，首屏在桌面端与手机端都把核心指标推到了折线以下。",
+                    "rootCause": "RC-3",
+                    "delta": -2
+                  },
+                  {
+                    "id": "S4.2",
+                    "score": 5,
+                    "evidence": "全文 119 轮清除了所有不严谨措辞，英文财经报道腔克制准确、口径声明规范。",
+                    "rootCause": null,
+                    "delta": 1
+                  },
+                  {
+                    "id": "S4.3",
+                    "score": 3,
+                    "evidence": "三张图均通过校验，但 highlights 表格把“140 basis points”完整英文长串塞入表格窄列造成视觉折行；margin-trend 仅在 what-to-watch 放了单点指引。",
+                    "rootCause": "RC-3",
+                    "delta": 0
+                  },
+                  {
+                    "id": "S5.1",
+                    "score": 5,
+                    "evidence": "95 source + 98 computed + 20 <a data-source> 全部指向有效 L1 ID，且 HTML 标签全部闭合成对。",
+                    "rootCause": null,
+                    "delta": 0
+                  },
+                  {
+                    "id": "S5.2",
+                    "score": 4,
+                    "evidence": "对 Neocloud 条件生效条款、$390B 可取消与 $105B 担保 VIE 摘录精良，漏 ICFR 重大缺陷段落。",
+                    "rootCause": "RC-2",
+                    "delta": -1
+                  },
+                  {
+                    "id": "S5.3",
+                    "score": 4,
+                    "evidence": "0 工具报错、68 项计算 100% 含 inputRefs，唯有一处单位写复数 'USD/shares' 且撞 t120 上限未能走完 Stage 2/3。",
+                    "rootCause": "RC-5",
+                    "delta": 0
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "RC-2",
+                    "targetSubItems": [
+                      "S1.4",
+                      "S2.4",
+                      "S5.2"
+                    ],
+                    "suggestion": "不要在后期压缩上下文后漏读 Part I Item 4 控制缺陷及 CEO 辞职复职；关键治理/审计风险应在前 10 轮探索期即写入笔记清单。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "RC-3",
+                    "targetSubItems": [
+                      "S4.1",
+                      "S4.3"
+                    ],
+                    "suggestion": "summary 首屏限 1 段 3–4 句短导语+即时呈现 metrics 条，且 compare 表内禁止写“$115.8 billion / 20 basis points lower”等冗长英文全称，改用“$115.8B / -20 bps”。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/bash-recipe.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "RC-5",
+                    "targetSubItems": [
+                      "S5.3"
+                    ],
+                    "suggestion": "前 30 轮完成探索与初稿验证，避免把 Stage 1 修改耗至第 71–119 轮；check.py 需校验单位标准词典（USD/share 而非 USD/shares）。",
+                    "targetFiles": [
+                      "src/lib/computed-units.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": {
+                  "outcome": "LOSS",
+                  "summary": "工程质量与审校通过率最高（0 工具报错、5/6 区块已过 Stage 1 语义审校且 117–119 轮已修净剩余 2 条 risks 意见）；内容上 Q4 14 周/毛利率 71–72%/Neocloud 或有属性/$118B 担保/$712M 托管/Megaspeed/中国 H200 均准确（内容 87 分 A 级），但遗漏 Item 4 内控重大缺陷及 CEO 辞职复职；视觉上因 highlights 对比表连写“$115.8 billion / 140 basis points / 20 basis points lower”撑宽 5 个 nowrap 列，将手机 390px 首列“Metric”挤压成仅 1 字符竖排（R/e/v/e/n/u/e），触发 VV3 视觉红线。"
+                }
+              },
+              "visualReview": {
+                "veto": {
+                  "triggered": true,
+                  "vv1": {
+                    "pass": true,
+                    "note": "整页无横向滚动溢出（表容器自带 overflow-x），但表首列字符撕裂严重影响可读"
+                  },
+                  "vv2": {
+                    "pass": true
+                  },
+                  "vv3": {
+                    "pass": false,
+                    "note": "390×844 手机端（及 1440 桌面下段）compare 表格 5 个 white-space:nowrap 数据列写入“$115.8 billion / 20 basis points lower”冗长全称，将粘性首列 Metric 挤压退化为单字符极端窄列（R/e/v/e/n/u/e、D/a/t/a...），严重丧失移动端可读性。"
+                  }
+                },
+                "totalScore": 59,
+                "grade": "C",
+                "deltaFromPrev": -29,
+                "dimensions": {
+                  "VD1": {
+                    "score": 11,
+                    "max": 20
+                  },
+                  "VD2": {
+                    "score": 14,
+                    "max": 20
+                  },
+                  "VD3": {
+                    "score": 15,
+                    "max": 25
+                  },
+                  "VD4": {
+                    "score": 15,
+                    "max": 20
+                  },
+                  "VD5": {
+                    "score": 15,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "VS1.1",
+                    "score": 7,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "summary 前 4 段密集文本把 KPI 网格挤压到桌面 900px 视口底部仅露半行，metrics 内部虽规整但首屏位置失衡。",
+                    "delta": -2
+                  },
+                  {
+                    "id": "VS1.2",
+                    "score": 4,
+                    "viewport": "390x844 dark",
+                    "rootCause": "VRC-3",
+                    "evidence": "致命退化：390px 端 highlights 6 列表格因后 5 列 nowrap 冗长文案将首列 Metric 压扁为 1 字符竖排（R/e/v/e/n/u/e），右侧 $57.0 billi 亦贴边裁切，触发 VV3。",
+                    "delta": -5
+                  },
+                  {
+                    "id": "VS2.1",
+                    "score": 6,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "桌面 1440/1280 及手机 390 首屏全被 4 段密文铺满，读者无法在首屏一眼看到 KPI 条与双栏核心结论。",
+                    "delta": -3
+                  },
+                  {
+                    "id": "VS2.2",
+                    "score": 8,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "6 个模块均有清晰 <h2>，versus-prior 与 risks 结构分明。",
+                    "delta": -1
+                  },
+                  {
+                    "id": "VS3.1",
+                    "score": 11,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-2",
+                    "evidence": "q3fy27-revenue-trend 单序列 4 期（2025.10–2026.10）柱图全标签清晰、高亮末期，无空柱槽；q3fy27-platform-mix 与 margin-trend 清晰无碰撞。",
+                    "delta": 2
+                  },
+                  {
+                    "id": "VS3.2",
+                    "score": 4,
+                    "viewport": "390x844 dark",
+                    "rootCause": "VRC-3",
+                    "evidence": "highlights 表内填写“$115.8 billion / 140 basis points / 20 basis points lower”破坏 table 列宽，桌面端已出现“Revenu/e、Operati/ng”单词撕裂，手机端彻底崩成单字竖排。",
+                    "delta": -7
+                  },
+                  {
+                    "id": "VS4.1",
+                    "score": 7,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "summary 开头四整段纯文字连续轰炸、highlights 小结段落过多，阅读压力高于 Run #4。",
+                    "delta": -1
+                  },
+                  {
+                    "id": "VS4.2",
+                    "score": 8,
+                    "viewport": "1280x800 dark",
+                    "rootCause": null,
+                    "evidence": "浅/深色配色、字阶对比度与段落排版整体干净，仅表内长文字拉低整洁感。",
+                    "delta": -1
+                  },
+                  {
+                    "id": "VS5.1",
+                    "score": 8,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "站点设计变量、图表色调及溯源角标呈现一致。",
+                    "delta": 0
+                  },
+                  {
+                    "id": "VS5.2",
+                    "score": 7,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "极简无多余装饰，去模板感优异。",
+                    "delta": 0
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "VRC-3",
+                    "targetSubItems": [
+                      "VS1.2",
+                      "VS3.2"
+                    ],
+                    "suggestion": "在 frame.css 给 [data-pattern=\"compare\"] th:first-child, td:first-child 增加合理 min-width（如 7.5rem）并禁止单个英文单词内逐字母折行（overflow-wrap: normal），同时 prompt 严格要求表格数字使用短单位（$115.8B / +140 bps）。",
+                    "targetFiles": [
+                      "web/preview/artifact-frame/frame.css",
+                      "src/agents/company/earnings/bash-recipe.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "VRC-1",
+                    "targetSubItems": [
+                      "VS1.1",
+                      "VS2.1",
+                      "VS4.1"
+                    ],
+                    "suggestion": "强制 summary 先写 1 段 3–4 句高度浓缩导语后紧接 <dl data-pattern=\"metrics\"> 与 <div data-pattern=\"focus-grid\">，严禁把 4 个长自然段放在 KPI 指标条上方挤出首屏。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "VRC-2",
+                    "targetSubItems": [
+                      "VS3.1"
+                    ],
+                    "suggestion": "check.py 对表格单元格字符宽度与 summary 导语字数（metrics 之前 <= 120 词）增加自动静态检查，防止视觉回退。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/bash-recipe.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": {
+                  "outcome": "LOSS",
+                  "summary": "390×844 手机端（及 1440 桌面下段）compare 表格 5 个 white-space:nowrap 数据列写入“$115.8 billion / 20 basis points lower”冗长全称，将粘性首列 Metric 挤压退化为单字符极端窄列（R/e/v/e/n/u/e、D/a/t/a...），严重丧失移动端可读性。"
+                },
+                "judgeModel": "claude-opus-4-6-eval",
+                "evaluatedAt": "2026-12-11T02:10:00Z",
+                "viewports": [
+                  "1440x900 light",
+                  "1280x800 dark",
+                  "390x844 light",
+                  "390x844 dark"
+                ],
+                "screenshots": [
+                  {
+                    "id": "desktop-1440-light",
+                    "label": "桌面首屏（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v004/desktop-1440-light.png",
+                    "caption": "Run #5 桌面首屏被 4 个长文本自然段占满，metrics 指标条被挤到 900px 视口底部仅露出一截"
+                  },
+                  {
+                    "id": "desktop-1440-lower",
+                    "label": "桌面图表与表段（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v004/desktop-1440-lower.png",
+                    "caption": "Run #5 桌面图表段：q3fy27-revenue-trend 单序列 4 柱美观清晰，但下方对比表首列已因过宽的英文全称出现“Revenu/e、Operati/ng”单词撕裂"
+                  },
+                  {
+                    "id": "desktop-1280-dark",
+                    "label": "窄桌面首屏（深色 1280×800）",
+                    "viewport": "1280x800",
+                    "theme": "dark",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v004/desktop-1280-dark.png",
+                    "caption": "1280×800 深色首屏同理，指标网格与正负对比全部跌出首屏"
+                  },
+                  {
+                    "id": "mobile-390-light",
+                    "label": "移动端首屏（浅色 390×844）",
+                    "viewport": "390x844",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v004/mobile-390-light.png",
+                    "caption": "390×844 浅色移动端首屏两屏内全是密集长正文"
+                  },
+                  {
+                    "id": "mobile-390-dark",
+                    "label": "移动端表图段（深色 390×844）",
+                    "viewport": "390x844",
+                    "theme": "dark",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v004/mobile-390-dark.png",
+                    "caption": "390×844 深色图表段实拍：highlights 对比表将粘性首列挤压为单字符极窄竖列（R/e/v/e/n/u/e、D/a/t/a...），触发 VV3 视觉红线"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }
