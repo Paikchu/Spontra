@@ -1106,7 +1106,6 @@ final class SpontraStore {
             } else {
                 switch researchKind {
                 case "industry": selectDestination(.industry)
-                case "capital_flow", "capital-flow": selectDestination(.capitalFlow)
                 default: selectDestination(.macro)
                 }
             }
