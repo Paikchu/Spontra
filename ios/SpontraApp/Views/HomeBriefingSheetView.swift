@@ -1,0 +1,312 @@
+import SwiftUI
+
+enum HomeSheetSegment: String, CaseIterable, Identifiable {
+    case briefings = "离线简报"
+    case guardrails = "风控红线"
+    var id: String { rawValue }
+}
+
+struct HomeBriefingSheetView: View {
+    @Environment(SpontraStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var segment: HomeSheetSegment = .briefings
+    @State private var isAddingRule = false
+    @State private var newRuleKind = "max_single_weight"
+    @State private var newRuleTicker = ""
+    @State private var newRuleThreshold = "25"
+    @State private var isSavingRule = false
+
+    private static let ruleKinds: [(id: String, label: String, needsTicker: Bool, placeholder: String)] = [
+        ("max_single_weight", "单票权重上限 (%)", false, "25"),
+        ("max_underlying_weight", "单底层含期权上限 (%)", false, "30"),
+        ("min_cash_pct", "现金比例下限 (%)", false, "15"),
+        ("min_margin_excess", "保证金缓冲下限 ($)", false, "50000"),
+        ("max_option_notional_pct", "期权名义杠杆上限 (%)", false, "40"),
+        ("price_below", "个股跌破警戒价 ($)", true, "150"),
+        ("price_above", "个股突破目标价 ($)", true, "220"),
+    ]
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("视图切换", selection: $segment) {
+                    ForEach(HomeSheetSegment.allCases) { item in
+                        Text(item.rawValue).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                if segment == .briefings {
+                    briefingsList
+                } else {
+                    guardrailsList
+                }
+            }
+            .background(DesignTokens.Colors.canvas.ignoresSafeArea())
+            .navigationTitle(segment == .briefings ? "离线简报" : "个人风控红线")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if segment == .briefings, !store.unreadAgentBriefings.isEmpty {
+                        Button("全部已读") {
+                            store.markAllBriefingsRead()
+                        }
+                        .font(.subheadline)
+                    } else if segment == .guardrails, store.agentHasPortfolioAccess {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                isAddingRule.toggle()
+                            }
+                        } label: {
+                            Image(systemName: isAddingRule ? "minus.circle" : "plus")
+                        }
+                        .accessibilityLabel("新增风控红线")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if #available(iOS 26.0, *) {
+                        Button(role: .close) { dismiss() }
+                    } else {
+                        Button("完成") { dismiss() }
+                    }
+                }
+            }
+        }
+    }
+
+    private var briefingsList: some View {
+        List {
+            if store.agentBriefings.isEmpty {
+                ContentUnavailableView(
+                    "暂无离线简报",
+                    systemImage: "bell.slash",
+                    description: Text("当你不在线时，持仓红线触发、自选/持仓股发布新财报或估值更新会在此汇总，避免错过。")
+                )
+                .listRowBackground(Color.clear)
+            } else {
+                ForEach(store.agentBriefings) { item in
+                    Button {
+                        store.markBriefingRead(item)
+                        store.openBriefingTarget(item.target)
+                        dismiss()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                if item.isUnread {
+                                    Circle()
+                                        .fill(item.severity == "high" ? DesignTokens.Colors.financialDown : DesignTokens.Colors.techBlue)
+                                        .frame(width: 7, height: 7)
+                                }
+                                Text(item.categoryLabel)
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(badgeColor(for: item))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(badgeColor(for: item).opacity(0.14), in: Capsule())
+
+                                if let ticker = item.ticker, !ticker.isEmpty {
+                                    Text(ticker)
+                                        .font(.caption2.weight(.bold).monospacedDigit())
+                                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                }
+
+                                Spacer()
+
+                                Text(String(item.createdAt.prefix(16)).replacingOccurrences(of: "T", with: " "))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            }
+
+                            Text(item.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                .multilineTextAlignment(.leading)
+
+                            Text(item.summary)
+                                .font(.footnote)
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(DesignTokens.Colors.card)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) {
+                            store.markBriefingRead(item, dismiss: true)
+                        } label: {
+                            Label("隐藏", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+    }
+
+    private var guardrailsList: some View {
+        List {
+            if !store.agentHasPortfolioAccess {
+                Section {
+                    Text("当前账号尚未开通 SnapTrade 只读持仓连接，风控红线监控仅对已接入持仓的账号生效。")
+                        .font(.footnote)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+                .listRowBackground(DesignTokens.Colors.card)
+            } else {
+                if isAddingRule {
+                    addRuleSection
+                }
+
+                Section {
+                    if store.agentGuardrails.isEmpty {
+                        Text("尚未设定风控红线。你可以点左上角「+」手动添加，或在主页对话里直接告诉 Spontra（例如「帮我把单票上限设为 25%，现金不低于 15%」）。")
+                            .font(.footnote)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .listRowBackground(DesignTokens.Colors.card)
+                    } else {
+                        ForEach(store.agentGuardrails) { rule in
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 6) {
+                                        Text(rule.label)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+
+                                        if rule.isBreached {
+                                            Text("已触发")
+                                                .font(.caption2.weight(.bold))
+                                                .foregroundStyle(DesignTokens.Colors.financialDown)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(DesignTokens.Colors.financialDown.opacity(0.16), in: Capsule())
+                                        }
+                                    }
+
+                                    if let obs = rule.lastObservedValue {
+                                        Text("最新观测：\(formatObserved(obs, unit: rule.unit))")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                    }
+                                }
+
+                                Spacer()
+
+                                Toggle("", isOn: Binding(
+                                    get: { rule.enabled },
+                                    set: { next in
+                                        Task {
+                                            await store.saveGuardrail(
+                                                UserRiskGuardrailInputDTO(
+                                                    ruleId: rule.ruleId,
+                                                    kind: rule.kind,
+                                                    ticker: rule.ticker,
+                                                    label: rule.label,
+                                                    threshold: rule.threshold,
+                                                    unit: rule.unit,
+                                                    enabled: next
+                                                )
+                                            )
+                                        }
+                                    }
+                                ))
+                                .labelsHidden()
+                            }
+                            .listRowBackground(DesignTokens.Colors.card)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    Task { await store.deleteGuardrail(rule.ruleId) }
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("自动监控规则（持仓同步时零延迟评估）")
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+    }
+
+    private var addRuleSection: some View {
+        let meta = Self.ruleKinds.first(where: { $0.id == newRuleKind }) ?? Self.ruleKinds[0]
+        return Section("新增风控红线") {
+            Picker("规则类型", selection: $newRuleKind) {
+                ForEach(Self.ruleKinds, id: \.id) { item in
+                    Text(item.label).tag(item.id)
+                }
+            }
+
+            if meta.needsTicker || newRuleKind == "max_single_weight" || newRuleKind == "max_underlying_weight" {
+                TextField(meta.needsTicker ? "标的代码（必填）" : "指定标的代码（留空则监控全组合）", text: $newRuleTicker)
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled(true)
+            }
+
+            TextField("阈值（如 \(meta.placeholder)）", text: $newRuleThreshold)
+                .keyboardType(.decimalPad)
+
+            Button {
+                submitNewRule()
+            } label: {
+                HStack {
+                    Spacer()
+                    if isSavingRule { ProgressView().controlSize(.small) }
+                    Text("保存并启用")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                }
+            }
+            .disabled(isSavingRule || Double(newRuleThreshold.trimmingCharacters(in: .whitespaces)) == nil)
+        }
+        .listRowBackground(DesignTokens.Colors.card)
+    }
+
+    private func submitNewRule() {
+        guard let value = Double(newRuleThreshold.trimmingCharacters(in: .whitespaces)) else { return }
+        let ticker = newRuleTicker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        isSavingRule = true
+        Task {
+            defer { isSavingRule = false }
+            let input = UserRiskGuardrailInputDTO(
+                ruleId: nil,
+                kind: newRuleKind,
+                ticker: ticker.isEmpty ? nil : ticker,
+                label: nil,
+                threshold: value,
+                unit: nil,
+                enabled: true
+            )
+            if await store.saveGuardrail(input) != nil {
+                newRuleTicker = ""
+                withAnimation(.easeOut(duration: 0.2)) {
+                    isAddingRule = false
+                }
+            }
+        }
+    }
+
+    private func badgeColor(for item: UserBriefingItemDTO) -> Color {
+        if item.severity == "high" || item.category == "guardrail_breach" {
+            return DesignTokens.Colors.financialDown
+        }
+        if item.category == "filing" || item.category == "valuation" {
+            return DesignTokens.Colors.techCyan
+        }
+        return DesignTokens.Colors.techBlue
+    }
+
+    private func formatObserved(_ value: Double, unit: String) -> String {
+        switch unit {
+        case "pct": String(format: "%.1f%%", value)
+        case "usd": String(format: "$%.0f", value)
+        default: String(format: "$%.2f", value)
+        }
+    }
+}

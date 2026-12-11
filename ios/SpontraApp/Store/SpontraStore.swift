@@ -152,6 +152,38 @@ final class SpontraStore {
 
     // MARK: 持仓风控（SnapTrade Personal 后端 D1 缓存 + 本地磁盘缓存）
     static let portfolioCacheKey = "portfolio_dashboard_v1"
+    static let agentStateCacheKey = "user_agent_state_v1"
+
+    // MARK: 主页 UserAgent 对话流、离线简报与风控红线
+    var agentItems: [UserThreadItemDTO] = []
+    var agentBriefings: [UserBriefingItemDTO] = []
+    var agentGuardrails: [UserRiskGuardrailDTO] = []
+    var agentLastSeq: Int = 0
+    var agentHasPortfolioAccess: Bool = false
+    var isLoadingAgentState: Bool = false
+    var isAgentStreaming: Bool = false
+    var agentActiveToolStatus: String?
+    var streamingBubbles: [UserAgentBubbleDTO] = []
+    var streamingCards: [UserAgentCardDTO] = []
+    var agentError: String?
+    var scrollToThreadItemId: String?
+    var isHomeBriefingSheetPresented: Bool = false
+    var homeMarketReportSummary: PublicReportSummaryDTO?
+    var pendingOpenAccession: PendingFilingTarget?
+    private var activeAgentStreamTask: Task<Void, Never>?
+    private var inFlightAgentSyncTask: Task<Void, Never>?
+
+    var unreadAgentBriefings: [UserBriefingItemDTO] {
+        agentBriefings.filter { $0.isUnread && $0.dismissedAt == nil }
+    }
+
+    var breachedGuardrailsCount: Int {
+        agentGuardrails.filter(\.isBreached).count
+    }
+
+    var homeHeaderBadgeCount: Int {
+        unreadAgentBriefings.count + breachedGuardrailsCount
+    }
     var portfolioDashboard: PortfolioDashboardDTO?
     var isLoadingPortfolio: Bool = false
     var isRefreshingPortfolioInBackground: Bool = false
@@ -476,6 +508,10 @@ final class SpontraStore {
             Task {
                 await loadPortfolio(force: false)
             }
+        } else if destination == .home, account.isSignedIn {
+            Task {
+                await loadAgentState(incremental: !agentItems.isEmpty)
+            }
         }
     }
 
@@ -532,20 +568,38 @@ final class SpontraStore {
         }
         if !account.isSignedIn {
             privateCache.remove(forKey: Self.portfolioCacheKey)
-        } else if let cachedPortfolio = privateCache.load(PortfolioDashboardDTO.self, forKey: Self.portfolioCacheKey) {
-            let cachedOwner = cachedPortfolio.meta.owner?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let currentOwner = normalizedAccountOwner
-            if let cachedOwner, !cachedOwner.isEmpty,
-               let currentOwner, !currentOwner.isEmpty,
-               cachedOwner != currentOwner {
-                privateCache.remove(forKey: Self.portfolioCacheKey)
-            } else {
-                portfolioDashboard = cachedPortfolio.value
-                portfolioLoadedAt = cachedPortfolio.meta.savedAt
-                portfolioETag = cachedPortfolio.meta.etag
-                let tickers = cachedPortfolio.value.snapshot?.positions.map(\.ticker) ?? []
-                if !tickers.isEmpty {
-                    TickerIconCache.shared.prefetch(tickers: tickers)
+            privateCache.remove(forKey: Self.agentStateCacheKey)
+        } else {
+            if let cachedPortfolio = privateCache.load(PortfolioDashboardDTO.self, forKey: Self.portfolioCacheKey) {
+                let cachedOwner = cachedPortfolio.meta.owner?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let currentOwner = normalizedAccountOwner
+                if let cachedOwner, !cachedOwner.isEmpty,
+                   let currentOwner, !currentOwner.isEmpty,
+                   cachedOwner != currentOwner {
+                    privateCache.remove(forKey: Self.portfolioCacheKey)
+                } else {
+                    portfolioDashboard = cachedPortfolio.value
+                    portfolioLoadedAt = cachedPortfolio.meta.savedAt
+                    portfolioETag = cachedPortfolio.meta.etag
+                    let tickers = cachedPortfolio.value.snapshot?.positions.map(\.ticker) ?? []
+                    if !tickers.isEmpty {
+                        TickerIconCache.shared.prefetch(tickers: tickers)
+                    }
+                }
+            }
+            if let cachedAgent = privateCache.load(UserAgentStateResponseDTO.self, forKey: Self.agentStateCacheKey) {
+                let cachedOwner = cachedAgent.meta.owner?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let currentOwner = normalizedAccountOwner
+                if let cachedOwner, !cachedOwner.isEmpty,
+                   let currentOwner, !currentOwner.isEmpty,
+                   cachedOwner != currentOwner {
+                    privateCache.remove(forKey: Self.agentStateCacheKey)
+                } else {
+                    agentItems = cachedAgent.value.items.filter { !$0.itemId.hasPrefix("pending_") }
+                    agentBriefings = cachedAgent.value.briefings
+                    agentGuardrails = cachedAgent.value.guardrails
+                    agentLastSeq = cachedAgent.value.lastSeq
+                    agentHasPortfolioAccess = cachedAgent.value.hasPortfolioAccess
                 }
             }
         }
@@ -672,6 +726,389 @@ final class SpontraStore {
         if account.isSignedIn, !isPortfolioPreviewActive, activeDestination != .portfolio {
             Task { await loadPortfolio(force: false) }
         }
+        if account.isSignedIn {
+            // 冷启动在展示本地缓存后做一次权威窗口同步，确保旧缓存气泡与服务端最新规范保持一致
+            Task { await loadAgentState(incremental: false) }
+        }
+    }
+
+    func clearAgentState() {
+        activeAgentStreamTask?.cancel()
+        activeAgentStreamTask = nil
+        inFlightAgentSyncTask?.cancel()
+        inFlightAgentSyncTask = nil
+        isLoadingAgentState = false
+        isAgentStreaming = false
+        agentActiveToolStatus = nil
+        streamingBubbles = []
+        streamingCards = []
+        agentItems = []
+        agentBriefings = []
+        agentGuardrails = []
+        agentLastSeq = 0
+        agentHasPortfolioAccess = false
+        agentError = nil
+        privateCache.remove(forKey: Self.agentStateCacheKey)
+    }
+
+    private func persistAgentStateToDisk() {
+        guard account.isSignedIn else { return }
+        let snapshot = UserAgentStateResponseDTO(
+            schemaVersion: "user-agent-state.v1",
+            userId: account.profile?.email ?? "",
+            displayName: account.profile?.name ?? "",
+            hasPortfolioAccess: agentHasPortfolioAccess,
+            lastSeq: agentLastSeq,
+            activeOperationId: nil,
+            items: Array(agentItems.filter { !$0.itemId.hasPrefix("pending_") }.suffix(80)),
+            briefings: agentBriefings,
+            unreadBriefingsCount: unreadAgentBriefings.count,
+            guardrails: agentGuardrails,
+            syncedAt: ISO8601DateFormatter().string(from: Date())
+        )
+        privateCache.saveValue(
+            snapshot,
+            forKey: Self.agentStateCacheKey,
+            etag: nil,
+            owner: normalizedAccountOwner
+        )
+    }
+
+    func loadAgentState(incremental: Bool = true) async {
+        guard account.isSignedIn else {
+            clearAgentState()
+            return
+        }
+        if let existing = inFlightAgentSyncTask {
+            await existing.value
+            return
+        }
+        let afterSeq = incremental ? agentLastSeq : 0
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
+            if self.agentItems.isEmpty {
+                self.isLoadingAgentState = true
+            }
+            defer {
+                self.isLoadingAgentState = false
+                self.inFlightAgentSyncTask = nil
+            }
+            do {
+                let state = try await self.account.fetchAgentState(afterSeq: afterSeq, limit: 60)
+                if afterSeq > 0 {
+                    var byId = Dictionary(uniqueKeysWithValues: self.agentItems.map { ($0.itemId, $0) })
+                    for item in state.items {
+                        if let clientId = item.clientMessageId, !clientId.isEmpty {
+                            byId.removeValue(forKey: "pending_\(clientId)")
+                        }
+                        byId[item.itemId] = item
+                    }
+                    self.agentItems = byId.values.sorted { lhs, rhs in
+                        if lhs.seq != rhs.seq { return lhs.seq < rhs.seq }
+                        return lhs.createdAt < rhs.createdAt
+                    }
+                } else {
+                    self.agentItems = state.items.sorted { $0.seq < $1.seq }
+                }
+                self.agentLastSeq = max(self.agentLastSeq, state.lastSeq)
+                self.agentBriefings = state.briefings
+                self.agentGuardrails = state.guardrails
+                self.agentHasPortfolioAccess = state.hasPortfolioAccess
+                self.agentError = nil
+                self.persistAgentStateToDisk()
+            } catch is CancellationError {
+                return
+            } catch let error as URLError where error.code == .cancelled {
+                return
+            } catch {
+                if self.agentItems.isEmpty {
+                    self.agentError = error.localizedDescription
+                }
+            }
+        }
+        inFlightAgentSyncTask = task
+        await task.value
+    }
+
+    func cancelAgentStream() {
+        activeAgentStreamTask?.cancel()
+        activeAgentStreamTask = nil
+        isAgentStreaming = false
+        agentActiveToolStatus = nil
+        streamingBubbles = []
+        streamingCards = []
+        Task { await loadAgentState(incremental: true) }
+    }
+
+    func sendAgentMessage(text: String, attachments: [UserChatAttachmentDTO] = []) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return }
+        guard account.isSignedIn else {
+            companyLookupSheet = .profile
+            return
+        }
+        guard !isAgentStreaming else { return }
+
+        let clientMessageId = "ios_\(UUID().uuidString.lowercased())"
+        let nowIso = ISO8601DateFormatter().string(from: Date())
+        let displayText = trimmed.isEmpty ? attachments.map(\.label).joined(separator: " · ") : trimmed
+        let optimisticUser = UserThreadItemDTO(
+            seq: agentLastSeq + 1,
+            itemId: "pending_\(clientMessageId)",
+            clientMessageId: clientMessageId,
+            role: "user",
+            origin: "chat",
+            status: "streaming",
+            bubbles: [UserAgentBubbleDTO(bubbleId: "ub_\(clientMessageId)", text: displayText, emphasis: "normal")],
+            cards: [],
+            toolSteps: [],
+            attachments: attachments,
+            createdAt: nowIso
+        )
+
+        agentItems.append(optimisticUser)
+        isAgentStreaming = true
+        agentActiveToolStatus = "正在连接 Spontra…"
+        streamingBubbles = []
+        streamingCards = []
+        agentError = nil
+        DesignTokens.lightImpact()
+
+        activeAgentStreamTask = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.isAgentStreaming = false
+                self.agentActiveToolStatus = nil
+                self.streamingBubbles = []
+                self.streamingCards = []
+                self.activeAgentStreamTask = nil
+            }
+            do {
+                let stream = try await self.account.streamAgentMessage(
+                    clientMessageId: clientMessageId,
+                    text: trimmed,
+                    attachments: attachments
+                )
+                var receivedTerminal = false
+                for try await event in stream {
+                    switch event {
+                    case .ack(let userItem, _):
+                        self.replaceOrAppendThreadItem(userItem, replacingPendingId: optimisticUser.itemId)
+                        self.agentLastSeq = max(self.agentLastSeq, userItem.seq)
+                    case .toolStatus(_, let step):
+                        self.agentActiveToolStatus = step.status == "running" ? step.label : nil
+                    case .bubbleDelta(_, let index, let bubbleId, let text):
+                        let nextBubble = UserAgentBubbleDTO(bubbleId: bubbleId, text: text, emphasis: "normal")
+                        if index < self.streamingBubbles.count {
+                            self.streamingBubbles[index] = nextBubble
+                        } else {
+                            self.streamingBubbles.append(nextBubble)
+                        }
+                    case .bubbleDone(_, let index, let bubble):
+                        if index < self.streamingBubbles.count {
+                            self.streamingBubbles[index] = bubble
+                        } else {
+                            self.streamingBubbles.append(bubble)
+                        }
+                    case .card(_, let card):
+                        if !self.streamingCards.contains(where: { $0.id == card.id }) {
+                            self.streamingCards.append(card)
+                        }
+                    case .guardBlocked(_, _, let assistantItem):
+                        receivedTerminal = true
+                        self.replaceOrAppendThreadItem(assistantItem)
+                        self.agentLastSeq = max(self.agentLastSeq, assistantItem.seq)
+                        self.persistAgentStateToDisk()
+                    case .done(_, let assistantItem, let lastSeq):
+                        receivedTerminal = true
+                        self.replaceOrAppendThreadItem(assistantItem)
+                        self.agentLastSeq = max(self.agentLastSeq, lastSeq)
+                        self.persistAgentStateToDisk()
+                        DesignTokens.selectionTick()
+                    case .error(_, let message, let assistantItem):
+                        receivedTerminal = true
+                        if let assistantItem {
+                            self.replaceOrAppendThreadItem(assistantItem)
+                            self.agentLastSeq = max(self.agentLastSeq, assistantItem.seq)
+                        } else {
+                            self.agentError = message
+                        }
+                    }
+                }
+                if !receivedTerminal {
+                    await self.loadAgentState(incremental: true)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                self.agentError = error.localizedDescription
+                self.agentItems.removeAll { $0.itemId == optimisticUser.itemId }
+            }
+        }
+    }
+
+    private func replaceOrAppendThreadItem(_ item: UserThreadItemDTO, replacingPendingId: String? = nil) {
+        if let pendingId = replacingPendingId,
+           let idx = agentItems.firstIndex(where: { $0.itemId == pendingId }) {
+            agentItems[idx] = item
+            return
+        }
+        if let clientId = item.clientMessageId, !clientId.isEmpty,
+           let pendingIdx = agentItems.firstIndex(where: { $0.itemId == "pending_\(clientId)" }) {
+            agentItems[pendingIdx] = item
+            return
+        }
+        if let idx = agentItems.firstIndex(where: { $0.itemId == item.itemId }) {
+            agentItems[idx] = item
+        } else {
+            agentItems.append(item)
+            agentItems.sort { lhs, rhs in
+                if lhs.seq != rhs.seq { return lhs.seq < rhs.seq }
+                return lhs.createdAt < rhs.createdAt
+            }
+        }
+    }
+
+    func markBriefingRead(_ briefing: UserBriefingItemDTO, dismiss: Bool = false) {
+        guard account.isSignedIn else { return }
+        if dismiss {
+            agentBriefings.removeAll { $0.briefingId == briefing.briefingId }
+        } else if let idx = agentBriefings.firstIndex(where: { $0.briefingId == briefing.briefingId }) {
+            let b = agentBriefings[idx]
+            agentBriefings[idx] = UserBriefingItemDTO(
+                briefingId: b.briefingId,
+                eventKey: b.eventKey,
+                category: b.category,
+                severity: b.severity,
+                title: b.title,
+                summary: b.summary,
+                ticker: b.ticker,
+                target: b.target,
+                threadItemId: b.threadItemId,
+                readAt: ISO8601DateFormatter().string(from: Date()),
+                dismissedAt: b.dismissedAt,
+                createdAt: b.createdAt
+            )
+        }
+        persistAgentStateToDisk()
+        Task {
+            if let res = try? await account.updateAgentBriefing(
+                briefingId: briefing.briefingId,
+                read: true,
+                dismiss: dismiss
+            ) {
+                agentBriefings = res.briefings
+                persistAgentStateToDisk()
+            }
+        }
+    }
+
+    func markAllBriefingsRead() {
+        guard account.isSignedIn else { return }
+        let nowIso = ISO8601DateFormatter().string(from: Date())
+        agentBriefings = agentBriefings.map { b in
+            UserBriefingItemDTO(
+                briefingId: b.briefingId,
+                eventKey: b.eventKey,
+                category: b.category,
+                severity: b.severity,
+                title: b.title,
+                summary: b.summary,
+                ticker: b.ticker,
+                target: b.target,
+                threadItemId: b.threadItemId,
+                readAt: b.readAt ?? nowIso,
+                dismissedAt: b.dismissedAt,
+                createdAt: b.createdAt
+            )
+        }
+        persistAgentStateToDisk()
+        Task {
+            if let res = try? await account.markAllAgentBriefingsRead() {
+                agentBriefings = res.briefings
+                persistAgentStateToDisk()
+            }
+        }
+    }
+
+    @discardableResult
+    func saveGuardrail(_ input: UserRiskGuardrailInputDTO) async -> UserRiskGuardrailDTO? {
+        guard account.isSignedIn else { return nil }
+        do {
+            let res = try await account.upsertAgentGuardrail(input)
+            agentGuardrails = res.guardrails
+            persistAgentStateToDisk()
+            DesignTokens.lightImpact()
+            return res.guardrail
+        } catch {
+            agentError = error.localizedDescription
+            return nil
+        }
+    }
+
+    func deleteGuardrail(_ ruleId: String) async {
+        guard account.isSignedIn else { return }
+        do {
+            let res = try await account.deleteAgentGuardrail(ruleId: ruleId)
+            agentGuardrails = res.guardrails
+            persistAgentStateToDisk()
+            DesignTokens.lightImpact()
+        } catch {
+            agentError = error.localizedDescription
+        }
+    }
+
+    func simulateRebalance(actions: [RebalanceActionInputDTO]) async -> RebalanceSimulationResultDTO? {
+        guard account.isSignedIn else { return nil }
+        do {
+            return try await account.simulateAgentRebalance(actions: actions)
+        } catch {
+            agentError = error.localizedDescription
+            return nil
+        }
+    }
+
+    func openBriefingTarget(_ target: UserBriefingTargetDTO) {
+        DesignTokens.selectionTick()
+        switch target {
+        case .filing(let ticker, let filingKey, let accessionNumber, _, _):
+            let normalized = ticker.uppercased()
+            let accession = (accessionNumber?.isEmpty == false ? accessionNumber! : filingKey)
+            selectedTicker = normalized
+            companySubView = .stream
+            pendingOpenAccession = PendingFilingTarget(ticker: normalized, accession: accession)
+            activeDestination = .company
+            isHomeBriefingSheetPresented = false
+            Task { await loadCompanyBundle(ticker: normalized, force: false) }
+        case .valuation(let ticker):
+            let normalized = ticker.uppercased()
+            selectCompany(normalized)
+            companySubView = .valuation
+            isHomeBriefingSheetPresented = false
+        case .companyStream(let ticker):
+            let normalized = ticker.uppercased()
+            selectCompany(normalized)
+            companySubView = .stream
+            isHomeBriefingSheetPresented = false
+        case .marketReport(let researchKind, let reportId, _):
+            isHomeBriefingSheetPresented = false
+            if let match = researchReports.first(where: { $0.reportId == reportId }) {
+                homeMarketReportSummary = match
+            } else {
+                switch researchKind {
+                case "industry": selectDestination(.industry)
+                case "capital_flow", "capital-flow": selectDestination(.capitalFlow)
+                default: selectDestination(.macro)
+                }
+            }
+        case .portfolio:
+            isHomeBriefingSheetPresented = false
+            selectDestination(.portfolio)
+        case .threadItem(let threadItemId):
+            isHomeBriefingSheetPresented = false
+            activeDestination = .home
+            scrollToThreadItemId = threadItemId
+        }
     }
 
     func clearPortfolioState() {
@@ -695,15 +1132,23 @@ final class SpontraStore {
     func handleAccountSignInChanged(_ signedIn: Bool) {
         if !signedIn {
             clearPortfolioState()
+            clearAgentState()
         } else {
             Task { await loadPortfolio(force: false) }
+            Task { await loadAgentState(incremental: false) }
         }
     }
 
     func handleSceneDidBecomeActive() async {
         async let reloadAccount: Void = account.reload()
         async let refreshPortfolio: Void = refreshPortfolioIfVisible()
-        _ = await (reloadAccount, refreshPortfolio)
+        async let syncAgent: Void = refreshAgentIfSignedIn()
+        _ = await (reloadAccount, refreshPortfolio, syncAgent)
+    }
+
+    private func refreshAgentIfSignedIn() async {
+        guard account.isSignedIn, !isAgentStreaming else { return }
+        await loadAgentState(incremental: !agentItems.isEmpty)
     }
 
     private func refreshPortfolioIfVisible() async {

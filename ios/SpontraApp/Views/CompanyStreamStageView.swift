@@ -156,9 +156,14 @@ struct CompanyStreamStageView: View {
             .environment(store)
         }
         .onChange(of: store.currentStreamBlocks.count) { _, _ in
+            openPendingFilingIfNeeded()
             openArticleIfRequested()
         }
+        .onChange(of: store.pendingOpenAccession) { _, _ in
+            openPendingFilingIfNeeded()
+        }
         .onAppear {
+            openPendingFilingIfNeeded()
             openArticleIfRequested()
         }
     }
@@ -204,6 +209,18 @@ struct CompanyStreamStageView: View {
                     sheetDetent = .medium
                 }
             }
+        }
+    }
+
+    private func openPendingFilingIfNeeded() {
+        guard let pending = store.pendingOpenAccession,
+              pending.ticker.uppercased() == store.selectedTicker.uppercased(),
+              selectedItem == nil && selectedEarningsItem == nil else { return }
+        let allItems = store.currentStreamBlocks.flatMap(\.items)
+        if let match = allItems.first(where: { $0.accessionNumber == pending.accession })
+            ?? allItems.first(where: { $0.kind == .earningsReport }) {
+            store.pendingOpenAccession = nil
+            selectItem(match)
         }
     }
 

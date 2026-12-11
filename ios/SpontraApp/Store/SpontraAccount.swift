@@ -65,6 +65,7 @@ final class SpontraAccount {
             inFlightReload = nil
             isReloading = false
             LocalDiskCache.privateAccount.remove(forKey: SpontraStore.portfolioCacheKey)
+            LocalDiskCache.privateAccount.remove(forKey: SpontraStore.agentStateCacheKey)
             try ProfileKeychain.clear()
             session = nil
             profile = nil
@@ -173,6 +174,60 @@ final class SpontraAccount {
         }
     }
 
+    func fetchAgentState(afterSeq: Int = 0, limit: Int = 60) async throws -> UserAgentStateResponseDTO {
+        try await withAuthorizedSession { session in
+            try await client.fetchAgentState(session: session, afterSeq: afterSeq, limit: limit)
+        }
+    }
+
+    func streamAgentMessage(
+        clientMessageId: String,
+        text: String,
+        attachments: [UserChatAttachmentDTO]
+    ) async throws -> AsyncThrowingStream<UserAgentSseEventDTO, Error> {
+        let session = try await withAuthorizedSession { $0 }
+        return client.streamAgentMessage(
+            session: session,
+            clientMessageId: clientMessageId,
+            text: text,
+            attachments: attachments
+        )
+    }
+
+    func updateAgentBriefing(
+        briefingId: String,
+        read: Bool = true,
+        dismiss: Bool = false
+    ) async throws -> UserAgentBriefingsResponseDTO {
+        try await withAuthorizedSession { session in
+            try await client.updateAgentBriefing(session: session, briefingId: briefingId, read: read, dismiss: dismiss)
+        }
+    }
+
+    func markAllAgentBriefingsRead() async throws -> UserAgentBriefingsResponseDTO {
+        try await withAuthorizedSession { session in
+            try await client.markAllAgentBriefingsRead(session: session)
+        }
+    }
+
+    func upsertAgentGuardrail(_ input: UserRiskGuardrailInputDTO) async throws -> UserAgentUpsertGuardrailResponseDTO {
+        try await withAuthorizedSession { session in
+            try await client.upsertAgentGuardrail(session: session, input: input)
+        }
+    }
+
+    func deleteAgentGuardrail(ruleId: String) async throws -> UserAgentDeleteGuardrailResponseDTO {
+        try await withAuthorizedSession { session in
+            try await client.deleteAgentGuardrail(session: session, ruleId: ruleId)
+        }
+    }
+
+    func simulateAgentRebalance(actions: [RebalanceActionInputDTO]) async throws -> RebalanceSimulationResultDTO {
+        try await withAuthorizedSession { session in
+            try await client.simulateAgentRebalance(session: session, actions: actions)
+        }
+    }
+
     private func withAuthorizedSession<T>(
         _ operation: (ProfileSession) async throws -> T
     ) async throws -> T {
@@ -244,6 +299,7 @@ final class SpontraAccount {
     private func expireSession() {
         inFlightRefresh = nil
         LocalDiskCache.privateAccount.remove(forKey: SpontraStore.portfolioCacheKey)
+        LocalDiskCache.privateAccount.remove(forKey: SpontraStore.agentStateCacheKey)
         try? ProfileKeychain.clear()
         session = nil
         profile = nil

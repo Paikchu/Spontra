@@ -16,6 +16,8 @@ targets:
       properties:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSMicrophoneUsageDescription: "用于通过语音听写向 Spontra 金融智能体输入问题。"
+        NSSpeechRecognitionUsageDescription: "用于将你的语音实时转为文字并发送给 Spontra 金融智能体。"
         CFBundleURLTypes:
           - CFBundleURLName: com.spontra.ios.account
             CFBundleURLSchemes: [com.spontra.ios]

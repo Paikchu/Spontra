@@ -209,12 +209,13 @@ struct RootWorkspaceView: View {
     }
 
     private func topFloatingHeader(docked: Bool) -> some View {
+        let isHome = store.activeDestination == .home
         let isCompany = store.activeDestination == .company
         let currentTicker = store.selectedTicker
         let canRefreshCompany = isCompany && (store.companySubView == .stream || store.companySubView == .valuation)
         let portraitTopPadding: CGFloat = 2
         let headerTitle: String = switch store.activeDestination {
-        case .home: "主页"
+        case .home: "Spontra"
         case .portfolio: "持仓"
         case .macro: "宏观"
         case .industry: "行业"
@@ -222,7 +223,7 @@ struct RootWorkspaceView: View {
         case .company: currentTicker
         }
 
-        return HStack(alignment: .center) {
+        return HStack(alignment: isHome ? .top : .center) {
             Button {
                 toggleSidebar(docked: docked)
             } label: {
@@ -240,59 +241,175 @@ struct RootWorkspaceView: View {
 
             Spacer()
 
-            Button {
-                if isCompany {
-                    store.companyLookupSheet = .search
-                } else {
-                    toggleSidebar(docked: docked)
+            if isHome {
+                Button {
+                    if store.account.isSignedIn {
+                        store.isHomeBriefingSheetPresented = true
+                    } else {
+                        store.companyLookupSheet = .profile
+                    }
+                } label: {
+                    homeDotsAvatarHeader
                 }
-            } label: {
-                centerHeaderLabel(isCompany: isCompany, currentTicker: currentTicker, headerTitle: headerTitle)
-            }
-            .buttonStyle(LiquidGlassPressStyle())
-            .accessibilityLabel(isCompany ? "当前公司：\(headerTitle)" : "当前页面：\(headerTitle)")
-            .accessibilityHint(isCompany ? "搜索并切换公司" : "切换侧边栏")
-            .contextMenu {
-                if canRefreshCompany {
-                    Button {
-                        DesignTokens.lightImpact()
-                        store.refreshCompany(ticker: currentTicker)
-                    } label: {
-                        Label("刷新当前公司", systemImage: "arrow.clockwise")
+                .buttonStyle(LiquidGlassPressStyle())
+                .accessibilityLabel("Spontra 金融智能体")
+                .accessibilityHint("查看离线简报与风控红线")
+            } else {
+                Button {
+                    if isCompany {
+                        store.companyLookupSheet = .search
+                    } else {
+                        toggleSidebar(docked: docked)
+                    }
+                } label: {
+                    centerHeaderLabel(isCompany: isCompany, currentTicker: currentTicker, headerTitle: headerTitle)
+                }
+                .buttonStyle(LiquidGlassPressStyle())
+                .accessibilityLabel(isCompany ? "当前公司：\(headerTitle)" : "当前页面：\(headerTitle)")
+                .accessibilityHint(isCompany ? "搜索并切换公司" : "切换侧边栏")
+                .contextMenu {
+                    if canRefreshCompany {
+                        Button {
+                            DesignTokens.lightImpact()
+                            store.refreshCompany(ticker: currentTicker)
+                        } label: {
+                            Label("刷新当前公司", systemImage: "arrow.clockwise")
+                        }
                     }
                 }
             }
 
             Spacer()
 
-            // 右上：自选星标 / 搜索公司
-            Button {
-                if isCompany {
-                    store.toggleWatchlist(currentTicker)
-                } else {
-                    store.companyLookupSheet = .search
+            // 右上：主页简报与红线 / 公司页自选星标 / 其余页搜索公司
+            if isHome {
+                Button {
+                    DesignTokens.selectionTick()
+                    if store.account.isSignedIn {
+                        store.isHomeBriefingSheetPresented = true
+                    } else {
+                        store.companyLookupSheet = .profile
+                    }
+                } label: {
+                    let badge = store.homeHeaderBadgeCount
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: badge > 0 ? "bell.badge" : "bell")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(
+                                badge > 0
+                                    ? DesignTokens.Colors.techCyan
+                                    : DesignTokens.Colors.textPrimary
+                            )
+                            .frame(
+                                width: DesignTokens.Layout.floatingButtonSize,
+                                height: DesignTokens.Layout.floatingButtonSize
+                            )
+                            .liquidGlass(Circle())
+
+                        if badge > 0 {
+                            Text(badge > 9 ? "9+" : "\(badge)")
+                                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .frame(minWidth: 18, minHeight: 18)
+                                .background(
+                                    store.breachedGuardrailsCount > 0
+                                        ? DesignTokens.Colors.financialDown
+                                        : DesignTokens.Colors.techBlue,
+                                    in: Capsule()
+                                )
+                                .offset(x: 2, y: -2)
+                        }
+                    }
                 }
-            } label: {
-                let starred = store.isWatched(currentTicker)
-                Image(systemName: isCompany ? (starred ? "star.fill" : "star") : "magnifyingglass")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(
-                        isCompany && starred
-                            ? DesignTokens.Colors.techCyan
-                            : DesignTokens.Colors.textPrimary
-                    )
-                    .frame(
-                        width: DesignTokens.Layout.floatingButtonSize,
-                        height: DesignTokens.Layout.floatingButtonSize
-                    )
-                    .liquidGlass(Circle())
+                .buttonStyle(LiquidGlassPressStyle())
+                .accessibilityLabel(store.homeHeaderBadgeCount > 0 ? "离线简报与风控红线，\(store.homeHeaderBadgeCount) 项待关注" : "离线简报与风控红线")
+            } else {
+                Button {
+                    if isCompany {
+                        store.toggleWatchlist(currentTicker)
+                    } else {
+                        store.companyLookupSheet = .search
+                    }
+                } label: {
+                    let starred = store.isWatched(currentTicker)
+                    Image(systemName: isCompany ? (starred ? "star.fill" : "star") : "magnifyingglass")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(
+                            isCompany && starred
+                                ? DesignTokens.Colors.techCyan
+                                : DesignTokens.Colors.textPrimary
+                        )
+                        .frame(
+                            width: DesignTokens.Layout.floatingButtonSize,
+                            height: DesignTokens.Layout.floatingButtonSize
+                        )
+                        .liquidGlass(Circle())
+                }
+                .buttonStyle(LiquidGlassPressStyle())
+                .disabled(isCompany && store.account.isBusy)
+                .accessibilityLabel(isCompany ? store.watchlistActionLabel(ticker: currentTicker, name: store.selectedCompany?.displayName ?? currentTicker) : "搜索公司")
             }
-            .buttonStyle(LiquidGlassPressStyle())
-            .disabled(isCompany && store.account.isBusy)
-            .accessibilityLabel(isCompany ? store.watchlistActionLabel(ticker: currentTicker, name: store.selectedCompany?.displayName ?? currentTicker) : "搜索公司")
         }
         .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
         .padding(.top, docked ? 4 : portraitTopPadding)
+    }
+
+    private var homeDotsAvatarHeader: some View {
+        VStack(spacing: -8) {
+            ZStack {
+                if store.isAgentStreaming {
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [
+                                    DesignTokens.Colors.techCyan.opacity(0.42),
+                                    DesignTokens.Colors.techBlue.opacity(0.18),
+                                    .clear
+                                ],
+                                center: .center,
+                                startRadius: 12,
+                                endRadius: 34
+                            )
+                        )
+                        .frame(width: 62, height: 62)
+                        .scaleEffect(reduceMotion ? 1.0 : 1.06)
+                        .animation(
+                            reduceMotion ? nil : .easeInOut(duration: 1.1).repeatForever(autoreverses: true),
+                            value: store.isAgentStreaming
+                        )
+                }
+
+                Image("SpontraAvatar")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 46, height: 46)
+                    .background(
+                        Circle()
+                            .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.clear)
+                    )
+                    .clipShape(Circle())
+                    .overlay {
+                        Circle()
+                            .strokeBorder(
+                                store.isAgentStreaming
+                                    ? DesignTokens.Colors.techCyan.opacity(0.85)
+                                    : (colorScheme == .dark ? Color.white.opacity(0.24) : DesignTokens.Colors.glassBorder),
+                                lineWidth: store.isAgentStreaming ? 1.5 : 1.0
+                            )
+                    }
+                    .shadow(color: DesignTokens.Colors.ambientShadow, radius: 10, x: 0, y: 4)
+            }
+
+            Text("Spontra")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .liquidGlass(Capsule())
+        }
+        .padding(.top, -2)
+        .contentShape(Rectangle())
     }
 
     private func centerHeaderLabel(

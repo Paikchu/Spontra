@@ -238,6 +238,231 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         return try Self.decodePortfolio(PortfolioDiagnoseResponseDTO.self, from: data)
     }
 
+    // MARK: - 主页 UserAgent 对话流 / 离线简报 / 风控红线 / 调仓推演
+
+    func fetchAgentState(
+        session: ProfileSession,
+        afterSeq: Int = 0,
+        limit: Int = 60
+    ) async throws -> UserAgentStateResponseDTO {
+        var endpoint = URL(string: "\(Self.profilePath)/agent/state", relativeTo: Self.origin)!.absoluteURL
+        var comps = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
+        var items: [URLQueryItem] = [.init(name: "limit", value: String(limit))]
+        if afterSeq > 0 {
+            items.append(.init(name: "afterSeq", value: String(afterSeq)))
+        }
+        comps.queryItems = items
+        if let withQuery = comps.url { endpoint = withQuery }
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, status) = try await response(to: request, timeout: 25)
+        if status == 401 { throw ProfileLoginError.expired }
+        if status == 403 { throw ProfileLoginError.forbidden }
+        guard status == 200 else {
+            if let detail = Self.extractServerError(from: data) {
+                throw ProfileLoginError.serverMessage(status, detail)
+            }
+            throw ProfileLoginError.http(status)
+        }
+        return try Self.decodePortfolio(UserAgentStateResponseDTO.self, from: data)
+    }
+
+    func streamAgentMessage(
+        session: ProfileSession,
+        clientMessageId: String,
+        text: String,
+        attachments: [UserChatAttachmentDTO]
+    ) -> AsyncThrowingStream<UserAgentSseEventDTO, Error> {
+        struct Payload: Encodable {
+            let clientMessageId: String
+            let text: String
+            let attachments: [UserChatAttachmentDTO]
+        }
+
+        let endpoint = URL(string: "\(Self.profilePath)/agent/messages", relativeTo: Self.origin)!.absoluteURL
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 180
+        request.httpBody = try? JSONEncoder().encode(
+            Payload(clientMessageId: clientMessageId, text: text, attachments: attachments)
+        )
+
+        let urlSession = self.http
+        let finalRequest = request
+
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let (bytes, response) = try await urlSession.bytes(for: finalRequest)
+                    guard let http = response as? HTTPURLResponse else {
+                        throw ProfileLoginError.invalidResponse
+                    }
+                    if http.statusCode == 401 { throw ProfileLoginError.expired }
+                    if http.statusCode == 403 { throw ProfileLoginError.forbidden }
+                    guard http.statusCode == 200 else {
+                        var errBytes = Data()
+                        for try await byte in bytes {
+                            errBytes.append(byte)
+                            if errBytes.count >= 4096 { break }
+                        }
+                        if let detail = Self.extractServerError(from: errBytes) {
+                            throw ProfileLoginError.serverMessage(http.statusCode, detail)
+                        }
+                        throw ProfileLoginError.http(http.statusCode)
+                    }
+
+                    // 注意：Swift Foundation 的 `bytes.lines` 会自动跳过空行，导致无法感知 SSE 事件分隔符（\n\n）。
+                    // 这里改为按原始字节逐行解析，严格保留空行以实现逐事件实时流式派发。
+                    var lineBuffer = Data()
+                    var dataLines: [String] = []
+
+                    func flushEvent() {
+                        guard !dataLines.isEmpty else { return }
+                        let joined = dataLines.joined(separator: "\n")
+                        dataLines.removeAll(keepingCapacity: true)
+                        if let jsonData = joined.data(using: .utf8),
+                           let event = try? UserAgentSseEventDTO.decode(from: jsonData) {
+                            continuation.yield(event)
+                        }
+                    }
+
+                    func processLineData(_ raw: Data) {
+                        var trimmed = raw
+                        if trimmed.last == 0x0D { // Strip trailing '\r'
+                            trimmed.removeLast()
+                        }
+                        if trimmed.isEmpty {
+                            flushEvent()
+                            return
+                        }
+                        guard let line = String(data: trimmed, encoding: .utf8) else { return }
+                        if line.hasPrefix("data:") {
+                            let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                            if !payload.isEmpty && payload != "[DONE]" {
+                                dataLines.append(payload)
+                            }
+                        }
+                    }
+
+                    for try await byte in bytes {
+                        if Task.isCancelled { break }
+                        if byte == 0x0A { // '\n'
+                            processLineData(lineBuffer)
+                            lineBuffer.removeAll(keepingCapacity: true)
+                        } else {
+                            lineBuffer.append(byte)
+                        }
+                    }
+                    if !lineBuffer.isEmpty {
+                        processLineData(lineBuffer)
+                    }
+                    flushEvent()
+                    continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
+    func updateAgentBriefing(
+        session: ProfileSession,
+        briefingId: String,
+        read: Bool = true,
+        dismiss: Bool = false
+    ) async throws -> UserAgentBriefingsResponseDTO {
+        var endpoint = URL(string: "\(Self.profilePath)/agent/briefings", relativeTo: Self.origin)!.absoluteURL
+        endpoint.append(path: briefingId)
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "PATCH"
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["read": read, "dismiss": dismiss])
+        let (data, status) = try await response(to: request, timeout: 15)
+        if status == 401 { throw ProfileLoginError.expired }
+        guard status == 200 else { throw ProfileLoginError.http(status) }
+        return try Self.decodePortfolio(UserAgentBriefingsResponseDTO.self, from: data)
+    }
+
+    func markAllAgentBriefingsRead(session: ProfileSession) async throws -> UserAgentBriefingsResponseDTO {
+        let endpoint = URL(string: "\(Self.profilePath)/agent/briefings/read-all", relativeTo: Self.origin)!.absoluteURL
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, status) = try await response(to: request, timeout: 15)
+        if status == 401 { throw ProfileLoginError.expired }
+        guard status == 200 else { throw ProfileLoginError.http(status) }
+        return try Self.decodePortfolio(UserAgentBriefingsResponseDTO.self, from: data)
+    }
+
+    func upsertAgentGuardrail(
+        session: ProfileSession,
+        input: UserRiskGuardrailInputDTO
+    ) async throws -> UserAgentUpsertGuardrailResponseDTO {
+        let endpoint = URL(string: "\(Self.profilePath)/agent/guardrails", relativeTo: Self.origin)!.absoluteURL
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "PUT"
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(input)
+        let (data, status) = try await response(to: request, timeout: 20)
+        if status == 401 { throw ProfileLoginError.expired }
+        guard status == 200 else {
+            if let detail = Self.extractServerError(from: data) {
+                throw ProfileLoginError.serverMessage(status, detail)
+            }
+            throw ProfileLoginError.http(status)
+        }
+        return try Self.decodePortfolio(UserAgentUpsertGuardrailResponseDTO.self, from: data)
+    }
+
+    func deleteAgentGuardrail(
+        session: ProfileSession,
+        ruleId: String
+    ) async throws -> UserAgentDeleteGuardrailResponseDTO {
+        var endpoint = URL(string: "\(Self.profilePath)/agent/guardrails", relativeTo: Self.origin)!.absoluteURL
+        endpoint.append(path: ruleId)
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "DELETE"
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, status) = try await response(to: request, timeout: 15)
+        if status == 401 { throw ProfileLoginError.expired }
+        guard status == 200 else { throw ProfileLoginError.http(status) }
+        return try Self.decodePortfolio(UserAgentDeleteGuardrailResponseDTO.self, from: data)
+    }
+
+    func simulateAgentRebalance(
+        session: ProfileSession,
+        actions: [RebalanceActionInputDTO]
+    ) async throws -> RebalanceSimulationResultDTO {
+        struct Body: Encodable { let actions: [RebalanceActionInputDTO] }
+        let endpoint = URL(string: "\(Self.profilePath)/agent/simulate", relativeTo: Self.origin)!.absoluteURL
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(Body(actions: actions))
+        let (data, status) = try await response(to: request, timeout: 25)
+        if status == 401 { throw ProfileLoginError.expired }
+        guard status == 200 else {
+            if let detail = Self.extractServerError(from: data) {
+                throw ProfileLoginError.serverMessage(status, detail)
+            }
+            throw ProfileLoginError.http(status)
+        }
+        return try Self.decodePortfolio(RebalanceSimulationResultDTO.self, from: data)
+    }
+
     private static func extractServerError(from data: Data) -> String? {
         struct ErrorEnvelope: Decodable {
             let error: String?
