@@ -106,7 +106,7 @@ const readCompanyArgs = z.object({
 });
 
 const readMarketArgs = z.object({
-  type: z.enum(["macro", "industry", "capital-flow"]).optional(),
+  type: z.enum(["macro", "industry"]).optional(),
   reportId: z.string().min(1).max(160).optional(),
   limit: z.number().int().min(1).max(8).optional(),
 });
@@ -421,11 +421,11 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
 
     wrap(
       "read_market_research",
-      "Read Spontra's published market-level research reports (macro, industry, capital-flow) from D1/R2.",
+      "Read Spontra's published market-level research reports (macro, industry) from D1/R2.",
       {
         type: "object",
         properties: {
-          type: { type: "string", enum: ["macro", "industry", "capital-flow"] },
+          type: { type: "string", enum: ["macro", "industry"] },
           reportId: { type: "string", description: "Optional specific reportId to read full details." },
           limit: { type: "number", minimum: 1, maximum: 8 },
         },
