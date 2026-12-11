@@ -32,7 +32,7 @@ struct MacroStageView: View {
                 ContentUnavailableView(
                     "暂无宏观数据",
                     systemImage: "chart.xyaxis.line",
-                    description: Text("点击刷新获取最新六大支柱宏观账本与估值锚。")
+                    description: Text("点击刷新获取最新八大支柱宏观账本、流动性管道与估值锚。")
                 )
             }
         }
@@ -106,10 +106,18 @@ struct MacroStageView: View {
 
     private func regimeHeader(_ stage: MacroStageResponseDTO) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(stage.regime.label)
                     .font(.headline.weight(.semibold))
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
+                if let liq = stage.liquidityRegime {
+                    Text(liq.label)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(DesignTokens.Colors.brand)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(DesignTokens.Colors.brand.opacity(0.12), in: Capsule())
+                }
                 Spacer()
                 Text("置信度 \(Int((stage.regime.confidence * 100).rounded()))%")
                     .font(.caption.monospacedDigit())
@@ -118,6 +126,11 @@ struct MacroStageView: View {
             Text(stage.regime.summary)
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
+            if let liq = stage.liquidityRegime {
+                Text(liq.summary)
+                    .font(.caption)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+            }
             HStack(spacing: 10) {
                 Text("数据截至 \(stage.asOf)")
                 if let hash = stage.materialAnchorHash {
@@ -222,12 +235,18 @@ struct MacroStageView: View {
             case "chart":
                 if let series = block.series {
                     MacroMultiSeriesChartView(series: series, chartKind: block.chartKind ?? "line")
-                    if let first = series.first {
-                        Button("下钻 \(first.label) 历史曲线") {
-                            inspectSeries = (first.seriesId, first.label)
+                    if !series.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(series) { item in
+                                    Button("下钻 \(item.label)") {
+                                        inspectSeries = (item.seriesId, item.label)
+                                    }
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(DesignTokens.Colors.brand)
+                                }
+                            }
                         }
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(DesignTokens.Colors.brand)
                     }
                 }
             case "macro_matrix":

@@ -53,7 +53,6 @@ struct ResearchStageView: View {
         let kindColor: Color = switch report.researchKind {
         case .macro: DesignTokens.Colors.techCyan
         case .industry: DesignTokens.Colors.financialUp
-        case .capitalFlow: DesignTokens.Colors.techBlue
         }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -131,7 +130,7 @@ struct ResearchStageView: View {
     }
 }
 
-// MARK: - 宏观 / 行业 / 资金面研报全文阅读 Sheet
+// MARK: - 宏观 / 行业研报全文阅读 Sheet
 
 struct ResearchReader: View {
     @Environment(SpontraStore.self) private var store
