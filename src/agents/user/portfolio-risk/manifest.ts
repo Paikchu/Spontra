@@ -17,7 +17,6 @@ export const portfolioRiskAgentManifest: AgentManifest = {
     "company.options",
     "market.macro",
     "market.industry",
-    "market.capital-flow",
   ],
   foundationInputs: ["foundation/auth", "foundation/financials"],
   pipelineTasks: [],

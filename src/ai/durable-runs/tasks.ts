@@ -4,7 +4,6 @@ import type { MaterialFiling } from "../../foundation/filing-material/contract.t
 import { executePublicResearchRun, type PublicResearchRunSpec } from "../../agents/market/shared/index.ts";
 import { MACRO_RESEARCH_STRATEGY } from "../../agents/market/macro/index.ts";
 import { INDUSTRY_RESEARCH_STRATEGY } from "../../agents/market/industry/index.ts";
-import { CAPITAL_FLOW_RESEARCH_STRATEGY } from "../../agents/market/capital-flow/index.ts";
 import { companyPolicyEnvironment } from "../../foundation/financials/data/company-policy.ts";
 import { assertFeatureTicker, type SecMemoryWorkflowParams } from "../../core.ts";
 import { SecModelHttpError, type AnalysisEnv } from "../../operations.ts";
@@ -103,7 +102,7 @@ export const RUN_TASKS: Record<RunKind, Task> = {
     return { ticker: params.ticker, results };
   },
   async PUBLIC_RESEARCH_WORKFLOW(params: PublicResearchRunSpec, { env, step, id }) {
-    try { return await executePublicResearchRun(params, durableSteps(step, env, id), env, { macro: MACRO_RESEARCH_STRATEGY, industry: INDUSTRY_RESEARCH_STRATEGY, "capital-flow": CAPITAL_FLOW_RESEARCH_STRATEGY }); }
+    try { return await executePublicResearchRun(params, durableSteps(step, env, id), env, { macro: MACRO_RESEARCH_STRATEGY, industry: INDUSTRY_RESEARCH_STRATEGY }); }
     catch (error) {
       await env.DB?.prepare("UPDATE public_research_runs SET state='failed',error=?,updated_at=? WHERE run_id=? AND state IN ('running','queued')")
         .bind(error instanceof Error ? error.message.slice(0,1000) : String(error), new Date().toISOString(), params.runId).run();

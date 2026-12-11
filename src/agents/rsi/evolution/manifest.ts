@@ -17,7 +17,6 @@ export const rsiEvolutionAgentManifest: AgentManifest = {
     "company.options",
     "market.macro",
     "market.industry",
-    "market.capital-flow",
     "user.portfolio-risk",
     "user.chat",
   ],

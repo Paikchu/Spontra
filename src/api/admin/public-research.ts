@@ -12,7 +12,6 @@ import { withRuns } from "../../ai/durable-runs/binding.ts";
 import { publicResearchRunSchema, freezePublicResearchInput, type MarketResearchStrategies, type PublicResearchRunSpec } from "../../agents/market/shared/engine.ts";
 import { MACRO_RESEARCH_STRATEGY } from "../../agents/market/macro/index.ts";
 import { INDUSTRY_RESEARCH_STRATEGY } from "../../agents/market/industry/index.ts";
-import { CAPITAL_FLOW_RESEARCH_STRATEGY } from "../../agents/market/capital-flow/index.ts";
 import { readPublicResearch, readPublicResearchDraft, reviewPublicResearch, publishPublicResearch, withdrawPublicResearch, restorePublicResearch, listPublicResearch, invalidatePublicResearchEvent, revisePublicResearchDraft, completeStoppedIndustryDraft } from "../../agents/market/shared/store.ts";
 import { publicResearchCheckpoint, publicResearchStageSchema, readPublicResearchCheckpoint } from "../../agents/market/shared/checkpoint.ts";
 import type { StoredPiSession } from "../../ai/pi/host.ts";
@@ -26,10 +25,9 @@ const stable=(v:unknown):string=>JSON.stringify(v,(_k,x)=>x&&typeof x==="object"
 const MARKET_RESEARCH_STRATEGIES: MarketResearchStrategies = {
   macro: MACRO_RESEARCH_STRATEGY,
   industry: INDUSTRY_RESEARCH_STRATEGY,
-  "capital-flow": CAPITAL_FLOW_RESEARCH_STRATEGY,
 };
 
-/** Explicit operator runs: macro and capital-flow may publish after independent automatic review; industry remains human-gated. */
+/** Explicit operator runs: macro may publish after independent automatic review; industry remains human-gated. */
 export async function handlePublicResearchAdminRequest(request:Request,env:AnalysisEnv):Promise<Response>{
   if(!await authenticateAdmin(request,env.REPORT_ADMIN_PASSWORD,Date.now()))return json({error:"请登录管理后台。"},401);
   if(!env.DB)return json({error:"Research database unavailable"},503);
@@ -50,7 +48,7 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
     if(company&&request.method==="GET")return json(await freezeCompanyResearch(env,company[1]!,new URL(request.url).searchParams.get("asOf")??new Date().toISOString()));
     if(path==="/admin/public-research/runs"&&request.method==="POST"){
       const rawBody = await request.json() as Record<string, unknown>;
-      const runType = rawBody?.type === "macro" || rawBody?.type === "industry" || rawBody?.type === "capital-flow" ? rawBody.type : "industry";
+      const runType = rawBody?.type === "macro" || rawBody?.type === "industry" ? rawBody.type : "industry";
       const seededBody = {
         ...rawBody,
         ...(typeof rawBody?.model === "string" && rawBody.model.trim() ? {} : { model: modelFor(env, runType), providerId: effectiveProviderFor(env, runType) }),
@@ -70,7 +68,7 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
       const openrouterAllowed = providers.some((p) => p.protocol === "openrouter" && p.hasKey) && input.model.includes("/") && isValidModelId(input.model);
       const openaiAllowed = providers.some((p) => p.protocol === "openai" && p.hasKey) && isValidModelId(input.model);
       if (!models.has(input.model) && !openrouterAllowed && !openaiAllowed) return json({ error: "Unknown per-run model" }, 400);
-      if((input.type==="macro"||input.type==="capital-flow")&&input.scope.industryId!==null)return json({error:`${input.type} scope must not have industryId`},400);
+      if(input.type==="macro"&&input.scope.industryId!==null)return json({error:`${input.type} scope must not have industryId`},400);
       if(input.type==="industry"&&!input.scope.industryId)return json({error:"Industry scope requires industryId"},400);
       const runner=binding(env);if(!runner)return json({error:"Durable research runner unavailable"},503);
       const frozen=await freezePublicResearchInput(env,input,"pending",await sha256(stable(input)),MARKET_RESEARCH_STRATEGIES);

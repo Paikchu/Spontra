@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import spontraIcon from "./spontra-icon.png";
 import { useEffect, useState } from "react";
-import { Activity, Bell, BriefcaseDollar, Building, CalendarDate, ChartLine, ChevronDown, Coins, Cpu, FolderFiles, Globe, Grid2, Menu, Moon, Search, Settings, SidebarLeft, Sun, TagPrice } from "reicon-react";
+import { Activity, Bell, BriefcaseDollar, Building, CalendarDate, ChartLine, ChevronDown, Cpu, FolderFiles, Globe, Grid2, Menu, Moon, Search, Settings, SidebarLeft, Sun, TagPrice } from "reicon-react";
 import { cn } from "cn";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from "@/web/shared/ui/sidebar";
 import { Button } from "@/web/shared/ui/button";
@@ -14,7 +14,6 @@ import type { Section } from "./business-view-admin";
 const MARKET_ITEMS = [
   ["macro", Globe],
   ["industry", Grid2],
-  ["capitalFlow", Coins],
   ["portfolio", BriefcaseDollar],
 ] as const;
 

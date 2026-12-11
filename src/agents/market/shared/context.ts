@@ -47,7 +47,7 @@ export async function freezeCompanyResearch(env:PublicResearchEnv,ticker:string,
   if(!Number.isFinite(Date.parse(asOf)))throw new Error("Invalid company research as-of time");
   asOf=new Date(asOf).toISOString();
   const context:FrozenCompanyResearch={ticker,asOf,frozenAt:new Date().toISOString(),mappingVersions:[],reports:[],gaps:[]};
-  if(!env.DB){context.gaps.push({kind:"macro",industryId:null,reason:"storage_unavailable"},{kind:"industry",industryId:null,reason:"uncovered"},{kind:"capital-flow",industryId:null,reason:"storage_unavailable"});return context;}
+  if(!env.DB){context.gaps.push({kind:"macro",industryId:null,reason:"storage_unavailable"},{kind:"industry",industryId:null,reason:"uncovered"});return context;}
   const rows=await env.DB.prepare("SELECT body_json FROM company_research_exposures WHERE company_id=? ORDER BY valid_from DESC,rowid DESC").bind(ticker).all<{body_json:string}>();
   const all=rows.results.map(row=>validateExposure(JSON.parse(row.body_json)));
   const selected=new Map<string,CompanyResearchExposure>();
@@ -61,13 +61,10 @@ export async function freezeCompanyResearch(env:PublicResearchEnv,ticker:string,
   context.mappingVersions=exposures.map(exposure=>`${exposure.id}:${exposure.version}`);
   const macro=await listPublicResearch(env,{type:'macro',asOf});
   if(!macro.reports.length)context.gaps.push({kind:'macro',industryId:null,reason:'uncovered'});
-  const capitalFlow=await listPublicResearch(env,{type:'capital-flow',asOf});
-  if(!capitalFlow.reports.length)context.gaps.push({kind:'capital-flow',industryId:null,reason:'uncovered'});
   const industryIds=[...new Set(exposures.map(exposure=>exposure.industryId))];
   if(!industryIds.length)context.gaps.push({kind:'industry',industryId:null,reason:'uncovered: no verified business exposure mapping'});
   const candidates=[
     ...macro.reports.map(summary=>({summary,exposures:[] as CompanyResearchExposure[]})),
-    ...capitalFlow.reports.map(summary=>({summary,exposures:[] as CompanyResearchExposure[]})),
   ];
   for(const industryId of industryIds){
     const list=await listPublicResearch(env,{type:'industry',industryId,asOf});

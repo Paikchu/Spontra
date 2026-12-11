@@ -217,8 +217,7 @@ export type PortfolioTransaction = {
 export type PortfolioMarketContext = {
   macroRegime: string | null;
   macroAsOf: string | null;
-  capitalFlowRegime: string | null;
-  capitalFlowAsOf: string | null;
+  liquidityRegime: string | null;
 };
 
 export const PORTFOLIO_CACHE_SCHEMA_VERSION = "portfolio-cache.v1" as const;

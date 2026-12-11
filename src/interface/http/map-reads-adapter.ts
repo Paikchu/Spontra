@@ -4,7 +4,6 @@ import { AnalysisRequestError, type AnalysisErrorCode } from "../support/contrac
 import type { InterfaceReadEnv } from "../types.ts";
 import { getHomeDigest } from "../services/home.ts";
 import { getArtifactPreview } from "../services/preview.ts";
-import { CAPITAL_FLOW_SERIES_RANGES, getPublicCapitalFlowSeries, getPublicCapitalFlowStage, type CapitalFlowSeriesRange } from "../services/market/capital-flow.ts";
 import { MACRO_SERIES_RANGES, getPublicMacroSeries, getPublicMacroStage, getPublicMacroValuationPack, type MacroSeriesRange } from "../services/market/macro.ts";
 import { getMarketResearch, listMarketResearch } from "../services/market/research.ts";
 import {
@@ -43,8 +42,6 @@ type RouteMatch =
   | { kind: "market-daily"; ticker: string }
   | { kind: "home" }
   | { kind: "public-research"; reportId?: string }
-  | { kind: "capital-flow-stage" }
-  | { kind: "capital-flow-series"; seriesId: string }
   | { kind: "macro-stage" }
   | { kind: "macro-series"; seriesId: string }
   | { kind: "macro-valuation-pack" };
@@ -83,44 +80,22 @@ export async function handleMapRead(request: Request, env: InterfaceReadEnv): Pr
     }
 
     if (route.kind === "public-research") {
-      const allowed = new Set(["type", "industryId", "version", "include", "history"]);
+      const allowed = new Set(["type", "industryId", "version", "history"]);
       const type = url.searchParams.get("type");
-      const include = url.searchParams.get("include");
       const history = url.searchParams.get("history");
       const industryId = url.searchParams.get("industryId");
       const version = url.searchParams.get("version");
       if ([...url.searchParams.keys()].some(key => !allowed.has(key)) ||
-        (type !== null && type !== "macro" && type !== "industry" && type !== "capital-flow") ||
-        (include !== null && include !== "capital-flow") ||
+        (type !== null && type !== "macro" && type !== "industry") ||
         (history !== null && history !== "all") ||
         [industryId, version].some(value => value !== null && !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(value)) ||
-        (route.reportId ? type !== null || industryId !== null || include !== null || history !== null : version !== null)) {
+        (route.reportId ? type !== null || industryId !== null || history !== null : version !== null)) {
         return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
       }
       const result = route.reportId
         ? await getMarketResearch(env, route.reportId, { version: version ?? undefined })
-        : await listMarketResearch(env, { type: (type as PublicResearchType | null) ?? undefined, industryId: industryId ?? undefined, includeCapitalFlow: include === "capital-flow", allVersions: history === "all" });
+        : await listMarketResearch(env, { type: (type as PublicResearchType | null) ?? undefined, industryId: industryId ?? undefined, allVersions: history === "all" });
       return dataResponse(request, result, "no-store");
-    }
-
-    if (route.kind === "capital-flow-stage") {
-      if ([...url.searchParams.keys()].some(key => !["locale", "lang", "reportId", "version"].includes(key))) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
-      const requested = url.searchParams.get("locale") ?? url.searchParams.get("lang");
-      if (requested != null && !isLocale(requested)) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
-      const reportId = url.searchParams.get("reportId");
-      const version = url.searchParams.get("version");
-      if ((version !== null && !reportId) || [reportId, version].some(v => v !== null && !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(v))) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
-      const locale = isLocale(requested) && requested !== "en" ? requested : null;
-      const payload = await getPublicCapitalFlowStage(env, locale, reportId ? { reportId, version: version ?? undefined } : undefined);
-      return dataResponse(request, payload, "no-store");
-    }
-
-    if (route.kind === "capital-flow-series") {
-      if ([...url.searchParams.keys()].some(key => key !== "range")) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
-      const rangeParam = url.searchParams.get("range") ?? "3m";
-      if (!CAPITAL_FLOW_SERIES_RANGES.includes(rangeParam as CapitalFlowSeriesRange)) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
-      const payload = await getPublicCapitalFlowSeries(env, route.seriesId, rangeParam as CapitalFlowSeriesRange);
-      return payload ? dataResponse(request, payload, "cacheable") : errorResponse("ROUTE_NOT_FOUND", "No such resource.");
     }
 
     if (route.kind === "macro-stage") {
@@ -239,12 +214,6 @@ function matchRoute(pathname: string): RouteMatch | null {
   if (research) {
     const reportId = research[1] ? safeDecode(research[1]) : undefined;
     return reportId === null || (reportId !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(reportId)) ? null : { kind: "public-research", reportId };
-  }
-  if (/^\/api\/v1\/capital-flow\/stage\/?$/.test(pathname)) return { kind: "capital-flow-stage" };
-  const cfSeries = /^\/api\/v1\/capital-flow\/series\/([^/]+)\/?$/.exec(pathname);
-  if (cfSeries) {
-    const seriesId = safeDecode(cfSeries[1]!);
-    return seriesId === null || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(seriesId) ? null : { kind: "capital-flow-series", seriesId };
   }
   if (/^\/api\/v1\/macro\/stage\/?$/.test(pathname)) return { kind: "macro-stage" };
   if (/^\/api\/v1\/macro\/valuation-pack\/?$/.test(pathname)) return { kind: "macro-valuation-pack" };

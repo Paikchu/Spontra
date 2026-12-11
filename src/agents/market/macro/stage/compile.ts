@@ -1,6 +1,12 @@
 import type { PublicResearchDraft } from "../../shared/contract.ts";
 import { macroSeriesById } from "../catalog.ts";
-import type { MacroPillar, MacroRegime, MacroSeriesRow } from "../contract.ts";
+import {
+  MACRO_PILLARS,
+  type MacroLiquidityRegime,
+  type MacroPillar,
+  type MacroRegime,
+  type MacroSeriesRow,
+} from "../contract.ts";
 import type { MacroFrozenLedger } from "../snapshot.ts";
 import type {
   MacroChartSeriesData,
@@ -19,6 +25,14 @@ const REGIME_LABELS: Record<MacroRegime, { zh: string; en: string }> = {
   neutral_transition: { zh: "中性换挡期 (Transition)", en: "Neutral Transition" },
 };
 
+const LIQUIDITY_REGIME_LABELS: Record<MacroLiquidityRegime, { zh: string; en: string }> = {
+  risk_on_easing: { zh: "流动性净释放 · 风险偏好扩张", en: "Net Liquidity Expansion · Risk-On" },
+  neutral_mixed: { zh: "流动性分化 · 结构性轮动", en: "Mixed Liquidity · Structural Rotation" },
+  tightening_fragile: { zh: "流动性边际收敛 · 高杠杆脆弱", en: "Tightening Margin · Fragile Leverage" },
+  deleveraging_stress: { zh: "去杠杆压力 · 流动性紧张", en: "Deleveraging Stress · Funding Strain" },
+  unavailable: { zh: "流动性数据待同步", en: "Liquidity Telemetry Pending" },
+};
+
 const PILLAR_LABELS: Record<MacroPillar, { zh: string; en: string }> = {
   growth: { zh: "经济增长", en: "Growth" },
   inflation: { zh: "通胀预期", en: "Inflation" },
@@ -26,19 +40,23 @@ const PILLAR_LABELS: Record<MacroPillar, { zh: string; en: string }> = {
   credit: { zh: "信用利差", en: "Credit & ERP" },
   fx_commodities: { zh: "汇率大宗", en: "FX & Commodities" },
   policy: { zh: "货币财政", en: "Policy" },
+  liquidity: { zh: "流动性管道", en: "Liquidity Plumbing" },
+  positioning: { zh: "杠杆与资金流", en: "Leverage & Flows" },
 };
 
 const CHART_COLORS: Array<MacroChartSeriesData["colorToken"]> = ["blue", "teal", "amber", "coral", "purple"];
 
 function pillarStanceMap(ledger: MacroFrozenLedger): Record<MacroPillar, "supportive" | "neutral" | "headwind"> {
-  const scores = ledger.summary.pillarScores;
+  const scores = ledger.summary.pillarScores as Partial<MacroFrozenLedger["summary"]["pillarScores"]>;
   return {
-    growth: scores.growth.stance,
-    inflation: scores.inflation.stance,
-    rates: scores.rates.stance,
-    credit: scores.credit.stance,
-    fx_commodities: scores.fx_commodities.stance,
-    policy: scores.policy.stance,
+    growth: scores.growth?.stance ?? "neutral",
+    inflation: scores.inflation?.stance ?? "neutral",
+    rates: scores.rates?.stance ?? "neutral",
+    credit: scores.credit?.stance ?? "neutral",
+    fx_commodities: scores.fx_commodities?.stance ?? "neutral",
+    policy: scores.policy?.stance ?? "neutral",
+    liquidity: scores.liquidity?.stance ?? "neutral",
+    positioning: scores.positioning?.stance ?? "neutral",
   };
 }
 
@@ -51,6 +69,8 @@ function buildKeyMetrics(rows: MacroSeriesRow[], lang: "zh" | "en", ledger: Macr
     "macro_us_tips_10y_real",
     "macro_us_core_pce_yoy",
     "macro_us_real_gdp_qoq",
+    "macro_liq_net_liquidity",
+    "macro_liq_sofr_iorb_spread",
   ];
   const byId = new Map(rows.map(r => [r.seriesId, r]));
   return featured
@@ -151,20 +171,25 @@ export function compileMacroStage(params: {
         }
       } else if (block.type === "macro_matrix") {
         const allowedPillars = block.pillars?.length ? new Set(block.pillars) : null;
-        const matrixRows = ledger.series
-          .filter(s => s.enabled && (!allowedPillars || allowedPillars.has(s.pillar)))
-          .slice(0, 18)
-          .map(s => ({
+        const selectedSeries = allowedPillars
+          ? ledger.series.filter(s => s.enabled && allowedPillars.has(s.pillar)).slice(0, 30)
+          : MACRO_PILLARS.flatMap(p =>
+            ledger.series.filter(s => s.enabled && s.pillar === p).slice(0, 4),
+          ).slice(0, 32);
+        const matrixRows = selectedSeries.map(s => {
+          const labelMeta = PILLAR_LABELS[s.pillar] ?? { zh: s.pillar, en: s.pillar };
+          return {
             pillar: s.pillar,
-            pillarLabel: lang === "zh" ? PILLAR_LABELS[s.pillar].zh : PILLAR_LABELS[s.pillar].en,
+            pillarLabel: lang === "zh" ? labelMeta.zh : labelMeta.en,
             seriesId: s.seriesId,
             title: lang === "zh" ? s.titleZh : s.titleEn,
             unit: s.unit,
             latestValue: s.latestValue,
             deltaAbs: s.deltaAbs,
             zScore3y: s.zScore3y,
-            stance: stances[s.pillar],
-          }));
+            stance: stances[s.pillar] ?? "neutral",
+          };
+        });
         blocks.push({
           type: "macro_matrix",
           id: block.id,
@@ -248,6 +273,18 @@ export function compileMacroStage(params: {
     ? `10Y 美债 ${safeValuationPack.discountAnchors.riskFree10y !== null ? (safeValuationPack.discountAnchors.riskFree10y * 100).toFixed(2) : "--"}% · 隐含 ERP ${(safeValuationPack.discountAnchors.impliedErp * 100).toFixed(2)}% · 名义增长锚 ${(safeValuationPack.growthAnchors.longRunNominalGrowth * 100).toFixed(2)}%`
     : `10Y UST ${safeValuationPack.discountAnchors.riskFree10y !== null ? (safeValuationPack.discountAnchors.riskFree10y * 100).toFixed(2) : "--"}% · Implied ERP ${(safeValuationPack.discountAnchors.impliedErp * 100).toFixed(2)}% · Nominal Growth ${(safeValuationPack.growthAnchors.longRunNominalGrowth * 100).toFixed(2)}%`;
 
+  const liqId = ledger.summary.liquidityRegime;
+  const liqSummary = ledger.summary.liquiditySummary;
+  const liquidityRegime = liqId
+    ? {
+      id: liqId,
+      label: lang === "zh" ? LIQUIDITY_REGIME_LABELS[liqId].zh : LIQUIDITY_REGIME_LABELS[liqId].en,
+      summary: lang === "zh"
+        ? `净流动性 ${liqSummary?.netLiquidityUsdBn != null ? `$${(liqSummary.netLiquidityUsdBn / 1000).toFixed(2)}T` : "--"} · 4W 变动 ${liqSummary?.netLiquidityDelta4wBn != null ? `${liqSummary.netLiquidityDelta4wBn >= 0 ? "+" : ""}${liqSummary.netLiquidityDelta4wBn.toFixed(1)}B` : "--"} · SOFR-IORB ${liqSummary?.sofrIorbSpreadBps != null ? `${liqSummary.sofrIorbSpreadBps.toFixed(1)}bps` : "--"}`
+        : `Net Liq ${liqSummary?.netLiquidityUsdBn != null ? `$${(liqSummary.netLiquidityUsdBn / 1000).toFixed(2)}T` : "--"} · 4W ${liqSummary?.netLiquidityDelta4wBn != null ? `${liqSummary.netLiquidityDelta4wBn >= 0 ? "+" : ""}${liqSummary.netLiquidityDelta4wBn.toFixed(1)}B` : "--"} · SOFR-IORB ${liqSummary?.sofrIorbSpreadBps != null ? `${liqSummary.sofrIorbSpreadBps.toFixed(1)}bps` : "--"}`,
+    }
+    : null;
+
   return {
     schemaVersion: "macro-stage.v1",
     mode,
@@ -260,6 +297,7 @@ export function compileMacroStage(params: {
       confidence: ledger.summary.regimeConfidence,
       summary: regimeSummary,
     },
+    ...(liquidityRegime ? { liquidityRegime } : {}),
     reportMeta: params.reportMeta ?? null,
     snapshotId: ledger.snapshotId,
     materialAnchorHash: ledger.materialAnchorHash,

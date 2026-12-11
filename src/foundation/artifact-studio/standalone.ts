@@ -59,7 +59,7 @@ export type StandaloneStudio = {
 
 /**
  * Sector-agnostic Studio facade for any domain agent (`business-guide`, `macro-brief`, `industry-report`,
- * `capital-flow-brief`, `valuation-report`, `portfolio-risk-report`, `filing-report`) to collaborate directly
+ * `valuation-report`, `portfolio-risk-report`, `filing-report`) to collaborate directly
  * with Stage Designer & Visual QA subagents on a shared `ComposerState` workspace.
  */
 export function createStandaloneStudio(options: StandaloneStudioOptions): StandaloneStudio {

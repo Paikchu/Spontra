@@ -50,7 +50,7 @@ async function saveDraftWithAudit(env:PublicResearchEnv,input:PublicResearchDraf
   const summary = { reportId: draft.reportId, version, type: draft.type, title: draft.title, language: draft.language, scope: draft.scope, asOf: draft.asOf, publishedAt: "", freshnessStatus: "unavailable", coverage: draft.coverage, summary: draft.summary, changes: draft.changes };
   await db.batch([
     ...audit,
-    db.prepare("INSERT INTO public_research_reports(report_id,report_type,industry_id,flow_scope,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(report_id) DO NOTHING").bind(draft.reportId,draft.type,draft.scope.industryId,draft.scope.flowScope??null,draft.generatedAt),
+    db.prepare("INSERT INTO public_research_reports(report_id,report_type,industry_id,updated_at) VALUES(?,?,?,?) ON CONFLICT(report_id) DO NOTHING").bind(draft.reportId,draft.type,draft.scope.industryId,draft.generatedAt),
     db.prepare("INSERT INTO public_research_versions(report_id,version,input_fingerprint,r2_key,state,as_of,generated_at,valid_until,summary_json) VALUES(?,?,?,?,'draft',?,?,?,?) ON CONFLICT(report_id,version) DO NOTHING").bind(draft.reportId,version,draft.inputFingerprint,key,draft.asOf,draft.generatedAt,draft.validUntil,JSON.stringify(summary)),
     ...draft.claims.map(claim=>db.prepare("INSERT OR IGNORE INTO public_research_claims(report_id,version,claim_id) VALUES(?,?,?)").bind(draft.reportId,version,claim.id)),
   ]);
@@ -145,7 +145,7 @@ export async function reviewPublicResearch(env: PublicResearchEnv, reportId: str
   const draft = await readPublicResearchDraft(env,reportId,version);
   if (!draft) throw new Error("Public research draft body missing");
   review={...review,mode:review.mode??"human"};
-  if(review.mode==="automatic"&&draft.type!=="macro"&&draft.type!=="capital-flow")throw new Error("Automatic review is permitted only for macro and capital-flow reports");
+  if(review.mode==="automatic"&&draft.type!=="macro")throw new Error("Automatic review is permitted only for macro reports");
   if(review.conclusion==='rejected'){
     if(!review.reviewer.trim() || review.reviewer===draft.authorRunId || review.authorRunId!==draft.authorRunId || !review.notes.trim())throw new Error("Independent rejection record required");
     await database(env).prepare("UPDATE public_research_versions SET state='failed',review_json=?,error=? WHERE report_id=? AND version=? AND state IN ('draft','reviewing','reviewed')").bind(JSON.stringify(review),review.notes,reportId,version).run();
@@ -165,11 +165,8 @@ export async function publishPublicResearch(env: PublicResearchEnv, reportId: st
     const source=await readPublicResearch(env,dependency.reportId,{version:dependency.version,asOf:draft.asOf});
     if (!source.report || source.status!=="available" || !publicClaimUsable(source.report,dependency.claimId)) throw new Error("Unavailable or invalid public research dependency");
     if(await db.prepare("SELECT 1 FROM public_research_claim_invalidations WHERE report_id=? AND version=? AND claim_id=?").bind(dependency.reportId,dependency.version,dependency.claimId).first())throw new Error("Dependency changed after research began");
-    const allowedEdge =
-      (source.report.type === "macro" && draft.type === "industry") ||
-      (source.report.type === "macro" && draft.type === "capital-flow") ||
-      (source.report.type === "industry" && draft.type === "capital-flow");
-    if (!allowedEdge) throw new Error("Public dependency must flow macro → industry, macro → capital-flow, or industry → capital-flow");
+    const allowedEdge = source.report.type === "macro" && draft.type === "industry";
+    if (!allowedEdge) throw new Error("Public dependency must flow macro → industry");
   }
   const previous=expectedCurrentVersion ? await readPublicResearchDraft(env,reportId,expectedCurrentVersion) : null;
   const rawChanged=previous ? changedPublicClaims(previous,draft) : [];
@@ -212,6 +209,10 @@ async function materializePublished(env: PublicResearchEnv, row: VersionRow, now
 }
 export async function readPublicResearch(env: PublicResearchEnv, reportId: string, options: {version?:string;asOf?:string}={}): Promise<PublicResearchRead> {
   if(!env.DB) return {status:"unavailable",report:null,history:[],reason:"storage_unavailable"};
+  const reportMeta = await env.DB.prepare("SELECT report_type FROM public_research_reports WHERE report_id=?").bind(reportId).first<{report_type:string}>();
+  if (reportMeta && reportMeta.report_type !== "macro" && reportMeta.report_type !== "industry") {
+    return { status: "unavailable", report: null, history: [], reason: "retired" };
+  }
   const now=options.asOf ? new Date(options.asOf).toISOString() : new Date().toISOString();
   const rows=await env.DB.prepare("SELECT v.*,CASE WHEN r.current_version=v.version THEN r.freshness ELSE 'valid' END freshness FROM public_research_versions v JOIN public_research_reports r ON r.report_id=v.report_id WHERE v.report_id=? AND v.published_at IS NOT NULL AND v.published_at<=? ORDER BY v.published_at DESC,(v.version=r.current_version) DESC,v.rowid DESC").bind(reportId,now).all<VersionRow>();
   const history:PublicReportSummary[]=rows.results.map(row=>({...JSON.parse(row.summary_json),publishedAt:row.published_at,freshnessStatus:row.state==='withdrawn'?'unavailable':row.freshness??'valid'}));
@@ -224,7 +225,7 @@ export async function readPublicResearch(env: PublicResearchEnv, reportId: strin
   const report=await materializePublished(env,row,now);
   return report?{status:"available",report,history}:{status:"unavailable",report:null,history,reason:"body_missing"};
 }
-export async function listPublicResearch(env: PublicResearchEnv, options: { type?: "macro" | "industry" | "capital-flow"; excludeTypes?: Array<"macro" | "industry" | "capital-flow">; industryId?: string; asOf?: string; allVersions?: boolean } = {}): Promise<PublicResearchList> {
+export async function listPublicResearch(env: PublicResearchEnv, options: { type?: "macro" | "industry"; industryId?: string; asOf?: string; allVersions?: boolean } = {}): Promise<PublicResearchList> {
   if (!env.DB) return { status: "unavailable", reports: [], reason: "storage_unavailable" };
   const now = new Date(options.asOf ?? Date.now()).toISOString();
   const includeAllVersions = Boolean(options.allVersions || options.asOf);
@@ -235,8 +236,8 @@ export async function listPublicResearch(env: PublicResearchEnv, options: { type
         row_number() OVER (PARTITION BY v.report_id
           ORDER BY v.published_at DESC, (v.version = r.current_version) DESC, v.rowid DESC) AS position
       FROM public_research_reports r JOIN public_research_versions v USING (report_id)
-      WHERE (? IS NULL OR r.report_type = ?)
-        AND (? = 0 OR r.report_type NOT IN (SELECT value FROM json_each(?)))
+      WHERE r.report_type IN ('macro', 'industry')
+        AND (? IS NULL OR r.report_type = ?)
         AND (? IS NULL OR r.industry_id = ?)
         AND v.published_at <= ? AND v.review_json IS NOT NULL
         AND ((? = 0 AND v.version = r.current_version) OR (? = 1 AND v.state <> 'withdrawn'))
@@ -260,7 +261,6 @@ export async function listPublicResearch(env: PublicResearchEnv, options: { type
       )) AS needs_review
     FROM candidates p WHERE (? = 1 OR p.position = 1) ORDER BY ${options.allVersions ? "p.published_at DESC, p.report_id" : "p.updated_at DESC, p.report_id"}
   `).bind(options.type ?? null, options.type ?? null,
-    options.excludeTypes?.length ? 1 : 0, JSON.stringify(options.excludeTypes ?? []),
     options.industryId ?? null, options.industryId ?? null,
     now, Number(includeAllVersions), Number(includeAllVersions), now, now, Number(Boolean(options.allVersions)))
     .all<{ summary_json: string; published_at: string; valid_until: string; freshness: ResearchFreshness; needs_review: number }>();
@@ -281,11 +281,9 @@ export async function withdrawPublicResearch(env:PublicResearchEnv,reportId:stri
   const body=await readPublicResearchDraft(env,reportId,version);
   const db=database(env);
   const reportMeta=body?{report_type:body.type}:await db.prepare("SELECT report_type FROM public_research_reports WHERE report_id=?").bind(reportId).first<{report_type:string}>();
-  const clearSnapshot=reportMeta?.report_type==="capital-flow"
-    ? [db.prepare("UPDATE capital_flow_snapshots SET stage_report_id=NULL,stage_version=NULL,stage_r2_key=NULL WHERE stage_report_id=? AND stage_version=?").bind(reportId,version)]
-    : reportMeta?.report_type==="macro"
-      ? [db.prepare("UPDATE macro_snapshots SET stage_report_id=NULL,stage_version=NULL,stage_r2_key=NULL WHERE stage_report_id=? AND stage_version=?").bind(reportId,version)]
-      : [];
+  const clearSnapshot=reportMeta?.report_type==="macro"
+    ? [db.prepare("UPDATE macro_snapshots SET stage_report_id=NULL,stage_version=NULL,stage_r2_key=NULL WHERE stage_report_id=? AND stage_version=?").bind(reportId,version)]
+    : [];
   await db.batch([
     ...invalidationStatements(db,reportId,version,body?.claims.map(claim=>claim.id)??[]),
     db.prepare("UPDATE public_research_versions SET state='withdrawn',error=? WHERE report_id=? AND version=?").bind(reason,reportId,version),

@@ -1,7 +1,6 @@
 import { readYahooChart, yahooChartUrl } from "../../../foundation/financials/market/yahoo.ts";
 import { readEventsResponse } from "../../company/earnings/reader.ts";
 import { readValuationResponse } from "../../company/valuation/index.ts";
-import { readLatestSnapshot as readLatestCapitalFlowSnapshot } from "../../market/capital-flow/index.ts";
 import { readLatestMacroSnapshotRecord } from "../../market/macro/index.ts";
 import type { PortfolioMarketContext, PortfolioResearchLink } from "./contract.ts";
 import { normalizeSymbolTicker, type TickerEnrichment } from "./engine.ts";
@@ -90,19 +89,14 @@ export async function readPortfolioMarketContext(db: D1Database | undefined): Pr
     return {
       macroRegime: null,
       macroAsOf: null,
-      capitalFlowRegime: null,
-      capitalFlowAsOf: null,
+      liquidityRegime: null,
     };
   }
-  const [macro, capitalFlow] = await Promise.all([
-    readLatestMacroSnapshotRecord(db).catch(() => null),
-    readLatestCapitalFlowSnapshot(db).catch(() => null),
-  ]);
+  const macro = await readLatestMacroSnapshotRecord(db).catch(() => null);
   return {
     macroRegime: macro?.regime ?? null,
     macroAsOf: macro?.asOf ?? null,
-    capitalFlowRegime: capitalFlow?.regime ?? null,
-    capitalFlowAsOf: capitalFlow?.asOf ?? null,
+    liquidityRegime: macro?.summary.liquidityRegime ?? null,
   };
 }
 

@@ -16,7 +16,6 @@ export const ARTIFACT_KINDS = [
   "valuation-report",
   "macro-brief",
   "industry-report",
-  "capital-flow-brief",
   "portfolio-risk-report",
 ] as const;
 export type ArtifactKind = typeof ARTIFACT_KINDS[number];
@@ -31,7 +30,6 @@ export const ARTIFACT_REQUIRED_BLOCKS: Record<ArtifactKind, readonly string[]> =
   "valuation-report": ["summary"],
   "macro-brief": ["summary"],
   "industry-report": ["summary"],
-  "capital-flow-brief": ["summary"],
   "portfolio-risk-report": ["summary"],
 };
 
@@ -162,6 +160,7 @@ export type ArtifactDiagram = {
 
 export type ArtifactResearchContext = {
   asOf: string; mappingVersions: string[];
+  /* legacy persisted researchContext retains "capital-flow" for older published artifacts */
   reports: Array<{ reportId: string; version: string; title: string; asOf: string; type: "macro" | "industry" | "capital-flow"; scope: string }>;
   uses: Array<{ reportId: string; version: string; claimId: string; decision: "adopted" | "rejected" | "not_applicable"; reason: string; companySources: string[]; financialVariable: string }>;
   gaps: Array<{ kind: "macro" | "industry" | "capital-flow"; industryId: string | null; reason: string }>;

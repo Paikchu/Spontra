@@ -60,10 +60,10 @@ const MACRO_REGIME_LABEL: Record<string, string> = {
   neutral_transition: "中性换挡",
 };
 
-const CAPITAL_FLOW_REGIME_LABEL: Record<string, string> = {
-  risk_on_easing: "流动性宽松",
-  neutral_mixed: "中性分化",
-  tightening_fragile: "边际收紧",
+const LIQUIDITY_REGIME_LABEL: Record<string, string> = {
+  risk_on_easing: "流动性净释放",
+  neutral_mixed: "流动性分化",
+  tightening_fragile: "流动性收紧",
   deleveraging_stress: "去杠杆承压",
   unavailable: "暂无数据",
 };
@@ -302,9 +302,9 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
                 宏观体制：{MACRO_REGIME_LABEL[dashboard.marketContext.macroRegime] ?? dashboard.marketContext.macroRegime}
               </span>
             )}
-            {dashboard?.marketContext.capitalFlowRegime && (
+            {dashboard?.marketContext.liquidityRegime && (
               <span>
-                资金面：{CAPITAL_FLOW_REGIME_LABEL[dashboard.marketContext.capitalFlowRegime] ?? dashboard.marketContext.capitalFlowRegime}
+                流动性：{LIQUIDITY_REGIME_LABEL[dashboard.marketContext.liquidityRegime] ?? dashboard.marketContext.liquidityRegime}
               </span>
             )}
           </div>

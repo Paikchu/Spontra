@@ -70,9 +70,6 @@ async function dispatchBackendAdmin(
   } else if (path === "/admin/public-research" || path.startsWith("/admin/public-research/")) {
     const { handlePublicResearchAdminRequest } = await import("./api/admin/public-research.ts");
     response = await handlePublicResearchAdminRequest(request, env);
-  } else if (path === "/admin/capital-flow" || path.startsWith("/admin/capital-flow/")) {
-    const { handleCapitalFlowAdminRequest } = await import("./api/admin/capital-flow.ts");
-    response = await handleCapitalFlowAdminRequest(request, env);
   } else if (path === "/admin/macro" || path.startsWith("/admin/macro/")) {
     const { handleMacroAdminRequest } = await import("./api/admin/macro.ts");
     response = await handleMacroAdminRequest(request, env);
@@ -186,7 +183,6 @@ const worker = {
       { pipelineEntry },
       { runSecDiscovery },
       { refreshValuationQuotes },
-      { refreshCapitalFlowTelemetryAndSchedule },
       { refreshMacroTelemetryAndSchedule },
       { refreshPortfolioCacheIfDue },
       { flushOutbox },
@@ -194,7 +190,6 @@ const worker = {
       import("./pipeline/consumer.ts"),
       import("./pipeline/discovery.ts"),
       import("./agents/company/valuation/index.ts"),
-      import("./agents/market/capital-flow/index.ts"),
       import("./agents/market/macro/index.ts"),
       import("./agents/user/portfolio-risk/index.ts"),
       import("./pipeline/outbox.ts"),
@@ -206,8 +201,6 @@ const worker = {
     } finally {
       try { console.log(JSON.stringify({ event: "valuation-quotes", ...await refreshValuationQuotes(env) })); }
       catch (error) { console.error(JSON.stringify({ event: "valuation-quotes", error: error instanceof Error ? error.message : String(error) })); }
-      try { console.log(JSON.stringify({ event: "capital-flow-telemetry", ...await refreshCapitalFlowTelemetryAndSchedule(env) })); }
-      catch (error) { console.error(JSON.stringify({ event: "capital-flow-telemetry", error: error instanceof Error ? error.message : String(error) })); }
       try { console.log(JSON.stringify({ event: "macro-telemetry", ...await refreshMacroTelemetryAndSchedule(env) })); }
       catch (error) { console.error(JSON.stringify({ event: "macro-telemetry", error: error instanceof Error ? error.message : String(error) })); }
       try {

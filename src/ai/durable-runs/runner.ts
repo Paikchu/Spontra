@@ -1,7 +1,6 @@
 import { createPublicResearchLoader, publicResearchStageSchema } from "../../agents/market/shared/index.ts";
 import { MACRO_RESEARCH_STRATEGY } from "../../agents/market/macro/index.ts";
 import { INDUSTRY_RESEARCH_STRATEGY } from "../../agents/market/industry/index.ts";
-import { CAPITAL_FLOW_RESEARCH_STRATEGY } from "../../agents/market/capital-flow/index.ts";
 import { Agent } from "agents";
 import type { AnalysisEnv } from "../../operations.ts";
 import { withRuns, type RunKind } from "./binding.ts";
@@ -19,7 +18,6 @@ import { treeLoader } from "../../agents/company/business/index.ts";
 const publicResearchLoader = createPublicResearchLoader({
   macro: MACRO_RESEARCH_STRATEGY,
   industry: INDUSTRY_RESEARCH_STRATEGY,
-  "capital-flow": CAPITAL_FLOW_RESEARCH_STRATEGY,
 });
 
 type RunRow = { kind: RunKind; id: string; params: string; created_at: number; status: RunStatus; error: string | null; output: string | null };

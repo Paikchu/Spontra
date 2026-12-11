@@ -7,7 +7,7 @@
 - **纯只读与个人模式**：不调用 `registerSnapTradeUser`，不传入 `userId` / `userSecret`，不包含任何下单、改单或撤单接口。
 - **D1 分层快照缓存（SWR + 单飞租约 + 定时预热）**：
   - `migrations/0077_portfolio_snaptrade.sql` 定义 AI 风控诊断表 `portfolio_diagnoses`。
-  - `migrations/0079_portfolio_cache.sql` 定义组合快照缓存表 `portfolio_cache`，缓存归一化后的组合快照（TTL：非空正常组合 5 分钟，空账户或部分接口失败 1 分钟；单飞并发锁 45 秒）；AI 诊断与宏观/资金面上下文在读取时动态合并。
+  - `migrations/0079_portfolio_cache.sql` 定义组合快照缓存表 `portfolio_cache`，缓存归一化后的组合快照（TTL：非空正常组合 5 分钟，空账户或部分接口失败 1 分钟；单飞并发锁 45 秒）；AI 诊断与宏观与流动性上下文在读取时动态合并。
   - 缓存过期时先秒返旧快照，并通过 `ctx.waitUntil` 后台异步向 SnapTrade 同步；`src/worker.ts` 的 `scheduled` 定时任务按 15 分钟最小间隔预热缓存；当上游同步遭遇全量故障时触发 Stale-if-error 保护，保留已有非空快照并记录 `last_sync_error`。
 - **条件请求与端侧缓存**：
   - `/api/profile/v1/portfolio` 返回 `ETag` 与 `X-Portfolio-Refreshing` 响应头，支持 `If-None-Match` 返回 `304 Not Modified`，传 `?refresh=1` 可强制实时向 SnapTrade 拉取。

@@ -6,7 +6,6 @@ import { companyEventsAgentManifest } from "./company/events/manifest.ts";
 import { optionsAgentManifest } from "./company/options/manifest.ts";
 import { technicalsAgentManifest } from "./company/technicals/manifest.ts";
 import { valuationAgentManifest } from "./company/valuation/manifest.ts";
-import { capitalFlowAgentManifest } from "./market/capital-flow/manifest.ts";
 import { industryAgentManifest } from "./market/industry/manifest.ts";
 import { macroAgentManifest } from "./market/macro/manifest.ts";
 import { rsiEvolutionAgentManifest } from "./rsi/evolution/manifest.ts";
@@ -23,7 +22,6 @@ export const AGENT_TEAM_REGISTRY: Record<AgentId, AgentManifest> = {
   "company.options": optionsAgentManifest,
   "market.industry": industryAgentManifest,
   "market.macro": macroAgentManifest,
-  "market.capital-flow": capitalFlowAgentManifest,
   "user.portfolio-risk": portfolioRiskAgentManifest,
   "user.chat": userChatAgentManifest,
   "rsi.evolution": rsiEvolutionAgentManifest,

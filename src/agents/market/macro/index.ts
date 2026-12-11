@@ -2,11 +2,13 @@ export { macroAgentManifest } from "./manifest.ts";
 export { MACRO_RESEARCH_STRATEGY, readMacroFrozenLedgerForDraft } from "./policy.ts";
 export {
   MACRO_CANONICAL_CLAIM_IDS,
+  MACRO_LIQUIDITY_REGIMES,
   MACRO_PILLARS,
   MACRO_REGIMES,
   type MacroAdminStatusResponse,
   type MacroAnomalySignal,
   type MacroHarnessConfig,
+  type MacroLiquidityRegime,
   type MacroMaterialityDiff,
   type MacroPillar,
   type MacroRegime,

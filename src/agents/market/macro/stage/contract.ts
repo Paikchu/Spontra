@@ -1,4 +1,5 @@
 import type {
+  MacroLiquidityRegime,
   MacroPillar,
   MacroRegime,
   MacroStressShockSpec,
@@ -138,6 +139,11 @@ export type MacroStageResponse = {
     confidence: number;
     summary: string;
   };
+  liquidityRegime?: {
+    id: MacroLiquidityRegime;
+    label: string;
+    summary: string;
+  } | null;
   reportMeta: {
     reportId: string;
     version: string;

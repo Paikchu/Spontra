@@ -12,7 +12,7 @@ export type AdminMessage = {
 };
 export type MarketAlert = {
   id: string;
-  reportType: 'macro' | 'industry' | 'capital-flow';
+  reportType: 'macro' | 'industry';
   reportId: string;
   industryId: string | null;
   kind: 'failed' | 'pending_review' | 'ready_to_publish';
