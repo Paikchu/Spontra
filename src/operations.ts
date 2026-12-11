@@ -115,14 +115,9 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   /** "false" turns off the IR-site deck search fallback. */
   /** Alpha Vantage key for earnings-call transcripts; optional. */
   ALPHA_VANTAGE_API_KEY?: string;
-  /** Optional external capital-flow telemetry provider keys (absent keys fall back cleanly to missing/free sources). */
+  /** Optional external macro & liquidity telemetry provider keys (absent keys fall back cleanly to public endpoints). */
   FRED_API_KEY?: string;
   CFTC_APP_TOKEN?: string;
-  ETF_FLOW_API_KEY?: string;
-  FMP_API_KEY?: string;
-  COINGLASS_API_KEY?: string;
-  OPTIONS_FLOW_API_KEY?: string;
-  EPFR_API_KEY?: string;
   /** SnapTrade Personal brokerage credentials (Worker Secrets). */
   SNAPTRADE_CLIENT_ID?: string;
   SNAPTRADE_CONSUMER_KEY?: string;

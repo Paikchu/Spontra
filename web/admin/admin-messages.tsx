@@ -7,7 +7,7 @@ import { Button } from "@/web/shared/ui/button";
 
 const FEATURE_LABEL: Record<Feature, string> = { filings: "财报", tree: "公司业务", valuation: "估值评估" };
 const OUTCOME: Record<AdminMessage["outcome"], string> = { succeeded: "生成成功", failed: "生成失败，功能已关闭" };
-const MARKET_TYPE_LABEL: Record<MarketAlert["reportType"], string> = { macro: "宏观", industry: "行业", "capital-flow": "资金面" };
+const MARKET_TYPE_LABEL: Record<MarketAlert["reportType"], string> = { macro: "宏观", industry: "行业" };
 const MARKET_ALERT_META: Record<MarketAlert["kind"], { label: string; badge: string }> = {
   failed: { label: "运行失败", badge: "failed" },
   pending_review: { label: "待人工复核", badge: "caution" },
@@ -44,7 +44,7 @@ export function AdminInbox({
   inbox: AdminMessages | null;
   read: (ids?: string[]) => Promise<void>;
   onOpen: (ticker: string) => void;
-  onOpenMarket?: (section: "macro" | "industry" | "capitalFlow") => void;
+  onOpenMarket?: (section: "macro" | "industry") => void;
 }) {
   const [error, setError] = useState(""), busy = useRef(false);
   const act = async (ids?: string[]) => {
@@ -59,7 +59,7 @@ export function AdminInbox({
         <ul className="flex flex-col gap-2">
           {alerts.map(alert => {
             const meta = MARKET_ALERT_META[alert.kind];
-            const target = alert.reportType === "capital-flow" ? "capitalFlow" : alert.reportType;
+            const target = alert.reportType;
             return (
               <li key={alert.id}>
                 <Button

@@ -29,7 +29,7 @@ function imports() {
     "web/alias.ts": 'import "@/web/../src/operations"',
     "web/require.cts": 'import O = require("@/src/operations")',
     "src/interface/nested.ts": 'export * from "@/src/agents/company/valuation/internal/foo-contract.ts"',
-    "src/agents/market/capital-flow/private.ts": 'import "../shared/store.ts"',
+    "src/agents/market/other/private.ts": 'import "../shared/store.ts"',
     [`${agent}/gateway.ts`]: 'import "@/src/foundation/sec-archive/gateway.ts?raw"',
     [`${agent}/indirect.ts`]: 'export * from "@/web/../src/agents/company/valuation/nested/foo-contract.ts?url"',
     "web/preview/frame.tsx": '<iframe sandbox="allow-scripts allow-same-origin" />',

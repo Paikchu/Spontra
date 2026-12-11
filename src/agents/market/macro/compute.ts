@@ -4,6 +4,7 @@ import {
   MACRO_PILLARS,
   type MacroAnomalySignal,
   type MacroHarnessConfig,
+  type MacroLiquidityRegime,
   type MacroMaterialityDiff,
   type MacroRegime,
   type MacroSeriesRow,
@@ -91,6 +92,33 @@ function latestOnOrBefore(sortedPoints: ProviderPoint[], date: string): number |
   return null;
 }
 
+function daysBetween(olderIso: string, newerIso: string): number {
+  return Math.round((Date.parse(`${newerIso}T00:00:00Z`) - Date.parse(`${olderIso}T00:00:00Z`)) / 86_400_000);
+}
+
+function carryForwardLookup(sortedPoints: ProviderPoint[], targetDate: string, maxStaleDays: number): number | null {
+  for (let i = sortedPoints.length - 1; i >= 0; i -= 1) {
+    const pt = sortedPoints[i]!;
+    if (pt.date <= targetDate) {
+      return daysBetween(pt.date, targetDate) <= maxStaleDays ? pt.value : null;
+    }
+  }
+  return null;
+}
+
+function lookbackDeltaDays(points: ProviderPoint[] | undefined, targetDays: number, maxAgeDays: number): number | null {
+  if (!points || points.length < 2) return null;
+  const latest = points[points.length - 1]!;
+  for (let i = points.length - 2; i >= 0; i -= 1) {
+    const candidate = points[i]!;
+    const gap = daysBetween(candidate.date, latest.date);
+    if (gap < targetDays) continue;
+    if (gap <= maxAgeDays) return round(latest.value - candidate.value, 4);
+    return null;
+  }
+  return null;
+}
+
 export function synthesizeDerivedMacroSeries(pointsBySeriesId: Map<string, ProviderPoint[]>): Map<string, ProviderPoint[]> {
   const derived = new Map<string, ProviderPoint[]>();
   const ust10y = pointsBySeriesId.get("macro_us_ust_10y") ?? [];
@@ -130,6 +158,84 @@ export function synthesizeDerivedMacroSeries(pointsBySeriesId: Map<string, Provi
   if (slope10y2y.length) derived.set("macro_us_curve_10y_2y", slope10y2y);
   if (slope10y3m.length) derived.set("macro_us_curve_10y_3m", slope10y3m);
   if (impliedErpPts.length) derived.set("macro_us_implied_erp", impliedErpPts);
+
+  const fedAssets = pointsBySeriesId.get("macro_policy_fed_assets") ?? [];
+  const tga = pointsBySeriesId.get("macro_liq_tga_balance") ?? [];
+  const rrp = pointsBySeriesId.get("macro_liq_on_rrp") ?? [];
+  const sofr = pointsBySeriesId.get("macro_policy_sofr") ?? [];
+  const iorb = pointsBySeriesId.get("macro_liq_iorb") ?? [];
+  const stableMcap = pointsBySeriesId.get("macro_liq_stablecoin_mcap") ?? [];
+  const copper = pointsBySeriesId.get("macro_cmd_copper") ?? [];
+  const gold = pointsBySeriesId.get("macro_cmd_gold") ?? [];
+
+  if (fedAssets.length && tga.length && rrp.length) {
+    const netLiq: ProviderPoint[] = [];
+    for (const pt of fedAssets) {
+      const tgaVal = carryForwardLookup(tga, pt.date, 10);
+      const rrpVal = carryForwardLookup(rrp, pt.date, 10);
+      if (tgaVal !== null && rrpVal !== null) {
+        netLiq.push({ date: pt.date, value: round(pt.value * 1000 - tgaVal - rrpVal, 3) });
+      }
+    }
+    if (netLiq.length) derived.set("macro_liq_net_liquidity", netLiq);
+  }
+
+  if (tga.length && rrp.length) {
+    const dates = [...new Set([...tga.map(p => p.date), ...rrp.map(p => p.date)])].sort();
+    const drain: ProviderPoint[] = [];
+    for (const date of dates) {
+      const tgaVal = carryForwardLookup(tga, date, 7);
+      const rrpVal = carryForwardLookup(rrp, date, 7);
+      if (tgaVal !== null && rrpVal !== null) {
+        drain.push({ date, value: round(tgaVal + rrpVal, 3) });
+      }
+    }
+    if (drain.length) derived.set("macro_liq_tga_rrp_drain", drain);
+  }
+
+  if (sofr.length && iorb.length) {
+    const spread: ProviderPoint[] = [];
+    for (const pt of sofr) {
+      const iorbVal = carryForwardLookup(iorb, pt.date, 7);
+      if (iorbVal !== null) {
+        spread.push({ date: pt.date, value: round((pt.value - iorbVal) * 100, 2) });
+      }
+    }
+    if (spread.length) derived.set("macro_liq_sofr_iorb_spread", spread);
+  }
+
+  if (stableMcap.length >= 8) {
+    const mint7d: ProviderPoint[] = [];
+    for (let i = 1; i < stableMcap.length; i += 1) {
+      const cur = stableMcap[i]!;
+      let ref: ProviderPoint | null = null;
+      for (let j = i - 1; j >= 0; j -= 1) {
+        const gap = daysBetween(stableMcap[j]!.date, cur.date);
+        if (gap >= 6 && gap <= 10) {
+          ref = stableMcap[j]!;
+          break;
+        }
+        if (gap > 10) break;
+      }
+      if (ref) {
+        mint7d.push({ date: cur.date, value: round(cur.value - ref.value, 3) });
+      }
+    }
+    if (mint7d.length) derived.set("macro_liq_stablecoin_mint_7d", mint7d);
+  }
+
+  if (copper.length && gold.length) {
+    const goldMap = pointMapOf(gold);
+    const cuAu: ProviderPoint[] = [];
+    for (const pt of copper) {
+      const g = goldMap.get(pt.date);
+      if (typeof g === "number" && g > 0) {
+        cuAu.push({ date: pt.date, value: round((pt.value / g) * 1000, 4) });
+      }
+    }
+    if (cuAu.length) derived.set("macro_cmd_copper_gold_ratio", cuAu);
+  }
+
   return derived;
 }
 
@@ -171,6 +277,8 @@ export function evaluateMacroRegimeAndAnomalies(
 ): {
   regime: MacroRegime;
   regimeConfidence: number;
+  liquidityRegime: MacroLiquidityRegime;
+  liquiditySummary: NonNullable<MacroSnapshotSummary["liquiditySummary"]>;
   pillarScores: MacroSnapshotSummary["pillarScores"];
   anomalies: MacroAnomalySignal[];
 } {
@@ -188,6 +296,37 @@ export function evaluateMacroRegimeAndAnomalies(
   const vix = rowVal(byId, "macro_us_vix_proxy") ?? 17;
   const dxy = rowVal(byId, "macro_fx_broad_usd") ?? 103;
   const effr = rowVal(byId, "macro_policy_effr") ?? 4.33;
+
+  const netLiq = rowVal(byId, "macro_liq_net_liquidity");
+  const netLiqDelta4w = lookbackDeltaDays(pointsBySeriesId.get("macro_liq_net_liquidity"), 28, 45);
+  const drainTotal = rowVal(byId, "macro_liq_tga_rrp_drain");
+  const drainDelta4w = lookbackDeltaDays(pointsBySeriesId.get("macro_liq_tga_rrp_drain"), 28, 45);
+  const sofrIorbSpread = rowVal(byId, "macro_liq_sofr_iorb_spread");
+  const stableMcap = rowVal(byId, "macro_liq_stablecoin_mcap");
+  const stableMint7d = rowVal(byId, "macro_liq_stablecoin_mint_7d");
+  const vixTermRatio = rowVal(byId, "macro_pos_vix_term_ratio");
+  const sponsoredRepo = rowVal(byId, "macro_pos_ofr_sponsored_repo");
+  const breadthRatio = rowVal(byId, "macro_pos_breadth_rsp_spy");
+  const dHy5d = fiveDayDelta(pointsBySeriesId.get("macro_us_hy_oas"));
+
+  const liquidityScore = clamp(
+    Math.round(
+      (netLiqDelta4w !== null ? netLiqDelta4w * 0.25 : 0)
+      - (sofrIorbSpread !== null ? Math.max(0, sofrIorbSpread - 2) * 4 : 0)
+      + (stableMint7d !== null ? clamp(stableMint7d * 3, -20, 20) : 0),
+    ),
+    -100,
+    100,
+  );
+  const positioningScore = clamp(
+    Math.round(
+      (vixTermRatio !== null ? (1.0 - vixTermRatio) * 200 : 0)
+      + (breadthRatio !== null ? (breadthRatio - 0.3) * 40 : 0)
+      - Math.max(0, vix - 20) * 2,
+    ),
+    -100,
+    100,
+  );
 
   const growthScore = clamp(Math.round((gdp - 1.8) * 28 - Math.max(0, unrate - 4.3) * 24), -100, 100);
   const inflationScore = clamp(Math.round((2.4 - corePce) * 35 + (2.35 - breakeven10y) * 25), -100, 100);
@@ -236,6 +375,52 @@ export function evaluateMacroRegimeAndAnomalies(
       headlineEn: `EFFR ${effr.toFixed(2)}%, Real 10Y ${real10y.toFixed(2)}%`,
       headlineZh: `EFFR ${effr.toFixed(2)}%，10Y 实际利率 ${real10y.toFixed(2)}%`,
     },
+    liquidity: {
+      score: liquidityScore,
+      stance: stanceOf(liquidityScore),
+      headlineEn: `Net Liq ${netLiq !== null ? `$${(netLiq / 1000).toFixed(2)}T` : "--"}, SOFR-IORB ${sofrIorbSpread !== null ? `${sofrIorbSpread.toFixed(1)}bps` : "--"}`,
+      headlineZh: `净流动性 ${netLiq !== null ? `$${(netLiq / 1000).toFixed(2)}T` : "--"}，SOFR-IORB ${sofrIorbSpread !== null ? `${sofrIorbSpread.toFixed(1)}bps` : "--"}`,
+    },
+    positioning: {
+      score: positioningScore,
+      stance: stanceOf(positioningScore),
+      headlineEn: `VIX/VIX3M ${vixTermRatio !== null ? vixTermRatio.toFixed(2) : "--"}, FICC Repo ${sponsoredRepo !== null ? `$${Math.round(sponsoredRepo)}B` : "--"}`,
+      headlineZh: `VIX/VIX3M ${vixTermRatio !== null ? vixTermRatio.toFixed(2) : "--"}，FICC 回购 ${sponsoredRepo !== null ? `$${Math.round(sponsoredRepo)}B` : "--"}`,
+    },
+  };
+
+  let liquidityRegime: MacroLiquidityRegime = "neutral_mixed";
+  const liquidityObserved = [netLiq, drainTotal, sofrIorbSpread, vixTermRatio].filter(v => v !== null).length;
+  if (liquidityObserved === 0) {
+    liquidityRegime = "unavailable";
+  } else if (
+    (sofrIorbSpread !== null && sofrIorbSpread >= 10)
+    || (vixTermRatio !== null && vixTermRatio >= 1.05)
+    || (dHy5d !== null && dHy5d >= 40)
+  ) {
+    liquidityRegime = "deleveraging_stress";
+  } else if (
+    (netLiqDelta4w !== null && netLiqDelta4w <= -50)
+    || (drainDelta4w !== null && drainDelta4w >= 50)
+    || (sofrIorbSpread !== null && sofrIorbSpread >= 5)
+    || (vixTermRatio !== null && vixTermRatio >= 0.98)
+  ) {
+    liquidityRegime = "tightening_fragile";
+  } else if (
+    ((netLiqDelta4w !== null && netLiqDelta4w >= 50) || (drainDelta4w !== null && drainDelta4w <= -50))
+    && vix < 20
+  ) {
+    liquidityRegime = "risk_on_easing";
+  }
+
+  const liquiditySummary: NonNullable<MacroSnapshotSummary["liquiditySummary"]> = {
+    netLiquidityUsdBn: netLiq,
+    netLiquidityDelta4wBn: netLiqDelta4w,
+    tgaPlusRrpDrainUsdBn: drainTotal,
+    sofrIorbSpreadBps: sofrIorbSpread,
+    vixTermRatio,
+    stablecoinMcapUsdBn: stableMcap,
+    stablecoinMint7dUsdBn: stableMint7d,
   };
 
   let regime: MacroRegime = "neutral_transition";
@@ -270,16 +455,15 @@ export function evaluateMacroRegimeAndAnomalies(
       });
     }
 
-    const dHy = fiveDayDelta(pointsBySeriesId.get("macro_us_hy_oas"));
-    if (dHy !== null && Math.abs(dHy) >= harness.anomalyTrigger.hyOas5dChangeBpsThreshold) {
+    if (dHy5d !== null && Math.abs(dHy5d) >= harness.anomalyTrigger.hyOas5dChangeBpsThreshold) {
       anomalies.push({
         seriesId: "macro_us_hy_oas",
         pillar: "credit",
-        reason: `HY OAS shifted ${round(dHy, 1)} bps over 5d`,
+        reason: `HY OAS shifted ${round(dHy5d, 1)} bps over 5d`,
         severity: "trigger",
         value: hyOas,
         threshold: harness.anomalyTrigger.hyOas5dChangeBpsThreshold,
-        deltaAbs: round(dHy, 1),
+        deltaAbs: round(dHy5d, 1),
         zScore3y: byId.get("macro_us_hy_oas")?.zScore3y ?? null,
       });
     }
@@ -294,6 +478,45 @@ export function evaluateMacroRegimeAndAnomalies(
         threshold: harness.anomalyTrigger.vixThreshold,
         deltaAbs: byId.get("macro_us_vix_proxy")?.deltaAbs ?? null,
         zScore3y: byId.get("macro_us_vix_proxy")?.zScore3y ?? null,
+      });
+    }
+
+    if (netLiq !== null && netLiqDelta4w !== null && Math.abs(netLiqDelta4w) >= harness.anomalyTrigger.netLiquidity4wChangeBnThreshold) {
+      anomalies.push({
+        seriesId: "macro_liq_net_liquidity",
+        pillar: "liquidity",
+        reason: `Fed Net Liquidity shifted ${round(netLiqDelta4w, 1)} USD Bn over 4w`,
+        severity: "trigger",
+        value: netLiq,
+        threshold: harness.anomalyTrigger.netLiquidity4wChangeBnThreshold,
+        deltaAbs: round(netLiqDelta4w, 1),
+        zScore3y: byId.get("macro_liq_net_liquidity")?.zScore3y ?? null,
+      });
+    }
+
+    if (sofrIorbSpread !== null && sofrIorbSpread >= harness.anomalyTrigger.sofrIorbSpreadBpsThreshold) {
+      anomalies.push({
+        seriesId: "macro_liq_sofr_iorb_spread",
+        pillar: "liquidity",
+        reason: `SOFR-IORB funding spread widened to ${sofrIorbSpread.toFixed(1)} bps`,
+        severity: "trigger",
+        value: sofrIorbSpread,
+        threshold: harness.anomalyTrigger.sofrIorbSpreadBpsThreshold,
+        deltaAbs: byId.get("macro_liq_sofr_iorb_spread")?.deltaAbs ?? null,
+        zScore3y: byId.get("macro_liq_sofr_iorb_spread")?.zScore3y ?? null,
+      });
+    }
+
+    if (vixTermRatio !== null && vixTermRatio >= harness.anomalyTrigger.vixTermRatioThreshold) {
+      anomalies.push({
+        seriesId: "macro_pos_vix_term_ratio",
+        pillar: "positioning",
+        reason: `VIX/VIX3M term structure inverted to ${vixTermRatio.toFixed(3)}`,
+        severity: "trigger",
+        value: vixTermRatio,
+        threshold: harness.anomalyTrigger.vixTermRatioThreshold,
+        deltaAbs: byId.get("macro_pos_vix_term_ratio")?.deltaAbs ?? null,
+        zScore3y: byId.get("macro_pos_vix_term_ratio")?.zScore3y ?? null,
       });
     }
 
@@ -317,6 +540,8 @@ export function evaluateMacroRegimeAndAnomalies(
   return {
     regime,
     regimeConfidence: round(regimeConfidence, 2),
+    liquidityRegime,
+    liquiditySummary,
     pillarScores,
     anomalies,
   };
@@ -638,10 +863,14 @@ export function buildMacroSnapshotHighlights(rows: MacroSeriesRow[]): MacroSnaps
     "macro_us_unemployment_rate",
     "macro_policy_effr",
     "macro_fx_broad_usd",
+    "macro_liq_net_liquidity",
+    "macro_liq_sofr_iorb_spread",
+    "macro_pos_vix_term_ratio",
+    "macro_pos_ofr_sponsored_repo",
   ]);
   const selected = rows.filter(r => priorityIds.has(r.seriesId) || MACRO_PILLARS.includes(r.pillar));
   const ordered = selected.sort((a, b) => Number(priorityIds.has(b.seriesId)) - Number(priorityIds.has(a.seriesId)));
-  return ordered.slice(0, 14).map(r => ({
+  return ordered.slice(0, 18).map(r => ({
     seriesId: r.seriesId,
     pillar: r.pillar,
     titleEn: r.titleEn,

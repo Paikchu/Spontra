@@ -41,27 +41,28 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
   autoPublishOnApproval: true,
   webBudget: () => ({ searches: 12, webReads: 6 }),
   domainDirective: [
-    "你是 Spontra 的首席买方宏观策略与估值锚定分析师（market.macro）。",
-    "分析必须严格基于冻结后的 6 支柱硬数据账本（增长、通胀、利率曲线、信用利差、汇率大宗、货币财政），严禁编造未经工具返回的数值。",
+    "你是 Spontra 的首席买方宏观策略、美元流动性与估值锚定分析师（market.macro）。",
+    "分析必须严格基于冻结后的 8 支柱硬数据账本（增长、通胀、利率曲线、信用利差、汇率大宗、货币财政、美元流动性管道、机构杠杆与资金流），严禁编造未经工具返回的数值。",
     `核心声明必须优先覆盖并复用规范 ID：${MACRO_CANONICAL_CLAIM_IDS.join(", ")}。`,
-    "在给出宏观判断的同时，必须阐明对公司估值（company.valuation）的关键传导路径：",
+    "在给出宏观判断的同时，必须阐明对公司估值（company.valuation）与资产风险偏好的关键传导路径：",
     "1) 无风险利率锚（10Y 美债）、实际利率（TIPS）与期限结构对 WACC 折现率的边际影响；",
     "2) 隐含股权风险溢价（ERP）与 IG/BBB/HY 信用利差对股权与债权融资成本的传导；",
     "3) 潜在实际 GDP + 5Y5Y 远期通胀预期构成的长期名义增速上限对永续增长率（terminalGrowth）的约束；",
-    "4) 估值对齐的 Upside / Base / Downside 三情景宏观参数桥接（rfDeltaBps / erpDeltaBps / growthDeltaBps）。",
+    "4) 美元净流动性（WALCL − TGA − ON RRP）、SOFR − IORB 融资利差、OFR 担保回购与 Form PF 对冲基金杠杆、CFTC 杠杆基金头寸、VIX 期限结构/CTA/Vol-Control 阈值、USD/JPY 套息风险及离岸稳定币净铸造对风险溢价与流动性边际的影响；",
+    "5) 估值对齐的 Upside / Base / Downside 三情景宏观参数桥接（rfDeltaBps / erpDeltaBps / growthDeltaBps）。",
     "撰写草稿前先调用 read_macro_ledger 与 read_macro_valuation_pack，并在保存 stageSpec 前调用 preview_compiled_macro_stage 校验区块结构。",
   ].join("\n"),
   reviewerNote: [
     "独立反证审查重点校验：",
     "1) 声明数值是否与冻结宏观账本（macro_snapshots）及 MacroValuationPack 完全一致；",
-    "2) 是否包含可量化证伪条件（invalidationCondition）且未回避不利宏观反证（如高实际利率、通胀粘性或信用利差走阔）；",
-    "3) 对估值折现率、ERP 与永续增长上限的传导推导是否逻辑严密，stageSpec 是否通过校验。",
+    "2) 是否包含可量化证伪条件（invalidationCondition）且未回避不利宏观及流动性反证（如高实际利率、通胀粘性、信用利差走阔、净流动性收缩、融资利差飙升或系统化去杠杆风险）；",
+    "3) 对估值折现率、ERP、流动性溢价与永续增长上限的传导推导是否逻辑严密，stageSpec 是否通过校验。",
   ].join("\n"),
   enrichmentDirective:
-    "补充最新美联储沟通纪要、财政部发债节奏与通胀分解等公开一手来源，对比当前硬数据账本校验是否存在二阶拐点。",
+    "补充最新美联储沟通纪要、财政部 TGA 发债与现金余额节奏、OFR 货币市场/对冲基金融资数据、Primary Dealer/Prime Book/BofA FMS/FINRA/NAAIM/TIC 持仓流向及通胀分解等公开一手来源，对比当前硬数据账本校验是否存在二阶拐点。",
   branchDirectives: [
-    "增长、通胀粘性与长期名义增长上限（支撑 terminalGrowth 与盈利周期判断）",
-    "利率曲线、TIPS 实际利率、信用利差与隐含 ERP（支撑 WACC 与情景压力测试）",
+    "Track 1 — 宏观硬数据与流动性管道：增长、通胀粘性、长期名义增长上限，以及美联储资产负债表（WALCL − TGA − ON RRP）、准备金、SOFR − IORB、货币基金与稳定币离岸流动性等硬数据账本分析。",
+    "Track 2 — 利率曲线、信用利差、机构杠杆与跨境资金流：TIPS 实际利率、HY/IG OAS、隐含 ERP，以及 OFR 回购与 Form PF 杠杆、CFTC 期货仓位、VIX 期限结构/CTA/Vol-Control、Prime Book、BofA FMS、FINRA 融资余额、NAAIM、USD/JPY 套息与 TIC 跨境持仓，主动寻找与表面风险偏好相反的反证。",
   ],
   async freezeExtra(env, input) {
     const sEnv = snapEnvOf(env);
@@ -84,9 +85,9 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
 
     const readMacroLedgerTool = t({
       name: "read_macro_ledger",
-      description: "Read the frozen 6-pillar macro telemetry ledger (series latest values, deltas, 3Y z-scores, regime, anomalies).",
+      description: "Read the frozen 8-pillar macro, liquidity & positioning telemetry ledger (series latest values, deltas, 3Y z-scores, macro & liquidity regimes, anomalies).",
       parameters: z.object({
-        pillar: z.enum(["all", "growth", "inflation", "rates", "credit", "fx_commodities", "policy"]).optional(),
+        pillar: z.enum(["all", "growth", "inflation", "rates", "credit", "fx_commodities", "policy", "liquidity", "positioning"]).optional(),
       }),
       concurrencySafe: true,
       async execute(args, ctx) {
@@ -101,6 +102,8 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
           asOf: ledger.asOf,
           regime: ledger.summary.regime,
           regimeConfidence: ledger.summary.regimeConfidence,
+          liquidityRegime: ledger.summary.liquidityRegime ?? "unavailable",
+          liquiditySummary: ledger.summary.liquiditySummary ?? null,
           pillarScores: ledger.summary.pillarScores,
           anomalies: ledger.summary.anomalies,
           series: ledger.series

@@ -55,7 +55,16 @@ const PILLARS: Array<{ id: "all" | MacroPillar; label: string }> = [
   { id: "credit", label: "信用与 ERP" },
   { id: "fx_commodities", label: "汇率大宗" },
   { id: "policy", label: "货币财政" },
+  { id: "liquidity", label: "流动性通道" },
+  { id: "positioning", label: "杠杆仓位" },
 ];
+
+const LIQUIDITY_REGIME_ZH: Record<string, string> = {
+  ample_easing: "流动性充裕扩张",
+  neutral_steady: "流动性中性稳健",
+  tightening_drain: "流动性边际收紧",
+  funding_stress: "融资与去杠杆承压",
+};
 
 const REGIME_ZH: Record<string, string> = {
   goldilocks: "温和增长低通胀",
@@ -279,7 +288,7 @@ export function MacroAdmin({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-sm text-muted-foreground">
-            {snap ? `最新快照 ${snap.asOf} · ${REGIME_ZH[snap.regime] ?? snap.regime} (${Math.round(snap.regimeConfidence * 100)}%) · 锚点哈希 ${snap.materialAnchorHash}` : "尚无冻结宏观快照"}
+            {snap ? `最新快照 ${snap.asOf} · ${REGIME_ZH[snap.regime] ?? snap.regime} (${Math.round(snap.regimeConfidence * 100)}%)${snap.liquidityRegime ? ` · ${LIQUIDITY_REGIME_ZH[snap.liquidityRegime] ?? snap.liquidityRegime}` : ""} · 锚点哈希 ${snap.materialAnchorHash}` : "尚无冻结宏观快照"}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -458,6 +467,55 @@ export function MacroAdmin({
                       onChange={e => setDraftConfig({ ...draftConfig, materialityGate: { ...draftConfig.materialityGate, longRunNominalGrowthBps: Number(e.target.value) || 40 } })}
                     />
                   </label>
+                </div>
+                <h3 className="pt-2 text-sm font-semibold">流动性与波动异常触发</h3>
+                <div className="grid grid-cols-3 gap-3">
+                  <label className="block space-y-1 text-sm">
+                    <span>净流动性 4W 变化 (Bn)</span>
+                    <Input
+                      type="number"
+                      value={draftConfig.anomalyTrigger.netLiquidity4wChangeBnThreshold}
+                      onChange={e => setDraftConfig({ ...draftConfig, anomalyTrigger: { ...draftConfig.anomalyTrigger, netLiquidity4wChangeBnThreshold: Number(e.target.value) || 180 } })}
+                    />
+                  </label>
+                  <label className="block space-y-1 text-sm">
+                    <span>SOFR-IORB 利差 (bps)</span>
+                    <Input
+                      type="number"
+                      value={draftConfig.anomalyTrigger.sofrIorbSpreadBpsThreshold}
+                      onChange={e => setDraftConfig({ ...draftConfig, anomalyTrigger: { ...draftConfig.anomalyTrigger, sofrIorbSpreadBpsThreshold: Number(e.target.value) || 12 } })}
+                    />
+                  </label>
+                  <label className="block space-y-1 text-sm">
+                    <span>VIX 期限倒挂比</span>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={draftConfig.anomalyTrigger.vixTermRatioThreshold}
+                      onChange={e => setDraftConfig({ ...draftConfig, anomalyTrigger: { ...draftConfig.anomalyTrigger, vixTermRatioThreshold: Number(e.target.value) || 1.03 } })}
+                    />
+                  </label>
+                </div>
+                <h3 className="pt-2 text-sm font-semibold">数据源开关</h3>
+                <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
+                  {([
+                    ["fredEnabled", "FRED"],
+                    ["nyfedEnabled", "NY Fed (SOFR/ON RRP)"],
+                    ["treasuryCurveEnabled", "US Treasury Yields"],
+                    ["treasuryFiscalEnabled", "Treasury TGA"],
+                    ["ofrEnabled", "OFR FSI"],
+                    ["cftcEnabled", "CFTC COT"],
+                    ["defillamaEnabled", "DefiLlama 稳定币"],
+                    ["yahooFallbackEnabled", "Yahoo 市场指标"],
+                  ] as const).map(([key, label]) => (
+                    <div key={key} className="flex items-center justify-between">
+                      <span>{label}</span>
+                      <Switch
+                        checked={draftConfig.providers[key]}
+                        onCheckedChange={v => setDraftConfig({ ...draftConfig, providers: { ...draftConfig.providers, [key]: v } })}
+                      />
+                    </div>
+                  ))}
                 </div>
                 <Button onClick={() => void handleSaveConfig()} disabled={savingConfig}>
                   {savingConfig ? "保存中..." : "保存配置"}

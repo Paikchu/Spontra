@@ -67,7 +67,7 @@ async function dispatchAdminApi(
   dispatchBackend: (request: Request, env: AnalysisEnv) => Promise<Response>,
 ): Promise<Response> {
   const checkpointRead = request.method === "GET" && path.length === 5 && /^public-research\/runs\/public-[a-f0-9]{40}\/checkpoints\/(?:research-demand|research-financing|synthesis|review|repair|review-repair)$/.test(path.join("/"));
-  if (!path.length || !/^(financials|business-map|ai|library|reports|transcripts|public-research|capital-flow|macro|traces|portfolio)$/.test(path[0]!) || (!checkpointRead && path.length > (path[0] === "financials" || path[0] === "ai" || path[0] === "library" || path[0] === "reports" ? 6 : path[0] === "business-map" || path[0] === "reports" ? 5 : 4))) return json({ error: "Not found" }, 404);
+  if (!path.length || !/^(financials|business-map|ai|library|reports|transcripts|public-research|macro|traces|portfolio)$/.test(path[0]!) || (!checkpointRead && path.length > (path[0] === "financials" || path[0] === "ai" || path[0] === "library" || path[0] === "reports" ? 6 : path[0] === "business-map" || path[0] === "reports" ? 5 : 4))) return json({ error: "Not found" }, 404);
   if (path[0] === "portfolio") {
     const route = path.slice(1).join("/");
     const read = request.method === "GET" && route === "dashboard";
@@ -84,7 +84,7 @@ async function dispatchAdminApi(
     const write = request.method === "POST" && (route === "" || route === "sync");
     if (!read && !write) return json({ error: "Not found" }, 404);
   }
-  if (path[0] === "capital-flow" || path[0] === "macro") {
+  if (path[0] === "macro") {
     const route = path.slice(1).join("/");
     const read = request.method === "GET" && (route === "status" || route === "harness-config");
     const write = (request.method === "POST" || request.method === "PATCH" || request.method === "PUT")
@@ -136,9 +136,9 @@ async function dispatchAdminApi(
   const operatorCompletion = path[0] === "public-research" && /^reports\/[A-Za-z0-9._:-]{1,128}\/operator-complete$/.test(path.slice(1).join("/"));
   const reconciliation=path[0] === "library" && /^materials\/[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}\/reconcile-source$/.test(path.slice(1).join("/"));
   const filingOperator=path[0]==="reports"&&/^[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}\/shadow\/[A-Za-z0-9_-]{1,160}\/operator-complete$/.test(path.slice(1).join("/"));
-  const capitalFlowHarness = (path[0] === "capital-flow" || path[0] === "macro") && path[1] === "harness-config";
+  const macroHarness = path[0] === "macro" && path[1] === "harness-config";
   const transcriptImport = path[0] === "transcripts" && path.length === 1 && request.method === "POST";
-  const maxBody = path.join("/") === "business-map/publications" ? 1024 * 1024 : transcriptImport ? 512 * 1024 : operatorCompletion ? 262144 : revision || reconciliation || filingOperator ? 131072 : path[0] === "public-research" || capitalFlowHarness || (path[0] === "business-map" && valuationInputs.test(path.slice(1).join("/"))) ? MAX_VALUATION_INPUTS_BODY : MAX_BODY;
+  const maxBody = path.join("/") === "business-map/publications" ? 1024 * 1024 : transcriptImport ? 512 * 1024 : operatorCompletion ? 262144 : revision || reconciliation || filingOperator ? 131072 : path[0] === "public-research" || macroHarness || (path[0] === "business-map" && valuationInputs.test(path.slice(1).join("/"))) ? MAX_VALUATION_INPUTS_BODY : MAX_BODY;
   if (request.url.length > 2048 || Number(request.headers.get("content-length") ?? 0) > maxBody) return json({ error: "请求过大" }, 413);
   if (!env.REPORT_ADMIN_PASSWORD) return json({ error: "管理后台尚未配置。" }, 503);
   try {

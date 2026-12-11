@@ -9,9 +9,13 @@ import { MACRO_SERIES_CATALOG } from "./catalog.ts";
 import { computeMacroPointMetrics, synthesizeDerivedMacroSeries } from "./compute.ts";
 import type { MacroAnomalySignal, MacroSyncRunRecord } from "./contract.ts";
 import { MACRO_RESEARCH_STRATEGY } from "./policy.ts";
+import { fetchCftcMacroSeries } from "./providers/cftc.ts";
+import { fetchDefiLlamaMacroSeries } from "./providers/defillama.ts";
 import { fetchFredMacroSeries } from "./providers/fred.ts";
 import { fetchNyFedMacroSeries } from "./providers/nyfed.ts";
+import { fetchOfrMacroSeries } from "./providers/ofr.ts";
 import { fetchTreasuryCurveSeries } from "./providers/treasury-curve.ts";
+import { fetchTreasuryFiscalSeries } from "./providers/treasury-fiscal.ts";
 import { sortAndDedupePoints, type ProviderPoint, type ProviderSeriesResult } from "./providers/types.ts";
 import { fetchYahooMacroProxies } from "./providers/yahoo-fallback.ts";
 import { buildAndFreezeMacroLedger, type MacroFrozenLedger } from "./snapshot.ts";
@@ -78,14 +82,22 @@ export async function syncMacroTelemetry(
     const defs = MACRO_SERIES_CATALOG.filter(d => enabledIds.has(d.seriesId) && !d.isDerived);
 
     const treasuryDefs = harness.providers.treasuryCurveEnabled ? defs.filter(d => d.provider === "treasury_curve") : [];
+    const treasuryFiscalDefs = harness.providers.treasuryFiscalEnabled ? defs.filter(d => d.provider === "treasury_fiscal") : [];
     const nyfedDefs = harness.providers.nyfedEnabled ? defs.filter(d => d.provider === "nyfed") : [];
     const fredDefs = harness.providers.fredEnabled ? defs.filter(d => d.provider === "fred") : [];
+    const ofrDefs = harness.providers.ofrEnabled ? defs.filter(d => d.provider === "ofr") : [];
+    const cftcDefs = harness.providers.cftcEnabled ? defs.filter(d => d.provider === "cftc") : [];
+    const defillamaDefs = harness.providers.defillamaEnabled ? defs.filter(d => d.provider === "defillama") : [];
     const yahooDefs = harness.providers.yahooFallbackEnabled ? defs.filter(d => d.provider === "yahoo_fallback") : [];
 
     const batchResults = await Promise.all([
       fetchTreasuryCurveSeries(treasuryDefs, now),
-      fetchNyFedMacroSeries(nyfedDefs),
+      fetchTreasuryFiscalSeries(treasuryFiscalDefs, now),
+      fetchNyFedMacroSeries(nyfedDefs, now),
       fetchFredMacroSeries(fredDefs, now, env.FRED_API_KEY),
+      fetchOfrMacroSeries(ofrDefs, now),
+      fetchCftcMacroSeries(cftcDefs, now, env.CFTC_APP_TOKEN),
+      fetchDefiLlamaMacroSeries(defillamaDefs, now),
       fetchYahooMacroProxies(yahooDefs, now),
     ]);
 
@@ -175,13 +187,13 @@ export async function triggerMacroResearchRun(
       regions: ["US", "Global"],
       currency: "USD",
       industryId: null,
-      description: "US & global macro telemetry ledger, yield curve, credit spreads, and direct valuation anchors.",
+      description: "US & global macro telemetry, USD liquidity plumbing, institutional positioning/capital flows, yield curve, credit spreads, and direct valuation anchors.",
     },
     asOf: now,
     language: "zh-CN",
     question:
       opts?.reason
-      ?? `Produce a disciplined institutional macro & valuation-anchor research stage as of ${snapshot.asOf}. Combine frozen 6-pillar telemetry (growth, inflation, Treasury curve, credit/ERP, FX/commodities, policy) with verified primary web intelligence and emit valuation-aligned discount/growth/scenario claims plus stageSpec for snapshot ${snapshot.snapshotId}.`,
+      ?? `Produce a disciplined institutional macro, liquidity & valuation-anchor research stage as of ${snapshot.asOf}. Combine frozen 8-pillar telemetry (growth, inflation, Treasury curve, credit/ERP, FX/commodities, policy, USD liquidity plumbing, institutional leverage & positioning) with verified primary web intelligence and emit valuation-aligned discount/growth/liquidity/scenario claims plus stageSpec for snapshot ${snapshot.snapshotId}.`,
     model: modelFor(env, "macro"),
     effort: reasoningFor(env, "macro"),
     providerId: effectiveProviderFor(env, "macro"),
@@ -196,7 +208,6 @@ export async function triggerMacroResearchRun(
   const strategies = {
     macro: MACRO_RESEARCH_STRATEGY,
     industry: MACRO_RESEARCH_STRATEGY,
-    "capital-flow": MACRO_RESEARCH_STRATEGY,
   };
   const preFingerprint = await sha256(stableJson({ runInput, snapshotId: snapshot.snapshotId }));
   const frozen = await freezePublicResearchInput(env, runInput, "pending", preFingerprint, strategies);

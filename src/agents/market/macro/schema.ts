@@ -11,7 +11,10 @@ export const macroHarnessConfigSchema = z.object({
     hyOas5dChangeBpsThreshold: z.number().min(20).max(400),
     vixThreshold: z.number().min(15).max(80),
     zScoreThreshold: z.number().min(1.5).max(5),
-    minCorroboratingPillars: z.number().int().min(1).max(6),
+    minCorroboratingPillars: z.number().int().min(1).max(8),
+    netLiquidity4wChangeBnThreshold: z.number().min(20).max(500),
+    sofrIorbSpreadBpsThreshold: z.number().min(2).max(50),
+    vixTermRatioThreshold: z.number().min(0.95).max(1.5),
   }),
   materialityGate: z.object({
     enabled: z.boolean(),
@@ -24,8 +27,12 @@ export const macroHarnessConfigSchema = z.object({
   }),
   providers: z.object({
     treasuryCurveEnabled: z.boolean(),
+    treasuryFiscalEnabled: z.boolean(),
     nyfedEnabled: z.boolean(),
     fredEnabled: z.boolean(),
+    ofrEnabled: z.boolean(),
+    cftcEnabled: z.boolean(),
+    defillamaEnabled: z.boolean(),
     yahooFallbackEnabled: z.boolean(),
   }),
   webResearch: z.object({

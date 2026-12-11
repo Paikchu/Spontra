@@ -5,7 +5,6 @@ import { getPublicEvents, getPublicFilingDetail, getPublicFilingDigests } from "
 import { getCompanyRevisions } from "./services/company/revisions.ts";
 import { getMarketDaily, getPublicValuation } from "./services/company/valuation.ts";
 import { getHomeDigest, getPublicHomeDigest } from "./services/home.ts";
-import { getPublicCapitalFlowSeries, getPublicCapitalFlowStage, type CapitalFlowSeriesRange } from "./services/market/capital-flow.ts";
 import { getPublicMacroSeries, getPublicMacroStage, getPublicMacroValuationPack, type MacroSeriesRange } from "./services/market/macro.ts";
 import { getMarketResearch, listMarketResearch } from "./services/market/research.ts";
 import { getArtifactPreview } from "./services/preview.ts";
@@ -50,12 +49,8 @@ export function createSpontraInterface(env: InterfaceReadEnv) {
       },
     },
     market: {
-      list: (filter?: { type?: PublicResearchType; industryId?: string; includeCapitalFlow?: boolean; allVersions?: boolean }) => listMarketResearch(env, filter),
+      list: (filter?: { type?: PublicResearchType; industryId?: string; allVersions?: boolean }) => listMarketResearch(env, filter),
       get: (reportId: string, options?: { type?: PublicResearchType; version?: string }) => getMarketResearch(env, reportId, options),
-      capitalFlow: {
-        getStage: (locale: Locale | null = null, target?: { reportId?: string; version?: string }) => getPublicCapitalFlowStage(env, locale, target),
-        getSeries: (seriesId: string, range?: CapitalFlowSeriesRange) => getPublicCapitalFlowSeries(env, seriesId, range),
-      },
       macro: {
         getStage: (locale: Locale | null = null, target?: { reportId?: string; version?: string }) => getPublicMacroStage(env, locale, target),
         getSeries: (seriesId: string, range?: MacroSeriesRange) => getPublicMacroSeries(env, seriesId, range),

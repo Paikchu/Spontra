@@ -51,7 +51,7 @@ export async function buildAndFreezeMacroLedger(
     readLatestMacroSnapshotRecord(env.DB),
   ]);
 
-  const { regime, regimeConfidence, pillarScores, anomalies } = evaluateMacroRegimeAndAnomalies(
+  const { regime, regimeConfidence, liquidityRegime, liquiditySummary, pillarScores, anomalies } = evaluateMacroRegimeAndAnomalies(
     rows,
     pointsMap,
     harness,
@@ -94,6 +94,8 @@ export async function buildAndFreezeMacroLedger(
     asOf,
     regime,
     regimeConfidence,
+    liquidityRegime,
+    liquiditySummary,
     pillarScores,
     anomalies,
     highlights: buildMacroSnapshotHighlights(rows),

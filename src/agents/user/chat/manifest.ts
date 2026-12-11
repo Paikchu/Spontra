@@ -18,7 +18,6 @@ export const userChatAgentManifest: AgentManifest = {
     "company.options",
     "market.macro",
     "market.industry",
-    "market.capital-flow",
     "user.portfolio-risk",
   ],
   foundationInputs: ["foundation/auth", "foundation/publishing"],

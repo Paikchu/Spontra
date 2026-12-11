@@ -60,12 +60,10 @@ export const AI_TOOLS = {
   "artifact-arbiter": { label: "产物争议仲裁", reasoning: "high", model: "review" },
   /** Independent review of follow-up questions handed off from earnings releases (earnings-handoff.ts). */
   "filing-handoff-review": { label: "财报跟进审核", reasoning: "medium", model: "review" },
-  /** Macro & valuation-anchor public research runs (market/macro). */
+  /** Macro, USD liquidity plumbing & valuation-anchor public research runs (market/macro). */
   macro: { label: "宏观研判", reasoning: "high", model: "reasoning" },
   /** Industry value-chain & sector public research runs (market/industry). */
   industry: { label: "行业研判", reasoning: "high", model: "reasoning" },
-  /** Global liquidity & capital-flow public research runs (market/capital-flow). */
-  "capital-flow": { label: "资金面研判", reasoning: "high", model: "reasoning" },
   /** Per-user brokerage portfolio risk diagnosis (user/portfolio-risk). */
   "portfolio-risk": { label: "仓位风控诊断", reasoning: "high", model: "reasoning" },
 } as const satisfies Record<string, { label: string; reasoning: ReasoningEffort; model: "analysis" | "reasoning" | "review" | "vision" }>;

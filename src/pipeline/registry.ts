@@ -30,7 +30,7 @@ export const TASK_NAMES = [
   "fundamentals", "events", "extract",
   "memory", "explainer", "tree", "filing-analysis",
   "business-classification", "storage-sweep", "business-tags", "business-guide",
-  "peers", "translate", "presentation", "valuation", "capital-flow-internal",
+  "peers", "translate", "presentation", "valuation",
 ] as const;
 export type TaskName = typeof TASK_NAMES[number];
 
@@ -113,8 +113,6 @@ export const TASKS: Record<TaskName, TaskMeta> = {
   // The valuation assessment: five researched dimensions and a calculated model,
   // rewritten when the figures, filings or calls it reads from change (Workflow; model at the reasoning tier).
   "valuation": { emits: ["valuation.published", "content.published"], debounceMs: 5 * MINUTE, maxWaitMs: 30 * MINUTE, scope: "valuation" },
-  // Aggregates internal SEC corporate capital flows (buybacks, offerings, insider transactions) into the capital-flow ledger.
-  "capital-flow-internal": { emits: [], debounceMs: 30 * MINUTE, maxWaitMs: 2 * HOUR, scope: "global" },
 };
 
 const form = (event: PipelineEvent) => event.detail?.form ?? "";
@@ -138,8 +136,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   // A filing the archive gave up on heads no earnings group any more: the report regroups its period's readable sources.
   "collection.requested": [{ task: "collect" }, { task: "history" }],
   "maintenance.requested": [{ task: "maintenance" }],
-  "financials.published": [{ task: "fundamentals" }, { task: "map-derive" }, { task: "history" }, { task: "explainer" }, { task: "tree" }, { task: "business-classification" }, { task: "valuation" }, { task: "capital-flow-internal" }],
-  "events.published": [{ task: "capital-flow-internal" }],
+  "financials.published": [{ task: "fundamentals" }, { task: "map-derive" }, { task: "history" }, { task: "explainer" }, { task: "tree" }, { task: "business-classification" }, { task: "valuation" }],
   "filing.archived": [{ task: "map-derive" },
     { task: "transcript", when: e => /^(?:10-[QK]|20-F|40-F|6-K)(?:\/A)?$/.test(form(e)) }, { task: "storage-sweep" }],
   "business.classification.requested": [{ task: "business-classification" }],

@@ -24,7 +24,7 @@ import { affectedPublicResearchCompanies, readPublicResearch, readPublicResearch
 import { publicResearchCheckpoint, readStoppedPublicResearchCheckpoint, savePublicResearchCheckpoint, type PublicResearchStage } from "./checkpoint.ts";
 
 export type MarketResearchStrategy = {
-  type: "macro" | "industry" | "capital-flow";
+  type: "macro" | "industry";
   autoPublishOnApproval: boolean;
   domainDirective: string;
   reviewerNote: string;
@@ -41,11 +41,11 @@ export type MarketResearchStrategy = {
 
 export type PublicResearchLoopState = State;
 
-export type MarketResearchStrategies = Record<"macro" | "industry" | "capital-flow", MarketResearchStrategy>;
+export type MarketResearchStrategies = Record<"macro" | "industry", MarketResearchStrategy>;
 
 const stamp = z.string().datetime({ offset: true }).transform(value => new Date(value).toISOString());
 export const publicResearchRunSchema = z.object({
-  reportId: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/), type: z.enum(["macro", "industry", "capital-flow"]),
+  reportId: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/), type: z.enum(["macro", "industry"]),
   scope: publicResearchDraftSchema.shape.scope, asOf: stamp, language: z.enum(["en", "zh-CN"]).default("zh-CN"),
   question: z.string().min(10).max(12000), model: z.string().min(1).max(80).default("deepseek-v4-pro"), effort: z.enum(AI_EFFORTS).default("high"), providerId: z.string().min(1).max(64).optional(),
   maxCalls: z.number().int().min(24).max(120).default(96), maxTokens: z.number().int().min(200000).max(4000000).default(2000000),
@@ -183,7 +183,7 @@ export async function freezePublicResearchInput(env: AnalysisEnv, input: PublicR
   }
   const strategy = strategies?.[input.type];
   const frozenExtra = await strategy?.freezeExtra?.(env, input);
-  const autoPublish = strategy ? strategy.autoPublishOnApproval : (input.type === "macro" || input.type === "capital-flow");
+  const autoPublish = strategy ? strategy.autoPublishOnApproval : input.type === "macro";
   const current = autoPublish ? await env.DB!.prepare("SELECT current_version FROM public_research_reports WHERE report_id=?").bind(input.reportId).first<{ current_version: string | null }>() : null;
   const frozen: PublicResearchRunSpec = { ...input, runId, inputFingerprint, ...(enrichmentBase ? { enrichmentBase } : {}), ...(autoPublish ? { expectedCurrentVersion: current?.current_version ?? null } : {}), ...(frozenExtra ? { frozenExtra } : {}), frozenFilings, frozenContext, startedAt: now() };
   if (input.enrichment) await enrichmentEvidence(env, frozen);
@@ -400,7 +400,7 @@ export function createPublicResearchLoader(strategies: MarketResearchStrategies)
 /** Two evidence branches share frozen inputs, then synthesis and independent review. At most one targeted repair. */
 export async function executePublicResearchRun(spec: PublicResearchRunSpec, step: WorkflowStepLike, env: AnalysisEnv, strategies?: MarketResearchStrategies): Promise<unknown> {
   const run = spec, db = env.DB!;
-  const autoPublish = strategies ? strategies[run.type].autoPublishOnApproval : (run.type === "macro" || run.type === "capital-flow");
+  const autoPublish = strategies ? strategies[run.type].autoPublishOnApproval : run.type === "macro";
   const publicationBase = autoPublish ? await step.do(run.type === "macro" ? "freeze-macro-publication-base" : "freeze-publication-base", async () => run.expectedCurrentVersion !== undefined ? run.expectedCurrentVersion : (await db.prepare("SELECT current_version FROM public_research_reports WHERE report_id=?").bind(run.reportId).first<{ current_version: string | null }>())?.current_version ?? null) : null;
   await step.do("mark-running", () => db.prepare("UPDATE public_research_runs SET state='running',updated_at=? WHERE run_id=? AND state='queued'").bind(now(), run.runId).run());
   const session = async (stage: Stage, extra: Partial<PublicResearchSessionSpec> = {}) => {

@@ -53,12 +53,12 @@ export const STUDIO_SECTOR_PRESETS: Record<ArtifactKind, StudioSectorPreset> = {
   },
   "macro-brief": {
     kind: "macro-brief",
-    label: "宏观与利率周期研判",
+    label: "宏观、利率与流动性研判",
     requiredBlocks: ARTIFACT_REQUIRED_BLOCKS["macro-brief"],
-    sectorGuide: "Macro brief: open with headline regime classification and policy/growth/inflation indicators, visualize monetary and fiscal transmission channels cleanly via custom theme-safe SVG diagrams (add_diagram), separate indicator evidence from asset-class implications via tabs or focused grids, and cite series releases cleanly.",
+    sectorGuide: "Macro brief: open with headline macro and USD liquidity regime classification alongside policy/growth/inflation/plumbing indicators, visualize monetary, fiscal, and cross-asset liquidity transmission channels cleanly via custom theme-safe SVG diagrams (add_diagram), separate indicator evidence, institutional positioning, and asset-class implications via tabs or focused grids, and cite series releases cleanly.",
     rubric: makeRubric(
       "macro-brief",
-      "In a macro brief, prioritize clear regime framing, indicator tables with exact release periods, and crisp causal transmission diagrams.",
+      "In a macro brief, prioritize clear regime framing, indicator and liquidity-gauge tables with exact release periods, and crisp causal transmission diagrams.",
     ),
   },
   "industry-report": {
@@ -69,16 +69,6 @@ export const STUDIO_SECTOR_PRESETS: Record<ArtifactKind, StudioSectorPreset> = {
     rubric: makeRubric(
       "industry-report",
       "In an industry report, value-chain diagrams and structured peer/segment comparisons should carry equal visual weight to prose.",
-    ),
-  },
-  "capital-flow-brief": {
-    kind: "capital-flow-brief",
-    label: "资金面与流动性研判",
-    requiredBlocks: ARTIFACT_REQUIRED_BLOCKS["capital-flow-brief"],
-    sectorGuide: "Capital-flow brief: highlight net liquidity regime, institutional positioning, and marginal flow shifts first via metrics strips and directional indicators, diagram cross-market funding/allocation pipes via add_diagram, and present percentile/regime thresholds cleanly in scannable tables.",
-    rubric: makeRubric(
-      "capital-flow-brief",
-      "In a capital-flow brief, liquidity gauges, directional flow tables, and concise regime takeaways must remain immediately scannable.",
     ),
   },
   "portfolio-risk-report": {

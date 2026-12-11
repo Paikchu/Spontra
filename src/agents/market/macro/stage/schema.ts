@@ -79,7 +79,7 @@ const stageBlockSchema = z.discriminatedUnion("type", [
     id: z.string().min(1),
     titleZh: z.string().min(1),
     titleEn: z.string().min(1),
-    claimIds: z.array(z.string().min(1)).min(1).max(9),
+    claimIds: z.array(z.string().min(1)).min(1).max(12),
   }),
 ]);
 

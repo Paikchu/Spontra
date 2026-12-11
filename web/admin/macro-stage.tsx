@@ -53,6 +53,11 @@ function fmtMetric(value: number | null | undefined, unit: string): string {
   if (value == null || !Number.isFinite(value)) return "—";
   if (unit === "%") return `${value.toFixed(2)}%`;
   if (unit === "bps") return `${Math.round(value)} bps`;
+  if (unit === "USD Bn") return Math.abs(value) >= 1000 ? `${(value / 1000).toFixed(2)}T` : `${value.toFixed(1)}B`;
+  if (unit === "T USD") return `${value.toFixed(2)}T`;
+  if (unit === "contracts") return `${Math.round(value).toLocaleString("en-US")}`;
+  if (unit === "ratio" || unit === "x") return `${value.toFixed(2)}x`;
+  if (unit === "net %") return `${value > 0 ? "+" : ""}${value.toFixed(1)}%`;
   return `${value.toFixed(2)}${unit ? ` ${unit}` : ""}`;
 }
 
@@ -61,6 +66,11 @@ function fmtSignedDelta(value: number | null | undefined, unit: string): string 
   const sign = value > 0 ? "+" : "";
   if (unit === "%") return `${sign}${value.toFixed(2)}pp`;
   if (unit === "bps") return `${sign}${Math.round(value)} bps`;
+  if (unit === "USD Bn") return `${sign}${Math.abs(value) >= 1000 ? `${(value / 1000).toFixed(2)}T` : `${value.toFixed(1)}B`}`;
+  if (unit === "T USD") return `${sign}${value.toFixed(2)}T`;
+  if (unit === "contracts") return `${sign}${Math.round(value).toLocaleString("en-US")}`;
+  if (unit === "ratio" || unit === "x") return `${sign}${value.toFixed(2)}x`;
+  if (unit === "net %") return `${sign}${value.toFixed(1)}pp`;
   return `${sign}${value.toFixed(2)}${unit ? ` ${unit}` : ""}`;
 }
 
@@ -183,6 +193,11 @@ export function AppMacro({ refreshKey = 0, children }: { refreshKey?: number; ch
               <div className="flex flex-col gap-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-base font-semibold text-foreground">{stage.regime.label}</h2>
+                  {stage.liquidityRegime && (
+                    <span className="val-badge" data-tone="neutral">
+                      {stage.liquidityRegime.label}
+                    </span>
+                  )}
                   <span className="val-badge" data-tone={stage.mode === "compiled_report" ? "up" : "neutral"}>
                     {stage.mode === "compiled_report" ? "双路反证已发布" : "遥测"}
                   </span>
@@ -191,6 +206,9 @@ export function AppMacro({ refreshKey = 0, children }: { refreshKey?: number; ch
                   </span>
                 </div>
                 <p className="max-w-[78ch] text-sm leading-relaxed text-muted-foreground">{stage.regime.summary}</p>
+                {stage.liquidityRegime && (
+                  <p className="max-w-[78ch] text-xs leading-relaxed text-muted-foreground">{stage.liquidityRegime.summary}</p>
+                )}
               </div>
               {stage.reportMeta && (
                 <Button
@@ -216,7 +234,7 @@ export function AppMacro({ refreshKey = 0, children }: { refreshKey?: number; ch
           </section>
 
           {stage.keyMetrics.length > 0 && (
-            <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6" aria-label="核心宏观指标">
+            <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="核心宏观指标">
               {stage.keyMetrics.map(item => {
                 const stance = STANCE_LABEL[item.stance] ?? STANCE_LABEL.neutral!;
                 return (
@@ -584,7 +602,7 @@ function MacroSeriesDialog({
               <div><dt className="text-muted-foreground">区间均值</dt><dd className="font-semibold">{fmtMetric(detail.stats.mean, detail.series.unit)}</dd></div>
               <div><dt className="text-muted-foreground">区间最高</dt><dd className="font-semibold">{fmtMetric(detail.stats.max, detail.series.unit)}</dd></div>
               <div><dt className="text-muted-foreground">3Y Z-Score</dt><dd className="font-semibold">{detail.stats.zScore3y != null ? detail.stats.zScore3y.toFixed(2) : "—"}</dd></div>
-              <div><dt className="text-muted-foreground">3Y 分位</dt><dd className="font-semibold">{detail.stats.pctRank3y != null ? `${Math.round(detail.stats.pctRank3y * 100)}%` : "—"}</dd></div>
+              <div><dt className="text-muted-foreground">3Y 分位</dt><dd className="font-semibold">{detail.stats.pctRank3y != null ? `${Math.round(detail.stats.pctRank3y)}%` : "—"}</dd></div>
             </dl>
             {safeHttps(detail.series.sourceUrl) && (
               <a href={safeHttps(detail.series.sourceUrl)} target="_blank" rel="noreferrer" className="text-xs underline">

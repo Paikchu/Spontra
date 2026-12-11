@@ -92,7 +92,7 @@ export async function listMessages(db: D1Database): Promise<AdminMessages> {
       ORDER BY r.updated_at DESC LIMIT 30`).bind(cutoff).all<MarketAlertRow>().catch(() => ({ results: [] })),
   ]);
   const marketAlerts: MarketAlert[] = marketRows.results.flatMap(r => {
-    if (r.reportType !== 'macro' && r.reportType !== 'industry' && r.reportType !== 'capital-flow') return [];
+    if (r.reportType !== 'macro' && r.reportType !== 'industry') return [];
     return [{
       id: r.id,
       reportType: r.reportType,

@@ -29,6 +29,9 @@ export function defaultMacroHarnessConfig(): MacroHarnessConfig {
       vixThreshold: 28,
       zScoreThreshold: 2.2,
       minCorroboratingPillars: 2,
+      netLiquidity4wChangeBnThreshold: 120,
+      sofrIorbSpreadBpsThreshold: 12,
+      vixTermRatioThreshold: 1.02,
     },
     materialityGate: {
       enabled: true,
@@ -45,12 +48,18 @@ export function defaultMacroHarnessConfig(): MacroHarnessConfig {
         "macro_credit_spreads",
         "macro_growth_trend",
         "macro_inflation_trend",
+        "macro_liquidity_plumbing",
+        "macro_leverage_positioning",
       ],
     },
     providers: {
       treasuryCurveEnabled: true,
+      treasuryFiscalEnabled: true,
       nyfedEnabled: true,
       fredEnabled: true,
+      ofrEnabled: true,
+      cftcEnabled: true,
+      defillamaEnabled: true,
       yahooFallbackEnabled: true,
     },
     webResearch: {
@@ -61,8 +70,14 @@ export function defaultMacroHarnessConfig(): MacroHarnessConfig {
         "bls.gov",
         "bea.gov",
         "home.treasury.gov",
+        "fiscaldata.treasury.gov",
         "newyorkfed.org",
         "fred.stlouisfed.org",
+        "financialresearch.gov",
+        "cftc.gov",
+        "ici.org",
+        "finra.org",
+        "naaim.org",
         "imf.org",
         "bis.org",
         "oecd.org",
@@ -89,13 +104,21 @@ export async function readMacroHarnessConfig(db: D1Database): Promise<MacroHarne
   const defaults = defaultMacroHarnessConfig();
   if (!row) return defaults;
   const parsed = parseJson<Partial<MacroHarnessConfig>>(row.config_json, {});
+  const isLegacyPreMigration = parsed.providers?.ofrEnabled === undefined;
+  const mergedAllowedDomains = isLegacyPreMigration && parsed.webResearch?.allowedDomains
+    ? [...new Set([...parsed.webResearch.allowedDomains, ...defaults.webResearch.allowedDomains])]
+    : (parsed.webResearch?.allowedDomains ?? defaults.webResearch.allowedDomains);
   return {
     ...defaults,
     ...parsed,
     anomalyTrigger: { ...defaults.anomalyTrigger, ...(parsed.anomalyTrigger ?? {}) },
     materialityGate: { ...defaults.materialityGate, ...(parsed.materialityGate ?? {}) },
     providers: { ...defaults.providers, ...(parsed.providers ?? {}) },
-    webResearch: { ...defaults.webResearch, ...(parsed.webResearch ?? {}) },
+    webResearch: {
+      ...defaults.webResearch,
+      ...(parsed.webResearch ?? {}),
+      allowedDomains: mergedAllowedDomains,
+    },
     valuationOverrides: { ...defaults.valuationOverrides, ...(parsed.valuationOverrides ?? {}) },
   };
 }

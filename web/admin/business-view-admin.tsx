@@ -13,8 +13,6 @@ const AppMacro = lazy(() => import("./macro-stage").then(m => ({ default: m.AppM
 const MacroAdmin = lazy(() => import("./macro-admin").then(m => ({ default: m.MacroAdmin })));
 const AppIndustry = lazy(() => import("./industry-stage").then(m => ({ default: m.AppIndustry })));
 const IndustryAdmin = lazy(() => import("./industry-admin").then(m => ({ default: m.IndustryAdmin })));
-const AppCapitalFlow = lazy(() => import("./capital-flow-stage").then(m => ({ default: m.AppCapitalFlow })));
-const CapitalFlowAdmin = lazy(() => import("./capital-flow-admin").then(m => ({ default: m.CapitalFlowAdmin })));
 const PortfolioAdmin = lazy(() => import("./portfolio-admin").then(m => ({ default: m.PortfolioAdmin })));
 const AppValuation = lazy(() => import("./valuation-stage").then(m => ({ default: m.AppValuation })));
 const ValuationInputs = lazy(() => import("./valuation-inputs").then(m => ({ default: m.ValuationInputs })));
@@ -34,7 +32,6 @@ const AiModels = lazy(() => import("./ai-models").then(m => ({ default: m.AiMode
 export type Section =
   | "macro"
   | "industry"
-  | "capitalFlow"
   | "portfolio"
   | "valuation"
   | "stream"
@@ -49,7 +46,6 @@ type Page = { path: string; title: string; global?: true };
 const PAGES: Record<Section, Page> = {
   macro: { path: "/admin/macro", title: "宏观", global: true },
   industry: { path: "/admin/industry", title: "行业", global: true },
-  capitalFlow: { path: "/admin/capital-flow", title: "资金面", global: true },
   portfolio: { path: "/admin/portfolio", title: "持仓风控", global: true },
   valuation: { path: "/admin/valuation", title: "估值" },
   stream: { path: "/admin/stream", title: "动态" },
@@ -65,6 +61,7 @@ export const THEME_KEY = "businessview-admin-theme";
 const SIDEBAR_KEY = "businessview-admin-sidebar";
 const RECENT_TICKERS_KEY = "businessview-admin-recent-tickers";
 const legacy: Record<string, Section> = {
+  "/admin/capital-flow": "macro",
   "/admin/business-map": "company",
   "/admin/whitelist": "directory",
   "/admin/companies": "company",
@@ -187,7 +184,6 @@ export function BusinessViewAdmin() {
   if (page.global || ticker) {
     content = section === "macro" ? <AppMacro refreshKey={stageRefresh}><MacroAdmin {...auth} onMutated={bumpStage}/></AppMacro>
       : section === "industry" ? <AppIndustry refreshKey={stageRefresh}><IndustryAdmin {...auth} onMutated={bumpStage}/></AppIndustry>
-      : section === "capitalFlow" ? <AppCapitalFlow refreshKey={stageRefresh} onOpenCompany={symbol => go("valuation", symbol)}><CapitalFlowAdmin {...auth} onMutated={bumpStage}/></AppCapitalFlow>
       : section === "portfolio" ? <PortfolioAdmin {...auth} onOpenCompany={symbol => go("valuation", symbol)}/>
       : section === "valuation" ? <AppValuation ticker={ticker} refreshKey={stageRefresh} {...auth} onOpenMacro={() => go("macro")}>
         <div className="flex flex-col gap-6">

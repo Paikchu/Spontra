@@ -5,9 +5,21 @@ export const MACRO_PILLARS = [
   "credit",
   "fx_commodities",
   "policy",
+  "liquidity",
+  "positioning",
 ] as const;
 
 export type MacroPillar = (typeof MACRO_PILLARS)[number];
+
+export const MACRO_LIQUIDITY_REGIMES = [
+  "risk_on_easing",
+  "neutral_mixed",
+  "tightening_fragile",
+  "deleveraging_stress",
+  "unavailable",
+] as const;
+
+export type MacroLiquidityRegime = (typeof MACRO_LIQUIDITY_REGIMES)[number];
 
 export const MACRO_REGIMES = [
   "goldilocks",
@@ -29,6 +41,8 @@ export const MACRO_CANONICAL_CLAIM_IDS = [
   "macro_credit_spreads",
   "macro_fx_commodities",
   "macro_policy_stance",
+  "macro_liquidity_plumbing",
+  "macro_leverage_positioning",
   "macro_valuation_discount_anchor",
   "macro_valuation_terminal_anchor",
   "macro_valuation_scenario_bridge",
@@ -145,7 +159,7 @@ export type MacroSeriesDefinition = {
   sourceSeriesCode: string;
   sourceUrl: string;
   isDerived?: boolean;
-  provider: "treasury_curve" | "nyfed" | "fred" | "yahoo_fallback" | "derived";
+  provider: "treasury_curve" | "treasury_fiscal" | "nyfed" | "fred" | "ofr" | "cftc" | "defillama" | "yahoo_fallback" | "derived";
   providerRef: string;
   displayScale?: number;
 };
@@ -190,6 +204,16 @@ export type MacroSnapshotSummary = {
   asOf: string;
   regime: MacroRegime;
   regimeConfidence: number;
+  liquidityRegime?: MacroLiquidityRegime;
+  liquiditySummary?: {
+    netLiquidityUsdBn: number | null;
+    netLiquidityDelta4wBn: number | null;
+    tgaPlusRrpDrainUsdBn: number | null;
+    sofrIorbSpreadBps: number | null;
+    vixTermRatio: number | null;
+    stablecoinMcapUsdBn: number | null;
+    stablecoinMint7dUsdBn: number | null;
+  };
   pillarScores: Record<MacroPillar, {
     score: number;
     stance: "supportive" | "neutral" | "headwind";
@@ -225,6 +249,9 @@ export type MacroHarnessConfig = {
     vixThreshold: number;
     zScoreThreshold: number;
     minCorroboratingPillars: number;
+    netLiquidity4wChangeBnThreshold: number;
+    sofrIorbSpreadBpsThreshold: number;
+    vixTermRatioThreshold: number;
   };
   materialityGate: {
     enabled: boolean;
@@ -237,8 +264,12 @@ export type MacroHarnessConfig = {
   };
   providers: {
     treasuryCurveEnabled: boolean;
+    treasuryFiscalEnabled: boolean;
     nyfedEnabled: boolean;
     fredEnabled: boolean;
+    ofrEnabled: boolean;
+    cftcEnabled: boolean;
+    defillamaEnabled: boolean;
     yahooFallbackEnabled: boolean;
   };
   webResearch: {

@@ -33,5 +33,5 @@ export type PublicResearchRead = { status: "available" | "unavailable" | "withdr
 export type FrozenCompanyResearch = {
   ticker: string; asOf: string; frozenAt: string; mappingVersions: string[];
   reports: Array<{ report: PublicReportVersion; exposures: CompanyResearchExposure[]; applicability: "requires_company_review" }>;
-  gaps: Array<{ kind: "macro" | "industry" | "capital-flow"; industryId: string | null; reason: string }>;
+  gaps: Array<{ kind: "macro" | "industry"; industryId: string | null; reason: string }>;
 };
