@@ -185,6 +185,31 @@ html.dark .at-panel {
   font-size: 12.5px;
   line-height: 1.55;
 }
+.at-run-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.at-run-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.at-run-chip:hover {
+  color: var(--foreground);
+  border-color: var(--foreground);
+}
+.at-run-chip[aria-pressed="true"] {
+  background: var(--foreground);
+  color: var(--background);
+  border-color: var(--foreground);
+}
 
 .at-metrics {
   display: grid;

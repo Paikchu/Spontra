@@ -29,6 +29,7 @@ import {
   filterBenchmarkVersionsForArticle,
   findBenchmarkForFiling,
   findBenchmarksForTicker,
+  formatBenchmarkVersionLabel,
   getLoadedBenchmarkDataset,
   loadBenchmarkDataset,
   type BenchmarkDataset,
@@ -328,6 +329,7 @@ export function AppStream({
   const [routeState, setRouteState] = useState<StreamRouteState>(readStreamRouteFromUrl);
   const [dismissedAutoBenchmark, setDismissedAutoBenchmark] = useState(false);
   const [inspectorPanelState, setInspectorPanelState] = useState<{ filingId: string; open: boolean | null }>({ filingId: "", open: null });
+  const [traceRunState, setTraceRunState] = useState<{ filingId: string; runId: string | null }>({ filingId: "", runId: null });
   const [compareState, setCompareState] = useState<{ entryKey: string; versionId: string }>({ entryKey: "", versionId: "auto" });
   const [retryNonce, setRetryNonce] = useState(0);
   const [benchmarkDataset, setBenchmarkDataset] = useState<BenchmarkDataset | null>(() => getLoadedBenchmarkDataset());
@@ -526,6 +528,17 @@ export function AppStream({
       : bundleVersion != null
         ? String(bundleVersion)
         : detail?.data?.filing?.reportVersion ?? null;
+  const activeTraceRunId = active && traceRunState.filingId === active.id ? traceRunState.runId : null;
+  const failedTraceRunOptions = useMemo(
+    () => [...scopedBenchmarkVersions]
+      .reverse()
+      .filter(v => v.runStatus === "failed" && v.runId)
+      .map(v => ({
+        runId: v.runId!,
+        label: formatBenchmarkVersionLabel(v, benchmarkVersions, activeArticleContext?.version),
+      })),
+    [scopedBenchmarkVersions, benchmarkVersions, activeArticleContext?.version],
+  );
 
   function updateRoute(next: StreamRouteState, push = true) {
     setRouteState(next);
@@ -799,6 +812,10 @@ export function AppStream({
               onSelectVersionId={selectBenchmarkReport}
               compareVersionId={compareVersionId}
               onCompareVersionIdChange={id => setCompareState({ entryKey: benchmarkEntryKey, versionId: id })}
+              onInspectTrace={runId => {
+                setTraceRunState({ filingId: active.id, runId });
+                handleInspectorTabChange("trace");
+              }}
               embedded
             />
           </Suspense>
@@ -812,6 +829,9 @@ export function AppStream({
               articleKey={traceArticleKey}
               version={traceArticleVersion}
               accession={detail.data?.filing?.accessionNumber ?? active.id}
+              runId={activeTraceRunId}
+              runOptions={failedTraceRunOptions}
+              onSelectRunId={runId => setTraceRunState({ filingId: active.id, runId })}
               title={active.title}
               onUnauthorized={onUnauthorized}
             />

@@ -31,6 +31,7 @@ const TICKER_RE = /^[A-Z][A-Z0-9.-]{0,11}$/;
 const KEY_RE = /^[A-Za-z0-9._:-]{1,160}$/;
 const VERSION_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 const ACCESSION_RE = /^\d{10}-\d{2}-\d{6}$/;
+const RUN_ID_RE = /^[A-Za-z0-9._:-]{1,160}$/;
 
 type TraceIndexRow = {
   trace_id: string;
@@ -81,6 +82,7 @@ export async function handleTraceAdminRequest(request: Request, env: AnalysisEnv
   const key = (url.searchParams.get("key") ?? "").trim();
   const version = url.searchParams.get("version")?.trim() || null;
   const accession = url.searchParams.get("accession")?.trim() || null;
+  const runId = url.searchParams.get("runId")?.trim() || null;
 
   if (!ALLOWED_KINDS.has(kindRaw as ArticleTraceKind) || !TICKER_RE.test(ticker) || !KEY_RE.test(key)) {
     return json({ error: "分析链路查询参数无效。" }, 400);
@@ -91,11 +93,14 @@ export async function handleTraceAdminRequest(request: Request, env: AnalysisEnv
   if (accession && !ACCESSION_RE.test(accession)) {
     return json({ error: "文件编号无效。" }, 400);
   }
+  if (runId && !RUN_ID_RE.test(runId)) {
+    return json({ error: "运行标识无效。" }, 400);
+  }
   const kind = kindRaw as ArticleTraceKind;
 
   try {
     // Tier 1: Stored trace index in D1 + full trace JSON in R2.
-    const row = await lookupStoredTrace(env.DB, kind, ticker, key, version, accession);
+    const row = await lookupStoredTrace(env.DB, kind, ticker, key, version, accession, runId);
     if (row) {
       const stored = await readStoredArticleTrace(env, row.r2_key);
       if (stored) {
@@ -158,7 +163,17 @@ async function lookupStoredTrace(
   key: string,
   version: string | null,
   accession: string | null,
+  runId: string | null,
 ): Promise<TraceIndexRow | null> {
+  if (runId !== null) {
+    return db.prepare(`SELECT trace_id, r2_key FROM agent_article_traces
+      WHERE article_kind = ? AND ticker = ? AND run_id = ?
+      ORDER BY created_at DESC
+      LIMIT 1`)
+      .bind(kind, ticker, runId)
+      .first<TraceIndexRow>()
+      .catch(() => null);
+  }
   if (kind === "filing-report") {
     if (version !== null) {
       return db.prepare(`SELECT trace_id, r2_key FROM agent_article_traces

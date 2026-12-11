@@ -48,6 +48,9 @@ type Props = {
   articleKey: string;
   version?: string | null;
   accession?: string | null;
+  runId?: string | null;
+  runOptions?: ReadonlyArray<{ runId: string; label: string }>;
+  onSelectRunId?: (runId: string | null) => void;
   title?: string;
   embedded?: boolean;
   onUnauthorized?: () => void;
@@ -216,6 +219,9 @@ export function ArticleTracePanel({
   articleKey,
   version,
   accession,
+  runId = null,
+  runOptions,
+  onSelectRunId,
   title,
   embedded = false,
   onUnauthorized,
@@ -230,8 +236,9 @@ export function ArticleTracePanel({
     const params = new URLSearchParams({ kind, ticker, key: articleKey });
     if (version) params.set("version", version);
     if (accession) params.set("accession", accession);
+    if (runId) params.set("runId", runId);
     return `traces/article?${params.toString()}`;
-  }, [kind, ticker, articleKey, version, accession]);
+  }, [kind, ticker, articleKey, version, accession, runId]);
 
   const activeTab = tabState.key === query ? tabState.value : "timeline";
   const requestKey = `${query}#${refresh}`;
@@ -325,6 +332,31 @@ export function ArticleTracePanel({
           </Button>
         </div>
       </header>
+
+      {runOptions && runOptions.length > 0 && onSelectRunId && (
+        <div className="at-run-switcher" role="group" aria-label="切换运行轨迹">
+          <button
+            type="button"
+            className="at-run-chip"
+            aria-pressed={!runId}
+            onClick={() => onSelectRunId(null)}
+          >
+            当前发布版
+          </button>
+          {runOptions.map(opt => (
+            <button
+              key={opt.runId}
+              type="button"
+              className="at-run-chip"
+              aria-pressed={runId === opt.runId}
+              onClick={() => onSelectRunId(opt.runId)}
+              title={opt.runId}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {current.status === "loading" && (
         <p className="text-sm text-muted-foreground" role="status">正在加载 Agent 分析数据…</p>

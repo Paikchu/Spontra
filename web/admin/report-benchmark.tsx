@@ -53,6 +53,8 @@ export type ReportBenchmarkProps = {
   onSelectVersionId?: (versionId: string) => void;
   compareVersionId?: string;
   onCompareVersionIdChange?: (versionId: string) => void;
+  /** Optional jump handler into Agent 思维链 for a specific runId. */
+  onInspectTrace?: (runId: string) => void;
   /** True when embedded in the right pane of 动态 split view. */
   embedded?: boolean;
 };
@@ -267,6 +269,7 @@ export function ReportBenchmark({
   onSelectVersionId,
   compareVersionId: controlledCompareId,
   onCompareVersionIdChange,
+  onInspectTrace,
   embedded = false,
 }: ReportBenchmarkProps) {
   const [dataset, setDataset] = useState<BenchmarkDataset | null>(() => getLoadedBenchmarkDataset());
@@ -865,6 +868,15 @@ export function ReportBenchmark({
                   <div className="rb-failed-run-head">
                     <span className="ra-badge" data-status="failed">未发布 · 失败运行</span>
                     {activeVersion.failureStage && <span className="ra-badge" data-status="caution">{activeVersion.failureStage}</span>}
+                    {activeVersion.runId && onInspectTrace && (
+                      <button
+                        type="button"
+                        className="fm-button"
+                        onClick={() => onInspectTrace(activeVersion.runId!)}
+                      >
+                        查看思维链
+                      </button>
+                    )}
                     {activeVersion.runId && <code className="rb-failed-run-id ra-mono">{activeVersion.runId}</code>}
                   </div>
                   {activeVersion.failureReason && (
