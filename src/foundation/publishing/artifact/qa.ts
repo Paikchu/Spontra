@@ -54,6 +54,7 @@ export type QaResult = {
   visualVerdict?: unknown;
   visualIdentifiersValid?: boolean;
   invalidVisualIdentifiers?: Array<{ issue: number; block: unknown; viewport: unknown; unknownBlock: boolean; unknownViewport: boolean }>;
+  screenshots?: Array<{ viewport: string; block: string; part: number; mimeType: string; base64: string }>;
 };
 type Measured = { stageWidth: number; blocks: Array<{ id: string; x: number; y: number; width: number; height: number }>; problems: Array<{ block: string; severity: "blocker" | "major" | "minor"; kind: "render" | "interaction"; problem: string }> };
 export type RenderingReviewOptions = {
@@ -63,6 +64,8 @@ export type RenderingReviewOptions = {
   strict?: boolean;
   /** A missing, disabled or unavailable visual provider cannot stand in for a completed visual review. */
   requireVisual?: boolean;
+  /** When true, return sampled rendered screenshots in `QaResult.screenshots` for multimodal repair feedback. */
+  captureScreenshots?: boolean;
 };
 
 const LOAD_MS = 45_000;
@@ -140,6 +143,17 @@ const MEASURE = `(async () => {
     if (!pop || !visible(pop)) push(t, "blocker", "interaction", "the tooltip on \\"" + t.textContent.trim().slice(0, 30) + "\\" does not appear");
     else if (r.right > W + 1 || r.left < -1) push(t, "major", "interaction", "the tooltip on \\"" + t.textContent.trim().slice(0, 30) + "\\" runs outside the stage");
     t.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true })); t.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  });
+  Array.prototype.slice.call(article.querySelectorAll('[data-provenance-trigger]')).slice(0, 4).forEach(function (btn) {
+    btn.click();
+    var pop = document.querySelector('[data-provenance-popover]');
+    var pr = pop && pop.getBoundingClientRect();
+    if (!pop || !visible(pop)) {
+      push(btn, "major", "interaction", "provenance badge \\"" + btn.textContent.trim().slice(0, 20) + "\\" does not open its popover");
+    } else if (pr.right > W + 1 || pr.left < -1 || pr.top < -1) {
+      push(btn, "major", "interaction", "provenance popover runs outside the stage bounds");
+    }
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   });
   Array.prototype.slice.call(article.querySelectorAll("section[data-block]")).forEach(function (sec) {
     var bid = sec.getAttribute("data-block");
@@ -332,5 +346,23 @@ export async function reviewRendering(env: JudgeEnv & { BROWSER?: BrowserWorker 
       if (requireVisual) visualUnavailable = `the required visual review was unavailable: ${qaErrorMessage(error)}`;
     }
   }
-  return { issues, scores, unavailable: visualUnavailable, ...coverage, visualReviewed, ...(visualVerdict !== undefined ? { visualVerdict, visualIdentifiersValid, invalidVisualIdentifiers } : {}), ...(errors.length ? { errors } : {}) };
+  const screenshots = options.captureScreenshots
+    ? images.map((s) => ({
+        viewport: s.viewport,
+        block: s.block,
+        part: s.part,
+        mimeType: s.image.mediaType,
+        base64: s.image.base64.replace(/^data:[^;]+;base64,/, ""),
+      }))
+    : undefined;
+  return {
+    issues,
+    scores,
+    unavailable: visualUnavailable,
+    ...coverage,
+    visualReviewed,
+    ...(visualVerdict !== undefined ? { visualVerdict, visualIdentifiersValid, invalidVisualIdentifiers } : {}),
+    ...(errors.length ? { errors } : {}),
+    ...(screenshots ? { screenshots } : {}),
+  };
 }

@@ -37,7 +37,7 @@ Audit reportCard when supplied: verify overallSignal (core operating direction a
 Audit earningsQuestions: factual premises and accounting basis must match the release. For an erroneous premise, quote the exact question/disclosure, name its id and SEC evidence in sources on its owner block.
 Flag cross-block numerical/narrative contradictions and placeholder/heading-only required blocks.`;
 
-const COMPUTATION_AUDIT_RULES = `Return exactly one computation review for every supplied computation id in this scope (and none for any other id). Evaluate what each computation measures against sources (label, basis, aggregation, period, unit, literal inputs). Currency amounts are base units, shares are individual shares, rates are decimal fractions; compare claimed units/magnitude carefully (e.g. 82 USD vs 82 million USD). Use holds only when supported, differs when it measures something different, unestablished when evidence does not establish the meaning. Any differs or unestablished review requires verdict "fail" and an issue naming that computation id.`;
+const COMPUTATION_AUDIT_RULES = `Return exactly one computation review for every supplied computation id in this scope (and none for any other id). Evaluate what each computation measures against sources (label, basis, aggregation, period, unit, literal inputs). Currency amounts are base units, shares are individual shares, rates are decimal fractions; compare claimed units/magnitude carefully (e.g. 82 USD vs 82 million USD). When a sandbox computation includes codeSnippet (re-executed deterministically against immutable filing inputs), inspect the code expression and verify its semantic meaning, accounting basis, and unit alignment (valueBase vs display unit). Use holds only when supported, differs when it measures something different, unestablished when evidence does not establish the meaning. Any differs or unestablished review requires verdict "fail" and an issue naming that computation id.`;
 
 const OMISSION_AUDIT_RULES = `Use omissions ONLY for specific, objectively material current-filing disclosures with NO equivalent coverage anywhere in the report: newly disclosed going-concern uncertainty, material financing/dilution, guidance revision, accounting change, or a major statement movement in movers with documented economic consequence. Ranking, emphasis preferences, alternate wording, or immaterial items never warrant failure. Each omission needs primary filing entry id, exact verbatim quote from that entry, destination block id, and economic consequence.
 Also check every supplied denialClaims entry (statements asserting the filing lacks or omits a disclosure) against the complete slimmed current-filing corpus; if the filing actually discloses it, emit a fail issue on that block quoting the exact denial claim and citing the disclosing entry id.`;
@@ -142,7 +142,7 @@ export const SEMANTIC_AUDIT_SCHEMA = {
 type AuditAnswer = z.infer<typeof answerSchema>;
 export type FilingAuditState = { copy?: { questions: EarningsQuestion[] }; composer: ComposerState; periodic?: PeriodicState; web?: Record<string, string> };
 type AuditDeps = { expectations?: FilingExpectations; env: AnalysisEnv; snapshot: MaterialSnapshot; runId?: string; required?: readonly string[]; publicResearch?: FrozenCompanyResearch };
-type SemanticComputation = { id: string; label: string; formula: string; inputs: Record<string, number>; inputRefs: string[]; usedBy: string[]; value?: number; unit?: string; impact: ImpactCalculation | null };
+type SemanticComputation = { id: string; label: string; formula: string; inputs: Record<string, number>; inputRefs: string[]; usedBy: string[]; value?: number; unit?: string; codeSnippet?: string; scriptPath?: string; impact: ImpactCalculation | null };
 type SemanticChart = {
   id: string; title: string; refs: string[]; points: unknown;
   compiled: {
@@ -211,7 +211,7 @@ async function prepareAuditBase(
   const computations = [...reachable].sort().flatMap<SemanticComputation>(id => {
     const computed = state.periodic?.computed[id], impact = state.periodic?.impactComputations?.[id];
     const owners = [...usedBy.get(id) ?? []].sort();
-    if (computed) return [{ ...computed, inputRefs: Object.keys(computed.inputs), usedBy: owners, impact: null }];
+    if (computed) return [{ ...computed, inputRefs: Object.keys(computed.inputs), usedBy: owners, ...(computed.codeSnippet ? { codeSnippet: computed.codeSnippet } : {}), ...(computed.scriptPath ? { scriptPath: computed.scriptPath } : {}), impact: null }];
     if (impact) return [{ id, label: `Investment impact ${id}`, formula: Object.values(impact.formulas).join("; "), inputs: {}, inputRefs: [...new Set(impact.provenance?.inputs.map(input => input.sourceId) ?? [])], usedBy: owners, impact }];
     return [];
   });

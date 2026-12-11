@@ -1,3 +1,5 @@
+import { createDoSandboxExecutor, type SandboxRpcStub } from "../../../ai/sandbox/index.ts";
+import { valuationBashRecipe, type ValuationBashStage } from "./bash-recipe.ts";
 import { handPolicy } from "../../../ai/pi/hand-tools.ts";
 import { freezeCompanyResearch } from "../../market/shared/index.ts";
 import { PUBLIC_RESEARCH_GUIDE } from "../../market/shared/index.ts";
@@ -397,7 +399,7 @@ export function priorRequest(state: ValuationState): CalcRequest | null {
   return build(null);
 }
 
-type Loop = { recipeId: string; system: string; allow: string[]; budget: { turns: number; wallMs: number }; tool: "valuation-research" | "valuation" };
+type Loop = { recipeId: string; bashStage?: ValuationBashStage; system: string; allow: string[]; budget: { turns: number; wallMs: number }; tool: "valuation-research" | "valuation" };
 /** What one loop's Pi session is rebuilt from: the loop and the state it started from, packed with its Maps. */
 type ValuationSpec = { loop: Loop; state: string; generation: number | null; runId: string | null };
 
@@ -415,6 +417,46 @@ function loopSettled(recipeId: string): (s: ValuationState) => boolean {
 export async function valuationLoader(spec: ValuationSpec, env: AnalysisEnv): Promise<PiLoaded<ValuationState>> {
   const { loop } = spec;
   const start = unpackState<ValuationState>(spec.state);
+  const store = new ValuationStore(requireDb(env), env);
+  const reserveEligibility = async (state: ValuationState) => {
+    if (spec.generation === null) return true;
+    const ok = await stillEligible(env, state.input.ticker, store, spec.generation);
+    if (!ok) state.cancelled = true;
+    return ok;
+  };
+  if (loop.bashStage && env.SANDBOX) {
+    const operationId = `${spec.runId ?? start.input.ticker}:${loop.recipeId}`;
+    const sandboxName = `valuation:${operationId}`;
+    const stub = env.SANDBOX.get(env.SANDBOX.idFromName(sandboxName)) as unknown as SandboxRpcStub;
+    await stub.configureWebProxy(sandboxName, {
+      operationId,
+      ticker: start.input.ticker,
+      mode: "company",
+      asOf: start.researchAsOf.slice(0, 10),
+      maxSearches: RESEARCH_BUDGET.searches,
+      maxWebReads: RESEARCH_BUDGET.webReads,
+    });
+    const exec = createDoSandboxExecutor(stub);
+    const recipe = valuationBashRecipe({
+      env,
+      startState: start,
+      stage: loop.bashStage,
+      budget: loop.budget,
+      operationId,
+      sandboxId: sandboxName,
+      priorRequest: priorRequest(start),
+      getExecutor: () => exec,
+    });
+    return {
+      recipe: recipe as unknown as Recipe<string, ValuationState, ValuationState>,
+      input: "",
+      providerId: effectiveProviderFor(env, loop.tool),
+      model: modelFor(env, loop.tool),
+      effort: reasoningFor(env, loop.tool),
+      ledger: { kind: loop.tool, ticker: start.input.ticker, ...(spec.runId ? { runId: spec.runId } : {}) },
+      reserve: reserveEligibility,
+    };
+  }
   const contextTools = valuationPublicResearchTools(env,start.publicResearch);
   const tools = [...valuationTools(env).map(tool=>({ ...tool, execute: async (args:unknown,ctx:Parameters<typeof tool.execute>[1])=>{
     if(["finish_research","finish_assumptions","confirm_redteam_resolution","compose_valuation","finish_valuation"].includes(tool.name)){
@@ -425,17 +467,11 @@ export async function valuationLoader(spec: ValuationSpec, env: AnalysisEnv): Pr
   const recipe: Recipe<string, ValuationState, ValuationState> = {
     id: loop.recipeId, budget: loop.budget, resultChars: 64_000, system: () => `${loop.system}\n\n${PUBLIC_RESEARCH_GUIDE}`, open: () => start, tools: () => tools, policy: { allow: [...loop.allow,...contextTools.map(tool=>tool.name)], post:handPolicy(contextTools).post }, settled: loopSettled(loop.recipeId), settle: s => s, nudge: NUDGE,
   };
-  const store = new ValuationStore(requireDb(env), env);
   return {
     recipe, input: "", providerId: effectiveProviderFor(env, loop.tool), model: modelFor(env, loop.tool), effort: reasoningFor(env, loop.tool),
     ledger: { kind: loop.tool, ticker: start.input.ticker, ...(spec.runId ? { runId: spec.runId } : {}) },
     // Switched off or re-requested while the run was working: the loop ends after the round in flight.
-    reserve: async state => {
-      if (spec.generation === null) return true;
-      const ok = await stillEligible(env, state.input.ticker, store, spec.generation);
-      if (!ok) state.cancelled = true;
-      return ok;
-    },
+    reserve: reserveEligibility,
   };
 }
 
@@ -620,6 +656,103 @@ export async function researchValuation({ input, market, now, step, env, mode, g
       publicResearch:state.publicResearch, researchUses:state.publicContextState?.researchUses??[],
       promptSha256: await sha256(JSON.stringify({ method: VALUATION_VERSION, prompts: [RESEARCH_SYSTEM, FINALIZE_RESEARCH_SYSTEM, ASSUME_SYSTEM, REVISE_SYSTEM, COMPOSE_SYSTEM], budget: BUDGET, mode: mode.kind })) };
   };
+  if (env.AGENT_RUNTIME_MODE === "bash" && env.SANDBOX) {
+    const modelOutcome = await runLoop(
+      env,
+      step,
+      state,
+      {
+        recipeId: "valuation-bash-model",
+        bashStage: "model",
+        system: "",
+        allow: ["bash"],
+        budget: { turns: 28, wallMs: 45 * 60_000 },
+        tool: "valuation-research",
+      },
+      `Read /workspace/CONTRACT.md first. Research dimensions and build the deterministic valuation model in /workspace/out/.\n\n${openingResearch(state)}`,
+      generation,
+      fetcher,
+      turns,
+      runId,
+    );
+    researchProgress.collection = modelOutcome;
+    assumptionProgress.configuration = modelOutcome;
+    assumptionProgress.calculation = modelOutcome;
+    if (modelOutcome === "cancelled") return null;
+    if (modelOutcome !== "finished") return finish({ research: modelOutcome, assumptions: modelOutcome, composition: "not_run" });
+
+    state.redTeam = await redTeam(env, step, state, fetcher, runId, "valuation-redteam");
+    if (state.calc && state.redTeam && (state.redTeam.decisiveCounterEvidence || state.redTeam.weakestAssumptions.length > 0)) {
+      const priorCalc = state.calc;
+      const priorCalcHash = await sha256(JSON.stringify(priorCalc.result));
+      const priorSafety = state.dimensions.get("valuationSafety");
+      const priorModelGaps = [...state.modelGaps];
+      const priorAssumptionsDone = state.assumptionsDone;
+      const priorNearTermForecast = state.nearTermForecast ? structuredClone(state.nearTermForecast) : undefined;
+      const initialRedTeam = state.redTeam;
+      state.redTeamResolution = null;
+      const revise = await runLoop(
+        env,
+        step,
+        state,
+        {
+          recipeId: "valuation-bash-revise",
+          bashStage: "revise",
+          system: "",
+          allow: ["bash"],
+          budget: { turns: 12, wallMs: 15 * 60_000 },
+          tool: "valuation",
+        },
+        openingRevise(state, initialRedTeam),
+        generation,
+        fetcher,
+        turns,
+        runId,
+      );
+      assumptionProgress.revision = revise;
+      if (revise === "cancelled") return null;
+      if (!state.calc && !state.insufficient) {
+        state.calc = priorCalc;
+        if (priorSafety) state.dimensions.set("valuationSafety", priorSafety);
+        state.modelGaps = priorModelGaps;
+        state.assumptionsDone = priorAssumptionsDone;
+        if (priorNearTermForecast) state.nearTermForecast = priorNearTermForecast;
+        state.redTeam = initialRedTeam;
+        state.revisedAfterReview = false;
+      } else {
+        if (!state.dimensions.has("valuationSafety") && priorSafety) state.dimensions.set("valuationSafety", priorSafety);
+        const nextCalcHash = state.calc ? await sha256(JSON.stringify(state.calc.result)) : null;
+        const calcChanged = nextCalcHash !== priorCalcHash;
+        state.revisedAfterReview = calcChanged;
+        if (calcChanged && state.calc) {
+          const finalRedTeam = await redTeam(env, step, state, fetcher, runId, "valuation-redteam-final");
+          state.redTeam = finalRedTeam ?? initialRedTeam;
+        } else {
+          state.redTeam = initialRedTeam;
+        }
+      }
+    }
+    const compose = await runLoop(
+      env,
+      step,
+      state,
+      {
+        recipeId: "valuation-bash-compose",
+        bashStage: "compose",
+        system: "",
+        allow: ["bash"],
+        budget: { turns: 8, wallMs: 12 * 60_000 },
+        tool: "valuation",
+      },
+      openingCompose(state),
+      generation,
+      fetcher,
+      turns,
+      runId,
+    );
+    if (compose === "cancelled") return null;
+    return finish({ research: modelOutcome, assumptions: modelOutcome, composition: compose });
+  }
   let research = await runLoop(env, step, state, { recipeId: "valuation-research", system: RESEARCH_SYSTEM, allow: mode.kind === "snapshot" ? ["read_financials", "list_snapshot_sources", "find_snapshot_passages", "read_snapshot_source", "submit_dimension", "finish_research"] : RESEARCH_TOOLS, budget: BUDGET.research, tool: "valuation-research" }, (mode.kind === "snapshot" ? `Historical reconstruction at ${now}. Use only frozen original text and facts provided here, never later outcomes or outside knowledge. The list_snapshot_sources/find_snapshot_passages/read_snapshot_source tools replace live filing and web readers.\n\n` : "") + openingResearch(state), generation, fetcher, turns, runId);
   researchProgress.collection = research;
   if (research === "budget") {

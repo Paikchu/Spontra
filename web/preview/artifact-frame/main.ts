@@ -1,5 +1,5 @@
 import "./frame.css";
-import { ARTIFACT_ATTRIBUTES, ARTIFACT_ELEMENTS, type ArtifactFrameMessage } from "@/src/foundation/publishing/artifact-contract";
+import { ARTIFACT_ATTRIBUTES, ARTIFACT_ELEMENTS, type ArtifactFrameMessage, type DataProvenanceEntry } from "@/src/foundation/publishing/artifact-contract";
 
 /**
  * The artifact frame. The page loads it with sandbox="allow-scripts" and no
@@ -14,6 +14,206 @@ const SVG = new Set(["svg", "g", "path", "rect", "line", "polyline", "polygon", 
 let renderSeq = 0;
 let clickWired = false;
 let resizeObserver: ResizeObserver | null = null;
+let closeProvenancePopover: (() => void) | null = null;
+
+function provenanceBadges(root: Element, provenance: Record<string, DataProvenanceEntry> | undefined, lang: string) {
+  closeProvenancePopover?.();
+  if (!provenance) return;
+  const zh = lang.toLowerCase().startsWith("zh");
+  const sourceOrder = new Map<string, number>();
+  let nextIndex = 1;
+  let activeTrigger: HTMLElement | null = null;
+  let activePopover: HTMLElement | null = null;
+
+  const dismiss = () => {
+    activePopover?.remove();
+    activePopover = null;
+    activeTrigger?.setAttribute("aria-expanded", "false");
+    activeTrigger = null;
+    document.removeEventListener("keydown", onKeyDown);
+    document.removeEventListener("click", onDocClick);
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape") dismiss();
+  };
+  const onDocClick = (e: MouseEvent) => {
+    const target = e.target as Node | null;
+    if (!target) return;
+    if (activePopover?.contains(target) || activeTrigger?.contains(target)) return;
+    dismiss();
+  };
+  closeProvenancePopover = dismiss;
+
+  const addRow = (parent: Element, labelText: string, valueText: string) => {
+    const row = document.createElement("div");
+    row.className = "sp-prov-meta-row";
+    const key = document.createElement("span");
+    key.className = "sp-prov-meta-key";
+    key.textContent = labelText;
+    const val = document.createElement("span");
+    val.className = "sp-prov-meta-val";
+    val.textContent = valueText;
+    row.append(key, val);
+    parent.appendChild(row);
+  };
+
+  const openPopover = (trigger: HTMLElement, entry: DataProvenanceEntry) => {
+    if (activeTrigger === trigger) {
+      dismiss();
+      return;
+    }
+    dismiss();
+
+    const pop = document.createElement("div");
+    pop.className = "sp-prov-popover";
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("data-provenance-popover", "");
+
+    const head = document.createElement("div");
+    head.className = "sp-prov-head";
+    const badge = document.createElement("span");
+    badge.className = "sp-prov-kind";
+    badge.setAttribute("data-origin", entry.origin);
+    badge.textContent = entry.origin === "source"
+      ? (zh ? "SEC 原文引用" : "SEC Source")
+      : (zh ? (entry.verified ? "沙盒计算 · 已验证" : "沙盒计算") : (entry.verified ? "Sandbox Computed · Verified" : "Sandbox Computed"));
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "sp-prov-close";
+    closeBtn.textContent = "×";
+    closeBtn.setAttribute("aria-label", zh ? "关闭数据来源" : "Close data provenance");
+    closeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      dismiss();
+    });
+    head.append(badge, closeBtn);
+    pop.appendChild(head);
+
+    const title = document.createElement("div");
+    title.className = "sp-prov-title";
+    title.textContent = entry.label;
+    pop.appendChild(title);
+
+    if (entry.origin === "source") {
+      if (entry.filingLabel) addRow(pop, zh ? "公告文件" : "Filing", entry.filingLabel);
+      if (entry.statement) addRow(pop, zh ? "所属报表/章节" : "Section", entry.statement);
+      if (entry.period) addRow(pop, zh ? "报告期间" : "Period", entry.period);
+      if (entry.shown) addRow(pop, zh ? "原文数值" : "Reported", `${entry.shown}${entry.unit ? ` (${entry.unit})` : ""}`);
+      if (entry.locator) addRow(pop, zh ? "定位锚点" : "Locator", entry.locator);
+      if (/^https:\/\//.test(entry.url)) {
+        const link = document.createElement("a");
+        link.className = "sp-prov-link";
+        link.href = entry.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = zh ? "查看 SEC 原文 ↗" : "Open SEC Filing ↗";
+        link.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          post({ type: "artifact:link", href: entry.url });
+        });
+        pop.appendChild(link);
+      }
+    } else {
+      addRow(pop, zh ? "计算结果" : "Result", `${entry.value} ${entry.unit}`);
+      const codeLabel = document.createElement("div");
+      codeLabel.className = "sp-prov-sublabel";
+      codeLabel.textContent = zh ? "执行代码片段" : "Executed Formula / Script";
+      const pre = document.createElement("pre");
+      pre.className = "sp-prov-code";
+      const code = document.createElement("code");
+      code.textContent = entry.codeSnippet;
+      pre.appendChild(code);
+      pop.append(codeLabel, pre);
+
+      if (entry.inputs.length) {
+        const inLabel = document.createElement("div");
+        inLabel.className = "sp-prov-sublabel";
+        inLabel.textContent = zh ? "引用原始输入" : "Source Inputs";
+        pop.appendChild(inLabel);
+        const list = document.createElement("div");
+        list.className = "sp-prov-inputs";
+        for (const inp of entry.inputs) {
+          const row = document.createElement("div");
+          row.className = "sp-prov-input-row";
+          const name = document.createElement("span");
+          name.textContent = `${inp.label || inp.ref}${inp.shown ? `: ${inp.shown}` : ""}`;
+          row.appendChild(name);
+          if (inp.url && /^https:\/\//.test(inp.url)) {
+            const a = document.createElement("a");
+            a.className = "sp-prov-inline-link";
+            a.href = inp.url;
+            a.textContent = "SEC ↗";
+            a.addEventListener("click", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              post({ type: "artifact:link", href: inp.url! });
+            });
+            row.appendChild(a);
+          }
+          list.appendChild(row);
+        }
+        pop.appendChild(list);
+      }
+    }
+
+    document.body.appendChild(pop);
+    activePopover = pop;
+    activeTrigger = trigger;
+    trigger.setAttribute("aria-expanded", "true");
+
+    const rect = trigger.getBoundingClientRect();
+    const popRect = pop.getBoundingClientRect();
+    const vw = window.innerWidth || document.documentElement.clientWidth || 390;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 640;
+    const left = Math.min(Math.max(8, rect.left), Math.max(8, vw - popRect.width - 8));
+    const preferTop = rect.bottom + 8 + popRect.height > vh - 8 && rect.top - popRect.height - 8 >= 8;
+    const top = Math.max(8, preferTop ? rect.top - popRect.height - 8 : rect.bottom + 8);
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+
+    setTimeout(() => {
+      document.addEventListener("keydown", onKeyDown);
+      document.addEventListener("click", onDocClick);
+    }, 0);
+  };
+
+  for (const dataEl of [...root.querySelectorAll("data[data-ref]")]) {
+    if (dataEl.nextElementSibling?.hasAttribute("data-provenance-trigger")) continue;
+    const ref = dataEl.getAttribute("data-ref")?.trim() ?? "";
+    const entry = ref ? provenance[ref] : undefined;
+    if (!entry) continue;
+    if (!dataEl.getAttribute("data-origin")) dataEl.setAttribute("data-origin", entry.origin);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sp-prov-badge";
+    btn.setAttribute("data-provenance-trigger", "");
+    btn.setAttribute("data-origin", entry.origin);
+    btn.setAttribute("data-ref", ref);
+    btn.setAttribute("aria-expanded", "false");
+    if (entry.origin === "source") {
+      let num = sourceOrder.get(ref);
+      if (num === undefined) {
+        num = nextIndex++;
+        sourceOrder.set(ref, num);
+      }
+      btn.textContent = String(num);
+      btn.title = zh ? `查看 SEC 原文来源 [${num}]` : `Inspect SEC source [${num}]`;
+      btn.setAttribute("aria-label", btn.title);
+    } else {
+      btn.textContent = "ƒ";
+      btn.title = zh ? "查看沙盒计算代码与原始输入" : "Inspect sandbox computation and inputs";
+      btn.setAttribute("aria-label", btn.title);
+    }
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openPopover(btn, entry);
+    });
+    dataEl.after(btn);
+  }
+}
 
 /** Removes anything the specification does not allow; the server checked the same, so this only guards the sandbox. */
 function sanitize(root: Element) {
@@ -206,7 +406,7 @@ function render(m: Extract<ArtifactFrameMessage, { type: "artifact:render" }>) {
     }
     root.insertBefore(toolbar, root.firstChild);
   }
-  tabs(root); disclosures(root); tooltips(root); carousels(root); tables(root); progress(root);
+  tabs(root); disclosures(root); tooltips(root); provenanceBadges(root, m.provenance, m.lang); carousels(root); tables(root); progress(root);
   if (!clickWired) {
     clickWired = true;
     root.addEventListener("click", e => {

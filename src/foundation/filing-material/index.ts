@@ -9,6 +9,12 @@ export {
   materialSnapshotKey,
   leaseKey,
 } from "./store.ts";
+export {
+  buildSourceProvenance,
+  exportMaterialWorkspaceFiles,
+  type ExportedMaterialWorkspace,
+  type MaterialExportInput,
+} from "./export.ts";
 export type {
   MaterialRef,
   MaterialFiling,

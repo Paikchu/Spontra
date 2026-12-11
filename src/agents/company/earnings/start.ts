@@ -21,7 +21,32 @@ import { profileById, profileFor, type FilingProfile } from "./profiles.ts";
 import type { FilingMode, FilingSpec } from "./recipe.ts";
 import { dueFilings, registerFilings, updateFiling, type FilingRow } from "./store.ts";
 
-export function filingOpening(filing: SecFiling, material: MaterialSnapshot, mode: NonNullable<FilingMode["mode"]>, expectations?: FilingExpectations, flow?:FilingSpec["copyFlow"], quarterBundle?: QuarterBundleSpec | null): string {
+export function filingOpening(filing: SecFiling, material: MaterialSnapshot, mode: NonNullable<FilingMode["mode"]>, expectations?: FilingExpectations, flow?:FilingSpec["copyFlow"], quarterBundle?: QuarterBundleSpec | null, options?: { runtimeMode?: "legacy" | "bash" }): string {
+  if (options?.runtimeMode === "bash") {
+    return JSON.stringify({
+      filing: {
+        ticker: filing.ticker,
+        companyName: filing.companyName,
+        form: filing.form,
+        filingDate: filing.filingDate,
+        reportDate: filing.reportDate,
+        accession: filing.accessionNumber,
+        items: filing.items,
+      },
+      mode,
+      runtime: "bash",
+      workspace: {
+        contract: "/workspace/CONTRACT.md",
+        inDir: "/workspace/in/filing/",
+        manifest: "/workspace/in/filing/manifest.json",
+        facts: "/workspace/in/filing/facts.jsonl",
+        sources: "/workspace/in/filing/sources.json",
+        outDir: "/workspace/out/",
+        preflight: "python3 /workspace/check.py",
+      },
+      first: "Inspect /workspace/CONTRACT.md and /workspace/in/filing/manifest.json via bash, compute metrics with /workspace/out/calc.py -> /workspace/out/computations.json, author HTML blocks with data-origin='source|computed', run python3 /workspace/check.py, then end your turn without tool calls to submit.",
+    });
+  }
   const periodic = profileFor(filing.form)?.id === "periodic";
   const readable = { tool: "read_filing_markdown", view: "readable" };
   return JSON.stringify({ filing: { ticker: filing.ticker, companyName: filing.companyName, form: filing.form,
@@ -55,7 +80,7 @@ export function filingOpening(filing: SecFiling, material: MaterialSnapshot, mod
     ...(mode === "revise" ? { published: "Revise the existing report against this material version. Re-read every source that supports a changed block." } : {}) });
 }
 
-export type StartOptions = { requestedBy: "scheduled" | "manual"; accession?: string; runId?: string } & FilingMode;
+export type StartOptions = { requestedBy: "scheduled" | "manual"; accession?: string; runId?: string; runtimeMode?: "legacy" | "bash" } & FilingMode;
 type SessionStarter = { start: (id: string, kind: string, spec: unknown, opening: string, operationId: string) => Promise<void> };
 
 /**
@@ -173,6 +198,8 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
         ? { mode: "evolve" }
         : { mode: published ? "revise" : "rewrite" };
     const copyFlow = mode.mode === "resume" ? undefined : { releasePeriod: earningsReleasePeriod(filing, material), handoff: await latestEarningsHandoff(env, filing) };
+    const envMode = env.AGENT_RUNTIME_MODE === "bash" ? "bash" : env.AGENT_RUNTIME_MODE === "legacy" ? "legacy" : undefined;
+    const resolvedRuntimeMode = request.runtimeMode ?? envMode;
     const spec: FilingSpec = {
       copyFlow,
       quarterBundle: quarterBundle ?? undefined,
@@ -190,11 +217,12 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
       jobVersion,
       requestedBy: request.requestedBy,
       material: material.ref,
+      ...(resolvedRuntimeMode ? { runtimeMode: resolvedRuntimeMode } : {}),
       ...mode,
     };
     await updateFiling(db, ticker, row.accession, { status: "running", reason: null, runId }, at);
     await new D1SecRepository(db).upsertAnalysisJob({ jobId, ticker, accessionNumber: row.accession, analysisVersion: jobVersion, status: "running", currentStage: "analysis", attempt: 1, requestedBy: request.requestedBy, workflowInstanceId: sessionId, updatedAt: at });
-    await sessions!.start(sessionId, "filing", spec, filingOpening(filing, material, mode.mode ?? "rewrite", expectations, copyFlow, quarterBundle), `${sessionId}:report`);
+    await sessions!.start(sessionId, "filing", spec, filingOpening(filing, material, mode.mode ?? "rewrite", expectations, copyFlow, quarterBundle, { runtimeMode: spec.runtimeMode }), `${sessionId}:report`);
     await db.prepare("DELETE FROM sec_cache WHERE cache_key = ?").bind(requestKey(row.accession)).run();
     result.started.push(row.accession);
   };

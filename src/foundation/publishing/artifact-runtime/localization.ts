@@ -291,6 +291,38 @@ function build(sourceDoc: ArtifactDocument, translations?: ReadonlyMap<string, s
       for (const unit of chartTranslationUnits(chart)) chartMap.set(unit.id, plain(unit.id, unit.text, `${sourceDoc.title} — ${chart.title}`));
       return translations ? localizeArtifactChart(chart, chartMap) : chart;
     }),
+    ...(sourceDoc.dataProvenance
+      ? {
+          dataProvenance: Object.fromEntries(
+            Object.entries(sourceDoc.dataProvenance).map(([key, entry]) => {
+              const label = plain(`prov:${key}:label`, entry.label, sourceDoc.title);
+              if (entry.origin === "source") {
+                return [
+                  key,
+                  {
+                    ...entry,
+                    label,
+                    ...(entry.filingLabel ? { filingLabel: plain(`prov:${key}:filingLabel`, entry.filingLabel, sourceDoc.title) } : {}),
+                    ...(entry.statement ? { statement: plain(`prov:${key}:statement`, entry.statement, sourceDoc.title) } : {}),
+                    ...(entry.period ? { period: plain(`prov:${key}:period`, entry.period, sourceDoc.title) } : {}),
+                  },
+                ];
+              }
+              return [
+                key,
+                {
+                  ...entry,
+                  label,
+                  inputs: entry.inputs.map((inp, idx) => ({
+                    ...inp,
+                    ...(inp.label ? { label: plain(`prov:${key}:in:${idx}:label`, inp.label, sourceDoc.title) } : {}),
+                  })),
+                },
+              ];
+            }),
+          ),
+        }
+      : {}),
   };
   return { document: result, units };
 }

@@ -10,7 +10,7 @@ const isDark = () => !document.documentElement.classList.contains("light");
  * frame to the height it reports, and opens the links it forwards. `data-rendered` tells the visual review the report
  * has drawn.
  */
-export function ArtifactFrame({ artifact, showLanguage = true, hostTitle }: { artifact: Pick<PublishedArtifact, "id" | "hash" | "lang" | "translation" | "title" | "html" | "css">; showLanguage?: boolean; hostTitle?: string }) {
+export function ArtifactFrame({ artifact, showLanguage = true, hostTitle }: { artifact: Pick<PublishedArtifact, "id" | "hash" | "lang" | "translation" | "title" | "html" | "css" | "dataProvenance">; showLanguage?: boolean; hostTitle?: string }) {
   return <>
     {showLanguage && <ArtifactLanguage artifact={artifact} row />}
     <ArtifactDocumentFrame artifact={artifact} hostTitle={hostTitle} />
@@ -18,14 +18,15 @@ export function ArtifactFrame({ artifact, showLanguage = true, hostTitle }: { ar
 }
 
 export function ArtifactDocumentFrame({ artifact, hostTitle, filing, onClose }: {
-  artifact: Pick<PublishedArtifact, "title" | "html" | "css" | "lang" | "hash">;
+  artifact: Pick<PublishedArtifact, "title" | "html" | "css" | "lang" | "hash" | "dataProvenance">;
   hostTitle?: string;
   filing?: Extract<ArtifactFrameMessage, { type: "artifact:render" }>["filing"];
   onClose?: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [initialDark] = useState(isDark);
-  const renderKey = `${artifact.hash}:${artifact.lang}:${hostTitle ?? ""}`;
+  const provenanceCount = artifact.dataProvenance ? Object.keys(artifact.dataProvenance).length : 0;
+  const renderKey = `${artifact.hash}:${artifact.lang}:${hostTitle ?? ""}:${provenanceCount}`;
   const [ready, setReady] = useState(false), [renderedKey, setRenderedKey] = useState<string | null>(null), [height, setHeight] = useState(480);
   const onCloseRef = useRef(onClose);
   const renderKeyRef = useRef(renderKey);
@@ -60,8 +61,9 @@ export function ArtifactDocumentFrame({ artifact, hostTitle, filing, onClose }: 
       lang: artifact.lang,
       hostTitle,
       filing: byline || closeLabel ? { byline, close: closeLabel, ...(notice ? { notice } : {}) } : undefined,
+      ...(artifact.dataProvenance ? { provenance: artifact.dataProvenance } : {}),
     });
-  }, [ready, renderKey, artifact.html, artifact.css, artifact.lang, hostTitle, byline, closeLabel, notice]);
+  }, [ready, renderKey, artifact.html, artifact.css, artifact.lang, artifact.dataProvenance, hostTitle, byline, closeLabel, notice]);
   useEffect(() => {
     const observer = new MutationObserver(() => post({ type: "artifact:theme", dark: isDark() }));
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });

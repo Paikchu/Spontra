@@ -1,3 +1,6 @@
+import { createDoSandboxExecutor, type SandboxRpcStub } from "../../../../ai/sandbox/index.ts";
+import type { Recipe } from "../../../../lib/recipe.ts";
+import { treeBashRecipe } from "./bash-recipe.ts";
 import { effectiveProviderFor, modelFor, reasoningFor } from "../../../../ai/config.ts";
 import { resolveModelTarget } from "../../../../ai/providers/index.ts";
 import type { BusinessTree, BusinessTreeResponse } from "../tree-contract.ts";
@@ -89,6 +92,28 @@ export async function businessTreeFingerprint(env: AnalysisEnv, ticker: string):
 
 /** One business's session, rebuilt from its spec: the library and the web reader come from the env. */
 export async function treeLoader(spec: TreeSpec, env: AnalysisEnv): Promise<PiLoaded<TreeState>> {
+  if (env.AGENT_RUNTIME_MODE === "bash" && env.SANDBOX) {
+    const operationId = `${spec.runId ?? spec.fingerprint.slice(0, 16)}:tree-b${spec.index + 1}`;
+    const sandboxName = `tree:${operationId}`;
+    const stub = env.SANDBOX.get(env.SANDBOX.idFromName(sandboxName)) as unknown as SandboxRpcStub;
+    await stub.configureWebProxy(sandboxName, {
+      operationId,
+      ticker: spec.ticker,
+      mode: "company",
+      maxSearches: TREE_BUDGET.searches,
+      maxWebReads: TREE_BUDGET.reads,
+    });
+    const exec = createDoSandboxExecutor(stub);
+    const bashRecipe = treeBashRecipe({ env, spec, getExecutor: () => exec });
+    return {
+      recipe: bashRecipe as unknown as Recipe<TreeSpec, null, TreeState>,
+      input: spec,
+      providerId: effectiveProviderFor(env, "tree"),
+      model: modelFor(env, "tree"),
+      effort: reasoningFor(env, "tree"),
+      ledger: { kind: "tree", ticker: spec.ticker, ...(spec.runId ? { runId: spec.runId } : {}) },
+    };
+  }
   const ctx: BranchStatic = {
     ticker: spec.ticker, companyName: spec.companyName, periodEnd: spec.periodEnd, businesses: [], filings: spec.filings, search: researchSearch(env),
     modelVersion: spec.modelVersion, fingerprint: spec.fingerprint, now: spec.now, filingLibrary: treeLibrary(env, spec.ticker, spec.filings, { headings: true, pinKey: spec.runId ?? spec.fingerprint }),

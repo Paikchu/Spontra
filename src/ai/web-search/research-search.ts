@@ -1,5 +1,5 @@
 import { aiUsageFromMetrics, recordAiUsage } from "../runs/usage.ts";
-import { type AnalysisEnv } from "../../operations.ts";
+import type { AnalysisEnv } from "../../operations.ts";
 import { DeepSeekWebProvider } from "./deepseek.ts";
 import { DirectPageProvider, type MarkdownConverter } from "./page.ts";
 import { WebSearchService } from "./service.ts";

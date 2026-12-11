@@ -37,6 +37,8 @@ import { artifactHeadGuard, artifactId, isArtifactPublicationConflict, readArtif
 import type { ArtifactDocument } from "../../../foundation/publishing/artifact-contract.ts";
 import type { FilingExpectations } from "./expectations.ts";
 import { filingSemanticAudit } from "./semantic-audit.ts";
+import { createDoSandboxExecutor, type SandboxRpcStub } from "../../../ai/sandbox/index.ts";
+import { createBashPiLoaded } from "./bash-recipe.ts";
 import { shadowResumeEnvironment } from "./shadow-budget.ts";
 import { SHADOW_RESUME_CALLS } from "./shadow-resume.ts";
 import { sha256 } from "../../../lib/sha256.ts";
@@ -48,7 +50,7 @@ export type FilingMode = { mode?: "revise" | "rewrite" | "evolve" } | { mode: "r
 export type FilingReviewerCorrectionReview={sourcePhase?:"semantic";semanticReceiptHash:string}|{sourcePhase:`content:${typeof PERIODIC_BLOCKS[number]}`;contentReceiptHash:string};
 export type FilingReviewerCorrection={sourceOperatorRunId:string;failedStateHash:string;correctionsHash:string;reviewCallsInherited:number}&FilingReviewerCorrectionReview;
 export type FilingOperatorAuthor = {sourceRunId:string;checkpointHash:string;planHash:string;author:{model:"gpt-6.1-sol";effort:"max";runId:string;promptVersion:string};authorUsage:{status:"unavailable";tokens:null;cost:null};reviewerCorrection?:FilingReviewerCorrection};
-export type FilingSpec = { copyFlow?:{releasePeriod:string|null;handoff:EarningsHandoff|null;deadline?:number}; quarterBundle?: QuarterBundleSpec; artifactSubject?: string; targetVersion?: number | null; priorArtifactSubject?: string | null; priorVersion?: number | null; incomingSources?: TopicSourceInput[]; expectations?: FilingExpectations; operatorCompletion?:FilingOperatorAuthor; shadow?: boolean; shadowModel?: string; shadowEffort?: AiEffort; shadowContextExtension?: ShadowContextExtension; publicResearch?: FrozenCompanyResearch; ticker: string; profile: ProfileId; filing: SecFiling; sessionId: string; jobId: string; jobVersion: string; requestedBy: "scheduled" | "manual"; material: MaterialRef } & FilingMode;
+export type FilingSpec = { runtimeMode?: "legacy" | "bash"; copyFlow?:{releasePeriod:string|null;handoff:EarningsHandoff|null;deadline?:number}; quarterBundle?: QuarterBundleSpec; artifactSubject?: string; targetVersion?: number | null; priorArtifactSubject?: string | null; priorVersion?: number | null; incomingSources?: TopicSourceInput[]; expectations?: FilingExpectations; operatorCompletion?:FilingOperatorAuthor; shadow?: boolean; shadowModel?: string; shadowEffort?: AiEffort; shadowContextExtension?: ShadowContextExtension; publicResearch?: FrozenCompanyResearch; ticker: string; profile: ProfileId; filing: SecFiling; sessionId: string; jobId: string; jobVersion: string; requestedBy: "scheduled" | "manual"; material: MaterialRef } & FilingMode;
 /** What a session keeps beside the published document, for the session that revises it and for a recheck. */
 export type FilingWork = { material: MaterialRef; periodic?: PeriodicState; web: Record<string, string>; read: string[] };
 export type FilingState = WebToolState & ResearchContextState & { copy?:{questions:EarningsQuestion[]}; composer: ComposerState; candidates: unknown[]; read?: string[]; web: Record<string, string>; category?: string; periodic?: PeriodicState; noRevision?: { reason: string; checkedSources: string[]; at: string } };
@@ -449,6 +451,50 @@ export async function filingLoader(spec: FilingSpec, env: AnalysisEnv): Promise<
     ...(base?.work?.periodic?.materials ?? []),
   ].map(ref => [`${ref.accession}:${ref.version}`, ref])).values()];
   const priorSnapshots = await Promise.all(priorRefs.filter(ref => ref.accession !== snapshot.ref.accession || ref.version !== snapshot.ref.version).map(ref => readMaterialSnapshot(env, ref)));
+  const useBash = (spec.runtimeMode ?? env.AGENT_RUNTIME_MODE) === "bash" && Boolean(env.SANDBOX);
+  if (useBash) {
+    const sandboxName = `filing:${spec.sessionId}`;
+    const stub = env.SANDBOX!.get(env.SANDBOX!.idFromName(sandboxName)) as unknown as SandboxRpcStub;
+    await stub.configureWebProxy(sandboxName, {
+      operationId: spec.sessionId,
+      ticker: spec.ticker,
+      mode: "company",
+      maxSearches: 8,
+      maxWebReads: 12,
+    });
+    const exec = createDoSandboxExecutor(stub);
+    const shadowReserve = spec.shadow
+      ? async () => {
+          if (env.MODEL_REQUEST_GATE) {
+            try {
+              await env.MODEL_REQUEST_GATE();
+              return true;
+            } catch {
+              return false;
+            }
+          }
+          const reserved = await env.DB!.prepare(
+            `UPDATE sec_cache SET payload=json_set(payload,'$.callsReserved',COALESCE(json_extract(payload,'$.callsReserved'),0)+1)
+             WHERE cache_key=? AND COALESCE(json_extract(payload,'$.callsReserved'),0)<COALESCE(json_extract(payload,'$.maxCalls'),140)
+             RETURNING cache_key`,
+          )
+            .bind(`research-shadow:${spec.sessionId}`)
+            .first();
+          return Boolean(reserved);
+        }
+      : undefined;
+    return createBashPiLoaded({
+      env,
+      spec,
+      profile,
+      snapshot,
+      publicationBases,
+      priorSnapshots,
+      baseDocument: base?.document ?? null,
+      getExecutor: () => exec,
+      shadowReserve,
+    });
+  }
   return {
     recipe: filingRecipe(env, spec, profile, snapshot, base, resumed, priorSnapshots), input: spec, effort: spec.shadow ? spec.shadowEffort ?? reasoningFor(env, "filing") : reasoningFor(env, "filing"), model: spec.shadow ? spec.shadowModel ?? modelFor(env, "filing") : modelFor(env, "filing"), ...(spec.shadow ? {} : { providerId: effectiveProviderFor(env, "filing") }), ledger: { kind: "filing", ticker: spec.ticker, runId: spec.sessionId },
     ...(spec.shadow ? { strictBudget: true as const, reserve: async () => {

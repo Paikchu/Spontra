@@ -1,3 +1,5 @@
+import { createDoSandboxExecutor, type SandboxRpcStub } from "../../../ai/sandbox/index.ts";
+import { publicResearchBashRecipe } from "./bash-recipe.ts";
 import { researchSearch } from "../../../ai/web-search/research-search.ts";
 import { publicSourceRevision } from "./evidence.ts";
 import { z } from "zod";
@@ -211,6 +213,39 @@ export function createPublicResearchLoader(strategies: MarketResearchStrategies)
       }
     }
     const budget = strategy.webBudget?.(run) ?? { searches: 5, webReads: 10 };
+    if (env.AGENT_RUNTIME_MODE === "bash" && env.SANDBOX) {
+      const sandboxName = `public-research:${run.runId}:${spec.stage}`;
+      const stub = env.SANDBOX.get(env.SANDBOX.idFromName(sandboxName)) as unknown as SandboxRpcStub;
+      await stub.configureWebProxy(sandboxName, {
+        operationId: `${run.runId}:${spec.stage}`,
+        mode: "market",
+        asOf: run.asOf,
+        allowedDomains: run.allowedDomains,
+        maxSearches: budget.searches,
+        maxWebReads: budget.webReads,
+      });
+      const exec = createDoSandboxExecutor(stub);
+      const bashRecipe = publicResearchBashRecipe({
+        env,
+        spec,
+        strategy,
+        sources,
+        getExecutor: () => exec,
+      });
+      return {
+        recipe: bashRecipe as unknown as Recipe<PublicResearchSessionSpec, State, State>,
+        input: spec,
+        strictBudget: true,
+        providerId: run.providerId ?? effectiveProviderFor(env, run.type),
+        model: run.model,
+        effort: run.effort,
+        ledger: { kind: "public-research", runId: run.runId },
+        reserve: async () => {
+          const row = await env.DB!.prepare("UPDATE public_research_runs SET calls_reserved=calls_reserved+1,updated_at=? WHERE run_id=? AND state='running' AND calls_reserved<max_calls RETURNING calls_reserved").bind(now(), run.runId).first();
+          return !!row;
+        },
+      };
+    }
     const web = research ? webTools<State>({ env, ticker: run.reportId, now: run.startedAt, periodEnd: run.asOf.slice(0, 10), budget, register: (state, p, publishedAt) => {
       const id = p.passageId;
       state.raw[id] = { id, uri: p.url, title: p.title, text: p.text, publishedAt: publishedAt ? dayStamp(publishedAt) : null, revision: "content-pending", locator: p.path.join(" / ") };

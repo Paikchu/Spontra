@@ -1,4 +1,4 @@
-import type { ArtifactResearchContext } from "../artifact-contract.ts";
+import type { ArtifactResearchContext, DataProvenanceEntry } from "../artifact-contract.ts";
 import { ARTIFACT_SCHEMA, ARTIFACT_SLOTS, type ArtifactBlock, type ArtifactChart, type ArtifactDocument, type ArtifactIssue, type ArtifactKind } from "../artifact-contract.ts";
 import { nodeText, parseHtml, serializeHtml, type HtmlNode } from "../artifact-runtime/html.ts";
 
@@ -17,6 +17,7 @@ export type ComposerState = {
   blocks: ArtifactBlock[];
   charts: Record<string, ArtifactChart>;
   sources: Record<string, { title: string; url: string | null; kind: "sec" | "web" | "data" }>;
+  dataProvenance?: Record<string, DataProvenanceEntry>;
   /** Open issues by block. */
   open: Record<string, TrackedIssue[]>;
   /** Ladder positions by `${phase}:${block}`. */
@@ -51,6 +52,7 @@ export function toDocument(state: ComposerState, version: number): ArtifactDocum
     schema: ARTIFACT_SCHEMA, kind: state.artifact.kind, ticker: state.artifact.ticker, subject: state.artifact.subject, version,
     lang: state.artifact.lang, title: state.artifact.title, blocks: state.blocks, charts: Object.values(state.charts),
     sources: Object.entries(state.sources).map(([id, s]) => ({ id, ...s })),
+    ...(state.dataProvenance && Object.keys(state.dataProvenance).length ? { dataProvenance: state.dataProvenance } : {}),
   };
 }
 

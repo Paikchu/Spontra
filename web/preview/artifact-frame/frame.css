@@ -153,3 +153,37 @@ th[data-sort][aria-sort="descending"]::after { content: " ↓"; }
 [data-slot="tabs-content"][hidden], [data-slot="accordion-content"][hidden], [data-slot="collapsible-content"][hidden] { display: none; }
 [data-artifact-popup] { position: fixed; z-index: 10; max-width: min(320px, calc(100vw - 24px)); padding: 8px 10px; border-radius: 8px; background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); font-size: 13px; line-height: 1.5; pointer-events: none; }
 [data-slot="progress"] > [data-artifact-progress] { position: absolute; inset: 0 auto 0 0; background: var(--foreground); border-radius: inherit; }
+
+/* Dual-track data provenance badges and popover */
+article[data-artifact] button.sp-prov-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  vertical-align: super; margin-left: 2px; padding: 0 4px; min-width: 15px; height: 15px;
+  border-radius: 999px; border: 1px solid var(--border); background: var(--fill);
+  color: var(--muted-foreground); font: 600 10px/1 var(--sans); font-variant-numeric: tabular-nums;
+  cursor: pointer; text-align: center;
+}
+article[data-artifact] button.sp-prov-badge[data-origin="computed"] {
+  background: var(--brand-soft); color: var(--brand); border-color: var(--brand);
+}
+article[data-artifact] button.sp-prov-badge:hover {
+  color: var(--foreground); border-color: var(--foreground);
+}
+[data-provenance-popover].sp-prov-popover {
+  position: fixed; z-index: 20; width: min(360px, calc(100vw - 16px)); max-height: min(72vh, 440px); overflow-y: auto;
+  padding: 12px 14px; border-radius: var(--radius); background: var(--popover); color: var(--popover-foreground);
+  border: 1px solid var(--border); font-size: 12.5px; line-height: 1.45;
+}
+.sp-prov-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.sp-prov-kind { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--fill); color: var(--muted-foreground); }
+.sp-prov-kind[data-origin="computed"] { background: var(--gain-soft); color: var(--up); }
+.sp-prov-close { width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); font-size: 16px; line-height: 1; cursor: pointer; text-align: center; }
+.sp-prov-title { font-weight: 600; font-size: 13.5px; color: var(--foreground); margin-bottom: 8px; }
+.sp-prov-meta-row { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border-top: 1px solid var(--hairline); }
+.sp-prov-meta-key { color: var(--muted-foreground); flex-shrink: 0; }
+.sp-prov-meta-val { color: var(--foreground); text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sp-prov-link { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; padding: 5px 9px; border-radius: 7px; background: var(--fill); border: 1px solid var(--border); color: var(--foreground); font-size: 12px; font-weight: 500; text-decoration: none; }
+.sp-prov-sublabel { margin: 8px 0 4px; font-size: 11px; font-weight: 600; color: var(--muted-foreground); text-transform: uppercase; letter-spacing: 0.03em; }
+.sp-prov-code { margin: 0; padding: 8px 10px; border-radius: 7px; background: var(--fill); border: 1px solid var(--hairline); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; overflow-x: auto; color: var(--foreground); }
+.sp-prov-inputs { display: flex; flex-direction: column; gap: 4px; }
+.sp-prov-input-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px; border-radius: 6px; background: var(--fill); font-size: 11.5px; }
+.sp-prov-inline-link { color: var(--brand); font-weight: 500; text-decoration: none; flex-shrink: 0; }

@@ -38,7 +38,7 @@ export const ARTIFACT_VOID_ELEMENTS = ["br", "hr"] as const;
 export const ARTIFACT_ATTRIBUTES: Record<string, readonly string[]> = {
   "*": ["class", "data-slot", "data-pattern", "data-orientation", "data-side", "data-align", "lang", "title"],
   a: ["href", "data-source"],
-  data: ["value", "data-ref", "data-unit"],
+  data: ["value", "data-ref", "data-unit", "data-origin"],
   blockquote: ["data-source"],
   cite: ["data-source"],
   figure: ["data-chart", "data-aspect"],
@@ -145,6 +145,46 @@ export type ArtifactResearchContext = {
   gaps: Array<{ kind: "macro" | "industry" | "capital-flow"; industryId: string | null; reason: string }>;
 };
 
+/** Dual-track data provenance record for every `<data>` figure in a report. */
+export type DataProvenanceSourceEntry = {
+  origin: "source";
+  ref: string;
+  label: string;
+  filingLabel?: string;
+  statement?: string | null;
+  period?: string | null;
+  shown?: string;
+  unit?: string | null;
+  valueBase?: number | null;
+  url: string;
+  locator?: string | null;
+};
+
+export type DataProvenanceComputedInput = {
+  ref: string;
+  label?: string;
+  shown?: string;
+  statement?: string | null;
+  period?: string | null;
+  url?: string | null;
+  valueBase?: number | null;
+  unit?: string | null;
+};
+
+export type DataProvenanceComputedEntry = {
+  origin: "computed";
+  ref: string;
+  label: string;
+  value: number;
+  unit: string;
+  codeSnippet: string;
+  scriptPath?: string;
+  verified: boolean;
+  inputs: DataProvenanceComputedInput[];
+};
+
+export type DataProvenanceEntry = DataProvenanceSourceEntry | DataProvenanceComputedEntry;
+
 export type ArtifactDocument = {
   researchContext?: ArtifactResearchContext;
   schema: typeof ARTIFACT_SCHEMA;
@@ -158,6 +198,8 @@ export type ArtifactDocument = {
   charts: ArtifactChart[];
   /** Sources the blocks cite: id, label and, for a public source, its URL. */
   sources: Array<{ id: string; title: string; url: string | null; kind: "sec" | "web" | "data" }>;
+  /** Keyed by `<data data-ref="...">`: origin metadata (`source` SEC reference or `computed` sandbox code). */
+  dataProvenance?: Record<string, DataProvenanceEntry>;
 };
 
 export type ArtifactTranslation =
@@ -187,6 +229,7 @@ export type PublishedArtifact = {
   publishedAt: string;
   /** Blocks the harness settled with the conservative version or the safe layout; they are rewritten on the next trigger. */
   degraded: string[];
+  dataProvenance?: Record<string, DataProvenanceEntry>;
 };
 
 export type PublishedArtifactVersionSummary = {
@@ -215,7 +258,7 @@ export type ArtifactIssue = {
 export type ArtifactFrameMessage =
   | { type: "artifact:ready" }
   | { type: "artifact:ping" }
-  | { type: "artifact:render"; html: string; css: string; dark: boolean; lang: string; hostTitle?: string; filing?: { byline: string; close: string; notice?: string } }
+  | { type: "artifact:render"; html: string; css: string; dark: boolean; lang: string; hostTitle?: string; filing?: { byline: string; close: string; notice?: string }; provenance?: Record<string, DataProvenanceEntry> }
   | { type: "artifact:theme"; dark: boolean }
   | { type: "artifact:rendered"; height: number }
   | { type: "artifact:size"; height: number }

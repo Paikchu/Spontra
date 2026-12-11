@@ -96,10 +96,16 @@ export type BlockContext = {
   sourceLabel?(id: string): string | undefined;
   /** Charts compiled in this run, by id. */
   charts: ReadonlySet<string>;
+  /** When true, every `<data>` element must declare `data-origin="source" | "computed"`. */
+  requireDataOrigin?: boolean;
+  /** Checks whether a computed `data-ref` is backed by a verified computation record. */
+  isComputedRef?(ref: string): boolean;
 };
 
 /** A figure or quote the block makes, for the harness to check against the cited source's text. */
-export type BlockClaim = { kind: "figure"; ref: string; value: number; shown: string } | { kind: "quote"; source: string; text: string };
+export type BlockClaim =
+  | { kind: "figure"; ref: string; value: number; shown: string; origin?: "source" | "computed" }
+  | { kind: "quote"; source: string; text: string };
 export type BlockCheck = { html: string; classes: string[]; sources: string[]; claims: BlockClaim[]; errors: string[]; text: string; title: string };
 
 const ELEMENTS = new Set<string>(ARTIFACT_ELEMENTS);
@@ -224,11 +230,22 @@ export function checkBlock(source: string, ctx: BlockContext): BlockCheck {
       }
       if (tag === "data") {
         const raw = attr(node, "value"), ref = attr(node, "data-ref");
+        const originRaw = attr(node, "data-origin")?.trim();
         const value = raw === undefined ? NaN : numericValue(raw);
+        if (originRaw !== undefined && originRaw !== "source" && originRaw !== "computed") {
+          errors.push(`<data data-origin="${originRaw}">: data-origin must be "source" or "computed"`);
+        } else if (ctx.requireDataOrigin && !originRaw) {
+          errors.push(`<data value="${raw ?? ""}"> needs data-origin="source" or "computed"`);
+        }
+        const origin = originRaw === "source" || originRaw === "computed" ? originRaw : undefined;
         if (!Number.isFinite(value)) errors.push(`<data> needs a numeric value="…"`);
         else if (!ref) errors.push(`<data value="${raw}"> needs data-ref naming the figure or source it was read from`);
-        else if (ctx.sourceUrl(ref) === undefined) errors.push(`<data data-ref="${ref}">: no such source in this run`);
-        else { sources.add(ref); claims.push({ kind: "figure", ref, value, shown: nodeText(node.children).trim() }); }
+        else if (origin === "computed") {
+          const valid = ctx.isComputedRef ? ctx.isComputedRef(ref) : ctx.sourceUrl(ref) !== undefined;
+          if (!valid) errors.push(`<data data-ref="${ref}" data-origin="computed">: no verified computation record found`);
+          else claims.push({ kind: "figure", ref, value, shown: nodeText(node.children).trim(), origin });
+        } else if (ctx.sourceUrl(ref) === undefined) errors.push(`<data data-ref="${ref}">: no such source in this run`);
+        else { sources.add(ref); claims.push({ kind: "figure", ref, value, shown: nodeText(node.children).trim(), ...(origin ? { origin } : {}) }); }
       }
       if (tag === "blockquote") {
         const ref = attr(node, "data-source");

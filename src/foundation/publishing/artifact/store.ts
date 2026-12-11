@@ -351,7 +351,18 @@ export async function localizedEdition(env: ArtifactStoreEnv, id: string, stored
         const translation: NonNullable<PublishedArtifact["translation"]> = translated?.status === "ready"
           ? { locale: "zh-CN", status: "ready" }
           : { locale: "zh-CN", status: translated?.status ?? "pending", completed: translated?.completed ?? 0, total: translated?.total ?? 0 };
-        return { ...toPublished(id, edition, publishedAt), sourceHash: original.sourceHash, filingImpact: original.filingImpact, filingImpactState: original.filingImpactState, researchContext: original.researchContext, researchFreshness: original.researchFreshness, translation };
+        return {
+          ...toPublished(id, edition, publishedAt),
+          sourceHash: original.sourceHash,
+          filingImpact: original.filingImpact,
+          filingImpactState: original.filingImpactState,
+          researchContext: original.researchContext,
+          researchFreshness: original.researchFreshness,
+          ...(edition.document.dataProvenance || original.dataProvenance
+            ? { dataProvenance: edition.document.dataProvenance ?? original.dataProvenance }
+            : {}),
+          translation,
+        };
       }
     }
   }
@@ -389,6 +400,7 @@ const toPublished = (id: string, s: Stored, at: string): PublishedArtifact => ({
   title: s.document.kind === "filing-report" ? s.document.blocks.find(b => b.id === "summary")?.title ?? s.document.title : s.document.title,
   html: s.html, css: s.css, hash: s.hash, publishedAt: at, degraded: s.degraded,
   lang: isLocale(s.document.lang) ? s.document.lang : "en", translation: null,
+  ...(s.document.dataProvenance ? { dataProvenance: s.document.dataProvenance } : {}),
 });
 
 /** Records one check's result against a version, for the admin's record of how each block was settled. */
