@@ -68,6 +68,12 @@ export const AI_TOOLS = {
   "capital-flow": { label: "资金面研判", reasoning: "high", model: "reasoning" },
   /** Per-user brokerage portfolio risk diagnosis (user/portfolio-risk). */
   "portfolio-risk": { label: "仓位风控诊断", reasoning: "high", model: "reasoning" },
+  /** Per-user homepage Dots conversation agent (user/chat, defaults to OpenRouter Muse when configured, else DeepSeek). */
+  "user-chat": { label: "主页对话 Agent", reasoning: "medium", model: "reasoning" },
+  /** Pre-flight financial-domain guard for user-chat (defaults to OpenRouter / Muse). */
+  "user-chat-guard": { label: "主页金融领域 Guard", reasoning: "minimal", model: "analysis" },
+  /** Event-driven proactive portfolio & research briefing generator (defaults to OpenRouter Muse when configured, else DeepSeek). */
+  "user-briefing": { label: "主动仓位与研报简报", reasoning: "medium", model: "reasoning" },
 } as const satisfies Record<string, { label: string; reasoning: ReasoningEffort; model: "analysis" | "reasoning" | "review" | "vision" }>;
 export type AiTool = keyof typeof AI_TOOLS;
 export const AI_TOOL_NAMES = Object.keys(AI_TOOLS) as AiTool[];
@@ -123,13 +129,31 @@ function defaultVisionTarget(env: ModelEnv): { provider: ResolvedProviderConfig;
   };
 }
 
-/** The default provider for a tool (`vision` picks a vision-capable provider; `review` prefers OpenAI). */
+/** The default provider for a tool (`vision` picks a vision-capable provider; `review` prefers OpenAI;
+ * `user-chat`/`user-chat-guard`/`user-briefing` prefer a configured OpenRouter Muse provider, else DeepSeek official). */
 export function defaultProviderFor(env: ModelEnv, tool: AiTool): ResolvedProviderConfig {
   if (AI_TOOLS[tool].model === "vision") return defaultVisionTarget(env).provider;
   if (AI_TOOLS[tool].model === "review") {
     const { providers } = resolveProviders(env);
     const openAi = providers.find((p) => p.id === "openai" || isOfficialOpenAiUrl(p.baseUrl));
     if (openAi) return openAi;
+  }
+  if (tool === "user-chat" || tool === "user-briefing" || tool === "user-chat-guard") {
+    const { providers } = resolveProviders(env);
+    const openrouterMuse =
+      providers.find((p) => p.protocol === "openrouter" && p.hasKey && (/muse/i.test(p.modelName) || /muse/i.test(p.name))) ??
+      providers.find((p) => p.protocol === "openrouter" && (/muse/i.test(p.modelName) || /muse/i.test(p.name)));
+    if (openrouterMuse) return openrouterMuse;
+    if (tool === "user-chat-guard") {
+      const openrouterAny =
+        providers.find((p) => p.protocol === "openrouter" && p.hasKey) ??
+        providers.find((p) => p.protocol === "openrouter");
+      if (openrouterAny) return openrouterAny;
+    }
+    const deepseek =
+      providers.find((p) => p.protocol === "deepseek" && p.hasKey) ??
+      providers.find((p) => p.protocol === "deepseek");
+    if (deepseek) return deepseek;
   }
   return activeProvider(env);
 }

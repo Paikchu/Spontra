@@ -94,28 +94,20 @@
       { "queue": "spontra-pipeline-dlq", "max_batch_size": 10, "max_batch_timeout": 30, "max_concurrency": 1, "max_retries": 3 }
     ]
   },
-  // The stage: one StageAgent per reader conversation, an Agents SDK Agent and so a
-  // SQLite-backed Durable Object. A class migration cannot be rolled back; the class is never renamed or deleted, and
-  // turning the stage off is the feature switch, not a revert.
-  "containers": [
-    {
-      "class_name": "SpontraSandbox",
-      "image": "docker.io/library/python:3.12",
-      "instance_type": "basic",
-      "max_instances": 20
-    }
-  ],
+  // TaskRunner + UserAgent SQLite-backed Durable Objects. Migrations are strictly append-only.
   "durable_objects": {
     "bindings": [
       { "name": "TASK_RUNS", "class_name": "TaskRunner" },
-      { "name": "SANDBOX", "class_name": "SpontraSandbox" }
+      { "name": "USER_AGENTS", "class_name": "UserAgent" }
     ]
   },
   "migrations": [
     { "tag": "stage-v1", "new_sqlite_classes": ["StageAgent"] },
     { "tag": "runs-v1", "new_sqlite_classes": ["TaskRunner"] },
     { "tag": "stage-v2", "deleted_classes": ["StageAgent"] },
-    { "tag": "sandbox-v1", "new_sqlite_classes": ["SpontraSandbox"] }
+    { "tag": "sandbox-v1", "new_sqlite_classes": ["SpontraSandbox"] },
+    { "tag": "sandbox-v2", "deleted_classes": ["SpontraSandbox"] },
+    { "tag": "user-agent-v1", "new_sqlite_classes": ["UserAgent"] }
   ],
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   // The only schedule: SEC filing discovery, because EDGAR pushes nothing. Everything a

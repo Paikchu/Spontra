@@ -14,6 +14,7 @@ import { createAdminSession } from "./api/admin/auth.ts";
  * Wrangler points `main` at. Every model run is a `TaskRunner` (durable-runs/), one Durable Object per run.
  */
 export { TaskRunner } from "./ai/durable-runs/runner.ts";
+export { UserAgent } from "./agents/user/chat/durable-agent.ts";
 
 /**
  * Isolated Linux container sandbox bound to a Durable Object for single-tool `bash` agent execution.

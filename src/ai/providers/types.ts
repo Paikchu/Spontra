@@ -2,7 +2,6 @@ import type { Model } from "@earendil-works/pi-ai";
 import type { ChatCompletionCreateParamsStreaming, ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { AI_EFFORTS, type AiEffort } from "../models.ts";
 
-export const MAX_CUSTOM_PROVIDERS = 3;
 export const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 export const MODEL_ID_PATTERN = /^[A-Za-z0-9._:/-]{1,128}$/;
 
@@ -23,7 +22,11 @@ export const OPENAI_BASE_URL = "https://api.openai.com/v1";
 export const DEEPSEEK_SUGGESTED_MODELS = ["deepseek-flash", "deepseek-v4-pro"] as const;
 export const DEEPSEEK_VISION_MODEL = "deepseek-flash";
 export const OPENROUTER_DEFAULT_MODEL = "inclusionai/ling-3.2-flash";
+export const OPENROUTER_GUARD_DEFAULT_MODEL = "meta/muse-ember-1.1:free";
 export const OPENROUTER_SUGGESTED_MODELS = [
+  "meta/muse-ember-1.1:free",
+  "meta/muse-ember",
+  "meta/muse-spark-1.1",
   "inclusionai/ling-3.2-flash",
   "inclusionai/ling-3.2-flash:free",
 ] as const;

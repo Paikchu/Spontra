@@ -1,5 +1,5 @@
 /**
- * The admin's model settings: up to 3 user-defined custom LLM providers (name, baseUrl, key, modelName,
+ * The admin's model settings: unlimited user-defined custom LLM providers (name, baseUrl, key, modelName,
  * pre-fetched supported reasoning efforts), active default provider, and per-tool model + effort overrides.
  */
 import { AI_MODELS, AI_EFFORTS, type AiModel, type AiEffort } from "../../../ai/models.ts";
@@ -105,7 +105,7 @@ export type AiPlatformModel = {
 };
 
 export type AiModelSettings = {
-  maxProviders: number;
+  maxProviders: number | null;
   activeProvider: string;
   providers: AiProviderView[];
   modelOptions: AiModelOption[];

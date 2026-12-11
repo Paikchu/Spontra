@@ -31,6 +31,15 @@ export async function handlePipelineQueue(batch: MessageBatch<unknown>, env: Ana
     try {
       const result = await routeEvents(env, events);
       console.log(JSON.stringify({ event: "pipeline-route", ...result }));
+      try {
+        const { dispatchPipelineEventsToUserAgents } = await import("../agents/user/chat/index.ts");
+        const fanout = await dispatchPipelineEventsToUserAgents(env, events);
+        if (fanout.dispatched > 0) {
+          console.log(JSON.stringify({ event: "user-agent-research-fanout", ...fanout }));
+        }
+      } catch (fanoutError) {
+        console.error(JSON.stringify({ event: "user-agent-research-fanout", error: errorText(fanoutError) }));
+      }
       batch.ackAll();
     } catch (error) {
       console.error(JSON.stringify({ event: "pipeline-route", error: errorText(error) }));

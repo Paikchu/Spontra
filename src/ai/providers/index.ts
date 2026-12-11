@@ -314,12 +314,18 @@ export function buildChatCompletionRequest(
   const effectiveEffort = supportsReasoning ? input.effort : null;
 
   if (target.thinkingProtocol === "openrouter") {
+    const canDisable = target.supportedEfforts.includes("off");
+    const wireEffort = !supportsReasoning
+      ? null
+      : effectiveEffort === null || effectiveEffort === "off"
+        ? canDisable
+          ? "none"
+          : (target.supportedEfforts[0] ?? null)
+        : effectiveEffort;
     return {
       model: input.model,
       messages: input.messages,
-      ...(supportsReasoning
-        ? { reasoning: { effort: effectiveEffort === null || effectiveEffort === "off" ? "none" : effectiveEffort } }
-        : {}),
+      ...(wireEffort ? { reasoning: { effort: wireEffort } } : {}),
       ...(target.providerRouting ? { provider: target.providerRouting } : {}),
       max_tokens: input.maxTokens,
       stream: true,

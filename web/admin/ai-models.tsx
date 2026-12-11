@@ -79,7 +79,7 @@ function blankAddForm(): ProviderFormState {
 
 export type AiModelsTab = "providers" | "tools";
 
-/** Custom LLM providers (up to 3), automatic model reasoning capability discovery, and per-tool assignments. */
+/** Custom LLM providers (unlimited), automatic model reasoning capability discovery, and per-tool assignments. */
 export function AiModels({
   onUnauthorized,
   onAuthenticated,
@@ -361,9 +361,9 @@ export function AiModels({
     }
   }
 
-  const maxProviders = data?.maxProviders ?? 3;
+  const maxProviders = data?.maxProviders ?? null;
   const providerCount = data?.providers.length ?? 0;
-  const canAddProvider = providerCount < maxProviders;
+  const canAddProvider = maxProviders === null || providerCount < maxProviders;
   const editingProvider =
     providerForm.mode === "edit" ? data?.providers.find((p) => p.id === providerForm.provider) : undefined;
 
@@ -512,7 +512,9 @@ export function AiModels({
   return (
     <section className="flex min-w-0 flex-col gap-3" role="tabpanel" aria-label="模型供应商配置">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs tabular-nums text-muted-foreground">{data && `已配置 ${providerCount} / ${maxProviders}`}</div>
+        <div className="text-xs tabular-nums text-muted-foreground">
+          {data && (maxProviders === null ? `已配置 ${providerCount} 个供应商` : `已配置 ${providerCount} / ${maxProviders}`)}
+        </div>
         <div className="flex items-center gap-2">
           <Button
             type="button"

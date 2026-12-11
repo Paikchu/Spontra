@@ -58,6 +58,8 @@ export type PortfolioCronRefreshResult = {
   accountsCount?: number;
   positionsCount?: number;
   partialFailuresCount?: number;
+  payloadHash?: string;
+  syncedAt?: string;
   error?: string;
 };
 
@@ -650,6 +652,8 @@ export async function refreshPortfolioCacheIfDue(
       accountsCount: outcome.payload.accounts.length,
       positionsCount: outcome.payload.snapshot?.positions.length ?? 0,
       partialFailuresCount: outcome.payload.partialFailures.length,
+      payloadHash: outcome.payloadHash,
+      syncedAt: outcome.syncedAt,
       ...(outcome.lastSyncError ? { error: outcome.lastSyncError } : {}),
     };
   } catch (error) {

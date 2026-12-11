@@ -17,6 +17,7 @@ export type InterfaceReadEnv = AnalysisReadEnv & Partial<ArtifactStoreEnv> & {
   DEEPSEEK_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
   OPENAI_API_KEY?: string;
+  USER_AGENTS?: import("../agents/user/chat/index.ts").UserAgentNamespace;
 };
 
 export type SiteEnv = InterfaceReadEnv & {

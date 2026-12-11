@@ -13,7 +13,6 @@ import { AI_TOOL_NAMES, AI_TOOLS, defaultModelFor, defaultProviderFor, defaultRe
 import { listEndpoints } from "../../ai/pi/endpoints.ts";
 import {
   DEEPSEEK_VISION_MODEL,
-  MAX_CUSTOM_PROVIDERS,
   activateStoredProvider,
   catalogReasoningProfile,
   catalogSupportsVision,
@@ -286,7 +285,7 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
 
   const updated = new Map((stamps?.results ?? []).map((row) => [row.name, row.updated_at]));
   return {
-    maxProviders: MAX_CUSTOM_PROVIDERS,
+    maxProviders: null,
     activeProvider: activeProviderId,
     providers,
     modelOptions,
@@ -456,7 +455,6 @@ async function saveProvider(request: Request, env: AnalysisEnv, now: number): Pr
 
   const nowIso = new Date(now).toISOString();
   const storedList = await ensureStoredSeeded(env.DB!, env, nowIso);
-  const enabledList = storedList.filter((row) => row.enabled !== false);
   const existingIds = new Set(storedList.map((row) => row.providerId));
 
   const requestedId = typeof body.provider === "string" && body.provider.trim() ? body.provider.trim() : null;
@@ -464,10 +462,6 @@ async function saveProvider(request: Request, env: AnalysisEnv, now: number): Pr
     return json({ error: "供应商 ID 格式无效。" }, 400);
   }
   const existing = requestedId ? storedList.find((row) => row.providerId === requestedId) : undefined;
-  const isEditingEnabled = Boolean(existing && existing.enabled !== false);
-  if (!isEditingEnabled && enabledList.length >= MAX_CUSTOM_PROVIDERS) {
-    return json({ error: `最多支持配置 ${MAX_CUSTOM_PROVIDERS} 个底层模型供应商，请先删除或编辑已有供应商。` }, 400);
-  }
 
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (name.length < 1 || name.length > 48) {

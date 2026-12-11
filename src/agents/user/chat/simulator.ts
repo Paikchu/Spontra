@@ -1,0 +1,463 @@
+import {
+  computeExposureBreakdown,
+  computeMarginBuffer,
+  computeStressTests,
+  normalizeSymbolTicker,
+  type MarginBufferStatus,
+  type PortfolioPosition,
+  type PortfolioRiskSnapshot,
+} from "../portfolio-risk/index.ts";
+import type {
+  RebalanceActionInput,
+  RebalanceMetricsSnapshot,
+  RebalanceSimulationResult,
+  RebalanceStressComparison,
+  RebalanceTickerWeightDelta,
+  UserRiskGuardrail,
+  UserRiskGuardrailInput,
+  UserRiskGuardrailKind,
+  UserRiskGuardrailUnit,
+} from "./contract.ts";
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function defaultUnitForKind(kind: UserRiskGuardrailKind): UserRiskGuardrailUnit {
+  switch (kind) {
+    case "min_margin_excess":
+      return "usd";
+    case "price_below":
+    case "price_above":
+      return "price";
+    default:
+      return "pct";
+  }
+}
+
+export function defaultGuardrailLabel(input: UserRiskGuardrailInput): string {
+  const ticker = input.ticker ? normalizeSymbolTicker(input.ticker) : "";
+  switch (input.kind) {
+    case "max_single_weight":
+      return ticker ? `${ticker} 单票仓位上限 ≤ ${input.threshold}%` : `单票仓位上限 ≤ ${input.threshold}%`;
+    case "max_underlying_weight":
+      return ticker ? `${ticker} 底层聚合敞口上限 ≤ ${input.threshold}%` : `单底层聚合敞口上限 ≤ ${input.threshold}%`;
+    case "min_cash_pct":
+      return `现金比例下限 ≥ ${input.threshold}%`;
+    case "min_margin_excess":
+      return `保证金安全缓冲 ≥ $${Math.round(input.threshold).toLocaleString("en-US")}`;
+    case "max_option_notional_pct":
+      return `期权名义杠杆占比 ≤ ${input.threshold}%`;
+    case "price_below":
+      return `${ticker || "标的"} 跌破警戒价 $${input.threshold}`;
+    case "price_above":
+      return `${ticker || "标的"} 突破目标价 $${input.threshold}`;
+  }
+}
+
+export function normalizeGuardrailInput(
+  raw: UserRiskGuardrailInput,
+  nowIso: string,
+  existingRuleId?: string,
+): UserRiskGuardrail {
+  const ticker = raw.ticker ? normalizeSymbolTicker(raw.ticker) || null : null;
+  const threshold = Number.isFinite(raw.threshold) ? round2(raw.threshold) : 0;
+  const unit = raw.unit ?? defaultUnitForKind(raw.kind);
+  const label = raw.label?.trim() || defaultGuardrailLabel({ ...raw, ticker, threshold, unit });
+  return {
+    ruleId: existingRuleId || raw.ruleId?.trim() || `gr_${crypto.randomUUID().slice(0, 12)}`,
+    kind: raw.kind,
+    ticker,
+    label,
+    threshold,
+    unit,
+    enabled: raw.enabled !== false,
+    lastState: "ok",
+    lastObservedValue: null,
+    lastTriggeredAt: null,
+    updatedAt: nowIso,
+  };
+}
+
+function toMetricsSnapshot(
+  exposure: PortfolioRiskSnapshot["exposure"],
+  margin: MarginBufferStatus | null,
+): RebalanceMetricsSnapshot {
+  return {
+    netEquity: round2(exposure.netEquity),
+    grossExposure: round2(exposure.grossExposure),
+    netExposure: round2(exposure.netExposure),
+    cashTotal: round2(exposure.cashTotal),
+    cashWeightPct: round2(exposure.cashWeightPct),
+    top1WeightPct: round2(exposure.top1WeightPct),
+    top5WeightPct: round2(exposure.top5WeightPct),
+    hhi: round2(exposure.hhi),
+    optionNotional: round2(exposure.optionNotional),
+    leverageRatio: round2(margin?.leverageRatio ?? exposure.factorExposures.gross_leverage_ratio ?? 1),
+    excessLiquidity: margin ? round2(margin.excessLiquidity) : null,
+    marginStatus: margin?.status ?? null,
+  };
+}
+
+function clonePosition(pos: PortfolioPosition): PortfolioPosition {
+  return {
+    ...pos,
+    optionDetails: pos.optionDetails ? { ...pos.optionDetails } : null,
+    researchLink: pos.researchLink ? { ...pos.researchLink } : null,
+  };
+}
+
+function scalePosition(pos: PortfolioPosition, factor: number): number {
+  const prevValue = pos.estimatedBaseMarketValue;
+  const clamped = Math.max(0, factor);
+  pos.quantity = round2(pos.quantity * clamped);
+  pos.marketValue = round2(pos.marketValue * clamped);
+  pos.estimatedBaseMarketValue = round2(prevValue * clamped);
+  if (pos.optionDetails) {
+    pos.optionDetails.notionalValue = round2(pos.optionDetails.notionalValue * clamped);
+  }
+  return round2(pos.estimatedBaseMarketValue - prevValue);
+}
+
+/**
+ * Deterministically simulates one or more proposed position adjustments against a live
+ * `PortfolioRiskSnapshot`, recalculating exposure, concentration, margin buffer, and all 4 stress scenarios.
+ */
+export function simulatePortfolioRebalance(
+  snapshot: PortfolioRiskSnapshot,
+  actions: readonly RebalanceActionInput[],
+): RebalanceSimulationResult {
+  const netEquity = snapshot.exposure.netEquity;
+  const denom = Math.max(Math.abs(netEquity), 1);
+  const positions = snapshot.positions.map(clonePosition);
+  let cashTotal = snapshot.exposure.cashTotal;
+  let marginDebt = snapshot.margin?.marginDebt ?? 0;
+  const hasMarginAccount = snapshot.margin ? snapshot.margin.basis !== "cash_only" : false;
+  const appliedSummary: string[] = [];
+
+  const beforeWeightByTicker = new Map<string, number>();
+  for (const u of snapshot.exposure.underlyingExposures) {
+    beforeWeightByTicker.set(u.ticker, u.weightPct);
+  }
+
+  const deltaAmountByTicker = new Map<string, number>();
+
+  for (const action of actions) {
+    const ticker = normalizeSymbolTicker(action.ticker);
+    if (!ticker) continue;
+
+    const matched = action.positionId
+      ? positions.filter((p) => p.positionId === action.positionId)
+      : positions.filter(
+          (p) =>
+            !p.cashEquivalent &&
+            (p.ticker === ticker || p.optionDetails?.underlyingTicker === ticker),
+        );
+
+    let totalDeltaBase = 0;
+
+    if (action.action === "close_position") {
+      for (const pos of matched) {
+        totalDeltaBase += scalePosition(pos, 0);
+      }
+      appliedSummary.push(`平仓 ${ticker}（释放/变动 ${round2(-totalDeltaBase)} ${snapshot.baseCurrency}）`);
+    } else if (action.action === "trim_pct") {
+      const pct = Math.min(100, Math.max(0, action.value));
+      const factor = 1 - pct / 100;
+      for (const pos of matched) {
+        totalDeltaBase += scalePosition(pos, factor);
+      }
+      appliedSummary.push(`减仓 ${ticker} ${round2(pct)}%（变动 ${round2(totalDeltaBase)} ${snapshot.baseCurrency}）`);
+    } else if (action.action === "add_pct") {
+      const pct = Math.min(500, Math.max(0, action.value));
+      const factor = 1 + pct / 100;
+      for (const pos of matched) {
+        totalDeltaBase += scalePosition(pos, factor);
+      }
+      appliedSummary.push(`加仓 ${ticker} +${round2(pct)}%（变动 +${round2(totalDeltaBase)} ${snapshot.baseCurrency}）`);
+    } else if (action.action === "set_target_weight_pct") {
+      const targetPct = Math.min(100, Math.max(0, action.value));
+      const targetValue = (targetPct / 100) * denom;
+      const currentValue = matched.reduce((sum, p) => sum + p.estimatedBaseMarketValue, 0);
+      if (matched.length > 0 && Math.abs(currentValue) > 1e-6) {
+        const factor = targetValue / Math.abs(currentValue);
+        for (const pos of matched) {
+          totalDeltaBase += scalePosition(pos, factor);
+        }
+      } else if (targetValue > 0) {
+        const synthetic: PortfolioPosition = {
+          positionId: `sim_${ticker}_${positions.length}`,
+          accountId: "simulated",
+          accountName: "Simulated Rebalance",
+          brokerageName: "Simulated",
+          ticker,
+          displaySymbol: ticker,
+          description: `${ticker} (模拟新增)`,
+          assetType: "equity",
+          quantity: 1,
+          price: targetValue,
+          costBasis: targetValue,
+          marketValue: targetValue,
+          estimatedBaseMarketValue: round2(targetValue),
+          unrealizedPnl: 0,
+          unrealizedPnlPct: 0,
+          weightPct: round2(targetPct),
+          currency: snapshot.baseCurrency,
+          fxRateToBase: 1,
+          sector: null,
+          beta: 1.05,
+          cashEquivalent: false,
+          optionDetails: null,
+          researchLink: null,
+        };
+        positions.push(synthetic);
+        totalDeltaBase = round2(targetValue);
+      }
+      appliedSummary.push(`将 ${ticker} 目标权重调整至 ${round2(targetPct)}%`);
+    } else if (action.action === "delta_amount") {
+      const delta = round2(action.value);
+      const currentValue = matched.reduce((sum, p) => sum + p.estimatedBaseMarketValue, 0);
+      if (matched.length > 0 && Math.abs(currentValue) > 1e-6) {
+        const nextTotal = Math.max(0, currentValue + delta);
+        const factor = nextTotal / currentValue;
+        for (const pos of matched) {
+          totalDeltaBase += scalePosition(pos, factor);
+        }
+      } else if (delta > 0) {
+        positions.push({
+          positionId: `sim_${ticker}_${positions.length}`,
+          accountId: "simulated",
+          accountName: "Simulated Rebalance",
+          brokerageName: "Simulated",
+          ticker,
+          displaySymbol: ticker,
+          description: `${ticker} (模拟新增)`,
+          assetType: "equity",
+          quantity: 1,
+          price: delta,
+          costBasis: delta,
+          marketValue: delta,
+          estimatedBaseMarketValue: delta,
+          unrealizedPnl: 0,
+          unrealizedPnlPct: 0,
+          weightPct: round2((delta / denom) * 100),
+          currency: snapshot.baseCurrency,
+          fxRateToBase: 1,
+          sector: null,
+          beta: 1.05,
+          cashEquivalent: false,
+          optionDetails: null,
+          researchLink: null,
+        });
+        totalDeltaBase = delta;
+      }
+      appliedSummary.push(
+        `${delta >= 0 ? "增持" : "减持"} ${ticker} ${delta >= 0 ? "+" : ""}${round2(delta)} ${snapshot.baseCurrency}`,
+      );
+    }
+
+    // Buying reduces cash (or increases margin debt if cash goes negative); selling pays down margin debt first then adds cash.
+    if (totalDeltaBase < 0) {
+      let proceeds = Math.abs(totalDeltaBase);
+      if (marginDebt > 0) {
+        const debtPaydown = Math.min(marginDebt, proceeds);
+        marginDebt = round2(marginDebt - debtPaydown);
+        proceeds = round2(proceeds - debtPaydown);
+      }
+      cashTotal = round2(cashTotal + proceeds);
+    } else if (totalDeltaBase > 0) {
+      if (cashTotal >= totalDeltaBase) {
+        cashTotal = round2(cashTotal - totalDeltaBase);
+      } else {
+        const shortfall = round2(totalDeltaBase - Math.max(0, cashTotal));
+        cashTotal = round2(Math.min(0, cashTotal));
+        marginDebt = round2(marginDebt + shortfall);
+      }
+    }
+
+    deltaAmountByTicker.set(ticker, round2((deltaAmountByTicker.get(ticker) ?? 0) + totalDeltaBase));
+  }
+
+  const remainingPositions = positions.filter(
+    (p) => Math.abs(p.estimatedBaseMarketValue) > 0.01 || Math.abs(p.quantity) > 1e-6,
+  );
+  for (const pos of remainingPositions) {
+    pos.weightPct = round2((Math.abs(pos.estimatedBaseMarketValue) / denom) * 100);
+  }
+
+  const afterExposure = computeExposureBreakdown({
+    positions: remainingPositions,
+    netEquity,
+    cashTotal,
+    baseCurrency: snapshot.baseCurrency,
+  });
+  const afterMargin = computeMarginBuffer({
+    positions: remainingPositions,
+    netEquity,
+    marginDebt,
+    buyingPower: snapshot.margin?.buyingPower ?? null,
+    hasMarginAccount: hasMarginAccount || marginDebt > 0,
+  });
+  const afterStress = computeStressTests({
+    positions: remainingPositions,
+    exposure: afterExposure,
+    margin: afterMargin,
+  });
+
+  const beforeStressMap = new Map(snapshot.stressTests.map((s) => [s.scenarioId, s]));
+  const stressComparison: RebalanceStressComparison[] = afterStress.map((afterItem) => {
+    const beforeItem = beforeStressMap.get(afterItem.scenarioId);
+    const beforePnl = beforeItem?.estimatedPnl ?? 0;
+    return {
+      scenarioId: afterItem.scenarioId,
+      label: afterItem.label,
+      beforeDrawdownPct: round2(beforeItem?.estimatedDrawdownPct ?? 0),
+      afterDrawdownPct: round2(afterItem.estimatedDrawdownPct),
+      beforePnl: round2(beforePnl),
+      afterPnl: round2(afterItem.estimatedPnl),
+      deltaPnl: round2(afterItem.estimatedPnl - beforePnl),
+    };
+  });
+
+  const afterWeightByTicker = new Map<string, number>();
+  for (const u of afterExposure.underlyingExposures) {
+    afterWeightByTicker.set(u.ticker, u.weightPct);
+  }
+  const touchedTickers = [...deltaAmountByTicker.keys()];
+  const tickerDeltas: RebalanceTickerWeightDelta[] = touchedTickers.map((ticker) => ({
+    ticker,
+    beforeWeightPct: round2(beforeWeightByTicker.get(ticker) ?? 0),
+    afterWeightPct: round2(afterWeightByTicker.get(ticker) ?? 0),
+    deltaAmountBase: round2(deltaAmountByTicker.get(ticker) ?? 0),
+  }));
+
+  return {
+    baseCurrency: snapshot.baseCurrency,
+    actions: [...actions],
+    appliedSummary,
+    tickerDeltas,
+    before: toMetricsSnapshot(snapshot.exposure, snapshot.margin),
+    after: toMetricsSnapshot(afterExposure, afterMargin),
+    stressComparison,
+  };
+}
+
+export type GuardrailEvaluationResult = {
+  ruleId: string;
+  previousState: "ok" | "breached";
+  nextState: "ok" | "breached";
+  newlyBreached: boolean;
+  observedValue: number | null;
+  detail: string;
+};
+
+/**
+ * Deterministically evaluates all enabled user risk guardrails against the current portfolio snapshot.
+ * Zero LLM cost — runs on every portfolio sync and guardrail update.
+ */
+export function evaluateRiskGuardrails(
+  snapshot: PortfolioRiskSnapshot | null,
+  guardrails: readonly UserRiskGuardrail[],
+): GuardrailEvaluationResult[] {
+  const results: GuardrailEvaluationResult[] = [];
+  if (!snapshot) return results;
+
+  const equityByTicker = new Map<string, { weightPct: number; price: number | null }>();
+  for (const pos of snapshot.positions) {
+    if (pos.cashEquivalent) continue;
+    const prev = equityByTicker.get(pos.ticker) ?? { weightPct: 0, price: pos.price };
+    prev.weightPct = round2(prev.weightPct + pos.weightPct);
+    if (pos.assetType === "equity" && pos.price !== null) prev.price = pos.price;
+    equityByTicker.set(pos.ticker, prev);
+  }
+
+  const underlyingByTicker = new Map(snapshot.exposure.underlyingExposures.map((u) => [u.ticker, u]));
+
+  for (const rule of guardrails) {
+    if (!rule.enabled) continue;
+    let observed: number | null = null;
+    let breached = false;
+    let detail = "";
+
+    switch (rule.kind) {
+      case "max_single_weight": {
+        if (rule.ticker) {
+          observed = equityByTicker.get(rule.ticker)?.weightPct ?? 0;
+          breached = observed > rule.threshold;
+          detail = `${rule.ticker} 当前仓位 ${observed}%（上限 ${rule.threshold}%）`;
+        } else {
+          observed = round2(snapshot.exposure.top1WeightPct);
+          const topTicker = snapshot.exposure.underlyingExposures[0]?.ticker ?? "最大持仓";
+          breached = observed > rule.threshold;
+          detail = `最大单票 ${topTicker} 占比 ${observed}%（上限 ${rule.threshold}%）`;
+        }
+        break;
+      }
+      case "max_underlying_weight": {
+        if (rule.ticker) {
+          observed = round2(underlyingByTicker.get(rule.ticker)?.weightPct ?? 0);
+          breached = observed > rule.threshold;
+          detail = `${rule.ticker} 底层聚合占比 ${observed}%（上限 ${rule.threshold}%）`;
+        } else {
+          observed = round2(snapshot.exposure.top1WeightPct);
+          breached = observed > rule.threshold;
+          detail = `单底层最大聚合占比 ${observed}%（上限 ${rule.threshold}%）`;
+        }
+        break;
+      }
+      case "min_cash_pct": {
+        observed = round2(snapshot.exposure.cashWeightPct);
+        breached = observed < rule.threshold;
+        detail = `现金占比 ${observed}%（下限 ${rule.threshold}%）`;
+        break;
+      }
+      case "min_margin_excess": {
+        observed = snapshot.margin ? round2(snapshot.margin.excessLiquidity) : null;
+        breached = observed !== null && observed < rule.threshold;
+        detail =
+          observed !== null
+            ? `保证金安全缓冲 $${Math.round(observed).toLocaleString("en-US")}（下限 $${Math.round(rule.threshold).toLocaleString("en-US")}）`
+            : "暂无保证金数据";
+        break;
+      }
+      case "max_option_notional_pct": {
+        observed = round2(snapshot.exposure.factorExposures.option_notional_pct ?? 0);
+        breached = observed > rule.threshold;
+        detail = `期权名义杠杆占比 ${observed}%（上限 ${rule.threshold}%）`;
+        break;
+      }
+      case "price_below": {
+        const info = rule.ticker ? equityByTicker.get(rule.ticker) : undefined;
+        observed = info?.price !== undefined && info.price !== null ? round2(info.price) : null;
+        breached = observed !== null && observed <= rule.threshold;
+        detail =
+          observed !== null
+            ? `${rule.ticker} 当前参考价 $${observed}（跌破红线 $${rule.threshold}）`
+            : `${rule.ticker ?? "标的"} 暂无最新参考价`;
+        break;
+      }
+      case "price_above": {
+        const info = rule.ticker ? equityByTicker.get(rule.ticker) : undefined;
+        observed = info?.price !== undefined && info.price !== null ? round2(info.price) : null;
+        breached = observed !== null && observed >= rule.threshold;
+        detail =
+          observed !== null
+            ? `${rule.ticker} 当前参考价 $${observed}（突破目标价 $${rule.threshold}）`
+            : `${rule.ticker ?? "标的"} 暂无最新参考价`;
+        break;
+      }
+    }
+
+    const nextState: "ok" | "breached" = breached ? "breached" : "ok";
+    results.push({
+      ruleId: rule.ruleId,
+      previousState: rule.lastState,
+      nextState,
+      newlyBreached: rule.lastState !== "breached" && nextState === "breached",
+      observedValue: observed,
+      detail,
+    });
+  }
+
+  return results;
+}

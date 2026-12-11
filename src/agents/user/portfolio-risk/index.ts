@@ -2,6 +2,12 @@ export { portfolioRiskAgentManifest } from "./manifest.ts";
 export { PORTFOLIO_CACHE_SCHEMA_VERSION, PORTFOLIO_RISK_ISOLATION } from "./contract.ts";
 export type * from "./contract.ts";
 export {
+  computeExposureBreakdown,
+  computeMarginBuffer,
+  computeStressTests,
+  normalizeSymbolTicker,
+} from "./engine.ts";
+export {
   assertPortfolioOwnerAccess,
   computePortfolioDashboardEtag,
   diagnoseLivePortfolio,

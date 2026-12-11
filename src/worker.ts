@@ -210,7 +210,20 @@ const worker = {
       catch (error) { console.error(JSON.stringify({ event: "capital-flow-telemetry", error: error instanceof Error ? error.message : String(error) })); }
       try { console.log(JSON.stringify({ event: "macro-telemetry", ...await refreshMacroTelemetryAndSchedule(env) })); }
       catch (error) { console.error(JSON.stringify({ event: "macro-telemetry", error: error instanceof Error ? error.message : String(error) })); }
-      try { console.log(JSON.stringify({ event: "portfolio-cache", ...await refreshPortfolioCacheIfDue(env) })); }
+      try {
+        const portfolioResult = await refreshPortfolioCacheIfDue(env);
+        console.log(JSON.stringify({ event: "portfolio-cache", ...portfolioResult }));
+        if (portfolioResult.status === "refreshed" && portfolioResult.payloadHash && portfolioResult.syncedAt) {
+          const { dispatchPortfolioSyncEvent } = await import("./agents/user/chat/index.ts");
+          const fanout = await dispatchPortfolioSyncEvent(env, {
+            payloadHash: portfolioResult.payloadHash,
+            syncedAt: portfolioResult.syncedAt,
+          });
+          if (fanout.dispatched > 0) {
+            console.log(JSON.stringify({ event: "user-agent-portfolio-sync", ...fanout }));
+          }
+        }
+      }
       catch (error) { console.error(JSON.stringify({ event: "portfolio-cache", error: error instanceof Error ? error.message : String(error) })); }
       // Filings just discovered go out now rather than at the next invocation.
       await flushOutbox(env).catch((error: unknown) => console.error(JSON.stringify({ event: "pipeline-outbox", error: error instanceof Error ? error.message : String(error) })));

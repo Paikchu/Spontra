@@ -154,6 +154,8 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
     idFromName(name: string): DurableObjectId;
     get(id: DurableObjectId): unknown;
   };
+  /** Per-user persistent financial companion Durable Object namespace (`UserAgent`). */
+  USER_AGENTS?: import("./agents/user/chat/index.ts").UserAgentNamespace;
   /** Gradual rollout switch for single-tool bash agent runtime (`"legacy"` | `"bash"`). */
   AGENT_RUNTIME_MODE?: string;
   /** Which deployment is running; task versions only ever move forward to a newer one. */
