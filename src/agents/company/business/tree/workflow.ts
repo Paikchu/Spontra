@@ -1,6 +1,3 @@
-import { createDoSandboxExecutor, type SandboxRpcStub } from "../../../../ai/sandbox/index.ts";
-import type { Recipe } from "../../../../lib/recipe.ts";
-import { treeBashRecipe } from "./bash-recipe.ts";
 import { effectiveProviderFor, modelFor, reasoningFor } from "../../../../ai/config.ts";
 import { resolveModelTarget } from "../../../../ai/providers/index.ts";
 import type { BusinessTree, BusinessTreeResponse } from "../tree-contract.ts";
@@ -13,7 +10,6 @@ import { featureTickersFor } from "../../../../foundation/financials/data/compan
 import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
 import { SecModelOutputError } from "../../../../ai/model-stream.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../../operations.ts";
-import type { PiLoaded } from "../../../../ai/pi/host.ts";
 import { sessionRunner, type SessionRunner } from "../../../../ai/pi/runs.ts";
 import { auxCallsFromUsageRows, buildArticleTrace, saveArticleTrace, type AiUsageTraceRow } from "../../../../ai/runs/article-trace.ts";
 import type { TracePromptContext, TraceStep } from "../../../../ai/runs/article-trace-contract.ts";
@@ -27,12 +23,12 @@ import { AiRunStore } from "../../../../ai/runs/store.ts";
 import {
   runBusinessTree,
   TREE_BUDGET,
-  treeRecipe,
   type BranchStatic,
   type TreeBusiness,
   type TreeSpec,
   type TreeState,
 } from "./agent.ts";
+export { treePiLoader } from "./pi-pipeline.ts";
 import { treeLibrary } from "./source.ts";
 import { publicationOutboxStatements } from "../../../../foundation/publishing/publication/publish.ts";
 import { TICKER_PATTERN } from "../../../../foundation/financials/runtime/policy.ts";
@@ -88,43 +84,6 @@ async function readInput(env: AnalysisEnv, ticker: string) {
 /** The business list a run would break down now; null when the company has nothing to break down yet. */
 export async function businessTreeFingerprint(env: AnalysisEnv, ticker: string): Promise<string | null> {
   return (await readInput(env, ticker)).fingerprint;
-}
-
-/** One business's session, rebuilt from its spec: the library and the web reader come from the env. */
-export async function treeLoader(spec: TreeSpec, env: AnalysisEnv): Promise<PiLoaded<TreeState>> {
-  if (env.AGENT_RUNTIME_MODE === "bash" && env.SANDBOX) {
-    const operationId = `${spec.runId ?? spec.fingerprint.slice(0, 16)}:tree-b${spec.index + 1}`;
-    const sandboxName = `tree:${operationId}`;
-    const stub = env.SANDBOX.get(env.SANDBOX.idFromName(sandboxName)) as unknown as SandboxRpcStub;
-    await stub.configureWebProxy(sandboxName, {
-      operationId,
-      ticker: spec.ticker,
-      mode: "company",
-      maxSearches: TREE_BUDGET.searches,
-      maxWebReads: TREE_BUDGET.reads,
-    });
-    const exec = createDoSandboxExecutor(stub);
-    const bashRecipe = treeBashRecipe({ env, spec, getExecutor: () => exec });
-    return {
-      recipe: bashRecipe as unknown as Recipe<TreeSpec, null, TreeState>,
-      input: spec,
-      providerId: effectiveProviderFor(env, "tree"),
-      model: modelFor(env, "tree"),
-      effort: reasoningFor(env, "tree"),
-      ledger: { kind: "tree", ticker: spec.ticker, ...(spec.runId ? { runId: spec.runId } : {}) },
-    };
-  }
-  const ctx: BranchStatic = {
-    ticker: spec.ticker, companyName: spec.companyName, periodEnd: spec.periodEnd, businesses: [], filings: spec.filings, search: researchSearch(env),
-    modelVersion: spec.modelVersion, fingerprint: spec.fingerprint, now: spec.now, filingLibrary: treeLibrary(env, spec.ticker, spec.filings, { headings: true, pinKey: spec.runId ?? spec.fingerprint }),
-    // The reviews run after the session, in the run itself.
-    model: { judge: async () => { throw new Error("business tree: no review inside a session"); } },
-    run: async () => { throw new Error("business tree: no nested session"); },
-    stage: (_name, work) => work(), scope: { scope: `spontra:business-tree:${spec.ticker}`, maxAgeMs: 7 * 24 * 60 * 60_000 },
-    business: spec.business, index: spec.index, others: spec.others, single: spec.single,
-  };
-  return { recipe: treeRecipe(spec, ctx), input: spec, providerId: effectiveProviderFor(env, "tree"), model: modelFor(env, "tree"), effort: reasoningFor(env, "tree"),
-    ledger: { kind: "tree", ticker: spec.ticker, ...(spec.runId ? { runId: spec.runId } : {}) } };
 }
 
 export async function executeBusinessTreeWorkflow(params: BusinessTreeParams, step: WorkflowStepLike, env: AnalysisEnv, fetcher: typeof fetch = fetch, runId?: string) {

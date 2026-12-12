@@ -31,8 +31,10 @@ export function materialEdgarReader(userAgent: string, options: GatewayOptions =
 }
 
 export class SecHttpError extends Error {
-  constructor(readonly status: number) {
+  readonly status: number;
+  constructor(status: number) {
     super(status === 403 || status === 429 ? "SEC_ACCESS_PAUSED" : "SEC_SOURCE_UNAVAILABLE");
+    this.status = status;
   }
 }
 

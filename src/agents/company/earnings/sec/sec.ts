@@ -86,7 +86,7 @@ export type SecFilingSummary = {
   source: "claude" | "deepseek" | "openrouter" | "filing" | "error" | "external";
   /** Written by the filing path's Pi session; such a summary carries the whole report and supersedes any earlier analysis. */
   generatedBy?: "pi" | "operator";
-  generation?: import("../recipe.ts").FilingOperatorAuthor;
+  generation?: import("../filing-spec.ts").FilingOperatorAuthor;
   generatedAt: string;
   error?: string;
 };

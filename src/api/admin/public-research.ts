@@ -14,10 +14,10 @@ import { MACRO_RESEARCH_STRATEGY } from "../../agents/market/macro/index.ts";
 import { INDUSTRY_RESEARCH_STRATEGY } from "../../agents/market/industry/index.ts";
 import { readPublicResearch, readPublicResearchDraft, reviewPublicResearch, publishPublicResearch, withdrawPublicResearch, restorePublicResearch, listPublicResearch, invalidatePublicResearchEvent, revisePublicResearchDraft, completeStoppedIndustryDraft } from "../../agents/market/shared/store.ts";
 import { publicResearchCheckpoint, publicResearchStageSchema, readPublicResearchCheckpoint } from "../../agents/market/shared/checkpoint.ts";
-import type { StoredPiSession } from "../../ai/pi/host.ts";
+import type { EndedPiSession } from "../../ai/pi/runtime.ts";
 
 type RunRow={run_id:string;report_id:string;input_fingerprint:string;state:string;params_json:string;result_version:string|null;error:string|null;calls_reserved:number;max_calls:number;max_tokens:number;created_at:string;updated_at:string};
-type Binding={create(options:{id:string;params:unknown}):Promise<unknown>;get(id:string):Promise<{status():Promise<unknown>;report():Promise<unknown>;terminate():Promise<void>}>;readPublicResearchSession(id:string,stage:string):Promise<{runId:string;status:"terminated";session:StoredPiSession}|null>};
+type Binding={create(options:{id:string;params:unknown}):Promise<unknown>;get(id:string):Promise<{status():Promise<unknown>;report():Promise<unknown>;terminate():Promise<void>}>;readPublicResearchSession(id:string,stage:string):Promise<{runId:string;status:"terminated";session:EndedPiSession}|null>};
 const binding=(env:AnalysisEnv)=>(withRuns(env) as AnalysisEnv & {PUBLIC_RESEARCH_WORKFLOW?:Binding}).PUBLIC_RESEARCH_WORKFLOW;
 const reviewSchema=z.object({mode:z.enum(["human","automatic"]).default("human"),reviewer:z.string().min(3),reviewedAt:z.string().datetime({offset:true}),authorRunId:z.string(),claimChecks:z.array(z.object({claimId:z.string(),supported:z.boolean(),notes:z.string().min(1)})),conclusion:z.enum(["approved","rejected"]),notes:z.string().min(1)});
 const stable=(v:unknown):string=>JSON.stringify(v,(_k,x)=>x&&typeof x==="object"&&!Array.isArray(x)?Object.fromEntries(Object.entries(x).sort(([a],[b])=>a.localeCompare(b))):x);

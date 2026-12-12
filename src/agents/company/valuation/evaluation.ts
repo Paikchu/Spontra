@@ -11,7 +11,7 @@ import { D1CacheStore } from "../../../foundation/storage/sec-cache.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { WorkflowStepLike } from "../../../lib/workflow-core.ts";
 import type { ValuationInput } from "./input.ts";
-import type { FrozenResearchSource, ValuationState } from "./tools.ts";
+import type { FrozenResearchSource, ValuationState } from "./state.ts";
 import { researchValuation } from "./workflow.ts";
 
 export function evaluationStatus(result: NonNullable<Awaited<ReturnType<typeof researchValuation>>>): "succeeded" | "insufficient" {

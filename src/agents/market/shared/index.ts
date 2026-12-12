@@ -42,17 +42,19 @@ export {
   type CompanyDependencyInput,
 } from "./context.ts";
 export {
-  PUBLIC_RESEARCH_GUIDE,
   isPublicResearchSourceId,
   frozenPublicResearchSource,
-  publicResearchTools,
   type ResearchUse,
   type ResearchContextState,
-} from "./company-tools.ts";
+} from "./research-context.ts";
+export {
+  createPublicResearchPiLoader,
+  verifyPublicResearchDeliverables,
+  type PublicResearchPiState,
+} from "./pi-pipeline.ts";
 export {
   publicResearchRunSchema,
   freezePublicResearchInput,
-  createPublicResearchLoader,
   executePublicResearchRun,
   type MarketResearchStrategy,
   type MarketResearchStrategies,

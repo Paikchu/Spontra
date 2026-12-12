@@ -4,7 +4,7 @@ import { exposureOf, unitRevenues } from "../tags/input.ts";
 import { readFindingFundamentals, type FindingData } from "../../../../lib/findings-runtime.ts";
 import { changedPeers, peerQuartersFrom, readPeersPublication, unitTicker } from "../peers-runtime.ts";
 import { requireDb } from "../../../../core.ts";
-import { readLinks } from "../classification";
+import { readLinks } from "../classification/index.ts";
 import { readMapDerived } from "../../../../foundation/financials/data/derived.ts";
 import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
 import { parseFundamentalApiQuery } from "../../../../foundation/financials/fundamentals/fundamentals-api.ts";

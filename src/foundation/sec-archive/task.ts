@@ -1,4 +1,4 @@
-import { requestFilingMaterial, listFilingMaterials } from "../filing-material";
+import { requestFilingMaterial, listFilingMaterials } from "../filing-material/index.ts";
 import { discoveryStateKey, type DiscoveryState } from "./discovery-state.ts";
 import type { TaskImplementation, TaskOutcome } from "../../pipeline/tasks.ts";
 import { D1CacheStore } from "../storage/sec-cache.ts";

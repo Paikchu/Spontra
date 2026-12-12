@@ -1,4 +1,4 @@
-import { createPublicResearchLoader, publicResearchStageSchema } from "../../agents/market/shared/index.ts";
+import { createPublicResearchPiLoader, publicResearchStageSchema } from "../../agents/market/shared/index.ts";
 import { MACRO_RESEARCH_STRATEGY } from "../../agents/market/macro/index.ts";
 import { INDUSTRY_RESEARCH_STRATEGY } from "../../agents/market/industry/index.ts";
 import { Agent } from "agents";
@@ -7,15 +7,15 @@ import { withRuns, type RunKind } from "./binding.ts";
 import { invoke, type Journal, type RunState, type RunStatus, type StepRecord } from "./engine.ts";
 import { RUN_TASKS } from "./tasks.ts";
 import { companyPolicyEnvironment } from "../../foundation/financials/data/company-policy.ts";
-import { PiHost, type PiLoader } from "../pi/host.ts";
+import { PiRuntime, type PiAgentLoader, type PiResumeRequest, type PiResumeResult } from "../pi/runtime.ts";
 import { piModelIds } from "../pi/model.ts";
 import type { PiRuns } from "../pi/runs.ts";
-import { filingLoader, type FilingSpec } from "../../agents/company/earnings/index.ts";
+import { filingPiLoader, type FilingSpec } from "../../agents/company/earnings/index.ts";
 import { BUSY_RECHECK_MS, isBusy, lostWake } from "./wakes.ts";
-import { valuationLoader } from "../../agents/company/valuation/index.ts";
-import { treeLoader } from "../../agents/company/business/index.ts";
+import { valuationPiLoader } from "../../agents/company/valuation/index.ts";
+import { treePiLoader } from "../../agents/company/business/index.ts";
 
-const publicResearchLoader = createPublicResearchLoader({
+const publicResearchLoader = createPublicResearchPiLoader({
   macro: MACRO_RESEARCH_STRATEGY,
   industry: INDUSTRY_RESEARCH_STRATEGY,
 });
@@ -39,24 +39,36 @@ export class TaskRunner extends Agent<Env, RunView> {
   private busySince = 0;
   private rewake = false;
   private tables = false;
-  /** The run's agent sessions: each recipe run (an item, a report, a valuation loop, an analysis) is a Pi session here. */
-  private readonly pi = new PiHost({ sql: this.ctx.storage.sql, env: this.env }, this.loaders(), {
-    models: () => piModelIds(this.env as unknown as AnalysisEnv),
-    isStopped: () => this.row()?.status === "terminated",
-    // A session that ended wakes the run, which is waiting on it, without waiting for its next check.
-    onSettled: () => { void this.wake(Date.now()); },
-    scheduleTraceFlush: () => this.schedule(new Date(Date.now() + 1000), "flushPiTraces"),
-    scheduleRecovery: () => this.schedule(1, "recoverPiSessions"),
-  });
+  /** The run's agent sessions: each Pi session runs through Pure PiHarness + DO Workspace. */
+  private readonly pi = new PiRuntime(
+    {
+      name: () => {
+        try { return this.name; }
+        catch { return this.ctx.id.toString(); }
+      },
+      sql: this.ctx.storage.sql,
+      storage: this.ctx.storage,
+      env: this.env,
+    },
+    this.loaders(),
+    {
+      models: () => piModelIds(this.env as unknown as AnalysisEnv),
+      isStopped: () => this.row()?.status === "terminated",
+      // A session that ended wakes the run, which is waiting on it, without waiting for its next check.
+      onSettled: () => { void this.wake(Date.now()); },
+      scheduleTraceFlush: () => this.schedule(new Date(Date.now() + 1000), "flushPiTraces"),
+      scheduleRecovery: () => this.schedule(1, "recoverPiSessions"),
+    },
+  );
   // PiHarness.onStart opens/resumes sessions. A terminated object must stay inert even on a cold admin read.
   private readonly piInstalled = this.storedRun()?.status === "terminated" || this.endedFilingShadow() ? null : this.lifecycle.use(this.pi.harness);
 
   /** A cold read of a naturally ended standalone shadow must not mount the model harness. */
   private endedFilingShadow(): boolean {
     const sql = this.ctx.storage.sql;
-    if (this.storedRun() || !sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='pi_bindings'").toArray().length) return false;
-    const rows = sql.exec<{ kind: string; spec: string; active: number }>("SELECT kind,spec,active FROM pi_bindings").toArray();
-    return rows.length > 0 && rows.every(row => row.active === 0 && row.kind === "filing" && (JSON.parse(row.spec) as FilingSpec).shadow === true);
+    if (this.storedRun() || !sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='pi_runtime_runs'").toArray().length) return false;
+    const rows = sql.exec<{ kind: string; spec: string; status: string }>("SELECT kind, spec, status FROM pi_runtime_runs").toArray();
+    return rows.length > 0 && rows.every(row => row.status !== "running" && row.kind === "filing" && (JSON.parse(row.spec) as FilingSpec).shadow === true);
   }
 
   private storedRun(): RunRow | undefined {
@@ -65,13 +77,13 @@ export class TaskRunner extends Agent<Env, RunView> {
     return sql.exec<RunRow>("SELECT kind, id, params, created_at, status, error, output FROM run WHERE k = 1").toArray()[0];
   }
 
-  private loaders(): Record<string, PiLoader> {
+  private loaders(): Record<string, PiAgentLoader> {
     const env = () => companyPolicyEnvironment(this.taskEnv());
     return {
       "public-research": async spec => publicResearchLoader(spec, await env()),
-      filing: async spec => filingLoader(spec, await env()),
-      valuation: async spec => valuationLoader(spec, await env()),
-      tree: async spec => treeLoader(spec, await env()),
+      filing: async spec => filingPiLoader(spec, await env()),
+      valuation: async spec => valuationPiLoader(spec, await env()),
+      tree: async spec => treePiLoader(spec, await env()),
     };
   }
 
@@ -119,6 +131,11 @@ export class TaskRunner extends Agent<Env, RunView> {
 
   /** Starts a Pi session that runs on its own; this returns as soon as Pi has stored the input. */
   async startSession(kind: string, spec: unknown, opening: string, operationId: string): Promise<void> { await this.pi.start(kind, spec, opening, { operationId }); }
+
+  /** Resumes an existing Pi session in-place on this Durable Object without clearing `/workspace/`. */
+  async resumeSession(operationId: string, opts: PiResumeRequest): Promise<PiResumeResult> {
+    return this.pi.resume(operationId, opts);
+  }
 
   /** SQL only. Export the exact, naturally ended filing session; never recover or hydrate it. */
   // Keep this synchronous: Agents SDK auto-starts lifecycle for custom async RPC methods.
@@ -187,7 +204,7 @@ export class TaskRunner extends Agent<Env, RunView> {
     return { wake, status: row?.status ?? null, error: row?.error ? JSON.parse(row.error) as unknown : null, step: this.state.step, updatedAt: this.state.updatedAt, sessions: this.pi.sessionsReport(), sdkUsage: await this.pi.usageReport(), alarm };
   }
 
-  /** Scheduled by a read: settles and delivers the sessions whose run ended unsettled (pi/host.ts recoverEnded). */
+  /** Scheduled by a read: settles and delivers the sessions whose run ended unsettled (pi/runtime.ts recoverEnded). */
   async recoverPiSessions() {
     const outcome = await this.pi.recoverEnded().catch((error: unknown) => [{ operationId: "", state: `failed: ${error instanceof Error ? error.message : String(error)}` }]);
     console.log(JSON.stringify({ event: "pi-recovery", outcome }));

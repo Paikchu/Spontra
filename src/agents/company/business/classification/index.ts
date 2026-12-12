@@ -8,7 +8,7 @@ import { companyName } from "../../../../lib/catalog/issuer-directory.ts";
 import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../../operations.ts";
 import { emit, outboxStatement } from "../../../../pipeline/outbox.ts";
-import { listFilingMaterials, readMaterialSnapshot } from "../../../../foundation/filing-material";
+import { listFilingMaterials, readMaterialSnapshot } from "../../../../foundation/filing-material/index.ts";
 import { readFilingMarkdown, searchFilingMarkdown } from "../../../../foundation/filing-material/read.ts";
 import { readBusinessSources } from "./sources.ts";
 export { readBusinessSources } from "./sources.ts";

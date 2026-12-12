@@ -6,10 +6,7 @@ import {
   TREE_REVIEW_PROMPT,
   TREE_SYSTEM_PROMPT,
 } from "../../agents/company/business/index.ts";
-import {
-  buildFilingPromptContextTemplate,
-  enrichFilingAuxCalls,
-} from "../../agents/company/earnings/index.ts";
+import { PURE_PI_FILING_SYSTEM } from "../../agents/company/earnings/index.ts";
 import {
   classifyToolHarnessGate,
   isBudgetLineEscalated,
@@ -132,6 +129,26 @@ function reconstructFilingBudgetLine(
   return `${base}${resumeNote}${escalation}`;
 }
 
+function buildFilingTemplateContext(doc: ArticleTraceDocument): TracePromptContext {
+  return {
+    id: `session:${doc.summary.traceId}:filing`,
+    source: "reconstructed",
+    phase: "filing-report",
+    label: doc.summary.profile === "periodic" ? "定期财报分析会话" : "实时公告分析会话",
+    model: doc.summary.model,
+    effort: doc.summary.effort,
+    systemPrompt: PURE_PI_FILING_SYSTEM,
+    systemPromptChars: PURE_PI_FILING_SYSTEM.length,
+    limits: {
+      maxTurns: 60,
+      wallMs: 30 * 60_000,
+      maxOutputTokens: SEC_MODEL_OUTPUT_TOKENS,
+      toolExecution: "parallel",
+      outputFormat: "pi_harness",
+    },
+  };
+}
+
 export function ensureTraceGuidance(doc: ArticleTraceDocument): ArticleTraceDocument {
   const alreadyCaptured = Boolean(
     doc.promptContexts?.some(c => c.source === "captured")
@@ -152,16 +169,7 @@ export function ensureTraceGuidance(doc: ArticleTraceDocument): ArticleTraceDocu
   const kind = doc.summary.articleKind;
   let mainContexts: TracePromptContext[] = [];
   if (kind === "filing-report") {
-    mainContexts = [
-      buildFilingPromptContextTemplate({
-        traceId: doc.summary.traceId,
-        ticker: doc.summary.ticker ?? "TICKER",
-        profileId: doc.summary.profile === "periodic" ? "periodic" : "current",
-        mode: doc.summary.mode,
-        model: doc.summary.model,
-        effort: doc.summary.effort,
-      }),
-    ];
+    mainContexts = [buildFilingTemplateContext(doc)];
   } else if (kind === "business-guide-doc" || kind === "business-guide-overview") {
     mainContexts = buildGuidePromptContextsTemplate(kind, {
       model: doc.summary.model,
@@ -173,11 +181,7 @@ export function ensureTraceGuidance(doc: ArticleTraceDocument): ArticleTraceDocu
 
   let auxCalls = doc.auxCalls;
   let auxContexts: TracePromptContext[] = [];
-  if (kind === "filing-report" && doc.auxCalls.length) {
-    const enriched = enrichFilingAuxCalls(doc.auxCalls, "reconstructed");
-    auxCalls = enriched.auxCalls;
-    auxContexts = enriched.auxPromptContexts;
-  } else if (kind === "business-tree" && doc.auxCalls.length) {
+  if (kind === "business-tree" && doc.auxCalls.length) {
     const enriched = enrichTreeAuxCalls(doc.auxCalls);
     auxCalls = enriched.auxCalls;
     auxContexts = enriched.auxPromptContexts;

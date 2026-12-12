@@ -1,0 +1,548 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createInMemoryWorkspace, mountWorkspaceFiles } from "../../../ai/computer/index.ts";
+import type { MaterialSnapshot } from "../../../foundation/filing-material/contract.ts";
+import type { FilingSpec } from "./filing-spec.ts";
+import {
+  buildFilingWorkspaceFiles,
+  previewFilingDeliverables,
+  verifyFilingDeliverables,
+  type FilingVerifyContext,
+} from "./pi-pipeline.ts";
+import { profileById } from "./profiles.ts";
+
+function sampleSnapshot(): MaterialSnapshot {
+  return {
+    format: "filing-material.index.v2",
+    ref: { ticker: "ACME", accession: "0000001-26-000001", version: "1" },
+    filing: {
+      ticker: "ACME",
+      cik: "0000000001",
+      companyName: "Acme Corp",
+      form: "10-Q",
+      filedAt: "2026-10-30",
+      acceptedAt: "2026-10-30T20:00:00Z",
+      reportDate: "2026-09-30",
+      accession: "0000001-26-000001",
+      primaryDocument: "acme-10q.htm",
+      documentUrl: "https://archive.example.test/acme-10q.htm",
+      indexUrl: "https://archive.example.test/index.html",
+      items: "",
+    },
+    createdAt: "2026-10-30T20:05:00Z",
+    documents: [
+      {
+        id: "d1",
+        filename: "acme-10q.htm",
+        type: "10-Q",
+        url: "https://archive.example.test/acme-10q.htm",
+        contentType: "text/html",
+        rawKey: "raw/acme-10q.htm",
+        sha256: "abc123",
+        bytes: 120,
+        container: null,
+      },
+    ],
+    markdown: { key: "md/acme-10q.md", bytes: 120, chars: 120 },
+    toc: [],
+    blocks: [
+      {
+        id: "b_mdna",
+        documentId: "d1",
+        filename: "acme-10q.htm",
+        sourceUrl: "https://archive.example.test/acme-10q.htm",
+        title: "MD&A",
+        path: ["Item 2", "MD&A"],
+        kind: "paragraph",
+        tableId: null,
+        locator: { start: 0, end: 120, page: null },
+        range: null,
+        storage: "inline",
+        text: "Revenue reached $1,200 million and operating income reached $300 million in Q3.",
+      },
+    ],
+    tables: [],
+    facts: [
+      {
+        factId: "f_rev",
+        passageId: "b_mdna",
+        ordinal: 1,
+        row: null,
+        col: null,
+        label: "Revenue",
+        concept: "Revenues",
+        dimensions: "",
+        periodStart: "2026-07-01",
+        periodEnd: "2026-09-30",
+        periodMonths: 3,
+        value: 1200,
+        shown: "$1,200M",
+        unit: "USD_millions",
+        tagged: true,
+      },
+      {
+        factId: "f_opinc",
+        passageId: "b_mdna",
+        ordinal: 2,
+        row: null,
+        col: null,
+        label: "Operating Income",
+        concept: "OperatingIncomeLoss",
+        dimensions: "",
+        periodStart: "2026-07-01",
+        periodEnd: "2026-09-30",
+        periodMonths: 3,
+        value: 300,
+        shown: "$300M",
+        unit: "USD_millions",
+        tagged: true,
+      },
+    ],
+    coverage: {
+      expectedDocuments: 1,
+      archivedDocuments: 1,
+      documents: [],
+      sourceBlocks: 1,
+      retainedBlocks: 1,
+      duplicates: [],
+      excluded: [],
+      tableCells: 0,
+      checkedCells: 0,
+      issues: [],
+    },
+    attachments: [],
+  };
+}
+
+function sampleSpec(mode: "rewrite" | "evolve" = "rewrite"): FilingSpec {
+  const snapshot = sampleSnapshot();
+  return {
+    ticker: "ACME",
+    profile: "periodic",
+    mode,
+    sessionId: "sess-acme-1",
+    jobId: "job-acme-1",
+    jobVersion: "pi.v1",
+    requestedBy: "manual",
+    material: snapshot.ref,
+    filing: {
+      ticker: "ACME",
+      cik: "0000000001",
+      cikNumber: 1,
+      companyName: "Acme Corp",
+      form: "10-Q",
+      filingDate: "2026-10-30",
+      acceptedAt: "2026-10-30T20:00:00Z",
+      reportDate: "2026-09-30",
+      accessionNumber: snapshot.ref.accession,
+      primaryDocument: "acme-10q.htm",
+      documentUrl: snapshot.filing.documentUrl,
+      indexUrl: snapshot.filing.indexUrl,
+      description: "10-Q",
+      items: "",
+    },
+  };
+}
+
+function setupCtx(mode: "rewrite" | "evolve" = "rewrite"): FilingVerifyContext {
+  const snapshot = sampleSnapshot();
+  const spec = sampleSpec(mode);
+  const profile = profileById("periodic");
+  const built = buildFilingWorkspaceFiles({ spec, profile, snapshot });
+  return {
+    spec,
+    profile,
+    materialRef: snapshot.ref,
+    priorRefs: [],
+    sourceProvenance: built.sourceProvenance,
+    validSourceSet: new Set(built.validSourceRefs),
+  };
+}
+
+async function seedValidDeliverables(ws: ReturnType<typeof createInMemoryWorkspace>) {
+  await mountWorkspaceFiles(ws.fs, [
+    {
+      path: "/workspace/out/calc.mjs",
+      content: `export default async function () {
+        return {
+          computations: [
+            {
+              id: "calc_op_margin",
+              label: "Q3 Operating Margin",
+              codeSnippet: "round((op_income / revenue) * 100, 1)",
+              value: 25,
+              unit: "percent",
+              inputs: [{ ref: "f_opinc" }, { ref: "f_rev" }],
+            },
+          ],
+        };
+      }`,
+    },
+    {
+      path: "/workspace/out/charts/rev-trend.json",
+      content: JSON.stringify({
+        id: "rev-trend",
+        title: "Quarterly Revenue",
+        aspect: "wide",
+        span: "quarter",
+        mark: "bar",
+        sourceIds: ["f_rev"],
+        series: [
+          {
+            id: "rev",
+            label: "Revenue",
+            unit: "USD",
+            currency: "USD",
+            points: [
+              { end: "2026-06-30", value: 1100 },
+              { end: "2026-09-30", value: 1200 },
+            ],
+          },
+        ],
+      }),
+    },
+    {
+      path: "/workspace/out/meta.json",
+      content: JSON.stringify({
+        title: "Margin expansion lifts operating leverage",
+        category: "earnings_update",
+        reportCard: {
+          overallSignal: { direction: "up", strength: 2 },
+          highlights: [
+            { signal: "positive", text: "Operating margin reached 25.0%", sourceIds: ["calc_op_margin", "f_rev"] },
+          ],
+        },
+        investmentChains: [
+          {
+            id: "chain-margin",
+            priorAssumption: "Operating margin 23%",
+            newEvidence: "Operating margin reached 25%",
+            revisedAssumption: "Operating margin sustains near 25%",
+            financialEffect: "Higher EBIT conversion",
+            valuationEffect: "Supports cash flow multiple",
+            quantificationStatus: "quantifiable",
+            sourceIds: ["f_rev", "f_opinc"],
+            computationRefs: ["calc_op_margin"],
+            missingInputs: [],
+            counterEvidence: "Input costs may rise",
+            verification: "Track Q4 margin",
+            window: "2026-Q4",
+          },
+        ],
+      }),
+    },
+    {
+      path: "/workspace/out/blocks/summary.html",
+      content: `<h2>Margin expansion lifts operating leverage</h2><p>Revenue reached <data value="1200" data-ref="f_rev" data-origin="source">$1,200M</data> with a <data value="25" data-ref="calc_op_margin" data-origin="computed">25.0%</data> margin.</p>`,
+    },
+    {
+      path: "/workspace/out/blocks/highlights.html",
+      content: `<h2>Revenue and operating income expanded</h2><p>Operating income hit <data value="300" data-ref="f_opinc" data-origin="source">$300M</data>.</p><figure data-chart="rev-trend"></figure>`,
+    },
+    {
+      path: "/workspace/out/blocks/risks.html",
+      content: `<h2>Margin durability depends on cost discipline</h2><p>Key assumptions carry execution risk (<a data-source="b_mdna">MD&amp;A</a>).</p>`,
+    },
+    {
+      path: "/workspace/out/blocks/overlooked.html",
+      content: `<h2>Footnotes highlight working capital focus</h2><p>Details documented in <a data-source="b_mdna">MD&amp;A</a>.</p>`,
+    },
+    {
+      path: "/workspace/out/blocks/versus-prior.html",
+      content: `<h2>Operating profitability tracked higher sequentially</h2><p>Margin stood at <data value="25" data-ref="calc_op_margin" data-origin="computed">25.0%</data>.</p>`,
+    },
+    {
+      path: "/workspace/out/blocks/what-to-watch.html",
+      content: `<h2>Monitor fourth quarter margin sustainability</h2><p>Watch revenue progression (<a data-source="b_mdna">MD&amp;A</a>).</p>`,
+    },
+  ]);
+}
+
+test("verifyFilingDeliverables validates calc.mjs, dual-track provenance, and compiled charts", async () => {
+  const ws = createInMemoryWorkspace();
+  const ctx = setupCtx("rewrite");
+  await seedValidDeliverables(ws);
+
+  const res = await verifyFilingDeliverables(ws, ctx);
+  assert.equal(res.ok, true, res.errors.join("; "));
+  assert.ok(res.assembled?.doc);
+  assert.equal(res.assembled?.composer?.dataProvenance?.calc_op_margin?.origin, "computed");
+  assert.equal(res.assembled?.composer?.dataProvenance?.f_rev?.origin, "source");
+  assert.ok(res.assembled?.composer?.charts["rev-trend"]?.svg.includes("<svg"));
+
+  const preview = await previewFilingDeliverables(ws, { BROWSER: undefined }, ctx);
+  assert.equal(preview.ok, true);
+  assert.equal(preview.browserAvailable, false);
+});
+
+test("verifyFilingDeliverables rejects missing calc.mjs or tampered computations.json", async () => {
+  const ws = createInMemoryWorkspace();
+  const ctx = setupCtx("rewrite");
+  await seedValidDeliverables(ws);
+
+  await ws.fs.writeFile(
+    "/workspace/out/computations.json",
+    JSON.stringify([
+      {
+        id: "calc_op_margin",
+        label: "Q3 Operating Margin",
+        codeSnippet: "round((op_income / revenue) * 100, 1)",
+        value: 31,
+        unit: "percent",
+        inputs: [{ ref: "f_opinc" }, { ref: "f_rev" }],
+      },
+    ]),
+  );
+
+  const tampered = await verifyFilingDeliverables(ws, ctx);
+  assert.equal(tampered.ok, false);
+  assert.ok(tampered.errors.some((e) => e.includes("Re-execution mismatch")));
+});
+
+test("verifyFilingDeliverables rejects unknown data-ref and supports evolve noRevision", async () => {
+  const ws = createInMemoryWorkspace();
+  const ctx = setupCtx("rewrite");
+  await seedValidDeliverables(ws);
+  await ws.fs.writeFile(
+    "/workspace/out/blocks/risks.html",
+    `<h2>Cost risk</h2><p>Bad fact <data value="99" data-ref="f_missing" data-origin="source">$99M</data>.</p>`,
+  );
+
+  const badRef = await verifyFilingDeliverables(ws, ctx);
+  assert.equal(badRef.ok, false);
+  assert.ok(badRef.errors.some((e) => e.includes("f_missing")));
+
+  const evolveWs = createInMemoryWorkspace();
+  const evolveCtx = setupCtx("evolve");
+  await evolveWs.fs.writeFile(
+    "/workspace/out/meta.json",
+    JSON.stringify({
+      noRevision: {
+        reason: "Prepared remarks repeat 10-Q figures without new drivers or guidance changes.",
+        checkedSources: ["0000001-26-000001"],
+      },
+    }),
+  );
+  const noRev = await verifyFilingDeliverables(evolveWs, evolveCtx);
+  assert.equal(noRev.ok, true, noRev.errors.join("; "));
+  assert.ok(noRev.assembled?.noRevision);
+});
+
+test("verifyFilingDeliverables enforces missingFactors on explicit partial_data_insufficient bailout", async () => {
+  const ws = createInMemoryWorkspace();
+  const ctx = setupCtx("rewrite");
+  await seedValidDeliverables(ws);
+
+  const metaObj = JSON.parse(await ws.fs.readFile("/workspace/out/meta.json", "utf8")) as Record<string, unknown>;
+  await ws.fs.writeFile("/workspace/out/meta.json", JSON.stringify({ ...metaObj, status: "partial_data_insufficient", missingFactors: [] }));
+  const emptyBail = await verifyFilingDeliverables(ws, ctx);
+  assert.equal(emptyBail.ok, false);
+  assert.ok(emptyBail.errors.some((e) => e.includes("missingFactors")));
+
+  await ws.fs.writeFile(
+    "/workspace/out/meta.json",
+    JSON.stringify({ ...metaObj, status: "partial_data_insufficient", missingFactors: ["Segment unit volume omitted in filing"] }),
+  );
+  const validBail = await verifyFilingDeliverables(ws, ctx);
+  assert.equal(validBail.ok, true, validBail.errors.join("; "));
+  assert.equal(validBail.assembled?.metaStatus, "partial_data_insufficient");
+  assert.deepEqual(validBail.assembled?.missingFactors, ["Segment unit volume omitted in filing"]);
+});
+
+test("verifyFilingDeliverables resolves dynamically mounted operator & web sources", async () => {
+  const { appendOperatorSources, prepareOperatorSupplements } = await import("../../../ai/computer/index.ts");
+  const { buildResumeFollowUpPrompt } = await import("./start.ts");
+
+  const ws = createInMemoryWorkspace();
+  const ctx = setupCtx("rewrite");
+  await seedValidDeliverables(ws);
+
+  const sups = await prepareOperatorSupplements(
+    [{ title: "IR Call Clarification", url: "https://ir.acme.test/q3-notes", content: "Tooling yield improves next quarter." }],
+    "2026-12-11T09:00:00.000Z",
+  );
+  const supRef = sups[0]!.ref;
+  const webRef = "w_deadbeef1234";
+  await appendOperatorSources(ws.fs, [
+    ...sups,
+    {
+      ref: webRef,
+      kind: "web",
+      title: "Industry Brief",
+      url: "https://news.example.com/brief",
+      path: `/workspace/in/operator/web_${webRef}.md`,
+      addedAt: "2026-12-11T09:02:00.000Z",
+      content: "# Industry Brief\nLead times stabilizing.\n",
+    },
+  ]);
+
+  await ws.fs.writeFile(
+    "/workspace/out/blocks/what-to-watch.html",
+    `<h2>Monitor fourth quarter margin sustainability</h2><p>Watch revenue progression (<a data-source="b_mdna">MD&amp;A</a>, <a data-source="${supRef}">IR Call</a>, <a data-source="${webRef}">Industry Brief</a>).</p>`,
+  );
+
+  const verified = await verifyFilingDeliverables(ws, ctx);
+  assert.equal(verified.ok, true, verified.errors.join("; "));
+  const sources = verified.assembled?.doc?.sources ?? [];
+  assert.equal(sources.find((s) => s.id === supRef)?.kind, "data");
+  assert.equal(sources.find((s) => s.id === webRef)?.kind, "web");
+
+  const prompt = buildResumeFollowUpPrompt({
+    guidance: "Recheck gross margin guidance.",
+    fetchUrls: ["https://news.example.com/followup"],
+    webSearchQueries: ["Q4 yield ramp commentary"],
+    mountedSupplements: sups,
+  });
+  assert.ok(prompt?.includes("Recheck gross margin guidance."));
+  assert.ok(prompt?.includes("https://news.example.com/followup"));
+  assert.ok(prompt?.includes("Q4 yield ramp commentary"));
+  assert.ok(prompt?.includes(supRef));
+});
+
+test("verifyFilingDeliverables enforces table-container and accordion data-slot markup", async () => {
+  const ws = createInMemoryWorkspace();
+  const ctx = setupCtx("rewrite");
+  await seedValidDeliverables(ws);
+
+  await ws.fs.writeFile(
+    "/workspace/out/blocks/highlights.html",
+    `<h2>Revenue and operating income expanded</h2><div class="overflow-x-auto"><table><thead><tr><th>Metric</th><th>Q3</th></tr></thead><tbody><tr><td>Revenue</td><td><data value="1200" data-ref="f_rev" data-origin="source">$1,200M</data></td></tr></tbody></table></div><figure data-chart="rev-trend"></figure>`,
+  );
+  const badTable = await verifyFilingDeliverables(ws, ctx);
+  assert.equal(badTable.ok, false);
+  assert.ok(badTable.errors.some((e) => e.includes("table-container")));
+
+  await seedValidDeliverables(ws);
+  await ws.fs.writeFile(
+    "/workspace/out/blocks/overlooked.html",
+    `<h2>Footnotes highlight working capital focus</h2><div data-slot="accordion" data-type="multiple"><div class="accordion-item"><div class="accordion-trigger">Item</div><div class="accordion-content"><p>Note (<a data-source="b_mdna">MD&amp;A</a>)</p></div></div></div>`,
+  );
+  const badAccordionClass = await verifyFilingDeliverables(ws, ctx);
+  assert.equal(badAccordionClass.ok, false);
+  assert.ok(badAccordionClass.errors.some((e) => e.includes("accordion")));
+
+  await ws.fs.writeFile(
+    "/workspace/out/blocks/overlooked.html",
+    `<h2>Footnotes highlight working capital focus</h2><div data-slot="accordion" data-type="multiple"><div data-slot="accordion-item"><div data-slot="accordion-trigger">Item</div><div data-slot="accordion-content"><p>Note (<a data-source="b_mdna">MD&amp;A</a>)</p></div></div></div>`,
+  );
+  const badAccordionTag = await verifyFilingDeliverables(ws, ctx);
+  assert.equal(badAccordionTag.ok, false);
+  assert.ok(badAccordionTag.errors.some((e) => e.includes("<button data-slot=\"accordion-trigger\">")));
+
+  await ws.fs.writeFile(
+    "/workspace/out/blocks/highlights.html",
+    `<h2>Revenue and operating income expanded</h2><div data-slot="table-container" data-pattern="compare"><table data-slot="table"><thead><tr><th>Metric</th><th>Q3</th></tr></thead><tbody><tr><td>Revenue</td><td><data value="1200" data-ref="f_rev" data-origin="source">$1,200M</data></td></tr></tbody></table></div><figure data-chart="rev-trend"></figure>`,
+  );
+  await ws.fs.writeFile(
+    "/workspace/out/blocks/overlooked.html",
+    `<h2>Footnotes highlight working capital focus</h2><div data-slot="accordion" data-type="multiple" data-pattern="disclosure-list"><div data-slot="accordion-item" data-value="k1"><button data-slot="accordion-trigger"><span>Working capital</span><small>$1,200M</small></button><div data-slot="accordion-content"><p>Detail in <a data-source="b_mdna">MD&amp;A</a>.</p></div></div></div>`,
+  );
+  const validSlots = await verifyFilingDeliverables(ws, ctx);
+  assert.equal(validSlots.ok, true, validSlots.errors.join("; "));
+});
+
+test("verifyFilingDeliverables blocks magnitude mismatch, 3M/9M period mix, codeSnippet drift, and stripped links", async () => {
+  const { computationProvenanceIssues, sourceFactMagnitudeIssue } = await import("./pi-pipeline.ts");
+
+  const magErr = sourceFactMagnitudeIssue(
+    { ref: "f_rev", value: "518000", text: "$518B" },
+    { origin: "source", ref: "f_rev", label: "Revenue", shown: "$1,200M", valueBase: 1_200_000_000, url: "https://example.test" },
+  );
+  assert.ok(magErr && magErr.includes("does not match cited fact"));
+
+  const periodMixErr = computationProvenanceIssues(
+    {
+      id: "calc_ocf_to_ni",
+      label: "Nine-month OCF to net income",
+      codeSnippet: "round(122675 / 183297 * 100, 2)",
+      value: 66.93,
+      unit: "percent",
+      inputs: [{ ref: "f_ocf_9m" }, { ref: "f_ni_3m" }],
+    },
+    {
+      f_ocf_9m: { origin: "source", ref: "f_ocf_9m", label: "OCF", period: "9 months to 2026-10-25", url: "https://example.test" },
+      f_ni_3m: { origin: "source", ref: "f_ni_3m", label: "Net income", period: "3 months to 2026-10-25", url: "https://example.test" },
+    },
+  );
+  assert.ok(periodMixErr.some((e) => e.includes("mixes 9-month input")));
+
+  const snippetDriftErr = computationProvenanceIssues(
+    {
+      id: "calc_gross_margin_q2",
+      label: "Q2 gross margin",
+      codeSnippet: "round(72142 / 96221 * 100, 2)",
+      value: 75,
+      unit: "percent",
+      inputs: [{ ref: "f_rev" }],
+    },
+    {},
+  );
+  assert.ok(snippetDriftErr.some((e) => e.includes("74.98")));
+
+  const ws = createInMemoryWorkspace();
+  const ctx = setupCtx("rewrite");
+  await seedValidDeliverables(ws);
+  await ws.fs.writeFile(
+    "/workspace/out/blocks/risks.html",
+    `<h2>Cost risk</h2><p>Margin risk (gross margin commentary) and controls (board investigation).</p>`,
+  );
+  await ws.fs.writeFile(
+    "/workspace/out/blocks/overlooked.html",
+    `<h2>Footnotes highlight working capital</h2><p>Guarantees described in note (guarantee mechanics).</p>`,
+  );
+  await ws.fs.writeFile(
+    "/workspace/out/blocks/what-to-watch.html",
+    `<h2>Monitor fourth quarter margin</h2><p>Watch revenue progression (receivables commentary).</p>`,
+  );
+  const strippedLinks = await verifyFilingDeliverables(ws, ctx);
+  assert.equal(strippedLinks.ok, false);
+  assert.ok(strippedLinks.errors.some((e) => e.includes("0 clickable <a data-source")));
+});
+
+test("chart documentHtml deduplicates figcaption, formatFigure pads decimals, and renderChartSvg dashes forecast segment", async () => {
+  const { documentHtml } = await import("../../../foundation/publishing/artifact/document.ts");
+  const { formatFigure } = await import("../../../foundation/publishing/lens/format.ts");
+  const { compilePoints } = await import("../../../foundation/publishing/lens/compile.ts");
+  const { renderChartSvg } = await import("../../../foundation/publishing/lens/render.ts");
+
+  assert.equal(formatFigure(75, "percent", null), "75.0%");
+
+  const compiled = compilePoints(
+    {
+      id: "margin-trend",
+      title: "Gross and operating margin, actual vs Q4 guide",
+      aspect: "wide",
+      span: "quarter",
+      mark: "line",
+      series: [
+        {
+          id: "gm",
+          label: "GAAP gross margin",
+          unit: "percent",
+          currency: null,
+          points: [
+            { end: "Q2 FY27", value: 75.0 },
+            { end: "Q3 FY27", value: 74.8 },
+            { end: "Q4 FY27 guide", value: 71.5 },
+          ],
+        },
+      ],
+    },
+    "en",
+  );
+  assert.ok(compiled.chart);
+  const svg = renderChartSvg(compiled.chart!, { width: 640, height: 320 }, { still: true, locale: "en" });
+  assert.ok(svg.includes("line forecast"), "Expected dashed forecast line class for Q4 FY27 guide");
+  assert.ok(svg.includes("75.0%"), "Expected consistent 1-decimal percentage label 75.0%");
+
+  const docHtml = documentHtml({
+    kind: "filing-report",
+    ticker: "TEST",
+    subject: "10-Q:2026-10-25",
+    version: 1,
+    lang: "en",
+    blocks: [{ id: "highlights", title: "Highlights", sources: [], html: `<h2>Highlights</h2><figure data-chart="margin-trend"></figure>`, state: "passed" }],
+    charts: [{ id: "margin-trend", title: "Gross and operating margin, actual vs Q4 guide", svg, points: [], compiled: compiled.chart! }],
+  });
+  assert.ok(!docHtml.includes("<figcaption>Gross and operating margin, actual vs Q4 guide</figcaption>"));
+});

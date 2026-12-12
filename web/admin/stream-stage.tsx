@@ -13,9 +13,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
 import type { FilingReportSourceRef, PublicFilingDigest, PublicFilingDetail } from "@/src/agents/company/earnings/filings-contract";
 import type { CompanyEvent, EventsResponse } from "@/src/agents/company/earnings/sec-events/events-contract";
+import type { ReportAdminRunItem, ReportAdminRunsResponse } from "@/src/api/admin/types/admin";
 import { ArtifactDocumentFrame } from "@/web/preview/ArtifactFrame";
+import { adminApi, AdminApiError } from "./admin-api";
 import { AdminPageLoading } from "./admin-loading";
 import { ArticleTracePanel } from "./article-trace";
+import { FilingRunControlDialog } from "./filing-run-control-dialog";
 import { ModelVendorIcon, resolveModelVendor } from "./model-vendor";
 import {
   ReportSplitWorkspace,
@@ -333,6 +336,11 @@ export function AppStream({
   const [compareState, setCompareState] = useState<{ entryKey: string; versionId: string }>({ entryKey: "", versionId: "auto" });
   const [retryNonce, setRetryNonce] = useState(0);
   const [benchmarkDataset, setBenchmarkDataset] = useState<BenchmarkDataset | null>(() => getLoadedBenchmarkDataset());
+  const [runControlOpen, setRunControlOpen] = useState<{ open: boolean; mode: "resume" | "fresh" }>({ open: false, mode: "resume" });
+  const [adminRunsState, setAdminRunsState] = useState<{ accession: string; runs: ReportAdminRunItem[] }>({ accession: "", runs: [] });
+  const [runsNonce, setRunsNonce] = useState(0);
+  const [actionStatus, setActionStatus] = useState<{ accession: string; text: string } | null>(null);
+  const [freshSubmitting, setFreshSubmitting] = useState(false);
 
   useEffect(() => {
     const onPopState = () => setRouteState(readStreamRouteFromUrl());
@@ -528,17 +536,63 @@ export function AppStream({
       : bundleVersion != null
         ? String(bundleVersion)
         : detail?.data?.filing?.reportVersion ?? null;
-  const activeTraceRunId = active && traceRunState.filingId === active.id ? traceRunState.runId : null;
-  const failedTraceRunOptions = useMemo(
-    () => [...scopedBenchmarkVersions]
-      .reverse()
-      .filter(v => v.runStatus === "failed" && v.runId)
-      .map(v => ({
-        runId: v.runId!,
-        label: formatBenchmarkVersionLabel(v, benchmarkVersions, activeArticleContext?.version),
-      })),
-    [scopedBenchmarkVersions, benchmarkVersions, activeArticleContext?.version],
+  const activeAccession = detail?.data?.filing?.accessionNumber ?? active?.filing?.accessionNumber ?? (active && /^\d{10}-\d{2}-\d{6}$/.test(active.id) ? active.id : null);
+  useEffect(() => {
+    if (!activeAccession || isInsider) return;
+    const controller = new AbortController();
+    void adminApi<ReportAdminRunsResponse>(`reports/${ticker}/${activeAccession}/runs`, { signal: controller.signal })
+      .then(res => setAdminRunsState({ accession: activeAccession, runs: res.runs }))
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        if (error instanceof AdminApiError && (error.status === 401 || error.status === 403)) onUnauthorized?.();
+        setAdminRunsState({ accession: activeAccession, runs: [] });
+      });
+    return () => controller.abort();
+  }, [ticker, activeAccession, isInsider, runsNonce, refreshKey, onUnauthorized]);
+
+  const adminRuns = useMemo(
+    () => (activeAccession && !isInsider && adminRunsState.accession === activeAccession ? adminRunsState.runs : []),
+    [activeAccession, isInsider, adminRunsState],
   );
+
+  const activeTraceRunId = active && traceRunState.filingId === active.id ? traceRunState.runId : null;
+  const failedTraceRunOptions = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const v of [...scopedBenchmarkVersions].reverse()) {
+      if (v.runStatus === "failed" && v.runId) {
+        byId.set(v.runId, formatBenchmarkVersionLabel(v, benchmarkVersions, activeArticleContext?.version));
+      }
+    }
+    for (const r of adminRuns) {
+      if (!byId.has(r.runId)) {
+        const stLabel = r.status === "failed" ? "失败" : r.status === "running" || r.status === "queued" ? "进行中" : "完成";
+        byId.set(r.runId, `${r.runId.slice(-8)} · ${stLabel} #${r.attempt}`);
+      }
+    }
+    return [...byId.entries()].map(([runId, label]) => ({ runId, label }));
+  }, [scopedBenchmarkVersions, benchmarkVersions, activeArticleContext?.version, adminRuns]);
+
+  async function handleQuickReanalyze() {
+    if (!activeAccession || freshSubmitting) return;
+    setFreshSubmitting(true);
+    setActionStatus({ accession: activeAccession, text: "正在开启新 runId…" });
+    try {
+      const res = await adminApi<{ jobId?: string }>(`reports/${ticker}/${activeAccession}/regenerate`, {
+        method: "POST",
+        headers: { "idempotency-key": crypto.randomUUID() },
+        body: "{}",
+      });
+      const newRunId = res.jobId ?? "";
+      setActionStatus({ accession: activeAccession, text: newRunId ? `已开启新分析 ${newRunId.slice(-8)}` : "已提交新分析" });
+      if (newRunId && active) setTraceRunState({ filingId: active.id, runId: newRunId });
+      setRunsNonce(n => n + 1);
+    } catch (error) {
+      if (error instanceof AdminApiError && (error.status === 401 || error.status === 403)) onUnauthorized?.();
+      setActionStatus({ accession: activeAccession, text: error instanceof Error ? error.message : "提交重新分析失败" });
+    } finally {
+      setFreshSubmitting(false);
+    }
+  }
 
   function updateRoute(next: StreamRouteState, push = true) {
     setRouteState(next);
@@ -793,6 +847,30 @@ export function AppStream({
         onBack={closeStory}
         contextText={`${ticker} · ${active.date} · ${active.isEarnings ? ["财报研读", active.periodLabel].filter(Boolean).join(" · ") : active.form}`}
         versionControl={streamVersionControl}
+        extraControls={activeAccession ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {actionStatus?.accession === activeAccession && (
+              <span className="text-xs text-muted-foreground" role="status">{actionStatus.text}</span>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setRunControlOpen({ open: true, mode: "resume" })}
+            >
+              断点续跑
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={freshSubmitting}
+              onClick={() => { void handleQuickReanalyze(); }}
+            >
+              {freshSubmitting ? "提交中…" : "重新分析"}
+            </Button>
+          </div>
+        ) : undefined}
         historyNotice={isD1Historical ? {
           label: `正在查看历史文章${historicalEditionHash ? ` ${historicalEditionHash}` : ""}${historicalEditionPublishedAt ? ` · ${fmtDateTime(historicalEditionPublishedAt)}` : ""}${historicalEditionModel ? ` · ${historicalEditionModel}` : ""}`,
           onReturn: returnToLive,
@@ -1022,6 +1100,27 @@ export function AppStream({
       </div>
     </>}
     {!active && mode !== "statements" && children}
+    {runControlOpen.open && active && activeAccession && (
+      <FilingRunControlDialog
+        open
+        onClose={() => setRunControlOpen(prev => ({ ...prev, open: false }))}
+        ticker={ticker}
+        accession={activeAccession}
+        formLabel={`${active.form} ${active.date}`}
+        initialMode={runControlOpen.mode}
+        initialRunId={activeTraceRunId ?? adminRuns.find(r => r.canResume)?.runId ?? adminRuns[0]?.runId ?? null}
+        onUnauthorized={onUnauthorized}
+        onSubmitted={({ mode: submittedMode, runId }) => {
+          setActionStatus({
+            accession: activeAccession,
+            text: `${submittedMode === "resume" ? "已提交续跑" : "已开启新分析"} ${runId.slice(-8)}`,
+          });
+          setTraceRunState({ filingId: active.id, runId });
+          handleInspectorTabChange("trace");
+          setRunsNonce(n => n + 1);
+        }}
+      />
+    )}
   </div>;
 }
 

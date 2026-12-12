@@ -116,6 +116,17 @@ const COLOR_UTILITY = /^-?(bg|text|border(?:-[xytrbl])?|ring|ring-offset|fill|st
 const THEME_COLORS = new Set<string>(ARTIFACT_CLASS_RULES.colors);
 const VARIANTS = new Set<string>(ARTIFACT_CLASS_RULES.variants);
 const ROOTS = new Set<string>(ARTIFACT_CLASS_RULES.roots);
+const DEAD_COMPONENT_CLASSES = new Set([
+  "accordion-item",
+  "accordion-trigger",
+  "accordion-content",
+  "collapsible-trigger",
+  "collapsible-content",
+  "table-container",
+  "tabs-list",
+  "tabs-trigger",
+  "tabs-content",
+]);
 
 /** The class rules that need no compiler: variants, forbidden roots, arbitrary values and colours outside the theme. */
 export function classProblems(cls: string): string | null {
@@ -128,6 +139,7 @@ export function classProblems(cls: string): string | null {
   }
   const bare = utility.replace(/^-/, "");
   const root = bare.split("-")[0]!;
+  if (DEAD_COMPONENT_CLASSES.has(bare)) return `${cls}: use data-slot="${bare}" instead of class="${cls}" so artifact-frame styles and interactivity apply`;
   if (ROOTS.has(bare) || ROOTS.has(root)) return `${cls}: "${root}" is not allowed in an artifact`;
   const color = COLOR_UTILITY.exec(utility);
   if (color) {
@@ -171,6 +183,34 @@ export function layoutProblems(nodes: HtmlNode[]): string[] {
   if (cards > L.cards) out.push(`the block has ${cards} cards; a report is read as text. Keep at most ${L.cards}, and use <dl data-pattern="metrics"> for a row of figures`);
   if (badges > L.badges) out.push(`the block has ${badges} badges; keep at most ${L.badges}`);
   return [...new Set(out)];
+}
+
+function interactiveSlotProblems(node: Extract<HtmlNode, { type: "element" }>, slot: "accordion" | "collapsible"): string[] {
+  const descendants = (root: HtmlNode[]): Array<Extract<HtmlNode, { type: "element" }>> =>
+    root.flatMap((child) => (child.type === "element" ? [child, ...descendants(child.children)] : []));
+  const all = descendants(node.children);
+  if (slot === "collapsible") {
+    const trigger = all.find((el) => attr(el, "data-slot") === "collapsible-trigger");
+    const content = all.find((el) => attr(el, "data-slot") === "collapsible-content");
+    if (!trigger || trigger.tag !== "button" || !content) {
+      return [`collapsible: each [data-slot="collapsible"] requires <button data-slot="collapsible-trigger"> and [data-slot="collapsible-content"]`];
+    }
+    return [];
+  }
+  const items = all.filter((el) => attr(el, "data-slot") === "accordion-item");
+  if (!items.length) {
+    return [`accordion: [data-slot="accordion"] requires [data-slot="accordion-item"] children (do not use class="accordion-item")`];
+  }
+  const errors: string[] = [];
+  for (const item of items) {
+    const itemEls = descendants(item.children);
+    const trigger = itemEls.find((el) => attr(el, "data-slot") === "accordion-trigger");
+    const content = itemEls.find((el) => attr(el, "data-slot") === "accordion-content");
+    if (!trigger) errors.push(`accordion-item: missing [data-slot="accordion-trigger"] (must be a <button>)`);
+    else if (trigger.tag !== "button") errors.push(`accordion-trigger: use <button data-slot="accordion-trigger"> instead of <${trigger.tag}>`);
+    if (!content) errors.push(`accordion-item: missing [data-slot="accordion-content"]`);
+  }
+  return errors;
 }
 
 /**
@@ -266,8 +306,12 @@ export function checkBlock(source: string, ctx: BlockContext): BlockCheck {
         if (node.children.some(c => c.type === "element" || c.text.trim())) errors.push(`<figure data-diagram="${id}"> stays empty; the harness draws the diagram into it`);
         node.attrs = node.attrs.filter(([k]) => k !== "data-slot"); node.attrs.push(["data-slot", "diagram"]);
       }
+      if (tag === "table" && !slots.includes("table-container")) {
+        errors.push(`<table> must be wrapped inside <div data-slot="table-container" data-pattern="compare"> (never a bare <table> or <div class="overflow-x-auto">) so wide tables scroll cleanly on mobile`);
+      }
       if ((tag === "span" || tag === "abbr") && attr(node, "data-content") !== undefined && slot !== "tooltip" && slot !== "hover-card") errors.push(`<${tag} data-content> is a tooltip only with data-slot="tooltip"`);
       if (!title && (tag === "h2" || tag === "h3")) title = nodeText(node.children).trim().slice(0, 120);
+      if (slot === "accordion" || slot === "collapsible") errors.push(...interactiveSlotProblems(node, slot));
       if (slot === "tabs") tabs.push({ triggers: [], contents: [] });
       if (slot === "tabs-trigger") tabs.at(-1)?.triggers.push(attr(node, "data-value") ?? "");
       if (slot === "tabs-content") tabs.at(-1)?.contents.push(attr(node, "data-value") ?? "");

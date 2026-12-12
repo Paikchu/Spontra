@@ -16,7 +16,7 @@ import {
 import { D1SecRepository } from "./agents/company/earnings/sec/d1.ts";
 import { cleanSecTicker, type SecFiling, type SecFilingFeed } from "./agents/company/earnings/sec/sec.ts";
 import { normalizeCompanyFacts } from "./agents/company/earnings/sec/history.ts";
-import { edgarListings, type EdgarListings } from "./foundation/sec-archive";
+import { edgarListings, type EdgarListings } from "./foundation/sec-archive/index.ts";
 import { publishSecFundamentals } from "./foundation/financials/fundamentals/refresh.ts";
 import { assertTrackedTicker, requireDb, type SecCronEnv } from "./core.ts";
 import type { FeatureDefaultsEnv } from "./foundation/policy/feature-settings.ts";
@@ -144,15 +144,12 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   /** Event routing and task runs. Optional so a partial environment simply emits nothing. */
   PIPELINE_EVENTS?: Queue<EventMessage>;
   PIPELINE_TASKS?: Queue<TaskMessage>;
-  /** Isolated Linux sandbox container Durable Object namespace (`SpontraSandbox`). */
-  SANDBOX?: {
-    idFromName(name: string): DurableObjectId;
-    get(id: DurableObjectId): unknown;
-  };
   /** Per-user persistent financial companion Durable Object namespace (`UserAgent`). */
   USER_AGENTS?: import("./agents/user/chat/index.ts").UserAgentNamespace;
-  /** Gradual rollout switch for single-tool bash agent runtime (`"legacy"` | `"bash"`). */
-  AGENT_RUNTIME_MODE?: string;
+  /** Runtime active model name set during Pi execution for downstream provider resolution. */
+  PI_ACTIVE_MODEL?: string;
+  /** Worker Loader binding for @cloudflare/computer CodemodeBackend Dynamic Workers. */
+  LOADER?: import("@cloudflare/computer").WorkspaceRuntimeLoader;
   /** Which deployment is running; task versions only ever move forward to a newer one. */
   CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
 };

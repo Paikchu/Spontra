@@ -20,7 +20,7 @@ import { readFiscalFocus } from "../earnings/index.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import { companyName } from "../../../lib/catalog/issuer-directory.ts";
 import { requireDb } from "../../../core.ts";
-import { listFilingMaterials } from "../../../foundation/filing-material";
+import { listFilingMaterials } from "../../../foundation/filing-material/index.ts";
 import { readMapDerived } from "../../../foundation/financials/data/derived.ts";
 import { readCompletePublicationForTicker } from "../../../foundation/financials/data/publication.ts";
 import { parseFundamentalApiQuery } from "../../../foundation/financials/fundamentals/fundamentals-api.ts";

@@ -1,7 +1,7 @@
 import { compactName } from "../tree-runtime.ts";
 import type { MaterialRef, MaterialSnapshot, MaterialState } from "../../../../foundation/filing-material/contract.ts";
 import type { TreeFiling, TreeLibrary } from "./agent.ts";
-import { getFilingMaterial, listFilingMaterials, readMaterialSnapshot, requestFilingMaterial } from "../../../../foundation/filing-material";
+import { getFilingMaterial, listFilingMaterials, readMaterialSnapshot, requestFilingMaterial } from "../../../../foundation/filing-material/index.ts";
 import { filingMaterialMeta, readFilingMarkdown, searchFilingMarkdown } from "../../../../foundation/filing-material/read.ts";
 import { D1CacheStore } from "../../../../foundation/storage/sec-cache.ts";
 import { createAnalysisOperations, type AnalysisEnv } from "../../../../operations.ts";

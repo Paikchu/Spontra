@@ -1,7 +1,7 @@
 import {companyPolicyEnvironment} from './company-policy.ts';
 import {allowData, dataTickers} from '../runtime/policy.ts';
 import {discoverDataIssuer} from './provider.ts';
-import {edgarListings} from '../../sec-archive';
+import {edgarListings} from '../../sec-archive/index.ts';
 import type {DataOnlyEnv} from './queue.ts';
 
 type CollectionRow = {job_id:string;status:string;generation:number;updated_at:string};

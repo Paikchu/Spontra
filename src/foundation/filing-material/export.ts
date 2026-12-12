@@ -1,5 +1,5 @@
 import { arithmeticUnit } from "../../lib/computed-units.ts";
-import type { SandboxWorkspaceFile } from "../../ai/sandbox/contract.ts";
+import type { WorkspaceFile } from "../../ai/computer/contract.ts";
 import type { DataProvenanceSourceEntry } from "../publishing/artifact-contract.ts";
 import type { MaterialIndexedBlock, MaterialSnapshot, MaterialTable } from "./contract.ts";
 import type { FilingFactRow } from "./filing-content-contract.ts";
@@ -8,7 +8,7 @@ import { periodText } from "./filing-facts.ts";
 export type MaterialExportInput = MaterialSnapshot | { snapshot: MaterialSnapshot; markdownText?: string };
 
 export type ExportedMaterialWorkspace = {
-  files: SandboxWorkspaceFile[];
+  files: WorkspaceFile[];
   sourceProvenance: Record<string, DataProvenanceSourceEntry>;
   validSourceRefs: string[];
 };
@@ -155,7 +155,7 @@ export function exportMaterialWorkspaceFiles(
   const sourceProvenance = buildSourceProvenance(snapshot);
   const validSourceRefs = Object.keys(sourceProvenance);
 
-  const files: SandboxWorkspaceFile[] = [];
+  const files: WorkspaceFile[] = [];
 
   // 1. facts.jsonl
   const seen = new Set<string>();

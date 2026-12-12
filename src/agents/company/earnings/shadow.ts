@@ -5,21 +5,20 @@ import { isValidModelId, knownModelChoices, resolveModelTarget } from "../../../
 import type { AnalysisEnv } from "../../../operations.ts";
 import { createAnalysisOperations } from "../../../operations.ts";
 import { filingSessions } from "../../../ai/durable-runs/binding.ts";
-import { getFilingMaterial, readMaterialSnapshot } from "../../../foundation/filing-material";
+import { getFilingMaterial, readMaterialSnapshot } from "../../../foundation/filing-material/index.ts";
 import { freezeCompanyResearch, companyResearchDependencyStatements } from "../../market/shared/index.ts";
 import { D1SecRepository } from "./sec/d1.ts";
 import { trackedTickersFor } from "../../../core.ts";
 import { profileFor } from "./profiles.ts";
 import { disclosureCutoff, freezeFilingExpectations } from "./expectations.ts";
 import { filingOpening } from "./start.ts";
-import { filingSummary, type FilingSpec, type FilingWork, type FilingOperatorAuthor } from "./recipe.ts";
-import type { ResearchUse } from "../../market/shared/company-tools.ts";
+import { filingSummary, type FilingSpec, type FilingWork, type FilingOperatorAuthor } from "./filing-spec.ts";
+import type { ResearchUse } from "../../market/shared/research-context.ts";
 import { artifactId, previewToken, isArtifactPublicationConflict, publishStatements, readArtifactVersion, saveWorkState } from "../../../foundation/publishing/artifact/store.ts";
 import { filingMemoryStatements } from "./memory-source.ts";
 import { sha256 } from "../../../lib/sha256.ts";
-import { handleShadowRecovery, shadowKey as key, type ShadowRun } from "./shadow-resume.ts";
-import { handleFilingOperatorCompletion, handleFilingReviewerCorrections, handleFilingPreparationRecovery, readFilingOperatorStatus, stopFilingOperator } from "./operator-completion.ts";
-import { stableOperatorValue } from "./operator-plan.ts";
+const key = (runId: string) => `research-shadow:${runId}`;
+type ShadowRun = { runId: string; ticker: string; accession: string; callsReserved: number; maxCalls: number; baseVersion: number | null; spec: FilingSpec; createdAt: string };
 
 type ValidatedShadow = { spec: FilingSpec; version: number; hash: string; text: string; degraded: string[]; validatedAt: string; researchUses: ResearchUse[]; work: FilingWork; operator?:FilingOperatorAuthor };
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -56,7 +55,7 @@ export async function handleFilingShadow(request: Request, env: AnalysisEnv, tic
     const snapshot = await readMaterialSnapshot(env, material.ref);
     const [publicResearch,expectations] = await Promise.all([freezeCompanyResearch(env,ticker,disclosureCutoff(filing)),freezeFilingExpectations(env,filing,snapshot)]);
     const copyFlow={releasePeriod:earningsReleasePeriod(filing,snapshot),handoff:await latestEarningsHandoff(env,filing,options.earningsSourceRunId)};
-    const spec: FilingSpec = { copyFlow, ticker, filing, profile: profile.id, sessionId: id, jobId: id, jobVersion: "shadow.v1", requestedBy: "manual", material: material.ref, mode: "rewrite", shadow: true, shadowModel: options.model, shadowEffort: options.effort, expectations, publicResearch };
+    const spec: FilingSpec = { runtimeMode: "pi", copyFlow, ticker, filing, profile: profile.id, sessionId: id, jobId: id, jobVersion: "shadow.v1", requestedBy: "manual", material: material.ref, mode: "rewrite", shadow: true, shadowModel: options.model, shadowEffort: options.effort, expectations, publicResearch };
     const current = await db.prepare("SELECT published_version FROM analysis_artifacts WHERE artifact_id=?").bind(artifactId("filing-report", ticker, accession)).first<{ published_version: number | null }>();
     const run: ShadowRun = { runId: id, ticker, accession, createdAt: now, baseVersion: current?.published_version ?? null, callsReserved: 0, maxCalls: profile.turns, spec };
     const inserted = await db.prepare("INSERT INTO sec_cache(cache_key,payload,fetched_at) VALUES(?,?,?) ON CONFLICT(cache_key) DO NOTHING").bind(key(id), JSON.stringify(run), now).run();
@@ -67,28 +66,18 @@ export async function handleFilingShadow(request: Request, env: AnalysisEnv, tic
   }
   const run = (await repository.getCache<ShadowRun>(key(runId)))?.payload;
   if (!run || run.runId !== runId || run.ticker !== ticker || run.accession !== accession) return reply({ error: "Shadow run not found" }, 404);
-  if(action==="operator-complete")return handleFilingOperatorCompletion(request,env,run);
-  if(action==="apply-reviewer-corrections")return handleFilingReviewerCorrections(request,env,run);
-  if(action==="recover-preparation")return handleFilingPreparationRecovery(request,env,run);
-  const operator=run.spec.operatorCompletion?await readFilingOperatorStatus(env,run):null;
-  if(operator&&action==="stop"&&request.method==="POST")return reply(await stopFilingOperator(env,run));
-  if(operator&&(action==="resume"||action==="checkpoint"))return reply({error:"External operator operations do not open or resume Pi sessions; inspect their stored phase receipts"},409);
-  if(operator&&!action&&request.method==="GET"&&operator.status!=="validated")return reply(operator);
-  if(operator&&action==="promote"&&operator.status!=="validated")return reply({error:"No fully validated operator shadow to review"},409);
-  if (action === "checkpoint" || action === "resume") return handleShadowRecovery(request, env, run, action);
+  if (["checkpoint", "resume", "operator-complete", "apply-reviewer-corrections", "recover-preparation"].includes(action ?? "")) {
+    return reply({ error: "Legacy operator and shadow checkpoint recovery actions are retired in the Pure Pi architecture" }, 410);
+  }
   if (action === "stop" && request.method === "POST") {
     await env.SEC_FILINGS.put(`research-shadow/${runId}/failed.json`, JSON.stringify({ status: "stopped", reason: "Stopped by administrator", at: new Date().toISOString() }));
     const sessions=filingSessions(env);
     await sessions?.stop(runId);
     return reply({ status: "stopped", runId });
   }
-  const validatedKey=operator&&"validatedKey"in operator&&typeof operator.validatedKey==="string"?operator.validatedKey:`research-shadow/${runId}/validated.json`;
+  const validatedKey = `research-shadow/${runId}/validated.json`;
   const object = await env.SEC_FILINGS.get(validatedKey),bytes=object?await object.text():null;
   const validated = bytes ? JSON.parse(bytes) as ValidatedShadow : null;
-  if(operator&&operator.status==="validated"){
-    const generation=run.spec.operatorCompletion!;
-    if(!validated||validatedKey!==`filing-operator/${runId}/validated/${await sha256(bytes!)}.json`||stableOperatorValue(validated.spec)!==stableOperatorValue(run.spec)||validated.operator?.sourceRunId!==generation.sourceRunId||validated.operator.checkpointHash!==generation.checkpointHash||validated.operator.planHash!==generation.planHash||stableOperatorValue(validated.operator.author)!==stableOperatorValue(generation.author)||!("version"in operator)||!("hash"in operator)||validated.version!==operator.version||validated.hash!==operator.hash)return reply({error:"Operator validation receipt does not match its frozen source, plan and author"},409);
-  }
   if (!action && request.method === "GET") {
     if (!validated) {
       const failure = await env.SEC_FILINGS.get(`research-shadow/${runId}/failed.json`);
@@ -97,7 +86,7 @@ export async function handleFilingShadow(request: Request, env: AnalysisEnv, tic
     const artifact = await readArtifactVersion(env, artifactId("filing-report", ticker, accession), validated.version);
     const token = await previewToken(env, "filing-report", ticker, accession, validated.version);
     const current = await db.prepare("SELECT published_version FROM analysis_artifacts WHERE artifact_id=?").bind(artifactId("filing-report", ticker, accession)).first<{published_version:number|null}>();
-    return reply({ runId, status: current?.published_version === validated.version ? "published" : "validated_shadow", version: validated.version, hash: validated.hash, baseVersion: run.baseVersion, validatedAt: validated.validatedAt, callsReserved: operator&&"totalReviewCalls"in operator?operator.totalReviewCalls:run.callsReserved, maxCalls: run.maxCalls, ...(operator?{generation:run.spec.operatorCompletion,independentReview:validated.operator,reviewCalls:"reviewCalls"in operator?operator.reviewCalls:null,reviewCallsInherited:"reviewCallsInherited"in operator?operator.reviewCallsInherited??0:0,reviewBudgetScope:"reviewBudgetScope"in operator?operator.reviewBudgetScope:null,stages:"stages"in operator?operator.stages:null}:{}), previewToken: token, artifact, investmentChains: validated.work.periodic?.investmentChains ?? [], computations: validated.work.periodic?.impactComputations ?? {}, researchUses: validated.researchUses, publicResearch: validated.spec.publicResearch, publicReportUnchanged: operator&&"publicReportUnchanged"in operator?operator.publicReportUnchanged:(current?.published_version ?? null) === run.baseVersion });
+    return reply({ runId, status: current?.published_version === validated.version ? "published" : "validated_shadow", version: validated.version, hash: validated.hash, baseVersion: run.baseVersion, validatedAt: validated.validatedAt, callsReserved: run.callsReserved, maxCalls: run.maxCalls, previewToken: token, artifact, investmentChains: validated.work.periodic?.investmentChains ?? [], computations: validated.work.periodic?.impactComputations ?? {}, researchUses: validated.researchUses, publicResearch: validated.spec.publicResearch, publicReportUnchanged: (current?.published_version ?? null) === run.baseVersion });
   }
   if (action !== "promote" || request.method !== "POST") return reply({ error: "Method not allowed" }, 405);
   if (!validated) return reply({ error: "No validated shadow to review" }, 409);

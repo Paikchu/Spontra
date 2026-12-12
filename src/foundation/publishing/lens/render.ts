@@ -14,6 +14,9 @@ const n2 = (v: number) => Number(v.toFixed(2));
 const WIDE = /[\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]/g, WIDE_EXTRA = 4.6;
 const textW = (s: string) => s.length * CHAR + (s.match(WIDE)?.length ?? 0) * WIDE_EXTRA;
 
+/** Identifies guidance/forecast periods rendered with dashed line segments and hollow markers. */
+const FORECAST_PERIOD = /\b(?:guide|guidance|est\.?|estimate|forecast|outlook|proj\.?)\b|指引|预期|预测/i;
+
 type Scale = { y: (v: number) => number; zero: number; axis: CompiledAxis };
 
 function scaleFor(axis: CompiledAxis | null, top: number, bottom: number): Scale | null {
@@ -32,6 +35,7 @@ export function renderChartSvg(chart: CompiledChart, size: LensFrameSize, option
   const drawn = chart.series.filter(s => s !== note);
   // The point of the chart: focused columns and series carry colour and figures, the rest is grey context.
   const focusCols = new Set(chart.focus.periods), focusSeries = new Set(chart.focus.series);
+  const forecastCols = new Set(chart.periods.map((p, i) => (FORECAST_PERIOD.test(p.label) ? i : -1)).filter(i => i >= 0));
   const context = (s: CompiledSeries) => focusSeries.size < drawn.length && !focusSeries.has(s.id) ? " context" : "";
   // Every chart with a left scale shows it, bars included: gridlines let a reader compare columns at a glance.
   const labelledLeft = chart.marks.some(m => m.series.some(id => bySeries.get(id)?.axis === "left"));
@@ -236,11 +240,24 @@ export function renderChartSvg(chart: CompiledChart, size: LensFrameSize, option
         const first = chart.periods.findIndex((_, i) => s.values[i] != null), last = n - 1 - [...chart.periods].reverse().findIndex((_, i) => s.values[n - 1 - i] != null);
         out.push(`<path class="area-fill" d="${d}L${n2(cx(last))},${n2(sc.zero)}L${n2(cx(first))},${n2(sc.zero)}Z" fill="${s.color}"/>`);
       }
-      if (m.type !== "dot" && d) out.push(`<path class="line${context(s)}" d="${d}" stroke="${s.color}"/>`);
+      if (m.type === "line" && forecastCols.size > 0) {
+        for (let i = 1; i < n; i++) {
+          const prev = point(s, i - 1), curr = point(s, i);
+          if (!prev || !curr) continue;
+          const isForecastSeg = forecastCols.has(i - 1) || forecastCols.has(i);
+          out.push(`<path class="line${isForecastSeg ? " forecast" : ""}${context(s)}" d="M${n2(prev.x)},${n2(prev.y)}L${n2(curr.x)},${n2(curr.y)}" stroke="${s.color}"/>`);
+        }
+      } else if (m.type !== "dot" && d) {
+        out.push(`<path class="line${context(s)}" d="${d}" stroke="${s.color}"/>`);
+      }
       for (let i = 0; i < n; i++) {
         const p = point(s, i);
         if (!p) continue;
-        out.push(`<circle class="dot${context(s)}" data-col="${i}" cx="${n2(p.x)}" cy="${n2(p.y)}" r="${m.type === "dot" ? 3.5 : 2.4}" fill="${s.color}"/>`);
+        if (forecastCols.has(i)) {
+          out.push(`<circle class="dot forecast${context(s)}" data-col="${i}" cx="${n2(p.x)}" cy="${n2(p.y)}" r="3" fill="var(--background)" stroke="${s.color}" stroke-width="1.8"/>`);
+        } else {
+          out.push(`<circle class="dot${context(s)}" data-col="${i}" cx="${n2(p.x)}" cy="${n2(p.y)}" r="${m.type === "dot" ? 3.5 : 2.4}" fill="${s.color}"/>`);
+        }
         if (groups) beside(i, p.x, p.y, s.text[i]!); else valueAt(i, p.x, p.y, s.text[i]!, false);
       }
     }
@@ -313,6 +330,7 @@ const CSS = `
 .col[data-hot] .bar{opacity:1}
 .connector{stroke:var(--border);stroke-dasharray:2 3}
 .line{fill:none;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;animation:lens-fade .6s ease both}
+.line.forecast{stroke-dasharray:4 3}
 .area-fill{fill-opacity:.16;animation:lens-fade .6s ease both}
 .area-fill.stacked{fill-opacity:.78;stroke:var(--background);stroke-width:1;animation-delay:var(--d,0ms)}
 .dot{transition:opacity .25s;opacity:.85}

@@ -10,8 +10,6 @@ import {
 } from "../portfolio-risk/index.ts";
 import { resolveProviders } from "../../../ai/providers/index.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "../../../ai/runs/usage.ts";
-import { buildProcessGroupCommand } from "../../../ai/sandbox/bash-tool.ts";
-import { createDoSandboxExecutor, type SandboxRpcStub } from "../../../ai/sandbox/container.ts";
 import { DeepSeekWebProvider } from "../../../ai/web-search/deepseek.ts";
 import { SEC_DOMAIN } from "../../../foundation/sec-archive/sec-sources.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
@@ -785,66 +783,9 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
         additionalProperties: false,
       },
       async (rawArgs) => {
-        const args = quantSandboxArgs.parse(rawArgs);
-        const sandboxNs = ctx.env.SANDBOX;
-        if (!sandboxNs) {
-          return JSON.stringify({ error: "SpontraSandbox container binding is not available in this environment." });
-        }
-        const sandboxName = `user-quant-${ctx.userHash.slice(0, 16)}`;
-        const stub = sandboxNs.get(sandboxNs.idFromName(sandboxName)) as SandboxRpcStub;
-        const exec = createDoSandboxExecutor(stub);
-
-        const dashboard = ctx.hasPortfolioAccess ? await ctx.getCachedPortfolio() : null;
-        const guardrails = ctx.readGuardrails();
-        const files = [
-          {
-            path: "/workspace/in/portfolio.json",
-            content: JSON.stringify(dashboard?.snapshot ?? null, null, 2),
-          },
-          {
-            path: "/workspace/in/guardrails.json",
-            content: JSON.stringify(guardrails, null, 2),
-          },
-          {
-            path: "/workspace/in/user_context.json",
-            content: JSON.stringify(
-              {
-                hasPortfolioAccess: ctx.hasPortfolioAccess,
-                watchlist: ctx.watchlist,
-                asOf: new Date().toISOString(),
-              },
-              null,
-              2,
-            ),
-          },
-          {
-            path: "/workspace/out/run.py",
-            content: args.script,
-          },
-        ];
-
-        await exec.mkdir("/workspace/in", { recursive: true });
-        await exec.mkdir("/workspace/out", { recursive: true });
-        if (exec.writeFiles) {
-          await exec.writeFiles(files);
-        } else {
-          for (const f of files) {
-            await exec.writeFile(f.path, f.content);
-          }
-        }
-
-        const timeoutSec = args.timeoutSec ?? 45;
-        const argv = buildProcessGroupCommand("python3 /workspace/out/run.py", timeoutSec);
-        const res = await exec.exec(argv, {
-          cwd: "/workspace",
-          timeoutMs: (timeoutSec + 10) * 1000,
-        });
-        return trimJsonResult({
-          exitCode: res.exitCode,
-          timedOut: res.timedOut,
-          durationMs: res.durationMs,
-          stdout: res.stdout.slice(0, 10_000),
-          stderr: res.stderr.slice(0, 3_000),
+        quantSandboxArgs.parse(rawArgs);
+        return JSON.stringify({
+          error: "SpontraSandbox container binding has been retired; use built-in analytical tools or simulate_position_change.",
         });
       },
     ),

@@ -12,7 +12,7 @@ export const earningsAgentManifest: AgentManifest = {
   dependsOn: ["market.macro", "market.industry"],
   foundationInputs: ["foundation/sec-archive", "foundation/filing-material", "foundation/financials", "foundation/publishing"],
   pipelineTasks: ["filing-analysis", "memory", "extract", "events", "transcript"],
-  runKinds: ["SEC_MEMORY_WORKFLOW", "FILING_OPERATOR_COMPLETION_WORKFLOW"],
+  runKinds: ["SEC_MEMORY_WORKFLOW"],
   piLoaderKind: "filing",
   outputContracts: [
     "PublicFilingDigestPage",

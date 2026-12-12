@@ -1,6 +1,7 @@
 import puppeteer, { type Browser, type BrowserWorker, type Frame, type Page } from "@cloudflare/puppeteer";
 import type { ImageInput } from "../publishing/artifact/openai.ts";
 import { issueKey, type TrackedIssue } from "../publishing/artifact/document.ts";
+import { INLINE_FRAME_CSS, INLINE_TOKENS_CSS } from "./inline-frame-styles.ts";
 import { DEFAULT_VIEWPORTS, MAX_VISUAL_IMAGES, type QaMeasured, type QaShot, type QaViewport, type VisualRubric } from "./types.ts";
 
 /** A block is shot whole, in parts no taller than this: no screenshot edge falls inside a block shorter than it. */
@@ -20,7 +21,7 @@ const SCROLL_TO = `(offset) => {
   else window.scrollBy(0, before.top + offset);
   var r = frame.getBoundingClientRect();
   var bottom = scroller ? Math.min(window.innerHeight, scroller.getBoundingClientRect().bottom) : window.innerHeight;
-  return { left: r.left, top: r.top, bottom: bottom };
+  return { left: r.left, top: r.top, bottom: bottom, scrollX: window.scrollX, scrollY: window.scrollY };
 }`;
 
 /** Runs inside the artifact frame: geometry, theme colors, charts & diagrams drawn, SVG text collisions, and interactive components. */
@@ -115,6 +116,48 @@ export function buildMeasureScript(rubric?: VisualRubric): string {
     else if (r.right > W + 1 || r.left < -1) push(t, "major", "interaction", "the tooltip on \\"" + t.textContent.trim().slice(0, 30) + "\\" runs outside the stage");
     t.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true })); t.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
   });
+  Array.prototype.slice.call(article.querySelectorAll("table")).forEach(function (tbl) {
+    if (!tbl.closest('[data-slot="table-container"]')) {
+      push(tbl, "blocker", "render", "<table> must be wrapped in <div data-slot=\\"table-container\\" data-pattern=\\"compare\\"> so wide tables scroll cleanly on mobile");
+    }
+  });
+  if (W <= 480) {
+    Array.prototype.slice.call(article.querySelectorAll("table")).forEach(function (tbl) {
+      Array.prototype.slice.call(tbl.querySelectorAll("th, td")).forEach(function (cell) {
+        var txt = (cell.textContent || "").replace(/\\s+/g, "");
+        var cr = cell.getBoundingClientRect();
+        if (txt.length >= 4 && cr.width > 0 && cr.width < 32) {
+          push(cell, "blocker", "render", "table cell \\"" + txt.slice(0, 20) + "\\" squeezed to " + Math.round(cr.width) + "px on narrow viewport");
+        }
+      });
+      Array.prototype.slice.call(tbl.querySelectorAll("td data")).forEach(function (dEl) {
+        if (dEl.getClientRects().length > 1) {
+          push(dEl, "blocker", "render", "numeric figure \\"" + (dEl.textContent || "").trim().slice(0, 24) + "\\" wrapped across lines inside <td>; wrap table in [data-slot=\\"table-container\\"] and keep figures nowrap");
+        }
+      });
+    });
+  }
+  Array.prototype.slice.call(article.querySelectorAll('[data-slot="accordion"]')).forEach(function (acc) {
+    var items = Array.prototype.slice.call(acc.querySelectorAll('[data-slot="accordion-item"]'));
+    if (!items.length) {
+      push(acc, "blocker", "interaction", "accordion has no [data-slot=\\"accordion-item\\"] elements (do not use class=\\"accordion-item\\")");
+      return;
+    }
+    items.forEach(function (item) {
+      var btn = item.querySelector('button[data-slot="accordion-trigger"]');
+      var content = item.querySelector('[data-slot="accordion-content"]');
+      if (!btn || !content) {
+        push(item, "blocker", "interaction", "accordion-item must contain <button data-slot=\\"accordion-trigger\\"> and [data-slot=\\"accordion-content\\"]");
+      }
+    });
+  });
+  Array.prototype.slice.call(article.querySelectorAll('[data-slot="collapsible"]')).forEach(function (col) {
+    var btn = col.querySelector('button[data-slot="collapsible-trigger"]');
+    var content = col.querySelector('[data-slot="collapsible-content"]');
+    if (!btn || !content) {
+      push(col, "blocker", "interaction", "collapsible must contain <button data-slot=\\"collapsible-trigger\\"> and [data-slot=\\"collapsible-content\\"]");
+    }
+  });
   ${customRules}
   var blocks = Array.prototype.slice.call(article.querySelectorAll("section[data-block]")).map(function (s) { var r = s.getBoundingClientRect(); return { id: s.getAttribute("data-block"), x: r.left, y: r.top + window.scrollY, width: r.width, height: r.height }; });
   return { stageWidth: W, blocks: blocks, problems: problems.slice(0, 60) };
@@ -173,12 +216,12 @@ async function renderPass(
       for (let k = 0; k < viewport.parts; k++) {
         const top = b.y + k * slice;
         if (b.width < 8 || top >= b.y + b.height - 8) break;
-        const at = await page.evaluate(`(${SCROLL_TO})(${Math.round(top)})`) as { left: number; top: number; bottom: number };
+        const at = await page.evaluate(`(${SCROLL_TO})(${Math.round(top)})`) as { left: number; top: number; bottom: number; scrollX: number; scrollY: number };
         await new Promise(resolve => setTimeout(resolve, 150));
         const y = Math.max(0, at.top + top);
         const height = Math.min(slice, b.y + b.height - top, at.bottom - y);
         if (height < 24) break;
-        const data = await page.screenshot({ type: "jpeg", quality: 65, encoding: "base64", clip: { x: at.left + b.x, y, width: b.width, height } }) as string;
+        const data = await page.screenshot({ type: "jpeg", quality: 65, encoding: "base64", clip: { x: Math.max(0, at.left + at.scrollX + b.x), y: Math.max(0, at.scrollY + y), width: b.width, height }, captureBeyondViewport: true }) as string;
         shots.push({ block: b.id, part: k + 1, height, image: { mediaType: "image/jpeg", base64: data } });
       }
     }
@@ -246,16 +289,9 @@ export function buildInlinePreviewDocument(doc: InlinePreviewDoc): string {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <style>
-:root,:root.light{color-scheme:light;--background:#ffffff;--foreground:#111827;--card:#ffffff;--card-foreground:#111827;--popover:#ffffff;--popover-foreground:#111827;--primary:#2563eb;--primary-foreground:#ffffff;--secondary:#f3f4f6;--secondary-foreground:#111827;--muted:#f3f4f6;--muted-foreground:#4b5563;--accent:#f3f4f6;--accent-foreground:#111827;--destructive:#dc2626;--border:#e5e7eb;--hairline:#e5e7eb;--input:#e5e7eb;--ring:#2563eb;--fill:#f3f4f6;--surface-raised:#ffffff;--brand:#2563eb;--brand-soft:rgba(37,99,235,0.16);--up:#15803d;--gain:#15803d;--gain-soft:rgba(21,128,61,0.16);--loss:#dc2626;--loss-soft:rgba(220,38,38,0.16);--caution:#d97706;--caution-soft:rgba(217,119,6,0.16);--highlight:#2563eb;--highlight-soft:rgba(37,99,235,0.16);--chart-1:#2563eb;--chart-2:#0d9488;--chart-3:#d97706;--chart-4:#7c3aed;--chart-5:#db2777;--flow-revenue:#475569;--flow-profit:#0d9488;--flow-expense:#d97706;--biz-0:#2563eb;--biz-1:#0d9488;--biz-2:#d97706;--biz-3:#7c3aed;--biz-4:#db2777;--sans:system-ui,-apple-system,sans-serif;--report-measure:760px;}
-:root.dark{color-scheme:dark;--background:#0b0f19;--foreground:#f3f4f6;--card:#111827;--card-foreground:#f3f4f6;--popover:#111827;--popover-foreground:#f3f4f6;--primary:#60a5fa;--primary-foreground:#0b0f19;--secondary:#1f2937;--secondary-foreground:#f3f4f6;--muted:#1f2937;--muted-foreground:#9ca3af;--accent:#1f2937;--accent-foreground:#f3f4f6;--destructive:#f87171;--border:#1f2937;--hairline:#1f2937;--input:#374151;--ring:#60a5fa;--fill:#1f2937;--surface-raised:#111827;--brand:#60a5fa;--brand-soft:rgba(96,165,250,0.16);--up:#34d399;--gain:#34d399;--gain-soft:rgba(52,211,153,0.16);--loss:#f87171;--loss-soft:rgba(248,113,113,0.16);--caution:#fbbf24;--caution-soft:rgba(251,191,36,0.16);--highlight:#60a5fa;--highlight-soft:rgba(96,165,250,0.16);--chart-1:#60a5fa;--chart-2:#2dd4bf;--chart-3:#fbbf24;--chart-4:#a78bfa;--chart-5:#f472b6;}
-*{box-sizing:border-box;}
-html,body{margin:0;padding:12px 16px 32px;background:var(--background);color:var(--foreground);font:16px/1.7 var(--sans);}
-article[data-artifact]{width:100%;max-width:var(--report-measure);min-width:0;margin-inline:auto;overflow-wrap:anywhere;container-type:inline-size;display:flex;flex-direction:column;gap:28px;}
-article[data-artifact]>section{min-width:0;width:100%;}
-article[data-artifact]>section+section{border-top:1px solid var(--hairline);padding-top:24px;}
-article[data-artifact] figure{margin:12px 0;}
-article[data-artifact] figure svg{display:block;width:100%;height:auto;max-width:100%;}
-article[data-artifact] [data-slot="table-container"]{width:100%;max-width:100%;overflow-x:auto;}
+${INLINE_TOKENS_CSS}
+${INLINE_FRAME_CSS}
+html, body { background: var(--background); color: var(--foreground); overflow: auto !important; padding: 12px 16px 32px; }
 ${doc.css}
 </style>
 </head>
@@ -302,6 +338,14 @@ ${bodyHtml}
     el.addEventListener("mouseenter", show); el.addEventListener("focusin", show);
     el.addEventListener("mouseleave", hide); el.addEventListener("focusout", hide);
   });
+  within(root, "progress").forEach(el => {
+    var val = Number(el.dataset.value || 0), max = Number(el.dataset.max || 100) || 100;
+    var pct = Math.max(0, Math.min(100, (val / max) * 100));
+    var bar = el.querySelector("[data-artifact-progress]") || Object.assign(document.createElement("div"), {});
+    bar.setAttribute("data-artifact-progress", "");
+    bar.style.width = pct + "%";
+    if (!bar.parentElement) el.appendChild(bar);
+  });
 })();
 </script>
 </body>
@@ -342,6 +386,32 @@ export async function probeRenderedArtifact(
   return summarizeProbePasses(passes, blocks, errors);
 }
 
+/** Computes document-space Puppeteer screenshot clip rectangles for one rendered block across vertical slices. */
+export function computeInlineBlockClips(
+  block: { id: string; x: number; y: number; width: number; height: number },
+  viewport: Pick<QaViewport, "width" | "height" | "parts">,
+  slice = Math.min(SLICE, viewport.height - 80),
+): Array<{ part: number; top: number; clip: { x: number; y: number; width: number; height: number } }> {
+  const clips: Array<{ part: number; top: number; clip: { x: number; y: number; width: number; height: number } }> = [];
+  for (let k = 0; k < viewport.parts; k++) {
+    const top = block.y + k * slice;
+    if (block.width < 8 || top >= block.y + block.height - 8) break;
+    const height = Math.min(slice, block.y + block.height - top);
+    if (height < 24) break;
+    clips.push({
+      part: k + 1,
+      top,
+      clip: {
+        x: Math.max(0, Math.round(block.x)),
+        y: Math.max(0, Math.round(top)),
+        width: Math.max(1, Math.round(block.width)),
+        height: Math.max(1, Math.round(height)),
+      },
+    });
+  }
+  return clips;
+}
+
 /** Standalone L1 browser probe for any sector producing compiled `{ html, css }` without an R2 preview route. */
 export async function probeInlineArtifact(
   binding: BrowserWorker | undefined,
@@ -369,17 +439,11 @@ export async function probeInlineArtifact(
         const slice = Math.min(SLICE, viewport.height - 80);
         for (const b of measured.blocks) {
           if (focus && !focus.has(b.id)) continue;
-          for (let k = 0; k < viewport.parts; k++) {
-            const top = b.y + k * slice;
-            if (b.width < 8 || top >= b.y + b.height - 8) break;
-            await page.evaluate(`window.scrollTo(0, ${Math.round(top)})`);
-            await new Promise(resolve => setTimeout(resolve, 100));
-            const scrollY = await page.evaluate("window.scrollY") as number;
-            const y = Math.max(0, top - scrollY);
-            const height = Math.min(slice, b.y + b.height - top, viewport.height - y);
-            if (height < 24) break;
-            const data = await page.screenshot({ type: "jpeg", quality: 65, encoding: "base64", clip: { x: Math.max(0, b.x), y, width: b.width, height } }) as string;
-            shots.push({ block: b.id, part: k + 1, height, image: { mediaType: "image/jpeg", base64: data } });
+          for (const entry of computeInlineBlockClips(b, viewport, slice)) {
+            await page.evaluate(`window.scrollTo(0, ${Math.round(entry.top)})`);
+            await new Promise(resolve => setTimeout(resolve, 80));
+            const data = await page.screenshot({ type: "jpeg", quality: 65, encoding: "base64", clip: entry.clip, captureBeyondViewport: true }) as string;
+            shots.push({ block: b.id, part: entry.part, height: entry.clip.height, image: { mediaType: "image/jpeg", base64: data } });
           }
         }
         passes.push({ viewport, measured, frameRect: { x: 0, y: 0, width: viewport.width, height: viewport.height }, shots });

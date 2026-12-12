@@ -2,7 +2,11 @@ import { parseHtml, type HtmlNode } from "../../../../foundation/publishing/arti
 import type { BusinessMapCandidate, BusinessMapDirectory, BusinessMapDocument, BusinessMapVersionSummary, BusinessMapVersionsResponse } from "./contract.ts";
 
 export class BusinessMapPublicationError extends Error {
-  constructor(message: string, readonly status: 400 | 409) { super(message); }
+  readonly status: 400 | 409;
+  constructor(message: string, status: 400 | 409) {
+    super(message);
+    this.status = status;
+  }
 }
 
 function reject(message: string): never { throw new BusinessMapPublicationError(message, 400); }

@@ -76,10 +76,14 @@ article[data-artifact] table { width: 100%; border-collapse: collapse; font-size
 article[data-artifact] th { text-align: left; font-weight: 500; color: var(--muted-foreground); padding: 6px 10px; border-bottom: 1px solid var(--border); }
 article[data-artifact] td { padding: 7px 10px; border-bottom: 1px solid var(--hairline); vertical-align: top; }
 article[data-artifact] [data-slot="table-container"] { overflow-x: auto; margin: 8px 0 12px; }
+article[data-artifact] [data-slot="table-container"] th:first-child,
+article[data-artifact] [data-slot="table-container"] td:first-child { min-width: 7.5rem; overflow-wrap: normal; word-break: normal; }
+article[data-artifact] [data-slot="table-container"] td:has(data),
+article[data-artifact] [data-slot="table-container"] td data { white-space: nowrap; }
 /* On a narrow column a table keeps readable columns and scrolls sideways, its first column held in place. */
 @container (max-width: 560px) {
   article[data-artifact] [data-slot="table-container"] table { min-width: 34rem; }
-  article[data-artifact] [data-slot="table-container"] th:first-child, article[data-artifact] [data-slot="table-container"] td:first-child { position: sticky; left: 0; z-index: 1; background: var(--background); }
+  article[data-artifact] [data-slot="table-container"] th:first-child, article[data-artifact] [data-slot="table-container"] td:first-child { position: sticky; left: 0; z-index: 1; background: var(--background); max-width: 11.5rem; }
 }
 article[data-artifact] figure { margin: 12px 0; }
 article[data-artifact] figure svg { display: block; width: 100%; height: auto; max-width: 100%; }

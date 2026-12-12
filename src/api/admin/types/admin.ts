@@ -12,7 +12,25 @@ export type ReportAdminPage = { reports: ReportAdminItem[]; nextCursor: string |
 export type ReportAdminJob = {
   jobId: string; status: string; currentStage: string; attempt: number;
   requestedBy: string; updatedAt: string; completedAt: string | null; errorCode: string | null;
+  workflowInstanceId?: string | null; errorDetail?: string | null;
 };
+export type ReportAdminRunItem = {
+  runId: string;
+  jobId: string;
+  status: string;
+  currentStage: string;
+  attempt: number;
+  requestedBy: string;
+  updatedAt: string;
+  completedAt: string | null;
+  errorCode: string | null;
+  errorDetail: string | null;
+  model: string | null;
+  calls: number;
+  runtimeMode: "pi" | "legacy" | "unknown";
+  canResume: boolean;
+};
+export type ReportAdminRunsResponse = { runs: ReportAdminRunItem[] };
 export type ReportAdminDetail = {
   filing: PublicSecFiling; reviewedAt: string | null; canRegenerate: boolean;
   versions: Array<{ reportVersion: string; generatedAt: string; verificationStatus: string; reviewedAt: string | null }>;

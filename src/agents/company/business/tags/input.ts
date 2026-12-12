@@ -2,7 +2,7 @@ import type { BusinessUnit } from "../tags-contract.ts";
 import { BUSINESS_TAGS_VERSION, buildUnits, COMPANY_TOTAL, type UnitFlowNode, type UnitLink } from "../tags-runtime.ts";
 import { contentHash } from "../../../../lib/content-hash.ts";
 import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
-import { flowNodes, readLinks } from "../classification";
+import { flowNodes, readLinks } from "../classification/index.ts";
 
 export const tagsCacheKey = (ticker: string) => `business-tags:v2:${ticker}`;
 

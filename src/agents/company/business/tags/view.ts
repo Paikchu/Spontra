@@ -1,7 +1,7 @@
 import type { BusinessTag, BusinessTagCompanies, BusinessTagsView, PeerPairRecord, PeerTier, SectorTagView, TagFacet } from "../tags-contract.ts";
 import type { IndustryCategory } from "../classification-contract.ts";
 import { basisOf, BUSINESS_TAGS_VERSION, readThresholds, TIER_ORDER } from "../tags-runtime.ts";
-import { readLinks, readBusinessSources } from "../classification";
+import { readLinks, readBusinessSources } from "../classification/index.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
 import { emit } from "../../../../pipeline/outbox.ts";
 import { exposureOf, tagsCacheKey, unitRevenues } from "./input.ts";

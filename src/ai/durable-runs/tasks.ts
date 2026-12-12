@@ -1,5 +1,5 @@
 import { runMaterialPilotChunk, type MaterialPilotChunk } from "../../foundation/filing-material/pilot.ts";
-import { prepareFilingMaterial } from "../../foundation/filing-material";
+import { prepareFilingMaterial } from "../../foundation/filing-material/index.ts";
 import type { MaterialFiling } from "../../foundation/filing-material/contract.ts";
 import { executePublicResearchRun, type PublicResearchRunSpec } from "../../agents/market/shared/index.ts";
 import { MACRO_RESEARCH_STRATEGY } from "../../agents/market/macro/index.ts";
@@ -12,7 +12,6 @@ import type { WorkflowStepLike } from "../../lib/workflow-core.ts";
 import { storeWorkflowResult, loadWorkflowResult } from "../../lib/workflow-results.ts";
 import {
   executeSecMemoryWorkflow,
-  executeFilingOperatorCompletion,
 } from "../../agents/company/earnings/index.ts";
 import {
   executeBusinessExplainerWorkflow,
@@ -78,7 +77,6 @@ const sleeper = (step: RunStep) => (name: string, ms: number) => step.sleep(name
 
 /** What each run kind executes; the bodies the Workflow classes had. */
 export const RUN_TASKS: Record<RunKind, Task> = {
-  async FILING_OPERATOR_COMPLETION_WORKFLOW(params,{env:raw,step,id}){return executeFilingOperatorCompletion(params,{env:await companyPolicyEnvironment(raw),step,executionId:id});},
   async MATERIAL_PILOT_WORKFLOW(params: MaterialPilotChunk, { env: raw, step }) {
     return runMaterialPilotChunk(await companyPolicyEnvironment(raw), step, params);
   },

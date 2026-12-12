@@ -5,7 +5,7 @@ import { knownCik } from "../../../../pipeline/identity.ts";
 import { outboxStatement } from "../../../../pipeline/outbox.ts";
 import { publicationOutboxStatements } from "../../../../foundation/publishing/publication/publish.ts";
 import { D1SecRepository, filingIndexInsert } from "../sec/d1.ts";
-import { edgarListings } from "../../../../foundation/sec-archive";
+import { edgarListings } from "../../../../foundation/sec-archive/index.ts";
 import { parseSecSubmissions, type SecFilingFeed, type SecFilingSummary } from "../sec/sec.ts";
 import { parseSecArchiveDocumentUrl, secArchiveDocumentUrl, secArchiveRoot } from "../../../../foundation/sec-archive/sec-sources.ts";
 import { form4XmlUrl, normalizeCik, parseForm4 } from "./form4.ts";
