@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, WrapText } from "lucide-react";
+import { ChevronDown, ChevronUp, TextalignLeft as WrapText } from "reicon-react";
 import { ExportTools } from "./filing-export";
 
 const FilingMarkdown = lazy(async () => ({ default: (await import("./filing-markdown")).FilingMarkdown }));

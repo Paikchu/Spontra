@@ -94,8 +94,7 @@ export function compareFilingListKeys(a: { filingDate: string; accessionNumber: 
 function hasReportSubstance(filing: SecFilingWithSummary): boolean {
   return Boolean(
     filing.summary?.report?.trim()
-    || filing.summary?.headline?.trim()
-    || filing.analysis?.headline?.trim(),
+    || filing.summary?.headline?.trim(),
   );
 }
 
@@ -170,7 +169,7 @@ export function mergeCompanyFilings(input: MergeFilingsInput): MergeFilingsResul
   const assigned = new Set<string>();
   for (const filing of input.filings) {
     if (!PERIODIC_RE.test(filing.form)) continue;
-    const fiscal = input.fiscalPeriods.get(filing.accessionNumber) ?? filing.analysis?.fiscalPeriod ?? null;
+    const fiscal = input.fiscalPeriods.get(filing.accessionNumber) ?? null;
     const persisted = persistedByAcc.get(filing.accessionNumber);
     const periodEnd = (persisted?.periodEnd || fiscal?.periodEnd || filing.reportDate || "").slice(0, 10);
     if (!ISO_DATE_RE.test(periodEnd)) continue;
@@ -199,7 +198,7 @@ export function mergeCompanyFilings(input: MergeFilingsInput): MergeFilingsResul
   for (const filing of input.filings) {
     if (assigned.has(filing.accessionNumber) || !isEarningsCandidate(filing)) continue;
     const persisted = persistedByAcc.get(filing.accessionNumber);
-    const reportedEnd = (filing.analysis?.fiscalPeriod ?? input.fiscalPeriods.get(filing.accessionNumber))?.periodEnd;
+    const reportedEnd = input.fiscalPeriods.get(filing.accessionNumber)?.periodEnd;
     const periodEnd = persisted?.periodEnd
       ?? (reportedEnd && ISO_DATE_RE.test(reportedEnd) ? reportedEnd : null)
       ?? inferReleasedPeriod(filing.filingDate, reportPeriodEnds, anchor)
@@ -264,7 +263,6 @@ export function mergeCompanyFilings(input: MergeFilingsInput): MergeFilingsResul
             source: "external",
             generatedAt: bucket.persistedBundle!.updatedAt ?? bucket.periodEnd,
           },
-          analysis: null,
         };
 
     const sourceDates = [
@@ -274,7 +272,7 @@ export function mergeCompanyFilings(input: MergeFilingsInput): MergeFilingsResul
     ].filter(Boolean);
     const latestFilingDate = sourceDates.sort().at(-1) ?? canonical.filingDate;
     const quarterFiscalPeriod = sortedMembers
-      .map(m => m.analysis?.fiscalPeriod ?? input.fiscalPeriods.get(m.accessionNumber) ?? null)
+      .map(m => input.fiscalPeriods.get(m.accessionNumber) ?? null)
       .find(fp => fp !== null) ?? null;
 
     const topicKind: ReportTopicKind = bucket.persistedBundle?.topicKind ?? (bucket.topicId.startsWith("event:") ? "event" : "earnings");
@@ -347,7 +345,7 @@ export function mergeCompanyFilings(input: MergeFilingsInput): MergeFilingsResul
       filing,
       isEarningsReport: false,
       reportBundle: null,
-      fiscalPeriod: filing.analysis?.fiscalPeriod ?? input.fiscalPeriods.get(filing.accessionNumber) ?? null,
+      fiscalPeriod: input.fiscalPeriods.get(filing.accessionNumber) ?? null,
     });
   }
 

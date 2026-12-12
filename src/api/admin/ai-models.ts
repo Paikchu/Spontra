@@ -297,7 +297,7 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
   };
 }
 
-/** Handles `/admin/ai/models*`, `/admin/ai/endpoints*`, and `/admin/ai/providers*`. */
+/** Handles `/admin/ai/models*` and `/admin/ai/providers*`. */
 export async function handleAiModelsAdminRequest(request: Request, env: AnalysisEnv, now = Date.now()): Promise<Response> {
   if (!(await authenticateAdmin(request, env.REPORT_ADMIN_PASSWORD, now))) return json({ error: "请登录管理后台。" }, 401);
   if (!env.DB) return json({ error: "数据服务尚未连接。" }, 503);
@@ -309,15 +309,6 @@ export async function handleAiModelsAdminRequest(request: Request, env: Analysis
   if (path === "/admin/ai/providers/verify" && request.method === "POST") return verifyProviderHandler(request, env);
   if (path === "/admin/ai/providers/refresh" && request.method === "POST") return refreshProviderHandler(request, env, now);
   if (path === "/admin/ai/providers/delete" && request.method === "POST") return deleteProviderHandler(request, env, now);
-  if (path === "/admin/ai/endpoints" && request.method === "POST") return saveEndpoint(request, env, now);
-
-  const removed = /^\/admin\/ai\/endpoints\/(.+)$/.exec(path);
-  if (removed && request.method === "DELETE") {
-    const name = decodeURIComponent(removed[1]!);
-    if (!isValidModelId(name)) return json({ error: "模型名称无效。" }, 400);
-    await env.DB.prepare("DELETE FROM ai_endpoints WHERE name = ?").bind(name).run();
-    return json(await aiModelSettings(env.DB, env));
-  }
 
   const match = /^\/admin\/ai\/models\/([a-z-]{2,40})$/.exec(path);
   if (!match || request.method !== "POST") return json({ error: "Not found" }, 404);
@@ -692,34 +683,5 @@ async function deleteProviderHandler(request: Request, env: AnalysisEnv, now: nu
   } else {
     await deleteStoredProvider(env.DB!, body.provider, promoteId, nowIso);
   }
-  return json(await aiModelSettings(env.DB!, env));
-}
-
-async function saveEndpoint(request: Request, env: AnalysisEnv, now: number): Promise<Response> {
-  let body: { name?: unknown; url?: unknown; apiKey?: unknown; thinkingLevel?: unknown };
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return json({ error: "请求格式无效。" }, 400);
-  }
-  if (!isValidModelId(body.name)) return json({ error: "模型名称只能使用字母、数字、点、下划线、斜杠、冒号和短横线。" }, 400);
-  if ((body as { remove?: unknown }).remove === true) {
-    await env.DB!.prepare("DELETE FROM ai_endpoints WHERE name = ?").bind(body.name).run();
-    return json(await aiModelSettings(env.DB!, env));
-  }
-  const base = normalizeHttpUrl(body.url);
-  if (!base) return json({ error: "API 地址需要是有效的 http 或 https URL。" }, 400);
-  if (!isEffort(body.thinkingLevel)) return json({ error: "不支持的推理强度。" }, 400);
-  const existing = (await listEndpoints(env.DB!)).find((endpoint) => endpoint.name === body.name);
-  const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
-  if (!apiKey && !existing) return json({ error: "需要填写 API Key。" }, 400);
-  if (apiKey && (apiKey.length < 8 || apiKey.length > 400)) return json({ error: "API Key 长度不对。" }, 400);
-  await env.DB!
-    .prepare(
-      `INSERT INTO ai_endpoints (name, base_url, api_key, thinking_level, updated_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (name) DO UPDATE SET base_url = excluded.base_url, api_key = excluded.api_key, thinking_level = excluded.thinking_level, updated_at = excluded.updated_at`,
-    )
-    .bind(body.name, base, apiKey || existing!.apiKey, body.thinkingLevel, new Date(now).toISOString())
-    .run();
   return json(await aiModelSettings(env.DB!, env));
 }

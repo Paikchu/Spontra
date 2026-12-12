@@ -88,7 +88,7 @@ export type InsiderCacheEntry = InsiderTransaction | { unreadable: true } | { ot
 
 /**
  * A Form 4 belongs on the company's rail only when the company is its issuer. A transaction read before the issuer was
- * parsed carries no issuer and is kept; `scripts/clean-foreign-insider.ts` re-reads those.
+ * parsed carries no issuer and is kept.
  */
 function sameIssuer(insider: Pick<InsiderTransaction, "issuerCik">, companyCik: string | number): boolean {
   return !insider.issuerCik || normalizeCik(insider.issuerCik) === normalizeCik(companyCik);
@@ -210,8 +210,7 @@ export async function refreshCompanyEvents(env: EventsSweepEnv, ticker: string, 
   await db.batch([
     db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at")
       .bind(eventsCacheKey(ticker), JSON.stringify(next), now.toISOString()),
-    // The classes filed since the last publication ride in the event, so a subscriber can take only financing or deal news.
-    ...publicationOutboxStatements(db, { type: "events.published", ticker, causeId: options.causeId ?? null, detail: { classes: [...new Set(events.filter(e => !previous.has(e.id)).map(e => e.class))].join(",") } }, now.toISOString()),
+    ...publicationOutboxStatements(db, { type: "events.published", ticker, causeId: options.causeId ?? null }, now.toISOString()),
   ]);
   return { published: true, insiderReads, exhibitReads, pending: pendingInsider + pendingExhibits, progressed: saved > 0 };
 }

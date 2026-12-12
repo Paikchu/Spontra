@@ -1,5 +1,5 @@
 import { BUSINESS_CLASSIFICATION_VERSION, linkInput, linksCacheKey } from "../agents/company/business/classification";
-import { STORAGE_SWEEP_VERSION, sweepStorage } from "../lib/storage/sweep.ts";
+import { STORAGE_SWEEP_CURSOR_KEY, STORAGE_SWEEP_VERSION, sweepStorage } from "../lib/storage/sweep.ts";
 import type { TaskImplementation, TaskOutcome } from "./tasks.ts";
 import { driveWorkflow, failedInputOutcome } from "./workflow-task.ts";
 import { D1SecRepository } from "../agents/company/earnings/sec/d1.ts";
@@ -81,7 +81,7 @@ export const BUSINESS_TASKS = {
       if (env.STORAGE_SWEEP_ENABLED === "false") return { status: "done", detail: { skipped: "storage sweep disabled" } };
       const repository = new D1SecRepository(env.DB!);
       const last = (await repository.getCache<{ at: string; version: string }>("storage-sweep:v1:last"))?.payload;
-      const resuming = !!(await repository.getCache("storage-sweep:v1:cursor"))?.payload;
+      const resuming = !!(await repository.getCache(STORAGE_SWEEP_CURSOR_KEY))?.payload;
       if (!resuming && last?.version === STORAGE_SWEEP_VERSION && now.getTime() - Date.parse(last.at) < 20 * 60 * 60_000) return { status: "done", detail: { skipped: "swept within the last day", last: last.at } };
       const result = await sweepStorage(env, now.getTime());
       if (!result.done) return { status: "later", afterMs: 1000, detail: result };

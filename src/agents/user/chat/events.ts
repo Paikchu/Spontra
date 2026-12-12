@@ -176,14 +176,9 @@ export async function dispatchPipelineEventsToUserAgents(
           ? page?.filings.find((f) => f.accessionNumber === ev.detail?.accession)
           : undefined) ?? page?.filings.find((f) => f.analysisStatus === "complete" || Boolean(f.summary));
       if (matched) {
-        const headline =
-          (matched.analysis as { headline?: string } | null)?.headline ||
-          (matched.summary as { headline?: string } | null)?.headline ||
-          `${matched.form} 深度分析已发布`;
+        const headline = matched.summary?.headline || `${matched.form} 深度分析已发布`;
         const summaryText =
-          (matched.analysis as { summary?: string; verdict?: string } | null)?.summary ||
-          (matched.summary as { summary?: string; overview?: string } | null)?.summary ||
-          (matched.summary as { overview?: string } | null)?.overview ||
+          matched.summary?.analystView ||
           `${ticker} 最新 ${matched.form}（报告期 ${matched.reportDate || matched.filingDate}）已完成机构级财报拆解。`;
         proactive = {
           kind: "filing_published",
@@ -199,18 +194,18 @@ export async function dispatchPipelineEventsToUserAgents(
       }
     } else if (ev.type === "valuation.published" && ticker) {
       const val = await readValuationResponse(env.DB, ticker).catch(() => null);
-      const report = val?.report as Record<string, unknown> | null;
+      const report = val?.report ?? null;
       if (report) {
-        const asOf = String(report.asOf ?? report.generatedAt ?? nowIso);
-        const headline = String(report.headline ?? report.verdict ?? "合理估值模型已更新");
-        const summary = String(report.summary ?? `${ticker} 站内合理估值区间与情景分析已更新。`);
+        const asOf = report.researchAsOf || report.generatedAt || nowIso;
+        const headline = `${ticker} 合理估值模型已更新（${report.verdict}）`;
+        const summary = report.sections?.summary || report.sections?.thesis || `${ticker} 站内合理估值区间与情景分析已更新。`;
         proactive = {
           kind: "valuation_published",
           eventKey: `valuation:${ticker}:${asOf.slice(0, 16)}`,
           ticker,
           title: headline.slice(0, 100),
           summary: summary.slice(0, 260),
-          verdict: typeof report.verdict === "string" ? report.verdict : null,
+          verdict: report.verdict,
           publishedAt: asOf,
         };
       }

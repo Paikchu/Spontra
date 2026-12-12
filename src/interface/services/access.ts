@@ -1,13 +1,11 @@
-import type { PublicSecFiling } from "../../agents/company/earnings/index.ts";
+import { readFiscalFocus, type PublicSecFiling } from "../../agents/company/earnings/index.ts";
 import { normalizeTicker } from "../../foundation/financials/runtime/policy.ts";
 import { featureShown, shownLayers } from "../../foundation/policy/feature-settings.ts";
 import type { Feature, Layer } from "../../foundation/policy/features-contract.ts";
 import { localize, type TranslatedResource } from "../../foundation/publishing/translation-runtime.ts";
-import type { PublishedArtifact } from "../../foundation/publishing/artifact-contract.ts";
 import type { Locale } from "../../lib/locale.ts";
 import { readTranslationTable } from "../../pipeline/translation/translate.ts";
-import { AnalysisRequestError } from "../support/contract-support/errors.ts";
-import { readFiscalFocus } from "../support/fiscal-periods.ts";
+import { AnalysisRequestError } from "../../lib/errors.ts";
 
 export function requireTicker(rawTicker: string): string {
   const ticker = normalizeTicker(rawTicker);
@@ -42,16 +40,6 @@ export async function translateResource<T>(
   return localize(resource, value, table);
 }
 
-export async function withFilingImpactTranslations(
-  database: D1Database,
-  artifact: PublishedArtifact,
-  locale: Locale | null,
-): Promise<PublishedArtifact> {
-  if (!artifact.filingImpact || locale !== "zh-CN") return artifact;
-  const table = await readTranslationTable(database, locale, "filing-impact", artifact.ticker, artifact.filingImpact.resultId);
-  return table ? { ...artifact, filingImpactTranslations: table } : artifact;
-}
-
 export async function readIssuerCalendar(database: D1Database, ticker: string, options: { includeNames?: boolean } = {}) {
   return (await readFiscalFocus(database, ticker, options)).issuers.get(ticker.trim().toUpperCase()) ?? {
     fiscalYearEndMonth: null,
@@ -74,7 +62,6 @@ export function withoutSummary(filing: PublicSecFiling): PublicSecFiling {
     documentUrl: filing.documentUrl,
     provenance: filing.provenance,
     summary: null,
-    analysis: null,
     analysisStatus: "not_collected",
     reportVersion: null,
     periodId: null,

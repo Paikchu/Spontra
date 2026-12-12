@@ -1,5 +1,5 @@
 import type { SecFiling, SecFilingSummary } from "./sec.ts";
-import type { D1Like } from "./d1-support.ts";
+import type { D1Like } from "../../../../foundation/storage/d1-support.ts";
 
 type HistoricalReport = {
   accessionNumber: string;
@@ -54,9 +54,11 @@ function selectReportContinuity(filing: SecFiling, rows: ReportRow[]): ReportCon
       if (summary.source === "error" || summary.ticker !== filing.ticker
         || summary.accessionNumber !== row.accessionNumber || !summary.generatedAt
         || !Number.isFinite(Date.parse(summary.generatedAt)) || summary.generatedAt.slice(0, 10) > filing.filingDate) return [];
-      const text = [summary.headline, ...(summary.bullets ?? []).map((b) => `${b.label}: ${b.detail}`), summary.analystView, summary.report,
-        ...(summary.readerVersion ? [] : summary.nodes ?? []).filter((node) => node.status === "complete" && node.id !== "historical-judgment-review")
-          .map((node) => [node.title, ...node.findings.map((b) => `${b.label}: ${b.detail}`), node.narrative].join("\n")),
+      const text = [
+        summary.headline,
+        ...(summary.bullets ?? []).map((b) => `${b.label}: ${b.detail}`),
+        summary.analystView,
+        summary.report,
       ].filter(Boolean).join("\n\n");
       if (!text.trim()) return [];
       return [{ ...row, generatedAt: summary.generatedAt, text, eventCategory: summary.eventCategory }];

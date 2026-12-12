@@ -35,7 +35,7 @@ export function webTools<S extends WebToolState>(input: { env: AnalysisEnv; tick
         const target = ctx.state.hits[Number(hit.slice(1)) - 1];
         if (!target) throw new Error("read_web needs a hit id from this run's searches");
         ctx.state.used.webReads++;
-        const read = await ctx.stage("web", () => readWebPage(env, ticker, target, (focus ?? []).map(f => f.toLowerCase()), now, url => search.fetchContent({ url, depth: "advanced" }, { ...WEB_SCOPE(ticker), maxAgeMs: PAGE_CACHE_MS }).then(r => ({ text: r.data.text }))));
+        const read = await readWebPage(env, ticker, target, (focus ?? []).map(f => f.toLowerCase()), now, url => search.fetchContent({ url, depth: "advanced" }, { ...WEB_SCOPE(ticker), maxAgeMs: PAGE_CACHE_MS }).then(r => ({ text: r.data.text })));
         if (!read) throw new Error(`${hostOf(target.url)} could not be read`);
         const id = register(ctx.state, read.passage, read.record.publishedAt);
         return `[${id}] ${read.record.title} (${hostOf(target.url)} · ${read.record.publishedAt ?? "undated"})\n${untrusted(hostOf(target.url), read.passage.text.slice(0, 3000))}`;

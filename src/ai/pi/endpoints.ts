@@ -23,10 +23,6 @@ export function readEndpoints(env: { AI_ENDPOINTS?: string }): StoredEndpoint[] 
   } catch { return []; }
 }
 
-export function endpointFor(env: { AI_ENDPOINTS?: string }, name: string): StoredEndpoint | undefined {
-  return readEndpoints(env).find((row) => row.name === name);
-}
-
 /** Every requested level sends the thinking level the admin set for this model. */
 export function fixedThinkingMap(level: string): ThinkingLevelMap {
   const wire = level === "off" ? "none" : level;

@@ -12,8 +12,6 @@ const SEC_DATA = `https://data.${SEC_DOMAIN}`;
 
 /** EDGAR's directory of exchange-listed issuers: CIK, name, ticker and exchange per share class. */
 export const SEC_EXCHANGE_DIRECTORY_URL = `${SEC_WWW}/files/company_tickers_exchange.json`;
-/** EDGAR's directory of every issuer with a ticker, listed or not. */
-export const SEC_TICKERS_URL = `${SEC_WWW}/files/company_tickers.json`;
 
 const paddedCik = (cik: string | number) => String(cik).replace(/\D/g, "").padStart(10, "0");
 /** An issuer's submissions (filing index and company facts such as its fiscal-year end). */

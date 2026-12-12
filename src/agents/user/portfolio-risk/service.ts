@@ -550,14 +550,6 @@ export async function readPortfolioDashboard(
   return { dashboard, etag };
 }
 
-export async function readLivePortfolioDashboard(
-  env: PortfolioRuntimeEnv,
-  options: ReadPortfolioDashboardOptions = {},
-): Promise<PortfolioDashboardResponse> {
-  const { dashboard } = await readPortfolioDashboard(env, options);
-  return dashboard;
-}
-
 export async function diagnoseLivePortfolio(
   env: PortfolioRuntimeEnv,
   options: { forceRefresh?: boolean; sdk?: SnapTradePersonalSdk; fetcher?: typeof fetch } = {},

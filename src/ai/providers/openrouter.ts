@@ -4,10 +4,6 @@ import { SEC_MODEL_OUTPUT_TOKENS } from "../../lib/retry-policy.ts";
 import { fixedThinkingMap } from "../pi/endpoints.ts";
 import { catalogSupportsVision, thinkingLevelMapFromEfforts } from "./capabilities.ts";
 import {
-  OPENROUTER_BASE_URL,
-  OPENROUTER_SUGGESTED_MODELS,
-  type ChatCompletionStreamBody,
-  type ChatRequestInput,
   type LlmProviderAdapter,
   type ProviderEnv,
   type ResolvedProviderConfig,
@@ -27,29 +23,10 @@ function openrouterCatalog(): readonly Model<"openai-completions">[] {
 }
 
 export const openrouterAdapter: LlmProviderAdapter = {
-  id: "openrouter",
-  label: "OpenRouter",
-  defaultBaseUrl: OPENROUTER_BASE_URL,
-  envKeyName: "OPENROUTER_API_KEY",
-  thinkingProtocol: "openrouter",
-  supportsJsonObjectResponseFormat: false,
-  suggestedModels: OPENROUTER_SUGGESTED_MODELS,
-
   headers(env: ProviderEnv): Record<string, string> {
     return {
       ...(env.SPONTRA_PUBLIC_ORIGIN ? { "HTTP-Referer": env.SPONTRA_PUBLIC_ORIGIN } : {}),
       "X-Title": "Spontra Analysis",
-    };
-  },
-
-  buildChatRequest(input: ChatRequestInput): ChatCompletionStreamBody {
-    return {
-      model: input.model,
-      messages: input.messages,
-      ...(input.effort === null ? {} : { reasoning: { effort: input.effort === "off" ? "none" : input.effort } }),
-      max_tokens: input.maxTokens,
-      stream: true,
-      stream_options: { include_usage: true },
     };
   },
 

@@ -7,20 +7,17 @@ import type { EventType } from "./registry.ts";
  * change costs the reader one comparison, while a missed one leaves the page stale.
  */
 const REVISES: Partial<Record<EventType, readonly MapResource[]>> = {
-  "content.published": ["company", "findings", "events", "filings", "valuation"],
+  "content.published": ["company", "events", "filings", "valuation"],
   "financials.published": ["company", "capital"],
   "map.derived": ["company", "capital"],
   "report.published": ["company", "filings"],
   "filings.indexed": ["filings"],
-  "fundamentals.updated": ["fundamentals"],
   "explainer.published": ["company"],
   "tree.published": ["company"],
   // A feature switched shown or hidden: every resource a feature publishes into, so the reader reloads what changed.
   "feature.settings": ["company", "filings", "events", "valuation"],
   "events.published": ["events"],
-  // A row's analysis is read by the row's id at the events' and filings' revisions.
-  "items.published": ["events", "filings"],
-  "translations.published": ["company", "findings", "events", "filings", "valuation"],
+  "translations.published": ["company", "events", "filings", "valuation"],
   "valuation.published": ["valuation"],
   "macro.published": ["valuation"],
 };

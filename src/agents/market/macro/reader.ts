@@ -2,14 +2,11 @@ import type { PublicResearchList, PublicResearchRead } from "../shared/contract.
 import { listPublicResearch, readPublicResearch, type PublicResearchEnv } from "../shared/store.ts";
 import type {
   MacroAdminStatusResponse,
-  MacroRegime,
   MacroSeriesDetailResponse,
-  MacroValuationPack,
 } from "./contract.ts";
 import {
   buildAndFreezeMacroLedger,
   readFrozenMacroLedger,
-  readLatestMacroValuationPack,
   type MacroSnapshotEnv,
 } from "./snapshot.ts";
 import { compileMacroStage } from "./stage/compile.ts";
@@ -154,17 +151,6 @@ export async function readMacroSeriesChartDetail(
   return readMacroSeriesDetail(env.DB, seriesId, range);
 }
 
-export async function readCurrentMacroValuationPack(
-  env: { DB?: D1Database; SEC_FILINGS: MacroSnapshotEnv["SEC_FILINGS"] },
-): Promise<MacroValuationPack> {
-  const sEnv = requireSnapEnv(env);
-  await ensureMacroSeriesCatalogSeeded(sEnv.DB);
-  const existing = await readLatestMacroValuationPack(sEnv.DB);
-  if (existing) return existing;
-  const frozen = await buildAndFreezeMacroLedger(sEnv);
-  return frozen.valuationPack;
-}
-
 export async function readMacroAdminStatus(env: { DB?: D1Database; SEC_FILINGS: MacroSnapshotEnv["SEC_FILINGS"] }): Promise<MacroAdminStatusResponse> {
   const sEnv = requireSnapEnv(env);
   await ensureMacroSeriesCatalogSeeded(sEnv.DB);
@@ -213,8 +199,4 @@ export async function readMacroAdminStatus(env: { DB?: D1Database; SEC_FILINGS: 
     recentRuns,
     latestReport,
   };
-}
-
-export function macroRegimeOrder(): MacroRegime[] {
-  return ["goldilocks", "reflation", "stagflation", "recession_risk", "neutral_transition"];
 }

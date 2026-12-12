@@ -50,15 +50,4 @@ function webPassage(record: WebMaterialRecord): FindingPassage {
   return { passageId: record.id, documentId: record.url, title: record.title, form: "web", filedAt: record.publishedAt ?? record.retrievedAt, url: record.url, path: [hostOf(record.url)], text: record.excerpt, table: null };
 }
 
-/** The stored web materials a publication quotes, as passages; absent records are left out and their quotes withdraw. */
-export async function webPassages(db: D1Database, ticker: string, ids: string[]): Promise<FindingPassage[]> {
-  const repository = new D1CacheStore(db);
-  const out: FindingPassage[] = [];
-  for (const id of [...new Set(ids)].slice(0, 40)) {
-    const stored = await repository.getCache<WebMaterialRecord>(webMaterialKey(ticker, id)).catch(() => null);
-    if (stored?.payload?.excerpt && stored.payload.id === id) out.push(webPassage(stored.payload));
-  }
-  return out;
-}
-
 export { PAGE_CACHE_MS };

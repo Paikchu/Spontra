@@ -23,7 +23,6 @@ import { requireDb } from "../../../core.ts";
 import { listFilingMaterials } from "../../../foundation/filing-material";
 import { readMapDerived } from "../../../foundation/financials/data/derived.ts";
 import { readCompletePublicationForTicker } from "../../../foundation/financials/data/publication.ts";
-import { parseFundamentalApiQuery } from "../../../foundation/financials/fundamentals/fundamentals-api.ts";
 import { getSecFundamentals, secFundamentalsKey } from "../../../foundation/financials/fundamentals/sec-fundamentals.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { knownCik } from "../../../pipeline/identity.ts";
@@ -300,7 +299,7 @@ const ttmOf = (company: PeerCompany, figure: keyof PeerCompany["quarters"][numbe
 const CORE_TAX = 0.21;
 
 async function peerInterestExpense(db: D1Database, ticker: string, periodEnd: string): Promise<number | null> {
-  const response = await getSecFundamentals(db, parseFundamentalApiQuery(ticker, new URLSearchParams({ metrics: "nonoperating_interest_expense", periodCount: "12" })));
+  const response = await getSecFundamentals(db, { ticker, metricKeys: ["nonoperating_interest_expense"], periodCount: 12 });
   const fundamentals = readFindingFundamentals(response, ticker);
   const value = resolveRef({ quarters: [], history: null, capital: null, fundamentals }, { fundamental: "nonoperating_interest_expense" }, periodEnd, "fiscal_year");
   return value?.currency === "USD" ? value.value : null;
@@ -423,7 +422,7 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
   const earningsStream: ValuationEarningsItem[] = (mergedEarnings?.filings ?? [])
     .filter(entry => entry.filing.filingDate.slice(0, 10) <= researchAsOf.slice(0, 10))
     .map(entry => {
-      const headline = (entry.reportBundle?.headline ?? entry.filing.summary?.headline ?? entry.filing.analysis?.headline ?? "").trim();
+      const headline = (entry.reportBundle?.headline ?? entry.filing.summary?.headline ?? "").trim();
       const rawHighlights = entry.reportBundle?.highlights ?? entry.filing.summary?.highlights ?? [];
       const highlights = rawHighlights.map(h => h.text.trim()).filter(Boolean).slice(0, 5);
       return {

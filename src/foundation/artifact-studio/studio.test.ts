@@ -6,14 +6,11 @@ import { validateDiagramSvg } from "../publishing/artifact-runtime/diagram.ts";
 import { extractArtifactTranslation } from "../publishing/artifact-runtime/localization.ts";
 import { documentHtml, openComposer, toDocument, type ComposerState } from "../publishing/artifact/document.ts";
 import { DEFAULT_ARTIFACT_RUBRIC, DEFAULT_VIEWPORTS, runStaticArtifactAudit } from "../visual-qa/index.ts";
+import { blockContentDigest, blockRenderDigest } from "./fingerprint.ts";
+import { consultVisualQa } from "./visual-qa-agent.ts";
 import {
-  blockContentDigest,
-  blockRenderDigest,
   checkFactLock,
-  consultStageDesigner,
-  consultVisualQa,
   createAddDiagramTool,
-  createStandaloneStudio,
   createStudioTools,
   documentContentDigest,
   documentRenderDigest,
@@ -458,100 +455,6 @@ test("multi-turn Stage Designer & Visual QA subagents collaborate on shared work
   assert.ok(cappedOut.observation.includes("limit reached"));
 });
 
-test("Stage Designer & Visual QA subagents reuse cleanly across other sectors via createStandaloneStudio", async () => {
-  assert.equal(Object.keys(STUDIO_SECTOR_PRESETS).length, 7);
-
-  for (const [kind, requiredId] of [["macro-brief", "summary"], ["business-guide", "overview"]] as const) {
-    let dTurn = 0;
-    const designerTransport: StudioTransport = async () => {
-      dTurn += 1;
-      if (dTurn === 1) {
-        return {
-          content: null,
-          toolCalls: [
-            { id: "d1", name: "add_diagram", arguments: JSON.stringify({ id: "channel", title: "Causal Flow", svg: VALID_FLYWHEEL_SVG }) },
-            {
-              id: "d2",
-              name: "write_blocks",
-              arguments: JSON.stringify({
-                blocks: [{
-                  id: requiredId,
-                  html: `<h2>Sector Overview</h2><p>Core metric stands at <data value="4.5" data-ref="m1">4.5%</data>.</p><figure data-diagram="channel"></figure>`,
-                }],
-              }),
-            },
-          ],
-          finishReason: "tool_calls",
-        };
-      }
-      return {
-        content: null,
-        toolCalls: [{ id: "d3", name: "reply_to_lead", arguments: JSON.stringify({ reply: `Drafted ${kind} visual report.` }) }],
-        finishReason: "tool_calls",
-      };
-    };
-
-    const qaTransport: StudioTransport = async () => ({
-      content: null,
-      toolCalls: [{
-        id: "q1",
-        name: "submit_qa_report",
-        arguments: JSON.stringify({
-          scores: { layout: 9, hierarchy: 9, density: 9, consistency: 9, readability: 9 },
-          summary: `${kind} passed visual review.`,
-          issues: [],
-        }),
-      }],
-      finishReason: "tool_calls",
-    });
-
-    const studio = createStandaloneStudio({
-      env: {} as never,
-      kind,
-      ticker: kind === "macro-brief" ? "MACRO" : "ACME",
-      subject: `${kind}:2026-Q4`,
-      title: `${kind} analysis`,
-      compileCss: async classes => `/* classes:${classes.length} */`,
-      validateClasses: async () => [],
-      probeFn: async (_url, blocks) => ({
-        passes: [],
-        issues: [],
-        covered: { [DEFAULT_VIEWPORTS[0]!.name]: [...blocks] },
-        measured: { [DEFAULT_VIEWPORTS[0]!.name]: [...blocks] },
-        metrics: {},
-        shots: [],
-        errors: [],
-        unavailable: null,
-      }),
-      designerTransport,
-      qaTransport,
-    });
-
-    studio.registerSource("m1", { title: "Primary Release", url: "https://example.com/macro", kind: "data" });
-    studio.setResearchBrief({
-      headline: `${kind} headline`,
-      thesis: `${kind} thesis`,
-      sections: [{
-        id: requiredId,
-        title: "Sector Overview",
-        intent: "Present key causal flow cleanly.",
-        priority: "hero",
-        keyPoints: ["Core metric stands at 4.5%."],
-        sourceIds: ["m1"],
-      }],
-    });
-
-    const dRes = await studio.talkToDesigner({ message: "Build from brief.", mode: "draft" });
-    assert.deepEqual(dRes.changedBlocks, [requiredId]);
-
-    const qaRes = await studio.talkToVisualQa();
-    assert.equal(qaRes.report.passed, true);
-
-    const built = await studio.compile();
-    assert.equal(built.document.kind, kind);
-    assert.deepEqual(built.missingRequired, []);
-    assert.deepEqual(built.staticIssues, []);
-    assert.ok(built.html.includes(`<article data-artifact="${kind}"`));
-    assert.ok(built.html.includes('<figure data-diagram="channel" data-slot="diagram"><svg'));
-  }
+test("STUDIO_SECTOR_PRESETS exposes all 6 active sector presets", () => {
+  assert.equal(Object.keys(STUDIO_SECTOR_PRESETS).length, 6);
 });

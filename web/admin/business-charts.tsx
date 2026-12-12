@@ -3,14 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { BusinessMapCharts } from '@/src/api/admin/types/business-map-admin';
 import { FLOW_METRICS, type BusinessFlowQuarter, type FlowAmount, type FlowMetric } from '@/src/foundation/financials/business-flow-contract';
 import type { CapitalLine, CapitalQuarter } from '@/src/foundation/financials/capital-structure-contract';
-import { adminApi, AdminApiError } from './admin-api';
+import { adminApi } from './admin-api';
+import { INCOME_STATEMENT_LABELS, isAdminUnauthorized } from './admin-utils';
 
 type Chart = 'profit' | 'cash' | 'balance';
 const CHARTS: Array<[Chart, string]> = [['profit', '利润'], ['cash', '现金流'], ['balance', '资产负债']];
-const METRICS: Record<FlowMetric, string> = {
-  revenue: '营业收入', cost: '营业成本', gross: '毛利', research: '研发费用', sales: '销售费用', administration: '管理费用',
-  operatingExpenses: '营业费用合计', operating: '营业利润', other: '其他收支', pretax: '税前利润', tax: '所得税', net: '净利润',
-};
 const TOTALS = new Set<FlowMetric>(['revenue', 'gross', 'operating', 'pretax', 'net']);
 const GROUPS: Record<string, string> = {
   cash: '现金及短期投资', receivables: '应收', inventory: '存货', productive: '固定资产', leaseAssets: '租赁资产', intangibles: '无形资产及商誉', investments: '投资',
@@ -37,7 +34,7 @@ function profitRows(quarters: BusinessFlowQuarter[]): Row[] {
   for (const [id, name] of union(q => q.revenueAdjustments)) add(`adj-${id}`, name, q => amount(q.revenueAdjustments?.find(a => a.id === id)?.amount, q), undefined, '调节');
   if (rows.length) rows.unshift({ key: 'h-seg', label: '分部收入', values: new Map(), kind: 'head' });
   rows.push({ key: 'h-is', label: '利润表', values: new Map(), kind: 'head' });
-  for (const metric of FLOW_METRICS) add(`m-${metric}`, METRICS[metric], q => amount(q.figures[metric], q), TOTALS.has(metric) ? 'total' : undefined,
+  for (const metric of FLOW_METRICS) add(`m-${metric}`, INCOME_STATEMENT_LABELS[metric], q => amount(q.figures[metric], q), TOTALS.has(metric) ? 'total' : undefined,
     quarters.some(q => q.figures[metric]?.basis === 'derived') ? '含推导' : undefined);
   const expenses = union(q => q.expenseComponents);
   if (expenses.length) {
@@ -94,11 +91,11 @@ export function BusinessCharts({ ticker, onUnauthorized }: { ticker: string; onU
   useEffect(() => {
     const c = new AbortController();
     void adminApi<BusinessMapCharts>(`business-map/companies/${encodeURIComponent(ticker)}/charts`, { signal: c.signal }).then(r => { setData(r); setError(''); })
-      .catch(e => { if (c.signal.aborted) return; if (e instanceof AdminApiError && e.status === 401) unauthorized.current(); else setError((e as Error).message); });
+      .catch(e => { if (c.signal.aborted) return; if (isAdminUnauthorized(e)) unauthorized.current(); else setError((e as Error).message); });
     return () => c.abort();
   }, [ticker]);
   if (error) return <p className="ra-error" role="alert">{error}</p>;
-  if (!data || data.ticker !== ticker) return <p className="bs-empty" role="status">加载财务数据</p>;
+  if (!data || data.ticker !== ticker) return <p className="text-sm text-muted-foreground" role="status">加载财务数据</p>;
   const profit = data.profit?.quarters ?? [], capital = [...data.capital?.quarters ?? []].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
   const capitalCurrency = capital.find(q => q.balanceSheet)?.balanceSheet?.currency ?? capital.find(q => q.cashFlow)?.cashFlow?.currency ?? 'USD';
   const cash = capital.filter(q => q.cashFlow), balance = capital.filter(q => q.balanceSheet);
@@ -106,8 +103,8 @@ export function BusinessCharts({ ticker, onUnauthorized }: { ticker: string; onU
   return <div className="bc">
     <div className="bc-bar"><nav className="ra-segmented" aria-label="财务报表">{CHARTS.map(([k, label]) => <button key={k} type="button" aria-pressed={chart === k} onClick={() => setChart(k)}>{label}<small>{available[k]} 季</small></button>)}</nav>
       <span className="bc-status">{data.status === 'ready' ? '地图已发布' : data.status === 'preparing' ? '地图准备中' : '地图未发布'}</span></div>
-    {chart === 'profit' ? profit.length ? <Statement label="利润数据表" periods={profit.map(q => q.periodEnd)} rows={profitRows(profit)} currency={profit[0]!.currency} /> : <p className="bs-empty">无利润数据</p>
-      : chart === 'cash' ? cash.length ? <Statement label="现金流数据表" periods={cash.map(q => q.periodEnd)} rows={cashRows(cash)} currency={capitalCurrency} /> : <p className="bs-empty">无现金流数据</p>
-      : balance.length ? <Statement label="资产负债数据表" periods={balance.map(q => q.periodEnd)} rows={balanceRows(balance)} currency={capitalCurrency} /> : <p className="bs-empty">无资产负债数据</p>}
+    {chart === 'profit' ? profit.length ? <Statement label="利润数据表" periods={profit.map(q => q.periodEnd)} rows={profitRows(profit)} currency={profit[0]!.currency} /> : <p className="text-sm text-muted-foreground">无利润数据</p>
+      : chart === 'cash' ? cash.length ? <Statement label="现金流数据表" periods={cash.map(q => q.periodEnd)} rows={cashRows(cash)} currency={capitalCurrency} /> : <p className="text-sm text-muted-foreground">无现金流数据</p>
+      : balance.length ? <Statement label="资产负债数据表" periods={balance.map(q => q.periodEnd)} rows={balanceRows(balance)} currency={capitalCurrency} /> : <p className="text-sm text-muted-foreground">无资产负债数据</p>}
   </div>;
 }

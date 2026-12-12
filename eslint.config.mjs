@@ -52,6 +52,7 @@ const eslintConfig = defineConfig([
     "dist/**",
     ".wrangler/**",
     ".generated/**",
+    "worker-configuration.d.ts",
   ]),
 ]);
 

@@ -1,14 +1,8 @@
-import { reconcileImageSource, sourceReconciliationSchema } from "../../foundation/filing-material/source-reconciliation.ts";
 import { preparePilotMaterial } from "./material-pilot.ts";
-import { INDUSTRY_CATEGORIES, type IndustryCategory } from "../../agents/company/business/classification-contract.ts";
 import type { MaterialState } from "../../foundation/filing-material/contract.ts";
-import type { PeerTier } from "../../agents/company/business/tags-contract.ts";
-import { TIER_ORDER } from "../../agents/company/business/tags-runtime.ts";
 import { TICKER_PATTERN } from "../../foundation/financials/runtime/policy.ts";
-import { overrideLink, readLinksView, requestLinks } from "../../agents/company/business/classification";
-import { readSectorView, readTagCompanies, readTagsView, requestTags, setPairTier, setTagStatus } from "../../agents/company/business/tags/view.ts";
 import { ASSEMBLE_STEP_FILENAME, leaseKey, listFilingMaterials, materialStateKey, readExtractionFiles, readFilingMaterialState, readMaterialSnapshot, requestFilingMaterial } from "../../foundation/filing-material";
-import { filingMaterialMeta, findFilingTables, readFilingMarkdown, readFilingTable } from "../../foundation/filing-material/read.ts";
+import { filingMaterialMeta, readFilingMarkdown } from "../../foundation/filing-material/read.ts";
 import { readFilingReadable } from "../../foundation/filing-material/readable.ts";
 import { withRuns } from "../../ai/durable-runs/binding.ts";
 import { createAnalysisOperations, type AnalysisEnv } from "../../operations.ts";
@@ -21,26 +15,12 @@ import { authenticateAdmin } from "./auth.ts";
 import { json } from "./http.ts";
 
 const ACCESSION = /^\d{10}-\d{2}-\d{6}$/;
-const SLUG = /^[\p{L}\p{N}-]{1,60}$/u;
-const materialReviewKey = (ticker: string, accession: string) => `filing-material:review:v1:${ticker}:${accession}`;
-type MaterialReview = { decision: "approved" | "rejected"; version: string | null; note?: string; reviewedAt: string };
-const category = (value: string | null): IndustryCategory | undefined => value && Object.hasOwn(INDUSTRY_CATEGORIES, value) ? value as IndustryCategory : undefined;
 
 function stripStateFiles(state: MaterialState): MaterialState {
   if (state.status === "ready" || !("files" in state) || !state.files) return state;
-  const { files: _files, ...rest } = state;
-  return rest as MaterialState;
-}
-
-async function attachMaterialReviews(db: D1Database, list: MaterialState[]): Promise<Array<MaterialState & { review: MaterialReview | null }>> {
-  const prefix = "filing-material:review:v1:";
-  const rows = await db.prepare("SELECT cache_key, payload FROM sec_cache WHERE cache_key >= ? AND cache_key < ?")
-    .bind(prefix, `${prefix}\uffff`).all<{ cache_key: string; payload: string }>();
-  const map = new Map<string, MaterialReview>();
-  for (const r of rows.results) {
-    try { map.set(r.cache_key, JSON.parse(r.payload) as MaterialReview); } catch { /* ignore */ }
-  }
-  return list.map(m => ({ ...stripStateFiles(m), review: map.get(materialReviewKey(m.filing.ticker, m.filing.accession)) ?? null }));
+  const copy = { ...state };
+  delete copy.files;
+  return copy;
 }
 
 export async function handleLibraryAdminRequest(request: Request, env: AnalysisEnv): Promise<Response> {
@@ -48,15 +28,8 @@ export async function handleLibraryAdminRequest(request: Request, env: AnalysisE
   if (!env.DB) return json({ error: "数据服务暂时不可用。" }, 503);
   const url = new URL(request.url);
   const parts = url.pathname.split("/").filter(Boolean).slice(2).map(decodeURIComponent);
-  if (request.method === "GET" && !parts.length) {
-    const prefix = "filing-material:state:v1:";
-    const rows = await env.DB.prepare("SELECT payload FROM sec_cache WHERE cache_key >= ? AND cache_key < ? ORDER BY fetched_at DESC")
-      .bind(prefix, `${prefix}\uffff`).all<{ payload: string }>();
-    const materials: MaterialState[] = rows.results.map(row => JSON.parse(row.payload));
-    return json({ materials: await attachMaterialReviews(env.DB, materials) });
-  }
   if (request.method === "GET" && parts[0] === "companies" && parts.length === 2 && TICKER_PATTERN.test(parts[1]!)) {
-    return json({ materials: await attachMaterialReviews(env.DB, await listFilingMaterials(env, parts[1]!)) });
+    return json({ materials: (await listFilingMaterials(env, parts[1]!)).map(stripStateFiles) });
   }
   if (request.method === "POST" && parts[0] === "companies" && parts.length === 3 && TICKER_PATTERN.test(parts[1]!) && parts[2] === "sync") {
     const ticker = parts[1]!;
@@ -91,28 +64,9 @@ export async function handleLibraryAdminRequest(request: Request, env: AnalysisE
   }
   if (parts[0] === "materials" && TICKER_PATTERN.test(parts[1] ?? "") && ACCESSION.test(parts[2] ?? "")) {
     const ticker = parts[1]!, accession = parts[2]!;
-    if (request.method === "POST" && parts.length === 4 && parts[3] === "reconcile-source") {
-      const body=await request.text();if(new TextEncoder().encode(body).length>131072)return json({error:"Reconciliation body too large"},413);
-      try { return json(await reconcileImageSource(env,ticker,accession,sourceReconciliationSchema.parse(JSON.parse(body)))); }
-      catch(error){return json({error:error instanceof Error?error.message:String(error)},409);}
-    }
     if (request.method === "POST" && parts.length === 4 && parts[3] === "prepare-pilot") return preparePilotMaterial(request, env, ticker, accession);
     const state = await readFilingMaterialState(env, ticker, accession);
     if (!state) return json({ error: "未找到该申报材料。" }, 404);
-    if (request.method === "POST" && parts.length === 4 && parts[3] === "review") {
-      const body = await request.json().catch(() => null) as { decision?: string; note?: string } | null;
-      if (body?.decision !== "approved" && body?.decision !== "rejected") return json({ error: "请选择审批结论（通过或驳回）。" }, 400);
-      const note = typeof body.note === "string" ? body.note.trim().slice(0, 1000) : "";
-      const review: MaterialReview = {
-        decision: body.decision,
-        version: state.status === "ready" ? state.ref.version : null,
-        ...(note ? { note } : {}),
-        reviewedAt: new Date().toISOString(),
-      };
-      await env.DB.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at")
-        .bind(materialReviewKey(ticker, accession), JSON.stringify(review), review.reviewedAt).run();
-      return json({ status: "saved", review });
-    }
     if (request.method === "POST" && parts.length === 4 && parts[3] === "prepare") {
       if (await isPilotMaterial(env, ticker, accession)) return json({ error: "This accession is reserved for explicit shadow preparation; use prepare-pilot" }, 409);
       const body = await request.text();
@@ -165,9 +119,8 @@ export async function handleLibraryAdminRequest(request: Request, env: AnalysisE
     }
     if (request.method === "GET") {
       if (parts.length === 3) {
-        const [pilot, revRow, stateRow, leaseRow] = await Promise.all([
+        const [pilot, stateRow, leaseRow] = await Promise.all([
           env.DB.prepare("SELECT payload FROM sec_cache WHERE cache_key=?").bind(materialPilotKey(ticker,accession)).first<{payload:string}>(),
-          env.DB.prepare("SELECT payload FROM sec_cache WHERE cache_key=?").bind(materialReviewKey(ticker,accession)).first<{payload:string}>(),
           env.DB.prepare("SELECT fetched_at FROM sec_cache WHERE cache_key=?").bind(materialStateKey(ticker,accession)).first<{fetched_at:string}>(),
           state.status === "preparing"
             ? env.DB.prepare("SELECT payload FROM sec_cache WHERE cache_key=?").bind(leaseKey(state.filing)).first<{payload:string}>()
@@ -206,13 +159,11 @@ export async function handleLibraryAdminRequest(request: Request, env: AnalysisE
           }
           resolvedFiles = copy;
         }
-        const review = revRow ? JSON.parse(revRow.payload) as MaterialReview : null;
         return json({
           ...state,
           ...(updatedAt ? { updatedAt } : {}),
           ...(stalled ? { stalled: true } : {}),
           ...(resolvedFiles && resolvedFiles.length ? { files: resolvedFiles } : {}),
-          review,
           ...(pilot ? { pilot:JSON.parse(pilot.payload), resumeRequired:JSON.parse(pilot.payload).chunkStatus === "preparing" } : {}),
         });
       }
@@ -231,53 +182,6 @@ export async function handleLibraryAdminRequest(request: Request, env: AnalysisE
         const options = { anchor: url.searchParams.get("anchor") ?? undefined, cursor: url.searchParams.get("cursor") ?? undefined };
         return json(view === "readable" ? await readFilingReadable(env, snapshot, options) : await readFilingMarkdown(env, snapshot, options));
       }
-      if (parts.length === 4 && parts[3] === "tables") {
-        const found = findFilingTables(snapshot, {
-          name: url.searchParams.get("name") ?? undefined, cursor: url.searchParams.get("cursor") ?? undefined,
-        });
-        return json(found);
-      }
-      if (parts.length === 5 && parts[3] === "tables") {
-        const page = readFilingTable(snapshot, parts[4]!, {
-          cursor: url.searchParams.get("cursor") ?? undefined,
-        });
-        return json(page);
-      }
-    }
-  }
-  if (parts[0] === "links") {
-    if (request.method === "GET" && parts.length <= 2 && (parts.length === 1 || TICKER_PATTERN.test(parts[1]!))) return json(await readLinksView(env, parts[1]));
-    if (request.method === "POST" && parts.length === 3 && TICKER_PATTERN.test(parts[1]!) && parts[2] === "run") {
-      await requestLinks(env, parts[1]!);
-      return json({ status: "requested" }, 202);
-    }
-    if (request.method === "POST" && parts.length === 3 && TICKER_PATTERN.test(parts[1]!) && SLUG.test(parts[2]!)) {
-      const body = await request.json() as { automatic?: boolean; industryCategory?: string | null };
-      const changed = await overrideLink(env.DB, parts[1]!, `${parts[1]}:${parts[2]}`, body.automatic === true ? { automatic: true } : { industryCategory: body.industryCategory ?? null });
-      if (changed) await requestTags(env, parts[1]!);
-      return changed ? json({ status: "saved" }) : json({ error: "未找到该业务。" }, 404);
-    }
-  }
-  if (parts[0] === "tags") {
-    if (request.method === "GET" && parts.length === 1) return json(await readTagCompanies(env.DB));
-    if (request.method === "GET" && parts.length === 3 && parts[1] === "sectors") {
-      const sector = category(parts[2]!);
-      return sector ? json(await readSectorView(env.DB, sector)) : json({ error: "未知的行业类别。" }, 404);
-    }
-    if (request.method === "GET" && parts.length === 2 && TICKER_PATTERN.test(parts[1]!)) return json(await readTagsView(env, parts[1]!));
-    if (request.method === "POST" && parts.length === 3 && TICKER_PATTERN.test(parts[1]!) && parts[2] === "run") {
-      await requestTags(env, parts[1]!);
-      return json({ status: "requested" }, 202);
-    }
-    if (request.method === "POST" && parts.length === 4 && TICKER_PATTERN.test(parts[1]!) && parts[2] === "tag" && /^t[a-f0-9]{24}$/.test(parts[3]!)) {
-      const body = await request.json() as { status: "verified" | "rejected" };
-      return await setTagStatus(env, parts[1]!, parts[3]!, body.status) ? json({ status: "saved" }) : json({ error: "未找到该标签。" }, 404);
-    }
-    if (request.method === "POST" && parts.length === 3 && TICKER_PATTERN.test(parts[1]!) && parts[2] === "pair") {
-      const body = await request.json() as { pairKey: string; tier: PeerTier; automatic?: boolean };
-      if (body.automatic !== true && !(TIER_ORDER as readonly unknown[]).includes(body.tier)) return json({ error: "未知的档位。" }, 400);
-      const saved = await setPairTier(env, parts[1]!, body.pairKey, body.automatic === true ? { automatic: true } : { tier: body.tier });
-      return saved ? json({ status: "saved" }) : json({ error: "未找到该配对。" }, 404);
     }
   }
   return json({ error: "Not found" }, 404);

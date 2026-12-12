@@ -19,7 +19,6 @@ export type StepContext = { attempt: number };
 export type RunStep = {
   do<T>(name: string, callback: (context: StepContext) => Promise<T>): Promise<T>;
   do<T>(name: string, config: StepConfig, callback: (context: StepContext) => Promise<T>): Promise<T>;
-  sleep(name: string, duration: Duration): Promise<void>;
   /**
    * Checks `check` until it returns a value, waking every `recheck` in between (or sooner, when the runner is woken);
    * the value is journalled like a step's result. For work that runs outside the step, such as a Pi session.
@@ -36,7 +35,7 @@ export type RunStatus = "queued" | "running" | "waiting" | "complete" | "errored
 export type RunState = { status: RunStatus; error?: { name: string; message: string }; output?: unknown };
 
 /** One journal row per step name: its result once done, or its failed attempts and when the next may start. */
-export type StepRecord = { name: string; done: boolean; value?: unknown; attempts: number; retryAt?: number; wakeAt?: number; error?: { name: string; message: string } };
+export type StepRecord = { name: string; done: boolean; value?: unknown; attempts: number; retryAt?: number; error?: { name: string; message: string } };
 export type Journal = {
   step(name: string): StepRecord | undefined;
   save(record: StepRecord): void;
@@ -112,14 +111,6 @@ export async function invoke(journal: Journal, task: (step: RunStep) => Promise<
   const step: RunStep = {
     do<T>(name: string, configOrCallback: StepConfig | ((context: StepContext) => Promise<T>), maybeCallback?: (context: StepContext) => Promise<T>) {
       return typeof configOrCallback === "function" ? run(name, DEFAULT_CONFIG, configOrCallback) : run(name, configOrCallback, maybeCallback!);
-    },
-    async sleep(name: string, duration: Duration) {
-      const record = journal.step(name);
-      if (record?.done) return;
-      const wakeAt = record?.wakeAt ?? now() + durationMs(duration);
-      if (wakeAt <= now()) { journal.save({ name, done: true, attempts: 0 }); return; }
-      if (!record) journal.save({ name, done: false, attempts: 0, wakeAt });
-      return stop<void>(wakeAt, true);
     },
     async waitFor<T>(name: string, check: () => Promise<T | null>, recheck: Duration): Promise<T> {
       const record = journal.step(name);

@@ -1,24 +1,6 @@
-import type { AgentId } from "../../types.ts";
-import type { UserAgentIsolationSpec } from "../types.ts";
 import type { MarginBufferStatus } from "../portfolio-risk/contract.ts";
 
-export const USER_CHAT_ISOLATION: UserAgentIsolationSpec = {
-  scope: "per_user",
-  identitySource: "cloudflare_access_jwt_sub",
-  persistenceModel: "per_user_isolated_store",
-  crossUserSharingAllowed: false,
-};
-
 export const USER_AGENT_STATE_SCHEMA_VERSION = "user-agent-state.v1" as const;
-
-export type ChatSessionId = string;
-
-export type ChatCitation = {
-  sourceAgent: AgentId;
-  resourceId: string;
-  locator: string;
-  label: string;
-};
 
 export type UserChatAttachment = {
   kind: "portfolio_snapshot" | "ticker" | "rebalance_request" | "guardrail_review";
@@ -58,7 +40,7 @@ export type UserBriefingTarget =
     }
   | {
       kind: "market_report";
-      researchKind: "macro" | "industry" | "capital_flow";
+      researchKind: "macro" | "industry";
       reportId: string;
       title?: string | null;
     }
@@ -271,12 +253,6 @@ export type GuardVerdict = {
   bypassed?: boolean;
 };
 
-export type SendUserMessageRequest = {
-  clientMessageId: string;
-  text: string;
-  attachments?: UserChatAttachment[];
-};
-
 export type UserAgentSseEvent =
   | {
       type: "ack";
@@ -350,40 +326,14 @@ export type UserProactiveEventInput =
       title: string;
       summary: string;
       verdict?: string | null;
-      gapToBasePct?: number | null;
       publishedAt: string;
     }
   | {
       kind: "market_report_published";
       eventKey: string;
-      researchKind: "macro" | "industry" | "capital_flow";
+      researchKind: "macro" | "industry";
       reportId: string;
       title: string;
       summary: string;
       publishedAt: string;
     };
-
-export type UserChatMessage = {
-  messageId: string;
-  sessionId: ChatSessionId;
-  userId: string;
-  role: "user" | "assistant";
-  content: string;
-  citations: ChatCitation[];
-  createdAt: string;
-};
-
-export type StageRenderDirective = {
-  stageKind: "report" | "comparison" | "risk_matrix" | "timeline";
-  title: string;
-  targetTicker?: string;
-  artifactId?: string;
-};
-
-export type UserChatTurnResponse = {
-  schemaVersion: "user-chat-turn.v1";
-  sessionId: ChatSessionId;
-  userId: string;
-  reply: UserChatMessage;
-  stageDirective: StageRenderDirective | null;
-};

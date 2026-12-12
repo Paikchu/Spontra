@@ -21,9 +21,6 @@ export type ToolDefinition<A, R, S> = {
   /** What the model reads back; the loop appends the budget line. */
   observe(args: A, value: R, state: S): string;
   timeoutMs?: number;
-  concurrencySafe?: boolean;
-  /** The daily allowance a call draws on besides the model call itself. */
-  budget?: "web" | "research" | "report" | null;
 };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyTool<S> = ToolDefinition<any, any, S>;
@@ -31,22 +28,15 @@ export type AnyTool<S> = ToolDefinition<any, any, S>;
 /** Declares a tool with its parameter and result types inferred, then widens it for a recipe's list. */
 export const defineTool = <S>() => <A, R>(tool: ToolDefinition<A, R, S>): AnyTool<S> => tool as AnyTool<S>;
 
-/**
- * `stage` runs one piece of outside work durably: in a Workflow a named step whose result is replayed after a restart,
- * in the stage a plain call. A tool fetches inside it and updates the run's state from what it returns, so a replay
- * rebuilds the same state without fetching again.
- */
-export type ToolContext<S> = { state: S; signal: AbortSignal; recipe: string; stage: <T>(name: string, work: () => Promise<T>) => Promise<T> };
-export type PreToolDecision = { kind: "allow" } | { kind: "deny"; reason: string } | { kind: "ask"; question: string };
+export type ToolContext<S> = { state: S; signal: AbortSignal; recipe: string };
 export type PostToolDecision = { kind: "accept" } | { kind: "block"; feedback: string };
 export type ToolExecution = { name: string; args: unknown };
 export type ToolPolicy = {
   allow: readonly string[];
-  pre?: (exec: ToolExecution) => PreToolDecision;
   post?: (exec: ToolExecution, value: unknown) => PostToolDecision;
 };
 /** One call's outcome as the loop records it. */
-export type ToolOutcome = { observation: string; error?: boolean; value?: unknown; asked?: string };
+export type ToolOutcome = { observation: string; error?: boolean; value?: unknown };
 
 /** The model-facing schema of a tool, from its zod parameters. */
 export function toolSchema<S>(tool: AnyTool<S>): AgentClientTool {
@@ -90,9 +80,6 @@ export async function runTool<S>(tools: AnyTool<S>[], policy: ToolPolicy, call: 
   const parsed = tool.parameters.safeParse(raw ?? {});
   if (!parsed.success) return { observation: `The arguments do not match ${name}'s schema: ${parsed.error.issues.slice(0, 6).map(i => `${i.path.join(".") || "arguments"}: ${i.message}`).join("; ")}`, error: true };
   const exec = { name, args: parsed.data };
-  const pre = policy.pre?.(exec) ?? { kind: "allow" };
-  if (pre.kind === "deny") return { observation: `Not run: ${pre.reason}`, error: true };
-  if (pre.kind === "ask") return { observation: "", asked: pre.question };
   let value: unknown;
   try { value = await withTimeout(Promise.resolve(tool.execute(parsed.data, ctx)), tool.timeoutMs ?? 60_000, name); }
   catch (error) { return { observation: `${name} failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 2000), error: true }; }

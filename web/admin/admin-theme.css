@@ -1,30 +1,32 @@
 /* Mira / Mist, preset b2fo56fw6q. Scoped to the admin so public-site tokens stay independent. */
 html:has(.report-admin) {
   color-scheme: light;
+  --sans: "Geist", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   --background: oklch(1 0 0);
-  --foreground: oklch(0.148 0.004 228.8);
+  --foreground: #181818;
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.148 0.004 228.8);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.148 0.004 228.8);
-  --primary: oklch(0.218 0.008 223.9);
+  --primary: #264ba9;
   --primary-foreground: oklch(0.987 0.002 197.1);
   --secondary: oklch(0.963 0.002 197.1);
   --secondary-foreground: oklch(0.218 0.008 223.9);
   --muted: oklch(0.963 0.002 197.1);
-  --muted-foreground: oklch(0.45 0.021 213.5);
+  --muted-foreground: #6a6a6a;
   --accent: oklch(0.218 0.008 223.9);
   --accent-foreground: oklch(0.987 0.002 197.1);
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.925 0.005 214.3);
   --input: oklch(0.60 0.016 214.3);
-  --ring: oklch(0.45 0.021 213.5);
+  --ring: #264ba9;
   --chart-1: oklch(0.811 0.111 293.571);
   --chart-2: oklch(0.606 0.25 292.717);
   --chart-3: oklch(0.541 0.281 293.009);
   --chart-4: oklch(0.491 0.27 292.581);
   --chart-5: oklch(0.432 0.232 292.759);
-  --radius: 0.625rem;
+  --radius: .5rem;
+  --ra-header-height: 48px;
   --sidebar: oklch(0.987 0.002 197.1);
   --sidebar-foreground: oklch(0.148 0.004 228.8);
   --sidebar-primary: oklch(0.218 0.008 223.9);
@@ -47,7 +49,6 @@ html:has(.report-admin) {
   --ink-soft: oklch(0.30 0.014 223.9);
   --sp-ink-muted: var(--muted-foreground);
   --brand: var(--primary);
-  --brand-strong: var(--foreground);
   --brand-soft: var(--secondary);
   --on-brand: var(--primary-foreground);
   --sp-accent: var(--primary);
@@ -67,11 +68,6 @@ html:has(.report-admin) {
   --sp-radius-sm: calc(var(--radius) - 2px);
   --sp-radius-md: var(--radius);
   --sp-radius-lg: calc(var(--radius) + 2px);
-  --sans: 'Public Sans Variable', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
-  --display: var(--sans);
-  --shadow-press: none;
-  --glow-accent: none;
-  --sheen: transparent;
 }
 html.dark:has(.report-admin) {
   color-scheme: dark;
@@ -81,7 +77,7 @@ html.dark:has(.report-admin) {
   --card-foreground: oklch(0.987 0.002 197.1);
   --popover: oklch(0.218 0.008 223.9);
   --popover-foreground: oklch(0.987 0.002 197.1);
-  --primary: oklch(0.925 0.005 214.3);
+  --primary: #a1b5ff;
   --primary-foreground: oklch(0.218 0.008 223.9);
   --secondary: oklch(0.275 0.011 216.9);
   --secondary-foreground: oklch(0.987 0.002 197.1);
@@ -92,7 +88,7 @@ html.dark:has(.report-admin) {
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(0.62 0.014 214.4);
-  --ring: oklch(0.76 0.014 214.4);
+  --ring: #a1b5ff;
   --sidebar: oklch(0.218 0.008 223.9);
   --sidebar-foreground: oklch(0.987 0.002 197.1);
   --sidebar-primary: oklch(0.488 0.243 264.376);
@@ -114,27 +110,12 @@ html.dark:has(.report-admin) {
 }
 
 .report-admin { --sidebar-width: 208px !important; --sidebar-width-icon: 56px !important; font-weight: 400; -webkit-font-smoothing: antialiased; }
-.report-admin :is(h2, h3, h4) { font-family: var(--display); }
+.report-admin :is(h2, h3, h4) { font-family: var(--sans); }
+html:has(.report-admin) body { font-family: var(--sans); }
 html:has(.report-admin) :is(input, textarea)::placeholder { color: var(--muted-foreground); opacity: 1; }
 html:has(.report-admin) :is(button, select, input, textarea):disabled { opacity: 1; }
-.report-admin .bm-switch:disabled { background: var(--fill-strong); box-shadow: inset 0 0 0 1px var(--line-strong); }
-.report-admin .bm-switch:disabled span { background: var(--muted-foreground); }
-.report-admin .bm-switch[aria-checked='true']:disabled { background: var(--primary); }
-.report-admin .bm-switch[aria-checked='true']:disabled span { background: var(--primary-foreground); }
 .report-admin :is(.ra-primary, .fm-button):disabled { background: var(--muted); color: var(--muted-foreground); border-color: var(--input); }
 .report-admin .bm-admin-name small { font-size: 13px; }
-.report-admin .company-logo { background: var(--logo-surface); border-color: var(--input); }
-.report-admin .company-logo-fallback { color: oklch(0.148 0.004 228.8); }
-
-html:has(.report-admin) {
-  --sans: "Geist Variable", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  --foreground: #181818; --muted-foreground: #6a6a6a;
-  --primary: #264ba9; --ring: #264ba9;
-  --radius: .5rem;
-  --ra-header-height: 48px;
-}
-html.dark:has(.report-admin) { --primary: #a1b5ff; --ring: #a1b5ff; }
-html:has(.report-admin) body { font-family: var(--sans); }
 
 .ra-nav-header[data-slot] {
   flex: none;
@@ -222,10 +203,7 @@ html:has(.report-admin) body { font-family: var(--sans); }
   .ra-nav-row[aria-current="page"]::before { background: Highlight; forced-color-adjust: none; }
 }
 
-/* Flat admin primitives: neutralize global pill capsules, hover bounce, and box shadows from spontra-ui.css. */
-html:has(.report-admin) .report-admin [data-slot="button"] { border-radius: var(--sp-radius-sm); font-weight: 500; box-shadow: none; transform: none; }
-html:has(.report-admin) .report-admin [data-slot="button"]::after { display: none; }
-html:has(.report-admin) .report-admin [data-slot="button"]:is(:hover, :active) { box-shadow: none; transform: none; }
+/* Admin tabs & sidebar toggle */
 .ra-sidebar-toggle[data-slot="button"] {
   background: transparent;
   border-color: transparent;
@@ -241,7 +219,3 @@ html:has(.report-admin) .report-admin [data-slot="tabs-list"] { height: auto; ga
 html:has(.report-admin) .report-admin [data-slot="tabs-list"] [data-slot="tabs-trigger"] { flex: none; height: auto; padding: 6px 0 8px; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--muted-foreground); font-size: 13px; font-weight: 500; }
 html:has(.report-admin) .report-admin [data-slot="tabs-list"] [data-slot="tabs-trigger"]:hover { color: var(--foreground); background: transparent; }
 html:has(.report-admin) .report-admin [data-slot="tabs-list"] [data-slot="tabs-trigger"]:is([data-state="active"], [aria-selected="true"]) { color: var(--foreground); font-weight: 600; background: transparent; box-shadow: inset 0 -2px 0 var(--foreground); }
-html:has(.report-admin) .report-admin [data-slot="tabs-list"] [data-slot="tabs-trigger"][data-state="active"]::after { display: none; }
-html:has(.report-admin) .report-admin :is([data-slot="badge"], [data-slot="toggle"], [data-slot="toggle-group-item"]) { border-radius: var(--sp-radius-sm) !important; box-shadow: none; }
-html:has(.report-admin) .report-admin [data-slot="badge"] { font-weight: 500; letter-spacing: 0; }
-html:has(.report-admin) .report-admin [data-slot="card"] { border-radius: var(--sp-radius-sm); box-shadow: none; background: transparent; }

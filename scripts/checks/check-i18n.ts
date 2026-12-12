@@ -1,7 +1,7 @@
 /**
  * Offline translation check for shared UI/runtime/preview tables: no network, no API, no translation service.
  *
- *  1. Tables   Every messages()/labels() table is loaded through Vite's SSR loader and each Chinese entry is checked
+ *  1. Tables   Every messages() table is loaded through Vite's SSR loader and each Chinese entry is checked
  *              against its English one: present, actually translated, same interpolated arguments, glossary terms.
  *  2. Literals Every Chinese string literal in site, web package and shared runtime code is checked for leftover
  *              English words, half-width punctuation and missing spaces between Chinese and Latin text.
@@ -25,7 +25,6 @@ const SCOPE = [
   "src/foundation/publishing/translation-runtime.ts",
   "src/foundation/publishing/lens/format.ts",
   "src/interface/support/filing-period-label.ts",
-  "src/interface/support/sec-metric-format.ts",
 ];
 
 const CJK = /[㐀-鿿豈-﫿]/;
@@ -120,7 +119,7 @@ async function checkStyles(): Promise<string[]> {
 
 /* ---------- 1. Tables ---------- */
 
-type Table = { kind: "messages" | "labels"; origin: string; en: Record<string, unknown>; zh: Record<string, unknown> };
+type Table = { kind: "messages"; origin: string; en: Record<string, unknown>; zh: Record<string, unknown> };
 
 /**
  * An argument that records where it lands: it prints as ⟦i⟧ (or ⟦i.key⟧ for a field), answers string methods on
@@ -185,15 +184,6 @@ const GLOSSARY: Array<[RegExp, string]> = [
   [/(?<!cost of )\brevenue\b(?! model)/i, "营收"], [/\brevenue model\b/i, "收入模式"], [/\bbuybacks?\b/i, "回购"], [/\bdividends?\b/i, "分红"],
   [/\beliminations?\b/i, "抵销"], [/\bresearch and development\b|\bR&D\b/i, "研发"], [/\binsiders?\b/i, "内部人"],
 ];
-/** Entries whose Chinese deliberately leaves out an argument the English prints, with the reason. */
-const DROPPED_ARGUMENTS: Record<string, string> = {
-  "trend-model.ts expected": "the direction (up/down/flat) is printed as 上升/下降/持平 rather than as the raw value",
-};
-/** Labels written in the language they switch to, so they read the same in both tables. */
-const OTHER_LANGUAGE = new Set<string>();
-/** Entries the glossary rule should not apply to, with the reason. */
-const GLOSSARY_EXEMPT: Record<string, string> = {};
-
 function checkTables(tables: Table[]): { problems: string[]; variants: string[] } {
   const problems: string[] = [];
   const byEnglish = new Map<string, Set<string>>();
@@ -201,7 +191,6 @@ function checkTables(tables: Table[]): { problems: string[]; variants: string[] 
     const file = t.origin.match(/([^/]+\.(?:tsx?|mjs))/)?.[1] ?? t.origin;
     for (const key of Object.keys(t.en)) {
       const where = `${file} ${key}`;
-      if (OTHER_LANGUAGE.has(where)) continue;
       const e = t.en[key], z = t.zh[key];
       if (typeof e !== typeof z) { problems.push(`${where}  English is a ${typeof e}, Chinese a ${typeof z}`); continue; }
       let en: string, zh: string;
@@ -209,20 +198,20 @@ function checkTables(tables: Table[]): { problems: string[]; variants: string[] 
         const a = call(e as (...x: unknown[]) => unknown), b = call(z as (...x: unknown[]) => unknown);
         if (a == null || b == null) { problems.push(`${where}  could not be called with probe arguments`); continue; }
         const missing = [...slots(a)].filter(s => !slots(b).has(s)), extra = [...slots(b)].filter(s => !slots(a).has(s));
-        if ((missing.length || extra.length) && !DROPPED_ARGUMENTS[where]) problems.push(`${where}  arguments differ: English prints ${[...slots(a)].join(",") || "none"}, Chinese ${[...slots(b)].join(",") || "none"}`);
+        if (missing.length || extra.length) problems.push(`${where}  arguments differ: English prints ${[...slots(a)].join(",") || "none"}, Chinese ${[...slots(b)].join(",") || "none"}`);
         en = literalOf(a); zh = literalOf(b);
       } else {
         en = String(e); zh = String(z);
         if (en && zh) byEnglish.set(en, (byEnglish.get(en) ?? new Set()).add(zh));
       }
-      if (en && !zh && !DROPPED_ARGUMENTS[where]) { problems.push(`${where}  Chinese is empty`); continue; }
+      if (en && !zh) { problems.push(`${where}  Chinese is empty`); continue; }
       if (unexpectedLatin(en).length && zh === en) problems.push(`${where}  not translated: «${en}»`);
       // A Chinese entry made of punctuation alone (a separator) has no Chinese to sit next to, so check it directly.
       if (!CJK.test(zh) && /[,;:?](?!\d)/.test(zh) && zh !== en.replace(/[,;:?]/g, "")) problems.push(`${where}  half-width punctuation in a Chinese separator  «${zh}»`);
       for (const issue of typography(zh)) problems.push(`${where}  ${issue}  «${zh}»`);
       const label = LABELS_ZH.get(en.trim().toLowerCase());
       if (label && zh !== label) problems.push(`${where}  label: «${en}» should use ${label}, got «${zh}»`);
-      if (!label && !GLOSSARY_EXEMPT[where]) for (const [term, required] of GLOSSARY)
+      if (!label) for (const [term, required] of GLOSSARY)
         if (term.test(en) && !zh.includes(required) && !(required === "营收" && /收入|营业额/.test(zh))) problems.push(`${where}  glossary: «${en}» should use ${required}, got «${zh}»`);
     }
   }
@@ -245,8 +234,6 @@ function checkNumbers(l: LocaleModule, f: LensFormat): string[] {
     ["compactMoney 50M zh", l.compactMoney(50e6, "USD", "zh-CN"), "5000万美元"],
     ["compactMoney EUR zh", l.compactMoney(4.2e9, "EUR", "zh-CN"), "42.0亿欧元"],
     ["compactMoney SEK en", l.compactMoney(4.2e9, "SEK"), "4.2B SEK"],
-    ["compactShares en", l.compactShares(1_234_567), "1.23M shares"],
-    ["compactShares zh", l.compactShares(1_234_567, "zh-CN"), "123万股"],
     ["points zh", l.points(1.5, "zh-CN"), "+1.5个百分点"],
     ["points en", l.points(-1.5), "−1.5 pp"],
     ["multiple zh", l.multiple("2.60", "zh-CN"), "2.60倍"],
@@ -257,9 +244,6 @@ function checkNumbers(l: LocaleModule, f: LensFormat): string[] {
     ["compactMoney −28.7B en", l.compactMoney(-28.7e9, "USD"), "−$28.7B"],
     ["lens formatDelta zh", f.formatDelta(1.5, "percent", undefined, "zh-CN"), "+1.5个百分点"],
     ["lens formatDelta en unchanged", f.formatDelta(1.5, "percent"), "+1.5 pp"],
-    ["range zh shares the unit", l.range("76.0亿美元", "78.0亿美元", "zh-CN"), "76.0–78.0亿美元"],
-    ["range zh keeps mixed units", l.range("5000万美元", "1.20亿美元", "zh-CN"), "5000万美元–1.20亿美元"],
-    ["range en unchanged", l.range("$7.6B", "$7.8B"), "$7.6B–$7.8B"],
     // U23: a figure that rounds into the next unit reads in that unit.
     ["compactMoney rolls 999.95M into B en", l.compactMoney(999_950_000, "USD", "en"), "$1.00B"],
     ["compactMoney rolls 9999.5万 into 亿 zh", l.compactMoney(99_995_000, "USD", "zh-CN"), "1.00亿美元"],
@@ -267,32 +251,6 @@ function checkNumbers(l: LocaleModule, f: LensFormat): string[] {
     ["compactNumber rolls 999.95B into T en", l.compactNumber(999.95e9, "en"), "1.00T"],
     ["compactNumber 99.96M takes three digits en", l.compactNumber(99.96e6, "en"), "100M"],
     ["compactMoney −0 has no sign", l.compactMoney(-0.2, "USD", "en"), "$0"],
-    // U23: percentages with the mathematical minus, and no sign on a zero.
-    ["formatPct 0", l.formatPct(0), "0%"],
-    ["formatPct −0", l.formatPct(-0), "0%"],
-    ["formatPct rounds to 0", l.formatPct(-0.02), "0%"],
-    ["formatPct negative", l.formatPct(-3.14), "−3.1%"],
-    ["formatPct signed", l.formatPct(8.12, { signed: true }), "+8.1%"],
-    ["formatMultiple negative zh", l.formatMultiple(-2.6, "zh-CN"), "−2.60倍"],
-    // U23: model-written text reads with the mathematical minus.
-    ["normalizeDisplayText 负 zh", l.normalizeDisplayText("1730亿美元资本开支使自由现金流降至负116亿美元"), "1730亿美元资本开支使自由现金流降至−116亿美元"],
-    ["normalizeDisplayText hyphen zh", l.normalizeDisplayText("56.6亿美元资本开支使自由现金流降至 -34.1亿美元"), "56.6亿美元资本开支使自由现金流降至 −34.1亿美元"],
-    ["normalizeDisplayText negative en", l.normalizeDisplayText("Capex of $173 billion drives free cash flow to negative $11.6 billion"), "Capex of $173 billion drives free cash flow to −$11.6 billion"],
-    ["normalizeDisplayText Negative en", l.normalizeDisplayText("Negative $11.6 billion"), "−$11.6 billion"],
-    ["normalizeDisplayText negative percent en", l.normalizeDisplayText("negative 12.3%"), "−12.3%"],
-    ["normalizeDisplayText keeps dates and forms", l.normalizeDisplayText("2026-09-30 的 10-K"), "2026-09-30 的 10-K"],
-    // U21: axis ticks leave the currency to the chart's unit line.
-    ["axisNumber zero", l.axisNumber(0, "zh-CN"), "0"],
-    ["axisNumber zh", l.axisNumber(60e9, "zh-CN"), "600亿"],
-    ["axisNumber negative zh", l.axisNumber(-20e9, "zh-CN"), "−200亿"],
-    ["axisNumber 万亿 zh", l.axisNumber(1.5e12, "zh-CN"), "1.50万亿"],
-    ["axisNumber en", l.axisNumber(60e9, "en"), "60B"],
-    ["axisNumber negative en", l.axisNumber(-20e9, "en"), "−20B"],
-    ["axisUnit zh", l.axisUnit("USD", "zh-CN"), "单位：美元"],
-    ["axisUnit en", l.axisUnit("TWD", "en"), "Unit: TWD"],
-    ["adjustmentLabel reconciling zh", l.adjustmentLabel("Reconciling items", "zh-CN"), "调节项"],
-    ["adjustmentLabel intersegment zh", l.adjustmentLabel("Intersegment revenues", "zh-CN"), "分部间抵销"],
-    ["adjustmentLabel en unchanged", l.adjustmentLabel("Intersegment sales", "en"), "Intersegment sales"],
   ];
   // No rounding may leave a figure at the top of its unit: "1000M", "1000B", "10000万", "10000亿".
   for (const v of [999.5e3, 999.95e6, 999.95e9, 9999.5e4, 9999.5e8, 99_995_000, 999_950_000])
@@ -310,7 +268,7 @@ async function loadTables(server: ViteDevServer, files: string[]): Promise<Table
   (globalThis as Record<string, unknown>).__spontraI18nAudit = audit;
   for (const file of files) {
     const source = await readFile(join(ROOT, file), "utf8");
-    if (!/\b(messages|labels)\(/.test(source) || file.endsWith("/i18n/core.ts")) continue;
+    if (!/\bmessages\(/.test(source) || file.endsWith("/i18n/core.ts")) continue;
     // A module's tables are made at load, before anything that needs a browser; an entry module that then
     // reaches for `document` has already registered them.
     try { await server.ssrLoadModule(join(ROOT, file)); } catch (error) { if (!/document|window/.test(String(error))) throw error; }

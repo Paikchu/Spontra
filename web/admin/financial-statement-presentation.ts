@@ -138,12 +138,12 @@ export function translateStatementLabel(text: string): string {
   return LABELS[key] ? LABELS[key] + suffix : text;
 }
 
-export function statementRowText(row: StatementTable["rows"][number]): string {
+function statementRowText(row: StatementTable["rows"][number]): string {
   return row.cells.map(cell => cell.text).join(" ").replace(/\s+/g, " ").trim();
 }
 
-export type StatementColumnKind = "label" | "data" | "decoration" | "empty";
-export type StatementColumnLayout = { index: number; kind: StatementColumnKind };
+type StatementColumnKind = "label" | "data" | "decoration" | "empty";
+type StatementColumnLayout = { index: number; kind: StatementColumnKind };
 const decoration = (text: string) => /^(?:[$€£¥₹%()]|US\$|C\$|A\$)$/.test(text.trim());
 const numericText = (text: string) => /^[+\-−]?(?:\(?\s*[$€£¥]?\s*)?\d[\d,.\s]*(?:%|\))?$/.test(text.trim());
 const numericFact = (cell: StatementCell) => cell.facts.some(fact => fact.value !== null && /^[+\-]?\d+(?:\.\d+)?$/.test(fact.value));

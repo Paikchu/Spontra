@@ -66,25 +66,25 @@ export function materialTools<S>(input: { env: AnalysisEnv; ticker: string | ((s
   };
   return [
     tool({ name: "list_filings", description: "List SEC disclosure materials and their preparation status. Read only ready versions; pending historical materials are prepared on request.",
-      parameters: z.object({ forms: z.array(z.string()).optional(), limit: z.number().int().positive().optional() }), concurrencySafe: true,
+      parameters: z.object({ forms: z.array(z.string()).optional(), limit: z.number().int().positive().optional() }),
       execute: async (args, ctx) => (await listFilingMaterials(input.env, tickerOf(ctx.state))).filter(item => !args.forms || args.forms.includes(item.filing.form))
         .sort((a, b) => b.filing.filedAt.localeCompare(a.filing.filedAt)).slice(0, args.limit ?? 30)
         .map(item => ({ accession: item.filing.accession, form: item.filing.form, filedAt: item.filing.filedAt, reportDate: item.filing.reportDate, status: item.status, ...(item.status === "ready" ? { version: item.ref.version } : {}) })),
       observe: (_args, value) => JSON.stringify(value) }),
     tool({ name: "read_filing_markdown", description: "Read the complete prepared SEC disclosure, including every attachment, tables and notes. Pin its version. Continue with nextCursor until the requested content is read; nothing is silently omitted.",
-      parameters: z.object({ accession: z.string().optional(), anchor: z.string().optional(), cursor: z.string().optional() }), concurrencySafe: true,
+      parameters: z.object({ accession: z.string().optional(), anchor: z.string().optional(), cursor: z.string().optional() }),
       execute: async (args, ctx) => {
         const snapshot = await load(args.accession, ctx.state), page = await readFilingMarkdown(input.env, snapshot, args);
         return { ref: page.ref, toc: page.toc, nextCursor: page.nextCursor, sources: await register(snapshot, page.blockIds, ctx.state), text: page.text };
       }, observe: (_args, page) => `${JSON.stringify({ ref: page.ref, toc: page.toc, nextCursor: page.nextCursor, sources: page.sources })}\n\n${page.text}` }),
     tool({ name: "search_filing_markdown", description: "Find text in a fixed prepared disclosure. Returns Markdown anchors to read with read_filing_markdown.",
-      parameters: z.object({ accession: z.string().optional(), query: z.string().min(1), cursor: z.string().optional() }), concurrencySafe: true,
+      parameters: z.object({ accession: z.string().optional(), query: z.string().min(1), cursor: z.string().optional() }),
       execute: async (args, ctx) => {
         const snapshot = await load(args.accession, ctx.state);
         return { ref: snapshot.ref, ...await searchFilingMarkdown(input.env, snapshot, args) };
       }, observe: (_args, value) => JSON.stringify(value) }),
     tool({ name: "find_filing_tables", description: "Find standalone CSV tables by filing date, form, table name or the table's content description. Results give tableId and source metadata; read_filing_table retrieves the CSV.",
-      parameters: z.object({ accession: z.string().optional(), filedAt: z.string().optional(), form: z.string().optional(), name: z.string().optional(), description: z.string().optional(), cursor: z.string().optional() }), concurrencySafe: true,
+      parameters: z.object({ accession: z.string().optional(), filedAt: z.string().optional(), form: z.string().optional(), name: z.string().optional(), description: z.string().optional(), cursor: z.string().optional() }),
       execute: async (args, ctx) => {
         if (args.accession || input.ref) {
           const snapshot = await load(args.accession, ctx.state), found = findFilingTables(snapshot, args);
@@ -101,7 +101,7 @@ export function materialTools<S>(input: { env: AnalysisEnv; ticker: string | ((s
         return { tables: tables.slice(start, end), nextCursor: end < tables.length ? String(end) : null };
       }, observe: (_args, value) => JSON.stringify(value) }),
     tool({ name: "read_filing_table", description: "Read a stored CSV table with its original units, periods, footnotes and sources. Every page repeats the column headers; nextCursor continues all remaining rows.",
-      parameters: z.object({ accession: z.string().optional(), tableId: z.string(), cursor: z.string().optional() }), concurrencySafe: true,
+      parameters: z.object({ accession: z.string().optional(), tableId: z.string(), cursor: z.string().optional() }),
       execute: async (args, ctx) => {
         const snapshot = await load(args.accession, ctx.state);
         let rows = 40, page = readFilingTable(snapshot, args.tableId, { ...args, rows });
@@ -109,7 +109,7 @@ export function materialTools<S>(input: { env: AnalysisEnv; ticker: string | ((s
         return { ref: page.ref, table: tableDescription(page.table), csv: page.csv, rowStart: page.rowStart, rowEnd: page.rowEnd, columns: page.columns, cellReference: page.cellReference, nextCursor: page.nextCursor, sources: await register(snapshot, [page.sourceId], ctx.state) };
       }, observe: (_args, value) => `${JSON.stringify({ ref: value.ref, nextCursor: value.nextCursor, rowStart: value.rowStart, rowEnd: value.rowEnd, columns: value.columns, cellReference: value.cellReference, table: value.table, sources: value.sources })}\n\n${value.csv}` }),
     tool({ name: "read_filing_attachment", description: "List or lazily read secondary SEC attachments (exhibits EX-10/31/32, PDFs, standalone images, ZIP exhibits) that were omitted from L1 preloading. Call without attachmentId/filename to list available attachments, or pass one to extract & cite on demand.",
-      parameters: z.object({ accession: z.string().optional(), attachmentId: z.string().optional(), filename: z.string().optional(), pages: z.string().optional(), cursor: z.string().optional(), maxChars: z.number().int().positive().optional(), useVision: z.boolean().optional() }), concurrencySafe: true,
+      parameters: z.object({ accession: z.string().optional(), attachmentId: z.string().optional(), filename: z.string().optional(), pages: z.string().optional(), cursor: z.string().optional(), maxChars: z.number().int().positive().optional(), useVision: z.boolean().optional() }),
       execute: async (args, ctx) => {
         const snapshot = await load(args.accession, ctx.state);
         if (!args.attachmentId && !args.filename) {

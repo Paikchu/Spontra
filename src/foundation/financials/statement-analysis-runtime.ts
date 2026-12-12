@@ -1,5 +1,5 @@
 import type { FlowMetric } from "./business-flow-contract.ts";
-import type { AnalysisFinding, CapitalMetric, DerivedMetric, FindingEvidence, FindingRef } from "../../lib/findings-contract.ts";
+import type { CapitalMetric, DerivedMetric, FindingAnchors, FindingEvidence, FindingRef } from "../../lib/findings-contract.ts";
 import {
   STATEMENT_ANALYSIS_VERSION, STATEMENT_DIMENSIONS, STATEMENT_METRICS, STATEMENT_RULES,
   type AssessedDimension, type AssessedMetric, type Flag, type FlagLevel, type IncomeModel, type MetricForm, type RuleCondition, type StatementAssessment, type StatementMetricDef, type StatementRuleDef,
@@ -78,7 +78,7 @@ function collect(ref: FindingRef, metrics: Set<FlowMetric>, capital: Set<Capital
   else if ("derived" in ref) { DERIVED_INPUTS[ref.derived].metrics?.forEach(m => metrics.add(m)); DERIVED_INPUTS[ref.derived].capital?.forEach(c => capital.add(c)); }
 }
 /** What a metric lights on the stage, in the shape a finding's anchors take; at most six of each, as the findings contract allows. */
-export function metricAnchors(def: StatementMetricDef): AnalysisFinding["anchors"] {
+export function metricAnchors(def: StatementMetricDef): FindingAnchors {
   const metrics = new Set<FlowMetric>(), capital = new Set<CapitalMetric>();
   collect(def.ref, metrics, capital);
   if (def.against) collect(def.against, metrics, capital);
@@ -116,7 +116,7 @@ function holds(c: RuleCondition, series: Map<string, Series>, k: number): boolea
   return x != null && (c.op === "<" ? x < c.value - EPSILON : x > c.value + EPSILON);
 }
 
-const METRIC_BY_ID: ReadonlyMap<string, StatementMetricDef> = new Map(STATEMENT_METRICS.map(d => [d.id, d]));
+export const METRIC_DEFS: ReadonlyMap<string, StatementMetricDef> = new Map(STATEMENT_METRICS.map(d => [d.id, d]));
 
 /** A threshold in the metric's display form: "0.8×" / "0.8倍", "15 pp" / "15个百分点", "18 months" / "18 个月", "$0". */
 function thresholdValue(form: MetricForm, value: number, locale: Locale): string {
@@ -131,11 +131,11 @@ function thresholdValue(form: MetricForm, value: number, locale: Locale): string
   }
 }
 /** The rule as a formula the reader can check: each condition in the metric's units, then the run it must hold for. */
-function ruleThreshold(rule: StatementRuleDef, locale: Locale = "en", defs: ReadonlyMap<string, StatementMetricDef> = METRIC_BY_ID): string {
+function ruleThreshold(rule: StatementRuleDef, locale: Locale = "en", defs: ReadonlyMap<string, StatementMetricDef> = METRIC_DEFS): string {
   return ruleText(rule, locale, defs, op => `${op} `);
 }
 
-function ruleText(rule: StatementRuleDef, locale: Locale, defs: ReadonlyMap<string, StatementMetricDef>, sign: (op: "<" | ">") => string, words = false): string {
+function ruleText(rule: StatementRuleDef, locale: Locale, defs: ReadonlyMap<string, StatementMetricDef>, sign: (op: "<" | ">") => string): string {
   const parts = rule.all.map(c => {
     const def = defs.get(c.metric), name = c.metric === rule.metric || !def ? "" : `${def.label[zh(locale) ? 1 : 0]} `;
     if ("flipped" in c) return `${name}${zh(locale) ? (c.flipped === "toPositive" ? "由负转正（较上年同期）" : "由正转负（较上年同期）") : (c.flipped === "toPositive" ? "turned positive vs. a year ago" : "turned negative vs. a year ago")}`;
@@ -144,7 +144,7 @@ function ruleText(rule: StatementRuleDef, locale: Locale, defs: ReadonlyMap<stri
     const form: MetricForm = c.on === "value" ? def?.form ?? "multiple" : def?.form === "money" || def?.form === "per_share" ? "percent" : def?.form === "percent" ? "points" : def?.form ?? "multiple";
     return `${name}${on}${sign(c.op)}${thresholdValue(form, c.value, locale)}`;
   });
-  const run = rule.persist > 1 ? (zh(locale) ? `，连续 ${rule.persist} 季` : words ? `, ${rule.persist} quarters running` : `, ${rule.persist} quarters`) : "";
+  const run = rule.persist > 1 ? (zh(locale) ? `，连续 ${rule.persist} 季` : `, ${rule.persist} quarters`) : "";
   return parts.join(zh(locale) ? "，且 " : ", and ") + run;
 }
 
@@ -199,9 +199,6 @@ export function assessStatements(data: FindingData, periodEnd: string, locale: L
 }
 
 /* ---------- Reading the metrics ---------- */
-
-export const METRIC_DEFS: ReadonlyMap<string, StatementMetricDef> = new Map(STATEMENT_METRICS.map(d => [d.id, d]));
-export const RULE_DEFS: ReadonlyMap<string, StatementRuleDef> = new Map(STATEMENT_RULES.map(r => [r.id, r]));
 
 /** A metric's value as the page and the ledger write it: "12.3%", "+15.2 pp", "2.60×", "$75.7B", "18 months". */
 export function formatMetric(value: number, form: MetricForm, locale: Locale = "en", currency: string | null = "USD"): string {

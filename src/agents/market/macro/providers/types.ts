@@ -1,5 +1,3 @@
-import type { MacroSeriesDefinition } from "../contract.ts";
-
 export type ProviderPoint = {
   date: string;
   value: number;
@@ -9,12 +7,6 @@ export type ProviderSeriesResult = {
   seriesId: string;
   points: ProviderPoint[];
   error?: string;
-};
-
-export type ProviderFetchContext = {
-  fredApiKey?: string;
-  now: Date;
-  definitions: MacroSeriesDefinition[];
 };
 
 export function sortAndDedupePoints(points: ProviderPoint[]): ProviderPoint[] {

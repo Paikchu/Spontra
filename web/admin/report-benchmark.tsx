@@ -2,6 +2,8 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { fmtDateTime } from "./admin-utils";
+import { BENCHMARK_SCREENSHOTS } from "./report-benchmark-assets";
 import {
   compareBenchmarkVersions,
   computeDimensionConsensus,
@@ -41,7 +43,7 @@ type LightboxTarget = {
   versionLabel: string;
 };
 
-export type ReportBenchmarkProps = {
+type ReportBenchmarkProps = {
   ticker: string;
   /** Lock to a specific benchmark entry (undefined = auto-pick for ticker, null = explicitly none). */
   entry?: BenchmarkEntry | null;
@@ -59,14 +61,9 @@ export type ReportBenchmarkProps = {
   embedded?: boolean;
 };
 
-const SCREENSHOT_MODULES = import.meta.glob<string>(
-  "@/benchmarks/screenshots/**/*.{png,jpg,jpeg,webp}",
-  { eager: true, import: "default" },
-);
-
 const SCREENSHOT_BY_RELATIVE_PATH = (() => {
   const map = new Map<string, string>();
-  for (const [key, url] of Object.entries(SCREENSHOT_MODULES)) {
+  for (const [key, url] of Object.entries(BENCHMARK_SCREENSHOTS)) {
     const normalized = key
       .replace(/^.*?benchmarks\/screenshots\//, "")
       .replace(/^\/+/, "");
@@ -100,22 +97,7 @@ function formatDelta(delta: number | null | undefined): { text: string; cls: "up
   return { text: "0", cls: "flat" };
 }
 
-function fmtShortDateTime(value: string | null | undefined): string {
-  if (!value) return "—";
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) return value;
-  const parts = new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(new Date(ms));
-  const get = (t: Intl.DateTimeFormatPartTypes) => parts.find(p => p.type === t)?.value ?? "";
-  return `${get("year")}.${get("month")}.${get("day")} ${get("hour")}:${get("minute")}`;
-}
+const fmtShortDateTime = (value: string | null | undefined) => fmtDateTime(value, { format: "dot-ymdhm" });
 
 function gradeStatus(grade: string, vetoTriggered: boolean): string {
   if (vetoTriggered || grade === "C") return "failed";
@@ -274,7 +256,7 @@ export function ReportBenchmark({
 }: ReportBenchmarkProps) {
   const [dataset, setDataset] = useState<BenchmarkDataset | null>(() => getLoadedBenchmarkDataset());
   useEffect(() => {
-    if (dataset) return;
+    if (!import.meta.env.DEV || dataset) return;
     let active = true;
     void loadBenchmarkDataset().then(loaded => { if (active) setDataset(loaded); });
     return () => { active = false; };
@@ -1154,9 +1136,10 @@ export function ReportBenchmark({
               !contentSummary ? (
                 <p className="rb-empty-state">当前所选评委视角未包含内容评分明细。</p>
               ) : contentSummary.count === 1 ? (
-                <SubItemsSingleTable
+                <SingleTrackSubItemsTable
                   rubric={rubric}
                   entry={contentSummary.entries[0]!}
+                  track="content"
                   compareVersion={compareVersion}
                   compareAllReviews={compareAllReviews}
                   compareSummary={compareContentSummary}
@@ -1220,9 +1203,10 @@ export function ReportBenchmark({
 
                 {visualSummary && visualRubric ? (
                   visualSummary.count === 1 ? (
-                    <VisualSingleTable
+                    <SingleTrackSubItemsTable
                       rubric={visualRubric}
                       entry={visualSummary.entries[0]!}
+                      track="visual"
                       compareVersion={compareVersion}
                       compareAllReviews={compareAllReviews}
                       compareSummary={compareVisualSummary}
@@ -1599,56 +1583,6 @@ function SingleTrackSubItemsTable<T extends ContentReview | VisualReview>({
         </TableBody>
       </Table>
     </div>
-  );
-}
-
-function SubItemsSingleTable({
-  rubric,
-  entry,
-  compareVersion,
-  compareAllReviews,
-  compareSummary,
-}: {
-  rubric: RubricDef;
-  entry: { review: BenchmarkJudgeReview; data: ContentReview };
-  compareVersion: BenchmarkVersion | null;
-  compareAllReviews: readonly BenchmarkJudgeReview[];
-  compareSummary: TrackSummary<ContentReview> | null;
-}) {
-  return (
-    <SingleTrackSubItemsTable
-      rubric={rubric}
-      entry={entry}
-      track="content"
-      compareVersion={compareVersion}
-      compareAllReviews={compareAllReviews}
-      compareSummary={compareSummary}
-    />
-  );
-}
-
-function VisualSingleTable({
-  rubric,
-  entry,
-  compareVersion,
-  compareAllReviews,
-  compareSummary,
-}: {
-  rubric: RubricDef;
-  entry: { review: BenchmarkJudgeReview; data: VisualReview };
-  compareVersion: BenchmarkVersion | null;
-  compareAllReviews: readonly BenchmarkJudgeReview[];
-  compareSummary: TrackSummary<VisualReview> | null;
-}) {
-  return (
-    <SingleTrackSubItemsTable
-      rubric={rubric}
-      entry={entry}
-      track="visual"
-      compareVersion={compareVersion}
-      compareAllReviews={compareAllReviews}
-      compareSummary={compareSummary}
-    />
   );
 }
 

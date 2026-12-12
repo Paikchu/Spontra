@@ -13,14 +13,6 @@ export const FUNDAMENTALS_MIN_PERIOD_COUNT = 2;
 export const FUNDAMENTALS_MAX_PERIOD_COUNT = 12;
 export const FUNDAMENTALS_STALE_AFTER_MS = 24 * 60 * 60 * 1_000;
 
-/**
- * What one chart can hold. Shared because both services enforce them: the Web service refuses to
- * build a model that breaks them, and Spontra Analysis has to know that before it publishes a chart
- * the page would then have to replace with an error.
- */
-export const FUNDAMENTAL_CHART_MAX_SERIES = 4;
-export const FUNDAMENTAL_CHART_MAX_AXES = 2;
-
 export type PublicFundamentalPeriod = {
   periodType: "3M";
   periodEnd: string;
@@ -70,8 +62,8 @@ export type PublicFundamentalsResponse = {
   apiSchemaVersion: typeof ANALYSIS_API_SCHEMA_VERSION;
   schemaVersion: typeof FUNDAMENTALS_API_SCHEMA_VERSION;
   catalogVersion: "fundamental-metrics.v2";
-  /** Actual provider; SEC-derived ratios and cash flow retain SEC provenance. */
-  source: "yahoo_finance" | "sec_xbrl";
+  /** Actual provider. */
+  source: "sec_xbrl";
   ticker: string;
   /**
    * `unavailable`: Company Facts holds periods but no income-statement or cash-flow series has a quarterly value, so no
@@ -90,11 +82,6 @@ export type PublicFundamentalsResponse = {
   series: PublicFundamentalSeries[];
   refresh: {
     recommended: boolean;
-    /**
-     * Always false. Reads used to enqueue a refresh from here; they no longer do (§4.1). The
-     * field is kept so existing readers do not break on a missing key.
-     */
-    scheduled: false;
     /** Where refresh actually happens now: the backend's scheduled sweep and admin endpoint. */
     mode: "backend_scheduled";
   };

@@ -169,12 +169,6 @@
   color: var(--danger);
   font-size: 12px;
 }
-@keyframes fm2-spin {
-  to { transform: rotate(360deg); }
-}
-.fm2-spin {
-  animation: fm2-spin 1s linear infinite;
-}
 
 /* The document owns its scroll position. Keep the site navigation in the same viewport. */
 html:has(.l1) { scrollbar-gutter: auto; }

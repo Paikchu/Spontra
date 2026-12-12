@@ -1,19 +1,16 @@
 import { z } from "zod";
-import { FLOW_METRICS, type BusinessFlowQuarter, type FlowMetric } from "../foundation/financials/business-flow-contract.ts";
+import { type BusinessFlowQuarter, type FlowMetric } from "../foundation/financials/business-flow-contract.ts";
 import { FUNDAMENTAL_METRIC_CATALOG, FUNDAMENTAL_METRIC_LABEL_ZH } from "../foundation/financials/fundamental-metric-catalog.ts";
 import type { FundamentalMetricKey, FundamentalsUnavailableReason, PublicFundamentalPoint, PublicFundamentalSeries } from "../foundation/financials/fundamentals-contract.ts";
-import { DERIVED_METRICS, EVENT_FIELDS, type AnalysisFinding, type CapitalMetric, type DerivedMetric, type EventField, type FindingEvidence, type FindingLead, type FindingPassage, type FindingRef, type FindingSpan, type FindingWatch, type FindingsPublication } from "./findings-contract.ts";
+import type { CapitalMetric, DerivedMetric, EventField, FindingEvidence, FindingPassage, FindingRef, FindingSpan } from "./findings-contract.ts";
 import type { EventsPublication } from "../agents/company/earnings/sec-events/events-contract.ts";
 import type { PeersPublication } from "../agents/company/business/peers-contract.ts";
 import { alignedPeerQuarter } from "../agents/company/business/peers-runtime.ts";
 import type { BalanceSheet, CashFlowStatement, PublicCapitalStructure, RpoDisclosure } from "../foundation/financials/capital-structure-contract.ts";
 import type { RevenueHistory, RevenueHistoryNode } from "../foundation/financials/revenue-history-contract.ts";
-import type { LensDocument } from "../foundation/publishing/lens-contract.ts";
-import { lensDocumentSchemaFor } from "../foundation/publishing/lens/schema.ts";
 import { DEBT_DUE_12M_REF, scheduleBucketAt, scheduleBucketLabel, scheduleTotalAt } from "../foundation/financials/schedules.ts";
 import type { Locale } from "./locale.ts";
-import { TICKER_PATTERN } from "../foundation/financials/runtime/policy.ts";
-import { balanceSheetFinancingFacts, NET_DEBT_FORMULA, NET_DEBT_LABEL, operatingExpenseNetDebt } from "../agents/company/valuation/runtime/lease-basis.ts";
+import { balanceSheetFinancingFacts, NET_DEBT_LABEL, operatingExpenseNetDebt } from "../agents/company/valuation/runtime/lease-basis.ts";
 import { resolveRpoWindows } from "../foundation/financials/rpo.ts";
 
 /* ---------- Schema ---------- */
@@ -30,81 +27,7 @@ const FUNDAMENTAL_KEYS = Object.keys(FUNDAMENTAL_METRIC_CATALOG) as [Fundamental
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const https = z.string().max(2000).refine(v => { try { const u = new URL(v); return u.protocol === "https:" && !u.username && !u.password; } catch { return false; } });
-/** English prose: a judgment runs 80 to 180 words, a title a short headline. */
-const claim = z.object({ text: text(1400), sourceIds: z.array(z.string().max(40)).min(1).max(6) });
-const baseRef = z.union([
-  z.object({ metric: z.enum(FLOW_METRICS) }),
-  z.object({ capital: z.enum(CAPITAL_METRICS) }),
-  z.object({ fundamental: z.enum(FUNDAMENTAL_KEYS) }),
-  z.object({ nodeId: text(200) }),
-  z.object({ rpoBucket: z.number().int().min(0).max(11) }),
-  z.object({ peer: z.object({ ticker: z.string().regex(TICKER_PATTERN), ref: z.union([z.object({ capital: z.enum(CAPITAL_METRICS) }), z.object({ fundamental: z.enum(FUNDAMENTAL_KEYS) }), z.object({ metric: z.enum(FLOW_METRICS) })]) }) }),
-  z.object({ passageCell: z.object({ passageId: z.string().regex(/^[a-z0-9]{8,64}$/), row: z.number().int().min(0).max(200), col: z.number().int().min(0).max(40) }) }),
-  z.object({ event: z.object({ id: z.string().regex(/^\d{10}-\d{2}-\d{6}$/), field: z.enum(EVENT_FIELDS) }) }),
-  z.object({ schedule: z.object({ kind: z.enum(["debtMaturities", "leasePaymentsDue", "purchaseObligations"]), bucket: z.union([z.number().int().min(0).max(5), z.literal("total")]) }) }),
-  z.object({ derived: z.enum(DERIVED_METRICS) }),
-]);
-const ref = z.union([baseRef, z.object({ ratio: z.object({ numerator: baseRef, denominator: baseRef }) })]);
-export const findingRefSchema = ref;
-const lensDocument = lensDocumentSchemaFor(ref);
-/** A lens document as the agent wrote it, through the contract; null when its shape is wrong. */
-export function readLensDocument(value: unknown): LensDocument | null { const parsed = lensDocument.safeParse(value); return parsed.success ? parsed.data : null; }
-/** Why a lens document does not read: the first few contract violations, each with its path, for the model to fix. */
-export function lensDocumentIssues(value: unknown): string[] {
-  const parsed = lensDocument.safeParse(value);
-  return parsed.success ? [] : parsed.error.issues.slice(0, 8).map(i => `${i.path.join(".") || "document"}: ${i.message}`);
-}
-const span = z.enum(["quarter", "fiscal_year"]);
-const compare = z.union([z.literal("yoy"), z.literal("qoq")]);
-const evidence = z.object({ ref, periodEnd: date, span, compare: compare.optional(), label: text(100).optional() });
-const watchTest = z.object({ expect: z.enum(["above", "below", "within"]), against: z.union([z.literal("yoy"), z.literal("qoq"), z.object({ ref })]), tolerance: z.number().min(0).max(100).optional() });
-const watchSchema = z.object({ ref, condition: text(400), horizon: z.enum(["next_quarter", "fiscal_year"]), compare: compare.optional(), test: watchTest.optional() });
-const lens = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("trend"), refs: z.array(ref).min(1).max(4), span, rate: z.enum(["yoy", "qoq"]).optional() }),
-  z.object({ type: z.literal("compare_bars"), refs: z.array(ref).min(1).max(4), span }),
-  z.object({ type: z.literal("share_area"), nodeIds: z.array(text(200)).min(1).max(6) }),
-  z.object({ type: z.literal("ladder") }),
-  z.object({ type: z.literal("document"), document: lensDocument }),
-]);
-const anchors = z.object({ view: z.enum(["profit", "cash", "balance"]), nodeIds: z.array(text(200)).max(12), metrics: z.array(z.enum(FLOW_METRICS)).max(6), capital: z.array(z.enum(CAPITAL_METRICS)).max(6).optional() });
-const finding = z.object({
-  id: text(80), kind: z.enum(["risk", "strength", "shift", "watch"]), severity: z.union([z.literal(1), z.literal(2), z.literal(3)]),
-  title: text(80), judgment: claim, evidence: z.array(evidence).min(1).max(8),
-  anchors,
-  lens, pairWith: text(80).optional(),
-  watch: watchSchema.optional(),
-});
-export const findingLeadSchema = z.object({
-  id: text(80), kind: z.enum(["risk", "strength", "shift", "watch"]), severity: z.union([z.literal(1), z.literal(2), z.literal(3)]),
-  title: text(80), question: text(400), evidence: z.array(evidence).min(1).max(3), anchors, pairWith: text(80).optional(),
-});
-const recordEntry = z.object({ findingId: text(80), title: text(80), kind: z.enum(["risk", "strength", "shift", "watch"]), periodEnd: date, publishedAt: z.string().max(40), watch: watchSchema });
-export const findingsMaterialSchema = z.object({ id: text(40), kind: z.enum(["sec", "transcript", "web"]), title: text(300), url: https, publishedAt: z.string().max(40).nullable(), passageId: z.string().regex(/^[a-z0-9]{8,64}$/).optional(), documentId: z.string().max(80).optional(), form: z.string().max(20).optional(), path: z.array(z.string().max(200)).max(12).optional(), textSha256: z.string().regex(/^[a-f0-9]{64}$/).optional() });
-const highlight = z.object({ title: text(40), ref, compare: z.enum(["yoy", "qoq"]).optional(), show: z.enum(["value", "change"]).optional() });
-export const reportHighlightsSchema = z.object({ periodEnd: date, profit: z.array(highlight).max(4), cash: z.array(highlight).max(4), balance: z.array(highlight).max(4) });
-export const pendingResearchSchema = z.object({ periodEnd: date, generatedAt: z.string().datetime() });
-const publishedArticleSchema = z.object({ status: z.enum(["complete", "incomplete"]).optional(), findingId: text(80), title: text(300), lang: z.enum(["en", "zh-CN"]), version: z.number().int().positive(), hash: z.string().regex(/^[a-f0-9]{64}$/), publishedAt: z.string().datetime(), periodEnd: date, sourceAccessions: z.array(z.string().regex(/^\d{10}-\d{2}-\d{6}$/)).max(100), subject: text(160) });
-export const findingsPublicationSchema = z.object({
-  articles: z.record(z.string(), publishedArticleSchema).optional(),
-  navigationTitles: z.record(z.string(), z.object({ en: text(300), "zh-CN": text(300) })).optional(),
-  pendingResearch: pendingResearchSchema.optional(),
-  schemaVersion: z.literal("findings.v1"),
-  ticker: z.string().regex(TICKER_PATTERN),
-  periodEnd: date, generatedAt: z.string().max(40), model: text(80), fingerprint: text(128).optional(),
-  findings: z.array(finding).max(8),
-  leads: z.array(findingLeadSchema).max(8).optional(),
-  sources: z.array(z.object({ id: text(40), title: text(300), url: https, kind: z.enum(["sec", "web"]), publishedAt: z.string().max(40).nullable() })).min(1).max(40),
-  highlights: z.array(reportHighlightsSchema).max(8).optional(),
-  record: z.array(recordEntry).max(24).optional(),
-  materials: z.array(findingsMaterialSchema).max(200).optional(),
-});
 
-/**
- * Parses a findings publication for one ticker, stripping unknown fields. A finding whose judgment
- * cites a source the document does not list is dropped; a pair pointing at a dropped or unknown
- * finding loses the pairing. Nothing left means no publication rather than an empty one.
- */
 const fundamentalsSchema = z.object({ series: z.array(z.object({
   metricKey: z.enum(FUNDAMENTAL_KEYS), label: text(80), category: z.enum(["income_statement", "cash_flow", "balance_sheet", "per_share", "valuation", "ratio"]),
   unitFamily: z.enum(["currency", "percent", "per_share", "shares", "multiple"]), currency: z.string().max(8), available: z.boolean(),
@@ -131,31 +54,6 @@ export function readFindingFundamentals(value: unknown, ticker: string): Finding
   if (body.status !== "ready" && !unavailable) return null;
   const parsed = fundamentalsSchema.safeParse(knownSeries(value));
   return parsed.success ? { ...parsed.data, ...(unavailable ? { unavailable: { reason: unavailable } } : {}) } : null;
-}
-
-/** Sets published while guidance existed still compare some figures against it; each such comparison reads as none. */
-function withoutGuidanceCompares(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutGuidanceCompares);
-  if (typeof value !== "object" || value === null) return value;
-  return Object.fromEntries(Object.entries(value).filter(([key, v]) => !(key === "compare" && typeof v === "object" && v !== null && "guidanceId" in v)).map(([key, v]) => [key, withoutGuidanceCompares(v)]));
-}
-
-export function readFindingsPublication(value: unknown, ticker: string): FindingsPublication | null {
-  const parsed = findingsPublicationSchema.safeParse(withoutGuidanceCompares(value));
-  if (!parsed.success || parsed.data.ticker !== ticker) return null;
-  const sources = new Set(parsed.data.sources.map(s => s.id));
-  const seen = new Set<string>();
-  const kept = parsed.data.findings.filter(f => { if (seen.has(f.id) || !f.judgment.sourceIds.every(id => sources.has(id))) return false; seen.add(f.id); return true; });
-  const ids = new Set(kept.map(f => f.id));
-  const findings: AnalysisFinding[] = kept.map(f => { if (f.pairWith && (f.pairWith === f.id || !ids.has(f.pairWith))) { const { pairWith, ...rest } = f; void pairWith; return rest; } return f; });
-  const leadIds = new Set<string>();
-  const uniqueLeads = parsed.data.leads?.filter(l => { if (leadIds.has(l.id)) return false; leadIds.add(l.id); return true; });
-  const leads = uniqueLeads?.map(l => {
-    if (l.pairWith && (l.pairWith === l.id || !leadIds.has(l.pairWith))) { const { pairWith, ...rest } = l; void pairWith; return rest; }
-    return l;
-  });
-  // Highlights alone are a publication: the findings of a run that verified none are empty, the stat tiles still show.
-  return findings.length || leads?.length || parsed.data.highlights?.length ? { ...parsed.data, findings, ...(leads ? { leads } : {}) } : null;
 }
 
 /* ---------- Resolution ---------- */
@@ -246,10 +144,6 @@ function findHistoryNode(nodes: RevenueHistoryNode[], id: string): { value: stri
   for (const node of nodes) { if (node.id === id) return node; const child = node.children?.find(c => c.id === id); if (child) return child; }
   return null;
 }
-/** Every disclosed business of a quarter, flat: segments and their children, then breakdown nodes. */
-export function flowNodeIds(q: BusinessFlowQuarter): Set<string> {
-  return new Set([...q.segments.flatMap(s => [s.id, ...(s.children ?? []).map(c => c.id)]), ...(q.revenueBreakdowns ?? []).flatMap(b => b.nodes.map(n => n.id))]);
-}
 function flowNodeValue(q: BusinessFlowQuarter, id: string): number | null {
   for (const s of q.segments) { if (s.id === id) return finite(s.revenue?.value); const c = s.children?.find(c => c.id === id); if (c) return finite(c.revenue.value); }
   for (const b of q.revenueBreakdowns ?? []) { const n = b.nodes.find(n => n.id === id); if (n) return finite(n.revenue?.value); }
@@ -267,15 +161,14 @@ const BALANCE: readonly CapitalMetric[] = CAPITAL_INSTANTS.filter(m => m !== "rp
 const NON_CASH = { depreciation: /Depreciation|Amortization|Depletion/i, stockCompensation: /ShareBasedCompensation|StockBasedCompensation|ShareBasedPayment/i } as const;
 
 /** A disclosed window covering exactly the next twelve months, never an annual slice of a longer period. */
-export function rpoNextYearShare(rpo: RpoDisclosure): number | null {
+function rpoNextYearShare(rpo: RpoDisclosure): number | null {
   const bucket = resolveRpoWindows(rpo).find(rung => rung.from === 0 && rung.to === 12)?.bucket;
   return bucket?.share != null ? Number(bucket.share) * 100 : null;
 }
 function cashMetric(c: CashFlowStatement, metric: CapitalMetric): number | null {
+  // A group absent from a reconciled section is zero by the statement's own arithmetic, not unknown.
   const lines = (section: "investing" | "financing", group: string) => { const l = c[section].lines; return l ? sum(l.filter(line => line.group === group)) : null; };
   const operating = Number(c.operating.total), capex = lines("investing", "capex");
-  // A group absent from a reconciled section is zero by the statement's own arithmetic, not unknown.
-  const groupOf = (section: "investing" | "financing", group: string) => { const l = c[section].lines; return l ? sum(l.filter(line => line.group === group)) : null; };
   const nonCash = (pattern: RegExp) => { const l = c.operating.lines; if (!l) return null; const hits = l.filter(line => line.group === "nonCash" && pattern.test(line.concept)); return hits.length ? sum(hits) : null; };
   const supplemental = (group: string) => { const hits = c.supplemental.filter(line => line.group === group); return hits.length ? sum(hits) : null; };
   const outflow = (v: number | null) => v == null ? null : -v;
@@ -289,9 +182,9 @@ function cashMetric(c: CashFlowStatement, metric: CapitalMetric): number | null 
     case "equityIssued": return lines("financing", "equityIssued");
     case "buybacks": return outflow(lines("financing", "buybacks"));
     case "dividends": return outflow(lines("financing", "dividends"));
-    case "acquisitions": return outflow(groupOf("investing", "acquisitions"));
-    case "investmentsNet": return outflow(groupOf("investing", "investments"));
-    case "leasePrincipal": return outflow(groupOf("financing", "leasePrincipal"));
+    case "acquisitions": return outflow(lines("investing", "acquisitions"));
+    case "investmentsNet": return outflow(lines("investing", "investments"));
+    case "leasePrincipal": return outflow(lines("financing", "leasePrincipal"));
     case "depreciation": return nonCash(NON_CASH.depreciation);
     case "stockCompensation": return nonCash(NON_CASH.stockCompensation);
     case "interestPaid": return supplemental("interestPaid");
@@ -332,7 +225,7 @@ function capitalAt(data: FindingData, metric: CapitalMetric, periodEnd: string, 
   return cashFlowSpan(data, periodEnd, span, c => cashMetric(c, metric));
 }
 /** A cash-flow figure over a span: the twelve-month statement as filed for a fiscal year, otherwise the quarterly statements summed. */
-export function cashFlowSpan(data: FindingData, periodEnd: string, span: FindingSpan, pick: (c: CashFlowStatement) => number | null): Point | null {
+function cashFlowSpan(data: FindingData, periodEnd: string, span: FindingSpan, pick: (c: CashFlowStatement) => number | null): Point | null {
   const quarters = data.capital?.quarters ?? [];
   const point = (c: CashFlowStatement | null | undefined): Point | null => { const v = c ? pick(c) : null; return c && v != null ? { value: v, periodStart: c.periodStart, periodEnd: c.periodEnd, currency: c.currency, accessions: c.sources.map(s => s.accession) } : null; };
   if (span === "fiscal_year") {
@@ -557,18 +450,6 @@ const DERIVED_LABEL: Record<DerivedMetric, [string, string]> = {
   cashRunwayMonths: ["Cash runway (months)", "现金跑道（月）"], debtDueCoverage: ["Cash plus free cash flow / debt due within 12 months", "现金与自由现金流之和 ÷ 12 个月内到期债务"],
   depreciationAmortization: ["Depreciation and amortization", "折旧与摊销"], stockCompensationExpense: ["Stock-based compensation", "股权激励费用"],
 };
-/** The formula behind a derived figure, in the names its inputs carry; for the page's lineage line and the ledger. */
-export const DERIVED_FORMULA: Record<DerivedMetric, string> = {
-  ebitda: "operating income + depreciation and amortization",
-  depreciationAmortization: "the cash-flow statement's depreciation and amortization lines, or the SEC series where those lines do not reconcile",
-  stockCompensationExpense: "the cash-flow statement's stock-based compensation lines, or the SEC series where those lines do not reconcile", netDebt: NET_DEBT_FORMULA, investedCapital: "debt + lease liabilities + equity − cash",
-  nopat: "operating income × (1 − income tax ÷ pretax income), rate held between 0 and 35%", accruals: "(net income − operating cash flow) ÷ average total assets",
-  nonCashCharges: "operating-section non-cash lines", workingCapitalChange: "operating-section working-capital lines",
-  averageEquity: "(equity + equity a year earlier) ÷ 2", averageAssets: "(total assets + total assets a year earlier) ÷ 2", averageInvestedCapital: "(invested capital + invested capital a year earlier) ÷ 2",
-  incrementalReturn: "(operating income − operating income a year earlier) ÷ (invested capital − invested capital a year earlier)", interestExpense: "non-operating lines named interest expense, as a charge",
-  netExternalFunding: "debt issued − debt repaid + stock issued", cashRunwayMonths: "cash ÷ (−free cash flow of the past four quarters ÷ 12), when free cash flow is negative",
-  debtDueCoverage: "(cash + free cash flow of the past four quarters) ÷ debt maturing within 12 months",
-};
 const MARGIN_LABEL: Partial<Record<FlowMetric, string>> = { gross: "Gross margin", operating: "Operating margin", net: "Net margin", research: "R&D % of revenue", sales: "S&M % of revenue", administration: "G&A % of revenue" };
 const MARGIN_LABEL_ZH: Partial<Record<FlowMetric, string>> = { gross: "毛利率", operating: "营业利润率", net: "净利率", research: "研发费用率", sales: "销售及市场费用率", administration: "管理费用率" };
 
@@ -612,15 +493,6 @@ export function refLabel(data: FindingData, ref: FindingRef, locale: Locale = "e
   return ref.nodeId;
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const monthYear = (date: string) => `${MONTHS[Number(date.slice(5, 7)) - 1] ?? date.slice(5, 7)} ${date.slice(0, 4)}`;
-/** "2026 年 5 月" */
-const monthYearZh = (date: string) => `${date.slice(0, 4)} 年 ${Number(date.slice(5, 7))} 月`;
-/** Plain period label: "4 quarters ended May 2026" for a four-quarter span, "Quarter ended May 2026" for a quarter. */
-export const spanLabel = (v: { span: FindingSpan; periodEnd: string }, locale: Locale = "en") => locale === "zh-CN"
-  ? v.span === "fiscal_year" ? `截至 ${monthYearZh(v.periodEnd)}的 4 个季度` : `截至 ${monthYearZh(v.periodEnd)}的季度`
-  : v.span === "fiscal_year" ? `4 quarters ended ${monthYear(v.periodEnd)}` : `Quarter ended ${monthYear(v.periodEnd)}`;
-
 /** The comparison the evidence asks for; null when it was asked for and the data cannot make it. */
 function compareOf(data: FindingData, e: FindingEvidence, current: ResolvedValue, locale: Locale = "en"): Pick<ResolvedEvidence, "compare" | "compareLabel" | "delta" | "ratio"> | null {
   if (!e.compare) return { compare: null, compareLabel: null, delta: null, ratio: null };
@@ -639,24 +511,7 @@ export function resolveEvidence(data: FindingData, e: FindingEvidence, locale: L
   return current && compared ? { evidence: e, label: e.label ?? refLabel(data, e.ref, locale), current, ...compared } : null;
 }
 
-/* ---------- Verification ---------- */
-
-/** Amounts are written in trillions, billions or millions of dollars ("$55.7 billion"), as the ledger writes them. */
-/** The scales an amount is written at: trillions to millions, thousands ("$57.6K", as the page writes them) and whole dollars. */
-const AMOUNT_SCALES = [1e12, 1e9, 1e6, 1e3, 1];
-
-/** Numbers a reader could have written from this evidence, in the units English prose uses. */
-export function evidenceCandidates(r: ResolvedEvidence): number[] {
-  const out: number[] = [];
-  const scaled = (v: ResolvedValue, x: number) => v.unit === "USD" ? AMOUNT_SCALES.map(scale => x / scale) : v.unit === "ratio" ? [x, x * 100] : [x];
-  const amount = (v: ResolvedValue) => { out.push(...scaled(v, v.value)); };
-  amount(r.current);
-  if (r.compare) amount(r.compare);
-  if (r.delta != null) out.push(r.delta, ...(r.current.unit === "ratio" ? [r.delta * 100] : []));
-  if (r.ratio != null) out.push(r.ratio);
-  // "down 1%" and "a loss of $23.7 billion" write the magnitude; the sign is in the words.
-  return out.filter(v => Number.isFinite(v)).flatMap(v => v < 0 ? [v, -v] : [v]);
-}
+/* ---------- Prose figure extraction ---------- */
 
 const MONTH_NAME = String.raw`Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?`;
 const PERIOD_UNIT = String.raw`months?|quarters?|years?|weeks?|days?|fiscal\s+(?:years?|quarters?)`;
@@ -680,41 +535,11 @@ const PROSE_NUMBER = new RegExp(
   String.raw`(\s?(?:万亿|亿|万))?`,
   "gi");
 
-/**
- * An amount written with a Chinese magnitude, put in the scale English prose would use for it, so 285亿 reads as
- * 28.5 (billions) and 3.5亿 as 350 (millions), the numbers the evidence candidates hold; below a million, and for a
- * share count (123万股), it stays whole.
- */
-function fromChineseMagnitude(value: number, magnitude: string, shares: boolean): number {
-  const absolute = value * ZH_MAGNITUDE[magnitude]!;
-  // Share counts are compared whole, as the evidence holds them.
-  if (shares) return absolute;
-  for (const scale of [1e12, 1e9, 1e6]) if (Math.abs(absolute) >= scale) return Number((absolute / scale).toPrecision(12));
-  return absolute;
-}
-
-/** Numeric statements in prose, skipping years, dates, fiscal periods, period counts, ordinals and form names. */
-export function proseNumbers(prose: string): number[] {
-  const out: number[] = [];
-  for (const match of prose.matchAll(PROSE_NUMBER)) {
-    const [, prefix, raw, suffix, magnitude] = match;
-    if (prefix || suffix) continue;
-    const value = Number(raw.replace("−", "-").replace(/,/g, ""));
-    if (!Number.isFinite(value)) continue;
-    if (magnitude) { out.push(fromChineseMagnitude(value, magnitude.trim(), prose[match.index! + match[0].length] === "股")); continue; }
-    // A year, alone or after "fiscal" or "calendar".
-    if (Number.isInteger(value) && value >= 1900 && value <= 2100) continue;
-    out.push(value);
-  }
-  return out;
-}
-
 const ENGLISH_SCALE: Record<string, number> = { trillion: 1e12, t: 1e12, billion: 1e9, bn: 1e9, b: 1e9, million: 1e6, mn: 1e6, m: 1e6, thousand: 1e3, k: 1e3 };
 /**
  * Every figure in prose at its full value, with the rounding its written digits allow: "$1,640 million" and
  * "16.40亿美元" are both 1.64e9, "50 million shares" and "5000万股" both 5e7. Periods, years, ordinals and form names
- * are skipped as in `proseNumbers`. For comparing a translation with its source, where both write the same figures
- * in different units.
+ * are skipped. For comparing a translation with its source, where both write the same figures in different units.
  */
 export function proseFigures(prose: string): Array<{ value: number; tolerance: number; raw: string; scaled: boolean }> {
   const out: Array<{ value: number; tolerance: number; raw: string; scaled: boolean }> = [];
@@ -726,7 +551,6 @@ export function proseFigures(prose: string): Array<{ value: number; tolerance: n
     const after = prose.slice(match.index! + match[0].length);
     // In "year 1 and $10B", 1 is a period ordinal, not a member of the following money range.
     const periodOrdinal = /\b(?:years?|months?|quarters?)[\s–—-]*$/i.test(prose.slice(0, match.index));
-    // A range writes its unit once, after the last number: "$90–95B" and "$2 to $3 billion" scale both ends.
     // A range or a list writes its unit once, after the last number: "$90–95B", "$2 to $3 billion" and "86.3, 122.8 and 112.9 USD billion" scale every member.
     const unit = /^\s?(?:USD|US\$)?\s?(trillion|billion|million|thousand|bn|mn|[tbmk])\b/i.exec(after)?.[1] ?? (periodOrdinal ? null : /^(?:\s?(?:,|and|or|[-–—~]|to)\s?[$€£¥]?\d[\d,]*(?:\.\d+)?)+\s?(?:USD|US\$)?\s?(trillion|billion|million|thousand|bn|mn|[tbmk])\b/i.exec(after)?.[1]) ?? "";
     // A Chinese range or list writes its magnitude once too: 900–950亿, 863、1228 和 1129亿 scale every member.
@@ -737,109 +561,4 @@ export function proseFigures(prose: string): Array<{ value: number; tolerance: n
     out.push({ value: Math.abs(number * scale), tolerance: 0.5 * 10 ** -digits * scale, raw: raw!.replace(/,/g, "").replace(/^[-−]/, ""), scaled: scale !== 1 });
   }
   return out;
-}
-
-const decimals = (v: number) => { const s = String(v); const i = s.indexOf("."); return i < 0 ? 0 : s.length - i - 1; };
-/** A written number matches a candidate within rounding of the digits written, or two percent. */
-export function numberSupported(written: number, candidates: number[]): boolean {
-  const rounding = 0.5 * 10 ** -decimals(written);
-  return candidates.some(c => Math.abs(written - c) <= Math.max(rounding + 1e-9, Math.abs(c) * 0.02));
-}
-
-/** The watched figure once the period it points at has been published. */
-export type WatchOutcome = { periodEnd: string; resolved: ResolvedEvidence };
-export type VerifiedFinding = AnalysisFinding & { resolved: ResolvedEvidence[]; periodEnd: string; watchOutcome: WatchOutcome | null };
-
-/** The period a watch points at, counted from the report the findings were written from. */
-export const watchPeriod = (publicationPeriodEnd: string, watch: FindingWatch) => shiftPeriod(publicationPeriodEnd, watch.horizon === "next_quarter" ? 3 : 12);
-
-/** Resolves the watch at its own period; null until that period's data exists. */
-export function resolveWatch(data: FindingData, watch: FindingWatch, publicationPeriodEnd: string, locale: Locale = "en"): WatchOutcome | null {
-  const periodEnd = watchPeriod(publicationPeriodEnd, watch);
-  const resolved = resolveEvidence(data, { ref: watch.ref, periodEnd, span: watch.horizon === "next_quarter" ? "quarter" : "fiscal_year", ...(watch.compare ? { compare: watch.compare } : {}) }, locale);
-  return resolved ? { periodEnd, resolved } : null;
-}
-/**
- * Pass or fail of a watch's test against its published outcome: above/below the comparison, or within a guided range
- * (or within `tolerance` percent of the comparison). Null when the test cannot be read against the data.
- */
-export function watchVerdict(data: FindingData, watch: FindingWatch, publicationPeriodEnd: string): { verdict: "pass" | "fail"; outcome: WatchOutcome } | null {
-  const test = watch.test;
-  if (!test) return null;
-  const periodEnd = watchPeriod(publicationPeriodEnd, watch), span: FindingSpan = watch.horizon === "next_quarter" ? "quarter" : "fiscal_year";
-  const against = test.against;
-  const compare: FindingEvidence["compare"] | undefined = against === "yoy" || against === "qoq" ? against : undefined;
-  const resolved = resolveEvidence(data, { ref: watch.ref, periodEnd, span, ...(compare ? { compare } : {}) });
-  if (!resolved) return null;
-  const outcome: WatchOutcome = { periodEnd, resolved };
-  const current = resolved.current.value;
-  const base = compare ? resolved.compare?.value : typeof against === "object" && "ref" in against ? resolveRef(data, against.ref, periodEnd, span)?.value : null;
-  if (base == null) return null;
-  const pass = test.expect === "above" ? current > base : test.expect === "below" ? current < base : Math.abs(current - base) <= Math.abs(base) * ((test.tolerance ?? 5) / 100);
-  return { verdict: pass ? "pass" : "fail", outcome };
-}
-export type WithheldFinding = { id: string; reasons: string[] };
-
-export type VerifiedFindingLead = FindingLead & { periodEnd: string; resolved: ResolvedEvidence[] };
-
-/** Legacy publications can start research, but their body, watch and layout are not carried into the article. */
-export function findingLeadsOf(publication: FindingsPublication): FindingLead[] {
-  return publication.leads ?? publication.findings.map(f => ({
-    id: f.id, kind: f.kind, severity: f.severity, title: f.title, anchors: f.anchors,
-    question: "Investigate this signal's causes, persistence and consequences, and the evidence that would change the view.",
-    evidence: f.evidence.slice(0, 3), ...(f.pairWith ? { pairWith: f.pairWith } : {}),
-  }));
-}
-
-function resolveSubject(f: Pick<AnalysisFinding, "evidence" | "anchors">, data: FindingData, periodEnd: string, locale: Locale) {
-  const reasons: string[] = [];
-  const resolved = f.evidence.map(e => resolveEvidence(data, e, locale));
-  resolved.forEach((r, i) => { if (!r) reasons.push(`evidence ${i} unresolved`); });
-  const quarter = flowQuarter(data, periodEnd);
-  if (f.anchors.nodeIds.length) {
-    const ids = quarter ? flowNodeIds(quarter) : new Set((data.history?.quarters.find(q => near(q.periodEnd, periodEnd))?.segments ?? []).flatMap(s => [s.id, ...(s.children ?? []).map(c => c.id)]));
-    for (const id of f.anchors.nodeIds) if (!ids.has(id)) reasons.push(`anchor node ${id} absent`);
-  }
-  for (const m of f.anchors.metrics) if (!quarter || finite(quarter.figures[m]?.value) == null) reasons.push(`anchor metric ${m} absent`);
-  if (data.capital) for (const c of f.anchors.capital ?? []) if (!capitalAt(data, c, periodEnd, "quarter") && !capitalAt(data, c, periodEnd, "fiscal_year")) reasons.push(`anchor capital ${c} absent`);
-  return { resolved, reasons };
-}
-
-/** Research pointers need resolvable evidence, not an already written judgment or layout. */
-export function verifyFindingLeads(publication: FindingsPublication, data: FindingData, locale: Locale = "en"): { verified: VerifiedFindingLead[]; withheld: WithheldFinding[] } {
-  const verified: VerifiedFindingLead[] = [], withheld: WithheldFinding[] = [];
-  const order = { risk: 0, strength: 1, shift: 2, watch: 3 }, seen = new Set<string>();
-  for (const lead of findingLeadsOf(publication)) {
-    const { resolved, reasons } = resolveSubject(lead, data, publication.periodEnd, locale);
-    if (seen.has(lead.id)) reasons.push("duplicate lead id");
-    seen.add(lead.id);
-    const candidates = resolved.flatMap(r => r ? evidenceCandidates(r) : []);
-    for (const n of proseNumbers(`${lead.title} ${lead.question}`)) if (!numberSupported(n, candidates)) reasons.push(`number ${n} unsupported`);
-    if (reasons.length) withheld.push({ id: lead.id, reasons });
-    else verified.push({ ...lead, periodEnd: publication.periodEnd, resolved: resolved as ResolvedEvidence[] });
-  }
-  verified.sort((a, b) => b.severity - a.severity || order[a.kind] - order[b.kind]);
-  return { verified, withheld };
-}
-
-/**
- * Keeps only findings the page's data can stand behind: every piece of evidence resolves, every
- * anchored business and metric exists in the quarter the finding is about, and every number in
- * its title and judgment is one the evidence produces. Capital anchors are checked only once the
- * capital projection has loaded; the order is severity first, then risks before the rest.
- */
-export function verifyFindings(publication: FindingsPublication, data: FindingData, locale: Locale = "en"): { verified: VerifiedFinding[]; withheld: WithheldFinding[] } {
-  const verified: VerifiedFinding[] = [], withheld: WithheldFinding[] = [];
-  const order: Record<AnalysisFinding["kind"], number> = { risk: 0, strength: 1, shift: 2, watch: 3 };
-  for (const f of publication.findings) {
-    const periodEnd = publication.periodEnd;
-    const { resolved, reasons } = resolveSubject(f, data, periodEnd, locale);
-    if (f.lens.type === "ladder" && !data.capital?.quarters.some(q => q.rpo)) reasons.push("ladder lens without RPO");
-    const candidates = resolved.flatMap(r => r ? evidenceCandidates(r) : []);
-    for (const n of proseNumbers(`${f.title} ${f.judgment.text}`)) if (!numberSupported(n, candidates)) reasons.push(`number ${n} unsupported`);
-    if (reasons.length) withheld.push({ id: f.id, reasons });
-    else verified.push({ ...f, resolved: resolved as ResolvedEvidence[], periodEnd, watchOutcome: f.watch ? resolveWatch(data, f.watch, periodEnd, locale) : null });
-  }
-  verified.sort((a, b) => b.severity - a.severity || order[a.kind] - order[b.kind]);
-  return { verified, withheld };
 }

@@ -9,14 +9,7 @@ html, body {
   font-family: var(--sans);
 }
 
-.artifact-language-row {
-  width: min(100%, var(--report-measure));
-  min-width: 0;
-  margin: 0 auto 12px;
-  justify-self: center;
-}
 .artifact-language { margin-inline-start: 8px; }
-.artifact-language-row .artifact-language { margin-inline-start: 0; }
 
 .artifact-frame {
   display: block;

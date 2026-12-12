@@ -2,17 +2,15 @@ import type { PeerCompany, PeerPair, PeersPublication, PeerUnit } from "../peers
 import { basisOf } from "../tags-runtime.ts";
 import { exposureOf, unitRevenues } from "../tags/input.ts";
 import { readFindingFundamentals, type FindingData } from "../../../../lib/findings-runtime.ts";
-import { changedPeers, peerQuartersFrom, readPeersPublication, unitTicker } from "../peers-runtime.ts";
+import { peerQuartersFrom, readPeersPublication } from "../peers-runtime.ts";
 import { requireDb } from "../../../../core.ts";
+import { scopeTickers } from "../../../../pipeline/router.ts";
 import { readLinks } from "../classification";
 import { readMapDerived } from "../../../../foundation/financials/data/derived.ts";
 import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
-import { parseFundamentalApiQuery } from "../../../../foundation/financials/fundamentals/fundamentals-api.ts";
 import { getSecFundamentals } from "../../../../foundation/financials/fundamentals/sec-fundamentals.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
-import { outboxStatement } from "../../../../pipeline/outbox.ts";
-import { scopeTickers } from "../../../../pipeline/router.ts";
-import { PEERS_CACHE_KEY, readPeersResponse } from "./read.ts";
+import { PEERS_CACHE_KEY } from "./read.ts";
 
 /** Changing what the projection reads or how a figure is computed republishes it once (`task.version_changed`). */
 export const PEERS_VERSION = "peers.v5-markdown";
@@ -30,7 +28,7 @@ async function readCompanyData(env: AnalysisEnv, ticker: string): Promise<Findin
   if (!flow?.quarters.length) return null;
   const snapshot = await readMapDerived(db, flow);
   const quarters = [...new Map([...(snapshot?.reports?.quarters ?? []), ...flow.quarters].map(q => [q.periodEnd, q])).values()];
-  const fundamentals = await getSecFundamentals(db, parseFundamentalApiQuery(ticker, new URLSearchParams({ periodCount: "12" })))
+  const fundamentals = await getSecFundamentals(db, { ticker, periodCount: 12 })
     .then(r => readFindingFundamentals(r, ticker));
   return { quarters, history: publication?.history ?? null, capital: snapshot?.capital ?? null, fundamentals };
 }
@@ -88,28 +86,13 @@ export async function buildPeersPublication(env: AnalysisEnv, now: Date): Promis
   return { schemaVersion: "peers.v1", generatedAt: now.toISOString(), companies, ...(units.length ? { units, pairs } : {}) };
 }
 
-/**
- * Builds and stores the projection under its single key; the publication and its events commit together. One
- * `peers.published` per company whose own pairs moved or whose findings cite a peer whose row changed; only those pages are told.
- */
-export async function publishPeers(env: AnalysisEnv, now: Date): Promise<{ companies: number; quarters: number; linked: number; changed: string[]; revised: string[] }> {
+/** Builds and stores the peers projection under its single key. */
+export async function publishPeers(env: AnalysisEnv, now: Date): Promise<{ companies: number; quarters: number; linked: number }> {
   const db = requireDb(env);
   const publication = readPeersPublication(await buildPeersPublication(env, now));
   if (!publication) throw new Error("peers projection does not satisfy its own contract");
-  const before = await readPeersResponse(db).then(r => r.peers);
-  const changed = changedPeers(before, publication);
-  // A company whose own pairs moved reads different peers on its page, cited or not.
-  const pairsOf = (p: PeersPublication | null, ticker: string) => JSON.stringify([(p?.pairs ?? []).filter(x => unitTicker(x.left) === ticker || unitTicker(x.right) === ticker), (p?.units ?? []).filter(u => u.ticker === ticker)]);
-  const revised: string[] = [];
-  for (const ticker of await scopeTickers(env, "map")) {
-    if (pairsOf(before, ticker) !== pairsOf(publication, ticker)) { revised.push(ticker); continue; }
-  }
   const at = now.toISOString();
-  await db.batch([
-    db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at")
-      .bind(PEERS_CACHE_KEY, JSON.stringify(publication), at),
-    ...revised.map(ticker => outboxStatement(db, { type: "peers.published", ticker }, at)),
-  ]);
-  return { companies: publication.companies.length, quarters: publication.companies.reduce((n, c) => n + c.quarters.length, 0), linked: publication.companies.filter(c => c.categories.length).length,
-    changed: [...changed].sort(), revised };
+  await db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at")
+    .bind(PEERS_CACHE_KEY, JSON.stringify(publication), at).run();
+  return { companies: publication.companies.length, quarters: publication.companies.reduce((n, c) => n + c.quarters.length, 0), linked: publication.companies.filter(c => c.categories.length).length };
 }

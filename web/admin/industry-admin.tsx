@@ -17,23 +17,17 @@ import type {
   ResearchReview,
 } from "@/src/agents/market/shared/contract";
 import type { AiEffort, AiModelSettings } from "@/src/api/admin/types/ai-models-admin";
-import { adminApi, AdminApiError } from "./admin-api";
-import { useOnReturn, usePageActive } from "./admin-page";
-
-type PublicResearchRunRow = {
-  run_id: string;
-  report_id: string;
-  report_type: string | null;
-  industry_id: string | null;
-  state: string;
-  result_version: string | null;
-  error: string | null;
-  calls_reserved: number;
-  max_calls: number;
-  max_tokens: number;
-  created_at: string;
-  updated_at: string;
-};
+import { adminApi } from "./admin-api";
+import { fmtDateTime, isAdminUnauthorized, safeHttps, usePolling } from "./admin-utils";
+import {
+  PUBLIC_RESEARCH_FRESHNESS_LABEL,
+  PublicResearchRunsTable,
+  WithdrawReportDialog,
+  restorePublicResearchReport,
+  stopPublicResearchRun,
+  withdrawPublicResearchReport,
+  type PublicResearchRunRow,
+} from "./public-research-shared";
 
 type RunUsageSummary = {
   model: string;
@@ -74,14 +68,6 @@ const VERSION_STATE_LABEL: Record<string, { label: string; badge: string }> = {
 
 const DEFAULT_INDUSTRY_DOMAINS = "reuters.com, bloomberg.com, ft.com, wsj.com";
 
-const FRESHNESS_LABEL: Record<string, { label: string; badge: string }> = {
-  valid: { label: "有效", badge: "reviewed" },
-  updating: { label: "更新中", badge: "processing" },
-  review_required: { label: "待复核", badge: "caution" },
-  stale: { label: "已过期", badge: "caution" },
-  unavailable: { label: "不可用", badge: "failed" },
-};
-
 const CLAIM_STATE_LABEL: Record<string, { label: string; badge: string }> = {
   valid: { label: "有效", badge: "reviewed" },
   review_required: { label: "待复核", badge: "caution" },
@@ -94,37 +80,7 @@ const CLAIM_KIND_LABEL: Record<string, string> = {
   scenario: "情景",
 };
 
-const RUN_STATE: Record<string, { label: string; badge: string }> = {
-  queued: { label: "排队中", badge: "processing" },
-  running: { label: "运行中", badge: "processing" },
-  waiting: { label: "等待中", badge: "processing" },
-  succeeded: { label: "已完成", badge: "reviewed" },
-  completed: { label: "已完成", badge: "reviewed" },
-  published: { label: "已发布", badge: "reviewed" },
-  failed: { label: "失败", badge: "failed" },
-  review_failed: { label: "复核未通过", badge: "failed" },
-  cancelled: { label: "已取消", badge: "" },
-  stopped: { label: "已停止", badge: "" },
-};
-
-function formatDateTime(value: string | null | undefined): string {
-  if (!value) return "—";
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) return value;
-  return new Date(ms).toLocaleString("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
-}
-
-function safeHttps(url: string | null | undefined): string | undefined {
-  return url && url.startsWith("https://") ? url : undefined;
-}
+const formatDateTime = (value: string | null | undefined) => fmtDateTime(value, { format: "mdhms" });
 
 /** 行业研究已发布报告与研判任务控制台。 */
 export function IndustryAdmin({
@@ -155,7 +111,7 @@ export function IndustryAdmin({
   }, [onUnauthorized, onAuthenticated, onMutated]);
 
   const fail = (err: unknown) => {
-    if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) {
+    if (isAdminUnauthorized(err)) {
       callbacks.current.onUnauthorized();
     } else {
       setError(err instanceof Error ? err.message : "操作失败");
@@ -182,20 +138,8 @@ export function IndustryAdmin({
   }, [refresh]);
 
   const hasActiveRun = Boolean(runs?.some(r => r.state === "queued" || r.state === "running"));
-  const shown = usePageActive();
 
-  useEffect(() => {
-    const timer = setInterval(() => {
-      if (!document.hidden && shown.current && !busy) {
-        setRefresh(n => n + 1);
-      }
-    }, hasActiveRun ? 5000 : 30000);
-    return () => clearInterval(timer);
-  }, [hasActiveRun, busy, shown]);
-
-  useOnReturn(() => {
-    if (!busy) setRefresh(n => n + 1);
-  });
+  usePolling(() => setRefresh(n => n + 1), hasActiveRun ? 5000 : 30000, !busy);
 
   async function openDetail(reportId: string) {
     setBusy(`detail:${reportId}`);
@@ -215,10 +159,7 @@ export function IndustryAdmin({
     setError("");
     setNotice("");
     try {
-      await adminApi(`public-research/reports/${encodeURIComponent(reportId)}/restore`, {
-        method: "POST",
-        body: JSON.stringify({ version }),
-      });
+      await restorePublicResearchReport(reportId, version);
       const read = await adminApi<PublicResearchRead>(`public-research/reports/${encodeURIComponent(reportId)}`);
       setDetail({ reportId, read });
       setNotice(`已恢复报告 ${reportId} 至版本 ${version.slice(0, 10)}`);
@@ -240,10 +181,7 @@ export function IndustryAdmin({
     setError("");
     setNotice("");
     try {
-      await adminApi(`public-research/reports/${encodeURIComponent(withdrawTarget.reportId)}/withdraw`, {
-        method: "POST",
-        body: JSON.stringify({ version: withdrawTarget.version, reason }),
-      });
+      await withdrawPublicResearchReport(withdrawTarget.reportId, withdrawTarget.version, reason);
       const label = `${withdrawTarget.reportId} (${withdrawTarget.version.slice(0, 10)})`;
       if (detail?.reportId === withdrawTarget.reportId) {
         setDetail(null);
@@ -265,10 +203,7 @@ export function IndustryAdmin({
     setError("");
     setNotice("");
     try {
-      await adminApi(`public-research/runs/${encodeURIComponent(runId)}/stop`, {
-        method: "POST",
-        body: "{}",
-      });
+      await stopPublicResearchRun(runId);
       setNotice(`已停止任务 ${runId}`);
       setRefresh(n => n + 1);
       callbacks.current.onMutated?.();
@@ -363,7 +298,7 @@ export function IndustryAdmin({
                   </TableHeader>
                   <TableBody>
                     {reports.map(report => {
-                      const fresh = FRESHNESS_LABEL[report.freshnessStatus] ?? { label: report.freshnessStatus, badge: "" };
+                      const fresh = PUBLIC_RESEARCH_FRESHNESS_LABEL[report.freshnessStatus] ?? { label: report.freshnessStatus, badge: "" };
                       return (
                         <TableRow key={`${report.reportId}:${report.version}`}>
                           <TableCell>
@@ -428,115 +363,38 @@ export function IndustryAdmin({
           </TabsContent>
 
           <TabsContent value="runs">
-            {runs.length === 0 ? (
-              <p className="text-sm text-muted-foreground">暂无行业研判任务记录</p>
-            ) : (
-              <div className="min-w-0" tabIndex={0}>
-                <Table className="min-w-[52rem] tabular-nums">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead scope="col">run_id</TableHead>
-                      <TableHead scope="col">状态</TableHead>
-                      <TableHead scope="col">calls</TableHead>
-                      <TableHead scope="col">结果版本</TableHead>
-                      <TableHead scope="col">错误</TableHead>
-                      <TableHead scope="col">更新时间</TableHead>
-                      <TableHead scope="col">操作</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {runs.map(run => {
-                      const st = RUN_STATE[run.state] ?? { label: run.state, badge: "" };
-                      const active = run.state === "queued" || run.state === "running";
-                      return (
-                        <TableRow key={run.run_id}>
-                          <TableCell>
-                            <div className="flex flex-col">
-                              <code className="ra-mono text-xs">{run.run_id}</code>
-                              <span className="text-xs text-muted-foreground">
-                                {run.report_id}{run.industry_id ? ` · ${run.industry_id}` : ""}
-                              </span>
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <span className="ra-badge" data-status={st.badge}>{st.label}</span>
-                          </TableCell>
-                          <TableCell>{run.calls_reserved} / {run.max_calls}</TableCell>
-                          <TableCell>
-                            {run.result_version ? <code className="ra-mono text-xs">{run.result_version.slice(0, 12)}</code> : "—"}
-                          </TableCell>
-                          <TableCell className="max-w-xs">
-                            {run.error ? <span className="ra-error break-words text-xs">{run.error}</span> : "—"}
-                          </TableCell>
-                          <TableCell>{formatDateTime(run.updated_at)}</TableCell>
-                          <TableCell>
-                            <div className="flex items-center gap-2">
-                              {run.result_version && (
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  type="button"
-                                  disabled={Boolean(busy)}
-                                  onClick={() => setInspectRunId(run.run_id)}
-                                >
-                                  草稿 / 复核
-                                </Button>
-                              )}
-                              {active && (
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  type="button"
-                                  disabled={Boolean(busy)}
-                                  onClick={() => void stopRun(run.run_id)}
-                                >
-                                  {busy === `stop:${run.run_id}` ? "停止中…" : "停止"}
-                                </Button>
-                              )}
-                              {!run.result_version && !active && "—"}
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
+            <PublicResearchRunsTable
+              runs={runs}
+              emptyText="暂无行业研判任务记录"
+              busyKey={busy}
+              tableMinWidthClass="min-w-[52rem]"
+              onStop={runId => void stopRun(runId)}
+              extraActions={run => run.result_version ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  disabled={Boolean(busy)}
+                  onClick={() => setInspectRunId(run.run_id)}
+                >
+                  草稿 / 复核
+                </Button>
+              ) : null}
+            />
           </TabsContent>
         </Tabs>
       )}
 
-      <Dialog open={Boolean(withdrawTarget)} onOpenChange={open => { if (!open) { setWithdrawTarget(null); setWithdrawReason(""); } }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>撤回行业报告</DialogTitle>
-            <DialogDescription>
-              {withdrawTarget ? `${withdrawTarget.reportId} · ${withdrawTarget.version.slice(0, 12)}` : ""}
-            </DialogDescription>
-          </DialogHeader>
-          <form className="flex flex-col gap-4" onSubmit={e => void submitWithdraw(e)}>
-            <label className="flex flex-col gap-1.5 text-sm font-medium">
-              撤回原因
-              <Textarea
-                rows={3}
-                required
-                value={withdrawReason}
-                onChange={e => setWithdrawReason(e.target.value)}
-                placeholder="例如：上游宏观声明失效或核心产能口径需复核"
-              />
-            </label>
-            <DialogFooter>
-              <Button variant="outline" type="button" onClick={() => { setWithdrawTarget(null); setWithdrawReason(""); }}>
-                取消
-              </Button>
-              <Button variant="destructive" type="submit" disabled={!withdrawReason.trim() || Boolean(busy)}>
-                {busy.startsWith("withdraw:") ? "撤回中…" : "确认撤回"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <WithdrawReportDialog
+        target={withdrawTarget}
+        title="撤回行业报告"
+        placeholder="例如：上游宏观声明失效或核心产能口径需复核"
+        reason={withdrawReason}
+        onReasonChange={setWithdrawReason}
+        busyKey={busy}
+        onClose={() => { setWithdrawTarget(null); setWithdrawReason(""); }}
+        onSubmit={e => void submitWithdraw(e)}
+      />
 
       <TriggerIndustryDialog
         open={triggerOpen}
@@ -648,7 +506,7 @@ function TriggerIndustryDialog({
       onOpenChange(false);
       onSubmitted(`已发起行业研究任务 ${res.runId}${res.reused ? "（复用已存在任务）" : ""}，完成后需人工复核并发布。`);
     } catch (err) {
-      if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) onUnauthorized();
+      if (isAdminUnauthorized(err)) onUnauthorized();
       else setError(err instanceof Error ? err.message : "发起行业研究失败");
     } finally {
       setSubmitting(false);
@@ -815,7 +673,7 @@ function IndustryRunReviewBody({
       })
       .catch(err => {
         if (ctrl.signal.aborted) return;
-        if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) onUnauthorized();
+        if (isAdminUnauthorized(err)) onUnauthorized();
         else setError(err instanceof Error ? err.message : "读取任务草稿失败");
       });
     return () => ctrl.abort();
@@ -853,7 +711,7 @@ function IndustryRunReviewBody({
       setReload(n => n + 1);
       onMutated(`已提交 ${detail.report_id} (${detail.result_version.slice(0, 10)}) 的人工复核结论`);
     } catch (err) {
-      if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) onUnauthorized();
+      if (isAdminUnauthorized(err)) onUnauthorized();
       else setError(err instanceof Error ? err.message : "提交人工复核失败");
     } finally {
       setBusy("");
@@ -875,7 +733,7 @@ function IndustryRunReviewBody({
       setReload(n => n + 1);
       onMutated(`已发布行业报告 ${detail.report_id} (${detail.result_version.slice(0, 10)}) 至线上舞台`);
     } catch (err) {
-      if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) onUnauthorized();
+      if (isAdminUnauthorized(err)) onUnauthorized();
       else setError(err instanceof Error ? err.message : "发布失败");
     } finally {
       setBusy("");
@@ -1040,8 +898,8 @@ function IndustryReportDetailView({
           <section className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-semibold text-foreground">{report.title}</h2>
-              <span className="ra-badge" data-status={(FRESHNESS_LABEL[report.freshnessStatus] ?? { badge: "" }).badge}>
-                {(FRESHNESS_LABEL[report.freshnessStatus] ?? { label: report.freshnessStatus }).label}
+              <span className="ra-badge" data-status={(PUBLIC_RESEARCH_FRESHNESS_LABEL[report.freshnessStatus] ?? { badge: "" }).badge}>
+                {(PUBLIC_RESEARCH_FRESHNESS_LABEL[report.freshnessStatus] ?? { label: report.freshnessStatus }).label}
               </span>
             </div>
             <p className="text-sm text-foreground">{report.summary}</p>
@@ -1127,7 +985,7 @@ function IndustryReportDetailView({
               <TableBody>
                 {read.history.map(item => {
                   const isCurrent = report?.version === item.version;
-                  const fresh = FRESHNESS_LABEL[item.freshnessStatus] ?? { label: item.freshnessStatus, badge: "" };
+                  const fresh = PUBLIC_RESEARCH_FRESHNESS_LABEL[item.freshnessStatus] ?? { label: item.freshnessStatus, badge: "" };
                   return (
                     <TableRow key={item.version}>
                       <TableCell><code className="ra-mono text-xs">{item.version.slice(0, 12)}</code></TableCell>

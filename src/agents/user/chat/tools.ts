@@ -9,10 +9,7 @@ import {
   type PortfolioDashboardResponse,
 } from "../portfolio-risk/index.ts";
 import { resolveProviders } from "../../../ai/providers/index.ts";
-import { aiUsageFromMetrics, recordAiUsage } from "../../../ai/runs/usage.ts";
-import { buildProcessGroupCommand } from "../../../ai/sandbox/bash-tool.ts";
-import { createDoSandboxExecutor, type SandboxRpcStub } from "../../../ai/sandbox/container.ts";
-import { DeepSeekWebProvider } from "../../../ai/web-search/deepseek.ts";
+import { createDeepSeekWebProvider } from "../../../ai/web-search/deepseek.ts";
 import { SEC_DOMAIN } from "../../../foundation/sec-archive/sec-sources.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type {
@@ -34,9 +31,7 @@ import {
 
 export type UserAgentToolContext = {
   env: AnalysisEnv;
-  userId: string;
   userHash: string;
-  email: string;
   hasPortfolioAccess: boolean;
   watchlist: string[];
   operationId: string;
@@ -50,7 +45,6 @@ export type UserAgentToolContext = {
 
 export type UserAgentToolDef = {
   name: string;
-  label: string;
   description: string;
   parameters: Record<string, unknown>;
   execute(args: unknown, signal?: AbortSignal): Promise<string>;
@@ -63,7 +57,7 @@ function toolLabelFor(name: string): string {
     case "read_company_research":
       return "正在查阅站内个股估值与财报…";
     case "read_market_research":
-      return "正在读取宏观、行业与资金面研报…";
+      return "正在读取宏观与行业研报…";
     case "manage_risk_guardrails":
       return "正在检查个人风控红线…";
     case "simulate_position_change":
@@ -74,8 +68,6 @@ function toolLabelFor(name: string): string {
       return "正在通过 DeepSeek 实时检索财经资讯…";
     case "web_fetch":
       return "正在读取财经网页正文…";
-    case "run_quant_sandbox":
-      return "正在 Python 沙箱执行定量测算…";
     default:
       return `正在执行 ${name}…`;
   }
@@ -155,7 +147,7 @@ const attachReportArgs = z.object({
   filingKey: z.string().max(160).optional(),
   accessionNumber: z.string().max(40).nullable().optional(),
   form: z.string().max(24).nullable().optional(),
-  researchKind: z.enum(["macro", "industry", "capital_flow"]).optional(),
+  researchKind: z.enum(["macro", "industry"]).optional(),
   reportId: z.string().max(160).optional(),
   badge: z.string().max(32),
   title: z.string().max(120),
@@ -172,11 +164,6 @@ const webFetchArgs = z.object({
   url: z.string().url(),
 });
 
-const quantSandboxArgs = z.object({
-  script: z.string().min(1).max(16_000),
-  timeoutSec: z.number().int().min(5).max(120).optional(),
-});
-
 export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef[] {
   const wrap = (
     name: string,
@@ -185,7 +172,6 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     fn: (args: unknown, signal?: AbortSignal) => Promise<string>,
   ): UserAgentToolDef => ({
     name,
-    label: toolLabelFor(name),
     description,
     parameters,
     async execute(args, signal) {
@@ -364,18 +350,18 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
           sections.has("events") ? readEventsResponse(db, ticker).catch(() => null) : null,
         ]);
 
-        const valReport = valuation?.report as Record<string, unknown> | null;
+        const valReport = valuation?.report ?? null;
         return trimJsonResult({
           ticker,
           valuation: valReport
             ? {
                 availability: valuation?.availability,
                 outdated: valuation?.outdated,
-                asOf: valReport.asOf ?? valReport.generatedAt ?? null,
-                verdict: valReport.verdict ?? null,
-                priceGuide: valReport.priceGuide ?? null,
-                summary: valReport.summary ?? valReport.headline ?? null,
-                scenarios: valReport.scenarios ?? null,
+                asOf: valReport.researchAsOf || valReport.generatedAt,
+                verdict: valReport.verdict,
+                priceGuide: valuation?.priceGuide ?? null,
+                summary: valReport.sections?.summary ?? valReport.sections?.thesis ?? null,
+                scenarios: valReport.model?.scenarios ?? null,
               }
             : null,
           filings: filings
@@ -386,22 +372,20 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
                 reportDate: f.reportDate,
                 fiscalPeriod: f.fiscalPeriod ?? null,
                 analysisStatus: f.analysisStatus,
-                headline:
-                  (f.analysis as { headline?: string } | null)?.headline ??
-                  (f.summary as { headline?: string } | null)?.headline ??
-                  f.description,
-                summary:
-                  (f.analysis as { summary?: string } | null)?.summary ??
-                  (f.summary as { summary?: string; overview?: string } | null)?.summary ??
-                  (f.summary as { overview?: string } | null)?.overview ??
-                  null,
-                hasReport: f.analysisStatus === "complete",
+                headline: f.summary?.headline ?? f.description,
+                summary: f.summary?.analystView || null,
+                hasReport: f.analysisStatus === "complete" || Boolean(f.summary?.report),
               }))
             : [],
           business: business?.explainer
             ? {
-                summary: (business.explainer as Record<string, unknown>).summary ?? null,
-                headline: (business.explainer as Record<string, unknown>).headline ?? null,
+                companyName: business.explainer.companyName,
+                generatedAt: business.explainer.generatedAt,
+                businesses: business.explainer.businesses.slice(0, 8).map((b) => ({
+                  name: b.name,
+                  summary: b.summary?.text ?? null,
+                  products: b.products.slice(0, 6),
+                })),
               }
             : null,
           events: events?.events
@@ -627,7 +611,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
           filingKey: { type: "string" },
           accessionNumber: { type: ["string", "null"] },
           form: { type: ["string", "null"] },
-          researchKind: { type: "string", enum: ["macro", "industry", "capital_flow"] },
+          researchKind: { type: "string", enum: ["macro", "industry"] },
           reportId: { type: "string" },
           badge: { type: "string" },
           title: { type: "string" },
@@ -695,26 +679,11 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
         const args = webSearchArgs.parse(rawArgs);
         const apiKey = deepseekApiKeyOf(ctx.env);
         if (!apiKey) return JSON.stringify({ error: "DeepSeek official API key is not configured for web search." });
-        const provider = new DeepSeekWebProvider({
-          apiKey,
-          signal,
-          record: (call) =>
-            recordAiUsage(
-              ctx.env,
-              aiUsageFromMetrics(
-                { stage: call.stage, model: "search-fetch-api", ...(call.error ? { error: call.error } : {}) },
-                {
-                  at: new Date(Date.now() - call.durationMs).toISOString(),
-                  durationMs: call.durationMs,
-                  provider: "deepseek",
-                  kind: "user-chat",
-                  searchCalls: call.searchCalls,
-                  userHash: ctx.userHash,
-                  conversationId: ctx.operationId,
-                },
-              ),
-            ),
-        });
+        const provider = createDeepSeekWebProvider(ctx.env, apiKey, {
+          kind: "user-chat",
+          userHash: ctx.userHash,
+          conversationId: ctx.operationId,
+        }, signal);
         const data = await provider.search({
           query: args.query,
           maxResults: args.maxResults ?? 6,
@@ -747,105 +716,13 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
         const args = webFetchArgs.parse(rawArgs);
         const apiKey = deepseekApiKeyOf(ctx.env);
         if (!apiKey) return JSON.stringify({ error: "DeepSeek official API key is not configured for web fetch." });
-        const provider = new DeepSeekWebProvider({
-          apiKey,
-          signal,
-          record: (call) =>
-            recordAiUsage(
-              ctx.env,
-              aiUsageFromMetrics(
-                { stage: call.stage, model: "search-fetch-api", ...(call.error ? { error: call.error } : {}) },
-                {
-                  at: new Date(Date.now() - call.durationMs).toISOString(),
-                  durationMs: call.durationMs,
-                  provider: "deepseek",
-                  kind: "user-chat",
-                  searchCalls: 0,
-                  userHash: ctx.userHash,
-                  conversationId: ctx.operationId,
-                },
-              ),
-            ),
-        });
+        const provider = createDeepSeekWebProvider(ctx.env, apiKey, {
+          kind: "user-chat",
+          userHash: ctx.userHash,
+          conversationId: ctx.operationId,
+        }, signal);
         const data = await provider.fetchContent({ url: args.url });
         return trimJsonResult({ url: data.url, text: data.text.slice(0, 12_000) });
-      },
-    ),
-
-    wrap(
-      "run_quant_sandbox",
-      "Run a Python 3.12 quantitative analysis script inside the isolated SpontraSandbox container (on-demand) for complex portfolio math, option payoff curves, VaR/Monte Carlo, or custom sensitivity models. Inputs are pre-mounted at /workspace/in/portfolio.json and /workspace/in/guardrails.json.",
-      {
-        type: "object",
-        properties: {
-          script: { type: "string", description: "Self-contained Python 3 script to execute." },
-          timeoutSec: { type: "number", minimum: 5, maximum: 120 },
-        },
-        required: ["script"],
-        additionalProperties: false,
-      },
-      async (rawArgs) => {
-        const args = quantSandboxArgs.parse(rawArgs);
-        const sandboxNs = ctx.env.SANDBOX;
-        if (!sandboxNs) {
-          return JSON.stringify({ error: "SpontraSandbox container binding is not available in this environment." });
-        }
-        const sandboxName = `user-quant-${ctx.userHash.slice(0, 16)}`;
-        const stub = sandboxNs.get(sandboxNs.idFromName(sandboxName)) as SandboxRpcStub;
-        const exec = createDoSandboxExecutor(stub);
-
-        const dashboard = ctx.hasPortfolioAccess ? await ctx.getCachedPortfolio() : null;
-        const guardrails = ctx.readGuardrails();
-        const files = [
-          {
-            path: "/workspace/in/portfolio.json",
-            content: JSON.stringify(dashboard?.snapshot ?? null, null, 2),
-          },
-          {
-            path: "/workspace/in/guardrails.json",
-            content: JSON.stringify(guardrails, null, 2),
-          },
-          {
-            path: "/workspace/in/user_context.json",
-            content: JSON.stringify(
-              {
-                hasPortfolioAccess: ctx.hasPortfolioAccess,
-                watchlist: ctx.watchlist,
-                asOf: new Date().toISOString(),
-              },
-              null,
-              2,
-            ),
-          },
-          {
-            path: "/workspace/out/run.py",
-            content: args.script,
-          },
-        ];
-
-        await exec.mkdir("/workspace/in", { recursive: true });
-        await exec.mkdir("/workspace/out", { recursive: true });
-        if (exec.writeFiles) {
-          await exec.writeFiles(files);
-        } else {
-          for (const f of files) {
-            await exec.writeFile(f.path, f.content);
-          }
-        }
-
-        const timeoutSec = args.timeoutSec ?? 45;
-        const argv = buildProcessGroupCommand("python3 /workspace/out/run.py", timeoutSec);
-        const res = await exec.exec(argv, {
-          cwd: "/workspace",
-          timeoutMs: (timeoutSec + 10) * 1000,
-        });
-        return trimJsonResult({
-          exitCode: res.exitCode,
-          timedOut: res.timedOut,
-          durationMs: res.durationMs,
-          stdout: res.stdout.slice(0, 10_000),
-          stderr: res.stderr.slice(0, 3_000),
-        });
       },
     ),
   ];

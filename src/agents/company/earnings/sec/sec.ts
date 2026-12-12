@@ -1,9 +1,8 @@
-import type { AnalysisFact, ManagerReview, PublishedSecReport, SecNodeSpecV2 } from "./analysis.ts";
-import type { FilingCardHighlight, FilingOverallSignal } from "../report-contract.ts";
+import type { SecFilingSummary, SecFilingWithSummary, SecSummaryBullet } from "../report-contract.ts";
 import { canonicalTicker } from "../../../../foundation/financials/runtime/policy.ts";
 import { secArchiveDocumentUrl, secArchiveRoot } from "../../../../foundation/sec-archive/sec-sources.ts";
 import type { SecFiling } from "../../../../foundation/sec-archive/filing-types.ts";
-export type { SecFiling };
+export type { SecFiling, SecFilingSummary, SecFilingWithSummary, SecSummaryBullet };
 
 /** 8: English summaries with English-sized limits (7 was the last Chinese one). */
 export const SEC_SUMMARY_VERSION = 8;
@@ -20,81 +19,6 @@ const BUSINESS_FILING_FORMS = new Set([
   "20-F/A",
   "6-K/A",
 ]);
-
-type SecSummaryImportance = "high" | "medium" | "low";
-
-/** What kind of event an 8-K/6-K discloses, used for differentiated presentation. */
-type SecEventCategory = "earnings_update" | "guidance" | "m&a" | "executive" | "legal" | "other";
-
-export type SecSummaryBullet = {
-  label: string;
-  detail: string;
-  importance: SecSummaryImportance;
-};
-
-type SecNodeSpec = SecNodeSpecV2;
-
-type SecNodePlan = {
-  nodes: SecNodeSpec[];
-  outlineSections: number;
-  clamped?: number;
-  /** Planning defects worth publishing — invented history series ids. */
-  warnings?: string[];
-};
-
-type SecWorkflowEvidence = {
-  start: number;
-  end: number;
-  score: number;
-  reasons: string[];
-  excerpt: string;
-};
-
-type SecNodeResult = {
-  id: string;
-  title: string;
-  status: "complete" | "empty" | "error";
-  findings: SecSummaryBullet[];
-  narrative: string;
-  facts?: AnalysisFact[];
-  evidence: SecWorkflowEvidence[];
-  evidenceIds?: string[];
-  error?: string;
-};
-
-export type SecFilingSummary = {
-  readerVersion?: "sec-reader.v1" | "sec-reader.v2";
-  discovery?: import("../report-contract.ts").SecDiscovery;
-  ticker: string;
-  form: string;
-  filingDate: string;
-  accessionNumber: string;
-  headline: string;
-  bullets: SecSummaryBullet[];
-  overallSignal?: FilingOverallSignal | null;
-  highlights?: FilingCardHighlight[];
-  analystView: string;
-  /** Event filings only: what kind of 8-K/6-K this is. */
-  eventCategory?: SecEventCategory;
-  report?: string;
-  version?: number;
-  nodes?: SecNodeResult[];
-  plan?: SecNodePlan;
-  managerReview?: ManagerReview;
-  repairRounds?: number;
-  /** Who wrote the summary: "filing" is the document's own statement; model summaries record their provider ("deepseek" | "openrouter"); "error" marks a failed run. */
-  source: "claude" | "deepseek" | "openrouter" | "filing" | "error" | "external";
-  /** Written by the filing path's Pi session; such a summary carries the whole report and supersedes any earlier analysis. */
-  generatedBy?: "pi" | "operator";
-  generation?: import("../recipe.ts").FilingOperatorAuthor;
-  generatedAt: string;
-  error?: string;
-};
-
-export type SecFilingWithSummary = SecFiling & {
-  summary: SecFilingSummary | null;
-  analysis?: PublishedSecReport | null;
-};
 
 export type SecFilingFeed = {
   ticker: string;
@@ -131,30 +55,6 @@ export function sortSecFilings(filings: SecFiling[]): SecFiling[] {
     if (filingDate !== 0) return filingDate;
     return 0;
   });
-}
-
-export function htmlToSecText(html: string): string {
-  return flattenSecHtml(stripSecNonContent(String(html ?? "")));
-}
-
-function stripSecNonContent(html: string): string {
-  return html
-    .replace(/<ix:header[\s\S]*?<\/ix:header>/gi, " ")
-    .replace(/<xbrli:context[\s\S]*?<\/xbrli:context>/gi, " ")
-    .replace(/<xbrli:unit[\s\S]*?<\/xbrli:unit>/gi, " ")
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ");
-}
-
-function flattenSecHtml(html: string): string {
-  return decodeEntities(html
-    .replace(/<\/(p|div|tr|table|section|article|h[1-6])>/gi, "\n")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/[ \t\r\f\v]+/g, " ")
-    .replace(/\n\s+/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim());
 }
 
 export function parseSecSubmissions(payload: unknown, company: SecCompany, limit = 5): SecFiling[] {
@@ -196,18 +96,6 @@ export function parseSecSubmissions(payload: unknown, company: SecCompany, limit
   });
 
   return sortSecFilings(filings).slice(0, Math.max(0, limit));
-}
-
-function decodeEntities(value: string): string {
-  return value
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, "\"")
-    .replace(/&#39;/gi, "'")
-    .replace(/&#(\d+);/g, (_match, code: string) => String.fromCharCode(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_match, code: string) => String.fromCharCode(Number.parseInt(code, 16)));
 }
 
 function asArray(value: unknown): unknown[] {

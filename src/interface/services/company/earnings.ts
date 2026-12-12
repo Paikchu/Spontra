@@ -27,11 +27,10 @@ import {
   requireTicker,
   resolveCompanyLayers,
   translateResource,
-  withFilingImpactTranslations,
   withoutSummary,
 } from "../access.ts";
 
-export async function getRawFilingsPage(
+async function getRawFilingsPage(
   database: D1Database,
   rawTicker: string,
   locale: Locale | null,
@@ -95,17 +94,14 @@ export async function getPublicFilingDigests(
   }
 }
 
-export async function getRawFilingDetail(
+async function getRawFilingDetail(
   env: InterfaceReadEnv,
   rawTicker: string,
   accession: string,
   locale: Locale | null,
   options: {
-    reportVersion?: string | null;
-    reportDate?: string | null;
     artifactVersion?: string | null;
     artifactHash?: string | null;
-    includeImpact?: boolean;
     includeNames?: boolean;
     layers?: Record<Layer, boolean>;
   } = {},
@@ -115,8 +111,6 @@ export async function getRawFilingDetail(
   const layers = options.layers ?? await resolveCompanyLayers(database, ticker);
   if (!layers.map) return null;
   const showReports = !(await isFeatureHidden(database, ticker, layers, "filings", rawTicker));
-  const hasSnapshot = options.reportVersion !== undefined && options.reportVersion !== null
-    || options.reportDate !== undefined && options.reportDate !== null;
   const edition = options.artifactVersion ?? null;
   const editionHash = options.artifactHash ?? null;
   const exactEdition = edition !== null || editionHash !== null;
@@ -124,18 +118,11 @@ export async function getRawFilingDetail(
     return "invalid_edition";
   }
   const repository = new D1SecRepository(database);
-  const [rawDetail, calendar] = await Promise.all([
-    getPublicFiling(
-      repository,
-      rawTicker,
-      accession,
-      hasSnapshot ? { reportVersion: options.reportVersion ?? "", reportDate: options.reportDate ?? "" } : undefined,
-      { showReports, includeLegacyAnalysis: hasSnapshot },
-    ),
+  const [detail, calendar] = await Promise.all([
+    getPublicFiling(repository, rawTicker, accession, { showReports }),
     readIssuerCalendar(database, ticker, { includeNames: options.includeNames }),
   ]);
-  if (!rawDetail) return null;
-  let detail = rawDetail;
+  if (!detail) return null;
   const { fiscalYearEndMonth } = calendar;
   if (!showReports) {
     return {
@@ -152,7 +139,6 @@ export async function getRawFilingDetail(
     ...(detail.filing.reportBundle?.sources ?? []).map(s => s.accessionNumber),
   ].filter((s): s is string => typeof s === "string" && s.length > 0))];
   const storeEnv = env as unknown as ArtifactStoreEnv;
-  const includeImpact = options.includeImpact !== false;
 
   const resolveArtifact = async (): Promise<PublishedArtifact | null> => {
     if (exactEdition) {
@@ -162,7 +148,7 @@ export async function getRawFilingDetail(
           artifactId("filing-report", detail.ticker, subject),
           Number(edition),
           locale,
-          { requirePublicationProof: true, includeImpact },
+          { requirePublicationProof: true },
         );
         if (candidate && (candidate.sourceHash ?? candidate.hash) === editionHash) {
           return candidate;
@@ -170,60 +156,32 @@ export async function getRawFilingDetail(
       }
       return null;
     }
-    if (!hasSnapshot) {
-      return (await readEnrichedFilingArtifact(storeEnv, "filing-report", detail.ticker, primarySubject, locale, { includeImpact }))
-        ?? (primarySubject !== detail.filing.accessionNumber
-          ? await readEnrichedFilingArtifact(storeEnv, "filing-report", detail.ticker, detail.filing.accessionNumber, locale, { includeImpact })
-          : null);
-    }
-    return null;
+    return (await readEnrichedFilingArtifact(storeEnv, "filing-report", detail.ticker, primarySubject, locale))
+      ?? (primarySubject !== detail.filing.accessionNumber
+        ? await readEnrichedFilingArtifact(storeEnv, "filing-report", detail.ticker, detail.filing.accessionNumber, locale)
+        : null);
   };
 
-  const [report, artifactResolved, rawVersions] = await Promise.all([
+  const [report, artifact, rawVersions] = await Promise.all([
     translateResource(
       database,
       locale,
       "filing",
       rawTicker,
-      { summary: detail.filing.summary, analysis: detail.filing.analysis, reportBundle: detail.filing.reportBundle },
+      { summary: detail.filing.summary, reportBundle: detail.filing.reportBundle },
       detail.filing.accessionNumber,
     ),
     resolveArtifact(),
     listFilingArtifactEditions(storeEnv, detail.ticker, candidateSubjects, { requirePublicationProof: true }).catch(() => []),
   ]);
-  if (exactEdition && !artifactResolved) return "invalid_edition";
-  const artifact = artifactResolved;
-  let filingPayload = {
+  if (exactEdition && !artifact) return "invalid_edition";
+  const filingPayload = {
     ...detail.filing,
     summary: report.summary,
-    analysis: report.analysis,
     ...(report.reportBundle ? { reportBundle: report.reportBundle } : {}),
+    ...(artifact && detail.filing.analysisStatus === "not_collected" ? { analysisStatus: "complete" as const } : {}),
     fiscalYearEndMonth,
   };
-  // Legacy pre-artifact periodic filings still read sec_published_reports only when no artifact exists.
-  if (!artifact && !hasSnapshot && /^(10-K|10-Q|20-F|40-F)/.test(detail.filing.form)) {
-    const legacy = await getPublicFiling(repository, rawTicker, accession, undefined, { showReports, includeLegacyAnalysis: true });
-    if (legacy?.filing.analysis) {
-      const legacyTranslated = await translateResource(
-        database,
-        locale,
-        "filing",
-        rawTicker,
-        { summary: legacy.filing.summary, analysis: legacy.filing.analysis, reportBundle: legacy.filing.reportBundle },
-        legacy.filing.accessionNumber,
-      );
-      detail = legacy;
-      filingPayload = {
-        ...legacy.filing,
-        summary: legacyTranslated.summary,
-        analysis: legacyTranslated.analysis,
-        ...(legacyTranslated.reportBundle ? { reportBundle: legacyTranslated.reportBundle } : {}),
-        fiscalYearEndMonth,
-      };
-    }
-  } else if (artifact && filingPayload.analysisStatus === "not_collected") {
-    filingPayload = { ...filingPayload, analysisStatus: "complete" };
-  }
   let currentKey: string | null = null;
   if (!exactEdition && artifact) {
     currentKey = `${artifact.subject}:${artifact.version}:${artifact.sourceHash ?? artifact.hash}`;
@@ -239,15 +197,14 @@ export async function getRawFilingDetail(
   const artifactVersions = rawVersions
     .map(v => ({ ...v, isCurrent: currentKey === `${v.subject}:${v.version}:${v.hash}` }))
     .sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent) || b.publishedAt.localeCompare(a.publishedAt) || b.version - a.version);
-  const localizedArtifact = artifact && includeImpact ? await withFilingImpactTranslations(database, artifact, locale) : artifact;
   return {
     payload: {
       ...detail,
-      artifact: localizedArtifact,
+      artifact,
       artifactVersions,
       filing: filingPayload,
     },
-    cachePolicy: localizedArtifact && !artifactSettled(localizedArtifact) ? "no-store" : "cacheable",
+    cachePolicy: artifact && !artifactSettled(artifact) ? "no-store" : "cacheable",
   };
 }
 
@@ -259,11 +216,8 @@ export async function getPublicFilingDetail(
   accession: string,
   locale: Locale | null,
   options: {
-    reportVersion?: string | null;
-    reportDate?: string | null;
     artifactVersion?: string | null;
     artifactHash?: string | null;
-    includeImpact?: boolean;
     layers?: Record<Layer, boolean>;
   } = {},
 ): Promise<{ detail: PublicFilingDetail; cacheable: boolean } | null> {
@@ -287,7 +241,7 @@ export async function getPublicFilingDetail(
   return { detail: normalized, cacheable };
 }
 
-export async function getRawEvents(
+async function getRawEvents(
   database: D1Database,
   rawTicker: string,
   locale: Locale | null,

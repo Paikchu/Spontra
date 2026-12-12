@@ -3,6 +3,7 @@ import type { AnalysisEnv } from "../../../../operations.ts";
 import type { PublicBusinessFlow, FlowAmount, BusinessFlowQuarter } from "../../../../foundation/financials/business-flow-contract.ts";
 import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
 import { readMapDerived, type MapDerived } from "../../../../foundation/financials/data/derived.ts";
+import { getSecFundamentals } from "../../../../foundation/financials/fundamentals/sec-fundamentals.ts";
 import type { PublicCapitalStructure } from "../../../../foundation/financials/capital-structure-contract.ts";
 import { listFilingMaterials, readMaterialSnapshot } from "../../../../foundation/filing-material";
 import { findFilingTables, readFilingMarkdown, readFilingTable, searchFilingMarkdown } from "../../../../foundation/filing-material/read.ts";
@@ -23,13 +24,6 @@ import type { GuideSourceCategory } from "../publication/contract.ts";
 import type { GuideBusiness, GuidePeerBenchmark, GuideSource, RevenuePoint } from "./render.ts";
 
 export type ValuationSnapshot = {
-  marketCap: number | null;
-  enterpriseValue: number | null;
-  evToRevenue: number | null;
-  evToEbitda: number | null;
-  peRatio: number | null;
-  forwardPeRatio: number | null;
-  pegRatio: number | null;
   dilutedEps: number | null;
   ordinaryShares: number | null;
   depreciationAndAmortization: number | null;
@@ -181,13 +175,6 @@ function buildValuationSnapshot(fundamentals?: Record<string, number>): Valuatio
   if (!fundamentals || !Object.keys(fundamentals).length) return null;
   const pick = (k: string) => Number.isFinite(fundamentals[k]) ? fundamentals[k]! : null;
   return {
-    marketCap: pick("market_cap"),
-    enterpriseValue: pick("enterprise_value"),
-    evToRevenue: pick("ev_to_revenue"),
-    evToEbitda: pick("ev_to_ebitda"),
-    peRatio: pick("pe_ratio"),
-    forwardPeRatio: pick("forward_pe_ratio"),
-    pegRatio: pick("peg_ratio"),
     dilutedEps: pick("diluted_eps"),
     ordinaryShares: pick("ordinary_shares"),
     depreciationAndAmortization: pick("depreciation_and_amortization"),
@@ -632,17 +619,19 @@ async function readSegmentMaterialEvidence(
 }
 
 async function readFundamentalsMap(db: D1Database, ticker: string, periodEndLimit: string): Promise<Record<string, number>> {
-  const rows = await db.prepare(`SELECT metric_key AS metricKey, value_decimal AS valueDecimal, period_end AS periodEnd
-    FROM fundamental_observations WHERE ticker = ? AND period_end <= ? ORDER BY period_end DESC`)
-    .bind(ticker, periodEndLimit)
-    .all<{ metricKey: string; valueDecimal: string; periodEnd: string }>()
-    .then(r => r.results)
-    .catch(() => []);
+  const response = await getSecFundamentals(db, { ticker, periodCount: 12 }).catch(() => null);
   const out: Record<string, number> = {};
-  for (const row of rows) {
-    if (row.metricKey in out) continue;
-    const val = Number(row.valueDecimal);
-    if (Number.isFinite(val)) out[row.metricKey] = val;
+  if (!response?.series?.length) return out;
+  for (const series of response.series) {
+    const eligible = series.points
+      .filter(p => p.periodEnd <= periodEndLimit && p.valueDecimal != null && !p.missing)
+      .sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
+    for (const point of eligible) {
+      const value = Number(point.valueDecimal);
+      if (!Number.isFinite(value)) continue;
+      out[series.metricKey] = value;
+      break;
+    }
   }
   return out;
 }
@@ -697,8 +686,6 @@ async function loadPeerBenchmarks(
     const capTotalRev = data?.funds.total_revenue ?? totalRev;
     const capex = data?.funds.capital_expenditure != null ? Math.abs(data.funds.capital_expenditure) : null;
     const companyCapexToRevPct = capTotalRev && capTotalRev > 0 && capex !== null ? round1((capex / capTotalRev) * 100) : null;
-    const forwardPe = data?.funds.forward_pe_ratio != null ? round1(data.funds.forward_pe_ratio) : null;
-    const evToRevenue = data?.funds.ev_to_revenue != null ? round1(data.funds.ev_to_revenue) : null;
     const src = latest.sources.find(s => isHttpsUrl(s.url));
     if (!src) return [];
 
@@ -748,8 +735,6 @@ async function loadPeerBenchmarks(
         yoyGrowthPct,
         companyOpMarginPct,
         companyCapexToRevPct,
-        forwardPe,
-        evToRevenue,
         tier,
         sector,
         sourceId,

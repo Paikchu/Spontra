@@ -1,20 +1,21 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Refresh as LoaderCircle, Refresh as RefreshCw } from "reicon-react";
 import type { AiCompanyDetail, AiRun, AiRunKind, AiRunStarted, AiRunStatus, AiVersionDetail } from "@/src/api/admin/types/ai-runs-admin";
 import type { BusinessExplainer } from "@/src/agents/company/business/explainer-contract";
 import type { BusinessTree, TreeNode } from "@/src/agents/company/business/tree-contract";
 import type { ValuationPublication } from "@/src/agents/company/valuation/contract";
 import { adminApi, AdminApiError } from "./admin-api";
+import { fmtDateTime, fmtDurationSeconds, getSessionStorage, isAdminUnauthorized, usePolling } from "./admin-utils";
 import { completeRequestId, pendingRequestId } from "./financial-maintenance-state";
 import "./ai-runs.css";
-import { useOnReturn, usePageActive } from "./admin-page";
 import { PLANS } from "./run-progress";
-import { ValuationReportStage } from "./valuation-stage";
+
+const ValuationReportStage = lazy(() => import("./valuation-stage").then(m => ({ default: m.ValuationReportStage })));
 
 /** The BusinessView outputs this admin shows. */
-export type ViewKind = AiRunKind;
+type ViewKind = AiRunKind;
 const KINDS: Array<[ViewKind, string]> = [["explainer", "业务解读"], ["tree", "业务脑图"], ["valuation", "估值评估"]];
 const STATUS: Record<AiRunStatus, string> = { queued: "排队中", running: "运行中", waiting: "等待中", succeeded: "已完成", empty: "无可发布内容", superseded: "已跳过", cancelled: "已停止", failed: "失败" };
 const ACTIVE = new Set<AiRunStatus>(["queued", "running", "waiting"]);
@@ -46,13 +47,12 @@ function stageLabel(stage: string | null | undefined) {
   for (const [pattern, label] of STAGES) { const m = pattern.exec(stage); if (m) return label(m); }
   return stage;
 }
-const date = (value?: string | null) => value ? new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) : "—";
+const date = (value?: string | null) => fmtDateTime(value, { format: "mdhms" });
 function elapsed(run: AiRun) {
   const seconds = Math.max(0, Math.round((Date.parse(run.finishedAt ?? run.updatedAt) - Date.parse(run.startedAt)) / 1000));
-  return seconds < 60 ? `${seconds} 秒` : seconds < 3600 ? `${Math.round(seconds / 60)} 分钟` : `${(seconds / 3600).toFixed(1)} 小时`;
+  return fmtDurationSeconds(seconds);
 }
 const count = (value: number) => value.toLocaleString("zh-CN");
-function storage() { try { return window.sessionStorage; } catch { return undefined; } }
 /** One company's runs and published versions of one kind, polled faster while a run is in progress. */
 export function AiKindPanel({
   ticker,
@@ -71,7 +71,7 @@ export function AiKindPanel({
   const callbacks = useRef({ onUnauthorized, onAuthenticated, onMutated });
   useEffect(() => { callbacks.current = { onUnauthorized, onAuthenticated, onMutated }; }, [onUnauthorized, onAuthenticated, onMutated]);
   const fail = (e: unknown) => {
-    if (e instanceof AdminApiError && (e.status === 401 || e.status === 403)) callbacks.current.onUnauthorized();
+    if (isAdminUnauthorized(e)) callbacks.current.onUnauthorized();
     else setError({ message: (e as Error).message, missing: e instanceof AdminApiError && e.status === 404 });
   };
   useEffect(() => {
@@ -82,12 +82,7 @@ export function AiKindPanel({
     return () => c.abort();
   }, [ticker, kind, refresh]);
   const active = !!detail?.runs.some(r => ACTIVE.has(r.status));
-  const shown = usePageActive();
-  useEffect(() => {
-    const timer = setInterval(() => { if (!document.hidden && shown.current) setRefresh(n => n + 1); }, active ? 4000 : 20000);
-    return () => clearInterval(timer);
-  }, [active, shown]);
-  useOnReturn(() => setRefresh(n => n + 1));
+  usePolling(() => setRefresh(n => n + 1), active ? 4000 : 20000);
   if (error) return error.missing ? <p className="ai-empty">{error.message}</p> : <p className="ra-error ai-pad" role="alert">{error.message}</p>;
   if (!detail) return <p className="ai-empty" role="status"><LoaderCircle size={18} strokeWidth={1.5} className="ra-spin" /> 加载中</p>;
   return <KindDetail detail={detail} onChanged={() => { setRefresh(n => n + 1); callbacks.current.onMutated?.(); }} onError={fail} />;
@@ -98,16 +93,16 @@ function KindDetail({ detail, onChanged, onError }: { detail: AiCompanyDetail; o
   const label = KINDS.find(([k]) => k === detail.kind)![1];
   const running = detail.runs.find(r => ACTIVE.has(r.status));
   async function start() {
-    const key = `ai:${detail.kind}:${detail.ticker}:`, requestId = pendingRequestId(key, storage());
+    const key = `ai:${detail.kind}:${detail.ticker}:`, requestId = pendingRequestId(key, getSessionStorage());
     setBusy(true); setError(""); setNotice("");
     try {
       const r = await adminApi<AiRunStarted>(`ai/companies/${detail.ticker}/${detail.kind}/runs`, { method: "POST", body: JSON.stringify({ requestId }) });
-      completeRequestId(key, storage()); setConfirming(false);
+      completeRequestId(key, getSessionStorage()); setConfirming(false);
       setNotice(r.reused ? "任务已存在" : "已提交");
       onChanged();
     } catch (e) {
-      if (e instanceof AdminApiError && e.status === 401) onError(e); else setError((e as Error).message);
-      if (e instanceof AdminApiError && e.status >= 400 && e.status < 500) completeRequestId(key, storage());
+      if (isAdminUnauthorized(e)) onError(e); else setError((e as Error).message);
+      if (e instanceof AdminApiError && e.status >= 400 && e.status < 500) completeRequestId(key, getSessionStorage());
     } finally { setBusy(false); }
   }
   return <div className="ai-pad">
@@ -134,8 +129,10 @@ function KindDetail({ detail, onChanged, onError }: { detail: AiCompanyDetail; o
   </div>;
 }
 
-function summaryText(_kind: AiRunKind, s: { items: number; sources: number; periodEnd: string | null }) {
-  return `${s.items} 项业务 · ${s.sources} 个来源${s.periodEnd ? ` · 报告期 ${s.periodEnd}` : ""}`;
+function summaryText(kind: AiRunKind, s: { items: number; sources: number; periodEnd: string | null }) {
+  const itemUnit = kind === "valuation" ? "项维度" : kind === "tree" ? "条业务线" : "项业务";
+  const sourceUnit = kind === "valuation" ? "条证据" : "个来源";
+  return `${s.items} ${itemUnit} · ${s.sources} ${sourceUnit}${s.periodEnd ? ` · 报告期 ${s.periodEnd}` : ""}`;
 }
 
 function RunItem({ run }: { run: AiRun }) {
@@ -162,7 +159,7 @@ function Versions({ detail, onError }: { detail: AiCompanyDetail; onError: (erro
     if (!id) return;
     const c = new AbortController();
     void adminApi<AiVersionDetail>(`ai/companies/${detail.ticker}/${detail.kind}/versions/${encodeURIComponent(id)}`, { signal: c.signal }).then(r => { setVersion(r); setError(""); })
-      .catch(e => { if (c.signal.aborted) return; if (e instanceof AdminApiError && e.status === 401) onError(e); else setError((e as Error).message); });
+      .catch(e => { if (c.signal.aborted) return; if (isAdminUnauthorized(e)) onError(e); else setError((e as Error).message); });
     return () => c.abort();
   }, [detail.ticker, detail.kind, id]); // eslint-disable-line react-hooks/exhaustive-deps
   return <section className="ai-versions">
@@ -176,7 +173,11 @@ function Versions({ detail, onError }: { detail: AiCompanyDetail; onError: (erro
 
 /** The valuation as published: rendered with the single-page stage layout. */
 function ValuationView({ report }: { report: ValuationPublication }) {
-  return <ValuationReportStage report={report} compact />;
+  return (
+    <Suspense fallback={<p className="ai-muted" role="status"><LoaderCircle size={18} strokeWidth={1.5} className="ra-spin" /> 加载估值视图…</p>}>
+      <ValuationReportStage report={report} compact />
+    </Suspense>
+  );
 }
 function ExplainerView({ explainer }: { explainer: BusinessExplainer }) {
   return <div className="ai-cards"><p className="ai-muted">模型 {explainer.model} · {explainer.sources.length} 个来源</p>{explainer.businesses.map(b => <article key={b.nodeId} className="ai-card">

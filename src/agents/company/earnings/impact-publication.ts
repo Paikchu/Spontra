@@ -1,4 +1,4 @@
-import type { FilingImpactPublication } from "./filing-impact-contract.ts";
+import type { FilingImpactPublication } from "../../../foundation/publishing/filing-impact-contract.ts";
 import { impactUnitIssue } from "../valuation/index.ts";
 import type { ArtifactStoreEnv, StoredArtifact } from "../../../foundation/publishing/artifact/store.ts";
 import type { FilingSpec, FilingWork } from "./recipe.ts";

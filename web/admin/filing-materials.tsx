@@ -1,12 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Refresh as LoaderCircle, Xmark as X } from "reicon-react";
-import { ArrowUpRight, ChevronDown, CircleCheck, CloudDownload, Ellipsis, FolderOpen, PanelLeftClose, PanelLeftOpen, RefreshCw, RotateCw, Search } from "lucide-react";
+import {
+  ArrowUpRight,
+  Check,
+  CheckCircle as CircleCheck,
+  ChevronDown,
+  CloudDownload,
+  FolderOpen,
+  More as Ellipsis,
+  Refresh as LoaderCircle,
+  Refresh as RefreshCw,
+  RotateRight as RotateCw,
+  Search,
+  SidebarLeft as PanelLeftClose,
+  SidebarLeft as PanelLeftOpen,
+  Xmark as X,
+} from "reicon-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/web/shared/ui/popover";
 import type { MaterialExtractFile, MaterialSnapshot, MaterialState } from "@/src/foundation/filing-material/contract";
 import { AdminPageHeader } from "./admin-header";
 import { FilingInspector, type InspectionTab } from "./filing-inspector";
-import { adminApi, AdminApiError } from "./admin-api";
-import { useOnReturn, usePageActive } from "./admin-page";
+import { adminApi } from "./admin-api";
+import { isAdminUnauthorized, usePolling } from "./admin-utils";
 import "./filing-materials.css";
 
 type Props = { onAuthenticated: () => void; onUnauthorized: () => void; title: string; ticker: string; accession: string; source?: string };
@@ -79,10 +93,9 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
 
   const callbacks = useRef({ onAuthenticated, onUnauthorized });
   useEffect(() => { callbacks.current = { onAuthenticated, onUnauthorized }; }, [onAuthenticated, onUnauthorized]);
-  const visible = usePageActive();
 
   const fail = useCallback((e: unknown) => {
-    if (e instanceof AdminApiError && e.status === 401) callbacks.current.onUnauthorized();
+    if (isAdminUnauthorized(e)) callbacks.current.onUnauthorized();
     else setError(e instanceof Error ? e.message : String(e));
   }, []);
 
@@ -100,13 +113,9 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
     return () => c.abort();
   }, [refresh, fetchMaterials]);
 
-  useOnReturn(() => {
-    void fetchMaterials();
-  });
-
   useEffect(() => {
     const onVisible = () => {
-      if (visible.current && document.visibilityState === "visible") void fetchMaterials();
+      if (document.visibilityState === "visible") void fetchMaterials();
     };
     window.addEventListener("focus", onVisible);
     document.addEventListener("visibilitychange", onVisible);
@@ -114,18 +123,13 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
       window.removeEventListener("focus", onVisible);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [fetchMaterials, visible]);
+  }, [fetchMaterials]);
 
   const hasPreparing = useMemo(() => (materials ?? []).some(m => m.status === "preparing"), [materials]);
 
-  useEffect(() => {
-    const intervalMs = hasPreparing ? 3000 : 15000;
-    const timer = window.setInterval(() => {
-      if (!visible.current || document.visibilityState !== "visible") return;
-      void fetchMaterials();
-    }, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [hasPreparing, fetchMaterials, visible]);
+  usePolling(() => {
+    void fetchMaterials();
+  }, hasPreparing ? 3000 : 15000);
 
   const reports = useMemo(() => {
     const search = query.trim().toLowerCase();
@@ -184,7 +188,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
     if (!selectedKey || !selectedTicker || !selectedAccession || currentStatus !== "preparing") return;
     const controller = new AbortController();
     const pollDetail = () => {
-      if (!visible.current || document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible") return;
       void adminApi<MaterialState>(`library/materials/${selectedTicker}/${selectedAccession}`, { signal: controller.signal })
         .then(next => {
           if (controller.signal.aborted) return;
@@ -198,7 +202,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [selectedKey, selectedTicker, selectedAccession, currentStatus, visible]);
+  }, [selectedKey, selectedTicker, selectedAccession, currentStatus]);
 
   useEffect(() => {
     if (!readyKey || !readyVersion) return;
@@ -213,11 +217,11 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
   }, [readyKey, readyVersion, selectedTicker, selectedAccession, fail, source, accession]);
 
   useEffect(() => {
-    if (!selectedTicker || !selectedAccession || !visible.current) return;
+    if (!selectedTicker || !selectedAccession) return;
     try {
       window.history.replaceState(null, "", `${window.location.pathname}?${new URLSearchParams({ ticker: selectedTicker, accession: selectedAccession, ...(source && selectedAccession === accession ? { source } : {}) })}`);
     } catch { /* ignore */ }
-  }, [selectedTicker, selectedAccession, visible, source, accession]);
+  }, [selectedTicker, selectedAccession, source, accession]);
 
   async function syncCompany(ticker: string) {
     const upper = ticker.trim().toUpperCase();
@@ -338,7 +342,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
             <li key={`${file.container ?? ""}:${file.filename}:${idx}`} className="fm2-todo-item">
               <span className={`fm2-todo-check ${file.status}`} aria-label={file.status}>
                 {file.status === "done" && <Check size={18} strokeWidth={1.5} />}
-                {file.status === "extracting" && <LoaderCircle size={18} strokeWidth={1.5} className="fm2-spin" />}
+                {file.status === "extracting" && <LoaderCircle size={18} strokeWidth={1.5} className="ra-spin" />}
                 {file.status === "failed" && <X size={18} strokeWidth={1.5} />}
               </span>
               <span className="fm2-todo-name">
@@ -350,7 +354,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
           )) : material.status === "preparing" ? (
             <li className="fm2-todo-item">
               <span className="fm2-todo-check extracting" aria-label="extracting">
-                <LoaderCircle size={18} strokeWidth={1.5} className="fm2-spin" />
+                <LoaderCircle size={18} strokeWidth={1.5} className="ra-spin" />
               </span>
               <span className="fm2-todo-name">
                 <span>获取 SEC 提交文件清单 (manifest.json)</span>

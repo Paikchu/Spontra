@@ -8,7 +8,7 @@ import type { FrozenCompanyResearch } from "../../market/shared/contract.ts";
 import { frozenPublicResearchSource, isPublicResearchSourceId } from "../../market/shared/index.ts";
 import { capAuditReasoningEffort, filingReportSemantics } from "./semantic-contract.ts";
 import { issueKey, sentencesOf, type ComposerState, type TrackedIssue } from "../../../foundation/publishing/artifact/document.ts";
-import { effectiveProviderFor, modelFor, reasoningFor, type ReasoningEffort } from "../../../ai/config.ts";
+import { effectiveProviderFor, modelFor, reasoningFor } from "../../../ai/config.ts";
 import { resolveModelTarget } from "../../../ai/providers/index.ts";
 import { JudgeUnavailable } from "../../../foundation/publishing/artifact/openai.ts";
 import { recordCheck } from "../../../foundation/publishing/artifact/store.ts";
@@ -20,7 +20,6 @@ import type { PeriodicState } from "./periodic.ts";
 import {
   scopedSemanticEvidence,
   semanticCorpusRequest,
-  semanticEvidence,
   slimCurrentFilingEvidence,
   type SemanticEvidence,
 } from "./semantic-evidence.ts";
@@ -284,54 +283,6 @@ async function prepareAuditBase(
   };
 }
 
-/** Builds the complete, pinned evidence request (preserved for compatibility & inspection tools). */
-export async function filingSemanticInput(deps: Pick<AuditDeps, "env" | "snapshot" | "required" | "publicResearch" | "expectations">, state: FilingAuditState) {
-  const base = await prepareAuditBase(deps, state);
-  const evidence = await semanticEvidence(deps.env, base.snapshots);
-  return {
-    policy: SEMANTIC_AUDIT_POLICY,
-    expectations: deps.expectations,
-    movers: base.movers,
-    earningsQuestions: base.earningsQuestions,
-    materials: evidence.materials,
-    required: deps.required ?? [],
-    report: base.report,
-    investmentChains: base.investmentChains,
-    reportCard: base.reportCard,
-    sources: base.sources,
-    computations: base.computations,
-    charts: base.charts,
-    facts: base.facts,
-    evidence: evidence.corpus,
-    aliases: evidence.aliases,
-  };
-}
-
-export async function filingSemanticRequest(input: Awaited<ReturnType<typeof filingSemanticInput>>) {
-  const refs = new Set([...input.sources.map(source => source.id), ...input.facts.map(fact => fact.passageId)]);
-  const aliases = Object.fromEntries([...refs].flatMap(id => {
-    const canonical = input.aliases[materialBlockId(id)];
-    return canonical ? [[id, canonical]] : [];
-  }));
-  return {
-    policy: input.policy,
-    expectations: input.expectations,
-    movers: input.movers,
-    earningsQuestions: input.earningsQuestions,
-    materials: input.materials,
-    evidence: await semanticCorpusRequest(input.evidence),
-    required: input.required,
-    sources: input.sources,
-    report: input.report,
-    investmentChains: input.investmentChains,
-    reportCard: input.reportCard,
-    computations: input.computations,
-    charts: input.charts,
-    facts: input.facts,
-    aliases,
-  };
-}
-
 export function filingSemanticSchema(input: { report: ReadonlyArray<{ id: string }>; computations: ReadonlyArray<{ id: string }> }) {
   const base = SEMANTIC_AUDIT_SCHEMA.properties;
   const ids = input.computations.map(computation => computation.id);
@@ -472,24 +423,14 @@ function collectSemanticIssues(
     movers?: ReturnType<typeof financialMovers>;
     expectations?: FilingExpectations;
   },
-  options: { strict?: boolean; fallbackBlockId?: string } = {},
+  options: { fallbackBlockId?: string } = {},
 ): TrackedIssue[] {
   if (answer.verdict === "unavailable" || !answer.complete) return unavailable(state, answer.summary);
-  const strict = options.strict ?? false;
   const sourceIds = allowedSourceIds(input);
   const computations = new Map(input.computations.map(c => [c.id, c]));
   const reviewed = new Set(answer.computations.map(r => r.id));
 
-  if (strict) {
-    if (reviewed.size !== answer.computations.length || reviewed.size !== computations.size || [...computations.keys()].some(id => !reviewed.has(id))) {
-      throw new JudgeUnavailable("The independent audit did not review every used computation exactly once");
-    }
-    for (const review of answer.computations) {
-      if (!review.problem.trim() || !review.sources.length || review.sources.some(id => !sourceIds.has(id))) {
-        throw new JudgeUnavailable("The independent audit did not ground a computation review in the supplied evidence");
-      }
-    }
-  } else if (computations.size > 0 && reviewed.size === 0 && answer.verdict === "pass" && !answer.issues.length && !answer.omissions.length) {
+  if (computations.size > 0 && reviewed.size === 0 && answer.verdict === "pass" && !answer.issues.length && !answer.omissions.length) {
     // Soft recovery when a model forgot to echo computations on an explicit pass with 0 issues: flag unreviewed computations explicitly rather than crashing the whole audit.
     return [...computations.values()].flatMap(comp => comp.usedBy.map(owner => ({
       block: owner,
@@ -504,9 +445,6 @@ function collectSemanticIssues(
 
   const failed = answer.computations.filter(review => review.status !== "holds");
   if (answer.verdict === "pass" && !answer.omissions.length && !answer.issues.length && !failed.length) return [];
-  if (strict && (answer.verdict !== "fail" || (!answer.omissions.length && !answer.issues.length && !failed.length))) {
-    throw new JudgeUnavailable("The independent audit returned an inconsistent verdict");
-  }
 
   const summaryId = input.report.find(b => b.id === "summary")?.id ?? input.report[0]?.id;
   const tracked: TrackedIssue[] = [];
@@ -514,10 +452,7 @@ function collectSemanticIssues(
   for (const issue of answer.issues) {
     const resolvedBlockId = state.composer.blocks.some(b => b.id === issue.block) ? issue.block : options.fallbackBlockId;
     const block = resolvedBlockId ? state.composer.blocks.find(b => b.id === resolvedBlockId) : undefined;
-    if (!block || !issue.problem.trim()) {
-      if (strict) throw new JudgeUnavailable("The independent audit did not identify a valid report block or problem");
-      continue;
-    }
+    if (!block || !issue.problem.trim()) continue;
     const semantics = input.report.find(b => b.id === block.id);
     const texts = semantics
       ? [semantics.title, semantics.text, ...semantics.bindings.map(b => b.text), ...semantics.attributes.map(a => a.text), ...semantics.charts.flatMap(id => chartTextsOf(input.charts, id))]
@@ -525,8 +460,8 @@ function collectSemanticIssues(
     const quote = reportQuote(issue.quote, texts);
     const chainTexts = (item: PreparedAuditBase["investmentChains"][number]) =>
       Object.values(item).flatMap(value => typeof value === "string" ? [value] : Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : []);
-    const chain = !quote ? input.investmentChains.find(item => item.usedBy.includes(block.id) && (issue.sources.includes(item.id) || strict === false) && reportQuote(issue.quote, chainTexts(item))) : undefined;
-    const question = !quote && !chain ? input.earningsQuestions.find(q => q.owner === block.id && (issue.sources.includes(q.id) || strict === false) && reportQuote(issue.quote, [q.question, q.disclosure])) : undefined;
+    const chain = !quote ? input.investmentChains.find(item => item.usedBy.includes(block.id) && reportQuote(issue.quote, chainTexts(item))) : undefined;
+    const question = !quote && !chain ? input.earningsQuestions.find(q => q.owner === block.id && reportQuote(issue.quote, [q.question, q.disclosure])) : undefined;
     const cardHighlight = !quote && !chain && !question && input.reportCard && block.id === summaryId
       ? input.reportCard.highlights.find(h => reportQuote(issue.quote, [h.text]))
       : undefined;
@@ -550,10 +485,6 @@ function collectSemanticIssues(
     );
 
     const validSources = issue.sources.filter(id => sourceIds.has(id));
-    if (strict && ((!quote && !chain && !question && !cardHighlight && !cardSignal) || !issue.evidence.trim() || !issue.sources.length || validSources.length !== issue.sources.length)) {
-      throw new JudgeUnavailable("The independent audit did not identify a complete, grounded report or investment-chain issue");
-    }
-
     const fallbackSources = validSources.length ? validSources : (semantics?.sources.filter(id => sourceIds.has(id)).slice(0, 3) ?? []);
     const resolvedQuote = quote ?? (chain || question || cardHighlight || cardSignal ? undefined : (semantics?.title || block.title));
     const problemText = question
@@ -589,11 +520,7 @@ function collectSemanticIssues(
             ? [entry.title, ...entry.table.rows.map(r => [r.label, ...r.cells.map(c => c.text)].join(" "))].join("\n")
             : "")
       : "";
-    const quoteMatched = Boolean(entryText && reportQuote(omission.quote, [entryText]));
-    if (!state.composer.blocks.some(b => b.id === omission.block) || !omission.consequence.trim() || (strict && !quoteMatched)) {
-      if (strict) throw new JudgeUnavailable("An omission requires a verbatim SEC passage and an economic consequence.");
-      continue;
-    }
+    if (!state.composer.blocks.some(b => b.id === omission.block) || !omission.consequence.trim()) continue;
     if (!entryText && !sourceIds.has(omission.source)) continue;
     const problem = `Material filing disclosure missing: ${omission.consequence}`;
     tracked.push({
@@ -625,10 +552,7 @@ function collectSemanticIssues(
       const binding = block.bindings.find(b => b.text.trim() && dependsOn(b.ref, review.id));
       const chart = block.charts.find(id => input.charts.find(c => c.id === id)?.refs.some(ref => dependsOn(ref, review.id)));
       const quote = binding?.text ?? (chart ? chartTextsOf(input.charts, chart)[0] : undefined) ?? block.title;
-      if (!quote.trim()) {
-        if (strict) throw new JudgeUnavailable(`The independent audit could not locate the report text using computation ${review.id}`);
-        continue;
-      }
+      if (!quote.trim()) continue;
       const problem = `${comp.label}: ${review.problem}`;
       tracked.push({
         block: owner,
@@ -644,10 +568,6 @@ function collectSemanticIssues(
   }
 
   return tracked;
-}
-
-export function semanticIssuesOf(answer: AuditAnswer, state: FilingAuditState, input: Awaited<ReturnType<typeof filingSemanticInput>>): TrackedIssue[] {
-  return collectSemanticIssues(answer, state, input, { strict: true });
 }
 
 async function pool<T, R>(items: readonly T[], size: number, work: (item: T) => Promise<R>): Promise<R[]> {
@@ -884,7 +804,7 @@ export async function filingSemanticAudit(deps: AuditDeps, state: FilingAuditSta
         facts: blockFacts,
         movers: base!.movers,
         expectations: deps.expectations,
-      }, { strict: false, fallbackBlockId: block.id });
+      }, { fallbackBlockId: block.id });
 
       const allCompHeld = res.answer.computations.every(c => c.status === "holds");
       if (res.answer.complete && res.answer.verdict !== "unavailable" && allCompHeld && priorKeys.size > 0) {
@@ -1053,7 +973,7 @@ export async function filingSemanticAudit(deps: AuditDeps, state: FilingAuditSta
         facts: govFacts,
         movers: base!.movers,
         expectations: deps.expectations,
-      }, { strict: false });
+      });
       return { ...res, issues };
     };
 
@@ -1140,7 +1060,7 @@ export async function filingSemanticAudit(deps: AuditDeps, state: FilingAuditSta
         sources: [],
         facts: [],
         movers: base!.movers,
-      }, { strict: false });
+      });
       const blockingOmissionIssues = issues.filter(i => i.severity !== "minor");
       if (res.answer.complete && res.answer.verdict !== "unavailable" && !blockingOmissionIssues.length && state.periodic) {
         state.periodic.omissionAuditPassed = { coverageKey, key: res.key };

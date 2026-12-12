@@ -124,7 +124,7 @@ export function periodicTools<S extends State>(deps: { env: AnalysisEnv; ticker:
     if (!snapshots.has(key)) {
       const material = await getFilingMaterial(deps.env, ticker, key);
       if (material?.status !== "ready") {
-        const other = await createAnalysisOperations(deps.env, fetch, deps.runId).loadFiling?.(ticker, key);
+        const other = await createAnalysisOperations(deps.env, fetch).loadFiling?.(ticker, key);
         if (other) await requestFilingMaterial(deps.env, filingMaterialMeta(other));
         throw new Error(`FILING_MATERIAL_PENDING: ${key}. Its complete material must be prepared before it can be read.`);
       }

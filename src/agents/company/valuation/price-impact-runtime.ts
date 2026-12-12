@@ -147,26 +147,6 @@ export function calculateImpact(input: ImpactCalculationInput): ImpactCalculatio
   return output;
 }
 
-/** One shock cannot be applied twice to one variable/window via macro and industry paths. */
-export function validateImpactChannels(channels: Array<{ shockId: string; financialVariable: string; period: string; exposureId: string; sourceIds: string[] }>): string[] {
-  const seen = new Set<string>();
-  const errors: string[] = [];
-  for (const c of channels) {
-    const key = JSON.stringify([c.shockId, c.financialVariable, c.period, c.exposureId]);
-    if (!c.shockId || !c.exposureId || !c.sourceIds.length) errors.push("An impact channel needs an identified shock, exposure and original sources");
-    if (seen.has(key)) errors.push(`Duplicate shock channel: ${key}`);
-    seen.add(key);
-  }
-  return errors;
-}
-
-/** Invalid cases are never dropped and remaining probabilities never renormalized. */
-export function scenarioWeightedValue(cases: Array<{ perShare: number | null; probability: number | null; valid: boolean; evidenceIds: string[] }>): number | null {
-  if (!cases.length || cases.some(c => !c.valid || c.perShare == null || !Number.isFinite(c.perShare) || c.probability == null || !Number.isFinite(c.probability) || c.probability < 0 || !c.evidenceIds.length)) return null;
-  if (Math.abs(cases.reduce((s, c) => s + c.probability!, 0) - 1) > 1e-6) return null;
-  return cases.reduce((s, c) => s + c.perShare! * c.probability!, 0);
-}
-
 const usableQuote = (q: ReferenceQuote | null, code: string): q is ReferenceQuote => !!q && q.usable && Number.isFinite(q.price) && q.price > 0 && q.currency === code && /^\d{4}-\d{2}-\d{2}$/.test(q.priceDate) && Number.isFinite(Date.parse(q.priceDate));
 /** Reuses published model values, evidence and dates. No model call, fresh calculation or event attribution on a page read. */
 export function priceImpactOf(report: ValuationPublication, options: { latestQuote?: ReferenceQuote | null; outdated?: boolean; dependencyStatus?: "valid" | "review_required" | "unavailable" } = {}): PriceImpact {

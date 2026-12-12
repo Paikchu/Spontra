@@ -19,8 +19,9 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/web/shared/
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
-import { adminApi, AdminApiError } from "./admin-api";
-import { usePageActive } from "./admin-page";
+import { adminApi } from "./admin-api";
+import { fmtDateTime as sharedFmtDateTime, fmtMoney as sharedFmtMoney, isAdminUnauthorized } from "./admin-utils";
+import { LIQUIDITY_REGIME_ZH, MACRO_REGIME_ZH } from "./public-research-shared";
 
 type Props = {
   onUnauthorized?: () => void;
@@ -52,22 +53,6 @@ const RISK_RATING_META: Record<string, { label: string; toneClass: string }> = {
   high: { label: "高风险", toneClass: "bg-[var(--danger-soft)] text-[var(--danger)]" },
 };
 
-const MACRO_REGIME_LABEL: Record<string, string> = {
-  goldilocks: "温和增长低通胀",
-  reflation: "再通胀扩张",
-  stagflation: "滞胀压力",
-  recession_risk: "衰退防御",
-  neutral_transition: "中性换挡",
-};
-
-const LIQUIDITY_REGIME_LABEL: Record<string, string> = {
-  risk_on_easing: "流动性净释放",
-  neutral_mixed: "流动性分化",
-  tightening_fragile: "流动性收紧",
-  deleveraging_stress: "去杠杆承压",
-  unavailable: "暂无数据",
-};
-
 const VALUATION_POS_LABEL: Record<string, { label: string; toneClass: string }> = {
   below: { label: "低于估值区间", toneClass: "bg-[var(--gain-soft)] text-[var(--gain)]" },
   within: { label: "位于区间内", toneClass: "bg-secondary text-secondary-foreground" },
@@ -84,16 +69,8 @@ const CHART_COLORS = [
 ];
 
 function fmtMoney(value: number | null | undefined, currency = "USD"): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-  try {
-    return new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: currency || "USD",
-      maximumFractionDigits: Math.abs(value) >= 1000 ? 0 : 2,
-    }).format(value);
-  } catch {
-    return `${value.toFixed(2)} ${currency}`;
-  }
+  if (value == null || !Number.isFinite(value)) return "—";
+  return sharedFmtMoney(value, currency, { locale: "en-US", maxFractionDigits: Math.abs(value) >= 1000 ? 0 : 2 });
 }
 
 function fmtSignedMoney(value: number | null | undefined, currency = "USD"): string {
@@ -108,20 +85,9 @@ function fmtPct(value: number | null | undefined, signed = false): string {
   return `${prefix}${value.toFixed(2)}%`;
 }
 
-function fmtDateTime(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+const fmtDateTime = (iso: string | null | undefined) => sharedFmtDateTime(iso, { format: "mdhm" });
 
 export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany }: Props) {
-  const activeRef = usePageActive();
   const [dashboard, setDashboard] = useState<PortfolioDashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [diagnosing, setDiagnosing] = useState(false);
@@ -144,21 +110,19 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
         const qs = params.toString();
         const query = qs ? `?${qs}` : "";
         const data = await adminApi<PortfolioDashboardResponse>(`portfolio/dashboard${query}`);
-        if (!activeRef.current) return;
         setDashboard(data);
         setError("");
         onAuthenticated?.();
       } catch (err) {
-        if (!activeRef.current) return;
-        if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) {
+        if (isAdminUnauthorized(err)) {
           onUnauthorized?.();
         }
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        if (activeRef.current) setLoading(false);
+        setLoading(false);
       }
     },
-    [activeRef, onAuthenticated, onUnauthorized],
+    [onAuthenticated, onUnauthorized],
   );
 
   useEffect(() => {
@@ -193,7 +157,6 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
         diagnosisHistory: PortfolioDiagnosisSummary[];
         retrievedAt: string;
       }>("portfolio/diagnose", { method: "POST" });
-      if (!activeRef.current) return;
       setDashboard((prev) =>
         prev
           ? {
@@ -206,10 +169,10 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
       );
       setStatusMessage("已生成并保存最新 AI 组合风控诊断。");
     } catch (err) {
-      if (!activeRef.current) return;
+      if (isAdminUnauthorized(err)) onUnauthorized?.();
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (activeRef.current) setDiagnosing(false);
+      setDiagnosing(false);
     }
   }
 
@@ -299,12 +262,12 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
             <span>快照同步时间：{fmtDateTime(dashboard?.cache?.syncedAt ?? dashboard?.retrievedAt)}</span>
             {dashboard?.marketContext.macroRegime && (
               <span>
-                宏观体制：{MACRO_REGIME_LABEL[dashboard.marketContext.macroRegime] ?? dashboard.marketContext.macroRegime}
+                宏观体制：{MACRO_REGIME_ZH[dashboard.marketContext.macroRegime] ?? dashboard.marketContext.macroRegime}
               </span>
             )}
             {dashboard?.marketContext.liquidityRegime && (
               <span>
-                流动性：{LIQUIDITY_REGIME_LABEL[dashboard.marketContext.liquidityRegime] ?? dashboard.marketContext.liquidityRegime}
+                流动性：{LIQUIDITY_REGIME_ZH[dashboard.marketContext.liquidityRegime] ?? dashboard.marketContext.liquidityRegime}
               </span>
             )}
           </div>

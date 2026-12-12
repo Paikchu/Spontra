@@ -7,13 +7,12 @@ import { PiHarness } from "agents/harness/pi";
 import { defaultBudgetLine, fitResult, type Recipe, type TurnRecord } from "../../lib/recipe.ts";
 import { CALLS_PER_TURN } from "../tool-loop.ts";
 import { runTool, toolSchema, type AnyTool, type ToolOutcome } from "../tools/registry.ts";
-import { NATIVE_SEARCH_INSTRUCTION } from "../web-search/native.ts";
-import { DeepSeekWebProvider } from "../web-search/deepseek.ts";
-import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "../runs/usage.ts";
+import { NATIVE_SEARCH_INSTRUCTION } from "../web-search/native.ts";
+import { createDeepSeekWebProvider } from "../web-search/deepseek.ts";
+import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
 import { listEndpoints } from "./endpoints.ts";
-import { catalogSupportsVision, knownModelChoices, listStoredProviders, resolveModelTarget, resolveProviders } from "../providers/index.ts";
-import { formatSandboxMeter } from "../sandbox/bash-tool.ts";
+import { knownModelChoices, listStoredProviders, resolveModelTarget, resolveProviders } from "../providers/index.ts";
 import { packState, unpackState } from "./state.ts";
 import { installProviderRequestGate } from "./request-budget.ts";
 import { classifyToolHarnessGate, isBudgetLineEscalated, normalizeUsage } from "../runs/article-trace.ts";
@@ -56,8 +55,8 @@ export type PiSessionTrace = {
 };
 
 /** What a host Agent rebuilds from a session's stored spec, on start and again after an eviction. */
-export type PiLoaded<S = any> = {
-  recipe: Recipe<any, any, S>;
+export type PiLoaded<S = unknown> = {
+  recipe: Recipe<unknown, unknown, S>;
   input: unknown;
   /** Re-attaches what the stored state cannot carry (callbacks). */
   hydrate?(state: S): void;
@@ -73,10 +72,9 @@ export type PiLoaded<S = any> = {
   /** Returns the unused call reserved at this time, including its original budget day. */
   refund?(state: S, reservedAt: number): Promise<void>;
   record?(entry: TurnRecord): void;
-  onToolStart?(name: string, args: unknown): void;
   onSessionTrace?(trace: PiSessionTrace, state: S): Promise<void>;
 };
-export type PiLoader = (spec: any) => Promise<PiLoaded>;
+export type PiLoader = (spec: unknown) => Promise<PiLoaded>;
 type Env = {
   DB?: D1Database;
   DEEPSEEK_API_KEY?: string;
@@ -98,7 +96,6 @@ export type PiOutcome<O = unknown> = {
   output: O;
   reason: "finished" | "budget" | "failed" | "interrupted" | "cancelled";
   turns: number;
-  asked: string | null;
   /** The allowance, not the turn budget, ended the run. */
   capped: boolean;
   trail: TurnRecord[];
@@ -120,14 +117,13 @@ type Binding = {
   conversation: string; session: string; operationId: string; kind: string; spec: unknown;
   loaded: PiLoaded; tools: AnyTool<unknown>[]; system: string; state: unknown;
   startedAt: number; turns: number; quiet: number; said: string;
-  lastRound: boolean; capped: boolean; finished: boolean; asked: string | null;
+  lastRound: boolean; capped: boolean; finished: boolean;
   /** The calls of the round in progress, from the reply that made them; when the request went out. */
   round: RoundCall[]; requestAt: number; spent: number; reservedAt: number | null;
-  contextChars: number; inputTokens: number; cachedTokens: number; outputTokens: number;
 };
 type RoundCall = { id: string; name: string; args: unknown };
 type Row = { conversation: string; session: string; operation_id: string; kind: string; spec: string; state: string; started_at: number;
-  turns: number; quiet: number; last_round: number; capped: number; finished: number; asked: string | null; round: string | null; spent: number | null;
+  turns: number; quiet: number; last_round: number; capped: number; finished: number; round: string | null; spent: number | null;
   startup: string | null; reserved_at: number | null };
 type Startup = { phase: "prepared" | "model-set"; opening: string };
 
@@ -310,8 +306,7 @@ export class PiHost {
       this.db().exec("DELETE FROM pi_calls WHERE conversation = ?", conversation);
       this.db().exec("DELETE FROM pi_session_prompts WHERE conversation = ?", conversation);
       const b = this.bind({ conversation, session: session.id, operationId: options.operationId, kind, spec, loaded, state, startedAt: Date.now(),
-        turns: 0, quiet: 0, lastRound: false, capped: false, finished: false, asked: null, round: [], requestAt: 0, spent: 0, reservedAt: loaded.reserve && !loaded.strictBudget ? reservedAt : null,
-        contextChars: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0 });
+        turns: 0, quiet: 0, lastRound: false, capped: false, finished: false, round: [], requestAt: 0, spent: 0, reservedAt: loaded.reserve && !loaded.strictBudget ? reservedAt : null });
       this.saveSessionPrompt(conversation, this.buildSessionPromptContext(b, opening));
       bound = true;
       await this.ensureStarted(options.operationId);
@@ -413,7 +408,7 @@ export class PiHost {
   }
 
   /** Waits for the session's run and settles the recipe. */
-  async finish<O>(operationId: string, signal?: AbortSignal): Promise<PiOutcome<O>> {
+  private async finish<O>(operationId: string, signal?: AbortSignal): Promise<PiOutcome<O>> {
     await this.ensureStarted(operationId);
     const session = this.sessionOf(operationId);
     if (session === undefined) throw new Error(`pi: no session for operation ${operationId}`);
@@ -598,11 +593,6 @@ export class PiHost {
     void this.options.scheduleRecovery().catch(() => { this.recoveryPending = false; });
   }
 
-  async abort(operationId: string): Promise<void> {
-    const session = this.sessionOf(operationId);
-    if (session) await this.harness.sessions.get(session).abort(operationId);
-  }
-
   /** Abort every live session, including sessions restored from storage after an eviction. */
   async abortActive(): Promise<void> {
     const rows = this.db().exec<Row>("SELECT * FROM pi_bindings WHERE active = 1").toArray();
@@ -626,7 +616,7 @@ export class PiHost {
     const b = await this.bound(row.conversation, true);
     if (!b) throw new Error(`pi: session ${row.conversation} cannot be rebuilt`);
     const settled = b.loaded.recipe.settled(b.state);
-    const reason: PiOutcome["reason"] = b.asked || settled ? "finished"
+    const reason: PiOutcome["reason"] = settled ? "finished"
       : result.status === "unanswered" ? (result.reason === "interrupted" ? "interrupted" : /abort|withdraw|cancel/.test(result.reason ?? "") ? "cancelled" : "failed")
       : b.lastRound ? "budget" : "failed";
     if (result.status === "unanswered") this.trail(b, { turn: b.turns, thought: "", action: "invalid", input: "", observation: `run ended: ${result.reason ?? "unanswered"}` });
@@ -638,13 +628,10 @@ export class PiHost {
       await this.guard(async () => { await b.loaded.onSessionTrace!(this.exportSessionTrace(b), b.state); });
     }
     await this.close(b);
-    return { output, reason, turns: b.turns, asked: b.asked, capped: b.capped, trail, turnTraces, promptContext, spent: b.spent, state: b.state };
+    return { output, reason, turns: b.turns, capped: b.capped, trail, turnTraces, promptContext, spent: b.spent, state: b.state };
   }
 
   private async close(b: Binding) {
-    if (b.loaded.recipe.onClose) {
-      await this.guard(async () => { await b.loaded.recipe.onClose!(b.state); });
-    }
     if (b.reservedAt !== null) {
       await b.loaded.refund?.(b.state, b.reservedAt);
       b.reservedAt = null;
@@ -683,15 +670,9 @@ export class PiHost {
     if (current) return current;
     const state = unpackState<unknown>(row.state);
     loaded.hydrate?.(state);
-    const priorTraces = this.readTurnTraces(conversation);
-    const inputTokens = priorTraces.reduce((sum, step) => sum + (step.usage?.uncachedInputTokens ?? 0) + (step.usage?.cacheWriteTokens ?? 0), 0);
-    const cachedTokens = priorTraces.reduce((sum, step) => sum + (step.usage?.cachedTokens ?? 0), 0);
-    const outputTokens = priorTraces.reduce((sum, step) => sum + (step.usage?.outputTokens ?? 0), 0);
-    const contextChars = priorTraces.at(-1)?.guidance?.budgetState?.contextChars ?? 0;
     const b = this.bind({ conversation, session: row.session, operationId: row.operation_id, kind: row.kind, spec, loaded, state,
-      startedAt: row.started_at, turns: row.turns, quiet: row.quiet, lastRound: !!row.last_round, capped: !!row.capped, finished: !!row.finished, asked: row.asked,
-      round: row.round ? JSON.parse(row.round) as RoundCall[] : [], requestAt: 0, spent: row.spent ?? 0, reservedAt: row.reserved_at,
-      contextChars, inputTokens, cachedTokens, outputTokens });
+      startedAt: row.started_at, turns: row.turns, quiet: row.quiet, lastRound: !!row.last_round, capped: !!row.capped, finished: !!row.finished,
+      round: row.round ? JSON.parse(row.round) as RoundCall[] : [], requestAt: 0, spent: row.spent ?? 0, reservedAt: row.reserved_at });
     if (!anyState) this.install();
     return b;
   }
@@ -707,8 +688,8 @@ export class PiHost {
   }
 
   private persist(b: Binding) {
-    this.db().exec("UPDATE pi_bindings SET state = ?, turns = ?, quiet = ?, last_round = ?, capped = ?, finished = ?, asked = ?, round = ?, spent = ?, reserved_at = ? WHERE conversation = ?",
-      packState(b.state), b.turns, b.quiet, b.lastRound ? 1 : 0, b.capped ? 1 : 0, b.finished ? 1 : 0, b.asked, JSON.stringify(b.round), b.spent, b.reservedAt, b.conversation);
+    this.db().exec("UPDATE pi_bindings SET state = ?, turns = ?, quiet = ?, last_round = ?, capped = ?, finished = ?, round = ?, spent = ?, reserved_at = ? WHERE conversation = ?",
+      packState(b.state), b.turns, b.quiet, b.lastRound ? 1 : 0, b.capped ? 1 : 0, b.finished ? 1 : 0, JSON.stringify(b.round), b.spent, b.reservedAt, b.conversation);
   }
 
   private trail(b: Binding, entry: TurnRecord) {
@@ -961,7 +942,6 @@ export class PiHost {
 
     const pending = this.readPendingMeta(b.conversation);
     const msgSummary = Array.isArray(messages) ? summarizeMessagesContext(messages) : null;
-    if (msgSummary) b.contextChars = msgSummary.contextChars;
     const budgetState: TraceStepBudgetState = {
       turn: b.turns,
       maxTurns: budget.turns,
@@ -1006,9 +986,6 @@ export class PiHost {
     const endedAt = new Date(endedMs).toISOString();
     const u = message.usage ?? {};
     b.spent += (u.input ?? 0) + (u.cacheWrite ?? 0) + (u.output ?? 0);
-    b.inputTokens += (u.input ?? 0) + (u.cacheWrite ?? 0);
-    b.cachedTokens += (u.cacheRead ?? 0);
-    b.outputTokens += (u.output ?? 0);
     this.persist(b);
     const failed = message.stopReason === "error" || message.stopReason === "aborted";
     const totalInput = (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
@@ -1133,63 +1110,6 @@ export class PiHost {
       this.saveTurnTrace(b.conversation, turnRow);
     };
 
-    if (b.loaded.recipe.onSubmit) {
-      const supportsVision = catalogSupportsVision(b.loaded.model);
-      const verdict = await b.loaded.recipe.onSubmit(b.state, b.said, { supportsVision });
-      if (verdict.ok) {
-        b.finished = true;
-        this.persist(b);
-        this.trail(b, { turn: b.turns, thought: b.said, action: "submit", input: "", observation: "Submit gate passed." });
-        appendYieldEvent({
-          kind: "terminate",
-          timing: "after",
-          tone: "info",
-          label: "提交门禁通过",
-          text: "交付物通过确定性校验，结束会话。",
-        });
-        return undefined;
-      }
-      this.trail(b, { turn: b.turns, thought: b.said, action: "submit", input: "", observation: verdict.feedback, failed: true });
-      this.persist(b);
-      await this.reserveNext(b);
-      if (b.lastRound) {
-        appendYieldEvent({
-          kind: "limit-hit",
-          timing: "after",
-          tone: "error",
-          label: "预算或配额耗尽 · 停止催促",
-          text: b.capped ? "请求配额已耗尽，系统不再催促续跑。" : "会话预算已达上限，系统不再催促续跑。",
-        });
-        return undefined;
-      }
-      appendYieldEvent({
-        kind: "nudge",
-        timing: "after",
-        tone: "warn",
-        label: "提交门禁未通过 · 退回修正",
-        text: verdict.feedback,
-      });
-      const pending = this.readPendingMeta(b.conversation);
-      this.savePendingMeta(b.conversation, {
-        ...pending,
-        incomingNudge: { text: verdict.feedback, quietCount: b.quiet, maxQuiet: 2 },
-      });
-      void answer;
-      if (supportsVision && verdict.images?.length) {
-        return {
-          continue: [
-            { type: "text" as const, text: verdict.feedback },
-            ...verdict.images.map((img) => ({
-              type: "image" as const,
-              data: img.base64,
-              mimeType: img.mimeType,
-            })),
-          ],
-        };
-      }
-      return { continue: verdict.feedback };
-    }
-
     this.trail(b, { turn: b.turns, thought: b.said, action: "none", input: "", observation: "The reply called no tool." });
     if (++b.quiet >= 2) {
       this.persist(b);
@@ -1245,20 +1165,7 @@ export class PiHost {
     const outcome = outcomes.get(callId) ?? { observation: "Not run.", error: true };
     const terminate = b.finished || b.lastRound;
     const left = b.loaded.recipe.budget.turns - b.turns;
-    const meterLine = b.loaded.recipe.meter
-      ? formatSandboxMeter({
-          turn: b.turns,
-          maxTurns: b.loaded.recipe.budget.turns,
-          contextChars: b.contextChars,
-          contextWindowChars: PI_CONTEXT_WINDOW * 4,
-          inputTokens: b.inputTokens,
-          cachedTokens: b.cachedTokens,
-          outputTokens: b.outputTokens,
-          elapsedMs: Date.now() - b.startedAt,
-          wallMs: b.loaded.recipe.budget.wallMs,
-        })
-      : defaultBudgetLine(left);
-    const budgetLine = terminate ? "" : `\n\n${b.loaded.recipe.budgetLine?.(b.state, left) ?? meterLine}`;
+    const budgetLine = terminate ? "" : `\n\n${b.loaded.recipe.budgetLine?.(b.state, left) ?? defaultBudgetLine(left)}`;
     return { output: text(`${fitResult(outcome.observation, b.loaded.recipe.resultChars)}${budgetLine}`), ...(outcome.error ? { isError: true } : {}), ...(terminate ? { control: { terminate: true } } : {}) };
   }
 
@@ -1274,11 +1181,10 @@ export class PiHost {
     type TimedOutcome = { outcome: ToolOutcome; startedAt: string; durationMs: number; concurrent: boolean };
     const started = new Map<string, Promise<TimedOutcome>>();
     const run = async (call: { id: string; name: string }, args: unknown, concurrent: boolean): Promise<TimedOutcome> => {
-      b.loaded.onToolStart?.(call.name, args);
       const startedMs = Date.now();
       const startedAt = new Date(startedMs).toISOString();
       const outcome = await this.traces.tool(b, call.name, call.id, () => call.name === WEB_SEARCH ? this.search(b, args, signal)
-        : runTool(b.tools, b.loaded.recipe.policy, { name: call.name, input: args }, { state: b.state, signal, recipe: b.loaded.recipe.id, stage: (_n, work) => work() }));
+        : runTool(b.tools, b.loaded.recipe.policy, { name: call.name, input: args }, { state: b.state, signal, recipe: b.loaded.recipe.id }));
       return { outcome, startedAt, durationMs: Math.max(0, Date.now() - startedMs), concurrent };
     };
     for (const [index, call] of b.round.entries()) {
@@ -1306,9 +1212,8 @@ export class PiHost {
       else if (index >= limit) executed = { outcome: { observation: `Not run: at most ${limit} calls run per turn; call it again.`, error: true }, startedAt: new Date().toISOString(), durationMs: 0, concurrent: false };
       else if (started.has(call.id)) executed = await started.get(call.id)!;
       else executed = await run(call, args, false);
-      let outcome = executed.outcome;
-      if (outcome.asked) { b.asked = outcome.asked; outcome = { observation: "Waiting for the reader to confirm." }; }
-      if (b.asked || b.loaded.recipe.settled(b.state)) b.finished = true;
+      const outcome = executed.outcome;
+      if (b.loaded.recipe.settled(b.state)) b.finished = true;
       b.quiet = 0;
       const rawArgs = JSON.stringify(args ?? {});
       const maxObs = outcome.error ? 10_000 : 6_000;
@@ -1427,13 +1332,11 @@ export class PiHost {
           timing: "after",
           tone: b.finished ? "info" : "error",
           label: "系统终止控制 (terminate)",
-          text: b.asked
-            ? "等待用户确认，本轮后挂起会话"
-            : b.finished
-              ? "任务已结算，本轮后结束会话"
-              : b.capped
-                ? "触发请求配额熔断，强制终止"
-                : "触发轮次/时长/Token 预算上限，强制终止",
+          text: b.finished
+            ? "任务已结算，本轮后结束会话"
+            : b.capped
+              ? "触发请求配额熔断，强制终止"
+              : "触发轮次/时长/Token 预算上限，强制终止",
         });
       }
       turnRow.promptContextId = promptContextId;
@@ -1468,21 +1371,14 @@ export class PiHost {
     try {
       const deepseekKey = resolveProviders(this.env).providers.find((p) => p.protocol === "deepseek" && p.hasKey)?.apiKey || this.env.DEEPSEEK_API_KEY;
       if (!deepseekKey) throw new Error("search is not configured");
-      const ledger = b.loaded.ledger;
-      const provider = new DeepSeekWebProvider({
-        apiKey: deepseekKey,
-        signal,
-        record: (call) => recordAiUsage(this.env, aiUsageFromMetrics({ stage: call.stage, model: "search-fetch-api", ...(call.error ? { error: call.error } : {}) },
-          { at: new Date(Date.now() - call.durationMs).toISOString(), durationMs: call.durationMs, provider: "deepseek", kind: ledger.kind, searchCalls: call.searchCalls,
-            ...(ledger.ticker ? { ticker: ledger.ticker } : {}), ...(ledger.runId ? { runId: ledger.runId } : {}), ...(ledger.userHash ? { userHash: ledger.userHash } : {}), ...(ledger.conversationId ? { conversationId: ledger.conversationId } : {}) })),
-      });
+      const provider = createDeepSeekWebProvider(this.env, deepseekKey, b.loaded.ledger, signal);
       const data = await provider.search({ query, maxResults: 8, excludeDomains: [SEC_DOMAIN, ...native.nativeSearch!.excluded ?? []] });
       batch = { query, hits: data.results.map((h) => ({ title: h.title, url: h.url, snippet: h.snippet, publishedAt: h.publishedAt ?? null, score: h.score ?? null })), error: null };
     } catch (error) {
       batch = { query, hits: [], error: `Web search failed (${error instanceof Error ? error.message.slice(0, 120) : "error"}); use another query or existing sources.` };
     }
     signal.throwIfAborted();
-    return runTool(b.tools, b.loaded.recipe.policy, { name: native.name, input: batch }, { state: b.state, signal, recipe: b.loaded.recipe.id, stage: (_n, work) => work() });
+    return runTool(b.tools, b.loaded.recipe.policy, { name: native.name, input: batch }, { state: b.state, signal, recipe: b.loaded.recipe.id });
   }
 }
 

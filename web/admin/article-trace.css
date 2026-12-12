@@ -3,9 +3,6 @@
   display: flex;
   flex-direction: column;
   gap: 0.875rem;
-  margin-top: 1.5rem;
-  padding-top: 1.5rem;
-  border-top: 1px solid var(--border);
   min-width: 0;
 
   /* Trajectory palette tokens (Mira/Mist light) */
@@ -62,12 +59,6 @@ html.dark .at-panel {
   --tr-scroll-thumb: oklch(0.55 0.015 220 / 60%);
 }
 
-.at-panel[data-embedded="true"] {
-  margin-top: 0;
-  padding-top: 0;
-  border-top: 0;
-}
-
 .at-head {
   display: flex;
   flex-wrap: wrap;
@@ -82,13 +73,6 @@ html.dark .at-panel {
   align-items: baseline;
   gap: 0.45rem 0.75rem;
   min-width: 0;
-}
-
-.at-title-row h3 {
-  margin: 0;
-  font-size: 0.9375rem;
-  font-weight: 600;
-  color: var(--foreground);
 }
 
 .at-status-line {

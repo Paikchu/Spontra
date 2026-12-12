@@ -1,21 +1,18 @@
 import {
   listBusinessMapVersions,
-  readBusinessExplainer,
-  readBusinessExplainerResponse,
   readBusinessMapDirectory,
   readBusinessMapDirectoryVersion,
   readBusinessMapDocument,
   readBusinessTree,
   readBusinessTreeResponse,
-  type BusinessExplainer,
-  type BusinessExplainerResponse,
   type BusinessMapDirectory,
   type BusinessMapDocument,
   type BusinessMapVersionsResponse,
   type BusinessTree,
   type BusinessTreeResponse,
 } from "../../../agents/company/business/index.ts";
-import type { CapitalResponse, PublicCapitalStructure } from "../../../foundation/financials/capital-structure-contract.ts";
+import { readFiscalFocus, stampFlow, stampHistory } from "../../../agents/company/earnings/index.ts";
+import type { PublicCapitalStructure } from "../../../foundation/financials/capital-structure-contract.ts";
 import type { CompleteFlowPublication } from "../../../foundation/financials/complete-business-flow-contract.ts";
 import { readMapDerived } from "../../../foundation/financials/data/derived.ts";
 import { readCompletePublicationForTicker } from "../../../foundation/financials/data/publication.ts";
@@ -23,10 +20,9 @@ import { readCapitalStructure } from "../../../foundation/financials/runtime/cap
 import { checkCompleteFlow, newestPair } from "../../../foundation/financials/runtime/completeness.ts";
 import { readHistory } from "../../../foundation/financials/runtime/history.ts";
 import { readReportHistory } from "../../../foundation/financials/runtime/report-history.ts";
+import { publicFlowSchema } from "../../../foundation/financials/runtime/schema.ts";
 import { LAYERS, type Layer } from "../../../foundation/policy/features-contract.ts";
 import type { Locale } from "../../../lib/locale.ts";
-import { selectFlow } from "../../support/business-flow-model.ts";
-import { readFiscalFocus, stampFlow, stampHistory } from "../../support/fiscal-periods.ts";
 import type { InterfaceResult } from "../../types.ts";
 import { isFeatureHidden, requireTicker, resolveCompanyLayers, translateResource } from "../access.ts";
 
@@ -77,7 +73,7 @@ export async function getRawBusinessMapVersions(
   return listBusinessMapVersions(database, ticker);
 }
 
-export async function getRawBusinessFlow(
+async function getRawBusinessFlow(
   database: D1Database,
   rawTicker: string,
   locale: Locale | null,
@@ -95,14 +91,12 @@ export async function getRawBusinessFlow(
         outdated: false,
         lastAttemptAt: null,
         layers,
-        stageEnabled: false,
       },
       cachePolicy: "no-store",
     };
   }
   const payload = await readCompletePublicationForTicker(database, rawTicker);
   payload.layers = layers;
-  payload.stageEnabled = false;
   if (payload.flow) payload.reports = (await readMapDerived(database, payload.flow))?.reports ?? payload.flow;
   if (payload.flow) {
     const flow = await translateResource(database, locale, "flow", rawTicker, { flow: payload.flow, reports: payload.reports ?? null });
@@ -120,39 +114,7 @@ export async function getRawBusinessFlow(
   };
 }
 
-export async function getRawCapital(database: D1Database, rawTicker: string): Promise<InterfaceResult<CapitalResponse>> {
-  const ticker = requireTicker(rawTicker);
-  const layers = await resolveCompanyLayers(database, ticker);
-  if (!layers.map) {
-    throw Object.assign(new Error("ROUTE_NOT_FOUND"), { code: "ROUTE_NOT_FOUND" });
-  }
-  const publication = await readCompletePublicationForTicker(database, rawTicker);
-  const capital = publication.flow ? (await readMapDerived(database, publication.flow))?.capital ?? null : null;
-  const payload: CapitalResponse = { schemaVersion: "capital-response.v1", status: capital ? "ready" : "unavailable", capital };
-  return {
-    payload,
-    cachePolicy: capital ? "cacheable" : "no-store",
-  };
-}
-
-export async function getRawBusinessExplainer(
-  database: D1Database,
-  rawTicker: string,
-  locale: Locale | null,
-  resolvedLayers?: Record<Layer, boolean>,
-): Promise<InterfaceResult<BusinessExplainerResponse>> {
-  const ticker = requireTicker(rawTicker);
-  const layers = resolvedLayers ?? await resolveCompanyLayers(database, ticker);
-  const hidden = await isFeatureHidden(database, ticker, layers, "tree", rawTicker);
-  const payload = await readBusinessExplainerResponse(database, rawTicker, { hidden });
-  payload.explainer = await translateResource(database, locale, "explainer", rawTicker, payload.explainer);
-  return {
-    payload,
-    cachePolicy: payload.status === "ready" ? "cacheable" : "no-store",
-  };
-}
-
-export async function getRawBusinessTree(
+async function getRawBusinessTree(
   database: D1Database,
   rawTicker: string,
   locale: Locale | null,
@@ -191,17 +153,13 @@ export async function getPublicCompanyFlowAndBusiness(
   locale: Locale | null,
   resolvedLayers?: Record<Layer, boolean>,
 ): Promise<{
-  payload: CompleteFlowPublication & { explainer: BusinessExplainer | null; tree: BusinessTree | null };
+  payload: CompleteFlowPublication & { tree: BusinessTree | null };
   cacheable: boolean;
 }> {
   const layersResolved = resolvedLayers ?? await resolveCompanyLayers(database, requireTicker(ticker));
   const { payload: publication } = await getRawBusinessFlow(database, ticker, locale, layersResolved);
   const issuer = publicIssuer(publication.issuer);
   const layers = publicLayers(publication.layers);
-  const controls = {
-    ...(layers ? { layers } : {}),
-    ...(typeof publication.stageEnabled === "boolean" ? { stageEnabled: publication.stageEnabled } : {}),
-  };
 
   let normalizedFlow: CompleteFlowPublication;
   if (publication.status !== "ready") {
@@ -212,11 +170,15 @@ export async function getPublicCompanyFlowAndBusiness(
       reasons: publication.reasons,
       outdated: false,
       lastAttemptAt: publication.lastAttemptAt,
-      ...controls,
+      ...(layers ? { layers } : {}),
       ...(issuer ? { issuer } : {}),
     };
   } else {
-    const flow = newestPair(selectFlow(publication.flow ?? undefined, null, ticker));
+    const parsedFlow = publicFlowSchema.safeParse(publication.flow);
+    const selected = parsedFlow.success && parsedFlow.data.ticker === ticker && parsedFlow.data.quarters.length
+      ? parsedFlow.data
+      : { schemaVersion: "business-flow.v1" as const, ticker, fetchedAt: null, quarters: [] };
+    const flow = newestPair(selected);
     const check = checkCompleteFlow(flow);
     normalizedFlow = {
       schemaVersion: "complete-business-flow.v1",
@@ -226,39 +188,28 @@ export async function getPublicCompanyFlowAndBusiness(
       outdated: check.complete && publication.outdated === true,
       lastAttemptAt: publication.lastAttemptAt ?? null,
       history: check.complete ? readHistory(publication.history, ticker) : null,
-      ...controls,
+      ...(layers ? { layers } : {}),
       ...(check.complete && publication.reports ? { reports: readReportHistory(publication.reports, ticker) } : {}),
       ...(issuer ? { issuer } : {}),
     };
   }
 
-  let explainer: BusinessExplainer | null = null;
   let tree: BusinessTree | null = null;
   let supplementalFailed = false;
 
   if (normalizedFlow.layers?.tree !== false && normalizedFlow.layers?.map !== false) {
-    const [expResult, treeResult] = await Promise.allSettled([
-      getRawBusinessExplainer(database, ticker, locale, layersResolved),
-      getRawBusinessTree(database, ticker, locale, layersResolved),
-    ]);
-    if (expResult.status === "fulfilled") {
-      explainer = expResult.value.payload.status === "ready"
-        ? readBusinessExplainer(expResult.value.payload.explainer, ticker)
+    try {
+      const treeResult = await getRawBusinessTree(database, ticker, locale, layersResolved);
+      tree = treeResult.payload.status === "ready"
+        ? readBusinessTree(treeResult.payload.tree, ticker)
         : null;
-    } else {
-      supplementalFailed = true;
-    }
-    if (treeResult.status === "fulfilled") {
-      tree = treeResult.value.payload.status === "ready"
-        ? readBusinessTree(treeResult.value.payload.tree, ticker)
-        : null;
-    } else {
+    } catch {
       supplementalFailed = true;
     }
   }
 
   return {
-    payload: { ...normalizedFlow, explainer, tree },
+    payload: { ...normalizedFlow, tree },
     cacheable: normalizedFlow.status === "ready" && !supplementalFailed,
   };
 }

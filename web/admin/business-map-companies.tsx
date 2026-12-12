@@ -10,6 +10,7 @@ import type { BusinessMapCompanies, BusinessMapCompany, BusinessMapDirectory, Di
 import { FEATURES, LAYER_REQUIRES, LAYERS, type Feature, type Layer } from '@/src/foundation/policy/features-contract';
 import { layersAbove } from '@/src/foundation/policy/features-runtime';
 import { adminApi, AdminApiError } from './admin-api';
+import { getSessionStorage, INCOME_STATEMENT_LABELS, isAdminUnauthorized, usePolling } from './admin-utils';
 import { pendingRequestId, completeRequestId } from './financial-maintenance-state';
 import { financialDate } from './financial-update-history';
 import { CompanyLogo } from '@/web/shared/company-logo';
@@ -17,7 +18,6 @@ import { runElapsed, runView } from './run-progress';
 import { ValuationInputs } from './valuation-inputs';
 import { CompanyUsage } from './company-usage';
 import { CompanyReports } from './company-reports';
-import { useOnReturn, usePageActive } from './admin-page';
 import './business-map-companies.css';
 
 const stages: Record<string,string> = {identify:'识别公司',waiting_issuer:'等待同公司任务',collect:'采集及核验最新财报',history:'补充季度历史',audit:'检查披露完整性',complete:'任务结束'};
@@ -76,7 +76,6 @@ function groupIssues(codes:string[]):Array<{code:string;label:string;filings:str
   return [...groups.values()];
 }
 function issueText(code:string) { const parts=code.split(':'); if(parts[0]==='UNSUPPORTED_SOURCE_FACTS')return `${parts[1]} 项事实格式不受支持`; if(parts[0]==='CONFLICTING_FACT'&&parts[1])return `${parts[1]} 数值互相矛盾`; return errors[code] ?? (parts.length>1&&errors[parts.at(-1)!]?`${parts[0]}：${errors[parts.at(-1)!]}`:code); }
-function storage() { try { return window.sessionStorage; } catch { return undefined; } }
 
 export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTicker,onOpenCompany}:{onUnauthorized:()=>void;onAuthenticated:()=>void;companyTicker?:string;onOpenCompany?:(ticker:string)=>void}) {
   const [data,setData]=useState<BusinessMapCompanies|null>(null);
@@ -99,7 +98,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     void adminApi<BusinessMapCompanies>('business-map/companies',{signal:controller.signal}).then(result=>{
       // A read that started before a switch moved would flip it back; the next read picks the switch up.
       if(controller.signal.aborted||pending.current.size||pendingMap.current.size||switched.current!==started)return;setData(result);setLoadError('');callbacks.current.onAuthenticated();
-    }).catch(err=>{if(controller.signal.aborted)return;if(err instanceof AdminApiError&&err.status===401)callbacks.current.onUnauthorized();else setLoadError(err.message);});
+    }).catch(err=>{if(controller.signal.aborted)return;if(isAdminUnauthorized(err))callbacks.current.onUnauthorized();else setLoadError(err.message);});
     return ()=>controller.abort();
   },[refresh]);
   useEffect(()=>{
@@ -107,24 +106,22 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     const params=new URLSearchParams({filter:query?'all':scope,page:String(page)});if(query)params.set('q',query);
     void adminApi<BusinessMapDirectory>(`business-map/directory?${params}`,{signal:controller.signal}).then(result=>{
       if(controller.signal.aborted||pending.current.size||pendingMap.current.size||switched.current!==started)return;setDirectory(result);
-    }).catch(err=>{if(controller.signal.aborted)return;if(err instanceof AdminApiError&&err.status===401)callbacks.current.onUnauthorized();else setLoadError(err.message);});
+    }).catch(err=>{if(controller.signal.aborted)return;if(isAdminUnauthorized(err))callbacks.current.onUnauthorized();else setLoadError(err.message);});
     return ()=>controller.abort();
   },[query,scope,page,refresh]);
   // Every five seconds while a company is being prepared or a layer runs, every thirty otherwise: the list is a heavy read.
   const working=!!data?.companies.some(c=>(c.task&&active.has(c.task.status))||(c.collection&&['queued','running','retry'].includes(c.collection.status))||FEATURES.some(f=>c.features[f].run !== null));
-  const shown=usePageActive();
-  useEffect(()=>{const timer=setInterval(()=>{if(!document.hidden&&shown.current&&!lock.current&&!pending.current.size&&!pendingMap.current.size)setRefresh(n=>n+1);},working?5000:30000);return()=>clearInterval(timer);},[working,shown]);
-  useOnReturn(()=>{if(!lock.current&&!pending.current.size&&!pendingMap.current.size)setRefresh(n=>n+1);});
+  usePolling(()=>{if(!lock.current&&!pending.current.size&&!pendingMap.current.size)setRefresh(n=>n+1);},working?5000:30000);
   /** Layer 1 (`map`) on or off for a company, or its financial map prepared again (enabled undefined). */
   async function mutate(symbol:string,enabled?:boolean) {
     if(lock.current||pendingMap.current.has(symbol)||[...pending.current].some(k=>k.startsWith(`${symbol}:`)))return;
     if(enabled===false&&!window.confirm(`关闭 ${symbol} 的财务报表？财报、公司业务与估值评估也将关闭。`))return;
     lock.current=true;pendingMap.current.add(symbol);setBusy(symbol);setError('');setNotice('');
-    const key=`business-map:${symbol}:${enabled??'prepare'}`,requestId=pendingRequestId(key,storage());
+    const key=`business-map:${symbol}:${enabled??'prepare'}`,requestId=pendingRequestId(key,getSessionStorage());
     try {
       await adminApi(enabled===undefined?`financials/companies/${symbol}/actions`:`business-map/companies/${symbol}`,{
         method:'POST',headers:{'idempotency-key':requestId},body:JSON.stringify(enabled===undefined?{action:'extract',requestId}:{enabled,requestId})});
-      completeRequestId(key,storage());switched.current++;
+      completeRequestId(key,getSessionStorage());switched.current++;
       if(enabled!==undefined){
         setDirectory(d=>d&&{...d,rows:d.rows.map(r=>r.ticker!==symbol?r:{...r,layers:enabled?{...r.layers,map:true}:{...r.layers,map:false,...Object.fromEntries(FEATURES.map(f=>[f,false]))} as Record<Layer,boolean>})});
         setData(d=>d&&{...d,companies:d.companies.map(c=>c.ticker!==symbol?c:{...c,dataEnabled:enabled,...(enabled?{}:{features:Object.fromEntries(FEATURES.map(f=>[f,{...c.features[f],on:false}])) as BusinessMapCompany['features']})})});
@@ -132,9 +129,9 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
       setRefresh(n=>n+1);
       setNotice(enabled===false?`${symbol} 已关闭`:enabled===true?`${symbol} 已开启财务报表`:`${symbol} 重新准备已提交`);
     } catch(err) {
-      if(err instanceof AdminApiError&&err.status===401)callbacks.current.onUnauthorized();
+      if(isAdminUnauthorized(err))callbacks.current.onUnauthorized();
       else setError((err as Error).message);
-      if(err instanceof AdminApiError&&err.status>=400&&err.status<500)completeRequestId(key,storage());
+      if(err instanceof AdminApiError&&err.status>=400&&err.status<500)completeRequestId(key,getSessionStorage());
     } finally {lock.current=false;pendingMap.current.delete(symbol);setBusy('');}
   }
   /**
@@ -159,7 +156,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
         const affected:Layer[]=[feature,...(on?[]:layersAbove(feature))];
         return {...d,rows:d.rows.map(r=>r.ticker!==symbol?r:{...r,layers:{...r.layers,...Object.fromEntries(affected.map(layer=>[layer,old.layers[layer]]))}})};
       });
-      if(err instanceof AdminApiError&&err.status===401)callbacks.current.onUnauthorized();else setError((err as Error).message);
+      if(isAdminUnauthorized(err))callbacks.current.onUnauthorized();else setError((err as Error).message);
     }
     finally {pending.current.delete(key);setRefresh(n=>n+1);}
   }
@@ -175,14 +172,14 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     try {await adminApi('business-map/scheduled-analysis',{method:'POST',body:JSON.stringify(symbol?{on,ticker:symbol}:{on})});}
     catch(err){
       setData(d=>d&&{...d,...(!symbol?{scheduledAnalysis:before.scheduledAnalysis}:{}),companies:d.companies.map(c=>affected.has(c.ticker)?{...c,scheduledAnalysis:affected.get(c.ticker)!}:c)});
-      if(err instanceof AdminApiError&&err.status===401)callbacks.current.onUnauthorized();else setError((err as Error).message);
+      if(isAdminUnauthorized(err))callbacks.current.onUnauthorized();else setError((err as Error).message);
     }
     finally {pending.current.delete(key);setRefresh(n=>n+1);}
   }
   async function judge(symbol:string) {
     if(lock.current)return;lock.current=true;setBusy(symbol);setError('');setNotice('');
     try {await adminApi(`business-map/companies/${symbol}/presentation`,{method:'POST',body:'{}'});setRefresh(n=>n+1);setNotice(`${symbol} 重新判定已提交`);}
-    catch(err){if(err instanceof AdminApiError&&err.status===401)callbacks.current.onUnauthorized();else setError((err as Error).message);}
+    catch(err){if(isAdminUnauthorized(err))callbacks.current.onUnauthorized();else setError((err as Error).message);}
     finally {lock.current=false;setBusy('');}
   }
   const details=new Map(data?.companies.map(c=>[c.ticker,c])??[]);
@@ -193,7 +190,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
   const globalPaused=data?FEATURES.filter(f=>!data.generation[f]).length+(data.scheduledAnalysis?0:1):0;
   return <section className="bm-admin" aria-label="公司">
     {!companyTicker && <header className="ra-page-header bm-directory-toolbar shrink-0">
-      <label className="bm-admin-search"><span className="bm-admin-sr">搜索公司</span><span className="ra-search bm-admin-query"><Search size={18} strokeWidth={1.5}/><input aria-label="搜索公司" placeholder="代码或公司名" value={typed} onChange={e=>setTyped(e.target.value.toUpperCase())}/></span></label>
+      <label className="bm-admin-search"><span className="sr-only">搜索公司</span><span className="ra-search bm-admin-query"><Search size={18} strokeWidth={1.5}/><input aria-label="搜索公司" placeholder="代码或公司名" value={typed} onChange={e=>setTyped(e.target.value.toUpperCase())}/></span></label>
       <div className="bm-admin-filter">
         <div className="bm-admin-scope" role="group" aria-label="范围">
           <button aria-pressed={!query&&scope==='on'} disabled={!!query} onClick={()=>{setScope('on');setPage(1);}}>已开启</button>
@@ -208,7 +205,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     {createPortal(<div className="bm-toasts" aria-live="polite">{notice&&<p className="bm-toast" role="status">{notice}</p>}{(error||loadError)&&<p className="bm-toast" data-tone="error" role="alert">{error||loadError}</p>}</div>,document.body)}
     {!companyTicker&&data&&!data.automaticCollection&&<p className="bm-admin-warning">自动采集已暂停</p>}
     {!companyTicker&&data&&FEATURES.some(f=>!data.generation[f])&&<p className="bm-admin-warning">{FEATURES.filter(f=>!data.generation[f]).map(f=>FEATURE_LABEL[f]).join('、')}生成已全局暂停</p>}
-    <p className="bm-admin-sr" id="bm-switch-guide">财务报表为各公司的数据底座；开启财务报表后，财报、公司业务、估值评估可按公司分别独立开关；关闭财务报表会同时关闭该公司的其余功能。全局自动生成与定时分析开关位于顶部全局控制菜单。</p>
+    <p className="sr-only" id="bm-switch-guide">财务报表为各公司的数据底座；开启财务报表后，财报、公司业务、估值评估可按公司分别独立开关；关闭财务报表会同时关闭该公司的其余功能。全局自动生成与定时分析开关位于顶部全局控制菜单。</p>
     {!directory&&!loadError&&<div className="bm-admin-loading" role="status"><span>加载公司</span>{Array.from({length:6},(_,i)=><div key={i} aria-hidden="true"/>)}</div>}
     {companyTicker&&scopedRow&&scopedLayers&&<div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-center gap-4">
@@ -399,7 +396,6 @@ function applyLayers(layers:Record<Layer,boolean>,feature:Feature,on:boolean):Re
 }
 const coverage=(q:NonNullable<BusinessMapCompany['publication']['revenueCoverage']>[number])=>q.status==='verified'?`${q.segments} 个分部已核验${q.adjustments?` · ${q.adjustments} 项调节已对账`:''}`:q.status==='single_segment'?'单一报告部门':'仅合并收入 · 拆分待核验';
 const presentationSource:Record<string,string>={calculation:'申报计算链',statement:'报表行',profile:'模型判定（算术核验）',degraded:'未拆分（合计）'};
-const lineName:Record<string,string>={revenue:'营收',cost:'营业成本',gross:'毛利',research:'研发费用',sales:'销售费用',administration:'管理费用',operatingExpenses:'营业费用',operating:'营业利润',other:'营业外收支',pretax:'税前利润',tax:'所得税',net:'净利润'};
 const taskStatus:Record<string,string>={succeeded:'已完成',partial:'部分完成',failed:'失败',cancelled:'已停止'};
 
 /** A scan's progress as a labelled bar. */
@@ -494,7 +490,7 @@ function CompanyDetails({company:c,busy,onJudge,onUnauthorized}:{company:Busines
           {c.presentation?.source?<>
             <span className="ra-badge" data-status={c.presentation.source==='degraded'?'caution':'reviewed'}>{presentationSource[c.presentation.source]}</span>
             {c.presentation.afterTax.length>0&&<dl>{c.presentation.afterTax.map(a=><div key={a.name}><dt>{a.name}</dt><dd className="ra-mono">{Number(a.value).toLocaleString('en-US')}</dd></div>)}</dl>}
-            {c.presentation.basisChanges.length>0&&<p>重述项：{c.presentation.basisChanges.map(k=>lineName[k]??k).join('、')}</p>}
+            {c.presentation.basisChanges.length>0&&<p>重述项：{c.presentation.basisChanges.map(k=>INCOME_STATEMENT_LABELS[k as keyof typeof INCOME_STATEMENT_LABELS]??k).join('、')}</p>}
             {c.presentation.profile&&<p>模型判定：{c.presentation.profile.status==='verified'?'已核验':'未通过'} · {c.presentation.profile.attempts} 次{c.presentation.profile.issues.length>0&&<small>{c.presentation.profile.issues.slice(0,3).join('；')}</small>}</p>}
             {(c.presentation.source==='degraded'||c.presentation.profile)&&<button className="fm-button" disabled={busy} onClick={onJudge}>重新判定</button>}
           </>:<p className="bm-empty">暂无记录</p>}</div></section>

@@ -1,5 +1,3 @@
-import { createDoSandboxExecutor, type SandboxRpcStub } from "../../../ai/sandbox/index.ts";
-import { publicResearchBashRecipe } from "./bash-recipe.ts";
 import { researchSearch } from "../../../ai/web-search/research-search.ts";
 import { publicSourceRevision } from "./evidence.ts";
 import { z } from "zod";
@@ -73,7 +71,6 @@ type MachineReview = { approved: boolean; claimChecks: ResearchReview["claimChec
 type Stage = PublicResearchStage;
 export type PublicResearchSessionSpec = { run: PublicResearchRunSpec; stage: Stage; notes?: ResearchNotes[]; draft?: PublicResearchDraft; review?: MachineReview; previousReview?: MachineReview | null };
 type State = WebToolState & { raw: Record<string, Evidence>; sources: SourceSnapshot[]; notes: ResearchNotes | null; draft: PublicResearchDraft | null; review: MachineReview | null; submitted: boolean };
-export type PublicResearchState = State;
 const PROMPT_VERSION = "public-research.discovery.v2";
 const now = () => new Date().toISOString();
 const dayStamp = (s: string) => s.includes("T") ? s : `${s.slice(0, 10)}T00:00:00.000Z`;
@@ -213,44 +210,7 @@ export function createPublicResearchLoader(strategies: MarketResearchStrategies)
       }
     }
     const budget = strategy.webBudget?.(run) ?? { searches: 5, webReads: 10 };
-    if (env.AGENT_RUNTIME_MODE === "bash" && env.SANDBOX) {
-      const sandboxName = `public-research:${run.runId}:${spec.stage}`;
-      const stub = env.SANDBOX.get(env.SANDBOX.idFromName(sandboxName)) as unknown as SandboxRpcStub;
-      await stub.configureWebProxy(sandboxName, {
-        operationId: `${run.runId}:${spec.stage}`,
-        mode: "market",
-        asOf: run.asOf,
-        allowedDomains: run.allowedDomains,
-        maxSearches: budget.searches,
-        maxWebReads: budget.webReads,
-      });
-      const exec = createDoSandboxExecutor(stub);
-      const bashRecipe = publicResearchBashRecipe({
-        env,
-        spec,
-        strategy,
-        sources,
-        getExecutor: () => exec,
-      });
-      return {
-        recipe: bashRecipe as unknown as Recipe<PublicResearchSessionSpec, State, State>,
-        input: spec,
-        strictBudget: true,
-        providerId: run.providerId ?? effectiveProviderFor(env, run.type),
-        model: run.model,
-        effort: run.effort,
-        ledger: { kind: "public-research", runId: run.runId },
-        reserve: async () => {
-          const row = await env.DB!.prepare("UPDATE public_research_runs SET calls_reserved=calls_reserved+1,updated_at=? WHERE run_id=? AND state='running' AND calls_reserved<max_calls RETURNING calls_reserved").bind(now(), run.runId).first();
-          return !!row;
-        },
-      };
-    }
-    const web = research ? webTools<State>({ env, ticker: run.reportId, now: run.startedAt, periodEnd: run.asOf.slice(0, 10), budget, register: (state, p, publishedAt) => {
-      const id = p.passageId;
-      state.raw[id] = { id, uri: p.url, title: p.title, text: p.text, publishedAt: publishedAt ? dayStamp(publishedAt) : null, revision: "content-pending", locator: p.path.join(" / ") };
-      return id;
-    } }).filter(t => t.name === "search") : [];
+    const web = research ? webTools<State>({ env, ticker: run.reportId, now: run.startedAt, periodEnd: run.asOf.slice(0, 10), budget, register: (_state, p) => p.passageId }).filter(t => t.name === "search") : [];
     const tools = [
       ...web,
       tool({ name: "read_evidence", description: "Read frozen original evidence with pagination. Registered excerpts remain attached separately; original text can include counter-evidence outside that excerpt.", parameters: z.object({ id: z.string(), offset: z.number().int().min(0).default(0) }), execute: async ({ id, offset }, { state }) => {
@@ -324,7 +284,6 @@ export function createPublicResearchLoader(strategies: MarketResearchStrategies)
           if (!withinDomain(raw.uri, run.allowedDomains)) throw new Error("Source domain outside approved scope");
           if (raw.publishedAt && raw.publishedAt.slice(0, 10) !== a.publishedAt.slice(0, 10)) throw new Error("Publication date differs from retrieved source metadata");
           if (Date.parse(a.publishedAt) > Date.parse(run.asOf) || a.periodEnd > run.asOf.slice(0, 10)) throw new Error("Future evidence not permitted");
-          if (raw.revision === "content-pending") raw.revision = await publicSourceRevision(raw.text);
           const hash = await sha256(excerptText), id = `s${(await sha256(`${raw.uri}:${raw.revision}`)).slice(0, 24)}`;
           const source: SourceSnapshot = { id, canonicalId: raw.uri, uri: raw.uri, title: raw.title, locator: a.locator, excerpt: excerptText, contentHash: hash, revision: raw.revision, publishedAt: a.publishedAt, availableAt: a.publishedAt, collectedAt: now(), observationPeriod: { start: a.periodStart, end: a.periodEnd }, usage: "public", authorization: "Public primary disclosure; quoted for attributed research. No redistribution of licensed datasets." };
           const originalHash = await sha256(original);

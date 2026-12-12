@@ -58,8 +58,6 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
     "2) 是否包含可量化证伪条件（invalidationCondition）且未回避不利宏观及流动性反证（如高实际利率、通胀粘性、信用利差走阔、净流动性收缩、融资利差飙升或系统化去杠杆风险）；",
     "3) 对估值折现率、ERP、流动性溢价与永续增长上限的传导推导是否逻辑严密，stageSpec 是否通过校验。",
   ].join("\n"),
-  enrichmentDirective:
-    "补充最新美联储沟通纪要、财政部 TGA 发债与现金余额节奏、OFR 货币市场/对冲基金融资数据、Primary Dealer/Prime Book/BofA FMS/FINRA/NAAIM/TIC 持仓流向及通胀分解等公开一手来源，对比当前硬数据账本校验是否存在二阶拐点。",
   branchDirectives: [
     "Track 1 — 宏观硬数据与流动性管道：增长、通胀粘性、长期名义增长上限，以及美联储资产负债表（WALCL − TGA − ON RRP）、准备金、SOFR − IORB、货币基金与稳定币离岸流动性等硬数据账本分析。",
     "Track 2 — 利率曲线、信用利差、机构杠杆与跨境资金流：TIPS 实际利率、HY/IG OAS、隐含 ERP，以及 OFR 回购与 Form PF 杠杆、CFTC 期货仓位、VIX 期限结构/CTA/Vol-Control、Prime Book、BofA FMS、FINRA 融资余额、NAAIM、USD/JPY 套息与 TIC 跨境持仓，主动寻找与表面风险偏好相反的反证。",
@@ -89,13 +87,10 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
       parameters: z.object({
         pillar: z.enum(["all", "growth", "inflation", "rates", "credit", "fx_commodities", "policy", "liquidity", "positioning"]).optional(),
       }),
-      concurrencySafe: true,
-      async execute(args, ctx) {
+      async execute(args) {
         const sEnv = snapEnvOf(env);
-        const ledger = await ctx.stage("macro:read_ledger", async () =>
-          (await readFrozenMacroLedger(sEnv, snapshotIdFromRun(run)))
-          ?? (await buildAndFreezeMacroLedger(sEnv)),
-        );
+        const ledger = (await readFrozenMacroLedger(sEnv, snapshotIdFromRun(run)))
+          ?? (await buildAndFreezeMacroLedger(sEnv));
         const filter = args.pillar && args.pillar !== "all" ? args.pillar : null;
         return {
           snapshotId: ledger.snapshotId,
@@ -131,13 +126,10 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
       name: "read_macro_valuation_pack",
       description: "Read the MacroValuationPack anchored to the frozen ledger (discountAnchors, yieldCurve, growthAnchors, scenarioBridge, stressShocks).",
       parameters: z.object({}),
-      concurrencySafe: true,
-      async execute(_args, ctx) {
+      async execute() {
         const sEnv = snapEnvOf(env);
-        const ledger = await ctx.stage("macro:read_valuation_pack", async () =>
-          (await readFrozenMacroLedger(sEnv, snapshotIdFromRun(run)))
-          ?? (await buildAndFreezeMacroLedger(sEnv)),
-        );
+        const ledger = (await readFrozenMacroLedger(sEnv, snapshotIdFromRun(run)))
+          ?? (await buildAndFreezeMacroLedger(sEnv));
         return ledger.valuationPack;
       },
       observe(_args, pack) {
@@ -151,7 +143,6 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
       parameters: z.object({
         stageSpec: z.record(z.string(), z.unknown()),
       }),
-      concurrencySafe: true,
       async execute(args) {
         const sEnv = snapEnvOf(env);
         const [ledger, harness] = await Promise.all([

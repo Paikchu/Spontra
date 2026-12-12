@@ -1,5 +1,4 @@
-import { companyResearchExposureSchema, publicResearchDraftSchema, publicResearchTypeSchema } from "../../agents/market/shared/schema.ts";
-import { saveCompanyResearchExposure, freezeCompanyResearch, bindCompanyExposureFromTag } from "../../agents/market/shared/context.ts";
+import { publicResearchTypeSchema } from "../../agents/market/shared/schema.ts";
 import { z } from "zod";
 import type { AnalysisEnv } from "../../operations.ts";
 import { authenticateAdmin } from "../../api/admin/auth.ts";
@@ -9,15 +8,13 @@ import { isValidModelId, knownModelChoices, resolveProviders } from "../../ai/pr
 import { listEndpoints } from "../../ai/pi/endpoints.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import { withRuns } from "../../ai/durable-runs/binding.ts";
-import { publicResearchRunSchema, freezePublicResearchInput, type MarketResearchStrategies, type PublicResearchRunSpec } from "../../agents/market/shared/engine.ts";
+import { publicResearchRunSchema, freezePublicResearchInput, type MarketResearchStrategies } from "../../agents/market/shared/engine.ts";
 import { MACRO_RESEARCH_STRATEGY } from "../../agents/market/macro/index.ts";
 import { INDUSTRY_RESEARCH_STRATEGY } from "../../agents/market/industry/index.ts";
-import { readPublicResearch, readPublicResearchDraft, reviewPublicResearch, publishPublicResearch, withdrawPublicResearch, restorePublicResearch, listPublicResearch, invalidatePublicResearchEvent, revisePublicResearchDraft, completeStoppedIndustryDraft } from "../../agents/market/shared/store.ts";
-import { publicResearchCheckpoint, publicResearchStageSchema, readPublicResearchCheckpoint } from "../../agents/market/shared/checkpoint.ts";
-import type { StoredPiSession } from "../../ai/pi/host.ts";
+import { readPublicResearch, readPublicResearchDraft, reviewPublicResearch, publishPublicResearch, withdrawPublicResearch, restorePublicResearch, listPublicResearch } from "../../agents/market/shared/store.ts";
 
 type RunRow={run_id:string;report_id:string;input_fingerprint:string;state:string;params_json:string;result_version:string|null;error:string|null;calls_reserved:number;max_calls:number;max_tokens:number;created_at:string;updated_at:string};
-type Binding={create(options:{id:string;params:unknown}):Promise<unknown>;get(id:string):Promise<{status():Promise<unknown>;report():Promise<unknown>;terminate():Promise<void>}>;readPublicResearchSession(id:string,stage:string):Promise<{runId:string;status:"terminated";session:StoredPiSession}|null>};
+type Binding={create(options:{id:string;params:unknown}):Promise<unknown>;get(id:string):Promise<{status():Promise<unknown>;report():Promise<unknown>;terminate():Promise<void>}>};
 const binding=(env:AnalysisEnv)=>(withRuns(env) as AnalysisEnv & {PUBLIC_RESEARCH_WORKFLOW?:Binding}).PUBLIC_RESEARCH_WORKFLOW;
 const reviewSchema=z.object({mode:z.enum(["human","automatic"]).default("human"),reviewer:z.string().min(3),reviewedAt:z.string().datetime({offset:true}),authorRunId:z.string(),claimChecks:z.array(z.object({claimId:z.string(),supported:z.boolean(),notes:z.string().min(1)})),conclusion:z.enum(["approved","rejected"]),notes:z.string().min(1)});
 const stable=(v:unknown):string=>JSON.stringify(v,(_k,x)=>x&&typeof x==="object"&&!Array.isArray(x)?Object.fromEntries(Object.entries(x).sort(([a],[b])=>a.localeCompare(b))):x);
@@ -33,19 +30,6 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
   if(!env.DB)return json({error:"Research database unavailable"},503);
   const path=new URL(request.url).pathname.replace(/\/$/,""),db=env.DB;
   try{
-    if(path==="/admin/public-research/exposures/from-tag"&&request.method==="POST"){
-      const input=z.object({exposureId:z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),baseVersion:z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),tagId:z.string().regex(/^t[a-f0-9]{24}$/)}).strict().parse(await request.json());
-      return json(await bindCompanyExposureFromTag(env,input));
-    }
-    if(path==="/admin/public-research/exposures"&&request.method==="POST"){
-      const exposure=companyResearchExposureSchema.parse(await request.json());
-      if(exposure.tagBinding)return json({error:"Use exposures/from-tag to bind existing server-verified tag evidence"},400);
-      if(await sha256(exposure.source.excerpt)!==exposure.source.contentHash)return json({error:"Exposure source hash mismatch"},400);
-      if(Date.parse(exposure.source.availableAt)>Date.now())return json({error:"Future exposure source"},400);
-      await saveCompanyResearchExposure(env,exposure);return json({saved:true,id:exposure.id,version:exposure.version});
-    }
-    const company=/^\/admin\/public-research\/companies\/([A-Z0-9.-]{1,12})\/context$/.exec(path);
-    if(company&&request.method==="GET")return json(await freezeCompanyResearch(env,company[1]!,new URL(request.url).searchParams.get("asOf")??new Date().toISOString()));
     if(path==="/admin/public-research/runs"&&request.method==="POST"){
       const rawBody = await request.json() as Record<string, unknown>;
       const runType = rawBody?.type === "macro" || rawBody?.type === "industry" ? rawBody.type : "industry";
@@ -93,29 +77,6 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
       const reportType=type.success?type.data:null;
       return json((await db.prepare("SELECT run_id,report_id,json_extract(params_json,'$.type') AS report_type,json_extract(params_json,'$.scope.industryId') AS industry_id,state,result_version,error,calls_reserved,max_calls,max_tokens,created_at,updated_at FROM public_research_runs WHERE (? IS NULL OR json_extract(params_json,'$.type')=?) ORDER BY created_at DESC LIMIT ?").bind(reportType,reportType,limit).all()).results);
     }
-    const checkpointMatch=/^\/admin\/public-research\/runs\/([^/]+)\/checkpoints\/([^/]+)$/.exec(path);
-    if(checkpointMatch){
-      if(request.method!=="GET")return json({error:"Method not allowed"},405);
-      const runId=z.string().regex(/^public-[a-f0-9]{40}$/).parse(checkpointMatch[1]),stage=publicResearchStageSchema.parse(checkpointMatch[2]);
-      const row=await db.prepare("SELECT * FROM public_research_runs WHERE run_id=?").bind(runId).first<RunRow>();
-      if(!row)return json({error:"Run not found"},404);
-      const identity={runId,reportId:row.report_id,inputFingerprint:row.input_fingerprint};
-      const archived=await readPublicResearchCheckpoint(env,identity,stage);
-      const metadata={runId,state:row.state,resultVersion:row.result_version,callsReserved:row.calls_reserved,stage,published:false,reviewStatus:"unreviewed",warning:"Storage checkpoint only; it is not an independently approved or published report."};
-      if(archived)return json({...metadata,source:"stage-archive",...archived});
-      // The legacy path must never poll/settle/resume a task to recover its saved state.
-      if(row.state!=="stopped")return json({error:"No archived checkpoint; legacy export requires a stopped run"},409);
-      const runner=binding(env);if(!runner)return json({error:"Durable research storage unavailable"},503);
-      const stored=await runner.readPublicResearchSession(runId,stage);
-      if(!stored)return json({error:"Research stage checkpoint not found"},404);
-      if(stored.runId!==runId||stored.status!=="terminated"||stored.session.active||stored.session.kind!=="public-research"||stored.session.operationId!==`${runId}:${stage}`)throw new Error("Stopped research storage identity mismatch");
-      const spec=stored.session.spec as {run:PublicResearchRunSpec;stage:string;notes?:unknown[];draft?:unknown;review?:unknown};
-      if(spec.stage!==stage||spec.run.runId!==runId||spec.run.reportId!==row.report_id||spec.run.inputFingerprint!==row.input_fingerprint)throw new Error("Research session specification does not match admitted run");
-      const state=stored.session.state as Parameters<typeof publicResearchCheckpoint>[2];
-      const checkpoint=publicResearchCheckpoint(spec.run,stage,state,spec);
-      const {operationId,kind,active,startedAt,turns,spent,capped,finished}=stored.session,session={operationId,kind,active,startedAt,turns,spent,capped,finished};
-      return json({...metadata,source:"stopped-session-storage",runnerStatus:stored.status,session,contentHash:await sha256(JSON.stringify(checkpoint)),checkpoint});
-    }
     const runMatch=/^\/admin\/public-research\/runs\/([a-zA-Z0-9._:-]+)(?:\/(stop))?$/.exec(path);
     if(runMatch){
       const row=await db.prepare("SELECT * FROM public_research_runs WHERE run_id=?").bind(runMatch[1]).first<RunRow>();if(!row)return json({error:"Run not found"},404);
@@ -141,7 +102,7 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
       const allVersions=params.get("history")==="all";
       return json(await listPublicResearch(env,{...(type.success?{type:type.data}:{}),...(allVersions?{allVersions:true}:{})}));
     }
-    const report=/^\/admin\/public-research\/reports\/([a-zA-Z0-9._:-]+)(?:\/(review|publish|withdraw|restore|invalidate|revise|operator-complete))?$/.exec(path);
+    const report=/^\/admin\/public-research\/reports\/([a-zA-Z0-9._:-]+)(?:\/(review|publish|withdraw|restore))?$/.exec(path);
     if(!report)return json({error:"Not found"},404);
     const id=report[1]!,action=report[2];
     if(!action&&request.method==="GET"){
@@ -149,18 +110,6 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
       return json(version?{draft:await readPublicResearchDraft(env,id,version),published:await readPublicResearch(env,id,{version})}:await readPublicResearch(env,id));
     }
     if(request.method!=="POST")return json({error:"Method not allowed"},405);
-    if(action==="operator-complete"){
-      const completion=z.object({sourceRunId:z.string().regex(/^public-[a-f0-9]{40}$/),checkpointHash:z.string().regex(/^[a-f0-9]{64}$/),failedRunId:z.string().regex(/^public-[a-f0-9]{40}$/),draft:publicResearchDraftSchema,reason:z.string().trim().min(1).max(8000),operator:z.string().trim().min(1).max(200),sourceChecks:z.array(z.object({sourceId:z.string().min(1),notes:z.string().trim().min(1).max(4000)}))}).strict().parse(await request.json());
-      return json(await completeStoppedIndustryDraft(env,id,completion));
-    }
-    if(action==="revise"){
-      const revision=z.object({baseVersion:z.string().regex(/^[a-f0-9]{64}$/),draft:publicResearchDraftSchema,reason:z.string().trim().min(1).max(8000),operator:z.string().trim().min(1).max(200),sourceChecks:z.array(z.object({sourceId:z.string().min(1),notes:z.string().trim().min(1).max(4000)}))}).strict().parse(await request.json());
-      return json(await revisePublicResearchDraft(env,id,revision));
-    }
-    if(action==="invalidate"){
-      const event=z.object({version:z.string().regex(/^[a-f0-9]{64}$/),claimIds:z.array(z.string().min(1).max(128)).min(1).max(200),eventId:z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/),reason:z.string().min(1).max(4000),sourceUrl:z.string().url().refine(value=>["https:","http:"].includes(new URL(value).protocol)),occurredAt:z.string().datetime({offset:true})}).strict().parse(await request.json());
-      return json(await invalidatePublicResearchEvent(env,id,event));
-    }
     const body=z.object({version:z.string().regex(/^[a-f0-9]{64}$/),review:reviewSchema.optional(),expectedCurrentVersion:z.string().nullable().optional(),reason:z.string().min(1).optional()}).parse(await request.json());
     if(action==="review"){
       if(!body.review)return json({error:"Explicit independent claim-by-claim review required"},400);

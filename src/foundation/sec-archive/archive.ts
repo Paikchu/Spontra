@@ -1,7 +1,6 @@
 import { archiveFilingDisclosures, readArchivedDocument } from "../financials/data/disclosure-audit.ts";
 import { withFilingStructure } from "../financials/data/presentation.ts";
-import type { DocumentSource } from "../financials/data/parser.ts";
-import { canonicalSecHtml, type SecReader } from "../financials/data/provider.ts";
+import type { SecReader } from "../financials/data/provider.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { D1CacheStore } from "../storage/sec-cache.ts";
 import type { DiscoveryState } from "./discovery-state.ts";
@@ -10,37 +9,7 @@ import { edgarDocumentReader, type GatewayOptions } from "./gateway.ts";
 /** What the archive needs: the pointers in D1 and the documents in R2. */
 export type ArchiveEnv = { DB: D1Database; SEC_FILINGS: AnalysisEnv["SEC_FILINGS"]; SEC_USER_AGENT: string };
 
-export type ArchivedDocument = {
-  url: string;
-  filename: string;
-  type: string;
-  role: "primary" | "exhibit";
-  html: string;
-};
-type ArchivedFiling = { ticker: string; accession: string; form: string; filedAt: string; reportDate: string; complete: boolean; documents: ArchivedDocument[] };
-
 const fileOf = (url: string) => decodeURIComponent(url.slice(url.lastIndexOf("/") + 1));
-export async function archiveHolds(env: ArchiveEnv, ticker: string, accession: string, primaryUrl?: string): Promise<boolean> {
-  const { getFilingMaterial } = await import("../filing-material");
-  const material = await getFilingMaterial(env, ticker, accession);
-  return material?.status === "ready" && (!primaryUrl || material.filing.documentUrl === primaryUrl);
-}
-
-export async function archivedFiling(env: ArchiveEnv, ticker: string, accession: string, primaryUrl?: string): Promise<ArchivedFiling | null> {
-  const { getFilingMaterial, readMaterialSnapshot } = await import("../filing-material");
-  const material = await getFilingMaterial(env, ticker, accession);
-  if (material?.status !== "ready") return null;
-  const snapshot = await readMaterialSnapshot(env, material.ref);
-  const body = primaryUrl ?? snapshot.filing.documentUrl;
-  const documents: ArchivedDocument[] = [];
-  for (const source of snapshot.documents.filter(source => source.contentType === "text/html")) {
-    const raw = await env.SEC_FILINGS.get(source.rawKey);
-    if (!raw) throw new Error(`MATERIAL_SOURCE_MISSING:${source.filename}`);
-    documents.push({ url: source.url, filename: source.filename, role: source.url === body ? "primary" : "exhibit", type: source.type, html: canonicalSecHtml(await raw.text()) });
-  }
-  documents.sort((a, b) => Number(a.role === "exhibit") - Number(b.role === "exhibit") || a.url.localeCompare(b.url));
-  return { ticker, accession, form: snapshot.filing.form, filedAt: snapshot.filing.filedAt, reportDate: snapshot.filing.reportDate, complete: true, documents };
-}
 
 export { readArchivedDocument };
 
@@ -88,9 +57,4 @@ export function archivingReader(env: ArchiveEnv, ticker: string, causeId: string
     throw new Error("FILING_MATERIAL_PENDING");
   };
   return withFilingStructure(reader, env.DB);
-}
-
-/** Stores a filing's documents the reader downloaded, as the collector does for the filings it parses. */
-export async function archiveDocuments(reader: SecReader, source: Omit<DocumentSource, "url">, documents: Array<{ url: string; html: string }>, metadata: { form?: string; reportDate?: string }): Promise<void> {
-  for (const document of documents) await reader.archive?.({ ...source, url: document.url }, document.html, metadata);
 }

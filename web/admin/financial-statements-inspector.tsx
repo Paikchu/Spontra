@@ -4,7 +4,8 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowDown2 as ChevronDown, FileText, Refresh as LoaderCircle, Maximize2, Search, Xmark as X } from "reicon-react";
 import type { DisclosureAuditSummary } from "@/src/foundation/financials/disclosure-audit-contract";
 import type { FinancialStatements, StatementCell, StatementTable } from "@/src/foundation/financials/runtime/financial-statements";
-import { adminApi, AdminApiError } from "./admin-api";
+import { adminApi } from "./admin-api";
+import { isAdminUnauthorized } from "./admin-utils";
 import { classifyStatementCategory, STATEMENT_CATEGORY_LABELS, statementColumnLayout, statementUnitCaption, translateStatementLabel, type StatementCategory } from "./financial-statement-presentation";
 import "./financial-statements.css";
 
@@ -92,7 +93,7 @@ export function FinancialStatementsInspector({ ticker, documents, onUnauthorized
       setResource({ key: documentKey, data: result });
     }).catch((failure: unknown) => {
       if (controller.signal.aborted) return;
-      if (failure instanceof AdminApiError && failure.status === 401) unauthorized.current();
+      if (isAdminUnauthorized(failure)) unauthorized.current();
       else setError(true);
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -194,8 +195,8 @@ export function FinancialStatementsInspector({ ticker, documents, onUnauthorized
   }
 
   return <section className="fs-workspace" aria-label="财务报表">
-    {!!filings.length && <div className="fs-report-control"><label htmlFor={`${titleId}-report`}>财报期间</label><Select value={documentId ?? ""} onValueChange={setSelected}><SelectTrigger id={`${titleId}-report`} aria-label="财报期间" className="w-56 max-w-full"><SelectValue /></SelectTrigger><SelectContent>{filings.map(filing => <SelectItem key={filing.documentId} value={filing.documentId}>{filing.source.reportDate} · {formLabel(filing.source.form)}</SelectItem>)}</SelectContent></Select>{loading && data && <span className="fs-refreshing" role="status"><LoaderCircle size={18} strokeWidth={1.5} className="fs-spin" />更新中</span>}</div>}
-    {loading && documentId && !data ? <div className="fs-empty" role="status"><LoaderCircle className="fs-spin" size={18} strokeWidth={1.5} /><h3>加载中</h3></div> : !filings.length ? <div className="fs-empty"><FileText size={18} strokeWidth={1.5} /><h3>无报表</h3>{onRequestUpdate && <button type="button" className="fs-button fs-primary" onClick={onRequestUpdate}>获取财报数据</button>}</div> : !error && data && !table ? <div className="fs-empty"><FileText size={18} strokeWidth={1.5} /><h3>本期无报表</h3><button type="button" className="fs-button" onClick={onRequestUpdate ?? (() => setRetry(value => value + 1))}>{onRequestUpdate ? "更新数据" : "重新读取"}</button></div> : null}
+    {!!filings.length && <div className="fs-report-control"><label htmlFor={`${titleId}-report`}>财报期间</label><Select value={documentId ?? ""} onValueChange={setSelected}><SelectTrigger id={`${titleId}-report`} aria-label="财报期间" className="w-56 max-w-full"><SelectValue /></SelectTrigger><SelectContent>{filings.map(filing => <SelectItem key={filing.documentId} value={filing.documentId}>{filing.source.reportDate} · {formLabel(filing.source.form)}</SelectItem>)}</SelectContent></Select>{loading && data && <span className="fs-refreshing" role="status"><LoaderCircle size={18} strokeWidth={1.5} className="ra-spin" />更新中</span>}</div>}
+    {loading && documentId && !data ? <div className="fs-empty" role="status"><LoaderCircle className="ra-spin" size={18} strokeWidth={1.5} /><h3>加载中</h3></div> : !filings.length ? <div className="fs-empty"><FileText size={18} strokeWidth={1.5} /><h3>无报表</h3>{onRequestUpdate && <button type="button" className="fs-button fs-primary" onClick={onRequestUpdate}>获取财报数据</button>}</div> : !error && data && !table ? <div className="fs-empty"><FileText size={18} strokeWidth={1.5} /><h3>本期无报表</h3><button type="button" className="fs-button" onClick={onRequestUpdate ?? (() => setRetry(value => value + 1))}>{onRequestUpdate ? "更新数据" : "重新读取"}</button></div> : null}
     {error && documentId && <div className="fs-error" role="alert"><span>{data ? "刷新失败" : "加载失败"}</span><button type="button" className="fs-button" onClick={() => setRetry(value => value + 1)}>重新读取</button></div>}
     {table && <><nav className="fs-tabs" aria-label="报表类别">{categories.map(kind => <button type="button" key={kind} aria-pressed={kind === category} onClick={() => chooseCategory(kind)}>{STATEMENT_CATEGORY_LABELS[kind]}</button>)}</nav>
       {categoryTables.length > 1 && <div className="fs-table-picker"><label htmlFor={`${titleId}-table`}>{category && STATEMENT_CATEGORY_LABELS[category]}</label><Select value={tableId} onValueChange={chooseTable}><SelectTrigger id={`${titleId}-table`} aria-label="报表" className="w-72 max-w-full"><SelectValue /></SelectTrigger><SelectContent>{categoryTables.map((candidate, index) => <SelectItem key={candidate.id} value={candidate.id}>{translateStatementLabel(candidate.section)}{categoryTables.filter(other => other.section === candidate.section).length > 1 ? ` · 表 ${index + 1}` : ""}</SelectItem>)}</SelectContent></Select></div>}

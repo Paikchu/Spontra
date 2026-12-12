@@ -1,17 +1,17 @@
-import { INDUSTRY_CATEGORIES, type IndustryCategory, type BusinessLink, type BusinessLinkReview, type BusinessLinksView, type BusinessLinkStatus, type BusinessEvidence } from "../classification-contract.ts";
+import { INDUSTRY_CATEGORIES, type IndustryCategory, type BusinessLink, type BusinessLinkReview, type BusinessLinkStatus, type BusinessEvidence } from "../classification-contract.ts";
 import type { MaterialRef } from "../../../../foundation/filing-material/contract.ts";
-import { checkLinks, BUSINESS_CLASSIFICATION_VERSION, readReviews, settleLinks, businessSourceKey, type LinkDraft, type LinkFlowNode, type LinkReview, type SettledLink } from "../classification-runtime.ts";
+import { businessSourceKey, checkLinks, BUSINESS_CLASSIFICATION_VERSION, readReviews, settleLinks, type LinkDraft, type LinkFlowNode, type LinkReview, type SettledLink } from "../classification-runtime.ts";
 import { contentHash } from "../../../../lib/content-hash.ts";
 import { effectiveProviderFor, modelFor, reasoningFor } from "../../../../ai/config.ts";
 import { issuerNames } from "../tree-runtime.ts";
 import { companyName } from "../../../../lib/catalog/issuer-directory.ts";
 import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../../operations.ts";
-import { emit, outboxStatement } from "../../../../pipeline/outbox.ts";
+import { outboxStatement } from "../../../../pipeline/outbox.ts";
 import { listFilingMaterials, readMaterialSnapshot } from "../../../../foundation/filing-material";
 import { readFilingMarkdown, searchFilingMarkdown } from "../../../../foundation/filing-material/read.ts";
 import { readBusinessSources } from "./sources.ts";
-export { readBusinessSources } from "./sources.ts";
+export { readBusinessSources };
 export { BUSINESS_CLASSIFICATION_VERSION } from "../classification-runtime.ts";
 
 const REGION = /americas|europe|emea|asia|pacific|china|japan|international|domestic|united\s?states|north\s?america|latin\s?america|geograph|region/i;
@@ -136,36 +136,4 @@ export async function readLinks(db: D1Database, filter: { ticker?: string; categ
   if (filter.ticker) { where.push("ticker = ?"); binds.push(filter.ticker); }
   if (filter.category) { where.push("industry_category = ? AND status IN ('verified','confirmed')"); binds.push(filter.category); }
   return (await db.prepare(`SELECT * FROM business_classifications WHERE ${where.join(" AND ")} ORDER BY ticker, business_key`).bind(...binds).all<LinkRow>()).results.map(linkOf);
-}
-
-export async function readLinksView(env: AnalysisEnv, ticker?: string): Promise<BusinessLinksView> {
-  const links = await readLinks(env.DB!, { ticker });
-  const evidence = new Map((await readBusinessSources(env, links.flatMap(link => link.sources))).map(source => [source.id, source]));
-  return { links: links.map(link => ({ ...link, evidence: link.sources.map(source => evidence.get(businessSourceKey(source))!) })), categories: INDUSTRY_CATEGORIES };
-}
-
-/**
- * An admin's optional override: set a category (the link becomes `confirmed` and later runs keep it), or hand the
- * link back to the automatic result its last review gave.
- */
-export async function overrideLink(db: D1Database, ticker: string, businessKey: string, decision: { industryCategory: string | null } | { automatic: true }): Promise<boolean> {
-  const at = new Date().toISOString();
-  if ("automatic" in decision) {
-    const row = await db.prepare("SELECT review FROM business_classifications WHERE ticker = ? AND business_key = ?").bind(ticker, businessKey).first<{ review: string | null }>();
-    if (!row) return false;
-    const review = row.review ? JSON.parse(row.review) as BusinessLinkReview : null;
-    const agreed = !!review?.reviewedPresent && review.proposed === review.reviewed;
-    await db.prepare("UPDATE business_classifications SET status = ?, industry_category = ?, updated_at = ? WHERE ticker = ? AND business_key = ?")
-      .bind(agreed ? "verified" : "disputed", agreed ? review!.proposed : null, at, ticker, businessKey).run();
-    return true;
-  }
-  if (decision.industryCategory !== null && !Object.hasOwn(INDUSTRY_CATEGORIES, decision.industryCategory)) return false;
-  const result = await db.prepare("UPDATE business_classifications SET status = 'confirmed', industry_category = ?, updated_at = ? WHERE ticker = ? AND business_key = ?")
-    .bind(decision.industryCategory, at, ticker, businessKey).run();
-  return (result.meta?.changes ?? 0) > 0;
-}
-
-export async function requestLinks(env: AnalysisEnv, ticker: string): Promise<void> {
-  await env.DB!.prepare("DELETE FROM sec_cache WHERE cache_key = ?").bind(linksCacheKey(ticker)).run();
-  await emit(env, [{ type: "business.classification.requested", ticker }]);
 }

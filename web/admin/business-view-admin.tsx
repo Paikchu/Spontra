@@ -21,7 +21,6 @@ const TranslationsPanel = lazy(() => import("./translations").then(m => ({ defau
 const AppStream = lazy(() => import("./stream-stage").then(m => ({ default: m.AppStream })));
 const AppStatements = lazy(() => import("./statements-stage").then(m => ({ default: m.AppStatements })));
 const AppBusiness = lazy(() => import("./business-stage").then(m => ({ default: m.AppBusiness })));
-const AppEvents = lazy(() => import("./stream-stage").then(m => ({ default: m.AppEvents })));
 const FinancialMaintenance = lazy(() => import("./financial-maintenance").then(m => ({ default: m.FinancialMaintenance })));
 const CompanyReports = lazy(() => import("./company-reports").then(m => ({ default: m.CompanyReports })));
 const BusinessSegments = lazy(() => import("./business-segments").then(m => ({ default: m.BusinessSegments })));
@@ -36,7 +35,6 @@ export type Section =
   | "valuation"
   | "stream"
   | "business"
-  | "events"
   | "company"
   | "l1"
   | "directory"
@@ -50,7 +48,6 @@ const PAGES: Record<Section, Page> = {
   valuation: { path: "/admin/valuation", title: "估值" },
   stream: { path: "/admin/stream", title: "动态" },
   business: { path: "/admin/business", title: "业务地图" },
-  events: { path: "/admin/events", title: "事件流" },
   company: { path: "/admin/company", title: "公司设置" },
   l1: { path: "/admin/l1", title: "原始文件" },
   directory: { path: "/admin/directory", title: "数据与生成", global: true },
@@ -61,7 +58,6 @@ export const THEME_KEY = "businessview-admin-theme";
 const SIDEBAR_KEY = "businessview-admin-sidebar";
 const RECENT_TICKERS_KEY = "businessview-admin-recent-tickers";
 const legacy: Record<string, Section> = {
-  "/admin/capital-flow": "macro",
   "/admin/business-map": "company",
   "/admin/whitelist": "directory",
   "/admin/companies": "company",
@@ -71,6 +67,7 @@ const legacy: Record<string, Section> = {
   "/admin/findings": "valuation",
   "/admin/financials": "stream",
   "/admin/benchmark": "stream",
+  "/admin/events": "stream",
 };
 
 function loadRecentTickers(): string[] {
@@ -122,7 +119,7 @@ export function BusinessViewAdmin() {
     try { return localStorage.getItem(SIDEBAR_KEY) !== "collapsed"; } catch { return true; }
   });
   const { section, ticker, search } = address, page = PAGES[section];
-  const { inbox, read } = useInbox(true);
+  const { inbox, read } = useInbox();
   useEffect(() => {
     const loadAddress = () => {
       const next = fromLocation();
@@ -202,7 +199,6 @@ export function BusinessViewAdmin() {
         <AdminDisclosure label="财报发布管理"><CompanyReports ticker={ticker} {...auth} onMutated={bumpStage}/></AdminDisclosure>
       </AppStream>
       : section === "business" ? <AppBusiness ticker={ticker} refreshKey={stageRefresh} onUnauthorized={onUnauthorized}><BusinessSegments {...auth} onMutated={bumpStage} companyTicker={ticker}/></AppBusiness>
-      : section === "events" ? <AppEvents ticker={ticker} onOpenStream={() => go("stream")}/>
       : section === "company" ? <BusinessMapCompanies {...auth} companyTicker={ticker}/>
       : section === "l1" ? <FilingMaterials {...auth} title={page.title} ticker={ticker} accession={params.get("accession") ?? ""} source={params.get("source") ?? undefined}/>
       : section === "directory" ? <BusinessMapCompanies {...auth} onOpenCompany={symbol => go("company", symbol)}/>

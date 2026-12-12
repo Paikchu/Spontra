@@ -1,4 +1,3 @@
-import { boundedModelIO } from "./model-io.ts";
 import type { ChatCompletionChunk } from "openai/resources/chat/completions";
 import { SEC_MODEL_MAX_CONTENT_BYTES, SEC_MODEL_STALL_MS } from "../lib/retry-policy.ts";
 
@@ -20,9 +19,6 @@ export type StreamOptions = {
   liveAt?: () => number;
   /** Closes the underlying connection once the reader gives up on it. */
   cancel?: () => void;
-  checkpoint?: (content: string) => Promise<void>;
-  heartbeat?: () => Promise<void>;
-  storageTimeoutMs?: number;
 };
 const meaningful = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const encoder = new TextEncoder();
@@ -35,20 +31,6 @@ export async function readModelContent(events: AsyncIterable<ChatCompletionChunk
   let content = "", contentBytes = 0;
   let reasoningText = "", reasoningChars = 0, reasoningTruncated = false;
   let stopReason: ChatCompletionChunk.Choice["finish_reason"] = null;
-  let lastCheckpointAt = Date.now(), lastCheckpointLength = 0;
-  let heartbeatAt = Date.now();
-  const checkpoint = async (force = false) => {
-    if (options.heartbeat && Date.now() - heartbeatAt >= 30_000) {
-      heartbeatAt = Date.now();
-      try { await boundedModelIO(options.heartbeat(), "heartbeat", options.storageTimeoutMs ?? 5000); }
-      catch { metrics.heartbeatFailures = Number(metrics.heartbeatFailures ?? 0) + 1; }
-    }
-    if (!options.checkpoint || content.length === lastCheckpointLength) return;
-    if (!force && content.length - lastCheckpointLength < 32_768 && Date.now() - lastCheckpointAt < 30_000) return;
-    try { await boundedModelIO(options.checkpoint(content), "checkpoint", options.storageTimeoutMs); }
-    catch { metrics.checkpointFailures = Number(metrics.checkpointFailures ?? 0) + 1; }
-    lastCheckpointAt = Date.now(); lastCheckpointLength = content.length;
-  };
   const append = (text: string) => {
     contentBytes += encoder.encode(text).byteLength;
     if (contentBytes > contentLimit) throw new SecModelOutputError("content_limit", `Model ${stage} exceeds retained content budget`);
@@ -88,7 +70,6 @@ export async function readModelContent(events: AsyncIterable<ChatCompletionChunk
         if (choice.delta.refusal) metrics.refusal = choice.delta.refusal;
         if (choice.finish_reason) stopReason = choice.finish_reason;
       }
-      await checkpoint();
     }
     metrics.finishReason = stopReason;
     if (!stopReason) throw new SecModelOutputError("stream_incomplete", `Model ${stage} stream ended before completion after ${content.length} characters`);
@@ -98,7 +79,6 @@ export async function readModelContent(events: AsyncIterable<ChatCompletionChunk
     return content;
   } catch (error) {
     options.cancel?.();
-    await checkpoint(true);
     if (error instanceof SecModelOutputError) throw new SecModelOutputError(error.code, error.message, content);
     if (options.signal?.aborted) throw error;
     throw new SecModelOutputError("stream_incomplete", `Model ${stage} stream interrupted: ${error instanceof Error ? error.message : "transport error"}`, content);

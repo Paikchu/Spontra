@@ -1,5 +1,5 @@
 import type { SecFiscalPeriod, SecFiling } from '../report-contract.ts';
-import type { SecRepository } from './types.ts';
+import type { D1SecRepository } from './d1.ts';
 
 export const fiscalPeriodKey = (filing: Pick<SecFiling, 'ticker' | 'accessionNumber'>) => `sec:fiscal-period:v1:${filing.ticker}:${filing.accessionNumber}`;
 const periodic = (form: string) => /^(10-Q|10-K|20-F)(\/A)?$/.test(form);
@@ -93,7 +93,7 @@ export function fiscalPeriodsFromCompanyFacts(payload: unknown, filings: SecFili
   return found;
 }
 
-export async function readFiscalPeriod(repository: Pick<SecRepository, 'getCache'>, filing: SecFiling): Promise<SecFiscalPeriod | null> {
+export async function readFiscalPeriod(repository: Pick<D1SecRepository, 'getCache'>, filing: SecFiling): Promise<SecFiscalPeriod | null> {
   if (!periodic(filing.form)) return null;
   const cached = await repository.getCache<SecFiscalPeriod | null>(fiscalPeriodKey(filing));
   return cached?.payload?.periodEnd === filing.reportDate && cached.payload.sourceAccession === filing.accessionNumber ? cached.payload : null;

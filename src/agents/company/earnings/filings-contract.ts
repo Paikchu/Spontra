@@ -94,7 +94,6 @@ export type PublicSecFiling = {
   reportDate: string;
   description: string;
   summary: SecFilingWithSummary["summary"];
-  analysis: SecFilingWithSummary["analysis"];
   analysisStatus: PublicAnalysisStatus;
   reportVersion: string | null;
   edgarUrl: string;
@@ -153,29 +152,16 @@ export type PublicFilingDigest = {
   periodEnd: string | null;
   /** Issuer quarter ("2027 财年 Q2" / "FY27 Q2") or the undated-quarter phrase. Null for an event. */
   periodLabel: string | null;
-  fiscalYear?: number | null;
-  fiscalQuarter?: 1 | 2 | 3 | 4 | null;
-  fiscalYearEndMonth?: number | null;
-  labelSource?: "xbrl" | "derived" | "unknown";
   date: string;
   headline: string;
   bullets: Array<{ label: string; detail: string; importance: "high" | "medium" | "low" }>;
   analystView: string;
-  /** The short supplementary analysis, when the summary carries one. */
-  warnings: string[];
   generatedAt: string | null;
-  keyMetrics: Array<{ key: string; label: string; value: string; yoy: string | null; qoq: string | null; status: "verified" | "derived" | "not_comparable" | "not_disclosed" }>;
-  changes: Array<{ compare: "YoY" | "QoQ"; topic: string; statement: string }>;
-  risks: string[];
-  guidance: string[];
-  verification: "verified" | "partial" | "failed" | null;
-  analysisStatus: PublicAnalysisStatus;
+  risks?: string[];
+  guidance?: string[];
   /** True when a full report can be opened for this filing. */
   hasReport: boolean;
-  /** Pin the full report to the published revision, as the report page does. */
-  snapshot: { accession: string; reportDate: string; reportVersion: string } | null;
   edgarUrl: string;
-  documentUrl: string;
   /** True when this digest represents a backend-merged quarterly/annual earnings report. */
   isEarningsReport?: boolean;
   /** Unified display title for a merged earnings report (e.g. "Alphabet 2026 财年 Q3 财报研读"). */

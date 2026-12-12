@@ -1,6 +1,5 @@
 /* Company directory: a flat table with inline controls. */
 .bm-admin { display: flex; flex-direction: column; gap: 0; min-width: 0; min-height: 0; height: var(--page-height); }
-.bm-admin-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .bm-admin-search { display: flex; flex: 0 1 300px; min-width: 0; color: var(--ink-soft); font-size: 12px; font-weight: 500; }
 .bm-admin-search .bm-admin-query { flex: none; min-height: 28px; width: 100%; }
 .bm-directory-toolbar .bm-admin-filter { align-self: center; margin-left: auto; }
@@ -14,8 +13,6 @@
 /* The ticker field's suggestions: a list under the field, one issuer a line, the active one filled. */
 .bm-admin-filter { display: flex; align-items: center; align-self: flex-end; gap: 16px; color: var(--ink-muted); font-size: 12px; }
 .bm-admin-filter > span { min-width: 5rem; text-align: right; font-variant-numeric: tabular-nums; }
-.bm-admin-filter .ra-search { width: 240px; flex: none; }
-.bm-admin-filter > .bm-admin-scheduled { display: inline-flex; flex: none; align-items: center; gap: 8px; min-width: 0; color: var(--ink); white-space: nowrap; }
 .bm-admin-warning { margin: 0; padding: 10px 14px; border-radius: var(--sp-radius-sm); background: var(--caution-soft); color: var(--caution); font-size: 13px; }
 
 .bm-admin-loading { display: grid; gap: 1px; color: var(--ink-muted); font-size: 13px; }
@@ -94,17 +91,8 @@ thead .bm-company-col { z-index: 2; }
 .bm-company-switch-item { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
 .bm-company-switch-item label { cursor: pointer; }
 
-/* Toolbar global controls trigger */
-.bm-global-trigger { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--sp-radius-sm); background: transparent; color: var(--ink-soft); font-size: 12px; white-space: nowrap; cursor: pointer; transition: border-color 140ms var(--sp-ease), background-color 140ms var(--sp-ease), color 140ms var(--sp-ease); }
-.bm-global-trigger:hover:not(:disabled), .bm-global-trigger[aria-expanded=true] { border-color: var(--line-strong); background: var(--fill); color: var(--ink); }
-.bm-global-trigger:disabled { opacity: .45; cursor: default; }
+/* Toolbar global controls badge & popover sections */
 .bm-global-badge { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--sp-radius-xs); background: var(--caution-soft); color: var(--caution); font-family: var(--mono); font-size: 10px; font-weight: 600; line-height: 1; }
-.bm-global-trigger:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-
-/* Portal popover used by GlobalControls */
-.bm-popover { z-index: 60; min-width: 280px; max-width: min(340px, calc(100vw - 16px)); max-height: min(420px, calc(100vh - 24px)); overflow-y: auto; padding: 6px; border: 1px solid var(--line-strong); border-radius: var(--sp-radius-md); background: var(--surface-raised); color: var(--ink); box-shadow: 0 12px 32px rgb(0 0 0 / .28); animation: bm-popover-in 120ms var(--sp-ease); }
-@keyframes bm-popover-in { from { opacity: 0; transform: translateY(-4px); } }
-@media (prefers-reduced-motion: reduce) { .bm-popover { animation: none; } }
 
 .bm-popover-section { display: grid; gap: 2px; padding: 4px 0; }
 .bm-popover-section + .bm-popover-section { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
@@ -113,7 +101,6 @@ thead .bm-company-col { z-index: 2; }
 .bm-popover-row:hover { background: var(--fill); }
 .bm-popover-row > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .bm-popover-row strong { color: var(--ink); font-size: 12.5px; font-weight: 500; }
-.bm-popover-row small { color: var(--ink-muted); font-size: 11px; line-height: 1.35; }
 /* Detail: what each feature is doing, four even tiles above the cards. */
 /* A run in flight as one line: name, its phases as a chain, the step it is on, steps and time. */
 .bm-run { display: grid; grid-template-columns: 128px minmax(0, auto) minmax(0, 1fr) auto; align-items: center; gap: 24px; min-width: 0; }

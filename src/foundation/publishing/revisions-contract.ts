@@ -4,14 +4,14 @@
  * resource at its revision so no cache in between answers with an older copy. An absent resource has never been
  * published through an event.
  */
-export const PRIMARY_MAP_RESOURCES = ["company", "capital", "findings", "fundamentals", "valuation"] as const;
+export const PRIMARY_MAP_RESOURCES = ["company", "capital", "valuation"] as const;
 export const STREAM_MAP_RESOURCES = ["events", "filings"] as const;
 export const MAP_RESOURCES = [...PRIMARY_MAP_RESOURCES, ...STREAM_MAP_RESOURCES, "businessMap"] as const;
 export type MapResource = (typeof MAP_RESOURCES)[number];
 export type MapRevisions = Partial<Record<MapResource, string>>;
 
-/** Live display-switch fingerprint (`map,filings,tree,valuation` + `-` + `stageEnabled`, also accepting legacy 5-bit tokens), keying cached reads. */
-export const DISPLAY_CONFIG_TOKEN = /^[01]{4,5}-[01]$/;
+/** Live display-switch fingerprint (`map,filings,tree,valuation`, also accepting legacy tokens with `-0`/`-1` suffix). */
+export const DISPLAY_CONFIG_TOKEN = /^[01]{4,5}(?:-[01])?$/;
 
 export type RevisionsResponse = { schemaVersion: "revisions.v1"; ticker: string; revisions: MapRevisions; config?: string };
 

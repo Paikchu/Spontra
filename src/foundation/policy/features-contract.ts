@@ -14,5 +14,3 @@ export const FEATURES = ["filings", "tree", "valuation"] as const;
 export type Feature = typeof FEATURES[number];
 /** Each upper feature depends only on `map` (`财务报表`); closing `map` closes all upper features. */
 export const LAYER_REQUIRES: Record<Layer, Layer | null> = { map: null, filings: "map", tree: "map", valuation: "map" };
-/** A feature's switches as they apply to one company: whether Spontra Analysis runs it and whether the map shows it. */
-export type FeatureSwitches = { generate: boolean; display: boolean };

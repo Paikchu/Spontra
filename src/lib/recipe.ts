@@ -1,11 +1,5 @@
 import type { AnyTool, ToolPolicy } from "../ai/tools/registry.ts";
 
-export type RecipeSubmitImage = { mimeType: string; base64: string; label?: string };
-
-export type RecipeSubmitResult =
-  | { ok: true }
-  | { ok: false; feedback: string; images?: RecipeSubmitImage[] };
-
 /**
  * What one agent run is made of, whoever drives it (the Pi session host, pi/host.ts): the model replies, the harness runs the
  * calls it makes through the tool pipeline, and the results go back until a terminal tool settles the run or the
@@ -35,12 +29,6 @@ export type Recipe<I, O, S> = {
   onTurn?(state: S, turn: number): void;
   /** The line closing every tool result, given the turns left; the default names the turns alone. */
   budgetLine?(state: S, turnsLeft: number): string;
-  /** Enables the single-line `[meter]` footer after every tool call for FreeHand/sandbox sessions. */
-  meter?: boolean;
-  /** Deterministic submit gate called when the model ends a turn without calling a tool. */
-  onSubmit?(state: S, answerText: string, context: { supportsVision: boolean }): Promise<RecipeSubmitResult>;
-  /** Cleanup hook called when the PiHost binding closes or is aborted/disposed. */
-  onClose?(state: S): Promise<void>;
 };
 
 export const defaultBudgetLine = (left: number) => `Budget left: ${left} turn${left === 1 ? "" : "s"}.${left <= 1 ? " Finish now with what you have." : ""}`;

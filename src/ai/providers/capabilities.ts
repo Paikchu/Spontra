@@ -109,6 +109,11 @@ function pickDefaultEffort(supported: readonly AiEffort[], preferred?: AiEffort 
   return clampEffortToSupported("high", supported) ?? supported[0] ?? null;
 }
 
+/** Returns the bundled Pi SDK thinking-level map for a model id (exact or closest family match). */
+export function catalogThinkingMap(modelId: string): ThinkingLevelMap | undefined {
+  return findCatalogEntry(modelId, false)?.map;
+}
+
 /** Returns whether a model supports image/vision inputs based on bundled Pi catalogs and provider rules. */
 export function catalogSupportsVision(modelId: string, protocol?: ProviderProtocol): boolean {
   const normalized = modelId.trim().toLowerCase();

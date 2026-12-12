@@ -65,8 +65,6 @@ export type GuidePeerBenchmark = {
   yoyGrowthPct: number | null;
   companyOpMarginPct: number | null;
   companyCapexToRevPct: number | null;
-  forwardPe: number | null;
-  evToRevenue: number | null;
   tier: "direct" | "partial" | "peer";
   sector: string;
   sourceId: string;
@@ -294,8 +292,6 @@ export async function renderBusiness(
           const nums: string[] = [`营收 <strong>${formatMoneyCn(p.revenue, p.currency)}</strong>`];
           if (p.yoyGrowthPct != null) nums.push(`同比 <strong>${formatDeltaPct(p.yoyGrowthPct)}</strong>`);
           if (p.companyOpMarginPct != null) nums.push(`公司OPM <strong>${p.companyOpMarginPct.toFixed(1)}%</strong>`);
-          if (p.forwardPe != null) nums.push(`远期P/E <strong>${p.forwardPe.toFixed(1)}x</strong>`);
-          else if (p.evToRevenue != null) nums.push(`EV/Rev <strong>${p.evToRevenue.toFixed(1)}x</strong>`);
           const badge = p.tier === "direct" ? "直连同业" : p.tier === "partial" ? "相邻云/算力" : "同业对照";
           return `<div class="peer-row"><div class="peer-top"><span class="peer-name">${escape(p.ticker)} · ${escape(p.segmentName)}${cite}</span><span class="peer-period">${escape(p.periodEnd)} · <span class="tag">${badge}</span></span></div><div class="peer-nums">${nums.map(n => `<span>${n}</span>`).join("")}</div></div>`;
         }).join("");

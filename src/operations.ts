@@ -5,8 +5,7 @@ import { type ReasoningEffort } from "./ai/config.ts";
 import { activeProvider, buildChatCompletionRequest, clampEffortToSupported, DEEPSEEK_BASE_URL, resolveModelTarget } from "./ai/providers/index.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "./ai/runs/usage.ts";
 import { readModelContent, parseModelJson, SecModelOutputError } from "./ai/model-stream.ts";
-import { SecModelHttpError, type ModelRequestOptions } from "./ai/model-recovery.ts";
-export { readModelContent } from "./ai/model-stream.ts";
+import { SecModelHttpError } from "./ai/model-recovery.ts";
 export { SecModelHttpError } from "./ai/model-recovery.ts";
 import { fiscalPeriodKey, fiscalPeriodsFromCompanyFacts } from "./agents/company/earnings/sec/fiscal-period.ts";
 import { fiscalPeriodsInSequence } from "./agents/company/earnings/sec/fiscal-sequence.ts";
@@ -15,7 +14,7 @@ import {
 } from "./agents/company/earnings/sec/pipeline.ts";
 import { D1SecRepository } from "./agents/company/earnings/sec/d1.ts";
 import { cleanSecTicker, type SecFiling, type SecFilingFeed } from "./agents/company/earnings/sec/sec.ts";
-import { normalizeCompanyFacts } from "./agents/company/earnings/sec/history.ts";
+import { normalizeCompanyFacts } from "./foundation/financials/fundamentals/sec-history.ts";
 import { edgarListings, type EdgarListings } from "./foundation/sec-archive";
 import { publishSecFundamentals } from "./foundation/financials/fundamentals/refresh.ts";
 import { assertTrackedTicker, requireDb, type SecCronEnv } from "./core.ts";
@@ -28,7 +27,7 @@ import type { EventMessage, TaskMessage } from "./pipeline/messages.ts";
 import { outboxStatement } from "./pipeline/outbox.ts";
 import { reasoningEffort } from "./ai/pi/reasoning.ts";
 import { SEC_MODEL_EXECUTION_BUDGET_MS, SEC_MODEL_FIRST_RESPONSE_MS, SEC_MODEL_OUTPUT_TOKENS } from "./lib/retry-policy.ts";
-import type { AnalysisOperations, WorkflowJobUpdate } from "./lib/workflow-core.ts";
+import type { AnalysisOperations } from "./lib/workflow-core.ts";
 import type { MarkdownConverter } from "./ai/web-search/page.ts";
 import type { MaterialFiling } from "./foundation/filing-material/contract.ts";
 
@@ -144,29 +143,13 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   /** Event routing and task runs. Optional so a partial environment simply emits nothing. */
   PIPELINE_EVENTS?: Queue<EventMessage>;
   PIPELINE_TASKS?: Queue<TaskMessage>;
-  /** Isolated Linux sandbox container Durable Object namespace (`SpontraSandbox`). */
-  SANDBOX?: {
-    idFromName(name: string): DurableObjectId;
-    get(id: DurableObjectId): unknown;
-  };
   /** Per-user persistent financial companion Durable Object namespace (`UserAgent`). */
   USER_AGENTS?: import("./agents/user/chat/index.ts").UserAgentNamespace;
-  /** Gradual rollout switch for single-tool bash agent runtime (`"legacy"` | `"bash"`). */
-  AGENT_RUNTIME_MODE?: string;
   /** Which deployment is running; task versions only ever move forward to a newer one. */
   CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
 };
 
-
-/** Planning, review and synthesis carry the judgement; node extraction is mechanical. */
-const REASONING_STAGE = /^(manager|synthesis|discovery-audit|editorial-review|editorial-revision)/;
-
-export function modelForStage(env: AnalysisEnv, stage: string, override?: string): string | undefined {
-  if (override) return override;
-  return REASONING_STAGE.test(stage) ? env.SEC_REASONING_MODEL || undefined : undefined;
-}
-
-export function createAnalysisOperations(env: AnalysisEnv, fetcher: typeof fetch = fetch, workflowInstanceId = "standalone"): AnalysisOperations {
+export function createAnalysisOperations(env: AnalysisEnv, fetcher: typeof fetch = fetch): AnalysisOperations {
   const repository = () => new D1SecRepository(requireDb(env));
   // EDGAR is read for listings only; every filing's text comes from the archive.
   const listings = (): EdgarListings => edgarListings(env, { fetcher });
@@ -220,17 +203,6 @@ export function createAnalysisOperations(env: AnalysisEnv, fetcher: typeof fetch
         }
       }
     },
-    updateJob: async (job: WorkflowJobUpdate) => {
-      const ticker = cleanSecTicker(job.ticker);
-      if (!ticker || !job.jobId || !job.accessionNumber) throw new Error("Invalid SEC job status.");
-      assertTrackedTicker(env, ticker);
-      await repository().upsertAnalysisJob({ ...job, ticker });
-    },
-    markJobStage: async (jobId: string, stage: string) => {
-      if (!env.DB) return;
-      await env.DB.prepare("UPDATE sec_analysis_jobs SET current_stage = ?, updated_at = ? WHERE job_id = ? AND status = 'running'")
-        .bind(stage, new Date().toISOString(), jobId).run();
-    },
   };
 }
 
@@ -283,7 +255,7 @@ async function requestWorkerSecModelContent(
   payload: unknown,
   modelOverride?: string,
   executionBudgetMs = SEC_MODEL_EXECUTION_BUDGET_MS,
-  options?: Partial<ModelRequestOptions> & Pick<ModelCallTuning, "providerId" | "onMetrics" | "captureReasoning" | "reasoning" | "ticker" | "runId" | "kind">,
+  options?: ModelCallTuning,
 ): Promise<string> {
   const started = Date.now();
   const controller = new AbortController();
@@ -295,24 +267,15 @@ async function requestWorkerSecModelContent(
   const apiKey = target.apiKey;
   if (!apiKey) throw new Error(`SEC pipeline provider ${target.providerId} API key is not configured`);
   const metrics: Record<string, unknown> = { stage, model, provider: target.providerId, inputCharacters: JSON.stringify(payload).length };
-  if (options?.workflowInstanceId) metrics.workflowInstanceId = options.workflowInstanceId;
   // Keepalive bytes count as liveness while the model is reasoning.
   let liveAt = Date.now();
   const gatedFetch: typeof fetch = env.MODEL_REQUEST_GATE ? async (input, init) => { await env.MODEL_REQUEST_GATE!(); return fetcher(input, init); } : fetcher;
-  const client = modelClient(apiKey, target.baseUrl, executionBudgetMs, gatedFetch, metrics, () => { liveAt = Date.now(); }, undefined, target.headers);
+  const client = modelClient(apiKey, target.baseUrl, executionBudgetMs, gatedFetch, metrics, () => { liveAt = Date.now(); }, target.headers);
   try {
   const messages: ChatCompletionMessageParam[] = [
     { role: "system", content: `${system}\nReturn one valid JSON object only.` },
     { role: "user", content: JSON.stringify(payload) },
   ];
-  if (options?.continuation) messages.push(
-    { role: "assistant", content: options.continuation },
-    { role: "user", content: "The response was interrupted. Continue this exact JSON at the next character, including inside an unfinished string. Output only the missing suffix: no prefix repetition, no markdown. Preserve all completed content and evidence references. Finish the entire required object." },
-  );
-  if (options?.repair) messages.push(
-    { role: "assistant", content: options.repair },
-    { role: "user", content: "Repair the previous response into one complete JSON object matching the original schema. Preserve its substantive analysis and evidence; fix syntax and complete missing fields from the original inputs. Do not replace the report with a summary. Output the complete repaired object only." },
-  );
   const effort = target.fixedThinkingLevel
     ?? (!target.supportedEfforts.length
       ? null
@@ -321,7 +284,7 @@ async function requestWorkerSecModelContent(
         : clampEffortToSupported(options?.reasoning ?? "high", target.supportedEfforts) ?? reasoningEffort(model, options?.reasoning ?? "high"));
   metrics.maxTokens = options?.maxTokens ?? SEC_MODEL_OUTPUT_TOKENS;
   metrics.reasoning = effort ?? "off";
-  metrics.mode = options?.continuation ? "continuation" : options?.repair ? "repair" : "initial";
+  metrics.mode = "initial";
   let stream: Stream<ChatCompletionChunk>;
   try {
     const request = buildChatCompletionRequest(target, {
@@ -329,12 +292,10 @@ async function requestWorkerSecModelContent(
       messages,
       effort,
       maxTokens: options?.maxTokens ?? SEC_MODEL_OUTPUT_TOKENS,
-      continuation: Boolean(options?.continuation),
     });
     stream = await client.chat.completions.create(request, { signal: controller.signal });
   } catch (error) {
     if (!(error instanceof OpenAI.APIError) || error instanceof OpenAI.APIUserAbortError) throw error;
-    // Transport failures carry no status; the recovery loop retries them as it retries a failed fetch.
     if (error instanceof OpenAI.APIConnectionError || error.status === undefined) throw new TypeError(`Model ${model} ${stage} transport: ${error.message}`);
     const failure = httpFailure(error, model, stage, apiKey);
     metrics.providerCode = failure.providerCode;
@@ -347,7 +308,6 @@ async function requestWorkerSecModelContent(
     metrics.lastTokenMs = Date.now() - started;
   }, metrics, undefined, {
     signal: controller.signal, liveAt: () => liveAt, cancel: () => stream.controller.abort(),
-    checkpoint: options?.checkpoint, heartbeat: options?.heartbeat,
     ...(options?.captureReasoning ? { reasoningLimit: 40_000 } : {}),
   });
   } catch (error) {
@@ -357,20 +317,19 @@ async function requestWorkerSecModelContent(
   } finally {
     clearTimeout(firstTimer);
     clearTimeout(budgetTimer);
-    await recordModelCall(env, metrics, started, { ...options, runId: options?.runId ?? (options?.workflowInstanceId && options.workflowInstanceId !== "standalone" ? options.workflowInstanceId : undefined) });
+    await recordModelCall(env, metrics, started, options ?? {});
   }
 }
 
 export { DEEPSEEK_BASE_URL };
 
 /** The client every model call uses: provider endpoint, no SDK retries, and a body watcher for liveness. */
-function modelClient(apiKey: string, baseURL: string, timeout: number, fetcher: typeof fetch, metrics: Record<string, unknown>, onBytes: () => void, onHeaders?: () => void, defaultHeaders?: Record<string, string>): OpenAI {
+function modelClient(apiKey: string, baseURL: string, timeout: number, fetcher: typeof fetch, metrics: Record<string, unknown>, onBytes: () => void, defaultHeaders?: Record<string, string>): OpenAI {
   return new OpenAI({
     apiKey, baseURL, maxRetries: 0, timeout,
     ...(defaultHeaders ? { defaultHeaders } : {}),
     fetch: async (input, init) => {
       const response = await fetcher(input, init);
-      onHeaders?.();
       if (!response.body) return response;
       const observed = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) { onBytes(); metrics.wireBytes = Number(metrics.wireBytes ?? 0) + chunk.byteLength; controller.enqueue(chunk); },
@@ -380,13 +339,11 @@ function modelClient(apiKey: string, baseURL: string, timeout: number, fetcher: 
   });
 }
 
-/** An HTTP failure with its status, provider code and retry-after, for the recovery loop; the key never reaches the message. */
+/** An HTTP failure with its status and provider code; the key never reaches the message. */
 function httpFailure(error: InstanceType<typeof OpenAI.APIError>, model: string, stage: string, apiKey: string): SecModelHttpError {
-  const retryAfter = error.headers?.get("retry-after");
-  const retryAfterMs = retryAfter ? (/^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Math.max(0, Date.parse(retryAfter) - Date.now())) : 0;
   const code = error.code ?? error.type;
   const providerCode = typeof code === "string" && /^[a-zA-Z0-9_.-]{1,100}$/.test(code) ? code : undefined;
-  return new SecModelHttpError(error.status!, `Model ${model} ${stage} HTTP ${error.status}: ${error.message.replaceAll(apiKey, "[redacted]").slice(0, 1000)}`, retryAfterMs, providerCode);
+  return new SecModelHttpError(error.status!, `Model ${model} ${stage} HTTP ${error.status}: ${error.message.replaceAll(apiKey, "[redacted]").slice(0, 1000)}`, providerCode);
 }
 
 /** Every call, however it ended, is logged and is a row in the cost ledger; the write is bounded and never throws. */
@@ -400,11 +357,4 @@ async function recordModelCall(env: AnalysisEnv, metrics: Record<string, unknown
     at: new Date(started).toISOString(), durationMs: Date.now() - started, provider: typeof metrics.provider === "string" ? metrics.provider : "deepseek",
     ticker: tuning.ticker, kind: tuning.kind, runId: tuning.runId, userHash: tuning.userHash, conversationId: tuning.conversationId,
   }));
-}
-
-export async function resolveWorkerModelKey(env: AnalysisEnv, fetcher: typeof fetch = fetch): Promise<string> {
-  void fetcher;
-  const active = activeProvider(env);
-  if (!active.apiKey) throw new Error(`SEC pipeline provider ${active.id} API key is not configured`);
-  return active.apiKey;
 }

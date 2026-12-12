@@ -1,12 +1,3 @@
-import type { UserAgentIsolationSpec } from "../types.ts";
-
-export const PORTFOLIO_RISK_ISOLATION: UserAgentIsolationSpec = {
-  scope: "per_user",
-  identitySource: "cloudflare_access_jwt_sub",
-  persistenceModel: "per_user_isolated_store",
-  crossUserSharingAllowed: false,
-};
-
 export type PortfolioAssetType = "equity" | "etf" | "option" | "cash" | "crypto" | "bond" | "other";
 
 export type PortfolioCurrencyAmount = {

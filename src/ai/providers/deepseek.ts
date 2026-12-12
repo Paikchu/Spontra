@@ -5,8 +5,6 @@ import { SEC_FALLBACK_MODEL, SEC_MODEL_OUTPUT_TOKENS } from "../../lib/retry-pol
 import { fixedThinkingMap } from "../pi/endpoints.ts";
 import { thinkingLevelMapFromEfforts } from "./capabilities.ts";
 import {
-  DEEPSEEK_BASE_URL,
-  DEEPSEEK_SUGGESTED_MODELS,
   type ChatCompletionStreamBody,
   type ChatRequestInput,
   type LlmProviderAdapter,
@@ -25,14 +23,6 @@ function deepseekCatalog(): readonly Model<"openai-completions">[] {
 }
 
 export const deepseekAdapter: LlmProviderAdapter = {
-  id: "deepseek",
-  label: "DeepSeek",
-  defaultBaseUrl: DEEPSEEK_BASE_URL,
-  envKeyName: "DEEPSEEK_API_KEY",
-  thinkingProtocol: "deepseek",
-  supportsJsonObjectResponseFormat: true,
-  suggestedModels: DEEPSEEK_SUGGESTED_MODELS,
-
   buildChatRequest(input: ChatRequestInput): ChatCompletionStreamBody {
     const disableThinking = input.effort === null || input.effort === "off";
     return {
@@ -41,7 +31,7 @@ export const deepseekAdapter: LlmProviderAdapter = {
       thinking: { type: disableThinking ? "disabled" : "enabled" },
       ...(disableThinking ? {} : { reasoning_effort: input.effort as ChatCompletionCreateParamsStreaming["reasoning_effort"] }),
       max_tokens: input.maxTokens,
-      ...(input.continuation ? {} : { response_format: { type: "json_object" } }),
+      response_format: { type: "json_object" },
       stream: true,
       stream_options: { include_usage: true },
     };

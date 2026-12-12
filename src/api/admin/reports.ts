@@ -1,53 +1,40 @@
-import { handleFilingShadow } from "../../agents/company/earnings/shadow.ts";
 import { backfillFilingReportCard } from "../../agents/company/earnings/report-card-backfill.ts";
 import { recheckFiling } from "../../agents/company/earnings/recheck.ts";
 import { filingSessions } from "../../ai/durable-runs/binding.ts";
 import { startFilingRuns } from "../../agents/company/earnings/start.ts";
 import type { AnalysisEnv } from "../../operations.ts";
-import type { ReportAdminDetail, ReportAdminItem, ReportAdminPage, ReportAdminJob } from "./types/admin.ts";
+import type { ReportAdminItem, ReportAdminPage } from "./types/admin.ts";
 import { normalizeTicker } from "../../foundation/financials/runtime/policy.ts";
-import type { PublishedSecReport, SecFilingSummary } from "../../agents/company/earnings/report-contract.ts";
 import { trackedTickersFor, type SecCronEnv } from "../../core.ts";
 import { D1SecRepository, SEC_ANALYSIS_JOB_LEASE_MS } from "../../agents/company/earnings/sec/d1.ts";
-import { getPublicFiling } from "../../agents/company/earnings/sec/public-api.ts";
 
 import { cleanSecAccession } from "../../agents/company/earnings/sec/sec.ts";
-import { cacheKeyPrefixRange } from "../../foundation/storage/sec-cache.ts";
 import { jobAnalysisVersionFor } from "../../lib/workflow-core.ts";
 import { authenticateAdmin, createAdminSession, matchesAdminKey } from "./auth.ts";
 import { json } from "./http.ts";
 
 type AdminEnv = SecCronEnv & { REPORT_ADMIN_RATE_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> } };
-const reviewKey = (ticker: string, accession: string, version: string) => `admin:review:${ticker}:${accession}:${version}`;
-// Match report identity through its publication snapshot, with a fallback for older reports.
-const REPORT_IDENTITY = `(json_extract(r.payload, '$.publication.filing.accessionNumber') = f.accession_number OR
-  (json_extract(r.payload, '$.publication.filing.accessionNumber') IS NULL AND r.period_id IN
-    (SELECT period_id FROM sec_filing_periods WHERE filing_id = f.filing_id)))`;
 const REPORTS_CTE = `WITH entries AS (
   SELECT f.*, f.filing_date AS sort_date,
-    (SELECT r.report_version FROM sec_published_reports r WHERE r.ticker = f.ticker AND ${REPORT_IDENTITY}
-      ORDER BY r.generated_at DESC, r.rowid DESC LIMIT 1) AS version,
     (SELECT j.job_id FROM sec_analysis_jobs j WHERE j.ticker = f.ticker AND j.accession_number = f.accession_number
       ORDER BY CASE WHEN j.status IN ('queued','running') AND j.updated_at >= ? THEN 0 ELSE 1 END, j.updated_at DESC LIMIT 1) AS job_id
   FROM sec_filings f
   WHERE f.form IN ('10-K','10-K/A','10-Q','10-Q/A','20-F','20-F/A','8-K','8-K/A','6-K','6-K/A')
 ), hydrated AS (
   SELECT f.ticker, f.accession_number AS accessionNumber, f.form, f.report_date AS reportDate,
-    f.filing_date AS filingDate, f.sort_date AS sortDate, f.version AS reportVersion,
-    COALESCE(json_extract(r.payload, '$.publication.filing.companyName'),
-      json_extract(c.payload, '$.company.name'), f.ticker) AS companyName,
-    r.generated_at AS generatedAt, COALESCE(j.updated_at, r.generated_at, f.filing_date) AS updatedAt,
+    f.filing_date AS filingDate, f.sort_date AS sortDate, NULL AS reportVersion,
+    COALESCE(json_extract(c.payload, '$.company.name'), f.ticker) AS companyName,
+    s.generated_at AS generatedAt, COALESCE(j.updated_at, s.generated_at, f.filing_date) AS updatedAt,
     j.current_stage AS stage, j.error_code AS errorCode, j.workflow_instance_id AS workflowInstanceId, v.fetched_at AS reviewedAt,
     CASE WHEN j.status IN ('queued','running') AND j.updated_at >= ? THEN 'processing'
-      WHEN j.status = 'failed' OR (j.status IN ('queued','running') AND j.updated_at < ?) OR r.verification_status = 'failed' THEN 'failed'
+      WHEN j.status = 'failed' OR (j.status IN ('queued','running') AND j.updated_at < ?) THEN 'failed'
       WHEN v.cache_key IS NOT NULL THEN 'reviewed'
-      WHEN r.report_version IS NOT NULL OR s.payload IS NOT NULL THEN 'unreviewed' ELSE 'pending' END AS status
+      WHEN s.payload IS NOT NULL THEN 'unreviewed' ELSE 'pending' END AS status
   FROM entries f
-  LEFT JOIN sec_published_reports r ON r.ticker = f.ticker AND r.report_version = f.version AND ${REPORT_IDENTITY}
   LEFT JOIN sec_analysis_jobs j ON j.job_id = f.job_id
   LEFT JOIN sec_filing_summaries s ON s.ticker = f.ticker AND s.accession_number = f.accession_number
   LEFT JOIN sec_cache c ON c.cache_key = 'sec:filings:' || f.ticker
-  LEFT JOIN sec_cache v ON v.cache_key = 'admin:review:' || f.ticker || ':' || f.accession_number || ':' || COALESCE(f.version, json_extract(s.payload, '$.generatedAt'))
+  LEFT JOIN sec_cache v ON v.cache_key = 'admin:review:' || f.ticker || ':' || f.accession_number || ':' || json_extract(s.payload, '$.generatedAt')
 )`;
 
 export async function listAdminReports(env: AdminEnv, url: URL, now = Date.now()): Promise<ReportAdminPage> {
@@ -76,59 +63,6 @@ export async function listAdminReports(env: AdminEnv, url: URL, now = Date.now()
   return { reports, nextCursor: rows.results.length > 40 && last ? btoa(JSON.stringify({ date: last.sortDate, ticker: last.ticker, accession: last.accessionNumber })) : null };
 }
 
-export async function getAdminReport(env: AdminEnv, ticker: string, accession: string, version?: string): Promise<ReportAdminDetail | null> {
-  const repository = new D1SecRepository(env.DB!);
-  const detail = await getPublicFiling(repository, ticker, accession);
-  if (!detail) return null;
-  const rows = await env.DB!.prepare(`SELECT r.report_version AS reportVersion, r.generated_at AS generatedAt,
-    r.verification_status AS verificationStatus, v.fetched_at AS reviewedAt
-    FROM sec_published_reports r JOIN sec_filings f ON f.ticker = r.ticker AND f.accession_number = ?
-    LEFT JOIN sec_cache v ON v.cache_key = 'admin:review:' || r.ticker || ':' || f.accession_number || ':' || r.report_version
-    WHERE r.ticker = ? AND ${REPORT_IDENTITY} ORDER BY r.generated_at DESC, r.rowid DESC LIMIT 100`)
-    .bind(accession, ticker).all<{ reportVersion: string; generatedAt: string; verificationStatus: string; reviewedAt: string | null }>();
-  const selected = version ? rows.results.find(row => row.reportVersion === version) : rows.results[0];
-  if (version && !selected && rows.results.length) return null;
-  if (selected) {
-    // Fetch one body, rather than loading 100 potentially large research reports into memory.
-    const saved = await env.DB!.prepare(`SELECT r.payload FROM sec_published_reports r
-      JOIN sec_filings f ON f.ticker = r.ticker AND f.accession_number = ?
-      WHERE r.ticker = ? AND r.report_version = ? AND ${REPORT_IDENTITY} LIMIT 1`)
-      .bind(accession, ticker, selected.reportVersion).first<{ payload: string }>();
-    if (!saved) return null;
-    const report = JSON.parse(saved.payload) as PublishedSecReport;
-    detail.filing.analysis = report;
-    detail.filing.reportVersion = report.reportVersion;
-    detail.filing.summary = report.publication?.summary ?? detail.filing.summary;
-  }
-  const versions = rows.results.map(row => ({ reportVersion: row.reportVersion, generatedAt: row.generatedAt, verificationStatus: row.verificationStatus, reviewedAt: row.reviewedAt }));
-  if (version && !rows.results.length && !detail.filing.summary) return null;
-  if (!rows.results.length && detail.filing.summary) {
-    const [summaryStart, summaryEnd] = cacheKeyPrefixRange(`admin:summary:${ticker}:${accession}:`);
-    const summaries = await env.DB!.prepare(`SELECT s.payload, s.fetched_at AS generatedAt, v.fetched_at AS reviewedAt
-      FROM sec_cache s LEFT JOIN sec_cache v ON v.cache_key = 'admin:review:' || ? || ':' || ? || ':' || s.fetched_at
-      WHERE s.cache_key >= ? AND s.cache_key < ? ORDER BY s.fetched_at DESC LIMIT 100`)
-      .bind(ticker, accession, summaryStart, summaryEnd).all<{ payload: string; generatedAt: string; reviewedAt: string | null }>();
-    const current = detail.filing.summary;
-    if (version && version !== current.generatedAt) {
-      const saved = summaries.results.find(row => row.generatedAt === version);
-      if (!saved) return null;
-      detail.filing.summary = JSON.parse(saved.payload) as SecFilingSummary;
-    }
-    versions.push(...summaries.results.map(row => ({ reportVersion: row.generatedAt, generatedAt: row.generatedAt, verificationStatus: "summary", reviewedAt: row.reviewedAt })));
-    if (!versions.some(row => row.reportVersion === current.generatedAt)) {
-      const checked = await repository.getCache(reviewKey(ticker, accession, current.generatedAt));
-      versions.unshift({ reportVersion: current.generatedAt, generatedAt: current.generatedAt, verificationStatus: "summary", reviewedAt: checked?.fetchedAt ?? null });
-    }
-  }
-  const identity = detail.filing.reportVersion ?? detail.filing.summary?.generatedAt;
-  const reviewed = identity ? await repository.getCache(reviewKey(ticker, accession, identity)) : null;
-  const jobs = await env.DB!.prepare(`SELECT job_id AS jobId, status, current_stage AS currentStage, attempt,
-    requested_by AS requestedBy, updated_at AS updatedAt, completed_at AS completedAt, error_code AS errorCode
-    FROM sec_analysis_jobs WHERE ticker = ? AND accession_number = ? ORDER BY updated_at DESC LIMIT 30`)
-    .bind(ticker, accession).all<ReportAdminJob>();
-  return { filing: detail.filing, reviewedAt: reviewed?.fetchedAt ?? null, canRegenerate: trackedTickersFor(env).includes(ticker),
-    versions, jobs: jobs.results.map(job => ({ ...job, errorCode: safeError(job.errorCode) })) };
-}
 function safeError(code: string | null): string | null { return code && /^[A-Za-z0-9_.:-]{1,64}$/.test(code) ? code : code ? "ANALYSIS_FAILED" : null; }
 
 export async function handleReportAdminRequest(request: Request, env: AdminEnv, now = Date.now()): Promise<Response> {
@@ -146,11 +80,6 @@ export async function handleReportAdminRequest(request: Request, env: AdminEnv, 
     try { return json(await listAdminReports(env, url, now)); }
     catch (error) { return json({ error: String(error).includes("INVALID_QUERY") ? "筛选条件无效。" : "报告列表暂时不可用。" }, String(error).includes("INVALID_QUERY") ? 400 : 503); }
   }
-  const shadow = /^\/admin\/reports\/([A-Z][A-Z0-9.-]{0,11})\/(\d{10}-\d{2}-\d{6})\/shadow(?:\/([A-Za-z0-9_.-]{1,200}))?(?:\/(promote|stop|checkpoint|resume|operator-complete|apply-reviewer-corrections|recover-preparation))?$/.exec(url.pathname);
-  if (shadow) {
-    try { return await handleFilingShadow(request, env as unknown as AnalysisEnv, shadow[1]!, shadow[2]!, shadow[3], shadow[4]); }
-    catch (error) { console.error(JSON.stringify({ event: "filing-shadow", ticker: shadow[1], error: error instanceof Error ? error.message : String(error) })); return json({ error: "Shadow operation failed. Read the run status and public version before retrying; the operation outcome may be uncertain." }, 503); }
-  }
   const process = /^\/admin\/reports\/([A-Z][A-Z0-9.-]{0,11})\/(\d{10}-\d{2}-\d{6})\/runs\/([A-Za-z0-9_-]{1,160})$/.exec(url.pathname);
   if (process && request.method === "GET") {
     const [, ticker, accession, runId] = process as unknown as [string, string, string, string];
@@ -166,32 +95,18 @@ export async function handleReportAdminRequest(request: Request, env: AdminEnv, 
     }
     catch { return json({ error: "运行记录暂时不可读。" }, 503); }
   }
-  const match = /^\/admin\/reports\/([^/]+)\/([^/]+)(?:\/(review|regenerate|revise|recheck|backfill-card))?$/.exec(url.pathname);
+  const match = /^\/admin\/reports\/([^/]+)\/([^/]+)\/(regenerate|revise|recheck|backfill-card)$/.exec(url.pathname);
   if (!match) return json({ error: "Not found" }, 404);
   let ticker: string | null, accession: string;
   try { ticker = normalizeTicker(decodeURIComponent(match[1]!)); accession = cleanSecAccession(decodeURIComponent(match[2]!)); }
   catch { return json({ error: "报告标识无效。" }, 400); }
   if (!ticker || !accession) return json({ error: "报告标识无效。" }, 400);
-  const action = match[3];
-  if (request.method !== (action ? "POST" : "GET")) return json({ error: "Method not allowed" }, 405);
+  const action = match[3]!;
+  if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
   try {
-    if (!action) {
-      const detail = await getAdminReport(env, ticker, accession, url.searchParams.get("version") ?? undefined);
-      return detail ? json(detail) : json({ error: "报告不存在。" }, 404);
-    }
     const repository = new D1SecRepository(env.DB);
     const filing = await repository.getPublicFiling(ticker, accession);
     if (!filing) return json({ error: "报告不存在。" }, 404);
-    if (action === "review") {
-      if (Number(request.headers.get("content-length") ?? 0) > 4096) return json({ error: "Request too large" }, 413);
-      const body = await request.json().catch(() => null) as { version?: string } | null;
-      if (typeof body?.version !== "string" || !body.version || body.version.length > 256) return json({ error: "请选择要检查的版本。" }, 400);
-      const detail = await getAdminReport(env, ticker, accession, body.version);
-      const identity = detail?.filing.reportVersion ?? detail?.filing.summary?.generatedAt;
-      if (identity !== body.version) return json({ error: "该报告版本不存在，请刷新后重试。" }, 409);
-      await repository.setCache(reviewKey(ticker, accession, identity), { version: identity, reviewedAt: new Date(now).toISOString() }, new Date(now).toISOString());
-      return json({ status: "reviewed", reviewedAt: new Date(now).toISOString() });
-    }
     if (action === "recheck") {
       // The published report read against its sources again, by code: no model call, no new version.
       const result = await recheckFiling(env as unknown as Parameters<typeof recheckFiling>[0], ticker, accession);
@@ -206,12 +121,11 @@ export async function handleReportAdminRequest(request: Request, env: AdminEnv, 
     if (!/^[a-f0-9-]{36}$/.test(requestId)) return json({ error: "操作标识无效。" }, 400);
     if (Number(request.headers.get("content-length") ?? 0) > 4096) return json({ error: "Request too large" }, 413);
     const rawBody = await request.text().catch(() => "");
-    let parsedBody: { runtimeMode?: unknown; mode?: unknown } = {};
+    let parsedBody: { mode?: unknown } = {};
     if (rawBody.trim()) {
-      try { parsedBody = JSON.parse(rawBody) as { runtimeMode?: unknown; mode?: unknown }; }
+      try { parsedBody = JSON.parse(rawBody) as { mode?: unknown }; }
       catch { return json({ error: "请求格式无效。" }, 400); }
     }
-    const runtimeMode = parsedBody.runtimeMode === "bash" || parsedBody.runtimeMode === "legacy" ? parsedBody.runtimeMode : undefined;
     const requestedMode = parsedBody.mode === "evolve" || parsedBody.mode === "rewrite" || parsedBody.mode === "revise"
       ? parsedBody.mode
       : (action === "revise" ? "revise" : "rewrite");
@@ -227,7 +141,7 @@ export async function handleReportAdminRequest(request: Request, env: AdminEnv, 
       ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at
       WHERE sec_cache.fetched_at < ?`).bind(`admin:generate-lock:${ticker}:${accession}`, JSON.stringify({ workflowId }), new Date(now).toISOString(), new Date(now - 60_000).toISOString()).run();
     if (!lock.meta.changes) return json({ error: "这份报告正在提交生成任务，请稍后刷新。" }, 409);
-    try { await startFilingRuns(env as unknown as AnalysisEnv, ticker, { requestedBy: "manual", accession: accession, runId: workflowId, mode: requestedMode, ...(runtimeMode ? { runtimeMode } : {}) }); }
+    try { await startFilingRuns(env as unknown as AnalysisEnv, ticker, { requestedBy: "manual", accession: accession, runId: workflowId, mode: requestedMode }); }
     catch { await repository.upsertAnalysisJob({ jobId, ticker, accessionNumber: accession, analysisVersion: jobAnalysisVersionFor(filing.form), status: "failed", currentStage: "queued", attempt: 1, requestedBy: "manual", workflowInstanceId: workflowId, updatedAt: new Date(now).toISOString(), errorCode: "workflow_dispatch_failed", completedAt: new Date(now).toISOString() }); return json({ error: "生成任务未能提交，请稍后重试。" }, 503); }
     return json({ status: "queued", jobId: workflowId, ticker, accessionNumber: accession }, 202);
   } catch {

@@ -10,8 +10,7 @@ import { Button } from "@/web/shared/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { AdminDisclosure } from "./admin-disclosure";
 import { AdminPageLoading } from "./admin-loading";
-import type { BusinessFlowQuarter, FlowSource } from "@/src/foundation/financials/business-flow-contract";
-import type { TreeNode, TreeRevenueModel, TreeSource } from "@/src/agents/company/business/tree-contract";
+import { syncUrlSearchParams, usePopState } from "./admin-utils";
 import type {
   BusinessMapDirectory,
   BusinessMapDocument,
@@ -36,171 +35,12 @@ import {
   safeLink,
   status,
   usePublication,
-  type Flow,
   type Scoped,
 } from "./stage-format";
 import "./business-stage.css";
 import "./stream-stage.css";
 
 const SEGMENT_PALETTE = ["var(--bm-seg-0)", "var(--bm-seg-1)", "var(--bm-seg-2)", "var(--bm-seg-3)"] as const;
-
-type LegacySource = { id: string; title: string; url: string };
-type LegacyNode = {
-  id: string;
-  name: string;
-  gloss: string | null;
-  summary: string | null;
-  revenue: number | null;
-  revenueModels: TreeRevenueModel[];
-  children: LegacyNode[];
-  sources: LegacySource[];
-  hasDetails: boolean;
-};
-
-function buildLegacyMap(publication: Flow | undefined) {
-  if (!publication || publication.status !== "ready" || publication.layers?.map === false) return null;
-  const tree = publication.layers?.tree === false ? undefined : publication.tree;
-  const quarters: BusinessFlowQuarter[] = [...(publication.flow?.quarters ?? []), ...(publication.reports?.quarters ?? [])];
-  const quarter = tree
-    ? quarters.find(q => q.periodEnd === tree.periodEnd)
-    : [...quarters].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd))[0];
-  const periodEnd = tree?.periodEnd ?? quarter?.periodEnd;
-  if (!periodEnd) return null;
-
-  const scale = quarter?.scale ?? 1;
-  const currency = quarter?.currency ?? "USD";
-  const scaled = (raw: string | null | undefined) => (raw != null && raw !== "" && Number.isFinite(Number(raw)) ? Number(raw) * scale : null);
-
-  const breakdown = quarter?.revenueBreakdowns?.find(x => x.complete && ["business", "product_service", "end_market", "segment"].includes(x.kind));
-  const legacySegments = quarter?.segments ?? [];
-  const segments = legacySegments.length ? legacySegments : (breakdown?.nodes.filter(x => !x.parentId) ?? []);
-  const childrenByParent = new Map<string | null, NonNullable<typeof breakdown>["nodes"]>();
-  for (const node of breakdown?.nodes ?? []) {
-    const list = childrenByParent.get(node.parentId) ?? [];
-    list.push(node);
-    childrenByParent.set(node.parentId, list);
-  }
-  const disclosed = new Map<string, { id: string; name: string; revenue: { value: string | null; sourceIds: string[] } | null; children?: Array<{ id: string; name: string; revenue: { value: string | null; sourceIds: string[] } }> }>();
-  for (const s of legacySegments) {
-    if (!disclosed.has(s.id)) disclosed.set(s.id, s);
-    for (const c of s.children ?? []) {
-      if (!disclosed.has(c.id)) disclosed.set(c.id, c);
-    }
-  }
-  for (const n of breakdown?.nodes ?? []) {
-    if (!disclosed.has(n.id)) disclosed.set(n.id, n);
-  }
-
-  const financialSources: Array<FlowSource> = quarter?.sources ?? [];
-  const treeSources: Array<TreeSource> = tree?.sources ?? [];
-  const pickSources = (ids: string[], from: Array<{ id: string; title: string; url: string }>): LegacySource[] => {
-    const idSet = new Set(ids);
-    return from.filter(s => idSet.has(s.id) && Boolean(safeLink(s.url))).map(s => ({ id: s.id, title: s.title, url: s.url }));
-  };
-
-  type RawDisclosed = { id: string; name: string; revenue?: { value: string | null; sourceIds: string[] } | null; children?: RawDisclosed[] };
-  const makeDisclosedNode = (item: RawDisclosed): LegacyNode => {
-    const children = legacySegments.length ? (item.children ?? []) : (childrenByParent.get(item.id) ?? []);
-    const builtChildren = children.map(makeDisclosedNode);
-    const sources = pickSources(item.revenue?.sourceIds ?? [], financialSources);
-    return {
-      id: item.id,
-      name: item.name,
-      gloss: null,
-      summary: null,
-      revenue: scaled(item.revenue?.value),
-      revenueModels: [],
-      children: builtChildren,
-      sources,
-      hasDetails: builtChildren.length > 0 || sources.length > 0,
-    };
-  };
-
-  const makeTreeNode = (node: TreeNode): LegacyNode => {
-    const item = node.flowNodeId ? disclosed.get(node.flowNodeId) : undefined;
-    const models = node.revenue ?? [];
-    const claimIds = [...(node.summary?.sourceIds ?? []), ...models.flatMap(m => m.sourceIds)];
-    const seenUrls = new Set<string>();
-    const links = [...pickSources(claimIds, treeSources), ...pickSources(item?.revenue?.sourceIds ?? [], financialSources)].filter(s => {
-      if (seenUrls.has(s.url)) return false;
-      seenUrls.add(s.url);
-      return true;
-    });
-    const children = node.children.map(makeTreeNode);
-    const summary = node.summary?.text ?? null;
-    return {
-      id: node.id || node.flowNodeId || node.name,
-      name: node.name,
-      gloss: node.gloss ?? null,
-      summary,
-      revenue: scaled(item?.revenue?.value),
-      revenueModels: models,
-      children,
-      sources: links,
-      hasDetails: Boolean(summary || models.length > 0 || children.length > 0 || links.length > 0),
-    };
-  };
-
-  const branches = tree?.branches ?? [];
-  const researched = new Set(branches.map(b => b.flowNodeId).filter(Boolean));
-  const branchNodes: LegacyNode[] = branches.map(branch => {
-    const item = disclosed.get(branch.flowNodeId);
-    const links = [
-      ...pickSources(branch.summary?.sourceIds ?? [], treeSources),
-      ...pickSources(item?.revenue?.sourceIds ?? [], financialSources),
-    ];
-    const seenUrls = new Set<string>();
-    const dedupedLinks = links.filter(s => {
-      if (seenUrls.has(s.url)) return false;
-      seenUrls.add(s.url);
-      return true;
-    });
-    const children = branch.children.map(makeTreeNode);
-    const summary = branch.summary?.text ?? null;
-    return {
-      id: branch.flowNodeId || branch.name,
-      name: branch.name,
-      gloss: null,
-      summary,
-      revenue: scaled(item?.revenue?.value),
-      revenueModels: [],
-      children,
-      sources: dedupedLinks,
-      hasDetails: Boolean(summary || children.length > 0 || dedupedLinks.length > 0),
-    };
-  });
-  const unresearchedNodes = segments.filter(s => !researched.has(s.id)).map(s => makeDisclosedNode(s as RawDisclosed));
-  const nodes = [...branchNodes, ...unresearchedNodes];
-  if (!nodes.length) return null;
-
-  const revAmount = quarter?.figures.revenue;
-  const totalRevenue = scaled(revAmount?.value);
-  const amounts = nodes.map(n => n.revenue);
-  const shares = totalRevenue && totalRevenue > 0 && amounts.every((v): v is number => v != null && v >= 0)
-    && Math.abs(amounts.reduce((acc, v) => acc + v, 0) - totalRevenue) <= totalRevenue * 1e-9
-    ? amounts.map(v => v / totalRevenue)
-    : [];
-
-  return {
-    periodEnd,
-    fiscalYear: quarter?.fiscalYear ?? null,
-    fiscalQuarter: quarter?.fiscalQuarter ?? null,
-    currency,
-    totalRevenue,
-    nodes,
-    shares,
-    sources: pickSources(revAmount?.sourceIds ?? [], financialSources),
-  };
-}
-
-function findLegacyNodeById(nodes: readonly LegacyNode[], id: string): LegacyNode | null {
-  for (const node of nodes) {
-    if (node.id === id) return node;
-    const child = findLegacyNodeById(node.children, id);
-    if (child) return child;
-  }
-  return null;
-}
 
 function useAdminDarkTheme() {
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
@@ -223,7 +63,7 @@ function businessDocSrc(doc: BusinessMapDocument, dark: boolean): string {
     html.dark { color-scheme: dark; ${darkTokens} }
     html, body { background: transparent; color: var(--guide-ink); scrollbar-width: none; }
     html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; width: 0; height: 0; }
-    body { margin: 0 auto; max-width: 760px; padding: 16px 4px 48px; font: 15px/1.65 "Geist Variable", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+    body { margin: 0 auto; max-width: 760px; padding: 16px 4px 48px; font: 15px/1.65 "Geist", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
     .business-guide { font: inherit; }
     .business-guide section, .business-guide footer { border-color: var(--guide-rule); margin-top: 22px; padding-top: 16px; }
     .business-guide footer, .business-guide footer small, .business-guide .series-row { color: var(--guide-secondary); }
@@ -278,23 +118,7 @@ function readBusinessRouteFromUrl(): BusinessRouteState {
 }
 
 function syncBusinessRouteUrl(next: BusinessRouteState, push = true) {
-  try {
-    const url = new URL(window.location.href);
-    const setOrDel = (key: string, val: string | null) => {
-      if (val) url.searchParams.set(key, val);
-      else url.searchParams.delete(key);
-    };
-    setOrDel("version", next.version);
-    setOrDel("doc", next.doc);
-    setOrDel("panel", next.panel);
-    const target = `${url.pathname}${url.search}${url.hash}`;
-    if (target !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
-      if (push) window.history.pushState(null, "", target);
-      else window.history.replaceState(null, "", target);
-    }
-  } catch {
-    /* ignore history errors */
-  }
+  syncUrlSearchParams({ version: next.version, doc: next.doc, panel: next.panel }, push);
 }
 
 export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }: Scoped) {
@@ -304,7 +128,6 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
   const [routeState, setRouteState] = useState<BusinessRouteState>(readBusinessRouteFromUrl);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [metricMode, setMetricMode] = useState<"revenue" | "operatingIncome">("revenue");
-  const [legacyNodeId, setLegacyNodeId] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const pendingBusinessIdRef = useRef<string | null>(null);
 
@@ -321,21 +144,10 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
   const directory = dirFeed?.data;
   const businesses = useMemo(() => directory?.businesses ?? [], [directory?.businesses]);
 
-  // Only fetch the heavy legacy flow/tree bundle when the modern directory is unavailable or incomplete.
-  const needLegacy = Boolean(
-    !isValidModernDirectory(dirFeed) && (dirFeed?.failure || dirFeed?.data),
-  );
-  const result = usePublication<Flow>(ticker, needLegacy ? "" : null, true, refreshKey);
-
-  useEffect(() => {
-    const onPopState = () => {
-      pendingBusinessIdRef.current = null;
-      setRouteState(readBusinessRouteFromUrl());
-      setLegacyNodeId(null);
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, []);
+  usePopState(() => {
+    pendingBusinessIdRef.current = null;
+    setRouteState(readBusinessRouteFromUrl());
+  });
 
   function updateRoute(next: BusinessRouteState, push = true) {
     setRouteState(next);
@@ -388,7 +200,6 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
     refreshKey + retryNonce,
   );
   const activeEntry = activeDocId ? businesses.find(b => b.documentId === activeDocId) ?? null : null;
-  const legacyMap = useMemo(() => buildLegacyMap(result?.data), [result?.data]);
 
   const mapVersions = useMemo(() => {
     const list = versionsFeed?.data?.versions ?? [];
@@ -471,7 +282,6 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
         benchmarkContent={<BenchmarkPlaceholder scopeLabel="业务地图" />}
         traceContent={
           <ArticleTracePanel
-            embedded
             kind="business-guide-overview"
             ticker={ticker}
             articleKey={requestedVersion ?? ""}
@@ -494,7 +304,7 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
     );
   }
 
-  if (!dirFeed || (needLegacy && !result)) {
+  if (!dirFeed) {
     return <AdminPageLoading workspace label="正在加载业务地图" />;
   }
 
@@ -579,7 +389,6 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
           benchmarkContent={<BenchmarkPlaceholder scopeLabel="业务地图" />}
           traceContent={
             <ArticleTracePanel
-              embedded
               kind="business-guide-doc"
               ticker={ticker}
               articleKey={activeEntry.documentId}
@@ -629,7 +438,6 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
         benchmarkContent={<BenchmarkPlaceholder scopeLabel="业务地图" />}
         traceContent={
           <ArticleTracePanel
-            embedded
             kind="business-guide-overview"
             ticker={ticker}
             articleKey={directory.publicationVersion}
@@ -878,164 +686,10 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
     );
   }
 
-  const legacyNode = legacyMap && legacyNodeId ? findLegacyNodeById(legacyMap.nodes, legacyNodeId) : null;
-  const legacyPeriod = legacyMap
-    ? (legacyMap.fiscalYear != null && legacyMap.fiscalQuarter != null
-        ? `${legacyMap.fiscalYear} 财年 Q${legacyMap.fiscalQuarter} · 截至 ${legacyMap.periodEnd}`
-        : `截至 ${legacyMap.periodEnd}`)
-    : "";
-
-  const renderLegacyRows = (nodes: readonly LegacyNode[], currency: string, shares: readonly number[]) => (
-    <div className="bm-segment-list">
-      {nodes.map((node, idx) => {
-        const dotColor = SEGMENT_PALETTE[idx % SEGMENT_PALETTE.length];
-        const share = shares[idx];
-        const content = (
-          <>
-            <div className="bm-legacy-row-main">
-              <div className="bm-legacy-row-title">
-                {shares.length > 0 && <span className="bm-segment-dot" style={{ background: dotColor }} aria-hidden="true" />}
-                <span>{node.name}</span>
-              </div>
-              {node.gloss && <span className="bm-legacy-row-gloss">{node.gloss}</span>}
-            </div>
-            <div className="bm-legacy-row-trail">
-              {node.revenue != null && (
-                <div className="bm-segment-metrics">
-                  <span className="bm-segment-main-val">{compactMoney(node.revenue, currency)}</span>
-                  {share != null && <span className="bm-segment-sub-val">{(share * 100).toFixed(1)}%</span>}
-                </div>
-              )}
-              {node.hasDetails && <ChevronRight size={14} strokeWidth={1.75} className="text-muted-foreground" aria-hidden="true" />}
-            </div>
-          </>
-        );
-        return node.hasDetails ? (
-          <button key={node.id} type="button" className="bm-legacy-row" onClick={() => { setLegacyNodeId(node.id); window.scrollTo(0, 0); }}>
-            {content}
-          </button>
-        ) : (
-          <div key={node.id} className="bm-legacy-row">{content}</div>
-        );
-      })}
+  return (
+    <div className="flex min-w-0 flex-col gap-6">
+      {status(dirFeed, "暂无已发布业务地图")}
+      <AdminDisclosure label="业务地图管理">{children}</AdminDisclosure>
     </div>
   );
-
-  if (!legacyMap) {
-    return (
-      <div className="flex min-w-0 flex-col gap-6">
-        {status(result, "暂无已发布业务地图")}
-        <AdminDisclosure label="业务地图管理">{children}</AdminDisclosure>
-      </div>
-    );
-  }
-
-  const legacySourcesRaw = legacyNode ? legacyNode.sources : legacyMap.sources;
-  const legacySources: SplitWorkspaceSourceItem[] = legacySourcesRaw.map((src, idx) => {
-    const href = safeLink(src.url);
-    return {
-      key: src.url || `${src.title}-${idx}`,
-      form: "来源",
-      kindLabel: "SEC",
-      title: src.title,
-      meta: href ? formatSourceHost(href) : null,
-      href,
-    };
-  });
-
-  const showLegacyTrace = Boolean(result?.data?.tree && result.data.layers?.tree !== false);
-
-  return (
-    <ReportSplitWorkspace
-      ariaLabel={legacyNode ? `${ticker} ${legacyNode.name} 业务详情` : `${ticker} 业务构成`}
-      backLabel={legacyNode ? "返回业务构成" : undefined}
-      onBack={legacyNode ? () => setLegacyNodeId(null) : undefined}
-      contextText={legacyNode ? `${ticker} · ${legacyNode.name} · ${legacyPeriod}` : `${ticker} · 业务地图 · ${legacyPeriod}`}
-      inspectorOpen={inspectorOpen}
-      onToggleInspector={() => setInspectorOpen(v => !v)}
-      inspectorTab={inspectorTab}
-      onInspectorTabChange={next => updateRoute({ ...routeState, panel: next }, false)}
-      benchmarkContent={<BenchmarkPlaceholder scopeLabel="业务地图" />}
-      traceContent={showLegacyTrace && result?.data?.tree ? (
-        <ArticleTracePanel
-          embedded
-          kind="business-tree"
-          ticker={ticker}
-          articleKey={ticker}
-          version={result.data.tree.generatedAt}
-          title={`${ticker} 业务脑图`}
-          onUnauthorized={onUnauthorized}
-        />
-      ) : (
-        <p className="stream-sources-empty">当前业务构成暂无 Agent 分析链路记录。</p>
-      )}
-      sources={legacySources}
-      sourcesEmptyText="当前业务构成暂无可追溯的数据来源记录。"
-    >
-      {legacyNode ? (
-        <div className="bm-legacy">
-          <div className="bm-legacy-detail-head">
-            <h2>{legacyNode.name}</h2>
-            {legacyNode.gloss && <span className={muted}>{legacyNode.gloss}</span>}
-            {legacyNode.revenue != null && (
-              <span className="text-sm font-semibold tabular-nums">营收 {compactMoney(legacyNode.revenue, legacyMap.currency)}</span>
-            )}
-          </div>
-          {legacyNode.summary && <p className="bm-legacy-summary">{legacyNode.summary}</p>}
-          {legacyNode.revenueModels.length > 0 && (
-            <section className="bm-legacy-section" aria-label="收入模式">
-              <h3>收入模式</h3>
-              <dl className="bm-legacy-models">
-                {legacyNode.revenueModels.map((model, idx) => (
-                  <div key={`${model.label}-${idx}`}>
-                    <dt>{model.label}</dt>
-                    <dd>{model.text}</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          )}
-          {legacyNode.children.length > 0 && (
-            <section className="bm-legacy-section" aria-label="下属业务及产品">
-              <h3>下属业务及产品</h3>
-              {renderLegacyRows(legacyNode.children, legacyMap.currency, [])}
-            </section>
-          )}
-        </div>
-      ) : (
-        <div className="bm-legacy">
-          <div className="bm-legacy-head">
-            <div className="bm-legacy-title">
-              <h2>业务构成</h2>
-              <time className="bm-period">{legacyPeriod}</time>
-            </div>
-            {legacyMap.totalRevenue != null && (
-              <div className="bm-legacy-total">
-                <span>总营收</span>
-                <strong>{compactMoney(legacyMap.totalRevenue, legacyMap.currency)}</strong>
-              </div>
-            )}
-          </div>
-          {legacyMap.shares.length > 1 && (
-            <div className="bm-share-bar" aria-hidden="true">
-              {legacyMap.shares.map((ratio, idx) => (ratio > 0 ? (
-                <div
-                  key={legacyMap.nodes[idx]!.id}
-                  className="bm-share-seg"
-                  style={{ width: `${ratio * 100}%`, background: SEGMENT_PALETTE[idx % SEGMENT_PALETTE.length] }}
-                />
-              ) : null))}
-            </div>
-          )}
-          {renderLegacyRows(legacyMap.nodes, legacyMap.currency, legacyMap.shares)}
-        </div>
-      )}
-      <AdminDisclosure label="业务地图管理">{children}</AdminDisclosure>
-    </ReportSplitWorkspace>
-  );
-}
-
-function isValidModernDirectory(dirFeed: { data?: BusinessMapDirectory; failure?: boolean } | undefined): boolean {
-  const dir = dirFeed?.data;
-  return Boolean(dir && dir.businesses.length > 0 && dir.businesses.some(b => b.businessId === dir.defaultBusinessId));
 }

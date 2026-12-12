@@ -6,7 +6,6 @@ import { requireDb } from "../../../../core.ts";
 import { readMapDerived } from "../../../../foundation/financials/data/derived.ts";
 import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
 import { buildLedger, type Ledger } from "./ledger.ts";
-import { parseFundamentalApiQuery } from "../../../../foundation/financials/fundamentals/fundamentals-api.ts";
 import { getSecFundamentals } from "../../../../foundation/financials/fundamentals/sec-fundamentals.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
 import { sha256 } from "../../../../lib/sha256.ts";
@@ -35,7 +34,7 @@ export async function buildPeriodExtract(env: AnalysisEnv, ticker: string, now =
   if (!snapshot) return null;
   const quarters = [...new Map([...(snapshot.reports?.quarters ?? []), ...flow.quarters].map(q => [q.periodEnd, q])).values()];
   const capital = snapshot.capital;
-  const fundamentals = await getSecFundamentals(db, parseFundamentalApiQuery(ticker, new URLSearchParams({ periodCount: "12" }))).then(r => readFindingFundamentals(r, ticker)).catch(() => null);
+  const fundamentals = await getSecFundamentals(db, { ticker, periodCount: 12 }).then(r => readFindingFundamentals(r, ticker)).catch(() => null);
   const data: FindingData = { quarters, history: publication.history ?? null, capital, fundamentals };
   const sources = new Map<string, ExplainerSource>();
   for (const q of quarters) for (const s of q.sources) if (isSecUrl(s.url) && !sources.has(s.id)) sources.set(s.id, { id: s.id, title: s.title, url: s.url, kind: "sec", publishedAt: s.publishedAt ?? null });

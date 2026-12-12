@@ -1,22 +1,17 @@
 import type { AnalysisEnv } from "../../operations.ts";
 
-/** Removes expired model checkpoints, replay results and web-search cache objects. */
+/** Removes expired replay results and web-search cache objects. */
 export const STORAGE_SWEEP_VERSION = "storage-sweep.v2";
 
 const HOUR = 60 * 60_000, DAY = 24 * HOUR;
 /** R2 list pages one run reads, and keys per delete call (R2 accepts up to 1,000). */
 const PAGES_PER_RUN = 12, DELETE_BATCH = 500;
-const CURSOR_KEY = "storage-sweep:v2:cursor";
+export const STORAGE_SWEEP_CURSOR_KEY = "storage-sweep:v2:cursor";
 
 export type SweepContext = { now: number; liveSearchObjects: Set<string> };
 export type SweepRule = { prefix: string; why: string; dead(key: string, uploaded: number, ctx: SweepContext): boolean };
 
 const SWEEP_RULES: SweepRule[] = [
-  {
-    // A model checkpoint resumes a call inside a Workflow step; no step retries for a week.
-    prefix: "model-recovery/v1/", why: "model checkpoint older than a week",
-    dead: (_key, uploaded, ctx) => ctx.now - uploaded > 7 * DAY,
-  },
   {
     // A large step result is read when its Workflow replays; instances are kept for 30 days.
     prefix: "workflow-results/v1/", why: "Workflow step result older than instance retention",
@@ -48,7 +43,7 @@ async function context(env: AnalysisEnv, now: number): Promise<SweepContext> {
 /** One run: a few list pages through the rules in order, resuming where the last run stopped; the cache rows go first. */
 export async function sweepStorage(env: AnalysisEnv, now = Date.now()): Promise<{ done: boolean; listed: number; deleted: Record<string, number>; bytes: number; cacheRows: number }> {
   const db = env.DB!, bucket = env.SEC_FILINGS;
-  const stored = (await db.prepare("SELECT payload FROM sec_cache WHERE cache_key = ?").bind(CURSOR_KEY).first<{ payload: string }>())?.payload;
+  const stored = (await db.prepare("SELECT payload FROM sec_cache WHERE cache_key = ?").bind(STORAGE_SWEEP_CURSOR_KEY).first<{ payload: string }>())?.payload;
   let position: Cursor = stored ? JSON.parse(stored) as Cursor : { rule: 0 };
   let cacheRows = 0;
   if (!stored) {
@@ -80,7 +75,7 @@ export async function sweepStorage(env: AnalysisEnv, now = Date.now()): Promise<
   const done = position.rule >= SWEEP_RULES.length;
   const at = new Date(now).toISOString();
   await (done
-    ? db.prepare("DELETE FROM sec_cache WHERE cache_key = ?").bind(CURSOR_KEY)
-    : db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at").bind(CURSOR_KEY, JSON.stringify(position), at)).run();
+    ? db.prepare("DELETE FROM sec_cache WHERE cache_key = ?").bind(STORAGE_SWEEP_CURSOR_KEY)
+    : db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at").bind(STORAGE_SWEEP_CURSOR_KEY, JSON.stringify(position), at)).run();
   return { done, listed, deleted, bytes, cacheRows };
 }

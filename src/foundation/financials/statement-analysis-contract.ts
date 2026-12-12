@@ -1,5 +1,5 @@
 import type { BusinessFlowQuarter } from "./business-flow-contract.ts";
-import type { AnalysisFinding, FindingEvidence, FindingRef, FindingSpan } from "../../lib/findings-contract.ts";
+import type { FindingAnchors, FindingEvidence, FindingRef, FindingSpan } from "../../lib/findings-contract.ts";
 
 /**
  * The three-statement checkup: a fixed catalogue of metrics, each a
@@ -89,12 +89,6 @@ export const STATEMENT_METRICS: readonly StatementMetricDef[] = [
   { id: "external-funding", dimension: "safety", label: ["Net external funding over capex", "外部融资依赖（净外部融资 ÷ 资本开支）"], ref: { ratio: { numerator: { derived: "netExternalFunding" }, denominator: { capital: "capex" } } }, measure: "value", form: "percent", span: "fiscal_year", better: "low", models: STANDARD },
   { id: "debt-due-coverage", dimension: "safety", label: ["Coverage of debt due within 12 months", "12 个月内到期债务覆盖倍数"], ref: { derived: "debtDueCoverage" }, measure: "value", form: "multiple", span: "quarter", better: "high", models: "all" },
   { id: "cash-runway", dimension: "safety", label: ["Cash runway", "现金跑道"], ref: { derived: "cashRunwayMonths" }, measure: "value", form: "months", span: "quarter", better: "high", models: "all" },
-  // Valuation: what the market pays, from the fundamentals feed; read only, no rule.
-  { id: "pe", dimension: "valuation", label: ["P/E", "市盈率（P/E）"], ref: { fundamental: "pe_ratio" }, measure: "value", form: "multiple", span: "quarter", better: "none", models: "all" },
-  { id: "ev-to-ebitda", dimension: "valuation", label: ["EV/EBITDA", "EV/EBITDA"], ref: { fundamental: "ev_to_ebitda" }, measure: "value", form: "multiple", span: "quarter", better: "none", models: "all" },
-  { id: "ev-to-revenue", dimension: "valuation", label: ["EV/Revenue", "EV/营收"], ref: { fundamental: "ev_to_revenue" }, measure: "value", form: "multiple", span: "quarter", better: "none", models: "all" },
-  { id: "price-to-sales", dimension: "valuation", label: ["P/S", "市销率（P/S）"], ref: { fundamental: "price_to_sales" }, measure: "value", form: "multiple", span: "quarter", better: "none", models: "all" },
-  { id: "price-to-book", dimension: "valuation", label: ["P/B", "市净率（P/B）"], ref: { fundamental: "price_to_book" }, measure: "value", form: "multiple", span: "quarter", better: "none", models: "all" },
 ];
 
 export type FlagLevel = "alert" | "watch" | "note";
@@ -194,7 +188,7 @@ export type Flag = {
   /** The oldest quarter of the run that ends at the report. */
   since: string;
   /** What the three statement views light while the flag is in focus, in the findings' own shape. */
-  anchors: AnalysisFinding["anchors"];
+  anchors: FindingAnchors;
   evidence: FindingEvidence[];
 };
 

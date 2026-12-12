@@ -1,12 +1,10 @@
 import type { InterfaceReadEnv } from "../../types.ts";
 import {
   readCompiledMacroStage,
-  readCurrentMacroValuationPack,
   readMacroSeriesChartDetail,
   type MacroSeriesDetailResponse,
   type MacroSnapshotEnv,
   type MacroStageResponse,
-  type MacroValuationPack,
 } from "../../../agents/market/macro/index.ts";
 
 export const MACRO_SERIES_RANGES = ["1m", "3m", "1y", "3y"] as const;
@@ -34,10 +32,4 @@ export async function getPublicMacroSeries(
 ): Promise<MacroSeriesDetailResponse | null> {
   if (!env.DB) throw new Error("Macro telemetry database is not configured.");
   return readMacroSeriesChartDetail({ DB: env.DB }, seriesId, range);
-}
-
-export async function getPublicMacroValuationPack(
-  env: InterfaceReadEnv,
-): Promise<MacroValuationPack> {
-  return readCurrentMacroValuationPack(requireMacroStores(env));
 }

@@ -1,6 +1,6 @@
 import { ARTIFACT_LAYOUT_LIMITS, ARTIFACT_MAX_BLOCKS } from "../../../foundation/publishing/artifact-contract.ts";
 import { composerGuide } from "../../../foundation/publishing/artifact/compose.ts";
-import { ARTIFACT_VISUAL_LIMITS, ARTIFACT_VISUAL_SYSTEM } from "../../../foundation/publishing/artifact/qa.ts";
+import { ARTIFACT_VISUAL_LIMITS, ARTIFACT_VISUAL_SYSTEM } from "../../../foundation/visual-qa/index.ts";
 import { ARTIFACT_ARBITER_SYSTEM, ARTIFACT_REVIEW_LIMITS, ARTIFACT_REVIEW_SYSTEM } from "../../../foundation/publishing/artifact/review.ts";
 import { PUBLIC_RESEARCH_GUIDE } from "../../market/shared/index.ts";
 import type {

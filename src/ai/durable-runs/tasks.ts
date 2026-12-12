@@ -10,10 +10,7 @@ import { SecModelHttpError, type AnalysisEnv } from "../../operations.ts";
 import { retryDelayForAttempt, SEC_WORKFLOW_STEP_TIMEOUT } from "../../lib/retry-policy.ts";
 import type { WorkflowStepLike } from "../../lib/workflow-core.ts";
 import { storeWorkflowResult, loadWorkflowResult } from "../../lib/workflow-results.ts";
-import {
-  executeSecMemoryWorkflow,
-  executeFilingOperatorCompletion,
-} from "../../agents/company/earnings/index.ts";
+import { executeSecMemoryWorkflow } from "../../agents/company/earnings/index.ts";
 import {
   executeBusinessExplainerWorkflow,
   executeBusinessTreeWorkflow,
@@ -26,9 +23,7 @@ import {
 } from "../../agents/company/business/index.ts";
 import {
   executeValuationWorkflow,
-  executeValuationEvaluation,
   type ValuationWorkflowParams,
-  type ValuationEvaluationParams,
 } from "../../agents/company/valuation/index.ts";
 import { executeTranslateWorkflow, type TranslateParams } from "../../pipeline/translation/translate.ts";
 import { trackRun, trackSteps } from "../runs/tracking.ts";
@@ -74,11 +69,8 @@ function durableSteps(step: RunStep, env: AnalysisEnv, runId: string): WorkflowS
   };
 }
 
-const sleeper = (step: RunStep) => (name: string, ms: number) => step.sleep(name, Math.max(1000, Math.round(ms)));
-
 /** What each run kind executes; the bodies the Workflow classes had. */
 export const RUN_TASKS: Record<RunKind, Task> = {
-  async FILING_OPERATOR_COMPLETION_WORKFLOW(params,{env:raw,step,id}){return executeFilingOperatorCompletion(params,{env:await companyPolicyEnvironment(raw),step,executionId:id});},
   async MATERIAL_PILOT_WORKFLOW(params: MaterialPilotChunk, { env: raw, step }) {
     return runMaterialPilotChunk(await companyPolicyEnvironment(raw), step, params);
   },
@@ -119,9 +111,8 @@ export const RUN_TASKS: Record<RunKind, Task> = {
     const run = { env, kind: "tree" as const, ticker: params.ticker, runId: id };
     return trackRun(run, () => executeBusinessTreeWorkflow(params, trackSteps(durableSteps(step, env, id), run), env, fetch, id));
   },
-  async VALUATION_WORKFLOW(params: ValuationWorkflowParams | ValuationEvaluationParams, { env: raw, step, id }) {
+  async VALUATION_WORKFLOW(params: ValuationWorkflowParams, { env: raw, step, id }) {
     const env = await companyPolicyEnvironment(raw);
-    if ("evaluationId" in params) return executeValuationEvaluation(params, durableSteps(step, env, id), env, id);
     const run = { env, kind: "valuation" as const, ticker: params.ticker, runId: id };
     return trackRun(run, () => executeValuationWorkflow(params, trackSteps(durableSteps(step, env, id), run), env, fetch, id));
   },

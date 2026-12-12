@@ -5,23 +5,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
 import { AdminDisclosure } from "./admin-disclosure";
+import { INCOME_STATEMENT_LABELS } from "./admin-utils";
 import type { CapitalResponse } from "@/src/foundation/financials/capital-structure-contract";
 import { caption, money, muted, shiftQuarter, status, usePublication, type Flow, type Scoped } from "./stage-format";
-
-const incomeLabels: Record<string, string> = {
-  revenue: "营收",
-  cost: "营收成本",
-  gross: "毛利润",
-  research: "研发费用",
-  sales: "销售费用",
-  administration: "管理费用",
-  operatingExpenses: "经营费用",
-  operating: "经营利润",
-  other: "非经营损益",
-  pretax: "税前利润",
-  tax: "所得税",
-  net: "净利润",
-};
 
 type LineItem = [string, string | number | null | undefined];
 
@@ -40,7 +26,7 @@ export function AppStatements({ ticker, refreshKey = 0, children }: Scoped) {
   const income = quarters.find(q => q.periodEnd === active);
   const current = caps.find(q => q.periodEnd === active);
   const cash = current?.cashFlow ?? current?.yearToDate, balance = current?.balanceSheet;
-  const incomeRows: LineItem[] = Object.entries(income?.figures ?? {}).map(([key, figure]) => [incomeLabels[key] ?? key, figure.value]);
+  const incomeRows: LineItem[] = Object.entries(income?.figures ?? {}).map(([key, figure]) => [INCOME_STATEMENT_LABELS[key as keyof typeof INCOME_STATEMENT_LABELS] ?? key, figure.value]);
   const expenseRows: LineItem[] = (income?.expenseComponents ?? []).map(component => [component.name, component.amount.value]);
   const history = [...new Map([...(flow?.data?.reports?.quarters ?? []), ...quarters].map(q => [q.periodEnd, q])).values()].sort((a, b) => a.periodEnd.localeCompare(b.periodEnd));
   const trend = history.map((q, index) => {

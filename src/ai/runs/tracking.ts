@@ -21,12 +21,6 @@ export function trackSteps<S extends WorkflowStepLike>(steps: S, run: Run): S {
     }),
   } as S;
 }
-export function trackSleep(sleep: (name: string, ms: number) => Promise<void>, run: Run): (name: string, ms: number) => Promise<void> {
-  return async (name, ms) => {
-    await quietly(async () => store(run.env)?.step(run.kind, run.ticker, run.runId, name, now(), undefined, "waiting"));
-    await sleep(name, ms);
-  };
-}
 
 const OUTCOME: Record<string, AiRunStatus> = { ready: "succeeded", complete: "succeeded", empty: "empty", superseded: "superseded" };
 

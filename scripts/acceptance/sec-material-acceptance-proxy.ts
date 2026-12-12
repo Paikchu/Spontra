@@ -1,6 +1,6 @@
 type ProxyEnv = { ANALYSIS: Fetcher };
 
-export default {
+const proxyWorker = {
   fetch(request: Request, env: ProxyEnv): Promise<Response> | Response {
     const url = new URL(request.url);
     if (!url.pathname.startsWith("/acceptance/") && !url.pathname.startsWith("/admin/")) return new Response("Not found", { status: 404 });
@@ -9,3 +9,5 @@ export default {
     return env.ANALYSIS.fetch(new Request(url, request));
   },
 };
+
+export default proxyWorker;

@@ -48,15 +48,12 @@ const goingConcernSchema = z.object({
   evidence: z.array(z.object({ evidenceId: z.string(), quote: z.string().min(20).max(1500) })).max(6),
 });
 type GoingConcernAssessment = z.infer<typeof goingConcernSchema>;
-export type FrozenResearchSource = { sourceId: string; title: string; text: string; url: string; publishedAt: string; form: string; kind: "sec" | "web" };
 
 export type ValuationState = {
   publicResearch?: FrozenCompanyResearch;
   publicContextState?: ResearchContextState;
   publicEvidence?: ValuationPublicEvidence;
   materialRefs?: Record<string, MaterialRef>;
-  frozenSources?: FrozenResearchSource[];
-  nearTermForecast?: { status: "unavailable"; reason: string } | { status: "available"; forecasts: Array<{ metric: string; periodStart: string; periodEnd: string; value: number; unit: string; basis: string; rationale: string; evidenceIds: string[] }> };
   input: ValuationInput;
   researchAsOf: string;
   now: string;
@@ -98,7 +95,7 @@ export const factLine = (f: ValuationInput["facts"][number]) => `${f.id} | ${f.l
 /** Registers a passage once and returns its id: source identity plus content hash, so a re-split passage is new evidence. */
 async function registerEvidence(state: ValuationState, passage: FindingPassage, kind: "sec" | "web", publishedAt: string | null, displayedExcerpt?: string): Promise<string> {
   const contentSha256 = await sha256(passage.text);
-  const content = displayedExcerpt ?? (passage.table ? renderTable(passage.table, []) : passage.text);
+  const content = displayedExcerpt ?? (passage.table ? renderTable(passage.table) : passage.text);
   const excerpt = kind === "sec" ? passage.text : content.slice(0, READ_CHARS);
   const excerptSha256 = await sha256(excerpt);
   const evidenceId = `e${(await sha256(`${VALUATION_EVIDENCE_VERSION}|${kind}|${passage.documentId}|${passage.passageId}|${contentSha256}|${excerptSha256}`)).slice(0, 10)}`;
@@ -312,7 +309,6 @@ function invalidateValuation(state: ValuationState): void {
   state.redTeam = null;
   state.redTeamResolution = null;
   state.composed = null;
-  delete state.nearTermForecast;
   state.modelGaps = [];
   state.insufficient = null;
 }
@@ -350,7 +346,7 @@ function calculatePreparedValuation(state: ValuationState): string {
   const fairValueBasis = draft.common.fairValueBasis.status === "available" ? { ...draft.common.fairValueBasis, lower, upper } : draft.common.fairValueBasis;
   const parsed = calcSchema.safeParse({ ...draft.common, scenarios: { bear, base, bull }, fairValueBasis });
   if (!parsed.success) return `Not accepted: prepared inputs do not match the calculator schema: ${parsed.error.issues.map(i => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
-  return runCalculation(state, parsed.data, "calculate_prepared_valuation");
+  return runCalculation(state, parsed.data);
 }
 
 /** Management's registered target evidence ids, the ones the management scenario has to cite. */
@@ -427,7 +423,7 @@ function formatSensitivityGridHighlights(grid: NonNullable<ValuationModelResult[
   return `sensitivity grid (${grid.rowFactor} × ${grid.colFactor}): min ${low.value.toFixed(2)} at (${low.row}, ${low.col}), center ${center != null ? center.toFixed(2) : "n/a"} at (${grid.rowLabels[midR] ?? "0"}, ${grid.colLabels[midC] ?? "0"}), max ${high.value.toFixed(2)} at (${high.row}, ${high.col})`;
 }
 
-function runCalculation(state: ValuationState, args: CalcArgs, calculatorTool: "calculate_valuation" | "calculate_prepared_valuation" = "calculate_valuation"): string {
+function runCalculation(state: ValuationState, args: CalcArgs): string {
   const errors = commonArgumentErrors(state, args);
   const facts = state.input.facts;
   const baseShares = facts.find(f => f.id === args.shares.baseFactId && f.unit === "shares");
@@ -474,12 +470,12 @@ function runCalculation(state: ValuationState, args: CalcArgs, calculatorTool: "
   let result: ValuationModelResult;
   try { result = calculateValuation(request); }
   catch (error) {
-    if (error instanceof ValuationCalcError) return `The calculator rejected the inputs (${error.code}): ${error.message}. Revise and call ${calculatorTool} again.`;
+    if (error instanceof ValuationCalcError) return `The calculator rejected the inputs (${error.code}): ${error.message}. Revise and call calculate_prepared_valuation again.`;
     throw error;
   }
   // A failed gate is a modelling error, not an opinion: the calculation is not recorded until the path is revised.
   const failed = (result.gates ?? []).filter(g => g.status === "fail");
-  if (failed.length) return `Not accepted (gates):\n  ${failed.map(g => `${g.key}: ${g.detail}`).join("\n  ")}\nRevise (longer horizon, build capex that ends, a normalized terminal margin, a lower terminal growth, inputs equal to the facts) and call ${calculatorTool} again.`;
+  if (failed.length) return `Not accepted (gates):\n  ${failed.map(g => `${g.key}: ${g.detail}`).join("\n  ")}\nRevise (longer horizon, build capex that ends, a normalized terminal margin, a lower terminal growth, inputs equal to the facts) and call calculate_prepared_valuation again.`;
   const valuationBridge = computeValuationBridge(state.input.priorPublication ?? null, request, result);
   if (valuationBridge) result = { ...result, valuationBridge };
   // Each assumption against the company's own history: outside it needs the scenario to say why this time is different.
@@ -697,35 +693,14 @@ export function valuationTools(env: AnalysisEnv): AnyTool<ValuationState>[] {
   const db = env.DB!;
   const search = researchSearchConfigured(env) ? researchSearch(env) : null;
   return [
-    tool({ name: "list_snapshot_sources", description: "The only original documents available at this historical cutoff. Read them with read_snapshot_source; find offsets with find_snapshot_passages.", parameters: z.object({}), concurrencySafe: true,
-      execute: (_args, ctx) => (ctx.state.frozenSources ?? []).map(s => `${s.sourceId} | ${s.title} | published ${s.publishedAt} | ${s.text.length} characters`).join("\n"), observe: (_a, v) => v }),
-    tool({ name: "find_snapshot_passages", description: "Find original text in the frozen documents; returns offsets for read_snapshot_source.", parameters: z.object({ terms: z.array(z.string().min(2).max(80)).min(1).max(6) }), concurrencySafe: true,
-      execute: ({ terms }, ctx) => {
-        if (ctx.state.used.finds >= RESEARCH_BUDGET.finds) throw new Error("No finds left; read the frozen sources.");
-        ctx.state.used.finds++;
-        return (ctx.state.frozenSources ?? []).flatMap(s => terms.flatMap(term => {
-          const offset = s.text.toLowerCase().indexOf(term.toLowerCase());
-          return offset < 0 ? [] : [`${s.sourceId} offset ${Math.max(0, offset - 200)}: ${s.text.slice(Math.max(0, offset - 100), offset + 300)}`];
-        })).slice(0, 12).join("\n") || "No matching passage in the frozen sources.";
-      }, observe: (_a, v) => v }),
-    tool({ name: "read_snapshot_source", description: "Read original text from one frozen source and register evidence. Only evidence actually read may support a judgement.", parameters: z.object({ sourceId: z.string(), offset: z.number().int().min(0), length: z.number().int().min(100).max(READ_CHARS) }),
-      execute: async ({ sourceId, offset, length }, ctx) => {
-        if (ctx.state.used.reads >= RESEARCH_BUDGET.reads) throw new Error("No original-text reads left.");
-        const source = ctx.state.frozenSources?.find(s => s.sourceId === sourceId);
-        if (!source || offset >= source.text.length) throw new Error("Unknown frozen source or offset.");
-        ctx.state.used.reads++;
-        const text = source.text.slice(offset, offset + length);
-        const id = await registerEvidence(ctx.state, { documentId: source.sourceId, passageId: `${source.sourceId}:${offset}`, title: source.title, form: source.form, filedAt: source.publishedAt, url: source.url, path: ["Frozen original", `offset ${offset}`], text, table: null }, source.kind, source.publishedAt);
-        return `[${id}] ${source.title}\n${text}`;
-      }, observe: (_a, v) => v }),
-    tool({ name: "read_valuation_evidence", description: "Re-read full registered evidence excerpts by e... IDs. read_financials takes financial fact IDs, not evidence IDs.", parameters: z.object({ evidenceIds: ids(8, 1) }), concurrencySafe: true,
+    tool({ name: "read_valuation_evidence", description: "Re-read full registered evidence excerpts by e... IDs. read_financials takes financial fact IDs, not evidence IDs.", parameters: z.object({ evidenceIds: ids(8, 1) }),
       execute: ({ evidenceIds }, ctx) => evidenceIds.map(id => {
         const source = ctx.state.evidence.get(id);
         return source ? `[${id}] ${source.title} (${source.publishedAt ?? "undated"})\n${source.excerpt}` : `Unknown registered evidence ${id}.`;
       }).join("\n\n"), observe: (_a, v) => v }),
-    tool({ name: "read_financials", description: "The validated financial facts (ids, values, periods). Pass ids to read some, none to read all.", parameters: z.object({ ids: z.array(z.string()).max(40).optional() }), concurrencySafe: true,
+    tool({ name: "read_financials", description: "The validated financial facts (ids, values, periods). Pass ids to read some, none to read all.", parameters: z.object({ ids: z.array(z.string()).max(40).optional() }),
       execute: ({ ids }, ctx) => { const facts = ctx.state.input.facts.filter(f => !ids?.length || ids.includes(f.id)); return facts.length ? facts.map(factLine).join("\n") : "No such facts."; }, observe: (_a, v) => v }),
-    tool({ name: "list_filings", description: "The filing accessions this run may read, newest first. Read only their fixed prepared materials.", parameters: z.object({}), concurrencySafe: true,
+    tool({ name: "list_filings", description: "The filing accessions this run may read, newest first. Read only their fixed prepared materials.", parameters: z.object({}),
       execute: (_a, ctx) => JSON.stringify(ctx.state.input.documents.map(d => ({ accession: d.accession, form: d.form, filedAt: d.filedAt, reportDate: d.reportDate }))), observe: (_a, value) => value }),
     ...materialTools<ValuationState>({ env, ticker: state => state.input.ticker, pins: state => state.materialRefs ??= {}, register: (state, passage) => registerEvidence(state, passage, "sec", null) })
       .filter(material => material.name !== "list_filings")
@@ -743,15 +718,14 @@ export function valuationTools(env: AnalysisEnv): AnyTool<ValuationState>[] {
         const meta = ctx.state.input.transcripts.find(t => t.id === args.transcriptId);
         if (!meta) throw new Error("that transcriptId is not among this run's calls");
         ctx.state.used.transcripts++;
-        const text = await ctx.stage("transcript", async () => {
-          const rows = await readyTranscripts(db, ctx.state.input.ticker, "1900-01-01");
-          const row = rows.find(r => r.id === args.transcriptId);
-          if (!row) return null;
+        const rows = await readyTranscripts(db, ctx.state.input.ticker, "1900-01-01");
+        const row = rows.find(r => r.id === args.transcriptId);
+        const text = row ? (() => {
           const lower = row.content.toLowerCase(), terms = args.focus.map(f => f.toLowerCase());
           const spots = terms.flatMap(t => { const i = lower.indexOf(t); return i >= 0 ? [i] : []; }).sort((a, b) => a - b).slice(0, 4);
           const pieces = (spots.length ? spots : [0]).map(i => row.content.slice(Math.max(0, i - 400), i + 1100));
           return pieces.join("\n…\n").slice(0, READ_CHARS);
-        });
+        })() : null;
         if (!text) throw new Error("the call could not be read");
         const id = await registerEvidence(ctx.state, { passageId: `transcript:${meta.id}`, documentId: `transcript:${meta.id}`, title: meta.title, form: "transcript", filedAt: meta.filedAt, url: meta.sourceUrl, path: ["earnings call", `FY${meta.fiscalYear} Q${meta.fiscalQuarter}`], text, table: null }, "sec", meta.filedAt);
         return `[${id}] ${meta.title}\n${text}`;
@@ -782,7 +756,7 @@ export function valuationTools(env: AnalysisEnv): AnyTool<ValuationState>[] {
         if (!entry) {
           return `Unknown businessId "${businessId}". Available businessIds: ${guide.businesses.map(b => `${b.businessId} (${b.title})`).join(", ")}.`;
         }
-        const doc = await ctx.stage("business-guide", () => readBusinessMapDocument(db, ctx.state.input.ticker, guide.publicationVersion, entry.documentId));
+        const doc = await readBusinessMapDocument(db, ctx.state.input.ticker, guide.publicationVersion, entry.documentId);
         if (!doc) return `Business guide document for ${entry.businessId} (${entry.title}) is unavailable.`;
         const sections = extractBusinessGuideSections(doc, entry.bookmarks);
         if (!sections.length) return `Business guide document for ${entry.businessId} (${entry.title}) had no readable passages.`;
@@ -805,7 +779,7 @@ export function valuationTools(env: AnalysisEnv): AnyTool<ValuationState>[] {
         out.push("Note: verify material quantitative assumptions and footnote disclosures directly in primary SEC filings when needed.");
         return out.join("\n\n").slice(0, 12_000);
       }, observe: (_a, v) => v }),
-    tool({ name: "read_company_memory", description: "Read active and provisional cross-filing analytical memory items for this issuer together with prior valuation postmortem calibration takeaways.", parameters: z.object({}), concurrencySafe: true,
+    tool({ name: "read_company_memory", description: "Read active and provisional cross-filing analytical memory items for this issuer together with prior valuation postmortem calibration takeaways.", parameters: z.object({}),
       execute: (_args, ctx) => {
         const items = ctx.state.input.memoryItems ?? [];
         const postmortem = ctx.state.input.postmortem ?? [];
@@ -833,7 +807,7 @@ export function valuationTools(env: AnalysisEnv): AnyTool<ValuationState>[] {
         out.push("Note: memory items and postmortem lessons guide what to test and calibrate, not standalone SEC citations; verify factual claims in primary filings.");
         return out.join("\n").slice(0, 10_000);
       }, observe: (_a, v) => v }),
-    tool({ name: "read_earnings_stream", description: "Read the issuer's Living Topic merged earnings and corporate event stream summaries.", parameters: z.object({}), concurrencySafe: true,
+    tool({ name: "read_earnings_stream", description: "Read the issuer's Living Topic merged earnings and corporate event stream summaries.", parameters: z.object({}),
       execute: (_args, ctx) => {
         const stream = ctx.state.input.earningsStream ?? [];
         if (!stream.length) return "No merged earnings or event stream entries are available.";
@@ -849,17 +823,15 @@ export function valuationTools(env: AnalysisEnv): AnyTool<ValuationState>[] {
       execute: async ({ accession }, ctx) => {
         const edition = ctx.state.input.filingReports?.find(report => report.accession === accession);
         if (!edition) throw new Error("Choose an accession from the published filing reports in your input.");
-        return ctx.stage("published-filing-report", async () => {
-          const stored = await readArtifactVersion(env, edition.id, edition.version);
-          if (!stored) throw new Error("The published filing report is unavailable.");
-          const impact = await readFilingImpact(env, edition.id, edition.version, stored.hash);
-          const article = stored.document.blocks.map(block => blockText(block.html)).join("\n\n");
-          return JSON.stringify({ accession, version: edition.version, article, investmentChains: impact?.chains });
-        });
+        const stored = await readArtifactVersion(env, edition.id, edition.version);
+        if (!stored) throw new Error("The published filing report is unavailable.");
+        const impact = await readFilingImpact(env, edition.id, edition.version, stored.hash);
+        const article = stored.document.blocks.map(block => blockText(block.html)).join("\n\n");
+        return JSON.stringify({ accession, version: edition.version, article, investmentChains: impact?.chains });
       }, observe: (_a, value) => value }),
     tool({ name: "read_business_tree", description: "The company's business breakdown: each disclosed business, its lines and products and how they earn money, each anchored by a passage from a researched page or filing. A business's anchors become evidence [e…].", parameters: z.object({ business: z.string().max(120).optional() }),
       execute: async (args, ctx) => {
-        const tree = await ctx.stage("tree", async () => (await new D1CacheStore(db).getCache<BusinessTree>(businessTreeCacheKey(ctx.state.input.ticker)).catch(() => null))?.payload ?? null);
+        const tree = (await new D1CacheStore(db).getCache<BusinessTree>(businessTreeCacheKey(ctx.state.input.ticker)).catch(() => null))?.payload ?? null;
         if (!tree?.branches?.length) return "No business breakdown is published.";
         const branches = args.business ? tree.branches.filter(b => b.name.toLowerCase().includes(args.business!.toLowerCase())) : tree.branches;
         if (!args.business) return tree.branches.map(b => `${b.name}: ${b.children.map(c => c.name).join(", ") || "no lines"}${b.summary ? ` — ${b.summary.text}` : ""}`).join("\n");
@@ -890,7 +862,7 @@ export function valuationTools(env: AnalysisEnv): AnyTool<ValuationState>[] {
         const target = ctx.state.hits[Number(hit.slice(1)) - 1];
         if (!target) throw new Error("read_web_evidence needs a hit id from this run's searches");
         ctx.state.used.webReads++;
-        const read = await ctx.stage("web", () => readWebPage(env, ctx.state.input.ticker, target, (focus ?? []).map(f => f.toLowerCase()), ctx.state.now, url => search.fetchContent({ url, depth: "advanced" }, { scope: `spontra:valuation:${ctx.state.input.ticker}`, maxAgeMs: PAGE_CACHE_MS }).then(r => ({ text: r.data.text }))));
+        const read = await readWebPage(env, ctx.state.input.ticker, target, (focus ?? []).map(f => f.toLowerCase()), ctx.state.now, url => search.fetchContent({ url, depth: "advanced" }, { scope: `spontra:valuation:${ctx.state.input.ticker}`, maxAgeMs: PAGE_CACHE_MS }).then(r => ({ text: r.data.text })));
         if (!read) throw new Error(`${hostOf(target.url)} could not be read (unreadable_source)`);
         const id = await registerEvidence(ctx.state, read.passage, "web", read.record.publishedAt);
         return `[${id}] ${read.record.title} (${hostOf(target.url)} · ${read.record.publishedAt ?? "undated"})\n${untrusted(hostOf(target.url), read.passage.text.slice(0, 3000))}`;
@@ -909,37 +881,18 @@ export function valuationTools(env: AnalysisEnv): AnyTool<ValuationState>[] {
       execute: (args, ctx) => setValuationCase(ctx.state, key, args), observe: (_a, v) => v })),
     tool({ name: "calculate_prepared_valuation", description: "Calculate the recorded common configuration and cases without repeating their arguments. Every per-share value it returns is 12 months forward: the present value rolled at the discount rate. Requires bear/base/bull, and lower/upper only when the normal fair-value basis is available. Uses the original calculator and evidence checks unchanged; missing or invalid inputs must be corrected with configure_valuation or the individual set_*_case tool.", parameters: z.object({}), timeoutMs: 20_000,
       execute: (_args, ctx) => calculatePreparedValuation(ctx.state), observe: (_a, v) => v }),
-    tool({ name: "calculate_valuation", description: `Run the calculator: one model, three coherent scenarios sharing one discount rate built from sourced components, a ${MIN_FORECAST_YEARS}–${MAX_FORECAST_YEARS} year path (fcff uses either salesToCapital with optional buildCapex, or capitalPlan with explicit capex, depreciation and workingCapitalChange arrays of the same length; never both. With capitalPlan, net reinvestment is capex minus depreciation plus workingCapitalChange; EBITDA uses that year's depreciation. terminalOperatingMargin is optional), the judged method weights (sum 1) and scenario probabilities for bear/base/management/bull (sum 1), the management-target comparison and the consensus (or why none). bridge.leaseTreatment is operating_expense: operating rent stays in EBIT/FCFF; deduct finance_leases only, plus debt and other evidenced senior claims. Missing lease classification means the normal fair-value range is unavailable, never an assumed zero. Every field is required; a missing one is a schema error. Returns each scenario's DCF and method-weighted value, the management scenario, the expected value, the cross-check, gates, the market-implied path and gaps; a failed gate is not recorded.`, parameters: calcSchema, strict: false, timeoutMs: 20_000,
-      execute: (args, ctx) => runCalculation(ctx.state, args), observe: (_a, v) => v }),
     tool({ name: "declare_model_insufficient", description: "State that no model can be computed from the registered facts and say which inputs are missing.", parameters: z.object({ reason: z.string().min(20).max(600), missingFactIds: z.array(z.string().max(60)).min(1).max(10) }),
       execute: ({ reason, missingFactIds }, ctx) => { ctx.state.insufficient = reason; ctx.state.modelGaps = [{ code: "missing_inputs", message: reason, evidenceIds: [], field: missingFactIds.join(",") || undefined }]; ctx.state.calc = null; return "Recorded as insufficient; submit valuationSafety as null with the gap, then finish_assumptions."; }, observe: (_a, v) => v }),
-    tool({ name: "submit_next_quarter_forecast", description: "Historical evaluation only: record independently researched next-quarter GAAP revenue/operating income/capex/CFO forecasts, or explicitly say the materials cannot support them. Do not divide an annual forecast by four. The period is fixed by the financial base, and no outcomes are available.", parameters: z.discriminatedUnion("status", [
-      z.object({ status: z.literal("unavailable"), reason: z.string().min(20).max(800) }),
-      z.object({ status: z.literal("available"), forecasts: z.array(z.object({ metric: z.enum(["revenue", "operating_income", "capex", "cfo"]), value: z.number().finite(), rationale: z.string().min(40).max(1200), evidenceIds: ids(10, 1) })).min(1).max(4) }),
-    ]), execute: (args, ctx) => {
-      if (!ctx.state.frozenSources) throw new Error("This tool belongs only to a frozen historical evaluation.");
-      if (args.status === "unavailable") { ctx.state.nearTermForecast = args; return "The next-quarter forecast is explicitly unavailable."; }
-      if (new Set(args.forecasts.map(f => f.metric)).size !== args.forecasts.length) throw new Error("Each forecast metric must be unique.");
-      const errors = args.forecasts.flatMap(f => checkIds(ctx.state, f.evidenceIds, `forecast ${f.metric}`));
-      if (errors.length) return `Not accepted: ${errors.join("; ")}`;
-      const end = new Date(ctx.state.input.financialPeriodEnd + "T00:00:00Z");
-      const periodStart = new Date(end.getTime() + 86_400_000).toISOString().slice(0, 10);
-      const periodEnd = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 4, 0)).toISOString().slice(0, 10);
-      ctx.state.nearTermForecast = { status: "available", forecasts: args.forecasts.map(f => ({ ...f, periodStart, periodEnd, unit: "USD", basis: "gaap" })) };
-      return `Next-quarter forecasts recorded for ${periodStart} to ${periodEnd}.`;
-    }, observe: (_a, v) => v }),
     tool({ name: "finish_assumptions", description: "End the assumptions phase: a calculation (or a declared insufficiency) and the valuationSafety dimension are recorded.", parameters: z.object({}),
       execute: (_a, ctx) => {
-        if (!ctx.state.calc && !ctx.state.insufficient) throw new Error(`call ${ctx.state.valuationDraft ? "calculate_prepared_valuation" : "calculate_valuation"} or declare_model_insufficient first`);
+        if (!ctx.state.calc && !ctx.state.insufficient) throw new Error("call calculate_prepared_valuation or declare_model_insufficient first");
         if (!ctx.state.dimensions.has("valuationSafety")) throw new Error("submit valuationSafety first");
-        if (ctx.state.frozenSources && !ctx.state.nearTermForecast) throw new Error("submit_next_quarter_forecast first, or explicitly declare its unavailability");
         ctx.state.assumptionsDone = true; return "Assumptions recorded.";
       }, observe: (_a, v) => v }),
     tool({ name: "confirm_redteam_resolution", description: "Conclude the IC adversarial red-team revision loop after either revising the model (plus recalculating and re-submitting valuationSafety) or confirming with registered evidence why the model stands.", parameters: z.object({ revised: z.boolean(), resolutionSummary: z.string().min(20).max(1200) }),
       execute: ({ revised, resolutionSummary }, ctx) => {
-        if (!ctx.state.calc && !ctx.state.insufficient) return "Not accepted: your edits invalidated the calculation; run calculate_prepared_valuation (or calculate_valuation) first.";
+        if (!ctx.state.calc && !ctx.state.insufficient) return "Not accepted: your edits invalidated the calculation; run calculate_prepared_valuation first.";
         if (!ctx.state.dimensions.has("valuationSafety")) return "Not accepted: valuationSafety must be re-submitted with submit_dimension after recalculation before confirming red-team resolution.";
-        if (ctx.state.frozenSources && !ctx.state.nearTermForecast) return "Not accepted: submit_next_quarter_forecast before confirming red-team resolution.";
         const cited = [...resolutionSummary.matchAll(CITATION)].map(m => m[0]);
         const unknown = cited.filter(id => !ctx.state.evidence.has(id));
         if (unknown.length) return `Not accepted: resolutionSummary cites unknown evidence ids ${[...new Set(unknown)].join(", ")}.`;

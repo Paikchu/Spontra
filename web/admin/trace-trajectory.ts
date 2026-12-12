@@ -7,15 +7,16 @@ import type {
   TraceStep,
   TraceToolCall,
   TraceToolSpec,
-} from "@/src/api/admin/types/article-trace-admin";
+} from "@/src/ai/runs/article-trace-contract";
+import { fmtDateTime as sharedFmtDateTime } from "./admin-utils";
 
-export type TrajectoryCategory = "system" | "user" | "context" | "thinking" | "assistant" | "tool" | "subcall";
-export type TrajectoryLane = "input" | "model" | "tool";
+type TrajectoryCategory = "system" | "user" | "context" | "thinking" | "assistant" | "tool" | "subcall";
+type TrajectoryLane = "input" | "model" | "tool";
 export type TrajectoryScaleMode = "duration" | "turn" | "call";
 export type TrajectoryFilterMode = "all" | "interventions" | "errors";
-export type TrajectoryTone = "neutral" | "info" | "warn" | "error" | "ok";
+type TrajectoryTone = "neutral" | "info" | "warn" | "error" | "ok";
 
-export type OpeningPreview = {
+type OpeningPreview = {
   formatted: string;
   isJson: boolean;
   firstDirective: string | null;
@@ -51,7 +52,7 @@ export type TrajectoryEvent = {
   openingPreview?: OpeningPreview;
 };
 
-export type MinimapSegment = {
+type MinimapSegment = {
   eventId: string;
   seq: number;
   lane: TrajectoryLane;
@@ -83,37 +84,11 @@ export function fmtPct(v: number | null | undefined): string {
 }
 
 export function fmtDateTime(value: string | null | undefined): string {
-  if (!value) return "—";
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) return value;
-  return new Date(ms).toLocaleString("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
+  return sharedFmtDateTime(value, { format: "mdhms" });
 }
 
 export function fmtTimestampFull(value: string | null | undefined): string {
-  if (!value) return "—";
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) return value;
-  const d = new Date(ms);
-  const parts = new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(d);
-  const millis = String(d.getMilliseconds()).padStart(3, "0");
-  return `${parts.replaceAll("/", "-")}.${millis}`;
+  return sharedFmtDateTime(value, { format: "iso-ms" });
 }
 
 export function singleLinePreview(raw: string | null | undefined, maxLen = 180): string {

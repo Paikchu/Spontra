@@ -19,7 +19,7 @@ export const FEATURE_TASKS = (feature: Feature) => Object.entries(TASK_FEATURE).
 /** The events that mean a feature published something for a company. */
 const PUBLISHED: Partial<Record<EventType, Feature>> = {
   'report.published': 'filings',
-  'explainer.published': 'tree', 'tree.published': 'tree', 'items.published': 'filings', 'valuation.published': 'valuation',
+  'explainer.published': 'tree', 'tree.published': 'tree', 'valuation.published': 'valuation',
 };
 
 function noteStatements(db: D1Database, ticker: string, feature: Feature, outcome: AdminMessage['outcome'], detail: string | null, at: string): D1PreparedStatement[] {

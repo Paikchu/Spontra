@@ -84,11 +84,6 @@ export class ValuationStore {
     if (!existing) {
       statements.push(db.prepare(`INSERT INTO valuation_versions (version_id, ticker, cik, generated_at, research_as_of, report_status, method_version, calculator_version, base_input_fingerprint, evidence_set_hash, payload_json)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(publication.versionId, ticker, publication.cik, publication.generatedAt, publication.researchAsOf, publication.reportStatus, publication.methodVersion, publication.calculatorVersion, publication.baseInputFingerprint, publication.evidenceSetHash, JSON.stringify(publication)));
-      for (const e of evidence) {
-        statements.push(db.prepare(`INSERT INTO valuation_evidence (evidence_id, ticker, source_kind, source_url, document_id, passage_id, content_sha256, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (evidence_id) DO NOTHING`)
-          .bind(e.evidenceId, ticker, e.kind, e.url, e.documentId, e.passageId, e.contentSha256, JSON.stringify(e), now));
-        statements.push(db.prepare("INSERT INTO valuation_version_evidence (version_id, evidence_id) VALUES (?, ?) ON CONFLICT DO NOTHING").bind(publication.versionId, e.evidenceId));
-      }
     }
     const readyOnly = publication.reportStatus === "ready" ? "" : " AND version_id IS NULL";
     statements.push(db.prepare(`UPDATE valuation_current SET version_id = ?, last_fingerprint = ?, updated_at = ? WHERE ticker = ? AND request_generation = ?${readyOnly}`).bind(publication.versionId, fingerprint, now, ticker, generation));
@@ -145,13 +140,6 @@ export class ValuationStore {
       normalRange: r.fair_status === "available" ? bounds(r.fair_low, r.fair_base, r.fair_high) : null,
       stressRange: bounds(r.range_low, r.range_base, r.range_high),
     }));
-  }
-
-  /** One evidence snapshot, only through a version that cites it. */
-  async evidence(ticker: string, versionId: string, evidenceId: string): Promise<ValuationEvidence | null> {
-    const row = await this.db.prepare(`SELECT e.payload_json FROM valuation_evidence e JOIN valuation_version_evidence v ON v.evidence_id = e.evidence_id JOIN valuation_versions s ON s.version_id = v.version_id
-      WHERE e.ticker = ? AND v.version_id = ? AND e.evidence_id = ? AND s.ticker = ?`).bind(ticker, versionId, evidenceId, ticker).first<{ payload_json: string }>();
-    return row ? JSON.parse(row.payload_json) as ValuationEvidence : null;
   }
 }
 

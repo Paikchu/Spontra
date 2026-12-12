@@ -1,6 +1,6 @@
 export type * from "./contract.ts";
 export * from "./schema.ts";
-export { validatePublicResearchDraft, validatePublicResearch, researchFreshness, publicClaimUsable, validateExposure } from "./runtime.ts";
+export { validatePublicResearchDraft, validatePublicResearch, researchFreshness, publicClaimUsable } from "./runtime.ts";
 export { publicSourceRevision } from "./evidence.ts";
 export {
   publicResearchStageSchema,
@@ -14,30 +14,20 @@ export {
 export {
   renderPublicResearch,
   savePublicResearchDraft,
-  revisePublicResearchDraft,
-  completeStoppedIndustryDraft,
   readPublicResearchDraft,
   reviewPublicResearch,
   publishPublicResearch,
   affectedPublicResearchCompanies,
   readPublicResearch,
   listPublicResearch,
-  setPublicResearchFreshness,
   withdrawPublicResearch,
   restorePublicResearch,
   changedPublicClaims,
-  invalidatePublicClaims,
-  invalidatePublicResearchEvent,
-  publicResearchAdoptionStatements,
   type PublicResearchEnv,
 } from "./store.ts";
 export {
-  saveCompanyResearchExposure,
-  bindCompanyExposureFromTag,
   freezeCompanyResearch,
-  companyExposureMappingStatus,
   companyResearchDependencyStatements,
-  recordCompanyResearchDependencies,
   companyResearchDependencyStatus,
   type CompanyDependencyInput,
 } from "./context.ts";
@@ -59,5 +49,4 @@ export {
   type PublicResearchRunInput,
   type PublicResearchRunSpec,
   type PublicResearchSessionSpec,
-  type PublicResearchState,
 } from "./engine.ts";

@@ -9,14 +9,14 @@ import { reportedForm } from "./filing-forms.ts";
  */
 export const EVENT_TYPES = [
   "company.added", "filing.discovered", "collection.requested", "maintenance.requested",
-  "financials.published", "filing.archived", "archive.superseded", "archive.prune.requested", "archive.requested", "archive.unsupported",
+  "financials.published", "filing.archived", "archive.superseded", "archive.requested",
   "filing.material.requested", "filing.material.ready",
   "map.derived", "extract.published", "filings.indexed", "report.published", "fundamentals.updated",
   "task.version_changed",
-  "transcript.stored", "explainer.published", "tree.published", "events.published", "items.published",
+  "transcript.stored", "explainer.published", "tree.published", "events.published",
   "business.classification.requested", "business.classification.published",
-  "business.guide.requested", "business.guide.published", "business.tags.requested", "business.tags.published",
-  "peers.published", "content.published", "translations.published",
+  "business.guide.published", "business.tags.requested", "business.tags.published",
+  "content.published", "translations.published",
   "valuation.published",
   "macro.published",
   "presentation.unresolved",
@@ -26,7 +26,7 @@ export type EventType = typeof EVENT_TYPES[number];
 
 export const TASK_NAMES = [
   "collect", "history", "reproject", "maintenance", "transcript", "archive", "filing-material",
-  "map-derive", "archive-prune", "archive-prune-scan",
+  "map-derive", "archive-prune",
   "fundamentals", "events", "extract",
   "memory", "explainer", "tree", "filing-analysis",
   "business-classification", "storage-sweep", "business-tags", "business-guide",
@@ -35,7 +35,7 @@ export const TASK_NAMES = [
 export type TaskName = typeof TASK_NAMES[number];
 
 /** What a filing event says about the filing, for subscribers that only want some forms. */
-export type EventDetail = { mode?: "shadow-pilot"; form?: string; items?: string; accession?: string; /** Comma-separated event classes an events.published carries for its new rows. */ classes?: string;
+export type EventDetail = { mode?: "shadow-pilot"; form?: string; items?: string; accession?: string;
   /** The layer a `feature.settings` event is about. */ feature?: Layer;
   /** Transcript metadata carried by `transcript.stored` events. */
   transcriptId?: string; periodEnd?: string; fiscalYear?: number; fiscalQuarter?: number; provider?: string };
@@ -76,8 +76,6 @@ export const TASKS: Record<TaskName, TaskMeta> = {
   "map-derive": { emits: ["map.derived", "content.published"], debounceMs: 30 * SECOND, maxWaitMs: 5 * MINUTE, scope: "map" },
   // Deletes archive copies replaced by a newer one, a day after the replacement.
   "archive-prune": { emits: [], debounceMs: 24 * HOUR, maxWaitMs: 24 * HOUR, scope: "map" },
-  // A full pass over the archive for copies left behind before replacements were recorded; admin-requested.
-  "archive-prune-scan": { emits: [], debounceMs: 0, maxWaitMs: 0, scope: "global" },
   // Runs the SEC report Workflow, which indexes the filing list, writes reports and 8-K summaries.
   // Re-reads Company Facts when new statements are published, so the SEC fundamentals keep up with the page; retried
   // while Company Facts is still behind the filing. No model.
@@ -104,7 +102,7 @@ export const TASKS: Record<TaskName, TaskMeta> = {
   // Deletes stored data no code reads any more, at most once a day; no model.
   "storage-sweep": { emits: [], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "global" },
   // One global projection of every data company's comparable figures, for peers tables resolved at read time; no model.
-  "peers": { emits: ["peers.published"], debounceMs: 2 * MINUTE, maxWaitMs: 30 * MINUTE, scope: "global" },
+  "peers": { emits: [], debounceMs: 2 * MINUTE, maxWaitMs: 30 * MINUTE, scope: "global" },
   // Post-publication processing retains the publisher's ticker and is independent of generation switches.
   "translate": { emits: ["translations.published"], debounceMs: 2 * MINUTE, maxWaitMs: 30 * MINUTE, scope: "publication" },
   // Judges an income statement whose lines after operating income no calculation or statement row balances (model; the
@@ -144,7 +142,6 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   "business.tags.requested": [{ task: "business-tags" }],
   "business.tags.published": [{ task: "peers" }],
   "archive.superseded": [{ task: "archive-prune" }],
-  "archive.prune.requested": [{ task: "archive-prune-scan" }],
   "transcript.stored": [{ task: "filing-analysis" }, { task: "valuation" }, { task: "business-guide" }],
   "report.published": [
     { task: "events", when: e => /^(?:8|6)-K/.test(form(e)) },
@@ -155,7 +152,6 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   "map.derived": [{ task: "business-guide" }, { task: "extract" }, { task: "peers" }, { task: "valuation" }],
   "extract.published": [{ task: "valuation" }],
   "fundamentals.updated": [{ task: "extract" }, { task: "peers" }, { task: "valuation" }],
-  "business.guide.requested": [{ task: "business-guide" }],
   "business.guide.published": [{ task: "valuation" }],
   "explainer.published": [{ task: "business-guide" }],
   "tree.published": [{ task: "business-guide" }, { task: "valuation" }],
@@ -179,7 +175,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
 export const SOURCES: Record<string, readonly EventType[]> = {
   // The only Cron: polls EDGAR, which pushes nothing. Automatic generation and translation follow scheduled analysis.
   "sec-discovery": ["company.added", "filing.discovered", "collection.requested", "archive.requested"],
-  "admin": ["company.added", "collection.requested", "maintenance.requested", "archive.prune.requested", "business.classification.requested", "business.guide.requested", "business.tags.requested", "business.tags.published", "presentation.unresolved", "feature.settings"],
+  "admin": ["company.added", "collection.requested", "maintenance.requested", "business.classification.requested", "business.tags.requested", "business.tags.published", "presentation.unresolved", "feature.settings"],
   "invocation": ["task.version_changed"],
   "publication-store": ["content.published"],
   "filing-material-store": ["filing.material.requested"],

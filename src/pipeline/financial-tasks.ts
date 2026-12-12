@@ -22,7 +22,7 @@ import type { AnalysisEnv } from "../operations.ts";
 import { syncTranscript } from "../agents/company/earnings/transcripts/library.ts";
 import { dataTickersFor } from "../core.ts";
 import { knownCik } from "./identity.ts";
-import type { TaskImplementation, TaskOutcome } from "./tasks.ts";
+import { reserveDailyBudget, type TaskImplementation, type TaskOutcome } from "./tasks.ts";
 
 const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE;
 const until = (at: string | null | undefined, now: Date, floor = SECOND) => Math.max(floor, (at ? Date.parse(at) : now.getTime()) - now.getTime());
@@ -53,12 +53,8 @@ async function missedFiling(db: D1Database, ticker: string, jobId: string): Prom
 }
 
 /** Read-note model calls per UTC day across all issuers; a cap, not a target. */
-async function reserveReadNote(env: AnalysisEnv, now: Date): Promise<boolean> {
-  const cap = Number(env.READ_NOTE_DAILY_CALLS) || 120;
-  const row = await env.DB!.prepare("INSERT INTO feature_budget (day,feature,units) VALUES (?,?,1) ON CONFLICT(day,feature) DO UPDATE SET units=units+1 WHERE units<? RETURNING units")
-    .bind(now.toISOString().slice(0, 10), "read-note-calls", cap).first<{ units: number }>().catch(() => null);
-  return !!row;
-}
+const reserveReadNote = (env: AnalysisEnv, now: Date) =>
+  reserveDailyBudget(env.DB!, "read-note-calls", Number(env.READ_NOTE_DAILY_CALLS) || 120, now);
 
 async function dataPolicy(env: AnalysisEnv) {
   const policyEnv = await companyPolicyEnvironment(env);

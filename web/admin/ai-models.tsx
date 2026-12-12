@@ -6,7 +6,6 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Refresh as RefreshCw } from "reicon-react";
 import type {
   AiEffort,
-  AiEndpointInput,
   AiModel,
   AiModelOption,
   AiModelSettings,
@@ -16,8 +15,8 @@ import type {
   EffortSource,
   ProviderVerifyResult,
 } from "@/src/api/admin/types/ai-models-admin";
-import { AdminDisclosure } from "./admin-disclosure";
-import { adminApi, AdminApiError } from "./admin-api";
+import { adminApi } from "./admin-api";
+import { isAdminUnauthorized } from "./admin-utils";
 import { financialDate } from "./financial-update-history";
 import { ModelVendorIcon, resolveModelVendor } from "./model-vendor";
 
@@ -89,7 +88,6 @@ export function AiModels({
   onAuthenticated: () => void;
   activeTab?: AiModelsTab;
 }) {
-  const thinkingId = useId();
   const providerFormTitleId = useId();
   const formNameId = useId();
   const formModelId = useId();
@@ -107,7 +105,6 @@ export function AiModels({
   const [verifyResult, setVerifyResult] = useState<ProviderVerifyResult | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [providerForm, setProviderForm] = useState<ProviderFormState>(blankAddForm);
-  const [draft, setDraft] = useState<AiEndpointInput>({ name: "", url: "", apiKey: "", thinkingLevel: "high" });
 
   const callbacks = useRef({ onUnauthorized, onAuthenticated });
   useEffect(() => {
@@ -115,7 +112,7 @@ export function AiModels({
   }, [onUnauthorized, onAuthenticated]);
 
   const fail = (e: unknown) => {
-    if (e instanceof AdminApiError && e.status === 401) callbacks.current.onUnauthorized();
+    if (isAdminUnauthorized(e)) callbacks.current.onUnauthorized();
     else setError((e as Error).message);
   };
 
@@ -328,37 +325,6 @@ export function AiModels({
       );
       return;
     }
-
-    if (value.startsWith("endpoint::")) {
-      const endpointName = value.slice("endpoint::".length);
-      await saveTool(row, { providerId: null, model: endpointName, effort: null });
-    }
-  }
-
-  async function connect(event: FormEvent) {
-    event.preventDefault();
-    setBusy("endpoint");
-    setError("");
-    try {
-      setData(await adminApi<AiModelSettings>("ai/endpoints", { method: "POST", body: JSON.stringify(draft) }));
-      setDraft((d) => ({ ...d, apiKey: "" }));
-    } catch (e) {
-      fail(e);
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function disconnect(name: string) {
-    setBusy(name);
-    setError("");
-    try {
-      setData(await adminApi<AiModelSettings>("ai/endpoints", { method: "POST", body: JSON.stringify({ name, remove: true }) }));
-    } catch (e) {
-      fail(e);
-    } finally {
-      setBusy("");
-    }
   }
 
   const maxProviders = data?.maxProviders ?? null;
@@ -378,9 +344,6 @@ export function AiModels({
       const exact = options.find((opt) => opt.providerId === row.providerId && (!row.model || opt.modelName === row.model))
         ?? options.find((opt) => opt.providerId === row.providerId);
       if (exact) return exact.key;
-    }
-    if (row.model && data?.endpoints.some((ep) => ep.name === row.model)) {
-      return `endpoint::${row.model}`;
     }
     return options.find((opt) => opt.providerId === row.defaultProviderId && opt.modelName === row.defaultModel)?.key
       ?? options.find((opt) => opt.providerId === row.defaultProviderId)?.key
@@ -409,7 +372,7 @@ export function AiModels({
           {refreshButton}
         </div>
 
-        {error && <p className="ra-error ra-error-banner am-state mb-0!" role="alert">{error}</p>}
+        {error && <p className="ra-error ra-error-banner mb-0!" role="alert">{error}</p>}
         {!data && !error && <p className="text-sm text-muted-foreground" role="status">正在加载模型配置…</p>}
 
         {data && (
@@ -454,13 +417,6 @@ export function AiModels({
                                 {modelNameLabel(option.modelName)} · {option.providerName}
                               </SelectItem>
                             ))}
-                            {data.endpoints
-                              .filter((ep) => !row.requiresVision || row.model === ep.name)
-                              .map((ep) => (
-                                <SelectItem key={`ep:${ep.name}`} value={`endpoint::${ep.name}`}>
-                                  {ep.name} · 旧接入
-                                </SelectItem>
-                              ))}
                           </SelectContent>
                         </Select>
                       </TableCell>
@@ -497,7 +453,7 @@ export function AiModels({
                           </Select>
                         )}
                       </TableCell>
-                      <TableCell className="am-date hidden lg:table-cell">{row.updatedAt ? financialDate(row.updatedAt) : "—"}</TableCell>
+                      <TableCell className="hidden lg:table-cell">{row.updatedAt ? financialDate(row.updatedAt) : "—"}</TableCell>
                     </TableRow>
                   );
                 })}
@@ -820,89 +776,7 @@ export function AiModels({
       )}
 
       {notice && <p className="ra-notice mb-0!" role="status">{notice}</p>}
-      {error && <p className="ra-error ra-error-banner am-state mb-0!" role="alert">{error}</p>}
-
-      {data && data.endpoints.length > 0 && (
-        <AdminDisclosure
-          label="遗留单模型接入（建议迁移至上方自定义供应商）"
-          badge={`${data.endpoints.length} 项`}
-        >
-          <div className="flex flex-col gap-4 pt-2">
-            <form
-              className="grid items-end gap-4 sm:grid-cols-2 xl:grid-cols-5"
-              aria-label="遗留单模型接入"
-              aria-busy={busy === "endpoint"}
-              onSubmit={(e) => void connect(e)}
-            >
-              <label className="flex min-w-0 flex-col gap-2 text-sm font-medium">
-                模型名称
-                <Input
-                  name="name"
-                  value={draft.name}
-                  autoComplete="off"
-                  required
-                  onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
-                />
-              </label>
-              <label className="flex min-w-0 flex-col gap-2 text-sm font-medium">
-                API 地址
-                <Input
-                  name="url"
-                  type="url"
-                  value={draft.url}
-                  placeholder="https://"
-                  required
-                  onChange={(e) => setDraft((d) => ({ ...d, url: e.target.value }))}
-                />
-              </label>
-              <label className="flex min-w-0 flex-col gap-2 text-sm font-medium">
-                API 密钥
-                <Input
-                  name="apiKey"
-                  type="password"
-                  value={draft.apiKey}
-                  autoComplete="off"
-                  required
-                  onChange={(e) => setDraft((d) => ({ ...d, apiKey: e.target.value }))}
-                />
-              </label>
-              <div className="flex min-w-0 flex-col gap-2 text-sm font-medium">
-                <label htmlFor={thinkingId}>推理强度</label>
-                <Select value={draft.thinkingLevel} onValueChange={(value) => setDraft((d) => ({ ...d, thinkingLevel: value as AiEffort }))}>
-                  <SelectTrigger id={thinkingId} className="w-full"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {data.efforts.map((effort) => (
-                      <SelectItem key={effort} value={effort}>{effort}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <Button variant="outline" type="submit" disabled={busy === "endpoint"}>
-                {busy === "endpoint" ? "保存中" : "保存接入配置"}
-              </Button>
-            </form>
-            <ul className="flex flex-col gap-2" aria-label="已接入的自定义模型">
-              {data.endpoints.map((endpoint) => (
-                <li className="flex flex-wrap items-center gap-3 py-2 text-sm" key={endpoint.name}>
-                  <strong>{endpoint.name}</strong>
-                  <span className="break-all text-muted-foreground">{endpoint.url}</span>
-                  <span>推理强度 {endpoint.thinkingLevel}</span>
-                  <span>{endpoint.keyHint ? `密钥 …${endpoint.keyHint}` : "已保存密钥"}</span>
-                  <Button
-                    variant="outline"
-                    type="button"
-                    disabled={busy === endpoint.name}
-                    aria-label={`移除 ${endpoint.name} 接入配置`}
-                    onClick={() => void disconnect(endpoint.name)}
-                  >
-                    移除
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </AdminDisclosure>
-      )}
+      {error && <p className="ra-error ra-error-banner mb-0!" role="alert">{error}</p>}
 
       {data && data.platformModels.length > 0 && (
         <div className="flex flex-col gap-3 pt-2" role="region" aria-label="平台内置模型（Cloudflare Workers AI）">

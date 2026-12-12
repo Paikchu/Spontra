@@ -1,5 +1,4 @@
 import type { ArtifactStoreEnv } from "../foundation/publishing/artifact/store.ts";
-import type { Locale } from "../lib/locale.ts";
 import type { AnalysisReadEnv } from "../operations.ts";
 
 export type { AnalysisReadEnv };
@@ -23,7 +22,6 @@ export type InterfaceReadEnv = AnalysisReadEnv & Partial<ArtifactStoreEnv> & {
 export type SiteEnv = InterfaceReadEnv & {
   ASSETS?: { fetch(request: Request): Promise<Response> };
   PUBLIC_READ_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
-  SPONTRA_ANALYSIS?: { fetch(request: Request): Promise<Response> };
 };
 
 export type SiteContext = { waitUntil(promise: Promise<unknown>): void };
@@ -34,8 +32,4 @@ export type InterfaceResult<T> = {
   payload: T;
   cachePolicy: ReadCachePolicy;
   validatorPayload?: unknown;
-};
-
-export type ReadLocaleOptions = {
-  locale: Locale | null;
 };

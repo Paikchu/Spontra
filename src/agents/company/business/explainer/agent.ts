@@ -7,8 +7,6 @@ import { isSecUrl } from "../../../../foundation/sec-archive/sec-sources.ts";
 import { excerpt } from "../../../../lib/text-excerpt.ts";
 
 export type ExplainerNode = { nodeId: string; name: string; parentId: string | null; hint: string };
-/** A filing the published flow itself was read from. */
-export type ExplainerFiling = { url: string; title: string; publishedAt: string | null };
 export type ExplainerSearch = Pick<WebSearchService, "search" | "fetchContent">;
 export type ExplainerModel = (stage: string, system: string, payload: unknown) => Promise<Record<string, unknown>>;
 /** A fetched page or search snippet; ids are assigned only after every evidence step has run. */
@@ -61,8 +59,8 @@ const REVIEW = `You independently check one explanation of a business. The sourc
 export type ExplainerLibrary = { documents(): Promise<Array<{ url: string; title: string; publishedAt: string | null }>>; read(url: string, terms: string[], maxChars: number): Promise<string | null> };
 
 export async function runBusinessExplainer(input: {
-  ticker: string; companyName: string; nodes: ExplainerNode[]; filings?: ExplainerFiling[]; search: ExplainerSearch; model: ExplainerModel;
-  /** SEC filings as the filing library holds them; without it they are fetched from the web. */
+  ticker: string; companyName: string; nodes: ExplainerNode[]; search: ExplainerSearch; model: ExplainerModel;
+  /** SEC filings as the filing library holds them. */
   filingLibrary?: ExplainerLibrary;
   modelVersion: string; fingerprint: string; now: string; stage?: Stage;
 }): Promise<BusinessExplainer> {
@@ -120,8 +118,7 @@ export async function runBusinessExplainer(input: {
   };
 }
 
-async function collectFilings(input: { companyName: string; filings?: ExplainerFiling[]; search: ExplainerSearch; now: string; filingLibrary?: ExplainerLibrary },
-  terms: string[]): Promise<EvidenceDocument[]> {
+async function collectFilings(input: { filingLibrary?: ExplainerLibrary }, terms: string[]): Promise<EvidenceDocument[]> {
   // The library holds the newest annual report and the flow's own filings as verbatim passages: no fetch, no search.
   if (input.filingLibrary) {
     const documents: EvidenceDocument[] = [];
@@ -136,15 +133,8 @@ async function collectFilings(input: { companyName: string; filings?: ExplainerF
   return [];
 }
 
-/** EDGAR accession numbers embed the filing year: /Archives/edgar/data/<cik>/<10 digits><yy><6 digits>/. */
-function accessionYear(url: string): number | null {
-  const match = /\/Archives\/edgar\/data\/\d+\/\d{10}(\d{2})\d{6}\//.exec(url);
-  return match ? 2000 + Number(match[1]) : null;
-}
-
-async function collectGroup(input: { companyName: string; search: ExplainerSearch; now: string }, group: Group,
+async function collectGroup(input: { companyName: string; search: ExplainerSearch }, group: Group,
   scope: { scope: string; maxAgeMs: number }, skip: Set<string>): Promise<EvidenceDocument[]> {
-  const year = Number(input.now.slice(0, 4));
   const queries = [`${input.companyName} ${group.root.hint} ${group.children.map(c => c.hint).join(", ")} revenue products description`.replace(/\s+/g, " ").trim()];
   for (const node of (group.children.length ? group.children : [group.root]).slice(0, MAX_CHILD_SEARCHES)) {
     queries.push(`${input.companyName} ${node.hint} what customers buy and how it is priced`);
@@ -152,15 +142,13 @@ async function collectGroup(input: { companyName: string; search: ExplainerSearc
   const hits: SearchHit[] = [];
   for (const query of queries) {
     try {
-      const result = await input.search.search({ query: query.slice(0, 300), maxResults: 5, depth: "advanced", excludeDomains: EXCLUDED }, scope);
+      const result = await input.search.search({ query: query.slice(0, 300), maxResults: 5, excludeDomains: EXCLUDED }, scope);
       // A sec.gov hit is dropped: SEC text reaches the agent only from the archive, never as a search provider's excerpt.
       for (const hit of result.data.results) if (isHttps(hit.url) && !isSecUrl(hit.url) && !skip.has(hit.url) && !hits.some(h => h.url === hit.url)) hits.push(hit);
     } catch { /* A failed query narrows the evidence; the remaining sources still stand on their own. */ }
   }
   const token = input.companyName.toLowerCase().split(/[^a-z0-9]+/).find(w => w.length >= 3) ?? "";
-  // An old filing describes businesses that may since have been renamed or regrouped.
-  const stale = (h: SearchHit) => (accessionYear(h.url) ?? year) < year - 1;
-  const rank = (h: SearchHit) => stale(h) ? 4 : token && hostname(h.url).includes(token) ? 1 : /investor|\bir\./i.test(h.url) ? 2 : 3;
+  const rank = (h: SearchHit) => token && hostname(h.url).includes(token) ? 1 : /investor|\bir\./i.test(h.url) ? 2 : 3;
   const ranked = [...hits].sort((a, b) => rank(a) - rank(b));
   const terms = keywords([group.root.hint, ...group.children.map(c => c.hint)]);
   const read: EvidenceDocument[] = [];
@@ -171,7 +159,7 @@ async function collectGroup(input: { companyName: string; search: ExplainerSearc
     } catch { /* Unreadable pages fall back to their search snippet below. */ }
   }
   // Pages read in full come first; a few further snippets add breadth without diluting the material.
-  const snippets = ranked.filter(h => !stale(h) && !read.some(d => d.url === h.url)).slice(0, SNIPPETS_PER_GROUP).map(h => documentFor(h, null));
+  const snippets = ranked.filter(h => !read.some(d => d.url === h.url)).slice(0, SNIPPETS_PER_GROUP).map(h => documentFor(h, null));
   return [...read, ...snippets];
 }
 
@@ -204,16 +192,15 @@ function companyQuery(query: string, companyName: string): string {
 }
 
 /** Runs the planned queries: the best new page per query is read, a further result kept as a snippet. */
-async function collectFollowUps(input: { companyName: string; search: ExplainerSearch; now: string }, group: Group, queries: string[],
+async function collectFollowUps(input: { companyName: string; search: ExplainerSearch }, group: Group, queries: string[],
   scope: { scope: string; maxAgeMs: number }, skip: Set<string>): Promise<EvidenceDocument[]> {
-  const year = Number(input.now.slice(0, 4));
   const terms = keywords([group.root.hint, ...group.children.map(c => c.hint)]);
   const documents: EvidenceDocument[] = [];
   const seen = (url: string) => skip.has(url) || documents.some(d => d.url === url);
   for (const query of queries) {
     try {
-      const result = await input.search.search({ query: query.slice(0, 300), maxResults: 5, depth: "advanced", excludeDomains: EXCLUDED }, scope);
-      const fresh = result.data.results.filter(h => isHttps(h.url) && !isSecUrl(h.url) && !seen(h.url) && (accessionYear(h.url) ?? year) >= year - 1);
+      const result = await input.search.search({ query: query.slice(0, 300), maxResults: 5, excludeDomains: EXCLUDED }, scope);
+      const fresh = result.data.results.filter(h => isHttps(h.url) && !isSecUrl(h.url) && !seen(h.url));
       const [best, next] = fresh;
       if (best) {
         let text: string | null = null;

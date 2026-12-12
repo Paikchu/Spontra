@@ -271,7 +271,7 @@ export async function runStudioSubagent<T = unknown>(options: {
     // Transient images exist only for this single immediate request.
     transientAttachment = null;
 
-    let response: StudioTransportResponse;
+    let response: StudioTransportResponse | undefined;
     let callError: string | undefined;
     let finishReason: string | null = null;
     try {
@@ -297,7 +297,7 @@ export async function runStudioSubagent<T = unknown>(options: {
             reasoning: effectiveEffort,
             mode: "studio-subagent",
             finishReason,
-            usage: response!?.usage,
+            usage: response?.usage,
             ...(callError ? { error: callError } : {}),
           },
           {

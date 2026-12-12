@@ -24,11 +24,21 @@ import type {
 } from "@/src/agents/company/valuation/contract";
 import type { ValuationPriceGuide } from "@/src/agents/company/valuation/price-guide-contract";
 import type { AiCompanyDetail, ValuationTriggerOutcome, ValuationTriggerStatus } from "@/src/api/admin/types/ai-runs-admin";
-import { adminApi, AdminApiError } from "./admin-api";
+import { adminApi } from "./admin-api";
 import { AdminDisclosure } from "./admin-disclosure";
 import { AdminPageLoading } from "./admin-loading";
+import {
+  fmtCompactMoney as sharedFmtCompactMoney,
+  fmtDate,
+  fmtDateTime,
+  fmtDurationSeconds,
+  fmtMoney,
+  isAdminUnauthorized,
+  safeHttps,
+  syncUrlSearchParams,
+  usePopState,
+} from "./admin-utils";
 import { ArticleTracePanel } from "./article-trace";
-import { usePublicFeedCache } from "./public-feed-cache";
 import {
   BenchmarkPlaceholder,
   ReportSplitWorkspace,
@@ -37,9 +47,9 @@ import {
   type SplitInspectorPanel,
   type SplitWorkspaceSourceItem,
 } from "./report-split-workspace";
+import { usePublication } from "./stage-format";
 import "./valuation-stage.css";
 
-const LOCALE_QUERY = "lang=zh-CN&schema=artifact-i18n-v3-merged";
 const DIMENSION_KEYS = ["businessQuality", "growthExecution", "valuationSafety", "mispricingCatalysts", "financialResilience"] as const;
 const DIMENSION_LABELS: Record<string, { label: string; weight: number }> = {
   businessQuality: { label: "生意质量", weight: 0.2 },
@@ -135,25 +145,10 @@ const MODULE_TITLES: Record<ValuationStageModuleId, string> = {
 const muted = "text-sm text-muted-foreground";
 const numFont = "tabular-nums";
 
-function usePublicFeed<T>(ticker: string, subpath: string, refreshKey = 0) {
-  const url = ticker && subpath ? `/api/business/v1/companies/${encodeURIComponent(ticker)}${subpath}` : "";
-  return usePublicFeedCache<T>(url, refreshKey);
-}
-
-function fmtMoney(value: number | string | null | undefined, currency = "USD") {
-  if (value == null || value === "" || !Number.isFinite(Number(value))) return "—";
-  return Intl.NumberFormat("zh-CN", { style: "currency", currency, maximumFractionDigits: 2 }).format(Number(value));
-}
-
 function fmtCompactMoney(value: number | null | undefined, currency = "USD") {
   if (value == null || !Number.isFinite(value)) return "—";
-  const abs = Math.abs(value);
-  const sign = value < 0 ? "-" : "";
-  const prefix = currency === "USD" ? "$" : `${currency} `;
-  if (abs >= 1e12) return `${sign}${prefix}${(abs / 1e12).toFixed(2)}T`;
-  if (abs >= 1e9) return `${sign}${prefix}${(abs / 1e9).toFixed(2)}B`;
-  if (abs >= 1e6) return `${sign}${prefix}${(abs / 1e6).toFixed(1)}M`;
-  return fmtMoney(value, currency);
+  if (Math.abs(value) < 1e6) return fmtMoney(value, currency);
+  return sharedFmtCompactMoney(value, currency, { minusSign: "-" });
 }
 
 function fmtCompactCount(value: number | null | undefined) {
@@ -184,34 +179,7 @@ function fmtMultiple(value: number | null | undefined) {
   return value == null || !Number.isFinite(value) ? "—" : `${value.toFixed(1)}x`;
 }
 
-function fmtDate(value: string | null | undefined) {
-  return value ? value.slice(0, 10) : "—";
-}
-
-function fmtDateTime(value: string | null | undefined) {
-  if (!value) return "—";
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) return value;
-  return new Date(ms).toLocaleString("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-}
-
-function fmtDuration(seconds: number) {
-  if (seconds < 60) return `${seconds} 秒`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)} 分钟`;
-  return `${(seconds / 3600).toFixed(1)} 小时`;
-}
-
-function safeHttps(url: string | null | undefined) {
-  return url && url.startsWith("https://") ? url : undefined;
-}
+const fmtDuration = (seconds: number) => fmtDurationSeconds(seconds);
 
 function trimmed(value: string | null | undefined) {
   const s = value?.trim();
@@ -564,7 +532,7 @@ function LazyTriggerDisclosure({
       })
       .catch(err => {
         if (ctrl.signal.aborted) return;
-        if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) callbacks.current.onUnauthorized?.();
+        if (isAdminUnauthorized(err)) callbacks.current.onUnauthorized?.();
         setState({ key: scopeKey, checking: false, error: err instanceof Error ? err.message : "读取触发状态失败" });
       });
     return () => ctrl.abort();
@@ -579,7 +547,7 @@ function LazyTriggerDisclosure({
         callbacks.current.onAuthenticated?.();
       })
       .catch(err => {
-        if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) callbacks.current.onUnauthorized?.();
+        if (isAdminUnauthorized(err)) callbacks.current.onUnauthorized?.();
         setState(prev => ({ ...prev, key: scopeKey, checking: false, error: err instanceof Error ? err.message : "检查指纹失败" }));
       });
   };
@@ -1531,23 +1499,6 @@ const EVIDENCE_KIND_LABELS: Record<ValuationEvidence["kind"], string> = {
   fact: "事实",
 };
 
-function fmtCompactDateTime(value: string | null | undefined) {
-  if (!value) return "—";
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) return value;
-  const parts = new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(new Date(ms));
-  const get = (t: Intl.DateTimeFormatPartTypes) => parts.find(p => p.type === t)?.value ?? "";
-  return `${get("year")}/${get("month")}/${get("day")} ${get("hour")}:${get("minute")}`;
-}
-
 function initialVersionFromUrl(): string | null {
   try {
     const raw = new URLSearchParams(window.location.search).get("version");
@@ -1566,20 +1517,7 @@ function initialPanelFromUrl(): SplitInspectorPanel | null {
 }
 
 function syncValuationRouteUrl(versionId: string | null, panel: SplitInspectorPanel | null, push = false) {
-  try {
-    const url = new URL(window.location.href);
-    if (versionId) url.searchParams.set("version", versionId);
-    else url.searchParams.delete("version");
-    if (panel) url.searchParams.set("panel", panel);
-    else url.searchParams.delete("panel");
-    const next = `${url.pathname}${url.search}${url.hash}`;
-    if (next !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
-      if (push) window.history.pushState(null, "", next);
-      else window.history.replaceState(null, "", next);
-    }
-  } catch {
-    /* ignore history failures */
-  }
+  syncUrlSearchParams({ version: versionId, panel }, push);
 }
 
 function mergeVersionLists(...lists: ReadonlyArray<readonly ValuationVersionSummary[] | undefined>): ValuationVersionSummary[] {
@@ -1602,7 +1540,7 @@ function versionOptionText(v: ValuationVersionSummary, currentVersionId: string 
     : v.stressRange
       ? ` · 基准 ${fmtMoney(v.stressRange.base, currency)}`
       : "";
-  return `${fmtCompactDateTime(v.generatedAt)}${currentTag} · ${v.versionId.slice(0, 7)}${baseText}`;
+  return `${fmtDateTime(v.generatedAt)}${currentTag} · ${v.versionId.slice(0, 7)}${baseText}`;
 }
 
 export function ValuationReportStage({
@@ -2088,12 +2026,12 @@ export function AppValuation({
     panel: initialPanelFromUrl(),
   }));
   const [versionsRequestedTicker, setVersionsRequestedTicker] = useState("");
-  const pub = usePublicFeed<ValuationResponse>(ticker, `/valuation?${LOCALE_QUERY}`, refreshKey);
+  const pub = usePublication<ValuationResponse>(ticker, "/valuation", true, refreshKey);
   const requestedVersionId = selection.ticker === ticker ? selection.versionId : null;
   const needVersionsFeed = versionsRequestedTicker === ticker
     || Boolean(requestedVersionId && pub?.data && !pub.data.versions.some(v => v.versionId === requestedVersionId));
-  const versionsFeed = usePublicFeed<ValuationVersionsListPayload>(ticker, needVersionsFeed ? "/valuation/versions?limit=50" : "", refreshKey);
-  const market = usePublicFeed<LiveMarketDaily>(ticker, "/market-daily", refreshKey);
+  const versionsFeed = usePublication<ValuationVersionsListPayload>(ticker, needVersionsFeed ? "/valuation/versions?limit=50" : null, false, refreshKey);
+  const market = usePublication<LiveMarketDaily>(ticker, "/market-daily", false, refreshKey);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectedEvidence, setInspectedEvidence] = useState<ValuationEvidence | null>(null);
   const [extraVersions, setExtraVersions] = useState<{ ticker: string; items: ValuationVersionSummary[]; cursor: string | null; loading: boolean }>({
@@ -2102,22 +2040,16 @@ export function AppValuation({
     cursor: null,
     loading: false,
   });
-  const [versionRecords, setVersionRecords] = useState<Record<string, ValuationVersionDetailPayload>>({});
-  const [versionError, setVersionError] = useState<{ key: string; message: string } | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const topRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const onPopState = () => {
-      setSelection({
-        ticker,
-        versionId: initialVersionFromUrl(),
-        panel: initialPanelFromUrl(),
-      });
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, [ticker]);
+  usePopState(() => {
+    setSelection({
+      ticker,
+      versionId: initialVersionFromUrl(),
+      panel: initialPanelFromUrl(),
+    });
+  });
 
   const val = pub?.data;
   const liveReport = val?.report ?? null;
@@ -2133,10 +2065,15 @@ export function AppValuation({
 
   const activeSelectionId = requestedVersionId ?? currentVersionId ?? versions[0]?.versionId ?? null;
   const isHistorical = Boolean(activeSelectionId && activeSelectionId !== currentVersionId);
-  const cacheKey = isHistorical && activeSelectionId ? `${ticker}:${activeSelectionId}` : "";
-  const loadedHistorical = cacheKey ? versionRecords[cacheKey] : undefined;
-  const historicalError = cacheKey && versionError?.key === cacheKey ? versionError.message : null;
-  const historicalLoading = Boolean(cacheKey && !loadedHistorical && !historicalError);
+  const historicalPath = isHistorical && activeSelectionId
+    ? `/valuation/versions/${encodeURIComponent(activeSelectionId)}`
+    : null;
+  const historicalFeed = usePublication<ValuationVersionDetailPayload>(ticker, historicalPath, true, retryNonce);
+  const loadedHistorical = historicalFeed?.data?.report ? historicalFeed.data : undefined;
+  const historicalError = historicalPath
+    ? (historicalFeed?.failure ? "读取历史估值版本失败" : historicalFeed?.data && !historicalFeed.data.report ? "版本内容为空" : null)
+    : null;
+  const historicalLoading = Boolean(historicalPath && !historicalFeed);
 
   useEffect(() => {
     const activePanel = selection.ticker === ticker ? selection.panel : null;
@@ -2153,36 +2090,9 @@ export function AppValuation({
     }
   }, [ticker, selection.ticker, selection.panel, requestedVersionId, currentVersionId]);
 
-  useEffect(() => {
-    if (!cacheKey || !activeSelectionId || loadedHistorical) return;
-    const ctrl = new AbortController();
-    void fetch(`/api/business/v1/companies/${encodeURIComponent(ticker)}/valuation/versions/${encodeURIComponent(activeSelectionId)}?${LOCALE_QUERY}`, {
-      signal: ctrl.signal,
-      credentials: "same-origin",
-    })
-      .then(async res => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json() as ValuationVersionDetailPayload;
-        if (!data.report) throw new Error("版本内容为空");
-        if (!ctrl.signal.aborted) {
-          setVersionRecords(prev => ({ ...prev, [cacheKey]: data }));
-          setVersionError(cur => cur?.key === cacheKey ? null : cur);
-        }
-      })
-      .catch(err => {
-        if (ctrl.signal.aborted) return;
-        setVersionError({ key: cacheKey, message: err instanceof Error ? err.message : "读取历史估值版本失败" });
-      });
-    return () => ctrl.abort();
-  }, [ticker, cacheKey, activeSelectionId, loadedHistorical, retryNonce]);
-
   const selectVersion = (versionId: string | null) => {
     const nextId = versionId && versionId !== currentVersionId ? versionId : null;
     const activePanel = selection.ticker === ticker ? selection.panel : null;
-    if (nextId) {
-      const targetKey = `${ticker}:${nextId}`;
-      setVersionError(cur => cur?.key === targetKey ? null : cur);
-    }
     setInspectedEvidence(null);
     setSelection({ ticker, versionId: nextId, panel: activePanel });
     syncValuationRouteUrl(nextId, activePanel, true);
@@ -2342,7 +2252,6 @@ export function AppValuation({
         benchmarkContent={<BenchmarkPlaceholder scopeLabel="估值" />}
         traceContent={
           <ArticleTracePanel
-            embedded
             kind="valuation"
             ticker={ticker}
             articleKey={displayReport.versionId}
@@ -2367,10 +2276,7 @@ export function AppValuation({
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => {
-                  setVersionError(null);
-                  setRetryNonce(n => n + 1);
-                }}
+                onClick={() => setRetryNonce(n => n + 1)}
               >
                 重试
               </Button>

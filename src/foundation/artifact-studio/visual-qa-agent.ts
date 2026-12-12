@@ -4,7 +4,6 @@ import { issueKey, type ComposerState, type TrackedIssue } from "../publishing/a
 import {
   DEFAULT_ARTIFACT_RUBRIC,
   DEFAULT_VIEWPORTS,
-  probeInlineArtifact,
   probeRenderedArtifact,
   runStaticArtifactAudit,
   visualPasses,
@@ -36,7 +35,6 @@ export type VisualQaAgentContext = {
   viewports?: readonly QaViewport[];
   saveDraft?: () => Promise<{ version: number; hash: string }>;
   renderUrl?: (version: number) => Promise<string>;
-  inlineDocument?: () => Promise<{ html: string; css: string; lang?: string }>;
   recordCheck?: (version: number, round: number, payload: unknown) => Promise<void>;
   probeFn?: (
     url: string,
@@ -139,13 +137,8 @@ export async function consultVisualQa(
       result = ctx.probeFn
         ? await ctx.probeFn(url, blockIds, { viewports: resolvedViewports, expectedHash: hash, strict: request.strict, rubric, focusBlocks: activeFocus })
         : await probeRenderedArtifact(ctx.env.BROWSER, url, blockIds, { viewports: resolvedViewports, expectedHash: hash, strict: request.strict, rubric, focusBlocks: activeFocus });
-    } else if (ctx.inlineDocument) {
-      const inlineDoc = await ctx.inlineDocument();
-      result = ctx.probeFn
-        ? await ctx.probeFn("about:inline", blockIds, { viewports: resolvedViewports, strict: request.strict, rubric, focusBlocks: activeFocus })
-        : await probeInlineArtifact(ctx.env.BROWSER, inlineDoc, blockIds, { viewports: resolvedViewports, strict: request.strict, rubric, focusBlocks: activeFocus });
     } else {
-      throw new Error("VisualQaAgentContext requires either { saveDraft, renderUrl } or inlineDocument().");
+      throw new Error("VisualQaAgentContext requires { saveDraft, renderUrl }.");
     }
 
     const shotsByKey = new Map<string, QaShot>();

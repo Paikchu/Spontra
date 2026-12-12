@@ -17,15 +17,12 @@ const ANALYSIS_WORKER_CONFIG_PATH = "wrangler.jsonc";
 
 const execFileAsync = promisify(execFile);
 
-// Spontra Analysis Worker owns the analysis database and its migrations, so this check moved here with
-// them. It still only needs a config naming a DB binding with a migrations_dir, and the two
-// override variables are kept so existing scripts and tests keep working unchanged.
-const configPath = process.env.SEC_WRANGLER_CONFIG ?? process.env.SEC_WEB_WRANGLER_CONFIG ?? ANALYSIS_WORKER_CONFIG_PATH;
+// Spontra Analysis Worker owns the D1 database and its migrations (`wrangler.jsonc`).
+const configPath = process.env.SEC_WRANGLER_CONFIG ?? ANALYSIS_WORKER_CONFIG_PATH;
 // `npx` resolves the pinned devDependency; the override lets a test stand in for the real CLI.
-const [wranglerCommand, ...wranglerArgs] = (process.env.SEC_WRANGLER_BIN ?? process.env.SEC_WEB_WRANGLER_BIN ?? "npx wrangler").split(" ");
+const [wranglerCommand, ...wranglerArgs] = (process.env.SEC_WRANGLER_BIN ?? "npx wrangler").split(" ");
 
-// The Web Worker's config is generated JSON; Spontra Analysis's is the committed JSONC. Wrangler's
-// JSONC allows whole-line comments, and value strings such as URLs keep their slashes.
+// Wrangler's JSONC allows whole-line comments, while value strings such as URLs keep their slashes.
 const config = JSON.parse((await readFile(configPath, "utf8")).replace(/^\s*\/\/.*$/gm, "")) as {
   d1_databases?: Array<{
     binding: string;

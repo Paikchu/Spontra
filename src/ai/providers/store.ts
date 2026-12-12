@@ -66,9 +66,9 @@ function rowToStoredProvider(row: ProviderRowNext, index: number): StoredProvide
   };
 }
 
-/** Rows saved from the admin. Falls back gracefully before 0078/0076/0075/0074 migrations apply. */
+/** Rows saved from the admin. */
 export async function listStoredProviders(db: D1Database): Promise<StoredProvider[]> {
-  const nextRowsWithRouting = await db
+  const rows = await db
     .prepare(
       `SELECT provider_id, display_name, base_url, api_key, default_analysis_model, default_reasoning_model,
               supported_efforts, default_effort, effort_source, provider_routing, is_active, enabled, sort_order, updated_at
@@ -78,57 +78,7 @@ export async function listStoredProviders(db: D1Database): Promise<StoredProvide
     .all<ProviderRowNext>()
     .catch(() => null);
 
-  if (nextRowsWithRouting) {
-    return nextRowsWithRouting.results.flatMap((row, idx) => {
-      const parsed = rowToStoredProvider(row, idx);
-      return parsed ? [parsed] : [];
-    });
-  }
-
-  const nextRowsWithEnabled = await db
-    .prepare(
-      `SELECT provider_id, display_name, base_url, api_key, default_analysis_model, default_reasoning_model,
-              supported_efforts, default_effort, effort_source, is_active, enabled, sort_order, updated_at
-       FROM ai_providers
-       ORDER BY sort_order ASC, updated_at ASC, provider_id ASC`,
-    )
-    .all<ProviderRowNext>()
-    .catch(() => null);
-
-  if (nextRowsWithEnabled) {
-    return nextRowsWithEnabled.results.flatMap((row, idx) => {
-      const parsed = rowToStoredProvider(row, idx);
-      return parsed ? [parsed] : [];
-    });
-  }
-
-  const nextRows = await db
-    .prepare(
-      `SELECT provider_id, display_name, base_url, api_key, default_analysis_model, default_reasoning_model,
-              supported_efforts, default_effort, effort_source, is_active, sort_order, updated_at
-       FROM ai_providers
-       ORDER BY sort_order ASC, updated_at ASC, provider_id ASC`,
-    )
-    .all<ProviderRowNext>()
-    .catch(() => null);
-
-  if (nextRows) {
-    return nextRows.results.flatMap((row, idx) => {
-      const parsed = rowToStoredProvider(row, idx);
-      return parsed ? [parsed] : [];
-    });
-  }
-
-  const legacyRows = await db
-    .prepare(
-      `SELECT provider_id, base_url, api_key, default_analysis_model, default_reasoning_model, is_active, updated_at
-       FROM ai_providers
-       ORDER BY provider_id ASC`,
-    )
-    .all<ProviderRowNext>()
-    .catch(() => null);
-
-  return (legacyRows?.results ?? []).flatMap((row, idx) => {
+  return (rows?.results ?? []).flatMap((row, idx) => {
     const parsed = rowToStoredProvider(row, idx);
     return parsed ? [parsed] : [];
   });
@@ -195,64 +145,52 @@ export async function saveStoredProvider(
   const sortOrder = input.sortOrder ?? 0;
   const effortsJson = JSON.stringify(normalizeEfforts(input.supportedEfforts));
   const routingJson = input.providerRouting ? JSON.stringify(input.providerRouting) : null;
-  const runUpsert = async (withEnabled: boolean, withRouting: boolean) => {
-    const upsert = db
-      .prepare(
-        `INSERT INTO ai_providers (
-           provider_id, display_name, base_url, api_key,
-           default_analysis_model, default_reasoning_model,
-           supported_efforts, default_effort, effort_source,
-           ${withRouting ? "provider_routing, " : ""}is_active, ${withEnabled ? "enabled, " : ""}sort_order, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${withRouting ? "?, " : ""}?, ${withEnabled ? "1, " : ""}?, ?)
-         ON CONFLICT (provider_id) DO UPDATE SET
-           display_name = excluded.display_name,
-           base_url = excluded.base_url,
-           api_key = excluded.api_key,
-           default_analysis_model = excluded.default_analysis_model,
-           default_reasoning_model = excluded.default_reasoning_model,
-           supported_efforts = excluded.supported_efforts,
-           default_effort = excluded.default_effort,
-           effort_source = excluded.effort_source,
-           ${withRouting ? "provider_routing = excluded.provider_routing," : ""}
-           is_active = ${input.activate === undefined ? "ai_providers.is_active" : "excluded.is_active"},
-           ${withEnabled ? "enabled = 1," : ""}
-           sort_order = excluded.sort_order,
-           updated_at = excluded.updated_at`,
-      )
-      .bind(
-        input.providerId,
-        input.name,
-        input.baseUrl,
-        input.apiKey,
-        input.modelName,
-        input.modelName,
-        effortsJson,
-        input.defaultEffort,
-        input.effortSource,
-        ...(withRouting ? [routingJson] : []),
-        input.activate ? 1 : 0,
-        sortOrder,
-        input.updatedAt,
-      );
+  const upsert = db
+    .prepare(
+      `INSERT INTO ai_providers (
+         provider_id, display_name, base_url, api_key,
+         default_analysis_model, default_reasoning_model,
+         supported_efforts, default_effort, effort_source,
+         provider_routing, is_active, enabled, sort_order, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+       ON CONFLICT (provider_id) DO UPDATE SET
+         display_name = excluded.display_name,
+         base_url = excluded.base_url,
+         api_key = excluded.api_key,
+         default_analysis_model = excluded.default_analysis_model,
+         default_reasoning_model = excluded.default_reasoning_model,
+         supported_efforts = excluded.supported_efforts,
+         default_effort = excluded.default_effort,
+         effort_source = excluded.effort_source,
+         provider_routing = excluded.provider_routing,
+         is_active = ${input.activate === undefined ? "ai_providers.is_active" : "excluded.is_active"},
+         enabled = 1,
+         sort_order = excluded.sort_order,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(
+      input.providerId,
+      input.name,
+      input.baseUrl,
+      input.apiKey,
+      input.modelName,
+      input.modelName,
+      effortsJson,
+      input.defaultEffort,
+      input.effortSource,
+      routingJson,
+      input.activate ? 1 : 0,
+      sortOrder,
+      input.updatedAt,
+    );
 
-    if (input.activate) {
-      await db.batch([
-        db.prepare("UPDATE ai_providers SET is_active = 0 WHERE is_active != 0"),
-        upsert,
-      ]);
-    } else {
-      await upsert.run();
-    }
-  };
-
-  try {
-    await runUpsert(true, true);
-  } catch {
-    try {
-      await runUpsert(true, false);
-    } catch {
-      await runUpsert(false, false);
-    }
+  if (input.activate) {
+    await db.batch([
+      db.prepare("UPDATE ai_providers SET is_active = 0 WHERE is_active != 0"),
+      upsert,
+    ]);
+  } else {
+    await upsert.run();
   }
 }
 

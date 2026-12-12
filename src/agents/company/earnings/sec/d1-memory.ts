@@ -1,6 +1,6 @@
 import type { CompanyMemoryItem } from "./analysis.ts";
 import { buildCompanyMemorySummary, consolidateMemoryCandidates, type MemoryCandidateV2 } from "./memory.ts";
-import { parseJson, type D1Like, type D1ResultStatement } from "./d1-support.ts";
+import { parseJson, type D1Like, type D1ResultStatement } from "../../../../foundation/storage/d1-support.ts";
 
 type SecMemoryJobClaim = {
   jobId: string;

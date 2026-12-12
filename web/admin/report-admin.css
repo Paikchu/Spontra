@@ -171,35 +171,16 @@ html body:has(.report-admin) { padding: 0; }
 }
 
 .ra-page-header { position: sticky; top: var(--header-top); z-index: 3; display: flex; align-items: center; gap: 12px; min-height: 36px; padding-block: 2px; background: var(--background); }
-.ra-page-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; white-space: nowrap; }
-.ra-mobile-navigation { display: none; }
 /* Keep window scrolling for page restoration; full-height panels fit below the shell header. */
 .report-admin { --page-height: 100svh; }
 
-/* Flat workspaces share the canvas; dividers separate the company list and content. */
-.ra-panel, .ra-workspace { border-radius: 0; background: transparent; box-shadow: none; }
-.ra-workspace { display: grid; grid-template-columns: 216px minmax(0, 1fr); height: var(--page-height); overflow: hidden; }
-.ra-list { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
-.ra-filters { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-2); }
 .ra-search { display: flex; align-items: center; gap: var(--space-2); flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--sp-radius-sm); background: var(--surface); color: var(--ink-muted); transition: border-color 160ms var(--sp-ease), box-shadow 160ms var(--sp-ease); }
 .ra-search:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .ra-search input { width: 100%; min-width: 0; border: 0; outline: none !important; background: transparent; color: var(--ink); font-size: 13px; }
 .ra-search input::placeholder { color: var(--ink-muted); }
-.ra-list-caption { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--space-4) 4px; color: var(--ink-muted); font-size: 12px; }
-.ra-list-caption button, .ra-icon-button { display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-muted); }
-.ra-list-caption button:hover, .ra-icon-button:hover { background: var(--fill); color: var(--ink); }
-.ra-list-scroll { flex: 1; min-height: 0; overflow: auto; padding: 2px var(--space-2) var(--space-3); }
-.ra-report-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; margin: 0; padding: 8px 10px; border: 0; border-radius: var(--sp-radius-sm); background: transparent; color: var(--ink); text-align: left; transition: background-color 160ms var(--sp-ease); }
-.ra-report-row:hover { background: var(--fill); }
-.ra-report-row[aria-pressed="true"] { background: var(--fill-strong); }
-.ra-row-info { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px var(--space-2); flex: 1; min-width: 0; }
-.ra-row-info strong { overflow: hidden; font-family: var(--mono); font-size: 14px; font-weight: 600; letter-spacing: -.01em; text-overflow: ellipsis; white-space: nowrap; }
-.ra-row-info small { margin-left: auto; color: var(--ink-muted); font-size: 12px; white-space: nowrap; }
-.ra-row-info > span { margin-top: 2px; color: var(--ink-soft); font-size: 12px; }
+.ra-icon-button { display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-muted); }
+.ra-icon-button:hover { background: var(--fill); color: var(--ink); }
 .ra-detail { min-width: 0; min-height: 0; overflow: auto; padding: var(--space-5) var(--space-6); }
-.report-admin .company-logo { width: 22px; height: 22px; flex: 0 0 22px; border: 1px solid var(--line); border-radius: 50%; background: var(--fill-strong); }
-.report-admin .company-logo-fallback { color: var(--ink-muted); font-size: 9px; font-weight: 650; }
-.ra-row-info small[data-note] { color: var(--danger); }
 
 /* ---------- Status labels ---------- */
 .ra-badge { display: inline-flex; align-items: center; gap: 6px; padding: 0; border-radius: 0; background: transparent; color: var(--muted-foreground); font-size: 12px; font-weight: 500; white-space: nowrap; }
@@ -245,48 +226,11 @@ html body:has(.report-admin) { padding: 0; }
 
 .ra-spin { animation: ra-spin 1s linear infinite; }
 @keyframes ra-spin { to { transform: rotate(360deg); } }
-/* A page is a box-less wrapper; hidden, it keeps its state out of view. */
-.ra-page { display: contents; }
-.ra-page[hidden] { display: none; }
 
-@media (max-width: 1200px) { .ra-workspace { grid-template-columns: 180px minmax(0, 1fr); } .ra-detail { padding: var(--space-5) var(--space-4); } }
+@media (max-width: 1200px) { .ra-detail { padding: var(--space-5) var(--space-4); } }
 @media (max-width: 768px) {
   .ra-page-header { flex-wrap: wrap; gap: 12px; }
-  .report-admin { --page-height: auto; }
-  .ra-workspace { grid-template-columns: minmax(0, 1fr); }
-  .ra-list { border-right: 0; border-bottom: 1px solid var(--line); }
-  .ra-workspace { height: auto; }
-  .ra-list-scroll { max-height: 280px; }
+  .report-admin { --page-height: auto; --header-top: 48px; }
   .ra-detail { padding: var(--space-4); }
 }
-@media (max-width: 768px) {
-  .report-admin { --header-top: 48px; }
-  .ra-mobile-navigation { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: var(--space-2); min-height: 48px; flex: none; padding-inline: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); background: var(--background); }
-  .ra-mobile-navigation .ra-icon-button { inline-size: 44px; block-size: 44px; }
-}
 @media (prefers-reduced-motion: reduce) { .ra-spin { animation: none; } .ra-primary:hover:not(:disabled) { transform: none; } }
-
-/* Usage metrics share one surface; grouping comes from whitespace and a single rule. */
-.ra-analytics { min-width: 0; padding: 0 16px 24px; container-type: inline-size; }
-.ra-analytics .usage-head { position: sticky; top: var(--header-top); z-index: 3; min-height: 60px; margin-bottom: 0; padding-block: 12px; background: var(--background); }
-.ra-analytics .usage-utc { margin: 0; }
-.ra-analytics .usage-ranges button, .ra-analytics .usage-retry { min-height: 32px; border-radius: var(--sp-radius-sm); }
-.ra-analytics .usage-board[aria-busy="true"] > :not(.usage-head) { display: none; }
-.ra-analytics .ra-analytics-loading { margin: 12px 0 0; color: var(--ink-muted); font-size: 13px; }
-.ra-analytics .usage-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px 24px; padding-block: 16px; border-block: 1px solid var(--line); }
-.ra-analytics .usage-card { padding: 20px 0; border: 0; border-radius: 0; background: transparent; }
-.ra-analytics .usage-card h2 { margin: 0 0 12px; font: 500 14px/1.5 var(--sans); letter-spacing: 0; }
-.ra-analytics .usage-kpis .usage-card { padding: 0; }
-.ra-analytics .usage-kpis h2 { margin-bottom: 4px; color: var(--ink-muted); font-size: 13px; }
-.ra-analytics .usage-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 28px; }
-.ra-analytics .usage-columns .usage-card { border-top: 1px solid var(--line); }
-.ra-analytics .usage-num { font-size: 21px; line-height: 1.5; animation: none; }
-.ra-analytics .usage-bar { height: 5px; }
-.ra-analytics .usage-bar i[data-tone] { background: var(--chart-1); }
-@container (width < 38rem) {
-  .ra-analytics .usage-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .ra-analytics .usage-columns { grid-template-columns: minmax(0, 1fr); }
-}
-@media (pointer: coarse) {
-  .ra-analytics :is(.usage-ranges button, .usage-retry) { min-height: 44px; }
-}

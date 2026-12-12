@@ -19,11 +19,12 @@ import { filingSessions } from "../../ai/durable-runs/binding.ts";
 import { readPublishedDocument, readWorkState } from "../../foundation/publishing/artifact/store.ts";
 import { readEnrichedFilingArtifact as readPublishedArtifact } from "../../agents/company/earnings/index.ts";
 import { recheckFiling } from "../../agents/company/earnings/recheck.ts";
-import { handleMapRead } from "../../interface/index.ts";
+import { handlePublicGatewayRequest } from "../../interface/index.ts";
 import { TASK_IMPLEMENTATIONS } from "../../pipeline/tasks.ts";
 import { hasConfiguredLlmProvider } from "../../ai/providers/index.ts";
 import { judgeConfigured } from "../../foundation/publishing/artifact/openai.ts";
 import type { AiUsageRow } from "../../ai/runs/usage.ts";
+import { json } from "./http.ts";
 
 type Env = AnalysisEnv & { TASK_RUNS?: Cloudflare.Env["TASK_RUNS"]; ACCEPTANCE_STORAGE_MODE?: "isolated" | "production" };
 type Entry = { role: "subject" | "comparison"; filing: SecFiling; sessionId: string; material: MaterialRef | null };
@@ -42,7 +43,6 @@ const submissionsSchema = z.object({ name: z.string(), filings: z.object({ recen
 const runKey = (id: string) => `acceptance:material:run:${id}`;
 const forbidden = new Set(["research_pack", "read_section", "read_sections", "read_filing_section", "find_sections", "find_filing_sections", "read_report"]);
 const observedTools = ["read_filing_markdown", "find_filing_tables", "read_filing_table", "compute", "finish"];
-const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { "cache-control": "no-store" } });
 const sameMaterial = (a: MaterialRef, b: MaterialRef) => a.ticker === b.ticker && a.accession === b.accession && a.version === b.version;
 
 async function loadRun(env: Env, id: string): Promise<Run> {
@@ -163,7 +163,7 @@ function materialSourceChecks(snapshot: MaterialSnapshot, refs: Set<string>) {
   });
 }
 
-async function preprocessingRecords(env: Env, snapshot: MaterialSnapshot) {
+async function preprocessingRecords(snapshot: MaterialSnapshot) {
   const currentMaterialRunId = `material-${snapshot.ref.accession}-${snapshot.ref.version}`;
   return {
     material: snapshot.ref,
@@ -200,7 +200,7 @@ async function materialPackage(env: Env, entry: Entry) {
 async function exported(env: Env, run: Run, entry: Entry) {
   const accession = entry.filing.accessionNumber;
   const { snapshot, tableCatalog, csvFiles, originals } = await materialPackage(env, entry);
-  const api = await handleMapRead(new Request(`https://acceptance.invalid/api/v1/companies/${entry.filing.ticker}/filings/${accession}`), env);
+  const api = await handlePublicGatewayRequest(new Request(`https://acceptance.invalid/api/business/v1/companies/${entry.filing.ticker}/filings/${accession}`), env);
   if (!api.ok) throw new Error(`Formal report read failed HTTP ${api.status}`);
   const formalRead: unknown = await api.json();
   const [artifact, document, work, turns, recheck, modelCalls] = await Promise.all([
@@ -239,7 +239,7 @@ async function exported(env: Env, run: Run, entry: Entry) {
       computation: work?.periodic?.computed[source.id] ?? null, web: work?.web[source.id] === undefined ? null : { url: source.url } })),
     claims: recheck?.items.map(item => ({ ...item, materials: sources.filter(source => source.id === item.ref), computation: work?.periodic?.computed[item.ref] ?? null })) ?? [],
     computationInputs: sources.filter(source => Object.values(work?.periodic?.computed ?? {}).some(computed => source.id in computed.inputs)) };
-  const preprocessing = await preprocessingRecords(env, snapshot);
+  const preprocessing = await preprocessingRecords(snapshot);
   return { run, filing: entry.filing, snapshot, tableCatalog, csvFiles, artifact, document, work, formalRead, turns: turns.results,
     checks, modelCalls, semanticAuditReceipt, recheck, sourceCheck, preprocessing, status: { ...status, passed: status.passed && !status.issues.length } };
 }
@@ -319,7 +319,7 @@ export async function handleMaterialAcceptance(request: Request, env: Env): Prom
       const updated = await env.DB!.prepare("UPDATE sec_cache SET payload = json_set(payload, ?, ?), fetched_at = ? WHERE cache_key = ? AND json_extract(payload, ?) = ?")
         .bind(path, sessionId, new Date().toISOString(), runKey(run.id), path, previous).run();
       if (!updated.meta.changes) throw new Error("The acceptance session changed before resuming");
-      const operations = createAnalysisOperations(env, fetch, sessionId);
+      const operations = createAnalysisOperations(env, fetch);
       const result = await startFilingRuns(env, entry.filing.ticker, { requestedBy: "manual", accession: entry.filing.accessionNumber, runId: sessionId, mode: "resume", checkpoint },
         { operations: { ...operations, loadFiling: async (ticker, accession) => ticker === entry.filing.ticker && accession === entry.filing.accessionNumber ? entry.filing : null } });
       return json({ previousSessionId: previous, sessionId, checkpoint, ...result });
@@ -330,7 +330,7 @@ export async function handleMaterialAcceptance(request: Request, env: Env): Prom
         if (!entry.material) throw new Error("Prepare and pin the material before starting the report");
         const ready = await getFilingMaterial(env, entry.filing.ticker, entry.filing.accessionNumber);
         if (ready?.status !== "ready" || !sameMaterial(ready.ref, entry.material)) throw new Error("The ready material differs from this run's pinned version");
-        const operations = createAnalysisOperations(env, fetch, entry.sessionId);
+        const operations = createAnalysisOperations(env, fetch);
         result.push(await startFilingRuns(env, entry.filing.ticker, { requestedBy: "manual", accession: entry.filing.accessionNumber, runId: entry.sessionId, mode: "rewrite" },
           { operations: { ...operations, loadFiling: async (ticker, accession) => ticker === entry.filing.ticker && accession === entry.filing.accessionNumber ? entry.filing : null } }));
       }

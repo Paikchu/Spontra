@@ -1,4 +1,3 @@
-export { businessAgentManifest } from "./manifest.ts";
 export * from "./reader.ts";
 export type * from "./classification-contract.ts";
 export type * from "./explainer-contract.ts";
@@ -22,15 +21,13 @@ export {
   executeBusinessTreeWorkflow,
   type BusinessTreeParams,
 } from "./tree/workflow.ts";
+export type { TreeSpec } from "./tree/agent.ts";
 export { compactName, issuerNames } from "./tree-runtime.ts";
 export {
   BUSINESS_CLASSIFICATION_VERSION,
   linksCacheKey,
   linkInput,
   readLinks,
-  readLinksView,
-  overrideLink,
-  requestLinks,
   executeBusinessClassificationWorkflow,
   type BusinessClassificationParams,
 } from "./classification/index.ts";
@@ -40,7 +37,6 @@ export { matchCompany, EMBEDDING_MODEL } from "./tags/match.ts";
 export { executeBusinessTagsWorkflow, type BusinessTagsParams } from "./tags/workflow.ts";
 export {
   GUIDE_RULE_VERSION,
-  GUIDE_SYSTEM_PROMPT,
   GUIDE_WRITING_TASK,
   buildGuidePromptContextsTemplate,
   generateBusinessGuide,
@@ -57,11 +53,8 @@ export { PEERS_VERSION, publishPeers } from "./peers/projection.ts";
 export { PEERS_CACHE_KEY, readPeersResponse } from "./peers/read.ts";
 export {
   readPeersPublication,
-  citedPeers,
   unitTicker,
-  peersFor,
   comparablePeers,
-  changedPeers,
   PEER_ALIGNMENT_DAYS,
   alignedPeerQuarter,
   peerQuartersFrom,

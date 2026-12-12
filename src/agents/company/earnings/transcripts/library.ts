@@ -1,4 +1,3 @@
-import type { TranscriptItem, TranscriptDetail, TranscriptList } from '../transcripts-contract.ts';
 import type { SecFiscalPeriod } from '../report-contract.ts';
 import { dataTickersFor } from '../../../../core.ts';
 import { companyPolicyEnvironment, featureTickersFor } from '../../../../foundation/financials/data/company-policy.ts';
@@ -130,14 +129,13 @@ export async function readyTranscripts(db: D1Database, ticker: string, sincePeri
   }).map(row => ({ ...row, title: row.title ?? `${ticker} earnings call transcript`, sourceUrl: row.sourceUrl ?? '' }));
 }
 
-/** The library row for an earnings release: its own filing's row, else the period that ended in the 100 days before it. */
-export async function transcriptForEvent(db: D1Database, ticker: string, accession: string, eventDate: string): Promise<{ status: string; fiscalYear: number | null; fiscalQuarter: number | null } | null> {
-  const since = new Date(Date.parse(`${eventDate}T00:00:00Z`) - 100 * 86_400_000).toISOString().slice(0, 10);
-  return db.prepare(`SELECT status,fiscal_year fiscalYear,fiscal_quarter fiscalQuarter FROM company_transcripts WHERE ticker=? AND (accession=? OR (period_end>=? AND period_end<?))
-    ORDER BY accession=? DESC, period_end DESC LIMIT 1`).bind(ticker, accession, since, eventDate, accession).first();
-}
-
-type QueueRow = TranscriptItem & { raw_key: string; form: string; attempts: number };
+type QueueRow = {
+  id: string; ticker: string; periodEnd: string; accession: string; filingUrl: string; filedAt: string;
+  fiscalYear: number | null; fiscalQuarter: number | null; status: string;
+  title: string | null; sourceUrl: string | null; characters: number; errorCode: string | null;
+  fetchedAt: string | null; nextAttemptAt: string; updatedAt: string;
+  raw_key: string; form: string; attempts: number;
+};
 class SourceMissing extends Error {}
 
 /**
@@ -202,81 +200,6 @@ export async function ensureEarningsTranscriptQueued(
     VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(ticker,period_end) DO NOTHING`)
     .bind(`${ticker}-${input.periodEnd}`, ticker, input.periodEnd, input.accession, input.form, input.filingUrl, input.filedAt, input.rawKey ?? '', stamp, stamp)
     .run().catch(() => undefined);
-}
-
-export type ManualTranscriptInput = {
-  ticker: string;
-  periodEnd: string;
-  fiscalYear?: number;
-  fiscalQuarter?: 1 | 2 | 3 | 4;
-  title?: string;
-  sourceUrl?: string;
-  content: string;
-  accession?: string;
-};
-
-export async function upsertManualTranscript(
-  env: AnalysisEnv,
-  input: ManualTranscriptInput,
-  now = new Date(),
-): Promise<{ id: string; ticker: string; periodEnd: string; fiscalYear: number; fiscalQuarter: 1 | 2 | 3 | 4; characters: number }> {
-  const db = env.DB!;
-  const ticker = input.ticker.trim().toUpperCase();
-  const periodEnd = input.periodEnd.slice(0, 10);
-  const content = input.content.trim();
-  if (!/^[A-Z][A-Z0-9.-]{0,11}$/.test(ticker)) throw new Error('Invalid ticker');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(periodEnd)) throw new Error('Invalid periodEnd');
-  if (content.length < 1500) throw new Error('Transcript content too short');
-
-  const existing = await db.prepare(`SELECT fiscal_year fiscalYear, fiscal_quarter fiscalQuarter, accession, form, filing_url filingUrl, filed_at filedAt, raw_key rawKey
-    FROM company_transcripts WHERE ticker = ? AND period_end = ? LIMIT 1`)
-    .bind(ticker, periodEnd).first<{ fiscalYear: number | null; fiscalQuarter: number | null; accession: string; form: string; filingUrl: string; filedAt: string; rawKey: string }>().catch(() => null);
-  const filingRow = !existing ? await db.prepare(`SELECT accession_number accession, form, document_url filingUrl, filing_date filedAt
-    FROM sec_filings WHERE ticker = ? AND substr(report_date, 1, 10) = ? ORDER BY filing_date DESC LIMIT 1`)
-    .bind(ticker, periodEnd).first<{ accession: string; form: string; filingUrl: string; filedAt: string }>().catch(() => null) : null;
-
-  let fiscalYear = input.fiscalYear ?? existing?.fiscalYear ?? undefined;
-  let fiscalQuarter = input.fiscalQuarter ?? (existing?.fiscalQuarter && [1, 2, 3, 4].includes(existing.fiscalQuarter) ? existing.fiscalQuarter as 1 | 2 | 3 | 4 : undefined);
-  if (!fiscalYear || !fiscalQuarter) {
-    const seq = (await labelsInSequence(db, [ticker])).labels.get(ticker)?.get(periodEnd);
-    if (seq) {
-      fiscalYear ??= seq.fiscalYear;
-      fiscalQuarter ??= seq.quarter;
-    } else {
-      const yr = Number(periodEnd.slice(0, 4));
-      const month = Number(periodEnd.slice(5, 7));
-      fiscalYear ??= yr;
-      fiscalQuarter ??= (Math.min(4, Math.max(1, Math.ceil(month / 3))) as 1 | 2 | 3 | 4);
-    }
-  }
-
-  const stamp = now.toISOString();
-  const id = `${ticker}-${periodEnd}`;
-  const title = input.title?.trim() || `${ticker} Q${fiscalQuarter} FY${fiscalYear} earnings call transcript`;
-  const sourceUrl = input.sourceUrl?.trim() || existing?.filingUrl || filingRow?.filingUrl || '';
-  const accession = input.accession?.trim() || existing?.accession || filingRow?.accession || `manual-${periodEnd}`;
-  const form = existing?.form || filingRow?.form || 'TRANSCRIPT';
-  const filedAt = existing?.filedAt || filingRow?.filedAt || stamp.slice(0, 10);
-  const rawKey = existing?.rawKey || '';
-
-  await db.batch([
-    db.prepare(`INSERT INTO company_transcripts(id,ticker,period_end,accession,form,filing_url,filed_at,raw_key,fiscal_year,fiscal_quarter,status,title,source_url,content,characters,attempts,error_code,next_attempt_at,lease_until,fetched_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,'ready',?,?,?,?,0,NULL,?,NULL,?,?)
-      ON CONFLICT(ticker,period_end) DO UPDATE SET
-        fiscal_year=COALESCE(excluded.fiscal_year, company_transcripts.fiscal_year),
-        fiscal_quarter=COALESCE(excluded.fiscal_quarter, company_transcripts.fiscal_quarter),
-        status='ready', title=excluded.title, source_url=excluded.source_url, content=excluded.content, characters=excluded.characters,
-        error_code=NULL, fetched_at=excluded.fetched_at, updated_at=excluded.updated_at, lease_until=NULL`)
-      .bind(id, ticker, periodEnd, accession, form, sourceUrl, filedAt, rawKey, fiscalYear, fiscalQuarter, title, sourceUrl, content, content.length, stamp, stamp, stamp),
-    outboxStatement(db, {
-      type: 'transcript.stored',
-      ticker,
-      causeId: null,
-      detail: { transcriptId: id, periodEnd, fiscalYear, fiscalQuarter, provider: 'manual' },
-    }, stamp, { sql: "EXISTS(SELECT 1 FROM company_transcripts WHERE id=? AND status='ready' AND fetched_at=?)", binds: [id, stamp] }),
-  ]);
-  await flushOutbox(env).catch(() => 0);
-  return { id, ticker, periodEnd, fiscalYear, fiscalQuarter, characters: content.length };
 }
 
 export type SyncTranscriptOptions = {
@@ -452,16 +375,4 @@ export async function syncTranscript(
     console.error(JSON.stringify({ event: 'transcript-library-error', ticker: row.ticker, period: row.periodEnd, message }));
     return finish(row.attempts >= 2 ? 'unavailable' : 'retry', 'PROVIDER_ERROR', tomorrow.toISOString());
   }
-}
-
-export async function listTranscripts(env: AnalysisEnv, url: URL): Promise<TranscriptList> {
-  const ticker = (url.searchParams.get('ticker') ?? '').toUpperCase(), offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
-  const where = ticker ? 'WHERE ticker=?' : '', args = ticker ? [ticker] : [];
-  const rows = await env.DB!.prepare(`SELECT ${columns} FROM company_transcripts ${where} ORDER BY period_end DESC,ticker LIMIT 100 OFFSET ?`).bind(...args, offset).all<TranscriptItem>();
-  const count = await env.DB!.prepare(`SELECT count(*) n FROM company_transcripts ${where}`).bind(...args).first<{ n: number }>();
-  const companies = await env.DB!.prepare('SELECT DISTINCT ticker FROM company_transcripts ORDER BY ticker').bind().all<{ ticker: string }>();
-  return { transcripts: rows.results, companies: companies.results.map(r => r.ticker), total: count?.n ?? 0, offset, enabled: env.TRANSCRIPTS_ENABLED === 'true' };
-}
-export async function transcriptDetail(env: AnalysisEnv, id: string): Promise<TranscriptDetail | null> {
-  return env.DB!.prepare(`SELECT ${columns},content FROM company_transcripts WHERE id=?`).bind(id).first<TranscriptDetail>();
 }

@@ -6,7 +6,7 @@ import {
   LLM_PROVIDERS,
   PI_LEGACY_PROVIDER,
   catalogReasoningProfile,
-  inferCustomThinkingProtocol,
+  inferProtocolFromUrl,
   knownModelChoices,
   resolveModelTarget,
   resolveProviders,
@@ -88,7 +88,7 @@ function buildCustomEndpointModel(
   env: ModelEnv,
   piProviderId: string,
 ): Model<"openai-completions"> {
-  const protocol = inferCustomThinkingProtocol(endpoint.url);
+  const protocol = inferProtocolFromUrl(endpoint.url);
   if (protocol === "openrouter") {
     return LLM_PROVIDERS.openrouter.buildPiModel(
       endpoint.name,

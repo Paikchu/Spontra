@@ -33,7 +33,7 @@ export async function filingMemoryStatements(env: { DB?: D1Database; SEC_FILINGS
     .map(b => ({ id: b.id, path: b.path.join(" › ") || b.title }));
   // Memory items must cite evidence; a report written without reading any section has nothing to cite.
   if (!evidence.length || !/^\d{4}-\d{2}-\d{2}$/.test(filing.reportDate)) return [];
-  const { periodId, periodScope } = buildPeriodIdentity(filing.ticker, filing.form, filing.reportDate);
+  const { periodId } = buildPeriodIdentity(filing.ticker, filing.form, filing.reportDate);
   const source: FilingMemorySource = {
     schema: FILING_MEMORY_SCHEMA,
     filing: { ticker: filing.ticker, accessionNumber: filing.accessionNumber, form: filing.form, filingDate: filing.filingDate, reportDate: filing.reportDate, indexUrl: filing.indexUrl },
@@ -43,9 +43,6 @@ export async function filingMemoryStatements(env: { DB?: D1Database; SEC_FILINGS
   const key = memorySourceKey(filing.ticker, filing.accessionNumber, sessionId);
   await env.SEC_FILINGS.put(key, JSON.stringify(source), { httpMetadata: { contentType: "application/json" } });
   return [
-    db.prepare(`INSERT INTO sec_periods (period_id, ticker, fiscal_year, fiscal_quarter, period_scope, end_date)
-      VALUES (?, ?, NULL, NULL, ?, ?) ON CONFLICT(period_id) DO NOTHING`).bind(periodId, filing.ticker, periodScope, filing.reportDate),
-    db.prepare("INSERT OR IGNORE INTO sec_filing_periods (filing_id, period_id, role) VALUES (?, ?, 'primary')").bind(filing.accessionNumber, periodId),
     db.prepare(`INSERT INTO sec_memory_jobs (job_id, ticker, filing_id, period_id, status, source_r2_key, updated_at)
       VALUES (?, ?, ?, ?, 'pending', ?, CURRENT_TIMESTAMP) ON CONFLICT(job_id) DO NOTHING`)
       .bind(`${periodId}:${sessionId}:memory`, filing.ticker, filing.accessionNumber, periodId, key),

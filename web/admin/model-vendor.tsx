@@ -1,4 +1,4 @@
-export type ModelVendorId =
+type ModelVendorId =
   | "deepseek"
   | "inclusionai"
   | "openai"
@@ -9,7 +9,7 @@ export type ModelVendorId =
   | "openrouter"
   | "unknown";
 
-export type ModelVendorMeta = {
+type ModelVendorMeta = {
   id: ModelVendorId;
   label: string;
   namespace: string | null;

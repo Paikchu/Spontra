@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Copy, Download } from "lucide-react";
+import { Copy, Download } from "reicon-react";
 
 export function ExportTools({ text, name }: { text: string; name: string }) {
   const [message, setMessage] = useState("");

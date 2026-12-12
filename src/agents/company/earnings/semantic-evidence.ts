@@ -405,11 +405,6 @@ async function buildSemanticEvidence(
   return { materials: snapshots.map(snapshot => snapshot.ref), corpus, aliases };
 }
 
-/** Full business material from frozen snapshots. Layout and duplicate archive copies do not repeat their semantics. */
-export async function semanticEvidence(env: Pick<AnalysisEnv, "SEC_FILINGS">, snapshots: MaterialSnapshot[]): Promise<SemanticEvidence> {
-  return buildSemanticEvidence(env, snapshots);
-}
-
 /** Scoped evidence loader containing only the paragraphs, tables, and cited blocks referenced by a single block or summary check. */
 export async function scopedSemanticEvidence(env: Pick<AnalysisEnv, "SEC_FILINGS">, snapshots: MaterialSnapshot[], targetBlockIds: ReadonlySet<string>): Promise<SemanticEvidence> {
   return buildSemanticEvidence(env, snapshots, { targetBlockIds });

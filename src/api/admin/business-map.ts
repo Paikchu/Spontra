@@ -1,16 +1,13 @@
-import { publishRequest } from "../../agents/company/business/publication/contract.ts";
-import { publishBusinessMap, readBusinessMapDirectory, BusinessMapPublicationError } from "../../agents/company/business/publication/store.ts";
 import { knownCik } from '../../pipeline/identity.ts';
 import { dataTickersFor } from '../../core.ts';
-import type { BusinessMapCharts, BusinessMapCompanies, BusinessMapCompany, BusinessMapDirectory, BusinessMapFlow, FeatureRunProgress } from './types/business-map-admin.ts';
+import type { BusinessMapCharts, BusinessMapCompanies, BusinessMapCompany, BusinessMapDirectory, FeatureRunProgress } from './types/business-map-admin.ts';
 import type { AiRunKind } from './types/ai-runs-admin.ts';
 import { FEATURES, LAYER_REQUIRES, LAYERS, type Feature, type Layer } from '../../foundation/policy/features-contract.ts';
 import { isFeature, layersAbove } from '../../foundation/policy/features-runtime.ts';
 import { companyPolicyEnvironment, featureCompaniesFor, featureEnabled } from '../../foundation/financials/data/company-policy.ts';
-import { writeFeatureSetting } from './feature-settings.ts';
+import { writeFeatureSetting } from '../../foundation/policy/feature-settings.ts';
 import { scheduledAnalysisPauses, setScheduledAnalysis } from '../../pipeline/scheduled-analysis.ts';
 import { AiRunStore } from '../../ai/runs/store.ts';
-import { readFlow } from './flow.ts';
 import { readCompanyUsage } from './company-usage.ts';
 import { companyLayerStatuses } from './company-status.ts';
 import { FEATURE_TASKS, KIND_FEATURE, latestOutcomes, listMessages, markRead, TASK_FEATURE } from './messages.ts';
@@ -81,7 +78,7 @@ async function featureRuns(db: D1Database, now = Date.now()): Promise<Map<string
 }
 /** The newest publication of each feature per company, from where the feature stores it. */
 const PUBLISHED: Record<Feature,string> = {
-  filings: "SELECT ticker, max(generated_at) at FROM sec_published_reports GROUP BY ticker",
+  filings: "SELECT ticker, max(generated_at) at FROM sec_filing_summaries GROUP BY ticker",
   tree: "SELECT substr(cache_key,18) ticker, fetched_at at FROM sec_cache WHERE cache_key >= 'business-tree:v1:' AND cache_key < 'business-tree:v1;'",
   valuation: "SELECT c.ticker, v.generated_at at FROM valuation_current c JOIN valuation_versions v ON v.version_id = c.version_id",
 };
@@ -116,28 +113,6 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
   if (!env.DB) return json({error:'数据服务尚未连接。'},503);
   const db = env.DB, path = new URL(request.url).pathname;
   try {
-    if (path === '/admin/business-map/publications' && request.method === 'POST') {
-      const parsed = publishRequest.safeParse(await request.json().catch(() => null));
-      if (!parsed.success) return json({error:parsed.error.issues.map(x => x.path.join('.') + ': ' + x.message).join('; ')},400);
-      const {candidate, expectedVersion} = parsed.data;
-      if (!featureCompaniesFor(env, 'tree').includes(candidate.directory.ticker)) return json({error:'Company business research is disabled'},409);
-      try {
-        const current = await readBusinessMapDirectory(db, candidate.directory.ticker);
-        const sameVersion = current?.publicationVersion === candidate.directory.publicationVersion;
-        if (!sameVersion && (current?.publicationVersion ?? null) !== expectedVersion) return json({error:'Business map current version changed'},409);
-        const browser = env.BROWSER;
-        if (!sameVersion && !browser) return json({error:'Business guide rendering unavailable'},503);
-        const published = await publishBusinessMap(db,candidate,expectedVersion,
-          !sameVersion && browser ? async docs => {
-            const { inspectGuides } = await import("../../agents/company/business/guide/qa.ts");
-            return inspectGuides(browser, docs);
-          } : undefined);
-        return json({ticker:published.ticker,publicationVersion:published.publicationVersion});
-      } catch (error) {
-        if (error instanceof BusinessMapPublicationError) return json({error:error.message},error.status);
-        throw error;
-      }
-    }
     if (path === '/admin/business-map/directory' && request.method === 'GET') {
       const params = new URL(request.url).searchParams;
       const rawFilter = params.get('filter');
@@ -211,13 +186,6 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
       const ticker = normalizeTicker(decodeURIComponent(usage[1]!));
       if (!ticker) return json({error:'公司代码无效。'},400);
       return json(await readCompanyUsage(db, ticker));
-    }
-    // One company's analysis as a graph: the registry's tasks for the map and its features, and where each stands now.
-    const flow = /^\/admin\/business-map\/companies\/([^/]+)\/flow$/.exec(path);
-    if (flow && request.method === 'GET') {
-      const ticker = normalizeTicker(decodeURIComponent(flow[1]!));
-      if (!ticker) return json({error:'公司代码无效。'},400);
-      return json(await readFlow(db, ticker) satisfies BusinessMapFlow);
     }
     // The three BusinessView charts as the map reads them: profit from the published flow and its archived quarters,
     // cash flow and balance sheet from the derived capital structure. Read only, like the map's own routes.

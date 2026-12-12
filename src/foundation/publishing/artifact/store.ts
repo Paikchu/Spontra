@@ -186,7 +186,18 @@ async function resolveJoinedArtifact(
   if (options.requirePublicationProof && (stored.hash !== row.hash || await sha256(`${stored.html}\n${stored.css}`) !== row.hash)) {
     return null;
   }
-  return localizedEdition(env, id, stored, row.published_at, locale, options.enricher);
+  const original = toPublished(id, stored, row.published_at);
+  await options.enricher?.enrichPublished?.(env, id, stored, original);
+  if (locale !== "zh-CN" || original.lang === "zh-CN") return original;
+  return {
+    ...original,
+    translation: {
+      locale: "zh-CN",
+      status: row.tr_status === "ready" ? "pending" : row.tr_status ?? "pending",
+      completed: row.tr_completed ?? 0,
+      total: row.tr_total ?? 0,
+    },
+  };
 }
 
 /** The published artifact for a subject, as the map reads it. */
@@ -330,43 +341,6 @@ export async function listPublishedArtifactEditions(
     ...item,
     model: (runId ? modelByRun.get(runId) : undefined) ?? modelByEdition.get(`${item.subject}:${item.version}`) ?? null,
   }));
-}
-
-export async function localizedEdition(env: ArtifactStoreEnv, id: string, stored: StoredArtifact, at: string, locale?: Locale | null, enricher?: ArtifactEnricher): Promise<PublishedArtifact> {
-  const original = toPublished(id, stored, at);
-  await enricher?.enrichPublished?.(env, id, stored, original);
-  if (locale !== "zh-CN" || original.lang === "zh-CN") return original;
-  const translated = await readArtifactTranslation(env, id, stored.document.version, stored.hash);
-  const publishedKey = translated?.published_r2_key ?? (translated?.status === "ready" ? translated.r2_key : null);
-  const publishedAt = translated?.published_at ?? (translated?.status === "ready" ? translated.updated_at : null);
-  if (publishedKey && publishedAt) {
-    const object = await env.SEC_FILINGS.get(publishedKey);
-    if (object) {
-      const edition = JSON.parse(await object.text()) as Stored;
-      const expectedHash = translated?.published_hash ?? translated?.hash;
-      const doc = edition.document;
-      if (doc?.ticker === stored.document.ticker && doc.kind === stored.document.kind && doc.subject === stored.document.subject
-        && doc.version === stored.document.version && doc.lang === "zh-CN" && edition.hash === expectedHash
-        && await sha256(`${edition.html}\n${edition.css}`) === expectedHash) {
-        const translation: NonNullable<PublishedArtifact["translation"]> = translated?.status === "ready"
-          ? { locale: "zh-CN", status: "ready" }
-          : { locale: "zh-CN", status: translated?.status ?? "pending", completed: translated?.completed ?? 0, total: translated?.total ?? 0 };
-        return {
-          ...toPublished(id, edition, publishedAt),
-          sourceHash: original.sourceHash,
-          filingImpact: original.filingImpact,
-          filingImpactState: original.filingImpactState,
-          researchContext: original.researchContext,
-          researchFreshness: original.researchFreshness,
-          ...(edition.document.dataProvenance || original.dataProvenance
-            ? { dataProvenance: edition.document.dataProvenance ?? original.dataProvenance }
-            : {}),
-          translation,
-        };
-      }
-    }
-  }
-  return { ...original, translation: { locale: "zh-CN", status: translated?.status === "ready" ? "pending" : translated?.status ?? "pending", completed: translated?.completed ?? 0, total: translated?.total ?? 0 } };
 }
 
 export function readArtifactTranslation(env: Pick<ArtifactStoreEnv, "DB">, id: string, version: number, sourceHash: string): Promise<ArtifactTranslationRow | null> {

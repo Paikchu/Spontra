@@ -1,5 +1,5 @@
-import type { PublicResearchDraft, ResearchReview, PublicReportVersion, PublicReportSummary, ResearchFreshness, CompanyResearchExposure } from "./contract.ts";
-import { publicResearchDraftSchema, companyResearchExposureSchema, publicResearchListSchema, publicResearchReadSchema } from "./schema.ts";
+import type { PublicResearchDraft, ResearchReview, PublicReportVersion, ResearchFreshness } from "./contract.ts";
+import { publicResearchDraftSchema } from "./schema.ts";
 
 export function validatePublicResearchDraft(input: unknown, now: string): PublicResearchDraft {
   const report = publicResearchDraftSchema.parse(input);
@@ -66,44 +66,9 @@ export function validatePublicResearch(input: unknown, review: ResearchReview, n
   return report;
 }
 
-export function validateExposure(input: unknown): CompanyResearchExposure {
-  const exposure = companyResearchExposureSchema.parse(input);
-  if (exposure.weight !== null && (!exposure.weightBasis || exposure.relation === "background")) throw new Error("Exposure weight requires a financial basis");
-  if (exposure.validUntil && exposure.validUntil <= exposure.validFrom) throw new Error("Invalid exposure validity");
-  return exposure;
-}
 export function researchFreshness(report: Pick<PublicReportVersion, "validUntil" | "freshnessStatus">, now: string): ResearchFreshness {
   if (["review_required", "unavailable", "updating"].includes(report.freshnessStatus)) return report.freshnessStatus;
   return Date.parse(report.validUntil) <= Date.parse(now) ? "stale" : report.freshnessStatus;
-}
-export function publicReportSummary(report: PublicReportVersion): PublicReportSummary {
-  const { reportId, version, type, title, language, scope, asOf, publishedAt, freshnessStatus, coverage, summary, changes } = report;
-  return { reportId, version, type, title, language, scope, asOf, publishedAt, freshnessStatus, coverage, summary, changes };
-}
-/** Same upstream shock and financial variable may be adopted only once, even through two reports. */
-export function distinctImpactChannels(reports: PublicReportVersion[]) {
-  const seen = new Map<string, { reportId: string; version: string; claimId: string }>();
-  const duplicates: Array<{ key: string; first: { reportId: string; version: string; claimId: string }; repeated: { reportId: string; version: string; claimId: string } }> = [];
-  for (const report of reports) for (const claim of report.claims) {
-    const key = `${claim.shockId}:${claim.financialVariable}`;
-    const reference = { reportId: report.reportId, version: report.version, claimId: claim.id };
-    const first = seen.get(key); if (first) duplicates.push({ key, first, repeated: reference }); else seen.set(key, reference);
-  }
-  return { channels: [...seen.entries()].map(([key, reference]) => ({ key, ...reference })), duplicates };
-}
-
-export function parsePublicResearchList(value:unknown):import("./contract.ts").PublicResearchList|null{
-  const parsed=publicResearchListSchema.safeParse(value);return parsed.success?parsed.data:null;
-}
-export function parsePublicResearchRead(value:unknown):import("./contract.ts").PublicResearchRead|null{
-  const parsed=publicResearchReadSchema.safeParse(value);return parsed.success?parsed.data:null;
-}
-
-/** Distinct excerpts remain locatable, but one original/revision is still one evidence group. */
-export function canonicalResearchEvidence(report:PublicResearchDraft){
-  const groups=new Map<string,string[]>();
-  for(const source of report.sources){const key=`${source.canonicalId}:${source.revision}`;const ids=groups.get(key)??[];ids.push(source.id);groups.set(key,ids);}
-  return [...groups].map(([canonicalKey,sourceIds])=>({canonicalKey,sourceIds}));
 }
 
 export function publicClaimUsable(report:PublicReportVersion,claimId:string):boolean{

@@ -1,6 +1,5 @@
 /** Admin view of the model-written business-map outputs: who ran them, how far a run got, and every version published. */
-export const AI_RUN_KINDS = ["explainer", "tree", "valuation"] as const;
-export type AiRunKind = typeof AI_RUN_KINDS[number];
+export type AiRunKind = "explainer" | "tree" | "valuation";
 export type AiRunStatus = "queued" | "running" | "waiting" | "succeeded" | "empty" | "superseded" | "cancelled" | "failed";
 export type AiRunTrigger = "manual" | "schedule";
 
@@ -35,8 +34,6 @@ export type AiKindState = {
   current: AiVersion | null;
   latestRun: Pick<AiRun, "runId" | "status" | "stage" | "trigger" | "startedAt" | "updatedAt"> | null;
 };
-
-export type AiCompanies = { companies: Array<{ ticker: string; name: string; kinds: Record<AiRunKind, AiKindState> }> };
 
 /** One day of the model-call ledger for a company and kind, tokens as the provider reported them. */
 export type AiUsageDay = { day: string; calls: number; inputTokens: number; cachedTokens: number; outputTokens: number; searchCalls: number };

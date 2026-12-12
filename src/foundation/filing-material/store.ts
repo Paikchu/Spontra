@@ -4,6 +4,7 @@ import { D1CacheStore } from "../storage/sec-cache.ts";
 import { outboxStatement } from "../../pipeline/outbox.ts";
 import { MATERIAL_ARCHIVE_INVENTORY_VERSION, MATERIAL_LAYOUT_VERSION, MATERIAL_VERSION } from "./contract.ts";
 import { MATERIAL_PARSER_VERSION } from "./runtime.ts";
+import { sha256 } from "../../lib/sha256.ts";
 
 export const MATERIAL_PREFIX = "sec-materials/v1/";
 export const MATERIAL_PREPARATION_VERSION = `${MATERIAL_VERSION}:${MATERIAL_PARSER_VERSION}:${MATERIAL_LAYOUT_VERSION}:${MATERIAL_ARCHIVE_INVENTORY_VERSION}`;
@@ -19,10 +20,7 @@ export const materialBase = (ref: MaterialRef) => `${MATERIAL_PREFIX}${ref.ticke
 export const materialSnapshotKey = (ref: MaterialRef) => `${materialBase(ref)}/index.json`;
 export const leaseKey = (filing: MaterialFiling) => `filing-material:lease:v1:${filing.ticker}:${filing.accession}`;
 
-export async function materialDigest(value: string | Uint8Array): Promise<string> {
-  const bytes = typeof value === "string" ? new TextEncoder().encode(value) : new Uint8Array(value);
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), n => n.toString(16).padStart(2, "0")).join("");
-}
+export const materialDigest = sha256;
 
 export async function readFilingMaterialState(env: Pick<AnalysisEnv, "DB">, ticker: string, accession: string): Promise<MaterialState | null> {
   return (await new D1CacheStore(env.DB!).getCache<MaterialState>(materialStateKey(ticker, accession)))?.payload ?? null;
