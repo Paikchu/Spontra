@@ -6,7 +6,7 @@ import { blockText } from "../../../foundation/publishing/artifact/document.ts";
 import { readPublishedDocument, readWorkState, saveWorkState } from "../../../foundation/publishing/artifact/store.ts";
 import { readReportTopics, topicRecordStatements } from "./quarter-bundle.ts";
 import { REPORT_CARD_RUBRIC } from "./prompts.ts";
-import { filingSummary, type FilingWork } from "./recipe.ts";
+import { filingSummary, type FilingWork } from "./filing-spec.ts";
 import type { FilingCardHighlight, FilingOverallSignal } from "./report-contract.ts";
 import { D1SecRepository } from "./sec/d1.ts";
 import { cleanSecAccession, type SecFilingSummary } from "./sec/sec.ts";

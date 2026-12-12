@@ -7,6 +7,23 @@ export type ReportAdminItem = {
   canRegenerate: boolean; workflowInstanceId: string | null;
 };
 export type ReportAdminPage = { reports: ReportAdminItem[]; nextCursor: string | null };
+export type ReportAdminRunItem = {
+  runId: string;
+  jobId: string;
+  status: string;
+  currentStage: string;
+  attempt: number;
+  requestedBy: string;
+  updatedAt: string;
+  completedAt: string | null;
+  errorCode: string | null;
+  errorDetail: string | null;
+  model: string | null;
+  calls: number;
+  runtimeMode: "pi" | "legacy" | "unknown";
+  canResume: boolean;
+};
+export type ReportAdminRunsResponse = { runs: ReportAdminRunItem[] };
 type ReportRunTurn = { turn: number; thought: string; action: string; input: string; observation: string; failed?: boolean };
 export type ReportRunProcess = {
   status: string | null; error: { message?: string } | null; step: string | null; updatedAt: string | null;

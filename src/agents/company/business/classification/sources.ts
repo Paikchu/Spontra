@@ -1,7 +1,7 @@
 import type { BusinessEvidence, BusinessSource } from "../classification-contract.ts";
 import type { MaterialSnapshot } from "../../../../foundation/filing-material/contract.ts";
 import { businessSourceKey } from "../classification-runtime.ts";
-import { readMaterialSnapshot } from "../../../../foundation/filing-material";
+import { readMaterialSnapshot } from "../../../../foundation/filing-material/index.ts";
 import { materialBlockId, sourceText } from "../../../../foundation/filing-material/read.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
 

@@ -246,7 +246,7 @@ export function BusinessViewAdmin() {
     />
     <SidebarInset className="min-w-0 bg-background" aria-label={page.title}>
       <div className="ra-shell-body min-w-0 px-4 pb-6 md:px-7 xl:px-9">
-        <AdminPageHeader className="ra-shell-header" title={page.title} ticker={page.global ? undefined : ticker}>
+        {section !== "directory" && <AdminPageHeader className="ra-shell-header" title={page.title} ticker={page.global ? undefined : ticker}>
           {section === "models" && (
             <Tabs
               className="ml-auto shrink-0"
@@ -259,7 +259,7 @@ export function BusinessViewAdmin() {
               </TabsList>
             </Tabs>
           )}
-        </AdminPageHeader>
+        </AdminPageHeader>}
         {error && <p role="alert" className="mb-4 text-sm">{error}</p>}
         <div
           key={`${section}:${page.global ? "" : ticker}:${section === "l1" ? search : section === "stream" ? params.get("tab") ?? "" : ""}`}

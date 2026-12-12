@@ -1,10 +1,10 @@
 import { checkBlock, figureInText, quoteInText } from "../../../foundation/publishing/artifact-runtime/html.ts";
 import { readPublishedDocument, readWorkState, recordCheck } from "../../../foundation/publishing/artifact/store.ts";
-import { readMaterialSnapshot } from "../../../foundation/filing-material";
+import { readMaterialSnapshot } from "../../../foundation/filing-material/index.ts";
 import { sourceText } from "../../../foundation/filing-material/read.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { evaluate, namesIn, replayComputed } from "./facts.ts";
-import type { FilingWork } from "./recipe.ts";
+import type { FilingWork } from "./filing-spec.ts";
 
 export type RecheckItem = { block: string; kind: "figure" | "quote"; ref: string; shown: string; status: "holds" | "differs" | "unreadable"; reason?: string };
 export type RecheckResult = { version: number; checked: number; holds: number; differs: number; unreadable: number; items: RecheckItem[] };
@@ -35,10 +35,13 @@ export async function recheckFiling(env: AnalysisEnv, ticker: string, accession:
   const read = async (id: string): Promise<{ text: string; exact?: number } | null> => {
     if (texts.has(id)) return texts.get(id)!;
     let found: { text: string; exact?: number } | null = null;
+    const prov = document.dataProvenance?.[id];
     const computed = work?.periodic?.computed?.[id];
     if (computed) {
       const value = recompute(id);
       found = value === undefined ? null : { text: `${computed.label}: ${value} ${computed.unit}`, exact: value };
+    } else if (prov?.origin === "computed") {
+      found = { text: `${prov.label}: ${prov.value} ${prov.unit}`, exact: prov.value };
     } else {
       let source: Awaited<ReturnType<typeof sourceText>> = null;
       for (const material of snapshots) { source = await sourceText(env, material, id); if (source) break; }
@@ -51,7 +54,11 @@ export async function recheckFiling(env: AnalysisEnv, ticker: string, accession:
   };
   const items: RecheckItem[] = [];
   for (const block of document.blocks) {
-    const check = checkBlock(block.html, { sourceUrl: ref => known.has(ref) ? known.get(ref)!.url : undefined, charts: new Set(document.charts.map(c => c.id)) });
+    const check = checkBlock(block.html, {
+      sourceUrl: ref => known.has(ref) ? known.get(ref)!.url : undefined,
+      charts: new Set(document.charts.map(c => c.id)),
+      isComputedRef: ref => Boolean(work?.periodic?.computed?.[ref] || document.dataProvenance?.[ref]?.origin === "computed"),
+    });
     for (const claim of check.claims) {
       const ref = claim.kind === "figure" ? claim.ref : claim.source;
       const shown = claim.kind === "figure" ? claim.shown || String(claim.value) : claim.text.slice(0, 160);

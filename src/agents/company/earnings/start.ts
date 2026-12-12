@@ -10,7 +10,7 @@ import { sha256 } from "../../../lib/sha256.ts";
 import { freezeCompanyResearch } from "../../market/shared/index.ts";
 import { requireDb, scheduledAnalysisAllowed } from "../../../core.ts";
 import { filingSessions } from "../../../ai/durable-runs/binding.ts";
-import { getFilingMaterial, readMaterialSnapshot, requestFilingMaterial } from "../../../foundation/filing-material";
+import { getFilingMaterial, readMaterialSnapshot, requestFilingMaterial } from "../../../foundation/filing-material/index.ts";
 import { filingMaterialMeta } from "../../../foundation/filing-material/read.ts";
 import type { MaterialSnapshot } from "../../../foundation/filing-material/contract.ts";
 import { createAnalysisOperations, type AnalysisEnv } from "../../../operations.ts";
@@ -18,45 +18,97 @@ import { D1SecRepository } from "./sec/d1.ts";
 import type { SecFiling } from "./sec/sec.ts";
 import { jobAnalysisVersionFor, selectLatestWorkflowFilings, type AnalysisOperations } from "../../../lib/workflow-core.ts";
 import { profileById, profileFor, type FilingProfile } from "./profiles.ts";
-import type { FilingMode, FilingSpec } from "./recipe.ts";
+import type { FilingMode, FilingOperatorContext, FilingSpec } from "./filing-spec.ts";
 import { dueFilings, registerFilings, updateFiling, type FilingRow } from "./store.ts";
+import { prepareOperatorSupplements, type OperatorSourceRecord, type OperatorSupplementInput } from "../../../ai/computer/index.ts";
+import type { PiResumeResult } from "../../../ai/pi/runtime.ts";
 
-export function filingOpening(filing: SecFiling, material: MaterialSnapshot, mode: NonNullable<FilingMode["mode"]>, expectations?: FilingExpectations, flow?:FilingSpec["copyFlow"], quarterBundle?: QuarterBundleSpec | null): string {
-  const periodic = profileFor(filing.form)?.id === "periodic";
-  const readable = { tool: "read_filing_markdown", view: "readable" };
-  return JSON.stringify({ filing: { ticker: filing.ticker, companyName: filing.companyName, form: filing.form,
-    filingDate: filing.filingDate, reportDate: filing.reportDate, accession: filing.accessionNumber, items: filing.items },
+export function filingOpening(
+  filing: SecFiling,
+  _material: MaterialSnapshot,
+  mode: NonNullable<FilingMode["mode"]>,
+  expectations?: FilingExpectations,
+  flow?: FilingSpec["copyFlow"],
+  quarterBundle?: QuarterBundleSpec | null,
+  operatorContext?: FilingOperatorContext,
+): string {
+  const hasOp = Boolean(
+    operatorContext?.guidance?.trim()
+    || operatorContext?.fetchUrls?.length
+    || operatorContext?.webSearchQueries?.length
+    || operatorContext?.supplements?.length,
+  );
+  return JSON.stringify({
+    filing: {
+      ticker: filing.ticker,
+      companyName: filing.companyName,
+      form: filing.form,
+      filingDate: filing.filingDate,
+      reportDate: filing.reportDate,
+      accession: filing.accessionNumber,
+      items: filing.items,
+    },
+    mode,
+    runtime: "pi",
     ...(quarterBundle ? {
       topic: {
         topicId: quarterBundle.meta.topicId,
         topicKind: quarterBundle.meta.topicKind,
-        currentVersion: quarterBundle.priorVersion ?? quarterBundle.meta.version,
-        incorporatedSources: quarterBundle.meta.sources.filter(s => s.incorporatedInVersion != null),
-        incomingSources: quarterBundle.meta.sources.filter(s =>
-          quarterBundle.incomingSourceIds.includes(s.sourceId ?? s.accessionNumber ?? "") || s.incorporatedInVersion == null),
+        artifactSubject: quarterBundle.meta.artifactSubject,
+        periodEnd: quarterBundle.meta.periodEnd,
+        companionFilings: quarterBundle.companionMaterials.map(m => ({
+          accession: m.accession,
+          dir: `/workspace/in/prior/${m.accession}/`,
+        })),
+        sources: quarterBundle.meta.sources.map(s => ({
+          sourceId: s.sourceId ?? s.accessionNumber,
+          form: s.form,
+          filingDate: s.filingDate,
+          disclosureKind: s.disclosureKind,
+        })),
       },
-      quarterBundle: quarterBundle.meta,
     } : {}),
-    ...(flow?{researchTask:{releasePeriod:flow.releasePeriod,questionsFromRelease:flow.handoff,output:"write_blocks then finish"}}:{}),
-    material: material.ref, ...(expectations ? { expectations } : {}),
-    coverage: periodic ? { expectedDocuments: material.coverage.expectedDocuments, archivedDocuments: material.coverage.archivedDocuments,
-      sourceBlocks: material.coverage.sourceBlocks, retainedBlocks: material.coverage.retainedBlocks,
-      tableCells: material.coverage.tableCells, checkedCells: material.coverage.checkedCells,
-      duplicateRecords: material.coverage.duplicates.length, excludedBlocks: material.coverage.excluded.length,
-      issues: material.coverage.issues, details: "Read the document inventory in the readable view; the complete original preparation and source directory remain in the raw Markdown." } : material.coverage,
-    toc: periodic ? { readWith: readable, original: { tool: "read_filing_markdown", view: "raw" } } : material.toc,
-    tables: { count: material.tables.length, lookup: "Use find_filing_tables with a table name or content description, then read the returned tableId with read_filing_table." },
-    first: mode === "evolve"
-      ? "An earlier version of this topic Artifact is already published. Call outline and read_block to review existing sections, then thoroughly read the newly arrived source(s) (via read_filing_markdown / find_filing_tables / read_filing_table / read_topic_source). Compare the new facts, figures, risks, or context against the existing Artifact: if additions, corrections, or section refinements are needed, update only the affected blocks with edit_block/write_blocks while conserving previously verified high-materiality note/financing/dilution clauses and highlights' core YoY comparison table (unless superseded by primary evidence), update set_report_card, avoid internal workspace jargon, and call finish to publish the next version; if the existing Artifact already captures everything materially, call confirm_no_revision."
-      : flow ? "Read the pinned filing, its comparable table rows and the supplied expectations. Use chart_facts for supported trends, write the complete report with write_blocks, then call finish."
-      : mode === "resume" ? "Continue the saved report and research state in this new session. Call outline, actually read the pinned Markdown with view readable and relevant CSV tables, verify the existing computations, then call finish. Resolve the independent audit feedback and call finish again until all publication checks pass."
-      : mode === "revise" ? "Call outline to inspect the published report, then read_filing_markdown with view readable for the fixed material version."
-      : "Call read_filing_markdown with view readable, then find_filing_tables and read_filing_table for the relevant CSV data. Prepare the evidence before submitting the complete report together.",
-    ...(mode === "revise" ? { published: "Revise the existing report against this material version. Re-read every source that supports a changed block." } : {}) });
+    ...(flow ? { releasePeriod: flow.releasePeriod } : {}),
+    ...(expectations ? { expectations } : {}),
+    ...(hasOp ? {
+      operatorDirectives: {
+        ...(operatorContext?.guidance?.trim() ? { guidance: operatorContext.guidance.trim() } : {}),
+        ...(operatorContext?.fetchUrls?.length ? { fetchUrls: operatorContext.fetchUrls } : {}),
+        ...(operatorContext?.webSearchQueries?.length ? { webSearchQueries: operatorContext.webSearchQueries } : {}),
+        ...(operatorContext?.supplements?.length
+          ? {
+              supplements: operatorContext.supplements.map(s => ({
+                ref: s.ref,
+                title: s.title,
+                url: s.url ?? null,
+                path: s.path,
+              })),
+            }
+          : {}),
+      },
+    } : {}),
+    workspace: {
+      contract: "/workspace/CONTRACT.md",
+      inDir: "/workspace/in/filing/",
+      manifest: "/workspace/in/filing/manifest.json",
+      facts: "/workspace/in/filing/facts.jsonl",
+      sources: "/workspace/in/filing/sources.json",
+      outDir: "/workspace/out/",
+    },
+    first: "Read /workspace/CONTRACT.md and /workspace/in/filing/manifest.json using native read/ls/grep tools (in parallel), write and execute /workspace/out/calc.js via exec (importing parseCsv/round/pctChange from codemode:utils), author HTML blocks with data-origin=\"source|computed\", validate and inspect rendered screenshots via codemode:spontra (verify() and preview()), then end your turn concisely to submit.",
+  });
 }
 
-export type StartOptions = { requestedBy: "scheduled" | "manual"; accession?: string; runId?: string } & FilingMode;
-type SessionStarter = { start: (id: string, kind: string, spec: unknown, opening: string, operationId: string) => Promise<void> };
+export type StartOptions = {
+  requestedBy: "scheduled" | "manual";
+  accession?: string;
+  runId?: string;
+  operatorContext?: FilingOperatorContext;
+} & FilingMode;
+type SessionStarter = {
+  start: (id: string, kind: string, spec: unknown, opening: string, operationId: string) => Promise<void>;
+  resume?: (id: string, operationId: string, opts: import("../../../ai/pi/runtime.ts").PiResumeRequest) => Promise<PiResumeResult>;
+};
 
 /**
  * Hands every report-worthy filing whose text is ready to a Pi session of its own. Nothing waits on the session: it reads
@@ -190,11 +242,13 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
       jobVersion,
       requestedBy: request.requestedBy,
       material: material.ref,
+      runtimeMode: "pi",
+      ...(request.operatorContext ? { operatorContext: request.operatorContext } : {}),
       ...mode,
     };
     await updateFiling(db, ticker, row.accession, { status: "running", reason: null, runId }, at);
     await new D1SecRepository(db).upsertAnalysisJob({ jobId, ticker, accessionNumber: row.accession, analysisVersion: jobVersion, status: "running", currentStage: "analysis", attempt: 1, requestedBy: request.requestedBy, workflowInstanceId: sessionId, updatedAt: at });
-    await sessions!.start(sessionId, "filing", spec, filingOpening(filing, material, mode.mode ?? "rewrite", expectations, copyFlow, quarterBundle), `${sessionId}:report`);
+    await sessions!.start(sessionId, "filing", spec, filingOpening(filing, material, mode.mode ?? "rewrite", expectations, copyFlow, quarterBundle, request.operatorContext), `${sessionId}:report`);
     await db.prepare("DELETE FROM sec_cache WHERE cache_key = ?").bind(requestKey(row.accession)).run();
     result.started.push(row.accession);
   };
@@ -223,6 +277,145 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
     catch (error) { await updateFiling(db, ticker, row.accession, { status: "failed", reason: error instanceof Error ? error.message : String(error), runId }, at); }
   }
   return result;
+}
+
+/** Builds a structured operator follow-up prompt when resuming a run with new guidance, URLs, search topics, or supplements. */
+export function buildResumeFollowUpPrompt(input: {
+  guidance?: string;
+  fetchUrls?: readonly string[];
+  webSearchQueries?: readonly string[];
+  mountedSupplements?: ReadonlyArray<OperatorSourceRecord>;
+}): string | undefined {
+  const guidance = input.guidance?.trim() ?? "";
+  const fetchUrls = (input.fetchUrls ?? []).map(u => u.trim()).filter(Boolean);
+  const webSearchQueries = (input.webSearchQueries ?? []).map(q => q.trim()).filter(Boolean);
+  const mountedSupplements = input.mountedSupplements ?? [];
+  if (!guidance && !fetchUrls.length && !webSearchQueries.length && !mountedSupplements.length) {
+    return undefined;
+  }
+
+  const sections: string[] = [
+    "Operator Resume Instructions (existing files in `/workspace/out/` and prior context are preserved; revise only what these updates require unless a broader update is requested):",
+  ];
+  if (guidance) {
+    sections.push(`## 1. New Guidance\n${guidance}`);
+  }
+  if (fetchUrls.length) {
+    sections.push(
+      `## Articles to Fetch via \`codemode:web.read(url)\`\nInside \`exec\`, call \`import { read } from "codemode:web";\` for each URL below (each fetched page is automatically saved to \`/workspace/in/operator/web_<id>.md\` and registered in \`sources.json\` for citation):\n${fetchUrls.map(u => `- ${u}`).join("\n")}`,
+    );
+  }
+  if (webSearchQueries.length) {
+    sections.push(
+      `## Web Searches via \`codemode:web.search(query)\`\nInside \`exec\`, run \`import { search, read } from "codemode:web";\` for these topics, then read relevant hits so they become citable sources:\n${webSearchQueries.map(q => `- ${q}`).join("\n")}`,
+    );
+  }
+  if (mountedSupplements.length) {
+    sections.push(
+      `## Operator-Provided Supplemental Information\nMounted inside \`/workspace/in/operator/\` and registered in \`/workspace/in/operator/sources.json\`. Read them with \`read\` and cite using \`<a data-source="op_...">\` or \`<data data-ref="op_..." data-origin="source">\`:\n${mountedSupplements.map(s => `- \`${s.ref}\` — ${s.title}${s.url ? ` (${s.url})` : ""} -> \`${s.path}\``).join("\n")}`,
+    );
+  }
+  sections.push(
+    "After applying any updates to `/workspace/out/calc.js`, blocks, charts, or `meta.json`, run `codemode:spontra.verify()` and `codemode:spontra.preview()` until clean, inspect rendered screenshots, and submit concisely.",
+  );
+  return sections.join("\n\n");
+}
+
+/** Resumes a historical Pi filing run along its exact `runId`, keeping its DO transcript and `/workspace/` files intact. */
+export async function resumeFilingRun(
+  env: AnalysisEnv,
+  input: {
+    ticker: string;
+    accession: string;
+    runId: string;
+    resumeId: string;
+    guidance?: string;
+    fetchUrls?: string[];
+    webSearchQueries?: string[];
+    supplements?: OperatorSupplementInput[];
+  },
+  deps: { sessions?: ReturnType<typeof filingSessions> } = {},
+): Promise<
+  | {
+      ok: true;
+      runId: string;
+      resumeOperationId: string;
+      mode: "continue" | "submit";
+      model: string;
+      provider: string;
+      mountedSupplements: Array<{ ref: string; title: string; path: string }>;
+    }
+  | { ok: false; code: "not_found" | "already_running" | "already_done_needs_input" | "unsupported"; error: string }
+> {
+  const db = requireDb(env);
+  const now = new Date().toISOString();
+  const job = await db
+    .prepare(
+      `SELECT job_id AS jobId, analysis_version AS analysisVersion, attempt, requested_by AS requestedBy, status
+       FROM sec_analysis_jobs
+       WHERE ticker = ? AND accession_number = ? AND workflow_instance_id = ?
+       ORDER BY updated_at DESC LIMIT 1`,
+    )
+    .bind(input.ticker, input.accession, input.runId)
+    .first<{ jobId: string; analysisVersion: string; attempt: number; requestedBy: "scheduled" | "manual"; status: string }>();
+  if (!job) {
+    return { ok: false, code: "not_found", error: "未找到对应 runId 的分析任务记录。" };
+  }
+  if (job.status === "running" || job.status === "queued") {
+    return { ok: false, code: "already_running", error: "该运行任务仍在进行中，请等待其结束后再续跑。" };
+  }
+
+  const sessions = deps.sessions ?? filingSessions(env);
+  if (!sessions) {
+    return { ok: false, code: "unsupported", error: "当前环境未配置持久会话绑定（TASK_RUNS）。" };
+  }
+
+  const mountedSupplements = await prepareOperatorSupplements(input.supplements ?? [], now);
+  const followUpPrompt = buildResumeFollowUpPrompt({
+    guidance: input.guidance,
+    fetchUrls: input.fetchUrls,
+    webSearchQueries: input.webSearchQueries,
+    mountedSupplements,
+  });
+
+  const nextAttempt = (Number(job.attempt) || 1) + 1;
+  const baseOperationId = `${input.runId}:report`;
+  const resumeOperationId = `${baseOperationId}:resume:${input.resumeId}`;
+  const res = await sessions.resume(input.runId, baseOperationId, {
+    resumeOperationId,
+    followUpPrompt,
+    operatorSources: mountedSupplements,
+    specPatch: { targetVersion: undefined, attempt: nextAttempt },
+  });
+
+  if (!res.ok) return res;
+
+  await updateFiling(db, input.ticker, input.accession, { status: "running", reason: null, runId: input.runId }, now);
+  await new D1SecRepository(db).upsertAnalysisJob({
+    jobId: job.jobId,
+    ticker: input.ticker,
+    accessionNumber: input.accession,
+    analysisVersion: job.analysisVersion,
+    status: "running",
+    currentStage: "analysis",
+    attempt: nextAttempt,
+    requestedBy: job.requestedBy ?? "manual",
+    workflowInstanceId: input.runId,
+    errorCode: undefined,
+    errorDetail: undefined,
+    completedAt: undefined,
+    updatedAt: now,
+  });
+
+  return {
+    ok: true,
+    runId: input.runId,
+    resumeOperationId: res.resumeOperationId,
+    mode: res.mode,
+    model: res.model,
+    provider: res.provider,
+    mountedSupplements: mountedSupplements.map(s => ({ ref: s.ref, title: s.title, path: s.path })),
+  };
 }
 
 /**
@@ -393,6 +586,7 @@ export async function startTopicEvolution(
     jobVersion,
     requestedBy,
     material: snapshot.ref,
+    runtimeMode: "pi",
     mode,
   };
   const sessions = deps.sessions ?? filingSessions(env);

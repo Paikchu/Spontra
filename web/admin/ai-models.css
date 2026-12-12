@@ -1,0 +1,379 @@
+/* Horizontal-strip vertical list for AI model suppliers and built-in platform models. */
+
+.am-providers-wrap {
+  container: am-providers / inline-size;
+  min-inline-size: 0;
+}
+
+.am-providers-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+}
+
+.am-provider-head {
+  display: none;
+}
+
+.am-provider-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 0.5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.am-provider-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.am-provider-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.625rem 1rem;
+  align-items: center;
+  min-inline-size: 0;
+  padding-inline: 0.875rem;
+  padding-block: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--sp-radius-sm, 6px);
+  background: transparent;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.am-provider-row:hover {
+  background: color-mix(in oklab, var(--muted) 22%, transparent);
+  border-color: color-mix(in oklab, var(--line-strong) 45%, var(--border));
+}
+
+.am-provider-row[data-editing="true"] {
+  border-color: var(--line-strong);
+  background: color-mix(in oklab, var(--muted) 28%, transparent);
+}
+
+.am-provider-row[data-active="true"] {
+  border-color: var(--primary);
+  background: color-mix(in oklab, var(--muted) 45%, transparent);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
+.am-provider-row[data-active="true"]:hover {
+  background: color-mix(in oklab, var(--muted) 55%, transparent);
+}
+
+.am-col {
+  min-inline-size: 0;
+}
+
+.am-col-provider {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.am-vendor-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border-radius: var(--sp-radius-xs, 4px);
+  border: 1px solid color-mix(in oklab, var(--border) 85%, transparent);
+  background: color-mix(in oklab, var(--muted) 40%, transparent);
+  color: var(--muted-foreground);
+}
+
+.am-provider-row[data-active="true"] .am-vendor-mark {
+  border-color: color-mix(in oklab, var(--primary) 35%, transparent);
+  background: color-mix(in oklab, var(--primary) 12%, transparent);
+  color: var(--primary);
+}
+
+.am-provider-identity {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.625rem;
+  min-inline-size: 0;
+}
+
+.am-provider-identity > strong {
+  max-inline-size: 100%;
+}
+
+.am-field-label {
+  display: block;
+  margin-block-end: 0.125rem;
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  line-height: 1.25;
+}
+
+.am-col-model {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1875rem;
+}
+
+.am-model-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  min-inline-size: 0;
+}
+
+.am-routing-tag {
+  display: inline-flex;
+  align-items: center;
+  max-inline-size: 100%;
+  padding-inline: 0.375rem;
+  padding-block: 0.0625rem;
+  border: 1px solid color-mix(in oklab, var(--border) 90%, transparent);
+  border-radius: var(--sp-radius-xs, 4px);
+  background: color-mix(in oklab, var(--muted) 35%, transparent);
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.am-col-efforts,
+.am-col-key {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.am-col-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  padding-block-start: 0.25rem;
+}
+
+.am-inline-form {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+}
+
+/* Medium containers (42rem - 64rem): crisp compact two-tier horizontal strip. */
+@container am-providers (inline-size >= 42rem) and (inline-size < 64rem) {
+  .am-provider-row {
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1.15fr) minmax(0, 0.7fr);
+    row-gap: 0.5rem;
+    padding-inline: 1rem;
+    padding-block: 0.625rem;
+  }
+
+  .am-col-provider {
+    grid-column: 1 / 2;
+    grid-row: 1;
+  }
+
+  .am-provider-identity {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 0.5rem;
+  }
+
+  .am-provider-identity > strong {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+  }
+
+  .am-col-actions {
+    grid-column: 2 / -1;
+    grid-row: 1;
+    justify-content: flex-end;
+    padding-block-start: 0;
+  }
+
+  .am-col-model,
+  .am-col-efforts,
+  .am-col-key {
+    grid-row: 2;
+    padding-block-start: 0.4375rem;
+    border-block-start: 1px solid color-mix(in oklab, var(--border) 65%, transparent);
+    align-self: start;
+  }
+}
+
+/* Wide containers (>= 64rem): single horizontal bar per supplier with subgrid column alignment. */
+@container am-providers (inline-size >= 64rem) {
+  .am-providers-grid {
+    grid-template-columns:
+      minmax(13rem, 1.28fr)
+      minmax(14.5rem, 1.46fr)
+      minmax(14rem, 1.4fr)
+      minmax(4.5rem, 0.42fr)
+      max-content;
+    column-gap: 0.875rem;
+  }
+
+  .am-provider-head {
+    grid-column: 1 / -1;
+    display: grid;
+    /* Same-cascade fallback before subgrid. */
+    grid-template-columns:
+      minmax(13rem, 1.28fr)
+      minmax(14.5rem, 1.46fr)
+      minmax(14rem, 1.4fr)
+      minmax(4.5rem, 0.42fr)
+      max-content;
+    grid-template-columns: subgrid;
+    align-items: center;
+    padding-inline: 1rem;
+    padding-block: 0 0.375rem;
+    border: 1px solid transparent;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+
+  .am-provider-head-actions {
+    text-align: end;
+  }
+
+  .am-provider-list {
+    grid-column: 1 / -1;
+    grid-template-columns:
+      minmax(13rem, 1.28fr)
+      minmax(14.5rem, 1.46fr)
+      minmax(14rem, 1.4fr)
+      minmax(4.5rem, 0.42fr)
+      max-content;
+    grid-template-columns: subgrid;
+  }
+
+  .am-provider-item {
+    grid-column: 1 / -1;
+    grid-template-columns:
+      minmax(13rem, 1.28fr)
+      minmax(14.5rem, 1.46fr)
+      minmax(14rem, 1.4fr)
+      minmax(4.5rem, 0.42fr)
+      max-content;
+    grid-template-columns: subgrid;
+  }
+
+  .am-provider-row {
+    grid-column: 1 / -1;
+    grid-template-columns:
+      minmax(13rem, 1.28fr)
+      minmax(14.5rem, 1.46fr)
+      minmax(14rem, 1.4fr)
+      minmax(4.5rem, 0.42fr)
+      max-content;
+    grid-template-columns: subgrid;
+    row-gap: 0;
+    padding-inline: 1rem;
+    padding-block: 0.6875rem;
+  }
+
+  .am-provider-identity {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: 0.125rem;
+  }
+
+  .am-field-label {
+    display: none;
+  }
+
+  .am-col-actions {
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    padding-block-start: 0;
+  }
+}
+
+/* Platform built-in models: matching horizontal strip rows. */
+.am-platform-wrap {
+  container: am-platform / inline-size;
+  min-inline-size: 0;
+}
+
+.am-platform-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.am-platform-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem 1rem;
+  align-items: center;
+  min-inline-size: 0;
+  padding-inline: 1rem;
+  padding-block: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--sp-radius-sm, 6px);
+}
+
+.am-platform-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.625rem;
+  min-inline-size: 0;
+}
+
+.am-platform-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-inline-size: 0;
+}
+
+@container am-platform (inline-size >= 44rem) {
+  .am-platform-row {
+    grid-template-columns:
+      minmax(9.5rem, 1.05fr)
+      minmax(8.5rem, 0.9fr)
+      minmax(9rem, 1fr)
+      minmax(14rem, 2fr);
+    padding-block: 0.6875rem;
+  }
+
+  .am-platform-title {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 0.125rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-provider-row {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .am-provider-row[data-active="true"] {
+    border-color: Highlight;
+    box-shadow: inset 3px 0 0 Highlight;
+  }
+}

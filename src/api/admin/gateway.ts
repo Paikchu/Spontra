@@ -110,8 +110,8 @@ async function dispatchAdminApi(
   }
   if (path[0] === "reports") {
     const route = path.slice(1).join("/");
-    const read = request.method === "GET" && (route === "" || /^[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}\/runs\/[A-Za-z0-9_-]{1,160}$/.test(route));
-    const write = request.method === "POST" && /^[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}\/(?:regenerate|revise|recheck|backfill-card)$/.test(route);
+    const read = request.method === "GET" && (route === "" || /^[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}\/runs(?:\/[A-Za-z0-9_-]{1,160})?$/.test(route));
+    const write = request.method === "POST" && /^[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}\/(?:regenerate|revise|recheck|backfill-card|runs\/[A-Za-z0-9_-]{1,160}\/resume)$/.test(route);
     if (!read && !write) return json({ error: "Not found" }, 404);
   }
   if (path[0] === "financials") {
@@ -124,8 +124,9 @@ async function dispatchAdminApi(
     // Browsers must prove same-origin; no cross-site write proxy.
     if (request.headers.get("origin") !== new URL(request.url).origin) return json({ error: "请求来源无效" }, 403);
   }
+  const filingOperator = path[0] === "reports" && /^[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}\/(?:runs\/[A-Za-z0-9_-]{1,160}\/resume|regenerate)$/.test(path.slice(1).join("/"));
   const macroHarness = path[0] === "macro" && path[1] === "harness-config";
-  const maxBody = path[0] === "public-research" || macroHarness || (path[0] === "business-map" && valuationInputs.test(path.slice(1).join("/"))) ? MAX_VALUATION_INPUTS_BODY : MAX_BODY;
+  const maxBody = filingOperator ? 262144 : path[0] === "public-research" || macroHarness || (path[0] === "business-map" && valuationInputs.test(path.slice(1).join("/"))) ? MAX_VALUATION_INPUTS_BODY : MAX_BODY;
   if (request.url.length > 2048 || Number(request.headers.get("content-length") ?? 0) > maxBody) return json({ error: "请求过大" }, 413);
   if (!env.REPORT_ADMIN_PASSWORD) return json({ error: "管理后台尚未配置。" }, 503);
   try {

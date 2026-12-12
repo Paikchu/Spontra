@@ -9,8 +9,8 @@ export {
 export { eventsCacheKey, readEventsResponse } from "./sec-events/read.ts";
 export { refreshCompanyEvents } from "./sec-events/workflow.ts";
 export { startFilingRuns, startPendingTranscriptEvolutions } from "./start.ts";
-export { filingLoader, type FilingSpec } from "./recipe.ts";
-export { buildFilingPromptContextTemplate, enrichFilingAuxCalls, filingExtraRules } from "./trace-prompts.ts";
+export { filingPiLoader, PURE_PI_FILING_SYSTEM } from "./pi-pipeline.ts";
+export type { FilingSpec, FilingWork } from "./filing-spec.ts";
 export { readReportTopics } from "./quarter-bundle.ts";
 export { executeSecMemoryWorkflow } from "./memory-workflow.ts";
 export { buildPeriodExtract, EXTRACT_VERSION, periodExtractKey, readPeriodExtract } from "./extract/period-extract.ts";

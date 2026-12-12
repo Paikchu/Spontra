@@ -1,9 +1,8 @@
-import { z } from "zod";
+import type { WorkspaceFile } from "../../../ai/computer/contract.ts";
 import { requireDb } from "../../../core.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { emit } from "../../../pipeline/outbox.ts";
-import { defineTool } from "../../../ai/tools/registry.ts";
-import type { MarketResearchStrategy, PublicResearchLoopState } from "../shared/engine.ts";
+import type { MarketResearchStrategy } from "../shared/engine.ts";
 import type { PublicResearchDraft } from "../shared/contract.ts";
 import { MACRO_CANONICAL_CLAIM_IDS } from "./contract.ts";
 import { computeMacroMaterialityDiff } from "./compute.ts";
@@ -16,8 +15,6 @@ import {
   readLatestMacroSnapshotRecord,
   readMacroHarnessConfig,
 } from "./store.ts";
-
-type LoopTool = ReturnType<NonNullable<MarketResearchStrategy["extraTools"]>>[number];
 
 function snapEnvOf(env: AnalysisEnv): MacroSnapshotEnv {
   return { DB: requireDb(env), SEC_FILINGS: env.SEC_FILINGS };
@@ -50,7 +47,7 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
     "3) 潜在实际 GDP + 5Y5Y 远期通胀预期构成的长期名义增速上限对永续增长率（terminalGrowth）的约束；",
     "4) 美元净流动性（WALCL − TGA − ON RRP）、SOFR − IORB 融资利差、OFR 担保回购与 Form PF 对冲基金杠杆、CFTC 杠杆基金头寸、VIX 期限结构/CTA/Vol-Control 阈值、USD/JPY 套息风险及离岸稳定币净铸造对风险溢价与流动性边际的影响；",
     "5) 估值对齐的 Upside / Base / Downside 三情景宏观参数桥接（rfDeltaBps / erpDeltaBps / growthDeltaBps）。",
-    "撰写草稿前先调用 read_macro_ledger 与 read_macro_valuation_pack，并在保存 stageSpec 前调用 preview_compiled_macro_stage 校验区块结构。",
+    "撰写草稿前先阅读 /workspace/in/macro-ledger.json 与 /workspace/in/macro-valuation-pack.json，并在保存 stageSpec 前调用 codemode:spontra.previewStage(stageSpec) 校验区块结构。",
   ].join("\n"),
   reviewerNote: [
     "独立反证审查重点校验：",
@@ -78,107 +75,38 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
       materialityDiff: ledger.materialityDiff,
     };
   },
-  extraTools({ env, run }) {
-    const t = defineTool<PublicResearchLoopState>();
-
-    const readMacroLedgerTool = t({
-      name: "read_macro_ledger",
-      description: "Read the frozen 8-pillar macro, liquidity & positioning telemetry ledger (series latest values, deltas, 3Y z-scores, macro & liquidity regimes, anomalies).",
-      parameters: z.object({
-        pillar: z.enum(["all", "growth", "inflation", "rates", "credit", "fx_commodities", "policy", "liquidity", "positioning"]).optional(),
-      }),
-      async execute(args) {
-        const sEnv = snapEnvOf(env);
-        const ledger = (await readFrozenMacroLedger(sEnv, snapshotIdFromRun(run)))
-          ?? (await buildAndFreezeMacroLedger(sEnv));
-        const filter = args.pillar && args.pillar !== "all" ? args.pillar : null;
-        return {
-          snapshotId: ledger.snapshotId,
-          asOf: ledger.asOf,
-          regime: ledger.summary.regime,
-          regimeConfidence: ledger.summary.regimeConfidence,
-          liquidityRegime: ledger.summary.liquidityRegime ?? "unavailable",
-          liquiditySummary: ledger.summary.liquiditySummary ?? null,
-          pillarScores: ledger.summary.pillarScores,
-          anomalies: ledger.summary.anomalies,
-          series: ledger.series
-            .filter(s => !filter || s.pillar === filter)
-            .map(s => ({
-              seriesId: s.seriesId,
-              pillar: s.pillar,
-              titleEn: s.titleEn,
-              titleZh: s.titleZh,
-              unit: s.unit,
-              latestDate: s.latestDate,
-              latestValue: s.latestValue,
-              deltaAbs: s.deltaAbs,
-              zScore3y: s.zScore3y,
-              pctRank3y: s.pctRank3y,
-            })),
-        };
-      },
-      observe(_args, val) {
-        return `Macro ledger ${val.snapshotId} (${val.asOf}, regime=${val.regime}, series=${val.series.length}, anomalies=${val.anomalies.length}):\n${JSON.stringify(val, null, 2)}`;
-      },
+  async workspaceFiles({ env, run }) {
+    const sEnv = snapEnvOf(env);
+    const ledger = (await readFrozenMacroLedger(sEnv, snapshotIdFromRun(run)))
+      ?? (await buildAndFreezeMacroLedger(sEnv));
+    return [
+      { path: "/workspace/in/macro-ledger.json", content: JSON.stringify(ledger, null, 2), readOnly: true },
+      { path: "/workspace/in/macro-valuation-pack.json", content: JSON.stringify(ledger.valuationPack, null, 2), readOnly: true },
+    ] satisfies WorkspaceFile[];
+  },
+  async validateStageSpec({ env, run, stageSpec }) {
+    const sEnv = snapEnvOf(env);
+    const [ledger, harness] = await Promise.all([
+      readFrozenMacroLedger(sEnv, snapshotIdFromRun(run)),
+      readMacroHarnessConfig(sEnv.DB),
+    ]);
+    const resolved = ledger ?? (await buildAndFreezeMacroLedger(sEnv));
+    const validation = validateMacroStageSpec(stageSpec, resolved, harness.webResearch.allowedDomains);
+    if (!validation.ok) return { ok: false, errors: validation.errors };
+    const compiled = compileMacroStage({
+      lang: "zh",
+      mode: "compiled_report",
+      ledger: resolved,
+      spec: validation.spec,
     });
-
-    const readValuationPackTool = t({
-      name: "read_macro_valuation_pack",
-      description: "Read the MacroValuationPack anchored to the frozen ledger (discountAnchors, yieldCurve, growthAnchors, scenarioBridge, stressShocks).",
-      parameters: z.object({}),
-      async execute() {
-        const sEnv = snapEnvOf(env);
-        const ledger = (await readFrozenMacroLedger(sEnv, snapshotIdFromRun(run)))
-          ?? (await buildAndFreezeMacroLedger(sEnv));
-        return ledger.valuationPack;
+    return {
+      ok: true,
+      summary: {
+        snapshotId: resolved.snapshotId,
+        tabCount: compiled.tabs.length,
+        blockCount: compiled.tabs.reduce((acc, tab) => acc + tab.blocks.length, 0),
       },
-      observe(_args, pack) {
-        return `MacroValuationPack ${pack.snapshotId} (hash=${pack.materialAnchorHash}):\n${JSON.stringify(pack, null, 2)}`;
-      },
-    });
-
-    const previewStageTool = t({
-      name: "preview_compiled_macro_stage",
-      description: "Validate and compile a macro stageSpec JSON against the frozen macro ledger before submitting the draft.",
-      parameters: z.object({
-        stageSpec: z.record(z.string(), z.unknown()),
-      }),
-      async execute(args) {
-        const sEnv = snapEnvOf(env);
-        const [ledger, harness] = await Promise.all([
-          readFrozenMacroLedger(sEnv, snapshotIdFromRun(run)),
-          readMacroHarnessConfig(sEnv.DB),
-        ]);
-        const resolved = ledger ?? (await buildAndFreezeMacroLedger(sEnv));
-        const validation = validateMacroStageSpec(
-          args.stageSpec,
-          resolved,
-          harness.webResearch.allowedDomains,
-        );
-        if (!validation.ok) {
-          return { ok: false as const, errors: validation.errors };
-        }
-        const compiled = compileMacroStage({
-          lang: "zh",
-          mode: "compiled_report",
-          ledger: resolved,
-          spec: validation.spec,
-        });
-        return {
-          ok: true as const,
-          snapshotId: resolved.snapshotId,
-          tabCount: compiled.tabs.length,
-          blockCount: compiled.tabs.reduce((acc, tab) => acc + tab.blocks.length, 0),
-        };
-      },
-      observe(_args, result) {
-        return result.ok
-          ? `stageSpec validated cleanly (${result.tabCount} tabs, ${result.blockCount} blocks for ${result.snapshotId}).`
-          : `stageSpec validation FAILED:\n- ${result.errors.join("\n- ")}`;
-      },
-    });
-
-    return [readMacroLedgerTool, readValuationPackTool, previewStageTool] as LoopTool[];
+    };
   },
   validateDraft(draft) {
     if (!draft.claims.length) {

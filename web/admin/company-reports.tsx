@@ -3,6 +3,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { Refresh as RefreshCw } from "reicon-react";
 import type { ReportAdminItem, ReportAdminPage, ReportAdminStatus, ReportRunProcess } from '@/src/api/admin/types/admin';
 import { adminApi } from './admin-api';
+import { FilingRunControlDialog } from './filing-run-control-dialog';
 import { isAdminUnauthorized, usePolling } from './admin-utils';
 import './business-map-companies.css';
 
@@ -27,6 +28,7 @@ export function CompanyReports({
   const [rechecked, setRechecked] = useState<Record<string, Array<{ block: string; ref: string; shown: string; status: string; reason?: string }>>>({});
   const [viewing, setViewing] = useState<string | null>(null);
   const [process, setProcess] = useState<ReportRunProcess | 'loading' | 'error' | null>(null);
+  const [controlDialog, setControlDialog] = useState<{ report: ReportAdminItem; mode: 'resume' | 'fresh' } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     void adminApi<ReportAdminPage>(`reports?ticker=${encodeURIComponent(ticker)}`, { signal: controller.signal })
@@ -80,8 +82,8 @@ export function CompanyReports({
     const key = report.accessionNumber;
     setSent(s => ({ ...s, [key]: '提交中' }));
     try {
-      await adminApi(`reports/${report.ticker}/${report.accessionNumber}/${mode}`, { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: '{}' });
-      setSent(s => ({ ...s, [key]: '已提交' }));
+      const res = await adminApi<{ jobId?: string }>(`reports/${report.ticker}/${report.accessionNumber}/${mode}`, { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: '{}' });
+      setSent(s => ({ ...s, [key]: res.jobId ? `已开新任务 · ${res.jobId.slice(-8)}` : '已提交' }));
       setRefresh(n => n + 1);
       onMutated?.();
     } catch (error) {
@@ -105,7 +107,8 @@ export function CompanyReports({
           <TableCell aria-live="polite" title={r.errorCode ?? undefined}><span className="bm-layer-status" data-state={r.status}>{STATUS[r.status]}{r.status === 'processing' && r.stage ? ` · ${r.stage}` : ''}{r.status === 'failed' && r.errorCode ? ` · ${r.errorCode}` : ''}</span></TableCell>
           <TableCell>{r.generatedAt?.slice(0, 10) ?? '—'}</TableCell>
           <TableCell><div className="bm-report-actions">
-            <button className="fm-button" type="button" disabled={!r.canRegenerate || r.status === 'processing' || sent[r.accessionNumber] === '提交中'} onClick={() => void regenerate(r)} aria-label={`重新生成 ${r.form} ${r.reportDate}`}>重新生成</button>
+            <button className="fm-button" type="button" disabled={!r.canRegenerate || r.status === 'processing' || sent[r.accessionNumber] === '提交中'} onClick={() => void regenerate(r)} aria-label={`重新分析 ${r.form} ${r.reportDate}`}>重新分析</button>
+            <button className="fm-button" type="button" disabled={!r.canRegenerate || r.status === 'processing' || sent[r.accessionNumber] === '提交中'} onClick={() => setControlDialog({ report: r, mode: 'resume' })} aria-label={`断点续跑 ${r.form} ${r.reportDate}`}>断点续跑</button>
             {r.generatedAt && /^(10-[QK]|20-F|40-F)/.test(r.form) && <button className="fm-button" type="button" disabled={!r.canRegenerate || r.status === 'processing' || sent[r.accessionNumber] === '提交中'} onClick={() => void regenerate(r, 'revise')} aria-label={`修订 ${r.form} ${r.reportDate}`}>修订</button>}
             {r.generatedAt && <button className="fm-button" type="button" disabled={sent[r.accessionNumber] === '核对中'} onClick={() => void recheck(r)} aria-label={`核对 ${r.form} ${r.reportDate}`}>核对</button>}
             {r.generatedAt && <button className="fm-button" type="button" disabled={!r.canRegenerate || r.status === 'processing' || sent[r.accessionNumber] === '抽取要点中'} onClick={() => void backfillCard(r)} aria-label={`提取要点卡片 ${r.form} ${r.reportDate}`}>要点卡片</button>}
@@ -115,6 +118,24 @@ export function CompanyReports({
         {viewing === r.accessionNumber && <TableRow className="bm-report-detail" id={`bm-run-${ticker}-${r.accessionNumber}`}><TableCell colSpan={6}><RunProcess process={process} /></TableCell></TableRow>}</Fragment>)}</TableBody>
       </Table>
     </div>}
+    {controlDialog && (
+      <FilingRunControlDialog
+        open
+        onClose={() => setControlDialog(null)}
+        ticker={controlDialog.report.ticker}
+        accession={controlDialog.report.accessionNumber}
+        formLabel={`${controlDialog.report.form} ${controlDialog.report.reportDate || controlDialog.report.filingDate}`}
+        initialMode={controlDialog.mode}
+        initialRunId={controlDialog.report.workflowInstanceId}
+        onUnauthorized={onUnauthorized}
+        onSubmitted={({ mode, runId }) => {
+          const acc = controlDialog.report.accessionNumber;
+          setSent(s => ({ ...s, [acc]: `${mode === 'resume' ? '已提交续跑' : '已开新任务'} · ${runId.slice(-8)}` }));
+          setRefresh(n => n + 1);
+          onMutated?.();
+        }}
+      />
+    )}
   </section>;
 }
 

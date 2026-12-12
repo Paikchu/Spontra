@@ -14,10 +14,10 @@ const pp = (locale: Locale) => locale === "zh-CN" ? "个百分点" : " pp";
 /** One figure in its unit; a ratio reads as a percentage when it is a margin or an intensity, as "2.60×" otherwise. */
 export function formatFigure(value: number, unit: ValueUnit, currency: string | null, ref?: FindingRef, locale: Locale = "en"): string {
   if (unit === "USD") return compactMoney(value, currency, locale);
-  if (unit === "percent") return `${Number(value.toFixed(1))}%`;
+  if (unit === "percent") return `${value.toFixed(1)}%`;
   if (unit === "points") return `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toFixed(1)}${pp(locale)}`;
   if (unit === "per_share") return locale === "en" && (currency ?? "USD") === "USD" ? `$${value.toFixed(2)}` : perShare(value, currency ?? "USD", locale);
-  if (unit === "ratio") return ref && ratioForm(ref) === "percent" ? `${Number((value * 100).toFixed(1))}%` : multiple(String(Number(value.toFixed(2))), locale);
+  if (unit === "ratio") return ref && ratioForm(ref) === "percent" ? `${(value * 100).toFixed(1)}%` : multiple(String(Number(value.toFixed(2))), locale);
   // A share count groups its thousands, as the filings write it: 403,189.
   if (unit === "shares") return value.toLocaleString("en-US", { maximumFractionDigits: 2 });
   return String(Number(value.toFixed(2)));
@@ -42,7 +42,7 @@ export const periodLabel = (end: string, span: FindingSpan, locale: Locale = "en
 export function tickLabel(value: number, unit: ValueUnit, currency: string | null, ref?: FindingRef, locale: Locale = "en"): string {
   if (unit === "USD") return compactMoney(value, currency, locale);
   if (unit === "ratio" && ref && ratioForm(ref) === "percent") return `${Number((value * 100).toFixed(1))}%`;
-  if (unit === "percent") return `${Number(value.toFixed(1))}%`;
+  if (unit === "percent") return `${value.toFixed(1)}%`;
   if (unit === "points") return `${value > 0 ? "+" : value < 0 ? "−" : ""}${Number(Math.abs(value).toFixed(1))}${pp(locale)}`;
   return formatFigure(value, unit, currency, ref, locale);
 }

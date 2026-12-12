@@ -1,6 +1,6 @@
 import type { FilingReportBundleMeta, FilingReportSourceRef, ReportTopicKind } from "./filings-contract.ts";
 import type { MaterialRef, MaterialSnapshot } from "../../../foundation/filing-material/contract.ts";
-import { listFilingMaterials, readMaterialSnapshot } from "../../../foundation/filing-material";
+import { listFilingMaterials, readMaterialSnapshot } from "../../../foundation/filing-material/index.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { SecFiling } from "./sec/sec.ts";
 import { earningsReleasePeriod, resolveEarningsReleasePeriod } from "./earnings-handoff.ts";

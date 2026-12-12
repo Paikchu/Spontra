@@ -14,7 +14,7 @@ import { readSourceBytes } from "../../foundation/filing-material/archive.ts";
 import { materialBase } from "../../foundation/filing-material/store.ts";
 import { tableCatalogEntry, verifyTableCsv } from "../../foundation/filing-material/runtime.ts";
 import { startFilingRuns } from "../../agents/company/earnings/start.ts";
-import { readFilingCheckpoint, type FilingWork } from "../../agents/company/earnings/recipe.ts";
+import { readFilingCheckpoint, type FilingWork } from "../../agents/company/earnings/filing-spec.ts";
 import { filingSessions } from "../../ai/durable-runs/binding.ts";
 import { readPublishedDocument, readWorkState } from "../../foundation/publishing/artifact/store.ts";
 import { readEnrichedFilingArtifact as readPublishedArtifact } from "../../agents/company/earnings/index.ts";

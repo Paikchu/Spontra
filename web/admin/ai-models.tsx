@@ -19,6 +19,7 @@ import { adminApi } from "./admin-api";
 import { isAdminUnauthorized } from "./admin-utils";
 import { financialDate } from "./financial-update-history";
 import { ModelVendorIcon, resolveModelVendor } from "./model-vendor";
+import "./ai-models.css";
 
 const MODEL_LABEL: Record<AiModel, string> = {
   "deepseek-flash": "DeepSeek Flash",
@@ -465,6 +466,196 @@ export function AiModels({
     );
   }
 
+  const providerFormPanel = formOpen ? (
+    <form
+      method="POST"
+      aria-labelledby={providerFormTitleId}
+      aria-busy={busy === "provider" || busy === "verify"}
+      className="am-inline-form flex flex-col gap-4 rounded-md border border-border p-4"
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        void saveProviderConfig();
+      }}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <strong className="text-sm font-semibold" id={providerFormTitleId}>
+          {providerForm.mode === "add" ? "添加模型供应商" : `编辑供应商：${editingProvider?.name ?? providerForm.name}`}
+        </strong>
+        <button
+          type="button"
+          className="text-xs text-muted-foreground hover:text-foreground"
+          onClick={closeForm}
+        >
+          收起
+        </button>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="flex min-w-0 flex-col gap-1.5 text-sm">
+          <label htmlFor={formNameId} className="font-medium">
+            供应商名称 <span aria-hidden="true">*</span>
+          </label>
+          <Input
+            id={formNameId}
+            name="name"
+            value={providerForm.name}
+            placeholder="例如：DeepSeek 主力 / OpenRouter Ling"
+            maxLength={48}
+            required
+            onChange={(e) => setProviderForm((f) => ({ ...f, name: e.target.value }))}
+          />
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-1.5 text-sm">
+          <label htmlFor={formModelId} className="font-medium">
+            Model Name <span aria-hidden="true">*</span>
+          </label>
+          <Input
+            id={formModelId}
+            name="modelName"
+            value={providerForm.modelName}
+            placeholder="例如：deepseek-flash / inclusionai/ling-3.2-flash / openai/gpt-5"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+            onChange={(e) => setProviderForm((f) => ({ ...f, modelName: e.target.value }))}
+          />
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-1.5 text-sm">
+          <label htmlFor={formBaseUrlId} className="font-medium">
+            Base URL <span aria-hidden="true">*</span>
+          </label>
+          <Input
+            id={formBaseUrlId}
+            name="baseUrl"
+            type="url"
+            value={providerForm.baseUrl}
+            placeholder="https://openrouter.ai/api/v1"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+            onChange={(e) => setProviderForm((f) => ({ ...f, baseUrl: e.target.value }))}
+          />
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-1.5 text-sm">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor={formApiKeyId} className="font-medium">
+              API Key {providerForm.mode === "add" && <span aria-hidden="true">*</span>}
+            </label>
+            <button
+              type="button"
+              aria-pressed={showKey}
+              className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              onClick={() => setShowKey((v) => !v)}
+            >
+              {showKey ? "隐藏密钥" : "显示密钥"}
+            </button>
+          </div>
+          <Input
+            id={formApiKeyId}
+            name="apiKey"
+            type={showKey ? "text" : "password"}
+            value={providerForm.apiKey}
+            autoComplete="new-password"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            aria-describedby={formApiKeyHelpId}
+            required={providerForm.mode === "add"}
+            placeholder={
+              editingProvider?.hasKey
+                ? `留空保留当前${KEY_SOURCE_LABEL[editingProvider.keySource]}密钥（…${editingProvider.keyHint || "已保存"}）`
+                : "输入对应供应商的 API Key"
+            }
+            onChange={(e) => setProviderForm((f) => ({ ...f, apiKey: e.target.value }))}
+          />
+          <span id={formApiKeyHelpId} className="text-xs text-muted-foreground">
+            密钥仅保存在服务端 D1，页面只显示末 4 位。
+          </span>
+        </div>
+
+        {providerForm.baseUrl.toLowerCase().includes("openrouter.ai") && (
+          <div className="sm:col-span-2 grid gap-3 rounded-md border border-border/70 p-3 sm:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-1.5 text-sm">
+              <label htmlFor={formRoutingOnlyId} className="font-medium">
+                上游路由（only，逗号分隔，可选）
+              </label>
+              <Input
+                id={formRoutingOnlyId}
+                name="routingOnly"
+                value={providerForm.routingOnly}
+                placeholder="例如：wafer/us"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                onChange={(e) => setProviderForm((f) => ({ ...f, routingOnly: e.target.value }))}
+              />
+            </div>
+            <div className="flex items-end pb-1.5 text-sm">
+              <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
+                <input
+                  type="checkbox"
+                  checked={!providerForm.allowFallbacks}
+                  onChange={(e) => setProviderForm((f) => ({ ...f, allowFallbacks: !e.target.checked }))}
+                />
+                禁止上游回退（allow_fallbacks: false）
+              </label>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <Button type="button" variant="outline" disabled={!!busy} onClick={() => void verifyProvider()}>
+          {busy === "verify" ? "检测中…" : "检测连接并拉取推理等级"}
+        </Button>
+        <Button type="submit" variant="outline" disabled={!!busy}>
+          {busy === "provider" ? "保存中…" : "保存供应商"}
+        </Button>
+        <Button type="button" disabled={!!busy} onClick={() => void saveProviderConfig({ activate: true })}>
+          {busy === "provider" ? "保存中…" : "保存并设为默认"}
+        </Button>
+        {editingProvider?.keySource === "admin" && (
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={!!busy}
+            onClick={() => void saveProviderConfig({ clearApiKey: true })}
+          >
+            清除后台密钥
+          </Button>
+        )}
+        <Button type="button" variant="ghost" disabled={!!busy} onClick={closeForm}>
+          取消
+        </Button>
+      </div>
+
+      {verifyResult && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={verifyResult.ok ? "ra-notice mb-0!" : "ra-error ra-error-banner mb-0!"}
+        >
+          <div className="flex flex-col gap-1 text-sm">
+            <span>{verifyResult.message}</span>
+            {verifyResult.warning && (
+              <span className="text-xs" style={{ color: "var(--caution)" }}>
+                提示：{verifyResult.warning}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+    </form>
+  ) : null;
+
+  const showTopProviderForm =
+    formOpen && (providerForm.mode === "add" || !editingProvider);
+
   return (
     <section className="flex min-w-0 flex-col gap-3" role="tabpanel" aria-label="模型供应商配置">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -485,294 +676,162 @@ export function AiModels({
         </div>
       </div>
 
+      {notice && <p className="ra-notice mb-0!" role="status">{notice}</p>}
+      {error && <p className="ra-error ra-error-banner am-state mb-0!" role="alert">{error}</p>}
+      {showTopProviderForm && providerFormPanel}
+
       {!data && !error && <p className="text-sm text-muted-foreground" role="status">正在加载模型配置…</p>}
 
       {data && (
-        <div className="grid gap-4 md:grid-cols-3" role="region" aria-label="已配置的模型供应商列表">
-          {data.providers.map((p) => {
-            const vendor = resolveModelVendor(p.modelName);
-            const isEditingCard = formOpen && providerForm.mode === "edit" && providerForm.provider === p.id;
-            return (
-              <div
-                key={p.id}
-                className="flex flex-col justify-between gap-3 rounded-md border p-4"
-                style={{
-                  borderColor: p.isActive ? "var(--primary)" : isEditingCard ? "var(--line-strong)" : "var(--border)",
-                  background: p.isActive ? "color-mix(in oklab, var(--muted) 45%, transparent)" : "transparent",
-                }}
-              >
-                <div className="flex flex-col gap-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="flex-none text-muted-foreground" aria-hidden="true">
-                        <ModelVendorIcon vendor={vendor.id} size={15} />
-                      </span>
-                      <strong className="truncate text-sm font-semibold" title={p.name}>{p.name}</strong>
-                    </div>
-                    <span className="ra-badge" data-status={p.isActive ? "reviewed" : p.hasKey ? "unreviewed" : "caution"}>
-                      {p.isActive ? "当前默认" : p.hasKey ? "已就绪" : "未配置密钥"}
-                    </span>
-                  </div>
-
-                  <dl className="grid grid-cols-[4.75rem_1fr] gap-x-2.5 gap-y-1.5 text-xs">
-                    <dt className="text-muted-foreground">模型名</dt>
-                    <dd className="truncate font-mono font-medium" title={p.modelName}>{p.modelName}</dd>
-                    <dt className="text-muted-foreground">Base URL</dt>
-                    <dd className="truncate font-mono text-muted-foreground" title={p.baseUrl}>{p.baseUrl}</dd>
-                    <dt className="text-muted-foreground">密钥状态</dt>
-                    <dd>
-                      {p.hasKey ? `${KEY_SOURCE_LABEL[p.keySource]}（…${p.keyHint || "已配置"}）` : "尚未配置"}
-                    </dd>
-                    <dt className="text-muted-foreground">推理等级</dt>
-                    <dd className="min-w-0">
-                      <span>{effortsText(p.supportedEfforts)}</span>
-                      <span className="ml-1.5 text-muted-foreground">· {EFFORT_SOURCE_LABEL[p.effortSource]}</span>
-                    </dd>
-                    {p.providerRouting && (
-                      <>
-                        <dt className="text-muted-foreground">上游路由</dt>
-                        <dd className="truncate font-mono text-muted-foreground" title={JSON.stringify(p.providerRouting)}>
-                          {p.providerRouting.only?.join(", ") || "自动"}
-                          {p.providerRouting.allow_fallbacks === false ? " · 禁回退" : ""}
-                        </dd>
-                      </>
-                    )}
-                  </dl>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={isEditingCard ? "secondary" : "outline"}
-                    disabled={!!busy}
-                    onClick={() => openEditForm(p)}
-                  >
-                    {isEditingCard ? "正在编辑" : "编辑"}
-                  </Button>
-                  {!p.isActive && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="default"
-                      disabled={!!busy || !p.hasKey}
-                      onClick={() => void activateProvider(p.id)}
-                    >
-                      {busy === `activate:${p.id}` ? "切换中…" : "设为默认"}
-                    </Button>
-                  )}
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    disabled={!!busy || !p.hasKey}
-                    onClick={() => void refreshProviderCapabilities(p)}
-                  >
-                    {busy === `refresh:${p.id}` ? "拉取中…" : "刷新推理等级"}
-                  </Button>
-                  {data.providers.length > 1 && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      disabled={!!busy}
-                      onClick={() => void removeProvider(p)}
-                    >
-                      {busy === `delete:${p.id}` ? "删除中…" : "删除"}
-                    </Button>
-                  )}
-                </div>
+        <div className="am-providers-wrap" role="region" aria-label="已配置的模型供应商列表">
+          {data.providers.length === 0 ? (
+            <p className="rounded-md border border-border px-4 py-6 text-center text-sm text-muted-foreground">
+              尚未配置模型供应商，点击右上角「+ 添加供应商」开始配置。
+            </p>
+          ) : (
+            <div className="am-providers-grid">
+              <div className="am-provider-head" aria-hidden="true">
+                <span>供应商</span>
+                <span>模型与地址</span>
+                <span>推理等级</span>
+                <span>密钥</span>
+                <span className="am-provider-head-actions">操作</span>
               </div>
-            );
-          })}
-        </div>
-      )}
+              <ul className="am-provider-list">
+                {data.providers.map((p) => {
+                  const vendor = resolveModelVendor(p.modelName);
+                  const isEditingCard = formOpen && providerForm.mode === "edit" && providerForm.provider === p.id;
+                  const routingSummary = p.providerRouting
+                    ? `${p.providerRouting.only?.join(", ") || "自动"}${p.providerRouting.allow_fallbacks === false ? " · 禁回退" : ""}`
+                    : "";
+                  return (
+                    <li key={p.id} className="am-provider-item">
+                      <div
+                        className="am-provider-row"
+                        data-active={p.isActive ? "true" : undefined}
+                        data-editing={isEditingCard ? "true" : undefined}
+                      >
+                        <div className="am-col am-col-provider">
+                          <span className="am-vendor-mark" aria-hidden="true">
+                            <ModelVendorIcon vendor={vendor.id} size={15} />
+                          </span>
+                          <div className="am-provider-identity">
+                            <strong className="truncate text-sm font-semibold leading-snug" title={p.name}>
+                              {p.name}
+                            </strong>
+                            <span
+                              className="ra-badge leading-tight"
+                              data-status={p.isActive ? "reviewed" : p.hasKey ? "unreviewed" : "caution"}
+                            >
+                              {p.isActive ? "当前默认" : p.hasKey ? "已就绪" : "未配置密钥"}
+                            </span>
+                          </div>
+                        </div>
 
-      {formOpen && (
-        <form
-          method="POST"
-          aria-labelledby={providerFormTitleId}
-          aria-busy={busy === "provider" || busy === "verify"}
-          className="flex flex-col gap-4 rounded-md border border-border p-4"
-          onSubmit={(e: FormEvent) => {
-            e.preventDefault();
-            void saveProviderConfig();
-          }}
-        >
-          <div className="flex items-center justify-between gap-3">
-            <strong className="text-sm font-semibold" id={providerFormTitleId}>
-              {providerForm.mode === "add" ? "添加模型供应商" : `编辑供应商：${editingProvider?.name ?? providerForm.name}`}
-            </strong>
-            <button
-              type="button"
-              className="text-xs text-muted-foreground hover:text-foreground"
-              onClick={closeForm}
-            >
-              收起
-            </button>
-          </div>
+                        <div className="am-col am-col-model">
+                          <span className="am-field-label">模型与地址</span>
+                          <span className="truncate font-mono text-xs font-medium text-foreground" title={p.modelName}>
+                            {p.modelName}
+                          </span>
+                          <div className="am-model-sub">
+                            <span className="truncate font-mono text-xs text-muted-foreground" title={p.baseUrl}>
+                              {p.baseUrl}
+                            </span>
+                            {routingSummary && (
+                              <span
+                                className="am-routing-tag font-mono"
+                                title={`上游路由：${routingSummary}`}
+                              >
+                                路由 {routingSummary}
+                              </span>
+                            )}
+                          </div>
+                        </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="flex min-w-0 flex-col gap-1.5 text-sm">
-              <label htmlFor={formNameId} className="font-medium">
-                供应商名称 <span aria-hidden="true">*</span>
-              </label>
-              <Input
-                id={formNameId}
-                name="name"
-                value={providerForm.name}
-                placeholder="例如：DeepSeek 主力 / OpenRouter Ling"
-                maxLength={48}
-                required
-                onChange={(e) => setProviderForm((f) => ({ ...f, name: e.target.value }))}
-              />
-            </div>
+                        <div className="am-col am-col-efforts">
+                          <span className="am-field-label">推理等级</span>
+                          <span className="text-xs leading-snug text-foreground">
+                            {effortsText(p.supportedEfforts)}
+                          </span>
+                          <span className="text-[11px] leading-tight text-muted-foreground">
+                            {EFFORT_SOURCE_LABEL[p.effortSource]}
+                          </span>
+                        </div>
 
-            <div className="flex min-w-0 flex-col gap-1.5 text-sm">
-              <label htmlFor={formModelId} className="font-medium">
-                Model Name <span aria-hidden="true">*</span>
-              </label>
-              <Input
-                id={formModelId}
-                name="modelName"
-                value={providerForm.modelName}
-                placeholder="例如：deepseek-flash / inclusionai/ling-3.2-flash / openai/gpt-5"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-                onChange={(e) => setProviderForm((f) => ({ ...f, modelName: e.target.value }))}
-              />
-            </div>
+                        <div className="am-col am-col-key">
+                          <span className="am-field-label">密钥</span>
+                          {p.hasKey ? (
+                            <>
+                              <span className="text-xs leading-snug text-foreground">
+                                {KEY_SOURCE_LABEL[p.keySource]}
+                              </span>
+                              <span className="truncate font-mono text-[11px] leading-tight text-muted-foreground">
+                                …{p.keyHint || "已配置"}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="text-xs leading-snug" style={{ color: "var(--caution)" }}>
+                              尚未配置
+                            </span>
+                          )}
+                        </div>
 
-            <div className="flex min-w-0 flex-col gap-1.5 text-sm">
-              <label htmlFor={formBaseUrlId} className="font-medium">
-                Base URL <span aria-hidden="true">*</span>
-              </label>
-              <Input
-                id={formBaseUrlId}
-                name="baseUrl"
-                type="url"
-                value={providerForm.baseUrl}
-                placeholder="https://openrouter.ai/api/v1"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-                onChange={(e) => setProviderForm((f) => ({ ...f, baseUrl: e.target.value }))}
-              />
-            </div>
-
-            <div className="flex min-w-0 flex-col gap-1.5 text-sm">
-              <div className="flex items-center justify-between gap-2">
-                <label htmlFor={formApiKeyId} className="font-medium">
-                  API Key {providerForm.mode === "add" && <span aria-hidden="true">*</span>}
-                </label>
-                <button
-                  type="button"
-                  aria-pressed={showKey}
-                  className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                  onClick={() => setShowKey((v) => !v)}
-                >
-                  {showKey ? "隐藏密钥" : "显示密钥"}
-                </button>
-              </div>
-              <Input
-                id={formApiKeyId}
-                name="apiKey"
-                type={showKey ? "text" : "password"}
-                value={providerForm.apiKey}
-                autoComplete="new-password"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                aria-describedby={formApiKeyHelpId}
-                required={providerForm.mode === "add"}
-                placeholder={
-                  editingProvider?.hasKey
-                    ? `留空保留当前${KEY_SOURCE_LABEL[editingProvider.keySource]}密钥（…${editingProvider.keyHint || "已保存"}）`
-                    : "输入对应供应商的 API Key"
-                }
-                onChange={(e) => setProviderForm((f) => ({ ...f, apiKey: e.target.value }))}
-              />
-              <span id={formApiKeyHelpId} className="text-xs text-muted-foreground">
-                密钥仅保存在服务端 D1，页面只显示末 4 位。
-              </span>
-            </div>
-
-            {providerForm.baseUrl.toLowerCase().includes("openrouter.ai") && (
-              <div className="sm:col-span-2 grid gap-3 rounded-md border border-border/70 p-3 sm:grid-cols-2">
-                <div className="flex min-w-0 flex-col gap-1.5 text-sm">
-                  <label htmlFor={formRoutingOnlyId} className="font-medium">
-                    上游路由（only，逗号分隔，可选）
-                  </label>
-                  <Input
-                    id={formRoutingOnlyId}
-                    name="routingOnly"
-                    value={providerForm.routingOnly}
-                    placeholder="例如：wafer/us"
-                    autoCorrect="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    onChange={(e) => setProviderForm((f) => ({ ...f, routingOnly: e.target.value }))}
-                  />
-                </div>
-                <div className="flex items-end pb-1.5 text-sm">
-                  <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
-                    <input
-                      type="checkbox"
-                      checked={!providerForm.allowFallbacks}
-                      onChange={(e) => setProviderForm((f) => ({ ...f, allowFallbacks: !e.target.checked }))}
-                    />
-                    禁止上游回退（allow_fallbacks: false）
-                  </label>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <Button type="button" variant="outline" disabled={!!busy} onClick={() => void verifyProvider()}>
-              {busy === "verify" ? "检测中…" : "检测连接并拉取推理等级"}
-            </Button>
-            <Button type="submit" variant="outline" disabled={!!busy}>
-              {busy === "provider" ? "保存中…" : "保存供应商"}
-            </Button>
-            <Button type="button" disabled={!!busy} onClick={() => void saveProviderConfig({ activate: true })}>
-              {busy === "provider" ? "保存中…" : "保存并设为默认"}
-            </Button>
-            {editingProvider?.keySource === "admin" && (
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={!!busy}
-                onClick={() => void saveProviderConfig({ clearApiKey: true })}
-              >
-                清除后台密钥
-              </Button>
-            )}
-            <Button type="button" variant="ghost" disabled={!!busy} onClick={closeForm}>
-              取消
-            </Button>
-          </div>
-
-          {verifyResult && (
-            <div
-              role="status"
-              aria-live="polite"
-              className={verifyResult.ok ? "ra-notice mb-0!" : "ra-error ra-error-banner mb-0!"}
-            >
-              <div className="flex flex-col gap-1 text-sm">
-                <span>{verifyResult.message}</span>
-                {verifyResult.warning && (
-                  <span className="text-xs" style={{ color: "var(--caution)" }}>
-                    提示：{verifyResult.warning}
-                  </span>
-                )}
-              </div>
+                        <div className="am-col am-col-actions">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={isEditingCard ? "secondary" : "outline"}
+                            disabled={!!busy}
+                            aria-label={`${isEditingCard ? "正在编辑" : "编辑"} ${p.name}`}
+                            onClick={() => openEditForm(p)}
+                          >
+                            {isEditingCard ? "正在编辑" : "编辑"}
+                          </Button>
+                          {!p.isActive && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              disabled={!!busy || !p.hasKey}
+                              aria-label={`设为默认：${p.name}`}
+                              onClick={() => void activateProvider(p.id)}
+                            >
+                              {busy === `activate:${p.id}` ? "切换中…" : "设为默认"}
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={!!busy || !p.hasKey}
+                            aria-label={`刷新推理等级：${p.name}`}
+                            onClick={() => void refreshProviderCapabilities(p)}
+                          >
+                            {busy === `refresh:${p.id}` ? "拉取中…" : "刷新推理等级"}
+                          </Button>
+                          {data.providers.length > 1 && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="hover:text-destructive"
+                              disabled={!!busy}
+                              aria-label={`删除 ${p.name}`}
+                              onClick={() => void removeProvider(p)}
+                            >
+                              {busy === `delete:${p.id}` ? "删除中…" : "删除"}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      {isEditingCard && providerFormPanel}
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
           )}
-        </form>
+        </div>
       )}
 
       {notice && <p className="ra-notice mb-0!" role="status">{notice}</p>}
@@ -786,25 +845,33 @@ export function AiModels({
               由 Worker 环境绑定与向量索引维度直接决定，无需在此填写外部密钥。
             </p>
           </div>
-          <div className="grid gap-4 md:grid-cols-2">
-            {data.platformModels.map((item) => (
-              <div key={item.id} className="flex flex-col gap-2 rounded-md border border-border p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <strong className="text-sm font-semibold">{item.label}</strong>
-                  <span className="ra-badge" data-status={item.available ? "reviewed" : "caution"}>
-                    {item.available ? "已绑定" : "未绑定"}
-                  </span>
-                </div>
-                <dl className="grid grid-cols-[4.75rem_1fr] gap-x-2.5 gap-y-1 text-xs">
-                  <dt className="text-muted-foreground">提供方</dt>
-                  <dd>{item.provider}</dd>
-                  <dt className="text-muted-foreground">模型名</dt>
-                  <dd className="truncate font-mono font-medium" title={item.modelName}>{item.modelName}</dd>
-                  <dt className="text-muted-foreground">用途</dt>
-                  <dd className="text-muted-foreground">{item.purpose}</dd>
-                </dl>
-              </div>
-            ))}
+          <div className="am-platform-wrap">
+            <ul className="am-platform-list">
+              {data.platformModels.map((item) => (
+                <li key={item.id} className="am-platform-row">
+                  <div className="am-platform-title">
+                    <strong className="text-sm font-semibold leading-snug">{item.label}</strong>
+                    <span className="ra-badge leading-tight" data-status={item.available ? "reviewed" : "caution"}>
+                      {item.available ? "已绑定" : "未绑定"}
+                    </span>
+                  </div>
+                  <div className="am-platform-meta">
+                    <span className="text-[11px] leading-tight text-muted-foreground">提供方</span>
+                    <span className="text-xs leading-snug text-foreground">{item.provider}</span>
+                  </div>
+                  <div className="am-platform-meta">
+                    <span className="text-[11px] leading-tight text-muted-foreground">模型名</span>
+                    <span className="truncate font-mono text-xs font-medium text-foreground" title={item.modelName}>
+                      {item.modelName}
+                    </span>
+                  </div>
+                  <div className="am-platform-meta">
+                    <span className="text-[11px] leading-tight text-muted-foreground">用途</span>
+                    <span className="text-xs leading-snug text-muted-foreground">{item.purpose}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
       )}

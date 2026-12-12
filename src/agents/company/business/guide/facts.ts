@@ -5,7 +5,7 @@ import { readCompletePublicationForTicker } from "../../../../foundation/financi
 import { readMapDerived, type MapDerived } from "../../../../foundation/financials/data/derived.ts";
 import { getSecFundamentals } from "../../../../foundation/financials/fundamentals/sec-fundamentals.ts";
 import type { PublicCapitalStructure } from "../../../../foundation/financials/capital-structure-contract.ts";
-import { listFilingMaterials, readMaterialSnapshot } from "../../../../foundation/filing-material";
+import { listFilingMaterials, readMaterialSnapshot } from "../../../../foundation/filing-material/index.ts";
 import { findFilingTables, readFilingMarkdown, readFilingTable, searchFilingMarkdown } from "../../../../foundation/filing-material/read.ts";
 import type { MaterialSnapshot, MaterialState } from "../../../../foundation/filing-material/contract.ts";
 import { D1SecRepository } from "../../earnings/index.ts";

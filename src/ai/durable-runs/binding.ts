@@ -1,5 +1,5 @@
 import type { RunState } from "./engine.ts";
-import type { PiHost, StoredPiSession } from "../pi/host.ts";
+import type { EndedPiSession, PiResumeRequest, PiResumeResult, PiRuntime } from "../pi/runtime.ts";
 
 /** The run kinds, named by the env property each one is reached through. */
 export const RUN_BINDINGS = [
@@ -15,9 +15,10 @@ export type RunStub = {
   status(): Promise<RunState>;
   terminate(): Promise<void>;
   report(): Promise<unknown>;
-  readPublicResearchSession(runId: string, stage: string): Promise<{ runId: string; status: "terminated"; session: StoredPiSession } | null>;
-  readTraceReport(): Promise<ReturnType<PiHost["readTraceReport"]>>;
+  readPublicResearchSession(runId: string, stage: string): Promise<{ runId: string; status: "terminated"; session: EndedPiSession } | null>;
+  readTraceReport(): Promise<ReturnType<PiRuntime["readTraceReport"]>>;
   startSession(kind: string, spec: unknown, opening: string, operationId: string): Promise<void>;
+  resumeSession(operationId: string, opts: PiResumeRequest): Promise<PiResumeResult>;
 };
 type RunNamespace = { idFromName(name: string): unknown; get(id: never): unknown };
 
@@ -60,6 +61,7 @@ export function filingSessions(env: object) {
   };
   return {
     start: async (id: string, kind: string, spec: unknown, opening: string, operationId: string) => (await stub(id)).startSession(kind, spec, opening, operationId),
+    resume: async (id: string, operationId: string, opts: PiResumeRequest) => (await stub(id)).resumeSession(operationId, opts),
     report: async (id: string) => (await stub(id)).report(),
     readTrace: (id: string) => (namespace.get(namespace.idFromName(`FILING:${id}`) as never) as RunStub).readTraceReport(),
     stop: async (id: string) => (await stub(id)).terminate(),

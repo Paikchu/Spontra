@@ -1,4 +1,4 @@
-import { createPublicResearchLoader, publicResearchStageSchema } from "../../agents/market/shared/index.ts";
+import { createPublicResearchPiLoader, publicResearchStageSchema } from "../../agents/market/shared/index.ts";
 import { MACRO_RESEARCH_STRATEGY } from "../../agents/market/macro/index.ts";
 import { INDUSTRY_RESEARCH_STRATEGY } from "../../agents/market/industry/index.ts";
 import { Agent } from "agents";
@@ -7,16 +7,15 @@ import { withRuns, type RunKind } from "./binding.ts";
 import { invoke, type Journal, type RunState, type RunStatus, type StepRecord } from "./engine.ts";
 import { RUN_TASKS } from "./tasks.ts";
 import { companyPolicyEnvironment } from "../../foundation/financials/data/company-policy.ts";
-import { PiHost, type PiLoader } from "../pi/host.ts";
+import { PiRuntime, type PiAgentLoader, type PiResumeRequest, type PiResumeResult } from "../pi/runtime.ts";
 import { piModelIds } from "../pi/model.ts";
 import type { PiRuns } from "../pi/runs.ts";
-import { filingLoader, type FilingSpec } from "../../agents/company/earnings/index.ts";
+import { filingPiLoader } from "../../agents/company/earnings/index.ts";
 import { BUSY_RECHECK_MS, isBusy, lostWake } from "./wakes.ts";
-import { valuationLoader, type ValuationSpec } from "../../agents/company/valuation/index.ts";
-import { treeLoader, type TreeSpec } from "../../agents/company/business/index.ts";
-import type { PublicResearchSessionSpec } from "../../agents/market/shared/index.ts";
+import { valuationPiLoader } from "../../agents/company/valuation/index.ts";
+import { treePiLoader } from "../../agents/company/business/index.ts";
 
-const publicResearchLoader = createPublicResearchLoader({
+const publicResearchLoader = createPublicResearchPiLoader({
   macro: MACRO_RESEARCH_STRATEGY,
   industry: INDUSTRY_RESEARCH_STRATEGY,
 });
@@ -40,15 +39,27 @@ export class TaskRunner extends Agent<Env, RunView> {
   private busySince = 0;
   private rewake = false;
   private tables = false;
-  /** The run's agent sessions: each recipe run (an item, a report, a valuation loop, an analysis) is a Pi session here. */
-  private readonly pi = new PiHost({ sql: this.ctx.storage.sql, env: this.env }, this.loaders(), {
-    models: () => piModelIds(this.env as unknown as AnalysisEnv),
-    isStopped: () => this.row()?.status === "terminated",
-    // A session that ended wakes the run, which is waiting on it, without waiting for its next check.
-    onSettled: () => { void this.wake(Date.now()); },
-    scheduleTraceFlush: () => this.schedule(new Date(Date.now() + 1000), "flushPiTraces"),
-    scheduleRecovery: () => this.schedule(1, "recoverPiSessions"),
-  });
+  /** The run's agent sessions: each Pi session runs through Pure PiHarness + DO Workspace. */
+  private readonly pi = new PiRuntime(
+    {
+      name: () => {
+        try { return this.name; }
+        catch { return this.ctx.id.toString(); }
+      },
+      sql: this.ctx.storage.sql,
+      storage: this.ctx.storage,
+      env: this.env,
+    },
+    this.loaders(),
+    {
+      models: () => piModelIds(this.env as unknown as AnalysisEnv),
+      isStopped: () => this.row()?.status === "terminated",
+      // A session that ended wakes the run, which is waiting on it, without waiting for its next check.
+      onSettled: () => { void this.wake(Date.now()); },
+      scheduleTraceFlush: () => this.schedule(new Date(Date.now() + 1000), "flushPiTraces"),
+      scheduleRecovery: () => this.schedule(1, "recoverPiSessions"),
+    },
+  );
   // PiHarness.onStart opens/resumes sessions. A terminated object must stay inert even on a cold admin read.
   constructor(...args: ConstructorParameters<typeof Agent<Env, RunView>>) {
     super(...args);
@@ -63,13 +74,13 @@ export class TaskRunner extends Agent<Env, RunView> {
     return sql.exec<RunRow>("SELECT kind, id, params, created_at, status, error, output FROM run WHERE k = 1").toArray()[0];
   }
 
-  private loaders(): Record<string, PiLoader> {
+  private loaders(): Record<string, PiAgentLoader> {
     const env = () => companyPolicyEnvironment(this.taskEnv());
     return {
-      "public-research": async spec => publicResearchLoader(spec as PublicResearchSessionSpec, await env()),
-      filing: async spec => filingLoader(spec as FilingSpec, await env()),
-      valuation: async spec => valuationLoader(spec as ValuationSpec, await env()),
-      tree: async spec => treeLoader(spec as TreeSpec, await env()),
+      "public-research": async spec => publicResearchLoader(spec, await env()),
+      filing: async spec => filingPiLoader(spec, await env()),
+      valuation: async spec => valuationPiLoader(spec, await env()),
+      tree: async spec => treePiLoader(spec, await env()),
     };
   }
 
@@ -118,6 +129,10 @@ export class TaskRunner extends Agent<Env, RunView> {
   /** Starts a Pi session that runs on its own; this returns as soon as Pi has stored the input. */
   async startSession(kind: string, spec: unknown, opening: string, operationId: string): Promise<void> { await this.pi.start(kind, spec, opening, { operationId }); }
 
+  /** Resumes an existing Pi session in-place on this Durable Object without clearing `/workspace/`. */
+  async resumeSession(operationId: string, opts: PiResumeRequest): Promise<PiResumeResult> {
+    return this.pi.resume(operationId, opts);
+  }
   /** Legacy stopped-run export: only SQL reads; deliberately independent of report()/status() recovery. */
   async readPublicResearchSession(runId: string, stageName: string) {
     const stage = publicResearchStageSchema.parse(stageName), row = this.storedRun();
@@ -174,7 +189,7 @@ export class TaskRunner extends Agent<Env, RunView> {
     return { wake, status: row?.status ?? null, error: row?.error ? JSON.parse(row.error) as unknown : null, step: this.state.step, updatedAt: this.state.updatedAt, sessions: this.pi.sessionsReport(), sdkUsage: await this.pi.usageReport(), alarm };
   }
 
-  /** Scheduled by a read: settles and delivers the sessions whose run ended unsettled (pi/host.ts recoverEnded). */
+  /** Scheduled by a read: settles and delivers the sessions whose run ended unsettled (pi/runtime.ts recoverEnded). */
   async recoverPiSessions() {
     const outcome = await this.pi.recoverEnded().catch((error: unknown) => [{ operationId: "", state: `failed: ${error instanceof Error ? error.message : String(error)}` }]);
     console.log(JSON.stringify({ event: "pi-recovery", outcome }));

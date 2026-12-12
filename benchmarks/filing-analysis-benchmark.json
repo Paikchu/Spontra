@@ -1987,7 +1987,7 @@
       "ticker": "NVDA",
       "form": "10-Q",
       "periodEnd": "2026-10-25",
-      "title": "NVIDIA Q3 FY2027 (10-Q + 8-K, Bash Agent 5 Failed Runs)",
+      "title": "NVIDIA Q3 FY2027 (10-Q + 8-K)",
       "accessionNumber": "0001045810-26-000101",
       "topicId": "earnings:2026-10-25",
       "versions": [
@@ -4285,6 +4285,555 @@
                     "caption": "390×844 深色图表段实拍：highlights 对比表将粘性首列挤压为单字符极窄竖列（R/e/v/e/n/u/e、D/a/t/a...），触发 VV3 视觉红线"
                   }
                 ]
+              }
+            }
+          ]
+        },
+        {
+          "versionId": "eval_nvda_10q_2027q3_v005",
+          "versionNumber": 5,
+          "isBaseline": false,
+          "createdAt": "2026-12-11T09:36:07Z",
+          "goal": "Run #9 断点续跑发布 (Pure Pi v15 · deepseek-v4.1-flash → wafer/us 续跑 4 步) · 首个端到端通过 verify/preview 并正式发布的 NVDA Q3 FY27 版本；首屏结构与两张 SVG 图表清晰，但因 preview() 截图复用与静默漏检导致移动端 6 列对比表断数（VV3）与 overlooked 折叠组件失效（VV2），且正文漏提 Q4 14 周与 $25.5B 股权收益",
+          "gitCommit": "b7d2b562",
+          "generatorModel": "deepseek-v4.1-flash (Pure Pi, 57 turns) + wafer/us (resumed 4 turns)",
+          "artifactVersion": 15,
+          "artifactHash": "75b206b8d296ef7f742c779634d551c83d845084ad4cf1506cbd34d18dbc442f",
+          "evalRound": 1,
+          "runStatus": "published",
+          "runId": "filing-NVDA-0001045810-26-000101-4f4ffc28-aa0c-41b5-8173-89467b008ed2",
+          "telemetry": {
+            "turns": 61,
+            "maxTurns": 140,
+            "toolCalls": 66,
+            "toolErrors": 2,
+            "compactions": 1,
+            "durationMs": 437690,
+            "inputTokens": 7073682,
+            "cachedTokens": 6783104,
+            "outputTokens": 34715,
+            "reasoningTokens": 13281,
+            "cacheHitRatePct": 95.9
+          },
+          "rawArticle": {
+            "format": "html",
+            "content": "<article data-artifact=\"filing-report\" data-ticker=\"NVDA\" data-subject=\"earnings:2026-10-25\" data-version=\"15\" lang=\"en\"><section data-block=\"summary\" data-state=\"passed\" data-sources=\"b0b5928a444d9350edb22bd968951 f1a4ca4cb1a4cfc f06615dc7244c4c b1ebc8a7974d36b06a66a3bd5f039 f13fc3cb7360f84 f02946b45831395 f08a6eba58f5925 f067f5ecc71c6d3 f067ecfc52b70fb f1fb5097b6741b3\"><h2>Rubin ramps, but margin and cash quality soften</h2>\n<p>NVIDIA posted a <data value=\"103.21\" data-ref=\"calc_rev_yoy\" data-origin=\"computed\">103.21%</data> revenue increase and a <data value=\"66.92\" data-ref=\"calc_op_margin\" data-origin=\"computed\">66.92%</data> operating margin, yet its own fourth-quarter guide cuts gross margin to <data value=\"71\" data-ref=\"b0b5928a444d9350edb22bd968951\" data-origin=\"source\">71.0%</data> to <data value=\"72\" data-ref=\"b0b5928a444d9350edb22bd968951\" data-origin=\"source\">72.0%</data> and raises GAAP opex <data value=\"20.14\" data-ref=\"calc_q4_opex_growth_qoq\" data-origin=\"computed\">20.14%</data> sequentially, so the debate shifts from demand to the cost and counterparty risk of serving it.</p>\n<dl data-pattern=\"metrics\">\n  <div>\n    <dt>Revenue</dt>\n    <dd><data value=\"115844\" data-ref=\"f1a4ca4cb1a4cfc\" data-origin=\"source\">$115.8B</data></dd>\n    <dd><data value=\"103.21\" data-ref=\"calc_rev_yoy\" data-origin=\"computed\">103.21%</data> YoY</dd>\n  </div>\n  <div>\n    <dt>Gross margin</dt>\n    <dd><data value=\"74.82\" data-ref=\"calc_gross_margin\" data-origin=\"computed\">74.82%</data></dd>\n    <dd><data value=\"1.41\" data-ref=\"calc_gm_delta_yoy\" data-origin=\"computed\">1.41</data> pts YoY</dd>\n  </div>\n  <div>\n    <dt>Operating income</dt>\n    <dd><data value=\"77520\" data-ref=\"f06615dc7244c4c\" data-origin=\"source\">$77.5B</data></dd>\n    <dd><data value=\"66.92\" data-ref=\"calc_op_margin\" data-origin=\"computed\">66.92%</data> margin</dd>\n  </div>\n  <div>\n    <dt>Q4 revenue guide</dt>\n    <dd><data value=\"130000\" data-ref=\"b1ebc8a7974d36b06a66a3bd5f039\" data-origin=\"source\">$130.0B</data></dd>\n    <dd>plus or minus 3%</dd>\n  </div>\n</dl>\n<div data-pattern=\"focus-grid\">\n  <div>\n    <h3>Growth is still accelerating</h3>\n    <p>Data Center revenue of <data value=\"107610\" data-ref=\"f13fc3cb7360f84\" data-origin=\"source\">$107.6B</data> is <data value=\"92.89\" data-ref=\"calc_dc_share\" data-origin=\"computed\">92.89%</data> of the company, split between Hyperscale at <data value=\"60136\" data-ref=\"f02946b45831395\" data-origin=\"source\">$60.1B</data> and AI Clouds, Industrial and Enterprise at <data value=\"47474\" data-ref=\"f08a6eba58f5925\" data-origin=\"source\">$47.5B</data>. Vera Rubin shipped in the quarter, which management describes as its fastest architecture ramp.</p>\n  </div>\n  <div>\n    <h3>The bill arrives next quarter</h3>\n    <p>Total commitments stand at <data value=\"518000\" data-ref=\"f067f5ecc71c6d3\" data-origin=\"source\">$518B</data> and guarantee exposure at <data value=\"118000\" data-ref=\"f067ecfc52b70fb\" data-origin=\"source\">$118B</data>, while receivables reached <data value=\"81033\" data-ref=\"f1fb5097b6741b3\" data-origin=\"source\">$81.0B</data>. Growth is increasingly underwritten by NVIDIA's own balance sheet.</p>\n  </div>\n</div></section><section data-block=\"highlights\" data-state=\"passed\" data-sources=\"f08f8bb587ef6d1 f12c2e627e2ab05 f1a4ca4cb1a4cfc f0b6054056dd45c f1dc8438c5e9f36 f13fc3cb7360f84 f0f2aef8f844f0d f09a1a1f3c6ee7a f06615dc7244c4c f1c8a4c04a3fd71 f1f77008e770b16 f139b9621ffa597 f02946b45831395 f08a6eba58f5925 b0b5928a444d9350edb22bd968951\"><h2>Volume beat, but the mix and margin guide reset lower</h2>\n<p>Every growth line accelerated sequentially: revenue rose <data value=\"20.39\" data-ref=\"calc_rev_qoq\" data-origin=\"computed\">20.39%</data>, Data Center <data value=\"20.88\" data-ref=\"calc_dc_qoq\" data-origin=\"computed\">20.88%</data>, and operating income <data value=\"21.63\" data-ref=\"calc_op_income_qoq\" data-origin=\"computed\">21.63%</data>. Gross margin slipped only <data value=\"-0.18\" data-ref=\"calc_gm_delta_qoq\" data-origin=\"computed\">-0.18</data> points sequentially, but the fourth-quarter guide puts it <data value=\"-3.32\" data-ref=\"calc_gm_delta_guide\" data-origin=\"computed\">-3.32</data> points below the third quarter.</p>\n<div class=\"overflow-x-auto\">\n<table>\n  <thead>\n    <tr><th>Metric</th><th>Q3 FY26</th><th>Q2 FY27</th><th>Q3 FY27</th><th>YoY</th><th>QoQ</th></tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td>Revenue</td>\n      <td><data value=\"57006\" data-ref=\"f08f8bb587ef6d1\" data-origin=\"source\">$57.0B</data></td>\n      <td><data value=\"96221\" data-ref=\"f12c2e627e2ab05\" data-origin=\"source\">$96.2B</data></td>\n      <td><data value=\"115844\" data-ref=\"f1a4ca4cb1a4cfc\" data-origin=\"source\">$115.8B</data></td>\n      <td><data value=\"103.21\" data-ref=\"calc_rev_yoy\" data-origin=\"computed\">103.21%</data></td>\n      <td><data value=\"20.39\" data-ref=\"calc_rev_qoq\" data-origin=\"computed\">20.39%</data></td>\n    </tr>\n    <tr>\n      <td>Data Center</td>\n      <td><data value=\"51215\" data-ref=\"f0b6054056dd45c\" data-origin=\"source\">$51.2B</data></td>\n      <td><data value=\"89023\" data-ref=\"f1dc8438c5e9f36\" data-origin=\"source\">$89.0B</data></td>\n      <td><data value=\"107610\" data-ref=\"f13fc3cb7360f84\" data-origin=\"source\">$107.6B</data></td>\n      <td><data value=\"110.11\" data-ref=\"calc_dc_growth_yoy\" data-origin=\"computed\">110.11%</data></td>\n      <td><data value=\"20.88\" data-ref=\"calc_dc_qoq\" data-origin=\"computed\">20.88%</data></td>\n    </tr>\n    <tr>\n      <td>Gross margin</td>\n      <td><data value=\"73.41\" data-ref=\"calc_gross_margin_py\" data-origin=\"computed\">73.41%</data></td>\n      <td><data value=\"75\" data-ref=\"calc_gross_margin_q2\" data-origin=\"computed\">75.00%</data></td>\n      <td><data value=\"74.82\" data-ref=\"calc_gross_margin\" data-origin=\"computed\">74.82%</data></td>\n      <td><data value=\"1.41\" data-ref=\"calc_gm_delta_yoy\" data-origin=\"computed\">+1.41 pts</data></td>\n      <td><data value=\"-0.18\" data-ref=\"calc_gm_delta_qoq\" data-origin=\"computed\">-0.18 pts</data></td>\n    </tr>\n    <tr>\n      <td>Operating income</td>\n      <td><data value=\"36010\" data-ref=\"f0f2aef8f844f0d\" data-origin=\"source\">$36.0B</data></td>\n      <td><data value=\"63734\" data-ref=\"f09a1a1f3c6ee7a\" data-origin=\"source\">$63.7B</data></td>\n      <td><data value=\"77520\" data-ref=\"f06615dc7244c4c\" data-origin=\"source\">$77.5B</data></td>\n      <td><data value=\"115.27\" data-ref=\"calc_op_income_yoy\" data-origin=\"computed\">115.27%</data></td>\n      <td><data value=\"21.63\" data-ref=\"calc_op_income_qoq\" data-origin=\"computed\">21.63%</data></td>\n    </tr>\n    <tr>\n      <td>Diluted EPS</td>\n      <td><data value=\"1.3\" data-ref=\"f1c8a4c04a3fd71\" data-origin=\"source\">$1.30</data></td>\n      <td><data value=\"2.46\" data-ref=\"f1f77008e770b16\" data-origin=\"source\">$2.46</data></td>\n      <td><data value=\"2.7\" data-ref=\"f139b9621ffa597\" data-origin=\"source\">$2.70</data></td>\n      <td><data value=\"107.69\" data-ref=\"calc_eps_growth\" data-origin=\"computed\">107.69%</data></td>\n      <td><data value=\"9.76\" data-ref=\"calc_eps_qoq\" data-origin=\"computed\">9.76%</data></td>\n    </tr>\n  </tbody>\n</table>\n</div>\n<figure data-chart=\"revenue-platform\" data-slot=\"chart\"><svg class=\"lens-svg\" xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"320\" viewBox=\"0 0 640 320\" role=\"img\" aria-label=\"Revenue by market platform, $B: Q3 FY26 $35.1B/$16.1B/$5.8B; Q2 FY27 $48.7B/$40.3B/$7.2B; Q3 FY27 $60.1B/$47.5B/$8.2B.\"><style>.lens-svg{font-family:var(--sans,system-ui,sans-serif);font-variant-numeric:tabular-nums;overflow:visible}.lens-svg text{fill:var(--muted-foreground);font-size:12px}.title{fill:var(--foreground);font-size:15px;font-weight:650;letter-spacing:-.005em}.sub{font-size:12.5px}.legend{font-size:12px}.tick{font-size:11.5px;fill:var(--faint)}.grid{stroke:var(--border);stroke-opacity:.7;shape-rendering:crispEdges}.zero{stroke:var(--muted-foreground);stroke-opacity:.55;shape-rendering:crispEdges}.band{fill:var(--foreground);fill-opacity:.05}.band-label{font-size:10.5px;fill:var(--faint)}.bar{transition:opacity .25s;transform-box:fill-box;transform-origin:bottom;animation:lens-grow .6s cubic-bezier(.22,1,.36,1) both;animation-delay:var(--d,0ms)}.bar.missing{fill:var(--hairline)}.col:not([data-focus]) .bar{opacity:.5}.lens-svg[data-solo] .col:not([data-focus]) .bar,.bar.context{opacity:1;fill:color-mix(in srgb,var(--muted-foreground) 38%,var(--background))}.lens-svg[data-solo][data-hover] .col[data-hot]:not([data-focus]) .bar{fill:color-mix(in srgb,var(--muted-foreground) 62%,var(--background))}.line.context{stroke:color-mix(in srgb,var(--muted-foreground) 50%,var(--background));stroke-width:1.4}.swatch.context{fill:color-mix(in srgb,var(--muted-foreground) 38%,var(--background))}.dot.context{fill:color-mix(in srgb,var(--muted-foreground) 50%,var(--background))}.lens-svg[data-hover] .col:not([data-hot]) .bar{opacity:.4}.col[data-hot] .bar{opacity:1}.connector{stroke:var(--border);stroke-dasharray:2 3}.line{fill:none;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;animation:lens-fade .6s ease both}.area-fill{fill-opacity:.16;animation:lens-fade .6s ease both}.area-fill.stacked{fill-opacity:.78;stroke:var(--background);stroke-width:1;animation-delay:var(--d,0ms)}.dot{transition:opacity .25s;opacity:.85}.val{fill:var(--foreground);font-size:12px;font-weight:600;opacity:0;transition:opacity .2s;paint-order:stroke;stroke:var(--background);stroke-width:3px;stroke-linejoin:round}.val[data-show]{opacity:1}.lens-svg[data-labels=all] .val{opacity:1;font-weight:500}.lens-svg[data-labels=all] .val:not([data-show]){fill:var(--muted-foreground)}.lens-svg[data-labels=all] .val[data-show]{font-weight:650}.rule{stroke-width:1.2;stroke-dasharray:5 4}.rule-band{fill-opacity:.12}.rule-label{font-size:10.5px;font-weight:600;fill:var(--foreground);paint-order:stroke;stroke:var(--background);stroke-width:3px}.leader{stroke:var(--muted-foreground);stroke-width:1}.ann{fill:var(--foreground);font-size:12px;font-weight:600;paint-order:stroke;stroke:var(--background);stroke-width:4px;stroke-linejoin:round}.period{fill:var(--muted-foreground);font-size:12px}.period.current{fill:var(--foreground);font-weight:600}.note{fill:var(--faint);font-size:11.5px}.note.current{fill:var(--foreground)}.hit{fill:transparent}@keyframes lens-grow{from{transform:scaleY(.001)}}@keyframes lens-fade{from{opacity:0}}.lens-svg[data-still] .bar,.lens-svg[data-still] .line,.lens-svg[data-still] .area-fill{animation:none}@media (prefers-reduced-motion:reduce){.bar,.line,.area-fill{animation:none}}</style><text class=\"title\" x=\"0\" y=\"19\" text-anchor=\"start\">Revenue by market platform, $B</text><rect class=\"swatch\" x=\"0\" y=\"39\" width=\"8\" height=\"8\" rx=\"2\" fill=\"var(--biz-3)\"/><text class=\"legend\" x=\"13\" y=\"47\" text-anchor=\"start\">Hyperscale</text><rect class=\"swatch\" x=\"88\" y=\"39\" width=\"8\" height=\"8\" rx=\"2\" fill=\"var(--biz-4)\"/><text class=\"legend\" x=\"101\" y=\"47\" text-anchor=\"start\">AI Clouds, Industrial &amp; Enterprise</text><rect class=\"swatch\" x=\"329.6\" y=\"39\" width=\"8\" height=\"8\" rx=\"2\" fill=\"var(--biz-2)\"/><text class=\"legend\" x=\"342.6\" y=\"47\" text-anchor=\"start\">Edge Computing</text><text class=\"tick\" x=\"42.4\" y=\"295.5\" text-anchor=\"end\">$0</text><line class=\"grid\" x1=\"48.4\" x2=\"638\" y1=\"198.77\" y2=\"198.77\"/><text class=\"tick\" x=\"42.4\" y=\"202.27\" text-anchor=\"end\">$50.0B</text><line class=\"grid\" x1=\"48.4\" x2=\"638\" y1=\"105.54\" y2=\"105.54\"/><text class=\"tick\" x=\"42.4\" y=\"109.04\" text-anchor=\"end\">$100B</text><line class=\"zero\" x1=\"48.4\" x2=\"638\" y1=\"292\" y2=\"292\"/><g class=\"col\" data-col=\"0\" data-focus=\"\"><rect class=\"bar\" x=\"110.67\" y=\"226.48\" width=\"72\" height=\"65.52\" fill=\"var(--biz-3)\" style=\"--d:0ms\"><title>Hyperscale $35.1B</title></rect><rect class=\"bar\" x=\"110.67\" y=\"196.51\" width=\"72\" height=\"29.97\" fill=\"var(--biz-4)\" style=\"--d:0ms\"><title>AI Clouds, Industrial &amp; Enterprise $16.1B</title></rect><rect class=\"bar\" x=\"110.67\" y=\"185.71\" width=\"72\" height=\"10.8\" fill=\"var(--biz-2)\" style=\"--d:0ms\"><title>Edge Computing $5.8B</title></rect></g><g class=\"col\" data-col=\"1\" data-focus=\"\"><rect class=\"bar\" x=\"307.2\" y=\"201.18\" width=\"72\" height=\"90.82\" fill=\"var(--biz-3)\" style=\"--d:50ms\"><title>Hyperscale $48.7B</title></rect><rect class=\"bar\" x=\"307.2\" y=\"126.01\" width=\"72\" height=\"75.17\" fill=\"var(--biz-4)\" style=\"--d:50ms\"><title>AI Clouds, Industrial &amp; Enterprise $40.3B</title></rect><rect class=\"bar\" x=\"307.2\" y=\"112.59\" width=\"72\" height=\"13.42\" fill=\"var(--biz-2)\" style=\"--d:50ms\"><title>Edge Computing $7.2B</title></rect></g><g class=\"col\" data-col=\"2\" data-focus=\"\"><rect class=\"bar\" x=\"503.73\" y=\"179.87\" width=\"72\" height=\"112.13\" fill=\"var(--biz-3)\" style=\"--d:100ms\"><title>Hyperscale $60.1B</title></rect><rect class=\"bar\" x=\"503.73\" y=\"91.35\" width=\"72\" height=\"88.52\" fill=\"var(--biz-4)\" style=\"--d:100ms\"><title>AI Clouds, Industrial &amp; Enterprise $47.5B</title></rect><rect class=\"bar\" x=\"503.73\" y=\"76\" width=\"72\" height=\"15.35\" fill=\"var(--biz-2)\" style=\"--d:100ms\"><title>Edge Computing $8.2B</title></rect></g><text class=\"val\" data-col=\"0\" data-focus=\"\" data-show=\"\" x=\"146.67\" y=\"179.71\" text-anchor=\"middle\">$57.0B</text><text class=\"val\" data-col=\"1\" data-focus=\"\" data-show=\"\" x=\"343.2\" y=\"106.59\" text-anchor=\"middle\">$96.2B</text><text class=\"val\" data-col=\"2\" data-focus=\"\" data-show=\"\" x=\"539.73\" y=\"70\" text-anchor=\"middle\">$116B</text><text class=\"period current\" x=\"146.67\" y=\"313\" text-anchor=\"middle\">Q3 FY26</text><text class=\"period current\" x=\"343.2\" y=\"313\" text-anchor=\"middle\">Q2 FY27</text><text class=\"period current\" x=\"539.73\" y=\"313\" text-anchor=\"middle\">Q3 FY27</text><rect class=\"hit\" data-col=\"0\" x=\"48.4\" y=\"0\" width=\"196.53\" height=\"320\"/><rect class=\"hit\" data-col=\"1\" x=\"244.93\" y=\"0\" width=\"196.53\" height=\"320\"/><rect class=\"hit\" data-col=\"2\" x=\"441.47\" y=\"0\" width=\"196.53\" height=\"320\"/></svg><figcaption>Revenue by market platform, $B</figcaption></figure>\n<figure data-chart=\"margin-trend\" data-slot=\"chart\"><svg class=\"lens-svg\" xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"320\" viewBox=\"0 0 640 320\" role=\"img\" aria-label=\"Gross and operating margin, actual vs Q4 guide: Q3 FY26 73.4%/63.2%; Q2 FY27 75%/66.2%; Q3 FY27 74.8%/66.9%; Q4 FY27 guide 71.5%/63%.\"><style>.lens-svg{font-family:var(--sans,system-ui,sans-serif);font-variant-numeric:tabular-nums;overflow:visible}.lens-svg text{fill:var(--muted-foreground);font-size:12px}.title{fill:var(--foreground);font-size:15px;font-weight:650;letter-spacing:-.005em}.sub{font-size:12.5px}.legend{font-size:12px}.tick{font-size:11.5px;fill:var(--faint)}.grid{stroke:var(--border);stroke-opacity:.7;shape-rendering:crispEdges}.zero{stroke:var(--muted-foreground);stroke-opacity:.55;shape-rendering:crispEdges}.band{fill:var(--foreground);fill-opacity:.05}.band-label{font-size:10.5px;fill:var(--faint)}.bar{transition:opacity .25s;transform-box:fill-box;transform-origin:bottom;animation:lens-grow .6s cubic-bezier(.22,1,.36,1) both;animation-delay:var(--d,0ms)}.bar.missing{fill:var(--hairline)}.col:not([data-focus]) .bar{opacity:.5}.lens-svg[data-solo] .col:not([data-focus]) .bar,.bar.context{opacity:1;fill:color-mix(in srgb,var(--muted-foreground) 38%,var(--background))}.lens-svg[data-solo][data-hover] .col[data-hot]:not([data-focus]) .bar{fill:color-mix(in srgb,var(--muted-foreground) 62%,var(--background))}.line.context{stroke:color-mix(in srgb,var(--muted-foreground) 50%,var(--background));stroke-width:1.4}.swatch.context{fill:color-mix(in srgb,var(--muted-foreground) 38%,var(--background))}.dot.context{fill:color-mix(in srgb,var(--muted-foreground) 50%,var(--background))}.lens-svg[data-hover] .col:not([data-hot]) .bar{opacity:.4}.col[data-hot] .bar{opacity:1}.connector{stroke:var(--border);stroke-dasharray:2 3}.line{fill:none;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;animation:lens-fade .6s ease both}.area-fill{fill-opacity:.16;animation:lens-fade .6s ease both}.area-fill.stacked{fill-opacity:.78;stroke:var(--background);stroke-width:1;animation-delay:var(--d,0ms)}.dot{transition:opacity .25s;opacity:.85}.val{fill:var(--foreground);font-size:12px;font-weight:600;opacity:0;transition:opacity .2s;paint-order:stroke;stroke:var(--background);stroke-width:3px;stroke-linejoin:round}.val[data-show]{opacity:1}.lens-svg[data-labels=all] .val{opacity:1;font-weight:500}.lens-svg[data-labels=all] .val:not([data-show]){fill:var(--muted-foreground)}.lens-svg[data-labels=all] .val[data-show]{font-weight:650}.rule{stroke-width:1.2;stroke-dasharray:5 4}.rule-band{fill-opacity:.12}.rule-label{font-size:10.5px;font-weight:600;fill:var(--foreground);paint-order:stroke;stroke:var(--background);stroke-width:3px}.leader{stroke:var(--muted-foreground);stroke-width:1}.ann{fill:var(--foreground);font-size:12px;font-weight:600;paint-order:stroke;stroke:var(--background);stroke-width:4px;stroke-linejoin:round}.period{fill:var(--muted-foreground);font-size:12px}.period.current{fill:var(--foreground);font-weight:600}.note{fill:var(--faint);font-size:11.5px}.note.current{fill:var(--foreground)}.hit{fill:transparent}@keyframes lens-grow{from{transform:scaleY(.001)}}@keyframes lens-fade{from{opacity:0}}.lens-svg[data-still] .bar,.lens-svg[data-still] .line,.lens-svg[data-still] .area-fill{animation:none}@media (prefers-reduced-motion:reduce){.bar,.line,.area-fill{animation:none}}</style><text class=\"title\" x=\"0\" y=\"19\" text-anchor=\"start\">Gross and operating margin, actual vs Q4 guide</text><rect class=\"swatch\" x=\"0\" y=\"39\" width=\"8\" height=\"8\" rx=\"2\" fill=\"var(--biz-3)\"/><text class=\"legend\" x=\"13\" y=\"47\" text-anchor=\"start\">GAAP gross margin</text><rect class=\"swatch\" x=\"132.8\" y=\"39\" width=\"8\" height=\"8\" rx=\"2\" fill=\"var(--biz-4)\"/><text class=\"legend\" x=\"145.8\" y=\"47\" text-anchor=\"start\">GAAP operating margin</text><line class=\"grid\" x1=\"29.2\" x2=\"638\" y1=\"242.55\" y2=\"242.55\"/><text class=\"tick\" x=\"23.2\" y=\"246.05\" text-anchor=\"end\">65%</text><line class=\"grid\" x1=\"29.2\" x2=\"638\" y1=\"169.73\" y2=\"169.73\"/><text class=\"tick\" x=\"23.2\" y=\"173.23\" text-anchor=\"end\">70%</text><line class=\"grid\" x1=\"29.2\" x2=\"638\" y1=\"96.9\" y2=\"96.9\"/><text class=\"tick\" x=\"23.2\" y=\"100.4\" text-anchor=\"end\">75%</text><line class=\"zero\" x1=\"29.2\" x2=\"638\" y1=\"292\" y2=\"292\"/><g class=\"col\" data-col=\"0\" data-focus=\"\"></g><g class=\"col\" data-col=\"1\" data-focus=\"\"></g><g class=\"col\" data-col=\"2\" data-focus=\"\"></g><g class=\"col\" data-col=\"3\" data-focus=\"\"></g><path class=\"line\" d=\"M105.3,120.06L257.5,96.9L409.7,99.52L561.9,147.88\" stroke=\"var(--biz-3)\"/><circle class=\"dot\" data-col=\"0\" cx=\"105.3\" cy=\"120.06\" r=\"2.4\" fill=\"var(--biz-3)\"/><circle class=\"dot\" data-col=\"1\" cx=\"257.5\" cy=\"96.9\" r=\"2.4\" fill=\"var(--biz-3)\"/><circle class=\"dot\" data-col=\"2\" cx=\"409.7\" cy=\"99.52\" r=\"2.4\" fill=\"var(--biz-3)\"/><circle class=\"dot\" data-col=\"3\" cx=\"561.9\" cy=\"147.88\" r=\"2.4\" fill=\"var(--biz-3)\"/><path class=\"line\" d=\"M105.3,269.2L257.5,224.49L409.7,214.59L561.9,271.1\" stroke=\"var(--biz-4)\"/><circle class=\"dot\" data-col=\"0\" cx=\"105.3\" cy=\"269.2\" r=\"2.4\" fill=\"var(--biz-4)\"/><circle class=\"dot\" data-col=\"1\" cx=\"257.5\" cy=\"224.49\" r=\"2.4\" fill=\"var(--biz-4)\"/><circle class=\"dot\" data-col=\"2\" cx=\"409.7\" cy=\"214.59\" r=\"2.4\" fill=\"var(--biz-4)\"/><circle class=\"dot\" data-col=\"3\" cx=\"561.9\" cy=\"271.1\" r=\"2.4\" fill=\"var(--biz-4)\"/><text class=\"val\" data-col=\"0\" data-focus=\"\" data-show=\"\" x=\"105.3\" y=\"114.06\" text-anchor=\"middle\">73.4%</text><text class=\"val\" data-col=\"1\" data-focus=\"\" data-show=\"\" x=\"257.5\" y=\"90.9\" text-anchor=\"middle\">75%</text><text class=\"val\" data-col=\"2\" data-focus=\"\" data-show=\"\" x=\"409.7\" y=\"93.52\" text-anchor=\"middle\">74.8%</text><text class=\"val\" data-col=\"3\" data-focus=\"\" data-show=\"\" x=\"561.9\" y=\"141.88\" text-anchor=\"middle\">71.5%</text><text class=\"val\" data-col=\"0\" data-focus=\"\" data-show=\"\" x=\"105.3\" y=\"263.2\" text-anchor=\"middle\">63.2%</text><text class=\"val\" data-col=\"1\" data-focus=\"\" data-show=\"\" x=\"257.5\" y=\"218.49\" text-anchor=\"middle\">66.2%</text><text class=\"val\" data-col=\"2\" data-focus=\"\" data-show=\"\" x=\"409.7\" y=\"208.59\" text-anchor=\"middle\">66.9%</text><text class=\"val\" data-col=\"3\" data-focus=\"\" data-show=\"\" x=\"561.9\" y=\"265.1\" text-anchor=\"middle\">63%</text><text class=\"period current\" x=\"105.3\" y=\"313\" text-anchor=\"middle\">Q3 FY26</text><text class=\"period current\" x=\"257.5\" y=\"313\" text-anchor=\"middle\">Q2 FY27</text><text class=\"period current\" x=\"409.7\" y=\"313\" text-anchor=\"middle\">Q3 FY27</text><text class=\"period current\" x=\"561.9\" y=\"313\" text-anchor=\"middle\">Q4 FY27 guide</text><rect class=\"hit\" data-col=\"0\" x=\"29.2\" y=\"0\" width=\"152.2\" height=\"320\"/><rect class=\"hit\" data-col=\"1\" x=\"181.4\" y=\"0\" width=\"152.2\" height=\"320\"/><rect class=\"hit\" data-col=\"2\" x=\"333.6\" y=\"0\" width=\"152.2\" height=\"320\"/><rect class=\"hit\" data-col=\"3\" x=\"485.8\" y=\"0\" width=\"152.2\" height=\"320\"/></svg><figcaption>Gross and operating margin, actual vs Q4 guide</figcaption></figure>\n<p>Two readings of the same quarter. Hyperscale was <data value=\"60136\" data-ref=\"f02946b45831395\" data-origin=\"source\">$60.1B</data> while AI Clouds, Industrial and Enterprise reached <data value=\"47474\" data-ref=\"f08a6eba58f5925\" data-origin=\"source\">$47.5B</data>, so the customer base now runs well beyond the largest cloud buyers. But the margin line tells a different story: the <data value=\"71\" data-ref=\"b0b5928a444d9350edb22bd968951\" data-origin=\"source\">71.0%</data> to <data value=\"72\" data-ref=\"b0b5928a444d9350edb22bd968951\" data-origin=\"source\">72.0%</data> guide sits below both the year-ago and prior-quarter levels, and management attributes the step-down to the initial Rubin ramp.</p></section><section data-block=\"risks\" data-state=\"passed\" data-sources=\"f067ecfc52b70fb f1397cff95ce4f2 f19be635ca01a5d b11ec6a1650ab5a091a083f58d2e0 b175a1be9c909781766f3b2dcb6df f1fb5097b6741b3 f11b7c2c32a5994 f176d4f2a21ce75\"><h2>Risks: margin, counterparties and a governance overhang</h2>\n<p>The quarter's risks are less about demand than about the terms on which demand is being served. Six items matter for the next two quarters.</p>\n<ul>\n  <li><strong>The margin guide is a real reset, not a rounding error.</strong> At the <data value=\"71.5\" data-ref=\"calc_q4_gm_midpoint\" data-origin=\"computed\">71.5%</data> midpoint of the fourth-quarter gross margin guide, operating income would be about <data value=\"81.95\" data-ref=\"calc_q4_op_income_guide\" data-origin=\"computed\">$82.0B</data>, an operating margin of <data value=\"63.04\" data-ref=\"calc_q4_op_margin_guide\" data-origin=\"computed\">63.04%</data> versus <data value=\"66.92\" data-ref=\"calc_op_margin\" data-origin=\"computed\">66.92%</data> in the third quarter, a <data value=\"-3.88\" data-ref=\"calc_op_margin_delta_guide\" data-origin=\"computed\">-3.88</data> point step-down. Management attributes it to the initial Rubin ramp (gross margin commentary); if it persists past the ramp, the earnings base is lower than the trailing quarter implies.</li>\n  <li><strong>Guarantees concentrate credit risk on a few counterparties.</strong> Maximum gross exposure is <data value=\"118000\" data-ref=\"f067ecfc52b70fb\" data-origin=\"source\">$118B</data>, of which <data value=\"105000\" data-ref=\"f1397cff95ce4f2\" data-origin=\"source\">$105B</data> supports SB Energy's Ohio buildout leased to OpenAI, equal to <data value=\"44.25\" data-ref=\"calc_guarantee_to_equity\" data-origin=\"computed\">44.25%</data> of shareholders' equity. Only <data value=\"712\" data-ref=\"f19be635ca01a5d\" data-origin=\"source\">$0.712B</data> sits in escrow, and no payments have been made to date (guarantee payments).</li>\n  <li><strong>Revenue concentration is broadening but still high.</strong> Three direct customers were <data value=\"14\" data-ref=\"b11ec6a1650ab5a091a083f58d2e0\" data-origin=\"source\">14%</data> and <data value=\"11\" data-ref=\"b11ec6a1650ab5a091a083f58d2e0\" data-origin=\"source\">11%</data> and <data value=\"11\" data-ref=\"b11ec6a1650ab5a091a083f58d2e0\" data-origin=\"source\">11%</data> of revenue, and one AI research and deployment company contributed a meaningful but unquantified share indirectly (indirect customers). The size of that single indirect exposure is disclosed qualitatively only, which is a genuine gap for anyone sizing concentration risk.</li>\n  <li><strong>The governance overhang is now explicit.</strong> The board began an independent investigation on November 8, 2026 into the CEO's relationship with a former Megaspeed executive, the SEC, DOJ, Commerce and state authorities are investigating related matters (government inquiries), and securities class actions plus derivative suits were filed in November and December 2026 (derivative action). The press release refers to an interim CEO, while the 10-Q still identifies Jen-Hsun Huang as President and CEO. None of this is reflected in the financial statements.</li>\n  <li><strong>China contributes cash but not guidance.</strong> Hopper shipments to China were <data value=\"2400\" data-ref=\"b175a1be9c909781766f3b2dcb6df\" data-origin=\"source\">$2.4B</data> in the quarter, yet the fourth-quarter outlook assumes no Data Center compute revenue from China (outlook). Guidance therefore has a policy-driven upside that is unmodeled, and a symmetric downside if controls tighten further.</li>\n  <li><strong>Working capital absorbed the ramp.</strong> Receivables rose <data value=\"110.66\" data-ref=\"calc_ar_growth_9m\" data-origin=\"computed\">110.66%</data> since January to <data value=\"81033\" data-ref=\"f1fb5097b6741b3\" data-origin=\"source\">$81.0B</data> and inventory <data value=\"85.6\" data-ref=\"calc_inventory_growth_9m\" data-origin=\"computed\">85.6%</data> to <data value=\"39724\" data-ref=\"f11b7c2c32a5994\" data-origin=\"source\">$39.7B</data>. Nine-month operating cash flow was <data value=\"122675\" data-ref=\"f176d4f2a21ce75\" data-origin=\"source\">$122.7B</data>, or <data value=\"66.93\" data-ref=\"calc_ocf_to_ni\" data-origin=\"computed\">66.93%</data> of net income, so earnings are outrunning cash collection while the receivables book doubles.</li>\n</ul></section><section data-block=\"overlooked\" data-state=\"passed\" data-sources=\"f067f5ecc71c6d3 f00b7c904683eae f03332d50a8fc80 b0600c436aa74e301ea232a1c36f0 f067ecfc52b70fb f1397cff95ce4f2 b0e9bce11cc8c020c26ee88f606b5 b0fd8d9987bbcce1352bdb3863ba6 f131db850ac3bdd f1fb5097b6741b3 b1827db64192c3d161b01cf33b94c b1c3529e59ff0a412de4b91494b10\"><h2>Overlooked: the balance sheet is now the growth engine</h2>\n<p>The income statement is clean. What is easy to miss is how much of the forward revenue is being pre-funded, guaranteed or financed by NVIDIA itself, and how that changes the risk profile of the equity.</p>\n<div data-slot=\"accordion\">\n  <div class=\"accordion-item\">\n    <div class=\"accordion-trigger\">Commitments of $518B against $463B of annualized revenue</div>\n    <div class=\"accordion-content\">\n      <p>Supply and capacity commitments rose to <data value=\"390000\" data-ref=\"f067f5ecc71c6d3\" data-origin=\"source\">$390B</data> from $279B last quarter, an increase of <data value=\"111\" data-ref=\"calc_supply_commitment_growth\" data-origin=\"computed\">$111.0B</data>, primarily multi-year memory procurement (supply and capacity). Add cloud service agreements of <data value=\"28000\" data-ref=\"f00b7c904683eae\" data-origin=\"source\">$28B</data>, uncommenced data center leases of <data value=\"74000\" data-ref=\"f03332d50a8fc80\" data-origin=\"source\">$74B</data>, equity investments and capex, and the total reaches <data value=\"518000\" data-ref=\"f067f5ecc71c6d3\" data-origin=\"source\">$518B</data> — <data value=\"1.12\" data-ref=\"calc_commitments_to_revenue\" data-origin=\"computed\">1.12x</data> annualized third-quarter revenue, with <data value=\"222000\" data-ref=\"b0600c436aa74e301ea232a1c36f0\" data-origin=\"source\">$222B</data> falling due in fiscal 2028 alone.</p>\n      <p>These are purchase obligations, not debt, but they convert demand forecasts into contractual cash outflows years before the related revenue is booked. A demand air pocket would be paid for in inventory and prepayments rather than seen first in the revenue line.</p>\n    </div>\n  </div>\n  <div class=\"accordion-item\">\n    <div class=\"accordion-trigger\">Guarantees and neocloud commitments of $150B sit outside the statements</div>\n    <div class=\"accordion-content\">\n      <p>Guarantee exposure totals <data value=\"118000\" data-ref=\"f067ecfc52b70fb\" data-origin=\"source\">$118B</data>, including <data value=\"105000\" data-ref=\"f1397cff95ce4f2\" data-origin=\"source\">$105B</data> of credit support for SB Energy's Ohio campus leased to OpenAI on 20-year terms, plus <data value=\"32\" data-ref=\"calc_neocloud_total\" data-origin=\"computed\">$32B</data> of neocloud cloud service commitments. Combined contingent support is <data value=\"150\" data-ref=\"calc_contingent_support\" data-origin=\"computed\">$150B</data>, equal to <data value=\"44.25\" data-ref=\"calc_guarantee_to_equity\" data-origin=\"computed\">44.25%</data> of equity for the guarantees alone.</p>\n      <p>The disclosure is explicit that commitments take effect only if neoclouds secure financing and capacity is deployed and accepted (financing arrangements). That is the point: a portion of future NVIDIA revenue depends on NVIDIA's own credit support unlocking customer financing. It also means headline demand figures should be discounted for the possibility that some commitments are reduced or eliminated.</p>\n    </div>\n  </div>\n  <div class=\"accordion-item\">\n    <div class=\"accordion-trigger\">$58B of equity purchases alongside a $227B repurchase authorization</div>\n    <div class=\"accordion-content\">\n      <p>Nine-month purchases of equity securities were <data value=\"58100\" data-ref=\"b0e9bce11cc8c020c26ee88f606b5\" data-origin=\"source\">$58.1B</data>, equal to <data value=\"47.36\" data-ref=\"calc_equity_purchases_vs_ocf\" data-origin=\"computed\">47.36%</data> of operating cash flow, against only $9.5B of proceeds from sales. In the same period the company returned <data value=\"28100\" data-ref=\"b0fd8d9987bbcce1352bdb3863ba6\" data-origin=\"source\">$28.1B</data> to shareholders in the quarter through repurchases and dividends, and it still holds <data value=\"227300\" data-ref=\"f131db850ac3bdd\" data-origin=\"source\">$227.3B</data> of repurchase authorization.</p>\n      <p>Investing in customers and suppliers can be good capital allocation when it secures scarce capacity. It also creates a circularity: NVIDIA equity capital helps fund buyers of NVIDIA systems, so a markdown in those holdings would hit book value while the revenue stays booked. Non-marketable securities and equity stakes deserve the same scrutiny as the receivables line.</p>\n    </div>\n  </div>\n  <div class=\"accordion-item\">\n    <div class=\"accordion-trigger\">64 days of receivables, $81B outstanding, and a doubling book</div>\n    <div class=\"accordion-content\">\n      <p>Accounts receivable of <data value=\"81033\" data-ref=\"f1fb5097b6741b3\" data-origin=\"source\">$81.0B</data> equals <data value=\"69.95\" data-ref=\"calc_ar_to_quarterly_revenue\" data-origin=\"computed\">69.95%</data> of quarterly revenue and implies <data value=\"63.65\" data-ref=\"calc_dso\" data-origin=\"computed\">63.65</data> days of sales outstanding on a 91-day quarter, consistent with the 64 days management reports (receivables commentary). Two direct customers were <data value=\"18\" data-ref=\"b1827db64192c3d161b01cf33b94c\" data-origin=\"source\">18%</data> and <data value=\"17\" data-ref=\"b1827db64192c3d161b01cf33b94c\" data-origin=\"source\">17%</data> of that balance.</p>\n      <p>Extended payment terms on large multi-quarter agreements explain part of the increase. They also mean reported revenue is running ahead of collected cash, which is why nine-month operating cash flow covered only <data value=\"66.93\" data-ref=\"calc_ocf_to_ni\" data-origin=\"computed\">66.93%</data> of net income.</p>\n    </div>\n  </div>\n  <div class=\"accordion-item\">\n    <div class=\"accordion-trigger\">A CEO investigation and $11.9B of pending M&amp;A</div>\n    <div class=\"accordion-content\">\n      <p>The independent directors' investigation into the CEO, related government inquiries and the November-December securities and derivative litigation are disclosed but not accrued (board investigation). Separately, the pending Hugging Face acquisition of <data value=\"11900\" data-ref=\"b1c3529e59ff0a412de4b91494b10\" data-origin=\"source\">$11.9B</data> in cash plus a retention program of up to about $1.0B is subject to regulatory approval.</p>\n      <p>Neither item changes the third-quarter arithmetic. Both affect the discount rate applied to it: one through key-person and disclosure risk, the other through capital deployment and the strategic bet on open-source distribution.</p>\n    </div>\n  </div>\n</div></section><section data-block=\"versus-prior\" data-state=\"passed\" data-sources=\"f12c2e627e2ab05 f1a4ca4cb1a4cfc b1ebc8a7974d36b06a66a3bd5f039 f0dd696e675dec9 f1687a06e66f799 b18663d29fba9461640e573f5fa72 f067f5ecc71c6d3\"><h2>Versus prior expectations: margins peaked in the third quarter</h2>\n<p>The working assumption coming into this print was that gross margin had stabilised in a 74-75% band as Blackwell Ultra scaled: <data value=\"73.41\" data-ref=\"calc_gross_margin_py\" data-origin=\"computed\">73.41%</data> in Q3 FY2026, <data value=\"75\" data-ref=\"calc_gross_margin_q2\" data-origin=\"computed\">75.00%</data> in Q2 FY2027 and <data value=\"74.82\" data-ref=\"calc_gross_margin\" data-origin=\"computed\">74.82%</data> in Q3 FY2027. The fourth-quarter guide breaks that sequence.</p>\n<div class=\"overflow-x-auto\">\n<table>\n  <thead>\n    <tr><th>Metric</th><th>Q2 FY27</th><th>Q3 FY27</th><th>Q4 FY27 guide</th></tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td>Revenue</td>\n      <td><data value=\"96221\" data-ref=\"f12c2e627e2ab05\" data-origin=\"source\">$96.2B</data></td>\n      <td><data value=\"115844\" data-ref=\"f1a4ca4cb1a4cfc\" data-origin=\"source\">$115.8B</data></td>\n      <td><data value=\"130000\" data-ref=\"b1ebc8a7974d36b06a66a3bd5f039\" data-origin=\"source\">$130.0B</data></td>\n    </tr>\n    <tr>\n      <td>Gross margin</td>\n      <td><data value=\"75\" data-ref=\"calc_gross_margin_q2\" data-origin=\"computed\">75.00%</data></td>\n      <td><data value=\"74.82\" data-ref=\"calc_gross_margin\" data-origin=\"computed\">74.82%</data></td>\n      <td><data value=\"71.5\" data-ref=\"calc_q4_gm_midpoint\" data-origin=\"computed\">71.50%</data></td>\n    </tr>\n    <tr>\n      <td>Operating margin</td>\n      <td><data value=\"66.24\" data-ref=\"calc_op_margin_q2\" data-origin=\"computed\">66.24%</data></td>\n      <td><data value=\"66.92\" data-ref=\"calc_op_margin\" data-origin=\"computed\">66.92%</data></td>\n      <td><data value=\"63.04\" data-ref=\"calc_q4_op_margin_guide\" data-origin=\"computed\">63.04%</data></td>\n    </tr>\n    <tr>\n      <td>GAAP opex</td>\n      <td><data value=\"8408\" data-ref=\"f0dd696e675dec9\" data-origin=\"source\">$8.4B</data></td>\n      <td><data value=\"9156\" data-ref=\"f1687a06e66f799\" data-origin=\"source\">$9.2B</data></td>\n      <td><data value=\"11000\" data-ref=\"b18663d29fba9461640e573f5fa72\" data-origin=\"source\">$11.0B</data></td>\n    </tr>\n  </tbody>\n</table>\n</div>\n<p><strong>The asymmetry is the story.</strong> Revenue is guided <data value=\"12.22\" data-ref=\"calc_q4_rev_growth_qoq\" data-origin=\"computed\">12.22%</data> higher sequentially, but implied operating income rises only <data value=\"5.71\" data-ref=\"calc_q4_op_income_growth\" data-origin=\"computed\">5.71%</data>, because gross profit per dollar falls and opex steps up <data value=\"20.14\" data-ref=\"calc_q4_opex_growth_qoq\" data-origin=\"computed\">20.14%</data>. Incremental revenue converted at <data value=\"70.25\" data-ref=\"calc_q3_incremental_margin\" data-origin=\"computed\">70.25%</data> operating margin in Q3 but is guided at only <data value=\"31.29\" data-ref=\"calc_q4_incremental_margin\" data-origin=\"computed\">31.29%</data> in Q4.</p>\n<p><strong>What we now assume.</strong> A 71.5% gross margin and 63.04% operating margin at the Q4 exit rate, with revenue annualizing at <data value=\"520\" data-ref=\"calc_q4_annualized_revenue\" data-origin=\"computed\">$520.0B</data> against <data value=\"384.88\" data-ref=\"calc_q2_annualized_revenue\" data-origin=\"computed\">$384.9B</data> in Q2. The margin line, not the revenue line, is where prior expectations were too generous.</p>\n<p><strong>Stated gaps.</strong> The published forecast uses annual periods that cannot be aligned to fiscal quarters from the filing alone, so we do not restate its revenue path here. Two further inputs are missing for any valuation restatement: a current share price and a reconciliation of the model's capital-intensity assumption to the <data value=\"518000\" data-ref=\"f067f5ecc71c6d3\" data-origin=\"source\">$518B</data> of commitments now on the books. We flag both rather than smooth over them.</p></section><section data-block=\"what-to-watch\" data-state=\"passed\" data-sources=\"b0b5928a444d9350edb22bd968951 b1ebc8a7974d36b06a66a3bd5f039 b18663d29fba9461640e573f5fa72 f1fb5097b6741b3 f067f5ecc71c6d3 b139d4c428a4c1f0fe99b39c8a117 f19be635ca01a5d b1c3529e59ff0a412de4b91494b10 f131db850ac3bdd\"><h2>What to watch in the next two quarters</h2>\n<ul>\n  <li><strong>Does Rubin gross margin recover?</strong> The guide is <data value=\"71\" data-ref=\"b0b5928a444d9350edb22bd968951\" data-origin=\"source\">71.0%</data> to <data value=\"72\" data-ref=\"b0b5928a444d9350edb22bd968951\" data-origin=\"source\">72.0%</data> on <data value=\"130000\" data-ref=\"b1ebc8a7974d36b06a66a3bd5f039\" data-origin=\"source\">$130.0B</data> of revenue and <data value=\"11000\" data-ref=\"b18663d29fba9461640e573f5fa72\" data-origin=\"source\">$11.0B</data> of GAAP opex, implying <data value=\"81.95\" data-ref=\"calc_q4_op_income_guide\" data-origin=\"computed\">$81,950M</data> of operating income. A second consecutive step-down would confirm structural cost pressure rather than ramp timing.</li>\n  <li><strong>Cash conversion.</strong> Watch days sales outstanding against the <data value=\"63.65\" data-ref=\"calc_dso\" data-origin=\"computed\">63.65</data> days implied this quarter and the <data value=\"81033\" data-ref=\"f1fb5097b6741b3\" data-origin=\"source\">$81.0B</data> receivables balance. Further extension on multi-quarter contracts would signal that revenue growth is being purchased with credit.</li>\n  <li><strong>Commitment discipline.</strong> Supply commitments of <data value=\"390000\" data-ref=\"f067f5ecc71c6d3\" data-origin=\"source\">$390B</data> are up <data value=\"111\" data-ref=\"calc_supply_commitment_growth\" data-origin=\"computed\">$111.0B</data> in a single quarter. Watch for cancellations, extensions or memory price resets, and for prepaid supplier assets, which stood at <data value=\"8000\" data-ref=\"b139d4c428a4c1f0fe99b39c8a117\" data-origin=\"source\">$8B</data>.</li>\n  <li><strong>Guarantee activation.</strong> SB Energy's first guarantee phase is expected in fiscal 2029, so near-term cash risk is low; the tell will be whether OpenAI lease payments begin on schedule and whether escrow of <data value=\"712\" data-ref=\"f19be635ca01a5d\" data-origin=\"source\">$0.712B</data> is increased (guarantee mechanics).</li>\n  <li><strong>Governance.</strong> The board investigation, SEC, DOJ and Commerce inquiries and the November-December lawsuits are unresolved (litigation update). Any disclosure that widens the scope, or a permanent CEO appointment, moves the risk premium rather than the earnings estimate.</li>\n  <li><strong>Capital deployment.</strong> The <data value=\"11900\" data-ref=\"b1c3529e59ff0a412de4b91494b10\" data-origin=\"source\">$11.9B</data> Hugging Face acquisition needs regulatory approval, and <data value=\"227300\" data-ref=\"f131db850ac3bdd\" data-origin=\"source\">$227.3B</data> of repurchase authorization remains available. How much cash goes to equity stakes versus buybacks determines the circularity risk in the patient.</li>\n</ul></section></article>"
+          },
+          "screenshots": [
+            {
+              "id": "desktop-1440-light",
+              "label": "桌面首屏（浅色 1440×900）",
+              "viewport": "1440x900",
+              "theme": "light",
+              "surface": "web",
+              "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v005/desktop-1440-light.png",
+              "caption": "Pure Pi v15 桌面首屏六轮最优：主标题、3 行导语、4 格 KPI 指标条、双栏 focus-grid 与 highlights 对比表一屏清晰落位"
+            },
+            {
+              "id": "desktop-1440-lower",
+              "label": "桌面双图段（浅色 1440×900）",
+              "viewport": "1440x900",
+              "theme": "light",
+              "surface": "web",
+              "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v005/desktop-1440-lower.png",
+              "caption": "revenue-platform 3 期堆叠柱图与 margin-trend 4 期含 Q4 指引双折线图渲染清晰无遮挡，但两张图 figcaption 均与图内标题逐字重复"
+            },
+            {
+              "id": "desktop-1440-overlooked",
+              "label": "桌面 Overlooked 折叠失效实拍（浅色 1440×900）",
+              "viewport": "1440x900",
+              "theme": "light",
+              "surface": "web",
+              "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v005/desktop-1440-overlooked.png",
+              "caption": "overlooked 区块误用 class=\"accordion-item/trigger/content\" 而非 data-slot 契约，5 个折叠抽屉全部失效退化为无标题加粗、无分割线、不可收起的平铺正文（触发 VV2）"
+            },
+            {
+              "id": "desktop-1280-dark",
+              "label": "窄桌面首屏（深色 1280×800）",
+              "viewport": "1280x800",
+              "theme": "dark",
+              "surface": "web",
+              "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v005/desktop-1280-dark.png",
+              "caption": "1280×800 深色主题文字、溯源角标与分割线对比度锐利，首屏信息密度均衡"
+            },
+            {
+              "id": "mobile-390-light",
+              "label": "移动端首屏（浅色 390×844）",
+              "viewport": "390x844",
+              "theme": "light",
+              "surface": "web",
+              "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v005/mobile-390-light.png",
+              "caption": "390×844 移动端首屏 2×2 KPI 指标格与单栏 focus-grid 垂直自适应良好、零页面溢出"
+            },
+            {
+              "id": "mobile-390-dark",
+              "label": "移动端表图段（深色 390×844）",
+              "viewport": "390x844",
+              "theme": "dark",
+              "surface": "web",
+              "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v005/mobile-390-dark.png",
+              "caption": "highlights 6 列对比表误套未编译 class=\"overflow-x-auto\" 而非 data-slot=\"table-container\"，390px 下横滑保护失效，几乎全员跨行断数（$57./0B、$115./8B、$2.4/6、74.8/2%、Revenu/e、Operati/ng），触发 VV3"
+            }
+          ],
+          "reviews": [
+            {
+              "reviewId": "eval_nvda_10q_2027q3_v005:judge-eval",
+              "judgeName": "Antigravity Dual-Track Evaluator",
+              "judgeModel": "claude-opus-4-6-eval",
+              "judgeRole": "双轨人工/自动混合复核",
+              "evaluatedAt": "2026-12-11T09:55:00Z",
+              "overallComment": "Pure Pi 单 Agent 架构首次端到端跑通并正式发布 v15（61 步 post-compaction / 累计 D1 109 次调用、96.3% 缓存命中，经 wafer/us 断点续跑 4 步收敛），产出完整 6 区块 + 2 图表 + 92 条数据溯源 + filing-impact.v1（4 条投资链）。内容 81 分（A 级，无一票否决）：精准抓住 Q3 全面提速 vs Q4 毛利率指引下调至 71–72% / 增量营业利润率由 70.25% 跌至 31.29% 及 $518B 承诺/$118B 担保/$81B 应收/$58.1B 股权投资/Megaspeed 11/8 董事会调查等主线，首屏密度为六轮最佳；但较 v003(91 S)/v004(87 A) 漏掉 Q4 FY27 含第 14 周、9M $25.47B 股权收益（占净利 13.9%）与 Non-GAAP 桥接、Item 4 内控重大缺陷，且为规避 preview() 默认蓝链误报剥离全部 12 处 <a data-source> 链接并存在 $518B 错挂 $390B 锚点等细节瑕疵。视觉原始分 70、因双红线（VV2 overlooked 5 项折叠组件误用 class 失效平铺 + VV3 390px 移动端 6 列对比表缺 table-container 致全员跨行断数）封顶 59 分（C 级）；根本平台诱因是 preview() 截图全部复用首屏且未加载 frame.css 导致续跑视觉审查完全失明。",
+              "contentReview": {
+                "veto": {
+                  "triggered": false,
+                  "v1": {
+                    "pass": true,
+                    "note": "核心财务指标、Q4 指引推导（$81.95B / 63.04% / 31.29% 增量利润率）、$518B/$390B/$118B/$105B/$712M、$81.0B AR、$122.7B OCF、$58.1B 股权投资、$2.4B 中国 Hopper、$11.9B Hugging Face 及 11/8 董事会调查均核对 L1 原文成立，无实质性方向或数量级失真。"
+                  },
+                  "v2": {
+                    "pass": true,
+                    "note": "零脑补未披露事实，显式披露间接 AI 客户占比未量化、年度预测与季报无法对齐、缺现价与资本强度对账及 Neocloud 承诺生效条件。"
+                  },
+                  "v3": {
+                    "pass": true,
+                    "note": "精准抓牢头号主线：Q3 增长提速背后 Q4 毛利率指引大降 332 bps 与 OpEx 跳升 +20.14% 造成盈利弹性断崖，叠加资产负债表高额承诺、担保、应收与股权投资重塑风险溢价。"
+                  }
+                },
+                "totalScore": 81,
+                "grade": "A",
+                "deltaFromPrev": -6,
+                "dimensions": {
+                  "D1": {
+                    "score": 14,
+                    "max": 20
+                  },
+                  "D2": {
+                    "score": 19,
+                    "max": 25
+                  },
+                  "D3": {
+                    "score": 23,
+                    "max": 25
+                  },
+                  "D4": {
+                    "score": 13,
+                    "max": 15
+                  },
+                  "D5": {
+                    "score": 12,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "S1.1",
+                    "score": 5,
+                    "delta": -1,
+                    "rootCause": "RC-5",
+                    "evidence": "核心财务数字与 L1 核对基本精确；扣 1 分因 calc_gross_margin_q2 展示 75.00%（8-K 舍入口径）而 codeSnippet 写 round(72142 / 96221 * 100, 2)（实为 74.98%），连带 calc_gm_delta_qoq 显示 -0.18 pts 与代码 74.82 - 74.98 = -0.16 差 0.02 pts；且 calc_q4_op_income_guide 同文混写 $82.0B 与 $81,950M，托管金写 $0.712B 而非常规 $712M。"
+                  },
+                  {
+                    "id": "S1.2",
+                    "score": 3,
+                    "delta": -2,
+                    "rootCause": "RC-1",
+                    "evidence": "整体区分 3M/9M/期末口径；扣 2 分因完全遗漏 Q4 FY27 为 14 周财季（10-Q 与 8-K Outlook 首句明示，FY27 为 53 周），直接将 Q4 $130.0B（+12.22% QoQ）与 OpEx $11.0B（+20.14% QoQ）按常规 13 周比较且 $520.0B 年化未扣第 14 周；overlooked 单句混写 \"In the same period [9M] ... in the quarter\" 描述 $28.1B 股东回报；calc_ocf_to_ni 输入锚点错挂 3M 净利（$65,287M）。"
+                  },
+                  {
+                    "id": "S1.3",
+                    "score": 3,
+                    "delta": 0,
+                    "rootCause": "RC-2",
+                    "evidence": "全文严守 GAAP 口径未混用，但 0 次对照 8-K 披露的 Non-GAAP 指标（未解释 Q3 GAAP 稀释 EPS $2.70 反高于 Non-GAAP $2.68 的原因——剔除 $1.77B 股权收益；亦未对照 Q4 Non-GAAP OpEx 指引 $10.7B vs GAAP $11.0B）。"
+                  },
+                  {
+                    "id": "S1.4",
+                    "score": 3,
+                    "delta": 0,
+                    "rootCause": "RC-2",
+                    "evidence": "诚实声明间接 AI 客户占比未量化、年度预测不可对齐及缺少现价/模型资本强度对账，并标注 Neocloud 生效前提；但未披露 Part I Item 4 内控重大缺陷与内控结论撤回，亦未补充供应商协议在正式下达 firm orders 前可取消/调整的限定。"
+                  },
+                  {
+                    "id": "S2.1",
+                    "score": 6,
+                    "delta": -1,
+                    "rootCause": "RC-2",
+                    "evidence": "准确刻画 Q3 提速 vs Q4 毛利 -332 bps & 增量营业利润率 70.25%→31.29%、盈利创高 vs OCF/NI 66.93%、需求高增 vs 资产负债表 $518B/$118B/$58.1B 承托三重核心背离；因漏提 14 周日历虚增与营业利润（+21.6% QoQ）vs 净利（+9.4% QoQ）线下背离扣 1 分。"
+                  },
+                  {
+                    "id": "S2.2",
+                    "score": 3,
+                    "delta": -2,
+                    "rootCause": "RC-2",
+                    "evidence": "量化了 9M OCF/NI 66.93%、AR +110.66%（DSO 64 天）、存货 +85.6% 及 $58.1B 股权投资占 OCF 47.36%；但完全遗漏 9M 股权证券净收益 $25.47B（占 9M 净利 $183.3B 的 13.9%，解释 $60.6B OCF-净利缺口的 42%）、Q3 其他收益回落至 $1.50B、有效税率升至 17.4%、SBC $2.09B 及 $28.5B 客户预收款对现金流的影响。"
+                  },
+                  {
+                    "id": "S2.3",
+                    "score": 5,
+                    "delta": -1,
+                    "rootCause": "RC-2",
+                    "evidence": "精确反推出 Q4 指引中值隐含营业利润 $81.95B、营业利润率 63.04%（-3.88 pts）及增量营业利润率 31.29%，并点出中国数据中心算力收入归零的政策不对称性；因漏算 14 周去水增速（周均约 +4.2%）及 100 bps 毛利率敏感度扣 1 分。"
+                  },
+                  {
+                    "id": "S2.4",
+                    "score": 5,
+                    "delta": 1,
+                    "rootCause": "RC-2",
+                    "evidence": "深度覆盖 $518B 承诺（$390B 供应单季 +$111B、$222B 于 FY28 到期、$74B 未起租租赁、$28B 云协议）、$118B 担保（SB Energy/OpenAI $105B、托管 $712M、首期 FY29）+ $32B Neocloud、11/8 董事会对黄仁勋与 Megaspeed 前高管关系启动独立调查、SEC/DOJ/商务部问询、11–12 月集体与衍生诉讼、新闻稿代理 CEO vs 10-Q 总裁/CEO 措辞冲突及 $11.9B Hugging Face 并购；唯一重大遗漏为 Part I Item 4 内控重大缺陷与 PwC 意见撤回。"
+                  },
+                  {
+                    "id": "S3.1",
+                    "score": 6,
+                    "delta": 0,
+                    "rootCause": "RC-2",
+                    "evidence": "打通 Vera Rubin 初始爬坡、Data Center $107.6B（Hyperscale $60.1B + AI Clouds/Industrial/Enterprise $47.5B）向 Q3 增长加速与 Q4 毛利/OpEx 承压的传导逻辑；略缺线下其他收益与 Non-GAAP 桥接向净利润/EPS 的拆解。"
+                  },
+                  {
+                    "id": "S3.2",
+                    "score": 6,
+                    "delta": 0,
+                    "rootCause": "RC-2",
+                    "evidence": "完整贯通利润表高增 → AR $81.0B（DSO 64 天/两直客 35%）与存货 $39.7B 占用营运资金 → 9M OCF/NI 66.93% → $58.1B 股权投资循环融资与 $518B 承诺/$118B 担保表外承托闭环；因缺少 $25.47B 股权浮盈与 $28.5B 客户预收款两项关键现金流桥接项扣 1 分。"
+                  },
+                  {
+                    "id": "S3.3",
+                    "score": 6,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "聚焦 Q3 FY26 → Q2 FY27 → Q3 FY27 → Q4 FY27 guide 四期拐点，清晰呈现“74–75% 毛利率稳态”先验被打破、供应承诺单季暴增 +$111.0B 与增量营业利润率断崖收窄的边际转折。"
+                  },
+                  {
+                    "id": "S3.4",
+                    "score": 5,
+                    "delta": 0,
+                    "rootCause": null,
+                    "evidence": "what-to-watch 给出 6 项量化可验证追踪指标（Rubin 毛利率 71–72% 与隐含 $81,950M 营业利润、DSO 63.65 天与 $81B AR、$390B 承诺与 $8B 预付款、SB Energy/OpenAI 履约与 $712M 托管、董事会调查与永久 CEO 任命、$11.9B Hugging Face 审批及股权投资 vs $227.3B 回购分配）。"
+                  },
+                  {
+                    "id": "S4.1",
+                    "score": 6,
+                    "delta": 2,
+                    "rootCause": null,
+                    "evidence": "标题 \"Rubin ramps, but margin and cash quality soften\" 精准直白，首屏 3 行结论导语 + 4 格 KPI + 双栏 focus-grid 形成极高前 30 秒结论密度，大幅超越 v004。"
+                  },
+                  {
+                    "id": "S4.2",
+                    "score": 4,
+                    "delta": -1,
+                    "rootCause": "RC-3",
+                    "evidence": "买方专业语感克制凌厉、零 AI 套话；扣 1 分因 what-to-watch 末句存在误词 \"circularity risk in the patient\"（应为 in the equity/in the business）、highlights 出现双否 \"slipped only -0.18 points\" / \"puts it -3.32 points below\"、同值混写 $82.0B/$81,950M，且尚未提供中文译本。"
+                  },
+                  {
+                    "id": "S4.3",
+                    "score": 3,
+                    "delta": 0,
+                    "rootCause": "RC-3",
+                    "evidence": "2 张对比表与 2 张 SVG 图表精准支撑核心论点；扣 1 分因 margin-trend 以同一实线直连历史与 Q4 指引且小数位不统一（75%/63% vs 74.8%/71.5%），且两张图 <figcaption> 与图内标题逐字重复。"
+                  },
+                  {
+                    "id": "S5.1",
+                    "score": 3,
+                    "delta": -2,
+                    "rootCause": "RC-5",
+                    "evidence": "挂载 131 处 <data data-ref> 与 92 条 dataProvenance（53 原文 + 39 计算）；扣 2 分因：① 为规避 preview() 默认蓝链误报将 12 处定性引注剥离为不可点击纯文本括号（如 (gross margin commentary)、(board investigation)），全文 <a> 为 0；② $518B 总承诺错挂 $390B 供应承诺锚点 f067f5ecc71c6d3（正确 f0507229c212048），calc_ocf_to_ni 输入锚点错挂 3M 净利 f0e161b2898f769（$65,287M）而非 9M 净利 f135aa27f0db6e2（$183,297M）。"
+                  },
+                  {
+                    "id": "S5.2",
+                    "score": 4,
+                    "delta": 0,
+                    "rootCause": "RC-1",
+                    "evidence": "高保真摘录 $518B 承诺构成、FY28 到期 $222B、SB Energy/OpenAI $105B 20 年租期与 FY29 激活/托管 $712M、Neocloud 生效前提、11/8 Megaspeed 调查与 Hugging Face $11.9B + $1.0B 留任条款；因漏摘 Item 4 内控重大缺陷与供应商可取消限定且缺少 <a> 直达原文扣 1 分。"
+                  },
+                  {
+                    "id": "S5.3",
+                    "score": 5,
+                    "delta": 1,
+                    "rootCause": null,
+                    "evidence": "首个在 Pure Pi 架构下真正端到端发布落库的版本（artifactVersion: 15，6/6 区块 passed），同步产出结构化 filing-impact.v1（4 条分级 investmentChains）与 92 条含 codeSnippet/inputs 的机器可消费 dataProvenance。"
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "RC-5",
+                    "targetSubItems": [
+                      "S5.1",
+                      "S1.1",
+                      "S1.2"
+                    ],
+                    "suggestion": "在 buildInlinePreviewDocument 注入真实 tokens.css + frame.css（消除 <a> 默认蓝链误报）并在 verify() 增加静态校验：严禁剥离定性引注的 <a data-source>，校验计算项 inputs 期间（3M vs 9M）与原文 data-ref 值数量级一致（拦截 $518B 错挂 $390B），同时要求 calc.js 与显示数值同舍入口径。",
+                    "targetFiles": [
+                      "src/foundation/visual-qa/browser-probe.ts",
+                      "src/agents/company/earnings/pi-pipeline.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "RC-2",
+                    "targetSubItems": [
+                      "S1.2",
+                      "S1.3",
+                      "S2.2",
+                      "S2.4"
+                    ],
+                    "suggestion": "在定期财报撰稿 Prompt 与终审自检中加入 4 项强制核对：① 财季周数变更（如 53 周/14 周 Q4 与周均去水增速）；② 8-K Non-GAAP vs GAAP 倒挂解释与指引对比；③ 9M 股权证券浮盈（$25.47B）、客户预收款（$28.5B）与 OCF/NI 缺口拆解；④ Part I Item 4 内控重大缺陷与历史意见撤回。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts",
+                      "src/agents/company/earnings/filing-spec.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "RC-3",
+                    "targetSubItems": [
+                      "S4.2",
+                      "S4.3"
+                    ],
+                    "suggestion": "提交前增加英文校对与单位一致性检查（消除 \"in the patient\" 等误词及同值 $82.0B/$81,950M 混写），规范图表同小数位标签，并接入发布后中文译本生成工作流。",
+                    "targetFiles": [
+                      "src/agents/company/earnings/prompts.ts",
+                      "src/agents/company/earnings/start.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": {
+                  "outcome": "LOSS",
+                  "summary": "工程交付全面胜出（首个正式发布 v15 与 filing-impact.v1 且首屏密度远优于 v004），但纯内容深度较 v004（87 A）下降 6 分至 81 A：漏提 Q4 14 周日历效应、遗漏 9M $25.47B 股权收益与 Non-GAAP 桥接及 Item 4 内控重大缺陷，并因探针蓝链误报剥离全部 12 处 <a data-source> 链接且出现 2 处 data-ref 错位。"
+                }
+              },
+              "visualReview": {
+                "judgeModel": "claude-opus-4-6-eval",
+                "evaluatedAt": "2026-12-11T09:55:00Z",
+                "viewports": [
+                  "1440x900 light",
+                  "1280x800 dark",
+                  "390x844 light",
+                  "390x844 dark"
+                ],
+                "veto": {
+                  "triggered": true,
+                  "vv1": {
+                    "pass": true,
+                    "note": "经 Playwright 四视口实测 buildMeasureScript() 零横向溢出、零文字裁切、零文本重叠（problems: []）。"
+                  },
+                  "vv2": {
+                    "pass": false,
+                    "note": "overlooked 区块声明 <div data-slot=\"accordion\">，但 5 个子项全部误写 class=\"accordion-item/trigger/content\" 而非 artifact-frame 契约要求的 data-slot=\"accordion-*\" 与 <button>，导致折叠交互完全失效、标题退化为无样式平铺正文且绕过自动交互巡检。"
+                  },
+                  "vv3": {
+                    "pass": false,
+                    "note": "highlights 与 versus-prior 表格错误套用未编译的 <div class=\"overflow-x-auto\">（v15.css 为空 98B）而非 <div data-slot=\"table-container\">，导致 390×844 移动端横滑保护失效，6 列 highlights 对比表被压进 354px 舞台并几乎全员跨行断数（$57./0B、$115./8B、$2.4/6、74.8/2%、Revenu/e、Operati/ng），严重丧失移动端可读性。"
+                  }
+                },
+                "totalScore": 59,
+                "grade": "C",
+                "deltaFromPrev": 0,
+                "dimensions": {
+                  "VD1": {
+                    "score": 12,
+                    "max": 20
+                  },
+                  "VD2": {
+                    "score": 14,
+                    "max": 20
+                  },
+                  "VD3": {
+                    "score": 15,
+                    "max": 25
+                  },
+                  "VD4": {
+                    "score": 15,
+                    "max": 20
+                  },
+                  "VD5": {
+                    "score": 14,
+                    "max": 15
+                  }
+                },
+                "subItems": [
+                  {
+                    "id": "VS1.1",
+                    "score": 8,
+                    "delta": 1,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "桌面 1440×900 首屏网格对齐与空间节奏极佳（标题 + 3 行导语 + 4 格 KPI + 双栏 focus-grid + highlights 表头同屏落位）；扣 2 分因 overlooked 5 个失效折叠项平铺高达 1426px 缺乏节奏感，且两张图 <figcaption> 与图内标题逐字重复。"
+                  },
+                  {
+                    "id": "VS1.2",
+                    "score": 4,
+                    "delta": 0,
+                    "viewport": "390x844 dark",
+                    "rootCause": "VRC-3",
+                    "evidence": "390×844 首屏 2×2 KPI、单栏 focus-grid 与 SVG 图表自适应良好且无页面溢出；但因缺 [data-slot=\"table-container\"] 令 6 列 highlights 表丧失横滑保护、挤压断数（$115./8B、$2.4/6、Revenu/e），触发 VV3。"
+                  },
+                  {
+                    "id": "VS2.1",
+                    "score": 9,
+                    "delta": 3,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "六轮最佳首屏视觉引导，1440×900 与 1280×800 均在一屏内呈现完整决策驾驶舱与对比表首行，彻底修复 v004 首屏拥堵；仅 KPI Gross margin 副标签 1.41 pts YoY 漏 + 号微扣 1 分。"
+                  },
+                  {
+                    "id": "VS2.2",
+                    "score": 5,
+                    "delta": -3,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "六大 section 边界清楚，但 overlooked 5 个 .accordion-trigger 因未遵循 data-slot 契约退化为与正文同字号同字重的无样式 <div>，无分割线与 +/− 图标、无法折叠，触发 VV2。"
+                  },
+                  {
+                    "id": "VS3.1",
+                    "score": 11,
+                    "delta": 0,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-2",
+                    "evidence": "2 张 SVG 图表（revenue-platform 3 期堆叠柱图、margin-trend 4 期双折线图）深浅色及移动端均完整绘制、图例清晰无遮挡；扣 2 分因 <figcaption> 与图内标题逐字重复、margin-trend 实线直连 Q4 指引且小数位不统一（75%/63% vs 74.8%/71.5%），390px 下末点标签略贴线。"
+                  },
+                  {
+                    "id": "VS3.2",
+                    "score": 4,
+                    "delta": 0,
+                    "viewport": "390x844 dark",
+                    "rootCause": "VRC-3",
+                    "evidence": "桌面端两张表格无断行但因缺 data-pattern=\"compare\" 数值列均左对齐；移动端 390px 因套用未编译 class=\"overflow-x-auto\" 替代 [data-slot=\"table-container\"]，6 列 highlights 表几乎全员在小数点与数字中段折行（$57./0B、$115./8B、74.8/2%、$2.4/6），触发 VV3。"
+                  },
+                  {
+                    "id": "VS4.1",
+                    "score": 7,
+                    "delta": 0,
+                    "viewport": "1440x900 light",
+                    "rootCause": "VRC-1",
+                    "evidence": "首屏与风险/展望段紧凑易读，但 overlooked 5 个抽屉失效全量平铺（桌面 1426px、手机 2764px），显著增加中段阅读负担。"
+                  },
+                  {
+                    "id": "VS4.2",
+                    "score": 8,
+                    "delta": 0,
+                    "viewport": "1280x800 dark",
+                    "rootCause": "VRC-4",
+                    "evidence": "深浅双主题文字对比度锐利、tabular-nums 与溯源徽章整齐；扣 2 分因 12 处剥离 <a> 后的纯文本括号引注 (gross margin commentary) 略生硬、存在 \"in the patient\" 误词，且尚无中文版（lang: \"en\"）。"
+                  },
+                  {
+                    "id": "VS5.1",
+                    "score": 7,
+                    "delta": -1,
+                    "viewport": null,
+                    "rootCause": "VRC-5",
+                    "evidence": "严格遵循站点主题变量（零 off-theme 颜色），首屏与图表研报气质出色；扣 1 分因 HTML 混入未生效的 class=\"overflow-x-auto\" 与 class=\"accordion-*\"，偏离 artifact-frame data-slot 规范。"
+                  },
+                  {
+                    "id": "VS5.2",
+                    "score": 7,
+                    "delta": 0,
+                    "viewport": null,
+                    "rootCause": null,
+                    "evidence": "极简克制、零 AI 模板装饰与多余卡片。"
+                  }
+                ],
+                "screenshots": [
+                  {
+                    "id": "desktop-1440-light",
+                    "label": "桌面首屏（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v005/desktop-1440-light.png",
+                    "caption": "Pure Pi v15 桌面首屏六轮最优：主标题、3 行导语、4 格 KPI 指标条、双栏 focus-grid 与 highlights 对比表一屏清晰落位"
+                  },
+                  {
+                    "id": "desktop-1440-lower",
+                    "label": "桌面双图段（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v005/desktop-1440-lower.png",
+                    "caption": "revenue-platform 3 期堆叠柱图与 margin-trend 4 期含 Q4 指引双折线图渲染清晰无遮挡，但两张图 figcaption 均与图内标题逐字重复"
+                  },
+                  {
+                    "id": "desktop-1440-overlooked",
+                    "label": "桌面 Overlooked 折叠失效实拍（浅色 1440×900）",
+                    "viewport": "1440x900",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v005/desktop-1440-overlooked.png",
+                    "caption": "overlooked 区块误用 class=\"accordion-item/trigger/content\" 而非 data-slot 契约，5 个折叠抽屉全部失效退化为无标题加粗、无分割线、不可收起的平铺正文（触发 VV2）"
+                  },
+                  {
+                    "id": "desktop-1280-dark",
+                    "label": "窄桌面首屏（深色 1280×800）",
+                    "viewport": "1280x800",
+                    "theme": "dark",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v005/desktop-1280-dark.png",
+                    "caption": "1280×800 深色主题文字、溯源角标与分割线对比度锐利，首屏信息密度均衡"
+                  },
+                  {
+                    "id": "mobile-390-light",
+                    "label": "移动端首屏（浅色 390×844）",
+                    "viewport": "390x844",
+                    "theme": "light",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v005/mobile-390-light.png",
+                    "caption": "390×844 移动端首屏 2×2 KPI 指标格与单栏 focus-grid 垂直自适应良好、零页面溢出"
+                  },
+                  {
+                    "id": "mobile-390-dark",
+                    "label": "移动端表图段（深色 390×844）",
+                    "viewport": "390x844",
+                    "theme": "dark",
+                    "surface": "web",
+                    "src": "benchmarks/screenshots/eval_nvda_10q_2027q3_v005/mobile-390-dark.png",
+                    "caption": "highlights 6 列对比表误套未编译 class=\"overflow-x-auto\" 而非 data-slot=\"table-container\"，390px 下横滑保护失效，几乎全员跨行断数（$57./0B、$115./8B、$2.4/6、74.8/2%、Revenu/e、Operati/ng），触发 VV3"
+                  }
+                ],
+                "negativeFeedback": [
+                  {
+                    "priority": 1,
+                    "rootCause": "VRC-3",
+                    "targetSubItems": [
+                      "VS1.2",
+                      "VS2.2",
+                      "VS3.2"
+                    ],
+                    "suggestion": "在 verify() 与 browser-probe 增加 DOM 契约校验：所有 <table> 必须包裹在 <div data-slot=\"table-container\"> 且禁止未编译 class=\"overflow-x-auto\"；[data-slot=\"accordion\"] 子项必须使用 data-slot=\"accordion-item/trigger/content\" 且 trigger 为 <button>；同时在 frame.css 对 [data-slot=\"table-container\"] td 加 white-space: nowrap（首列除外）。",
+                    "targetFiles": [
+                      "web/preview/artifact-frame/frame.css",
+                      "src/agents/company/earnings/pi-pipeline.ts",
+                      "src/foundation/visual-qa/browser-probe.ts"
+                    ]
+                  },
+                  {
+                    "priority": 2,
+                    "rootCause": "VRC-1",
+                    "targetSubItems": [
+                      "VS1.1",
+                      "VS4.1",
+                      "VS5.1"
+                    ],
+                    "suggestion": "修复 probeInlineArtifact 截图时未随 block.y 滚动导致所有区块截图均重复拍摄页面首屏的 Bug，并在 buildInlinePreviewDocument 完整内联 tokens.css 与 frame.css，使运行时视觉预览与真实读者终端完全一致。",
+                    "targetFiles": [
+                      "src/foundation/visual-qa/browser-probe.ts"
+                    ]
+                  },
+                  {
+                    "priority": 3,
+                    "rootCause": "VRC-2",
+                    "targetSubItems": [
+                      "VS3.1",
+                      "VS4.2"
+                    ],
+                    "suggestion": "在 lens/render.ts 去重与图内标题相同的 <figcaption>、统一折线图数据标签小数位数，并以虚线区隔历史实绩与 Q4 指引段；同步补齐 zh-CN 译本渲染。",
+                    "targetFiles": [
+                      "src/foundation/publishing/lens/render.ts"
+                    ]
+                  }
+                ],
+                "pairwiseVsPrev": {
+                  "outcome": "TIE",
+                  "summary": "与 v004 同受视觉红线封顶（59 C）：v005 首屏驾驶舱与两张 SVG 图表大幅胜出 v004，但同样因 390px 移动端 6 列对比表未包 table-container 致全员跨行断数（VV3），且新增 overlooked 5 项 accordion 误用 class 导致交互与样式双失效（VV2），其根因是 preview() 截图复用首屏且未加载 frame.css 造成续跑视觉审查失明。"
+                }
               }
             }
           ]

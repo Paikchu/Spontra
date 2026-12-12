@@ -5,7 +5,7 @@ import { readFindingFundamentals, type FindingData } from "../../../../lib/findi
 import { peerQuartersFrom, readPeersPublication } from "../peers-runtime.ts";
 import { requireDb } from "../../../../core.ts";
 import { scopeTickers } from "../../../../pipeline/router.ts";
-import { readLinks } from "../classification";
+import { readLinks } from "../classification/index.ts";
 import { readMapDerived } from "../../../../foundation/financials/data/derived.ts";
 import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
 import { getSecFundamentals } from "../../../../foundation/financials/fundamentals/sec-fundamentals.ts";

@@ -1,5 +1,5 @@
 import { runMaterialPilotChunk, type MaterialPilotChunk } from "../../foundation/filing-material/pilot.ts";
-import { prepareFilingMaterial } from "../../foundation/filing-material";
+import { prepareFilingMaterial } from "../../foundation/filing-material/index.ts";
 import type { MaterialFiling } from "../../foundation/filing-material/contract.ts";
 import { executePublicResearchRun, type PublicResearchRunSpec } from "../../agents/market/shared/index.ts";
 import { MACRO_RESEARCH_STRATEGY } from "../../agents/market/macro/index.ts";

@@ -16,9 +16,10 @@ export {
 export { runStaticArtifactAudit } from "./static-check.ts";
 export {
   buildMeasureScript,
+  computeInlineBlockClips,
+  probeInlineArtifact,
   probeRenderedArtifact,
   qaErrorMessage,
   type ProbePass,
   type ProbeResult,
 } from "./browser-probe.ts";
-export { reviewRendering, visualPasses, visualReviewSchema } from "./judge.ts";

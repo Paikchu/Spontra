@@ -8,7 +8,7 @@ import { issueKey, type ComposerState, type TrackedIssue } from "../publishing/a
  * and structural anti-patterns before spinning up a browser.
  */
 export function runStaticArtifactAudit(
-  state: Pick<ComposerState, "blocks" | "charts" | "diagrams" | "sources">,
+  state: Pick<ComposerState, "blocks" | "charts" | "diagrams" | "sources"> & Partial<Pick<ComposerState, "dataProvenance">>,
 ): TrackedIssue[] {
   const issues: TrackedIssue[] = [];
   const seen = new Set<string>();
@@ -38,12 +38,19 @@ export function runStaticArtifactAudit(
     }
   }
 
+  const computedRefs = new Set(
+    Object.entries(state.dataProvenance ?? {})
+      .filter(([, entry]) => entry.origin === "computed")
+      .map(([ref]) => ref),
+  );
+
   for (const block of state.blocks) {
     const res = checkBlock(block.html, {
       sourceUrl: ref => (state.sources[ref] === undefined ? undefined : state.sources[ref]!.url),
       sourceLabel: ref => state.sources[ref]?.title,
       charts: chartIds,
       diagrams: diagramIds,
+      ...(computedRefs.size ? { isComputedRef: ref => computedRefs.has(ref) } : {}),
     });
     for (const err of res.errors) {
       add(block.id, "blocker", err);

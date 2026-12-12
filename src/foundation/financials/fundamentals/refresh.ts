@@ -1,5 +1,5 @@
 import { fundamentalsBehind } from "./freshness.ts";
-import { edgarListings, SecHttpError } from "../../sec-archive";
+import { edgarListings, SecHttpError } from "../../sec-archive/index.ts";
 import type { PublicBusinessFlow } from "../business-flow-contract.ts";
 import { outboxStatement } from "../../../pipeline/outbox.ts";
 import type { SecHistorySnapshot } from "./sec-history-types.ts";

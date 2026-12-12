@@ -1,7 +1,7 @@
 import type { FilingImpactPublication } from "../../../foundation/publishing/filing-impact-contract.ts";
 import { impactUnitIssue } from "../valuation/index.ts";
 import type { ArtifactStoreEnv, StoredArtifact } from "../../../foundation/publishing/artifact/store.ts";
-import type { FilingSpec, FilingWork } from "./recipe.ts";
+import type { FilingSpec, FilingWork } from "./filing-spec.ts";
 import type { MaterialSnapshot } from "../../../foundation/filing-material/contract.ts";
 import type { FilingFactRow } from "../../../foundation/filing-material/filing-content-contract.ts";
 import { materialSnapshotKey } from "../../../foundation/filing-material/store.ts";

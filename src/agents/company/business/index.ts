@@ -17,7 +17,7 @@ export {
   BUSINESS_TREE_VERSION,
   businessTreeCacheKey,
   businessTreeFingerprint,
-  treeLoader,
+  treePiLoader,
   executeBusinessTreeWorkflow,
   type BusinessTreeParams,
 } from "./tree/workflow.ts";

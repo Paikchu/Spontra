@@ -15,7 +15,7 @@ import {
 import { D1SecRepository } from "./agents/company/earnings/sec/d1.ts";
 import { cleanSecTicker, type SecFiling, type SecFilingFeed } from "./agents/company/earnings/sec/sec.ts";
 import { normalizeCompanyFacts } from "./foundation/financials/fundamentals/sec-history.ts";
-import { edgarListings, type EdgarListings } from "./foundation/sec-archive";
+import { edgarListings, type EdgarListings } from "./foundation/sec-archive/index.ts";
 import { publishSecFundamentals } from "./foundation/financials/fundamentals/refresh.ts";
 import { assertTrackedTicker, requireDb, type SecCronEnv } from "./core.ts";
 import type { FeatureDefaultsEnv } from "./foundation/policy/feature-settings.ts";
@@ -145,6 +145,10 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   PIPELINE_TASKS?: Queue<TaskMessage>;
   /** Per-user persistent financial companion Durable Object namespace (`UserAgent`). */
   USER_AGENTS?: import("./agents/user/chat/index.ts").UserAgentNamespace;
+  /** Runtime active model name set during Pi execution for downstream provider resolution. */
+  PI_ACTIVE_MODEL?: string;
+  /** Worker Loader binding for @cloudflare/computer CodemodeBackend Dynamic Workers. */
+  LOADER?: import("@cloudflare/computer").WorkspaceRuntimeLoader;
   /** Which deployment is running; task versions only ever move forward to a newer one. */
   CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
 };

@@ -1,12 +1,31 @@
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
+import {AdminPageHeader} from './admin-header';
+import './directory.css';
 import { Switch } from "@/web/shared/ui/switch";
 import { Popover, PopoverContent, PopoverTrigger } from "@/web/shared/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/web/shared/ui/tooltip";
 import { Button } from "@/web/shared/ui/button";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Warning as AlertTriangle, ArrowDown2 as ChevronDown, ArrowLeft2 as ChevronLeft, ArrowRight2 as ChevronRight, Refresh as RefreshCw, Search, SliderHorizontal as SlidersHorizontal } from "reicon-react";
-import type { BusinessMapCompanies, BusinessMapCompany, BusinessMapDirectory, DirectoryCompany } from '@/src/api/admin/types/business-map-admin';
+import {
+  AlertCircle as CircleAlert,
+  ArrowDown2 as ChevronDown,
+  ArrowLeft2 as ChevronLeft,
+  ArrowRight2 as ChevronRight,
+  Check,
+  Clock3,
+  Grid2 as Table2,
+  Minus,
+  MoreH as Ellipsis,
+  Refresh as LoaderCircle,
+  Refresh as RefreshCw,
+  RotateRight as RotateCw,
+  Search,
+  SidebarRight as Columns2,
+  SliderHorizontal as SlidersHorizontal,
+  Warning as AlertTriangle,
+  Xmark as X,
+} from "reicon-react";
+import type { BusinessMapCompanies, BusinessMapCompany, BusinessMapDirectory } from '@/src/api/admin/types/business-map-admin';
 import { FEATURES, LAYER_REQUIRES, LAYERS, type Feature, type Layer } from '@/src/foundation/policy/features-contract';
 import { layersAbove } from '@/src/foundation/policy/features-runtime';
 import { adminApi, AdminApiError } from './admin-api';
@@ -20,6 +39,7 @@ import { CompanyUsage } from './company-usage';
 import { CompanyReports } from './company-reports';
 import './business-map-companies.css';
 
+const logos = import.meta.glob<string>('./logos/*.png',{eager:true,import:'default'});
 const stages: Record<string,string> = {identify:'识别公司',waiting_issuer:'等待同公司任务',collect:'采集及核验最新财报',history:'补充季度历史',audit:'检查披露完整性',complete:'任务结束'};
 /** The financial map's preparation in order (financial-maintenance-runner.ts); waiting for the issuer comes before all of it. */
 const TASK_PHASES = ['identify','collect','history','audit'] as const;
@@ -57,7 +77,7 @@ const errors: Record<string,string> = {
 };
 const active = new Set(['queued','running','cancel_requested']);
 /** The four analysis layers: `map` as the data foundation, and three independent features above it. */
-const LAYER_LABEL: Record<Layer,string> = {map:'财务报表',filings:'财报',tree:'公司业务',valuation:'估值评估'};
+const LAYER_LABEL: Record<Layer,string> = {map:'财务报表',filings:'财报解读',tree:'公司业务',valuation:'估值评估'};
 const FEATURE_LABEL: Record<Feature,string> = LAYER_LABEL;
 const LAYER_HINT: Record<Layer,string> = {
   map:'利润、现金流、资产负债表与原始文件（其他功能的数据底座）',
@@ -188,20 +208,40 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
   const scopedCompany=companyTicker ? details.get(companyTicker) : undefined;
   const scopedLayers=scopedRow ? (scopedCompany ? displayedLayers(scopedRow.layers,scopedCompany) : scopedRow.layers) : undefined;
   const globalPaused=data?FEATURES.filter(f=>!data.generation[f]).length+(data.scheduledAnalysis?0:1):0;
-  return <section className="bm-admin" aria-label="公司">
-    {!companyTicker && <header className="ra-page-header bm-directory-toolbar shrink-0">
-      <label className="bm-admin-search"><span className="sr-only">搜索公司</span><span className="ra-search bm-admin-query"><Search size={18} strokeWidth={1.5}/><input aria-label="搜索公司" placeholder="代码或公司名" value={typed} onChange={e=>setTyped(e.target.value.toUpperCase())}/></span></label>
-      <div className="bm-admin-filter">
-        <div className="bm-admin-scope" role="group" aria-label="范围">
-          <button aria-pressed={!query&&scope==='on'} disabled={!!query} onClick={()=>{setScope('on');setPage(1);}}>已开启</button>
-          <button aria-pressed={!query&&scope==='scheduled'} disabled={!!query} onClick={()=>{setScope('scheduled');setPage(1);}}>定时分析</button>
-          <button aria-pressed={!!query||scope==='all'} disabled={!!query} onClick={()=>{setScope('all');setPage(1);}}>全部美股</button>
-        </div>
-        <GlobalControls data={data} pausedCount={globalPaused} onFeature={(f,on)=>void switchFeature(null,f,on)} onScheduled={on=>void switchScheduledAnalysis(null,on)}/>
-        <span>{directory?`${directory.total.toLocaleString('en-US')} 家`:''}</span>
-        <button className="ra-icon-button" onClick={()=>setRefresh(n=>n+1)} disabled={!!busy} aria-label="刷新"><RefreshCw size={18} strokeWidth={1.5}/></button>
+  const [selected,select]=useState<string|null>(null);
+  const [filter,setFilter]=useState('');
+  const enabledCompanies=data?.companies.filter(c=>c.dataEnabled)??[];
+  const items=rows.map(row=>{
+    const company=details.get(row.ticker);
+    const layers=company?displayedLayers(row.layers,company):row.layers;
+    const jobs=LAYERS.flatMap(layer=>{
+      const tag=layerTag(layer,company);
+      return tag?[{...tag,layer}]:[];
+    }).sort((a,b)=>Number(b.tone==='failed')-Number(a.tone==='failed'));
+    return {row,company,layers,jobs};
+  });
+  const visible=filter?items.filter(item=>item.jobs.some(j=>j.tone===filter)):items;
+  const current=selected?(visible.find(item=>item.row.ticker===selected)):undefined;
+  const index=current?visible.indexOf(current):-1;
+  const scopes=[['on','已开启',enabledCompanies.length],['scheduled','定时分析',enabledCompanies.filter(c=>c.scheduledAnalysis).length],['all','全部美股',null]] as const;
+  const globalPausedLabel=data&&!data.scheduledAnalysis?'定时分析默认关闭，单独设置的公司优先使用自己的配置':'';
+  return <section className={companyTicker?'bm-admin':'bm-admin dir'} aria-label="公司">
+    {!companyTicker&&<>
+      <AdminPageHeader title="数据与生成" className="dir-header">
+        <div className="dir-summary">{directory&&directory.pages>1&&items.some(x=>x.jobs.length>0)&&<small>本页</small>}{(['failed','queued','run'] as const).map(tone=>{
+          const n=items.flatMap(item=>item.jobs).filter(j=>j.tone===tone).length;
+          const Icon=tone==='failed'?CircleAlert:tone==='queued'?Clock3:LoaderCircle;
+          return (n||filter===tone)?<button key={tone} data-tone={tone} aria-pressed={filter===tone} title={directory&&directory.pages>1?'仅统计和筛选本页任务':'筛选任务'} onClick={()=>{setFilter(filter===tone?'':tone);select(null)}}><Icon size={15}/>{tone==='failed'?'失败':tone==='queued'?'排队中':'运行中'} {n}{filter===tone&&<X size={13}/>}</button>:null;
+        })}</div>
+        <div className="dir-global" title={globalPausedLabel}><button className="ra-icon-button" onClick={()=>setRefresh(n=>n+1)} disabled={!!busy} aria-label="刷新"><RefreshCw size={17}/></button>
+        <GlobalControls data={data} pausedCount={globalPaused} onFeature={(f,on)=>void switchFeature(null,f,on)} onScheduled={on=>void switchScheduledAnalysis(null,on)}/></div>
+      </AdminPageHeader>
+      <div className="dir-tools">
+        <div className="dir-tabs">{scopes.map(([id,label,count])=><button key={id} aria-pressed={(query?'all':scope)===id} onClick={()=>{setTyped('');setQuery('');setScope(id);setPage(1);setFilter('');select(null)}}>{label}{count!==null&&data&&<small>{count}</small>}</button>)}</div>
+        <label className="dir-find"><Search size={16}/><input type="search" aria-label="搜索公司" placeholder="搜索代码或公司名" value={typed} onChange={e=>{setTyped(e.target.value.toUpperCase());setFilter('');select(null)}}/></label>
+        <div className="dir-mode"><button aria-pressed={!current} onClick={()=>select(null)}><Table2 size={15}/>总览</button><button aria-pressed={!!current} disabled={!visible.length} onClick={()=>select(current?.row.ticker??visible.find(x=>x.jobs.some(j=>j.tone==='failed'))?.row.ticker??visible[0]!.row.ticker)}><Columns2 size={15}/><span>分栏</span><strong>详情</strong></button></div>
       </div>
-    </header>}
+    </>}
     {createPortal(<div className="bm-toasts" aria-live="polite">{notice&&<p className="bm-toast" role="status">{notice}</p>}{(error||loadError)&&<p className="bm-toast" data-tone="error" role="alert">{error||loadError}</p>}</div>,document.body)}
     {!companyTicker&&data&&!data.automaticCollection&&<p className="bm-admin-warning">自动采集已暂停</p>}
     {!companyTicker&&data&&FEATURES.some(f=>!data.generation[f])&&<p className="bm-admin-warning">{FEATURES.filter(f=>!data.generation[f]).map(f=>FEATURE_LABEL[f]).join('、')}生成已全局暂停</p>}
@@ -237,42 +277,55 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
       </div>
       {scopedCompany&&<CompanyDetails company={scopedCompany} busy={!!busy} onUnauthorized={unauthorized} onJudge={()=>void judge(scopedCompany.ticker)}/>}
     </div>}
-    {!companyTicker&&rows.length>0&&<div className="min-w-0" tabIndex={0} role="region" aria-label="公司功能管理" aria-describedby="bm-switch-guide"><Table className="bm-company-table min-w-[56rem] [&_td:last-child]:text-right [&_th:last-child]:text-right">
-      <TableHeader className="sticky top-0 z-10 bg-background"><TableRow>
-        <TableHead scope="col" className="bm-company-col">公司</TableHead>
-        {LAYERS.map(layer=>{
-          const paused=layer!=='map'&&!!data&&!data.generation[layer];
-          return <TableHead scope="col" key={layer} className="text-center">
-            <Tooltip><TooltipTrigger asChild>
-              <span className="bm-layer-head" tabIndex={0}>{LAYER_LABEL[layer]}{paused&&<i className="bm-layer-paused-dot" aria-label="全局自动生成已暂停"/>}</span>
-            </TooltipTrigger><TooltipContent>{LAYER_HINT[layer]}{paused?'（全局自动生成已暂停）':''}</TooltipContent></Tooltip>
-          </TableHead>;
+    {!companyTicker&&!!visible.length&&<div className="dir-layout" data-split={!!current}>
+      <div className="dir-list" aria-describedby="bm-switch-guide">
+        <div className="dir-grid dir-head"><span>公司</span><span>任务动态</span>{LAYERS.map(l=><span className="dir-cell" key={l} title={LAYER_HINT[l]}>{LAYER_LABEL[l]}</span>)}<span className="dir-cell">定时分析</span></div>
+        {visible.map(({row,company,layers,jobs})=>{
+          const t=row.ticker;
+          const name=company?.name||row.name;
+          const logo=logos['./logos/'+t+'.png'];
+          const preparing=!!company?.task&&active.has(company.task.status);
+          const prepare=<Button variant="outline" size="sm" disabled={!!busy||preparing} onClick={()=>void mutate(t)}>{preparing?'准备中':'重新准备财务数据'}</Button>;
+          const open=<Button variant="ghost" size="sm" onClick={()=>onOpenCompany?.(t)}>查看公司详情</Button>;
+          const schedule=company&&layers.map?<Switch checked={company.scheduledAnalysis} disabled={!!busy} aria-label={t+' 定时分析'} onCheckedChange={on=>void switchScheduledAnalysis(t,on)}/>:null;
+          const control=(l:Layer,compact=false)=><LayerSwitchControl compact={compact} ticker={t} layer={l} layers={layers} company={company} disabled={!!busy} onMap={on=>void mutate(t,on)} onFeature={(f,on)=>void switchFeature(t,f,on)}/>;
+          const tasks=jobs.map(({layer,label,tone})=>{
+            const retry=tone==='failed'&&layer!=='map'&&!layers[layer]&&layers.map&&company?.features[layer].failure;
+            const Icon=tone==='failed'?CircleAlert:tone==='queued'?Clock3:LoaderCircle;
+            return <div className="dir-job" key={layer} data-tone={tone} title={retry?retry.detail??undefined:undefined}><Icon size={14}/><span>{LAYER_LABEL[layer]}</span>{label}{retry&&(!current||current.row===row)&&<button disabled={!!busy} onClick={()=>{if(window.confirm('重新开启 '+t+' 的'+LAYER_LABEL[layer]+' 并重试？'))void switchFeature(t,layer,true)}}><RotateCw size={13}/>{current?'重新开启并重试':'重试'}</button>}</div>
+          });
+          const identity=<>{logo?<img src={logo} alt=""/>:<CompanyLogo symbol={t}/>}<b>{t}</b><small title={name}>{name}{!!row.classes.length&&' · '+row.classes.join(', ')}</small></>;
+          const pick=()=>select(t);
+          return <div key={t} className="dir-entry">
+            <div className="dir-grid dir-row" data-active={current?.row===row}>
+              <button className="dir-name" onClick={pick}>{identity}</button>
+              <div className="dir-tasks">{tasks}</div>
+              {!current&&<>{LAYERS.map(l=><div key={l} className="dir-cell">{control(l,true)}</div>)}<div className="dir-cell">{schedule}</div>
+              <Popover><PopoverTrigger asChild><button className="dir-more" aria-label={t+' 更多操作'}><Ellipsis size={18}/></button></PopoverTrigger><PopoverContent align="end" className="flex w-auto flex-col gap-2">{open}{company&&layers.map&&prepare}</PopoverContent></Popover></>}
+              <button className="dir-next" onClick={pick} aria-label={'设置 '+t}><ChevronRight size={16}/></button>
+            </div>
+            {current?.row===row&&<aside className="dir-panel">
+              <div className="dir-panel-title"><div className="dir-name">{identity}</div>
+                <button aria-label="上一家" disabled={!index} onClick={()=>select(visible[index-1]!.row.ticker)}><ChevronLeft size={17}/></button>
+                <button aria-label="下一家" disabled={index===visible.length-1} onClick={()=>select(visible[index+1]!.row.ticker)}><ChevronRight size={17}/></button>
+                <button aria-label="返回总览" onClick={()=>select(null)}><X size={18}/></button>
+              </div>
+              {tasks}
+              {LAYERS.map(l=><div className="dir-option" key={l}><div>{LAYER_LABEL[l]}<small>{LAYER_HINT[l]}</small></div>{control(l)}</div>)}
+              {schedule&&<div className="dir-option"><div>定时分析<small>当前公司{company?.scheduledAnalysis?'已开启':'已关闭'}，全局默认{data?.scheduledAnalysis?'开启':'关闭'}</small></div>{schedule}</div>}
+              <div className="dir-foot">{company&&layers.map&&prepare}{open}</div>
+            </aside>}
+          </div>;
         })}
-        <TableHead scope="col" className="text-center">定时分析</TableHead>
-        <TableHead scope="col">操作</TableHead>
-      </TableRow></TableHeader>
-      <TableBody>{rows.map(row=>{
-        const company=details.get(row.ticker);
-        const activeLayers=company?displayedLayers(row.layers,company):row.layers;
-        return <DirectoryRow
-          key={row.ticker}
-          row={row}
-          company={company}
-          layers={activeLayers}
-          busy={!!busy}
-          onMap={on=>void mutate(row.ticker,on)}
-          onFeature={(feature,on)=>void switchFeature(row.ticker,feature,on)}
-          onPrepare={()=>void mutate(row.ticker)}
-          onScheduled={on=>void switchScheduledAnalysis(row.ticker,on)}
-          onOpen={onOpenCompany?()=>onOpenCompany(row.ticker):undefined}
-        />;
-      })}</TableBody>
-    </Table></div>}
+        <div className="dir-foot">{filter?'本页 '+visible.length: '共 '+directory?.total.toLocaleString()} 家公司{!current&&<span>点击标记修改设置　✓ 已开启　− 已关闭</span>}</div>
+      </div>
+    </div>}
+    {!companyTicker&&filter&&!visible.length&&<Button variant="ghost" onClick={()=>setFilter('')}>本页暂无匹配任务，清除筛选</Button>}
     {directory&&!rows.length&&<div className="ra-empty" role="status"><Search size={18} strokeWidth={1.5} aria-hidden="true"/><h3>{companyTicker?'暂无公司数据':scope==='scheduled'&&!query?'暂无开启定时分析的公司':'无匹配公司'}</h3></div>}
     {!companyTicker&&directory&&directory.pages>1&&<nav className="bm-admin-pages" aria-label="分页">
-      <button className="ra-icon-button" aria-label="上一页" disabled={page<=1} onClick={()=>setPage(p=>p-1)}><ChevronLeft size={18} strokeWidth={1.5}/></button>
+      <button className="ra-icon-button" aria-label="上一页" disabled={page<=1} onClick={()=>{select(null);setFilter('');setPage(p=>p-1)}}><ChevronLeft size={18} strokeWidth={1.5}/></button>
       <span className="ra-mono">{directory.page} / {directory.pages}</span>
-      <button className="ra-icon-button" aria-label="下一页" disabled={page>=directory.pages} onClick={()=>setPage(p=>p+1)}><ChevronRight size={18} strokeWidth={1.5}/></button>
+      <button className="ra-icon-button" aria-label="下一页" disabled={page>=directory.pages} onClick={()=>{select(null);setFilter('');setPage(p=>p+1)}}><ChevronRight size={18} strokeWidth={1.5}/></button>
     </nav>}
   </section>;
 }
@@ -294,7 +347,7 @@ function GlobalControls({data,pausedCount,onFeature,onScheduled}:{data:BusinessM
       </div>;})}
     </div>
     <div className="bm-popover-section">
-      <div className="bm-popover-title">运行入口（全部公司）</div>
+      <div className="bm-popover-title">定时分析默认设置（公司单独设置优先）</div>
       <div className="bm-popover-row">
         <div><strong>定时分析</strong></div>
         <Switch checked={!!data?.scheduledAnalysis} aria-label="定时分析（全部公司）" onCheckedChange={() => onScheduled(!data?.scheduledAnalysis)}/>
@@ -312,7 +365,7 @@ function layerTag(layer:Layer,company?:BusinessMapCompany):{tone:'failed'|'run'|
   return null;
 }
 
-function LayerSwitchControl({id,ticker,layer,layers,company,disabled,onMap,onFeature}:{id?:string;ticker:string;layer:Layer;layers:Record<Layer,boolean>;company?:BusinessMapCompany;disabled:boolean;onMap:(on:boolean)=>void;onFeature:(feature:Feature,on:boolean)=>void}) {
+function LayerSwitchControl({compact,id,ticker,layer,layers,company,disabled,onMap,onFeature}:{compact?:boolean;id?:string;ticker:string;layer:Layer;layers:Record<Layer,boolean>;company?:BusinessMapCompany;disabled:boolean;onMap:(on:boolean)=>void;onFeature:(feature:Feature,on:boolean)=>void}) {
   const checked=layers[layer];
   const below=LAYER_REQUIRES[layer];
   const blocked=!checked&&!!below&&!layers[below];
@@ -329,7 +382,7 @@ function LayerSwitchControl({id,ticker,layer,layers,company,disabled,onMap,onFea
   return <Tooltip>
     <TooltipTrigger asChild>
       <span className="inline-flex">
-        <Switch
+        {compact?<button className="dir-mark" role="checkbox" aria-checked={checked} aria-label={ticker+' '+LAYER_LABEL[layer]} disabled={disabled||blocked} onClick={()=>layer==='map'?onMap(!checked):onFeature(layer,!checked)}>{checked?<Check size={17}/>:<Minus size={14}/>}</button>:<Switch
           id={id}
           className="bm-layer-switch"
           checked={checked}
@@ -337,57 +390,11 @@ function LayerSwitchControl({id,ticker,layer,layers,company,disabled,onMap,onFea
           data-failed={failed||undefined}
           aria-label={`${ticker} ${LAYER_LABEL[layer]}`}
           onCheckedChange={on=>layer==='map'?onMap(on):onFeature(layer,on)}
-        />
+        />}
       </span>
     </TooltipTrigger>
     <TooltipContent>{tip}</TooltipContent>
   </Tooltip>;
-}
-
-function DirectoryRow({row,company,layers,busy,onMap,onFeature,onPrepare,onScheduled,onOpen}:{row:DirectoryCompany;company?:BusinessMapCompany;layers:Record<Layer,boolean>;busy:boolean;onMap:(on:boolean)=>void;onFeature:(feature:Feature,on:boolean)=>void;onPrepare:()=>void;onScheduled:(on:boolean)=>void;onOpen?:()=>void}) {
-  const running=!!company?.task&&active.has(company.task.status);
-  const subtitle=company
-    ? (company.name&&company.name!==company.ticker?company.name:'')
-    : `${row.name}${row.classes.length?` · ${row.classes.join(' ')}`:''}`;
-  return <TableRow aria-label={company&&layers.map?`${row.ticker} 数据准备`:row.ticker}>
-    <TableHead scope="row" className="bm-company-col h-auto py-2 font-normal">
-      <div className="bm-admin-company-cell">
-        <CompanyLogo symbol={row.ticker}/>
-        <span className="bm-admin-name">
-          {onOpen ? <><strong className="ra-mono hidden md:inline">{row.ticker}</strong><Button variant="link" size="sm" className="ra-mono h-auto p-0 md:hidden" aria-label={`查看 ${row.ticker}`} onClick={onOpen}>{row.ticker}</Button></> : <strong className="ra-mono">{row.ticker}</strong>}
-          {subtitle&&<small>{subtitle}</small>}
-        </span>
-      </div>
-    </TableHead>
-    {LAYERS.map(layer=>{
-      const tag=layerTag(layer,company);
-      return <TableCell key={layer} className="text-center">
-        <div className="bm-layer-cell">
-          <LayerSwitchControl
-            ticker={row.ticker}
-            layer={layer}
-            layers={layers}
-            company={company}
-            disabled={busy}
-            onMap={onMap}
-            onFeature={onFeature}
-          />
-          {tag&&<span className="bm-layer-tag" data-tone={tag.tone}>{tag.label}</span>}
-        </div>
-      </TableCell>;
-    })}
-    <TableCell className="text-center">
-      {company&&layers.map
-        ? <Switch checked={company.scheduledAnalysis} disabled={busy} aria-label={`${row.ticker} 定时分析`} onCheckedChange={onScheduled}/>
-        : <span className="bm-admin-dash">—</span>}
-    </TableCell>
-    <TableCell>
-      <div className="bm-admin-actions">
-        {onOpen&&<Button variant="ghost" size="sm" className="hidden md:inline-flex" onClick={onOpen}>查看公司</Button>}
-        {company&&layers.map&&<Button variant="outline" size="sm" disabled={busy||running} onClick={onPrepare}>{running?'准备中':'重新准备'}</Button>}
-      </div>
-    </TableCell>
-  </TableRow>;
 }
 
 /** Layer switches after one moved: closing a layer closes any dependents in `layersAbove`. */

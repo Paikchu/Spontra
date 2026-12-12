@@ -14,15 +14,18 @@ Revenue quality
 - Receivables, contract assets and days outstanding; changes in payment terms.
 - Customer, channel or geographic concentration; a customer newly named or no longer named.
 - Changes to revenue recognition policy or to how a product is counted.
+- Fiscal calendar and week-count shifts (e.g., 53-week years or 14-week fourth quarters vs 13-week quarters); compute normalized per-week or 13-week sequential growth alongside headline rates and flag extra weeks before annualizing.
 
 Earnings quality
 - One-off gains and charges, and whether "one-off" items recur.
+- Unrealized or realized equity-security / fair-value marks and non-operating other income as a share of pre-tax and net income, plus GAAP vs Non-GAAP inversions (e.g., when GAAP diluted EPS exceeds Non-GAAP EPS due to excluded investment gains) and guidance comparisons.
 - Non-GAAP adjustments: items added or dropped, and changes in how one is defined.
 - What is capitalised instead of expensed, and changes in that boundary.
 - Changes in estimates: useful lives, allowances, impairment assumptions, tax valuation allowance.
 
 Cash flow quality
 - How much of operating cash flow came from working capital.
+- Customer prepayments, deposits, and deferred advances separating cash collection timing from underlying working-capital absorption (e.g., receivables and inventory expansion vs operating cash flow conversion).
 - Capital expenditure, construction in progress, and when it starts to depreciate.
 - Stock-based compensation, buybacks and net dilution.
 - Financing activity that props up the cash balance.
@@ -31,7 +34,7 @@ Balance sheet and obligations
 - Debt terms, covenants and their test dates; maturities; what was refinanced.
 - Convertible notes: settlement method, conversion triggers, dilution, hedges.
 - Goodwill and intangibles; purchase accounting still open.
-- Purchase commitments, leases and other obligations not on the balance sheet.
+- Purchase commitments, leases and other obligations not on the balance sheet, preserving contractual qualifiers (such as whether supplier agreements are cancelable, reschedulable, or subject to financing/acceptance conditions prior to firm orders).
 
 Notes and events
 - Subsequent events.
@@ -41,6 +44,7 @@ Notes and events
 
 Wording
 - Sentences added to, removed from or softened in risk factors, liquidity, going-concern and controls sections.
+- Part I Item 4 Controls and Procedures disclosures: material weaknesses in internal control over financial reporting, ineffective disclosure controls, hotline escalation gaps, or withdrawn prior internal-control and auditor conclusions.
 - Hedging that was not there before ("may", "could", "no assurance") or confidence that was removed.
 
 Management against results

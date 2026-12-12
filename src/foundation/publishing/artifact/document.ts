@@ -1,6 +1,5 @@
 import type { ArtifactResearchContext, DataProvenanceEntry } from "../artifact-contract.ts";
 import { ARTIFACT_SCHEMA, ARTIFACT_SLOTS, type ArtifactBlock, type ArtifactChart, type ArtifactDiagram, type ArtifactDocument, type ArtifactIssue, type ArtifactKind } from "../artifact-contract.ts";
-import type { ArtifactStudioState } from "../../artifact-studio/types.ts";
 import { nodeText, parseHtml, serializeHtml, type HtmlNode } from "../artifact-runtime/html.ts";
 
 /** A problem held against a block until it is fixed, contested or settled by the harness. */
@@ -18,7 +17,6 @@ export type ComposerState = {
   blocks: ArtifactBlock[];
   charts: Record<string, ArtifactChart>;
   diagrams?: Record<string, ArtifactDiagram>;
-  studio?: ArtifactStudioState;
   sources: Record<string, { title: string; url: string | null; kind: "sec" | "web" | "data" }>;
   dataProvenance?: Record<string, DataProvenanceEntry>;
   /** Open issues by block. */
@@ -70,7 +68,13 @@ export function documentHtml(doc: Pick<ArtifactDocument, "kind" | "ticker" | "su
   const blocks = doc.blocks.map(block => {
     let html = block.html.replace(/<figure data-chart="([^"]+)"([^>]*)><\/figure>/g, (_m, id: string, rest: string) => {
       const chart = charts.get(id);
-      return chart ? `<figure data-chart="${esc(id)}"${rest}>${chart.svg}${chart.title ? `<figcaption>${esc(chart.title)}</figcaption>` : ""}</figure>` : "";
+      if (!chart) return "";
+      const hasEmbeddedTitle = Boolean(
+        chart.title
+        && chart.svg.includes('class="title"')
+        && (chart.compiled?.title?.trim().toLowerCase() === chart.title.trim().toLowerCase() || chart.svg.includes(`>${esc(chart.title)}</text>`)),
+      );
+      return `<figure data-chart="${esc(id)}"${rest}>${chart.svg}${chart.title && !hasEmbeddedTitle ? `<figcaption>${esc(chart.title)}</figcaption>` : ""}</figure>`;
     });
     html = html.replace(/<figure data-diagram="([^"]+)"([^>]*)><\/figure>/g, (_m, id: string, rest: string) => {
       const diagram = diagrams.get(id);

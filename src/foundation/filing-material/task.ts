@@ -1,5 +1,5 @@
 import type { TaskImplementation, TaskOutcome } from "../../pipeline/tasks.ts";
-import { listFilingMaterials, prepareFilingMaterial } from "./";
+import { listFilingMaterials, prepareFilingMaterial } from "./index.ts";
 import { MATERIAL_PREPARATION_VERSION, isPilotMaterial } from "./store.ts";
 
 export const MATERIAL_TASKS = {

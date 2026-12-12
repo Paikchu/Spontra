@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { publicResearchDraftSchema, sourceSnapshotSchema } from "./schema.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
-import type { StoredPiSession } from "../../../ai/pi/host.ts";
+import type { EndedPiSession } from "../../../ai/pi/runtime.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 
-export const publicResearchStageSchema = z.enum(["research-demand", "research-financing", "synthesis", "review", "repair", "review-repair"]);
+export const publicResearchStageSchema = z.enum(["research-demand", "research-financing", "synthesis", "review", "repair", "review-repair", "single"]);
 export type PublicResearchStage = z.infer<typeof publicResearchStageSchema>;
 const notesSchema = z.object({ conclusions: z.array(z.string()), gaps: z.array(z.string()), sources: z.array(sourceSnapshotSchema) });
 const reviewSchema = z.object({ approved: z.boolean(), claimChecks: z.array(z.object({ claimId: z.string(), supported: z.boolean(), notes: z.string() })), issues: z.array(z.string()) });
@@ -69,7 +69,7 @@ export async function readPublicResearchCheckpoint(env: Pick<AnalysisEnv, "SEC_F
 
 /** A stopped legacy run is read through its storage-only RPC, never status()/report() recovery. */
 export async function readStoppedPublicResearchCheckpoint(env: Pick<AnalysisEnv, "SEC_FILINGS">, run: Identity, stage: PublicResearchStage,
-  runner: { readPublicResearchSession(id: string, stage: string): Promise<{ runId: string; status: "terminated"; session: StoredPiSession } | null> }) {
+  runner: { readPublicResearchSession(id: string, stage: string): Promise<{ runId: string; status: "terminated"; session: EndedPiSession } | null> }) {
   const archived = await readPublicResearchCheckpoint(env, run, stage);
   // The RPC checks the runner is terminated and has no active sessions even when an archive exists.
   const stored = await runner.readPublicResearchSession(run.runId, stage);

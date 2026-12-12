@@ -11,8 +11,11 @@
   "placement": { "mode": "smart" },
   // Stylesheets are bundled as text: analysis artifacts are compiled with the site's Tailwind theme (src/foundation/publishing/artifact/theme.ts).
   "rules": [{ "type": "Text", "globs": ["src/**/*.css", "**/pdfjs-source.txt"], "fallthrough": true }],
-  "compatibility_date": "2026-08-26",
+  "compatibility_date": "2026-12-08",
   "compatibility_flags": ["nodejs_compat"],
+  "worker_loaders": [
+    { "binding": "LOADER" }
+  ],
   "limits": { "cpu_ms": 300000 },
   "secrets": { "required": ["DEEPSEEK_API_KEY"] },
   "vars": {
