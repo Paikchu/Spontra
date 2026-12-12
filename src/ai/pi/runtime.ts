@@ -42,6 +42,7 @@ import {
   type GuardrailStats,
 } from "./guardrails.ts";
 import { buildPromptContext, projectPiEntriesToTraceSteps, type PiSessionTrace } from "./trace-export.ts";
+import { packState, unpackState } from "./state.ts";
 import { currentPiTracer, emitTurnSpans, PiTurnTraces, type TurnTrace } from "./tracing.ts";
 import { within } from "./within.ts";
 
@@ -593,7 +594,7 @@ export class PiRuntime {
         loaded.strictBudget ? 1 : 0,
         JSON.stringify(spec ?? null),
         Date.now(),
-        JSON.stringify(outcome),
+        packState(outcome),
       );
       return { operationId: options.operationId, session: "", refused: "capped" };
     }
@@ -789,17 +790,17 @@ export class PiRuntime {
   async poll<O>(operationId: string): Promise<PiRuntimeOutcome<O> | null> {
     const row = this.rowByOp(operationId);
     if (!row) return null;
-    if (row.outcome) return JSON.parse(row.outcome) as PiRuntimeOutcome<O>;
+    if (row.outcome) return unpackState<PiRuntimeOutcome<O>>(row.outcome);
     const activeOp = this.activeOpIdOf(row);
     return within(POLL_WAIT_MS, async (signal) => {
       const pending = await this.harness.pending({ session: row.session_id }).catch(() => []);
       if (pending.some((p) => p.operationId === activeOp)) return null;
       const result = await this.harness.sessions.get(row.session_id).wait(activeOp, signal).catch(() => null);
       const updated = this.rowByOp(operationId);
-      if (updated?.outcome) return JSON.parse(updated.outcome) as PiRuntimeOutcome<O>;
+      if (updated?.outcome) return unpackState<PiRuntimeOutcome<O>>(updated.outcome);
       await this.finalizeRun(row, result?.status === "done" ? "done" : "unanswered", result?.reason);
       const settled = this.rowByOp(operationId);
-      return settled?.outcome ? (JSON.parse(settled.outcome) as PiRuntimeOutcome<O>) : null;
+      return settled?.outcome ? unpackState<PiRuntimeOutcome<O>>(settled.outcome) : null;
     });
   }
 
@@ -925,7 +926,7 @@ export class PiRuntime {
       this.db().exec(
         "UPDATE pi_runtime_runs SET status = ?, outcome = ? WHERE operation_id = ?",
         finalized.ok ? "done" : "failed",
-        JSON.stringify(outcome),
+        packState(outcome),
         latest.operation_id,
       );
       this.options.onSettled?.(latest.operation_id);
@@ -996,16 +997,19 @@ export class PiRuntime {
     return this.db()
       .exec<RunRow>("SELECT * FROM pi_runtime_runs ORDER BY started_at")
       .toArray()
-      .map((row) => ({
-        operationId: row.operation_id,
-        kind: row.kind,
-        turns: row.outcome ? (JSON.parse(row.outcome) as PiRuntimeOutcome).turns : 0,
-        spent: row.outcome ? (JSON.parse(row.outcome) as PiRuntimeOutcome).spent : 0,
-        active: row.status === "running",
-        capped: Boolean(row.capped),
-        lastRound: false,
-        trail: [] as Array<{ turn: number; observation?: string; thought?: string }>,
-      }));
+      .map((row) => {
+        const parsed = row.outcome ? unpackState<PiRuntimeOutcome>(row.outcome) : null;
+        return {
+          operationId: row.operation_id,
+          kind: row.kind,
+          turns: parsed?.turns ?? 0,
+          spent: parsed?.spent ?? 0,
+          active: row.status === "running",
+          capped: Boolean(row.capped),
+          lastRound: false,
+          trail: [] as Array<{ turn: number; observation?: string; thought?: string }>,
+        };
+      });
   }
 
   async usageReport() {
@@ -1042,7 +1046,7 @@ export class PiRuntime {
       .exec<RunRow>("SELECT * FROM pi_runtime_runs WHERE operation_id = ? AND status != 'running'", operationId)
       .toArray()[0];
     if (!row) return null;
-    const parsed = row.outcome ? (JSON.parse(row.outcome) as PiRuntimeOutcome) : null;
+    const parsed = row.outcome ? unpackState<PiRuntimeOutcome>(row.outcome) : null;
     return {
       operationId: row.operation_id,
       kind: row.kind,
@@ -1065,7 +1069,7 @@ export class PiRuntime {
         .exec<RunRow>("SELECT * FROM pi_runtime_runs ORDER BY started_at")
         .toArray()
         .map((row) => {
-          const parsed = row.outcome ? (JSON.parse(row.outcome) as PiRuntimeOutcome) : null;
+          const parsed = row.outcome ? unpackState<PiRuntimeOutcome>(row.outcome) : null;
           return {
             operationId: row.operation_id,
             kind: row.kind,

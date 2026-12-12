@@ -50,6 +50,7 @@ export type ValuationSpec = {
 };
 
 const REVIEW_ISSUES_PATH = `${WORKSPACE_REVIEW}/issues.json`;
+const REGISTERED_EVIDENCE_PATH = `${WORKSPACE_REVIEW}/registered-evidence.json`;
 const PUBLIC_VALUATION_VERSION = "valuation.pi.v1";
 
 const dimensionOutputSchema = z.object({
@@ -312,6 +313,35 @@ function cloneValuationState(base: ValuationState): ValuationState {
   };
 }
 
+async function hydrateRegisteredEvidence(
+  fs: ComputerWorkspaceLike["fs"],
+  target: ValuationState,
+): Promise<void> {
+  const raw = await readWorkspaceTextOptional(fs, REGISTERED_EVIDENCE_PATH);
+  if (!raw) return;
+  try {
+    const list = JSON.parse(raw) as ValuationEvidence[];
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      if (item?.evidenceId && !target.evidence.has(item.evidenceId)) {
+        target.evidence.set(item.evidenceId, item);
+      }
+    }
+  } catch {
+    // Ignore unreadable cache; pre-registered and out/new-evidence.json still apply.
+  }
+}
+
+async function persistRegisteredEvidence(
+  fs: ComputerWorkspaceLike["fs"],
+  state: ValuationState,
+): Promise<void> {
+  await hydrateRegisteredEvidence(fs, state);
+  await writeWorkspaceFile(fs, REGISTERED_EVIDENCE_PATH, JSON.stringify([...state.evidence.values()], null, 2)).catch(
+    () => undefined,
+  );
+}
+
 async function persistValuationIssues(workspace: ComputerWorkspaceLike, errors: string[]): Promise<ValuationVerifyResult> {
   await writeWorkspaceFile(
     workspace.fs,
@@ -329,6 +359,7 @@ export async function verifyValuationDeliverables(
   baseState: ValuationState,
 ): Promise<ValuationVerifyResult> {
   const next = cloneValuationState(baseState);
+  await hydrateRegisteredEvidence(workspace.fs, next);
   const errors: string[] = [];
 
   // 1. Optional new-evidence.json
@@ -751,10 +782,19 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
             webState,
           );
 
+      let persistChain: Promise<void> = Promise.resolve();
+      const persistEvidence = () => {
+        persistChain = persistChain
+          .then(() => persistRegisteredEvidence(workspace.fs, start))
+          .catch(() => undefined);
+        return persistChain;
+      };
+
       return {
         web: webMod,
         valuation: {
           calculate: async (args) => {
+            await hydrateRegisteredEvidence(workspace.fs, start);
             const payload = args[0];
             const res = await evaluateValuationArgs(start, payload);
             if (!res.ok) return { ok: false, errors: res.errors };
@@ -802,6 +842,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
                 );
                 results.push({ evidenceId: eid, anchor: m.anchor, title: m.title, text: passage.text });
               }
+              if (results.length) await persistEvidence();
               return { ok: true, hits: results };
             }
             const page = await readFilingMarkdown(env, snapshot, { cursor: input.cursor, maxChars: 12_000 });
@@ -820,6 +861,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
               "sec",
               snapshot.filing.filedAt,
             );
+            await persistEvidence();
             return { ok: true, evidenceId: eid, text: page.text, nextCursor: page.nextCursor };
           },
           readTranscript: async (args) => {
@@ -859,6 +901,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
               "sec",
               meta.filedAt,
             );
+            await persistEvidence();
             return { ok: true, evidenceId, title: meta.title, text: excerpt };
           },
           readBusinessGuide: async (args) => {
@@ -882,6 +925,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
                 "web",
                 guide.periodEnd,
               );
+              await persistEvidence();
               return { ok: true, evidenceId, businesses: guide.businesses, text: summaryText };
             }
             const entry =
@@ -910,6 +954,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
               "web",
               guide.periodEnd,
             );
+            await persistEvidence();
             return { ok: true, evidenceId, text };
           },
         },
@@ -930,6 +975,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
       };
     },
     finalize: async ({ workspace }) => {
+      await hydrateRegisteredEvidence(workspace.fs, start);
       const verified = await verifyValuationDeliverables(workspace, start);
       const finalState = verified.ok && verified.state ? verified.state : start;
       return {
