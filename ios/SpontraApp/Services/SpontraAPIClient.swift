@@ -29,7 +29,6 @@ actor SpontraAPIClient {
     #else
     private let baseURL = "https://businessview.info"
     #endif
-    private let readSchema = "artifact-i18n-v3-merged"
     private let locale = "zh-CN"
 
     private let session: URLSession
@@ -49,55 +48,37 @@ actor SpontraAPIClient {
         try await requestConditional("/api/business/v1/home?lang=\(locale)", ifNoneMatch: ifNoneMatch)
     }
 
-    func fetchResearchList(ifNoneMatch: String? = nil) async throws -> ConditionalFetchResult<PublicResearchListResponse> {
-        try await requestConditional("/api/business/v1/research", ifNoneMatch: ifNoneMatch)
+    func fetchResearchList() async throws -> (value: PublicResearchListResponse, data: Data) {
+        try await request("/api/business/v1/research")
     }
 
-    func fetchMacroStage(ifNoneMatch: String? = nil) async throws -> ConditionalFetchResult<MacroStageResponseDTO> {
-        try await requestConditional("/api/business/v1/macro/stage?lang=\(locale)", ifNoneMatch: ifNoneMatch)
+    func fetchMacroStage() async throws -> (value: MacroStageResponseDTO, data: Data) {
+        try await request("/api/business/v1/macro/stage?lang=\(locale)")
     }
 
     func fetchMacroSeries(
         seriesId: String,
-        range: MacroSeriesRange = .m3,
-        ifNoneMatch: String? = nil
-    ) async throws -> ConditionalFetchResult<MacroSeriesDetailResponseDTO> {
+        range: MacroSeriesRange = .m3
+    ) async throws -> (value: MacroSeriesDetailResponseDTO, data: Data) {
         let encodedId = seriesId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? seriesId
-        return try await requestConditional(
-            "/api/business/v1/macro/series/\(encodedId)?range=\(range.rawValue)",
-            ifNoneMatch: ifNoneMatch
-        )
-    }
-
-    func fetchMacroValuationPack(ifNoneMatch: String? = nil) async throws -> ConditionalFetchResult<MacroValuationPackDTO> {
-        try await requestConditional("/api/business/v1/macro/valuation-pack", ifNoneMatch: ifNoneMatch)
+        return try await request("/api/business/v1/macro/series/\(encodedId)?range=\(range.rawValue)")
     }
 
     func fetchResearchDetail(
         reportId: String,
-        version: String?,
-        ifNoneMatch: String? = nil
-    ) async throws -> ConditionalFetchResult<PublicResearchDetailResponse> {
+        version: String?
+    ) async throws -> (value: PublicResearchDetailResponse, data: Data) {
         let encodedId = reportId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? reportId
         var path = "/api/business/v1/research/\(encodedId)"
         if let version, !version.isEmpty {
             path += "?version=\(version)"
         }
-        return try await requestConditional(path, ifNoneMatch: ifNoneMatch)
+        return try await request(path)
     }
 
     func fetchRevisions(ticker: String) async throws -> CompanyRevisionsResponse {
         let encoded = ticker.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ticker
-        let result: ConditionalFetchResult<CompanyRevisionsResponse> = try await requestConditional(
-            "/api/business/v1/companies/\(encoded)/revision",
-            ifNoneMatch: nil
-        )
-        switch result {
-        case .modified(let value, _, _):
-            return value
-        case .notModified:
-            throw SpontraAPIError.httpStatus(304)
-        }
+        return try await request("/api/business/v1/companies/\(encoded)/revision").value
     }
 
     func fetchValuation(
@@ -112,12 +93,9 @@ actor SpontraAPIClient {
         )
     }
 
-    func fetchMarketDaily(
-        ticker: String,
-        ifNoneMatch: String? = nil
-    ) async throws -> ConditionalFetchResult<LiveMarketDailyDTO> {
+    func fetchMarketDaily(ticker: String) async throws -> (value: LiveMarketDailyDTO, data: Data) {
         let encoded = ticker.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ticker
-        return try await requestConditional("/api/business/v1/companies/\(encoded)/market-daily", ifNoneMatch: ifNoneMatch)
+        return try await request("/api/business/v1/companies/\(encoded)/market-daily")
     }
 
     func businessDirectory(ticker: String) async throws -> BusinessDirectory {
@@ -125,7 +103,8 @@ actor SpontraAPIClient {
         let cached = diskCache.load(BusinessDirectory.self, forKey: key)
         do {
             let result: ConditionalFetchResult<BusinessDirectory> = try await requestConditional(
-                companyPath(ticker, resource: "/business-map"), ifNoneMatch: cached?.meta.etag
+                companyPath(ticker, resource: "/business-map", includeLang: false),
+                ifNoneMatch: cached?.meta.etag
             )
             switch result {
             case .modified(let directory, let data, let etag):
@@ -149,21 +128,44 @@ actor SpontraAPIClient {
 
     func businessDocument(ticker: String, publication: String, documentId: String) async throws -> BusinessGuideDocument {
         let key = "business_map_\(ticker)_\(documentId)"
-        if let cached = diskCache.load(BusinessGuideDocument.self, forKey: key) { return cached.value }
-        return try await fetchCachedCompanyResource(
-            ticker: ticker,
-            resource: "/business-map/\(publication)/\(documentId)",
-            cacheKey: key
+        if let cached = diskCache.load(BusinessGuideDocument.self, forKey: key) {
+            return cached.value
+        }
+        let (document, data): (BusinessGuideDocument, Data) = try await request(
+            companyPath(ticker, resource: "/business-map/\(publication)/\(documentId)", includeLang: false)
         )
+        diskCache.saveRaw(data, forKey: key)
+        return document
     }
 
     func fetchBusinessMap(ticker: String) async throws -> CompanyBusinessMap? {
-        let publication: BusinessMapPublication = try await fetchCachedCompanyResource(
-            ticker: ticker,
-            resource: "",
-            cacheKey: "company_\(ticker)_publication"
-        )
-        return publication.businessMap
+        let cacheKey = "company_\(ticker)_publication"
+        let cached = diskCache.load(BusinessMapPublication.self, forKey: cacheKey)
+        if let cached, Date().timeIntervalSince(cached.meta.savedAt) < 300 {
+            return cached.value.businessMap
+        }
+        do {
+            let result: ConditionalFetchResult<BusinessMapPublication> = try await requestConditional(
+                companyPath(ticker, resource: ""),
+                ifNoneMatch: cached?.meta.etag
+            )
+            switch result {
+            case .modified(let publication, let data, let etag):
+                diskCache.saveRaw(data, forKey: cacheKey, etag: etag)
+                return publication.businessMap
+            case .notModified(let etag):
+                diskCache.touch(forKey: cacheKey, etag: etag)
+                if let cached {
+                    return cached.value.businessMap
+                }
+                throw SpontraAPIError.httpStatus(304)
+            }
+        } catch {
+            if let cached {
+                return cached.value.businessMap
+            }
+            throw error
+        }
     }
 
     func fetchFilings(
@@ -204,81 +206,31 @@ actor SpontraAPIClient {
         )
     }
 
-    func fetchCompanyFlow(ticker: String) async throws -> CompanyFlowAPIResponse {
-        try await fetchCachedCompanyResource(
-            ticker: ticker,
-            resource: "",
-            cacheKey: "company_\(ticker)_publication"
-        )
-    }
-
-    func fetchCapitalStructure(ticker: String) async throws -> CapitalAPIResponse {
-        try await fetchCachedCompanyResource(
-            ticker: ticker,
-            resource: "/capital",
-            cacheKey: "company_\(ticker)_capital"
-        )
-    }
-
-    /// Disk-backed conditional GET for company views (`businessMap`, `companyFlow`, `capital`).
-    /// Reuses fresh local disk copy within 5 minutes and validates via `If-None-Match` afterwards.
-    private func fetchCachedCompanyResource<T: Decodable>(
-        ticker: String,
-        resource: String,
-        cacheKey: String
-    ) async throws -> T {
-        let cached = diskCache.load(T.self, forKey: cacheKey)
-        if let cached, Date().timeIntervalSince(cached.meta.savedAt) < 300 {
-            return cached.value
-        }
-
-        do {
-            let result: ConditionalFetchResult<T> = try await requestConditional(
-                companyPath(ticker, resource: resource),
-                ifNoneMatch: cached?.meta.etag
-            )
-            switch result {
-            case .modified(let value, let data, let etag):
-                diskCache.saveRaw(data, forKey: cacheKey, etag: etag)
-                return value
-            case .notModified(let etag):
-                diskCache.touch(forKey: cacheKey, etag: etag)
-                if let cached {
-                    return cached.value
-                }
-                throw SpontraAPIError.httpStatus(304)
-            }
-        } catch {
-            if let cached {
-                return cached.value
-            }
-            throw error
-        }
-    }
-
     private func companyPath(
         _ ticker: String,
         resource: String,
         rev: String? = nil,
-        cfg: String? = nil
+        cfg: String? = nil,
+        includeLang: Bool = true
     ) -> String {
         let encoded = ticker.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ticker
-        var query = "schema=\(readSchema)&lang=\(locale)"
+        var queryItems: [String] = []
+        if includeLang {
+            queryItems.append("lang=\(locale)")
+        }
         if let rev, !rev.isEmpty,
            let encodedRev = rev.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            query += "&rev=\(encodedRev)"
+            queryItems.append("rev=\(encodedRev)")
         }
         if let cfg, !cfg.isEmpty,
            let encodedCfg = cfg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            query += "&cfg=\(encodedCfg)"
+            queryItems.append("cfg=\(encodedCfg)")
         }
-        return "/api/business/v1/companies/\(encoded)\(resource)?\(query)"
+        let base = "/api/business/v1/companies/\(encoded)\(resource)"
+        return queryItems.isEmpty ? base : "\(base)?\(queryItems.joined(separator: "&"))"
     }
 
-    private func requestConditional<T: Decodable>(
-        _ path: String,
-        ifNoneMatch: String?
-    ) async throws -> ConditionalFetchResult<T> {
+    private func buildRequest(_ path: String, ifNoneMatch: String? = nil) throws -> URLRequest {
         guard let url = URL(string: baseURL + path) else {
             throw SpontraAPIError.invalidURL
         }
@@ -288,7 +240,30 @@ actor SpontraAPIClient {
         if let ifNoneMatch, !ifNoneMatch.isEmpty {
             req.setValue(ifNoneMatch, forHTTPHeaderField: "If-None-Match")
         }
+        return req
+    }
 
+    private func request<T: Decodable>(_ path: String) async throws -> (value: T, data: Data) {
+        let req = try buildRequest(path)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw SpontraAPIError.httpStatus(0)
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw SpontraAPIError.httpStatus(http.statusCode)
+        }
+        do {
+            return (try decoder.decode(T.self, from: data), data)
+        } catch {
+            throw SpontraAPIError.decodingFailed(error.localizedDescription)
+        }
+    }
+
+    private func requestConditional<T: Decodable>(
+        _ path: String,
+        ifNoneMatch: String?
+    ) async throws -> ConditionalFetchResult<T> {
+        let req = try buildRequest(path, ifNoneMatch: ifNoneMatch)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
             throw SpontraAPIError.httpStatus(0)

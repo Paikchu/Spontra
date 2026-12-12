@@ -13,22 +13,18 @@ struct CompanyStreamStageView: View {
     @State private var initialSheetDetail: FilingDetailAPIResponse?
     @State private var isLongReportSheet = false
     @State private var sheetDetent: PresentationDetent = .medium
+    #if DEBUG
+    @State private var hasHandledLaunchArticle = false
+    #endif
 
     private var sheetDetents: Set<PresentationDetent> {
         isLongReportSheet ? [Self.longReportDetent, .large] : [.medium, .large]
     }
 
-    private func adaptiveRow<Content: View>(spacing: CGFloat, @ViewBuilder content: () -> Content) -> some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: spacing))
-        return layout { content() }
-    }
-
     var body: some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 14) {
-                adaptiveRow(spacing: 8) {
+                AdaptiveRow(spacing: 8) {
                     ForEach(StreamFilterCategory.allCases) { category in
                         let isOn = enabledCategories.contains(category)
                         Button {
@@ -69,9 +65,9 @@ struct CompanyStreamStageView: View {
                     case .failed:
                         CompanyFeedFailure(feed: feed)
                     case .loading, nil:
-                        if !store.hasCachedData(feed) { loadingRow("正在加载\(feed.rawValue)…") }
+                        if !store.hasCachedData(feed) { StageLoadingRow("正在加载\(feed.rawValue)…") }
                     case .ready:
-                        if !store.hasCachedData(feed) { emptyRow("暂无已发布的\(feed.rawValue)") }
+                        if !store.hasCachedData(feed) { StageEmptyRow("暂无已发布的\(feed.rawValue)") }
                     }
                 }
                 if !store.currentStreamBlocks.isEmpty {
@@ -179,20 +175,26 @@ struct CompanyStreamStageView: View {
         }
         let isLong = cachedDetail?.isLongReport ?? item.expectsLongReport
         isLongReportSheet = isLong
+        #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-expandArticle") {
             sheetDetent = .large
         } else {
             sheetDetent = isLong ? Self.longReportDetent : .medium
         }
+        #else
+        sheetDetent = isLong ? Self.longReportDetent : .medium
+        #endif
         selectedItem = item
     }
 
     private func applyResolvedLongReport(_ isLong: Bool, for itemID: String) {
         guard selectedItem?.id == itemID else { return }
+        #if DEBUG
         guard !ProcessInfo.processInfo.arguments.contains("-expandArticle") else {
             isLongReportSheet = isLong
             return
         }
+        #endif
         if isLong {
             let shouldExpand = sheetDetent == .medium
             withAnimation(DesignTokens.Motion.transitionSpring) {
@@ -226,27 +228,27 @@ struct CompanyStreamStageView: View {
 
     private func openArticleIfRequested() {
         #if DEBUG
-        guard !store.hasHandledLaunchArticle,
+        guard !hasHandledLaunchArticle,
               selectedItem == nil && selectedEarningsItem == nil else { return }
         let args = ProcessInfo.processInfo.arguments
         let allItems = store.currentStreamBlocks.flatMap(\.items)
         if let idx = args.firstIndex(of: "-openAccession"), idx + 1 < args.count {
             let target = args[idx + 1]
             if let match = allItems.first(where: { $0.accessionNumber == target }) {
-                store.hasHandledLaunchArticle = true
+                hasHandledLaunchArticle = true
                 selectItem(match)
             }
             return
         }
         if args.contains("-openFirstEarnings"),
            let first = allItems.first(where: { $0.kind == .earningsReport }) {
-            store.hasHandledLaunchArticle = true
+            hasHandledLaunchArticle = true
             selectItem(first)
             return
         }
         if args.contains("-openFirstArticle"),
            let first = allItems.first(where: { $0.accessionNumber != nil }) {
-            store.hasHandledLaunchArticle = true
+            hasHandledLaunchArticle = true
             selectItem(first)
         }
         #endif
@@ -264,7 +266,7 @@ struct CompanyStreamStageView: View {
                     .padding(.top, 2)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    adaptiveRow(spacing: 6) {
+                    AdaptiveRow(spacing: 6) {
                         Text(item.title)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -348,7 +350,7 @@ struct CompanyStreamStageView: View {
     private func highlightSignalBadge(_ signal: String) -> some View {
         ZStack {
             Circle()
-                .fill(DesignTokens.Colors.highlightBadgeSurface)
+                .fill(DesignTokens.Colors.surface)
             Circle()
                 .strokeBorder(DesignTokens.Colors.highlightBadgeRing, lineWidth: 1)
 
@@ -367,7 +369,7 @@ struct CompanyStreamStageView: View {
             case "negative":
                 Image(systemName: "arrow.down")
                     .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(DesignTokens.Colors.highlightNegativeIcon)
+                    .foregroundStyle(DesignTokens.Colors.signalDownIcon)
             default:
                 Circle()
                     .fill(DesignTokens.Colors.highlightNeutralIcon)
@@ -423,45 +425,14 @@ struct CompanyStreamStageView: View {
             enabledCategories.insert(category)
         }
     }
-
-    private func loadingRow(_ text: String) -> some View {
-        HStack(spacing: 10) {
-            ProgressView().tint(DesignTokens.Colors.techCyan)
-            Text(text).font(.footnote).foregroundStyle(DesignTokens.Colors.textSecondary)
-        }
-        .padding(.vertical, 16)
-    }
-
-    private func emptyRow(_ text: String) -> some View {
-        Text(text)
-            .font(.footnote)
-            .foregroundStyle(DesignTokens.Colors.textSecondary)
-            .padding(.vertical, 16)
-    }
 }
 
 struct EarningsReportFullScreenView: View {
-    @Environment(SpontraStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @ScaledMetric(relativeTo: .body) private var articleBodySize: CGFloat = 15
 
     let ticker: String
     let item: CompanyStreamItem
-    let initialDetail: FilingDetailAPIResponse?
-
-    @State private var detail: FilingDetailAPIResponse?
-    @State private var isLoadingArticle = false
-
-    init(
-        ticker: String,
-        item: CompanyStreamItem,
-        initialDetail: FilingDetailAPIResponse? = nil
-    ) {
-        self.ticker = ticker
-        self.item = item
-        self.initialDetail = initialDetail
-        _detail = State(initialValue: initialDetail)
-    }
+    var initialDetail: FilingDetailAPIResponse? = nil
 
     var body: some View {
         NavigationStack {
@@ -469,11 +440,10 @@ struct EarningsReportFullScreenView: View {
                 DesignTokens.Colors.canvas.ignoresSafeArea()
 
                 FilingReportBodyView(
+                    ticker: ticker,
                     item: item,
-                    detail: detail,
-                    isLoadingArticle: isLoadingArticle,
+                    initialDetail: initialDetail,
                     topPadding: 14,
-                    bodyFontSize: min(max(articleBodySize, 15), 28),
                     showMetaLine: false,
                     showSources: false
                 )
@@ -481,23 +451,7 @@ struct EarningsReportFullScreenView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if #available(iOS 26.0, *) {
-                        Button(role: .close) {
-                            dismiss()
-                        }
-                        .accessibilityLabel("关闭")
-                    } else {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel("关闭")
-                    }
+                    SheetCloseButton { dismiss() }
                 }
 
                 ToolbarItem(placement: .principal) {
@@ -525,64 +479,28 @@ struct EarningsReportFullScreenView: View {
                 }
             }
         }
-        .task(id: item.id) {
-            detail = initialDetail
-            guard let accession = item.accessionNumber else {
-                isLoadingArticle = false
-                return
-            }
-            if detail == nil {
-                isLoadingArticle = true
-            }
-            let loaded = await store.loadFilingDetail(ticker: ticker, accession: accession)
-            guard !Task.isCancelled else { return }
-            if let loaded {
-                detail = loaded
-            }
-            isLoadingArticle = false
-        }
     }
 }
 
 struct CompanyStreamDetailSheet: View {
-    @Environment(SpontraStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .body) private var articleBodySize: CGFloat = 15
     let ticker: String
     let item: CompanyStreamItem
     let isExpanded: Bool
-    let initialDetail: FilingDetailAPIResponse?
-    let onLongReportResolved: (Bool) -> Void
-
-    @State private var detail: FilingDetailAPIResponse?
-    @State private var isLoadingArticle = false
-
-    init(
-        ticker: String,
-        item: CompanyStreamItem,
-        isExpanded: Bool,
-        initialDetail: FilingDetailAPIResponse? = nil,
-        onLongReportResolved: @escaping (Bool) -> Void = { _ in }
-    ) {
-        self.ticker = ticker
-        self.item = item
-        self.isExpanded = isExpanded
-        self.initialDetail = initialDetail
-        self.onLongReportResolved = onLongReportResolved
-        _detail = State(initialValue: initialDetail)
-    }
+    var initialDetail: FilingDetailAPIResponse? = nil
+    var onLongReportResolved: (Bool) -> Void = { _ in }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             DesignTokens.Colors.canvas.ignoresSafeArea()
 
             FilingReportBodyView(
+                ticker: ticker,
                 item: item,
-                detail: detail,
-                isLoadingArticle: isLoadingArticle,
+                initialDetail: initialDetail,
                 topPadding: isExpanded ? 68 : 22,
-                bodyFontSize: min(max(articleBodySize, 15), 28)
+                onLongReportResolved: onLongReportResolved
             )
 
             // 全屏详情使用关闭按钮，半屏详情使用系统拖动条。
@@ -606,6 +524,70 @@ struct CompanyStreamDetailSheet: View {
             .allowsHitTesting(isExpanded)
         }
         .animation(reduceMotion ? .easeOut(duration: 0.15) : DesignTokens.Motion.transitionSpring, value: isExpanded)
+    }
+}
+
+private struct FilingReportBodyView: View {
+    @Environment(SpontraStore.self) private var store
+    @Environment(\.colorScheme) private var colorScheme
+    @ScaledMetric(relativeTo: .body) private var articleBodySize: CGFloat = 15
+
+    let ticker: String
+    let item: CompanyStreamItem
+    let initialDetail: FilingDetailAPIResponse?
+    let topPadding: CGFloat
+    var showMetaLine: Bool = true
+    var showSources: Bool = true
+    var onLongReportResolved: ((Bool) -> Void)? = nil
+
+    @State private var detail: FilingDetailAPIResponse?
+    @State private var isLoadingArticle = false
+
+    init(
+        ticker: String,
+        item: CompanyStreamItem,
+        initialDetail: FilingDetailAPIResponse? = nil,
+        topPadding: CGFloat,
+        showMetaLine: Bool = true,
+        showSources: Bool = true,
+        onLongReportResolved: ((Bool) -> Void)? = nil
+    ) {
+        self.ticker = ticker
+        self.item = item
+        self.initialDetail = initialDetail
+        self.topPadding = topPadding
+        self.showMetaLine = showMetaLine
+        self.showSources = showSources
+        self.onLongReportResolved = onLongReportResolved
+        _detail = State(initialValue: initialDetail)
+    }
+
+    var body: some View {
+        Group {
+            if isLoadingArticle {
+                StageLoadingRow("正在加载线上文章...", axis: .vertical, verticalPadding: 0)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let artifact = detail?.artifact, let html = artifact.html, !html.isEmpty {
+                let sources = detail?.filing?.reportBundle?.sources ?? []
+                ArtifactWebView(
+                    html: html,
+                    css: artifact.css ?? "",
+                    lang: artifact.lang ?? "zh-CN",
+                    metaLine: item.metaLine,
+                    edgarUrl: detail?.filing?.edgarUrl ?? item.edgarUrl,
+                    sources: sources,
+                    reportVersionNumber: detail?.filing?.reportBundle?.version,
+                    isDark: colorScheme == .dark,
+                    topPadding: topPadding,
+                    bodyFontSize: min(max(articleBodySize, 15), 28),
+                    showMetaLine: showMetaLine,
+                    showSources: showSources
+                )
+                .ignoresSafeArea(edges: .bottom)
+            } else {
+                fallbackScrollContent
+            }
+        }
         .task(id: item.id) {
             detail = initialDetail
             guard let accession = item.accessionNumber else {
@@ -619,51 +601,9 @@ struct CompanyStreamDetailSheet: View {
             guard !Task.isCancelled else { return }
             if let loaded {
                 detail = loaded
-                onLongReportResolved(loaded.isLongReport)
+                onLongReportResolved?(loaded.isLongReport)
             }
             isLoadingArticle = false
-        }
-    }
-}
-
-private struct FilingReportBodyView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    let item: CompanyStreamItem
-    let detail: FilingDetailAPIResponse?
-    let isLoadingArticle: Bool
-    let topPadding: CGFloat
-    let bodyFontSize: CGFloat
-    var showMetaLine: Bool = true
-    var showSources: Bool = true
-
-    var body: some View {
-        if isLoadingArticle {
-            VStack(spacing: 10) {
-                ProgressView().tint(DesignTokens.Colors.techCyan)
-                Text("正在加载线上文章...")
-                    .font(.footnote)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let artifact = detail?.artifact, let html = artifact.html, !html.isEmpty {
-            let sources = detail?.filing?.reportBundle?.sources ?? []
-            ArtifactWebView(
-                html: html,
-                css: artifact.css ?? "",
-                lang: artifact.lang ?? "zh-CN",
-                metaLine: item.metaLine,
-                edgarUrl: detail?.filing?.edgarUrl ?? item.edgarUrl,
-                sources: sources,
-                reportVersionNumber: detail?.filing?.reportBundle?.version,
-                isDark: colorScheme == .dark,
-                topPadding: topPadding,
-                bodyFontSize: bodyFontSize,
-                showMetaLine: showMetaLine,
-                showSources: showSources
-            )
-            .ignoresSafeArea(edges: .bottom)
-        } else {
-            fallbackScrollContent
         }
     }
 

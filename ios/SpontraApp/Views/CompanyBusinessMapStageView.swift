@@ -104,17 +104,13 @@ private struct BusinessMapOverview: View {
                 stackedHeading
             }
             if shares.count > 1 {
-                GeometryReader { geometry in
-                    HStack(spacing: 0) {
-                        ForEach(shares.indices, id: \.self) { index in
-                            Self.palette[index % Self.palette.count]
-                                .frame(width: geometry.size.width * shares[index])
-                        }
-                    }
-                    .clipShape(Capsule())
-                }
-                .frame(height: 6)
-                .accessibilityHidden(true)
+                StackedProportionBar(
+                    segments: shares.enumerated().map { index, share in
+                        .init(id: index, share: share, color: Self.palette[index % Self.palette.count])
+                    },
+                    height: 6,
+                    spacing: 0
+                )
             }
             BusinessMapRows(nodes: map.nodes, currency: map.currency, shares: shares, palette: Self.palette)
             BusinessMapSources(sources: map.sources)
@@ -231,9 +227,6 @@ private struct BusinessMapRows: View {
 
     private func row(_ node: CompanyBusinessMap.Node, index: Int) -> some View {
         let largeText = dynamicTypeSize.isAccessibilitySize
-        let layout = largeText
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(spacing: 12))
 
         return HStack(spacing: 10) {
             if !shares.isEmpty {
@@ -242,7 +235,7 @@ private struct BusinessMapRows: View {
                     .frame(width: 7, height: 7)
                     .accessibilityHidden(true)
             }
-            layout {
+            AdaptiveRow(spacing: 12, verticalSpacing: 4, horizontalAlignment: .center) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(node.name).font(.body.weight(.semibold))
                     if let gloss = node.gloss {

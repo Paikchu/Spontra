@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 import UIKit
 
-enum WorkspaceDestination: String, CaseIterable, Identifiable {
+enum WorkspaceDestination: String, Identifiable {
     case home         // 侧边栏固定项：主页（宏观/行业动态总览与持仓风控入口）
     case portfolio    // 侧边栏固定项：持仓风控（SnapTrade Personal 只读接入）
     case macro        // 侧边栏固定项：宏观
@@ -12,44 +12,10 @@ enum WorkspaceDestination: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-enum CompanyStatement: String, CaseIterable {
-    case profit, cash, balance
-
-    var label: String {
-        switch self {
-        case .profit: "利润表"
-        case .cash: "现金流"
-        case .balance: "资产负债表"
-        }
-    }
-}
-
-enum StatementComparison: Int, CaseIterable {
-    case yearOverYear = 4
-    case quarterOverQuarter = 1
-
-    var label: String {
-        switch self {
-        case .yearOverYear: "同比"
-        case .quarterOverQuarter: "环比"
-        }
-    }
-}
-
-enum CompanySubView: CaseIterable, Identifiable, Hashable {
+enum CompanySubView: Hashable {
     case valuation  // 公司估值
     case stream     // 公司动态（财报 + 管理层动态）
     case businessMap
-
-    var id: Self { self }
-
-    var label: String {
-        switch self {
-        case .valuation: "估值"
-        case .stream: "动态"
-        case .businessMap: "业务地图"
-        }
-    }
 }
 
 struct SidebarCompanyItem: Identifiable, Hashable {
@@ -104,7 +70,7 @@ enum CompanyLookupSheet: Identifiable {
     var id: Self { self }
 }
 
-enum CompanyFeed: String, CaseIterable {
+enum CompanyFeed: String {
     case valuation = "估值"
     case filings = "财报"
     case events = "事件"
@@ -120,7 +86,6 @@ final class SpontraStore {
     // MARK: 导航与菜单浮层状态
     var activeDestination: WorkspaceDestination = .home
     var companySubView: CompanySubView = .valuation
-    var statementComparison: StatementComparison?
     var isMenuOpen: Bool = false
     var companyLookupSheet: CompanyLookupSheet?
     var colorSchemePreference: ColorSchemePreference = .system
@@ -131,7 +96,6 @@ final class SpontraStore {
     var selectedTicker: String = ""
     let account = SpontraAccount()
     var watchlistTickers: [String] { account.watchlist }
-    var legacyWatchlist: [String] = UserDefaults.standard.stringArray(forKey: "spontra.ios.watchlist.v1") ?? []
 
     // MARK: 宏观 / 行业研报与信号舞台
     var researchReports: [PublicReportSummaryDTO] = []
@@ -195,7 +159,6 @@ final class SpontraStore {
     private let portfolioEmptyRefreshTTL: TimeInterval = 15
     #if DEBUG
     var debugPortfolioDashboard: PortfolioDashboardDTO?
-    var hasHandledLaunchArticle: Bool = false
     #endif
 
     var displayPortfolioDashboard: PortfolioDashboardDTO? {
@@ -226,11 +189,8 @@ final class SpontraStore {
     private var phases: [String: [CompanyFeed: FeedPhase]] = [:]
     private var filingsByTicker: [String: [PublicFilingDigestDTO]] = [:]
     private var eventsByTicker: [String: [CompanyEventDTO]] = [:]
-    var isLoadingResearch: Bool = false
     private(set) var refreshingCompanyTickers: Set<String> = []
-    var globalError: String?
 
-    private let watchlistKey = "spontra.ios.watchlist.v1"
     private let themeKey = "spontra.ios.theme.v1"
     private let sidebarOrderKey = "spontra.ios.sidebarCompanyOrder.v1"
     private let homeCacheKey = "home_zh-CN"
@@ -252,7 +212,9 @@ final class SpontraStore {
 
     init() {
         loadLocalPreferences()
+        #if DEBUG
         applyLaunchArgumentsIfPresent()
+        #endif
         hydrateFromDisk()
         let initialTickers = selectedTicker.isEmpty ? watchlistTickers : watchlistTickers + [selectedTicker]
         if !initialTickers.isEmpty {
@@ -262,16 +224,6 @@ final class SpontraStore {
 
     var selectedCompany: HomeCompanyDTO? {
         companies.first(where: { $0.ticker == selectedTicker })
-    }
-
-    var watchlistCompanies: [HomeCompanyDTO] {
-        let map = Dictionary(uniqueKeysWithValues: companies.map { ($0.ticker, $0) })
-        return watchlistTickers.compactMap { map[$0] }
-    }
-
-    var otherCoveredCompanies: [HomeCompanyDTO] {
-        let watched = Set(watchlistTickers)
-        return companies.filter { !watched.contains($0.ticker) }
     }
 
     /// 过滤掉 ETF、期权、现金、债券、数字资产等非个股持仓，仅保留个股代码（按多账户合并后总市值降序）。
@@ -319,7 +271,6 @@ final class SpontraStore {
         let watchedOrder = watchlistTickers.map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         }
-        let watchedSet = Set(watchedOrder)
         let heldOrder = portfolioEquityTickers
         let heldSet = Set(heldOrder)
 
@@ -401,6 +352,7 @@ final class SpontraStore {
         }
     }
 
+    #if DEBUG
     private func applyLaunchArgumentsIfPresent() {
         let args = ProcessInfo.processInfo.arguments
         if let idx = args.firstIndex(of: "-tab"), idx + 1 < args.count {
@@ -447,12 +399,11 @@ final class SpontraStore {
         if args.contains("-openMenu") {
             isMenuOpen = true
         }
-        #if DEBUG
         if let idx = args.firstIndex(of: "-portfolioPreview"), idx + 1 < args.count {
             debugPortfolioDashboard = PortfolioPreviewFixtures.dashboard(named: args[idx + 1])
         }
-        #endif
     }
+    #endif
 
     func toggleWatchlist(_ ticker: String) {
         guard account.isSignedIn else {
@@ -464,17 +415,8 @@ final class SpontraStore {
             if account.error != nil, companyLookupSheet == nil {
                 companyLookupSheet = .profile
             }
-            if account.watchlist.contains(ticker) {
-                TickerIconCache.shared.prefetch(tickers: [ticker])
-            }
             if account.error == nil { DesignTokens.lightImpact() }
         }
-    }
-
-    func importLegacyWatchlist() async {
-        guard !legacyWatchlist.isEmpty, await account.importWatchlist(legacyWatchlist) else { return }
-        UserDefaults.standard.removeObject(forKey: watchlistKey)
-        legacyWatchlist = []
     }
 
     func setColorSchemePreference(_ preference: ColorSchemePreference) {
@@ -560,6 +502,18 @@ final class SpontraStore {
         }
     }
 
+    private func loadPrivateCache<T: Decodable>(_ type: T.Type, forKey key: String) -> (value: T, meta: DiskCacheMeta)? {
+        guard let cached = privateCache.load(type, forKey: key) else { return nil }
+        let cachedOwner = cached.meta.owner?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let cachedOwner, !cachedOwner.isEmpty,
+           let currentOwner = normalizedAccountOwner,
+           cachedOwner != currentOwner {
+            privateCache.remove(forKey: key)
+            return nil
+        }
+        return cached
+    }
+
     private func hydrateFromDisk() {
         if let cachedHome = diskCache.load(HomeDigestResponse.self, forKey: homeCacheKey) {
             companies = sortedCompanies(cachedHome.value.companies)
@@ -579,37 +533,21 @@ final class SpontraStore {
             privateCache.remove(forKey: Self.portfolioCacheKey)
             privateCache.remove(forKey: Self.agentStateCacheKey)
         } else {
-            if let cachedPortfolio = privateCache.load(PortfolioDashboardDTO.self, forKey: Self.portfolioCacheKey) {
-                let cachedOwner = cachedPortfolio.meta.owner?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                let currentOwner = normalizedAccountOwner
-                if let cachedOwner, !cachedOwner.isEmpty,
-                   let currentOwner, !currentOwner.isEmpty,
-                   cachedOwner != currentOwner {
-                    privateCache.remove(forKey: Self.portfolioCacheKey)
-                } else {
-                    portfolioDashboard = cachedPortfolio.value
-                    portfolioLoadedAt = cachedPortfolio.meta.savedAt
-                    portfolioETag = cachedPortfolio.meta.etag
-                    let tickers = cachedPortfolio.value.snapshot?.positions.map(\.ticker) ?? []
-                    if !tickers.isEmpty {
-                        TickerIconCache.shared.prefetch(tickers: tickers)
-                    }
+            if let cachedPortfolio = loadPrivateCache(PortfolioDashboardDTO.self, forKey: Self.portfolioCacheKey) {
+                portfolioDashboard = cachedPortfolio.value
+                portfolioLoadedAt = cachedPortfolio.meta.savedAt
+                portfolioETag = cachedPortfolio.meta.etag
+                let tickers = cachedPortfolio.value.snapshot?.positions.map(\.ticker) ?? []
+                if !tickers.isEmpty {
+                    TickerIconCache.shared.prefetch(tickers: tickers)
                 }
             }
-            if let cachedAgent = privateCache.load(UserAgentStateResponseDTO.self, forKey: Self.agentStateCacheKey) {
-                let cachedOwner = cachedAgent.meta.owner?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                let currentOwner = normalizedAccountOwner
-                if let cachedOwner, !cachedOwner.isEmpty,
-                   let currentOwner, !currentOwner.isEmpty,
-                   cachedOwner != currentOwner {
-                    privateCache.remove(forKey: Self.agentStateCacheKey)
-                } else {
-                    agentItems = cachedAgent.value.items.filter { !$0.itemId.hasPrefix("pending_") }
-                    agentBriefings = cachedAgent.value.briefings
-                    agentGuardrails = cachedAgent.value.guardrails
-                    agentLastSeq = cachedAgent.value.lastSeq
-                    agentHasPortfolioAccess = cachedAgent.value.hasPortfolioAccess
-                }
+            if let cachedAgent = loadPrivateCache(UserAgentStateResponseDTO.self, forKey: Self.agentStateCacheKey) {
+                agentItems = cachedAgent.value.items.filter { !$0.itemId.hasPrefix("pending_") }
+                agentBriefings = cachedAgent.value.briefings
+                agentGuardrails = cachedAgent.value.guardrails
+                agentLastSeq = cachedAgent.value.lastSeq
+                agentHasPortfolioAccess = cachedAgent.value.hasPortfolioAccess
             }
         }
     }
@@ -665,26 +603,19 @@ final class SpontraStore {
     func bootstrap() async {
         guard !isBootstrapping else { return }
         isBootstrapping = true
-        globalError = nil
         defer { isBootstrapping = false }
 
         let now = Date()
         let homeMeta = diskCache.meta(forKey: homeCacheKey)
-        let researchMeta = diskCache.meta(forKey: researchListCacheKey)
 
         let shouldFetchHome = companies.isEmpty
             || homeMeta == nil
             || now.timeIntervalSince(homeMeta!.savedAt) >= catalogRefreshTTL
-        let shouldFetchResearch = researchReports.isEmpty
-            || researchMeta == nil
-            || now.timeIntervalSince(researchMeta!.savedAt) >= catalogRefreshTTL
 
         async let homeTask: ConditionalFetchResult<HomeDigestResponse>? = shouldFetchHome
             ? (try await api.fetchHomeDigest(ifNoneMatch: homeMeta?.etag))
             : nil
-        async let researchTask: ConditionalFetchResult<PublicResearchListResponse>? = shouldFetchResearch
-            ? (try await api.fetchResearchList(ifNoneMatch: researchMeta?.etag))
-            : nil
+        async let researchTask: Void = loadResearchList(force: false)
 
         do {
             if let result = try await homeTask {
@@ -696,35 +627,18 @@ final class SpontraStore {
                        selectedTicker.isEmpty || !companies.contains(where: { $0.ticker == selectedTicker }),
                        let fallback = sidebarCompanies.first?.company.ticker ?? companies.first?.ticker {
                         selectedTicker = fallback
+                        TickerIconCache.shared.prefetch(tickers: [fallback])
                     }
                 case .notModified(let etag):
                     diskCache.touch(forKey: homeCacheKey, etag: etag)
                 }
             }
         } catch {
-            if companies.isEmpty {
-                globalError = "加载公司列表失败：\(error.localizedDescription)"
-            }
+            // 启动列表拉取失败时保留已缓存数据，避免阻断其余阶段加载
         }
 
-        do {
-            if let result = try await researchTask {
-                switch result {
-                case .modified(let research, let data, let etag):
-                    researchReports = research.reports
-                    diskCache.saveRaw(data, forKey: researchListCacheKey, etag: etag)
-                case .notModified(let etag):
-                    diskCache.touch(forKey: researchListCacheKey, etag: etag)
-                }
-            }
-        } catch {
-            // 宏观/行业失败不阻断公司研究主链路
-        }
+        _ = await researchTask
 
-        let prefetchTickers = selectedTicker.isEmpty ? watchlistTickers : watchlistTickers + [selectedTicker]
-        if !prefetchTickers.isEmpty {
-            TickerIconCache.shared.prefetch(tickers: prefetchTickers)
-        }
         if activeDestination == .company, !selectedTicker.isEmpty {
             await loadCompanyBundle(ticker: selectedTicker, force: false)
         } else if activeDestination == .macro {
@@ -763,17 +677,11 @@ final class SpontraStore {
     private func persistAgentStateToDisk() {
         guard account.isSignedIn else { return }
         let snapshot = UserAgentStateResponseDTO(
-            schemaVersion: "user-agent-state.v1",
-            userId: account.profile?.email ?? "",
-            displayName: account.profile?.name ?? "",
             hasPortfolioAccess: agentHasPortfolioAccess,
             lastSeq: agentLastSeq,
-            activeOperationId: nil,
             items: Array(agentItems.filter { !$0.itemId.hasPrefix("pending_") }.suffix(80)),
             briefings: agentBriefings,
-            unreadBriefingsCount: unreadAgentBriefings.count,
-            guardrails: agentGuardrails,
-            syncedAt: ISO8601DateFormatter().string(from: Date())
+            guardrails: agentGuardrails
         )
         privateCache.saveValue(
             snapshot,
@@ -859,18 +767,16 @@ final class SpontraStore {
         guard !isAgentStreaming else { return }
 
         let clientMessageId = "ios_\(UUID().uuidString.lowercased())"
-        let nowIso = ISO8601DateFormatter().string(from: Date())
+        let nowIso = FinanceFormat.isoNow()
         let displayText = trimmed.isEmpty ? attachments.map(\.label).joined(separator: " · ") : trimmed
         let optimisticUser = UserThreadItemDTO(
             seq: agentLastSeq + 1,
             itemId: "pending_\(clientMessageId)",
             clientMessageId: clientMessageId,
             role: "user",
-            origin: "chat",
             status: "streaming",
             bubbles: [UserAgentBubbleDTO(bubbleId: "ub_\(clientMessageId)", text: displayText, emphasis: "normal")],
             cards: [],
-            toolSteps: [],
             attachments: attachments,
             createdAt: nowIso
         )
@@ -901,40 +807,40 @@ final class SpontraStore {
                 var receivedTerminal = false
                 for try await event in stream {
                     switch event {
-                    case .ack(let userItem, _):
+                    case .ack(let userItem):
                         self.replaceOrAppendThreadItem(userItem, replacingPendingId: optimisticUser.itemId)
                         self.agentLastSeq = max(self.agentLastSeq, userItem.seq)
-                    case .toolStatus(_, let step):
+                    case .toolStatus(let step):
                         self.agentActiveToolStatus = step.status == "running" ? step.label : nil
-                    case .bubbleDelta(_, let index, let bubbleId, let text):
+                    case .bubbleDelta(let index, let bubbleId, let text):
                         let nextBubble = UserAgentBubbleDTO(bubbleId: bubbleId, text: text, emphasis: "normal")
                         if index < self.streamingBubbles.count {
                             self.streamingBubbles[index] = nextBubble
                         } else {
                             self.streamingBubbles.append(nextBubble)
                         }
-                    case .bubbleDone(_, let index, let bubble):
+                    case .bubbleDone(let index, let bubble):
                         if index < self.streamingBubbles.count {
                             self.streamingBubbles[index] = bubble
                         } else {
                             self.streamingBubbles.append(bubble)
                         }
-                    case .card(_, let card):
+                    case .card(let card):
                         if !self.streamingCards.contains(where: { $0.id == card.id }) {
                             self.streamingCards.append(card)
                         }
-                    case .guardBlocked(_, _, let assistantItem):
+                    case .guardBlocked(let assistantItem):
                         receivedTerminal = true
                         self.replaceOrAppendThreadItem(assistantItem)
                         self.agentLastSeq = max(self.agentLastSeq, assistantItem.seq)
                         self.persistAgentStateToDisk()
-                    case .done(_, let assistantItem, let lastSeq):
+                    case .done(let assistantItem, let lastSeq):
                         receivedTerminal = true
                         self.replaceOrAppendThreadItem(assistantItem)
                         self.agentLastSeq = max(self.agentLastSeq, lastSeq)
                         self.persistAgentStateToDisk()
                         DesignTokens.selectionTick()
-                    case .error(_, let message, let assistantItem):
+                    case .error(let message, let assistantItem):
                         receivedTerminal = true
                         if let assistantItem {
                             self.replaceOrAppendThreadItem(assistantItem)
@@ -983,21 +889,7 @@ final class SpontraStore {
         if dismiss {
             agentBriefings.removeAll { $0.briefingId == briefing.briefingId }
         } else if let idx = agentBriefings.firstIndex(where: { $0.briefingId == briefing.briefingId }) {
-            let b = agentBriefings[idx]
-            agentBriefings[idx] = UserBriefingItemDTO(
-                briefingId: b.briefingId,
-                eventKey: b.eventKey,
-                category: b.category,
-                severity: b.severity,
-                title: b.title,
-                summary: b.summary,
-                ticker: b.ticker,
-                target: b.target,
-                threadItemId: b.threadItemId,
-                readAt: ISO8601DateFormatter().string(from: Date()),
-                dismissedAt: b.dismissedAt,
-                createdAt: b.createdAt
-            )
+            agentBriefings[idx].readAt = FinanceFormat.isoNow()
         }
         persistAgentStateToDisk()
         Task {
@@ -1014,22 +906,9 @@ final class SpontraStore {
 
     func markAllBriefingsRead() {
         guard account.isSignedIn else { return }
-        let nowIso = ISO8601DateFormatter().string(from: Date())
-        agentBriefings = agentBriefings.map { b in
-            UserBriefingItemDTO(
-                briefingId: b.briefingId,
-                eventKey: b.eventKey,
-                category: b.category,
-                severity: b.severity,
-                title: b.title,
-                summary: b.summary,
-                ticker: b.ticker,
-                target: b.target,
-                threadItemId: b.threadItemId,
-                readAt: b.readAt ?? nowIso,
-                dismissedAt: b.dismissedAt,
-                createdAt: b.createdAt
-            )
+        let nowIso = FinanceFormat.isoNow()
+        for idx in agentBriefings.indices where agentBriefings[idx].readAt == nil {
+            agentBriefings[idx].readAt = nowIso
         }
         persistAgentStateToDisk()
         Task {
@@ -1041,17 +920,17 @@ final class SpontraStore {
     }
 
     @discardableResult
-    func saveGuardrail(_ input: UserRiskGuardrailInputDTO) async -> UserRiskGuardrailDTO? {
-        guard account.isSignedIn else { return nil }
+    func saveGuardrail(_ input: UserRiskGuardrailInputDTO) async -> Bool {
+        guard account.isSignedIn else { return false }
         do {
             let res = try await account.upsertAgentGuardrail(input)
             agentGuardrails = res.guardrails
             persistAgentStateToDisk()
             DesignTokens.lightImpact()
-            return res.guardrail
+            return true
         } catch {
             agentError = error.localizedDescription
-            return nil
+            return false
         }
     }
 
@@ -1080,7 +959,7 @@ final class SpontraStore {
     func openBriefingTarget(_ target: UserBriefingTargetDTO) {
         DesignTokens.selectionTick()
         switch target {
-        case .filing(let ticker, let filingKey, let accessionNumber, _, _):
+        case .filing(let ticker, let filingKey, let accessionNumber):
             let normalized = ticker.uppercased()
             let accession = (accessionNumber?.isEmpty == false ? accessionNumber! : filingKey)
             selectedTicker = normalized
@@ -1090,16 +969,13 @@ final class SpontraStore {
             isHomeBriefingSheetPresented = false
             Task { await loadCompanyBundle(ticker: normalized, force: false) }
         case .valuation(let ticker):
-            let normalized = ticker.uppercased()
-            selectCompany(normalized)
-            companySubView = .valuation
+            selectCompany(ticker.uppercased())
             isHomeBriefingSheetPresented = false
         case .companyStream(let ticker):
-            let normalized = ticker.uppercased()
-            selectCompany(normalized)
+            selectCompany(ticker.uppercased())
             companySubView = .stream
             isHomeBriefingSheetPresented = false
-        case .marketReport(let researchKind, let reportId, _):
+        case .marketReport(let researchKind, let reportId):
             isHomeBriefingSheetPresented = false
             if let match = researchReports.first(where: { $0.reportId == reportId }) {
                 homeMarketReportSummary = match
@@ -1149,7 +1025,7 @@ final class SpontraStore {
 
     func handleSceneDidBecomeActive() async {
         async let reloadAccount: Void = account.reload()
-        async let refreshPortfolio: Void = refreshPortfolioIfVisible()
+        async let refreshPortfolio: Void = account.isSignedIn ? loadPortfolio(force: false) : ()
         async let syncAgent: Void = refreshAgentIfSignedIn()
         _ = await (reloadAccount, refreshPortfolio, syncAgent)
     }
@@ -1157,13 +1033,6 @@ final class SpontraStore {
     private func refreshAgentIfSignedIn() async {
         guard account.isSignedIn, !isAgentStreaming else { return }
         await loadAgentState(incremental: !agentItems.isEmpty)
-    }
-
-    private func refreshPortfolioIfVisible() async {
-        guard account.isSignedIn else {
-            return
-        }
-        await loadPortfolio(force: false)
     }
 
     func loadPortfolio(
@@ -1346,25 +1215,11 @@ final class SpontraStore {
         defer { isDiagnosingPortfolio = false }
         do {
             let result = try await account.diagnosePortfolio()
-            if let existing = portfolioDashboard {
-                let updated = PortfolioDashboardDTO(
-                    schemaVersion: existing.schemaVersion,
-                    configured: existing.configured,
-                    retrievedAt: result.retrievedAt,
-                    baseCurrency: existing.baseCurrency,
-                    fxNote: existing.fxNote,
-                    partialFailures: result.partialFailures,
-                    connections: existing.connections,
-                    accounts: existing.accounts,
-                    snapshot: existing.snapshot,
-                    recentOrders: existing.recentOrders,
-                    transactions: existing.transactions,
-                    transactionsTotalCount: existing.transactionsTotalCount,
-                    diagnosis: result.diagnosis,
-                    diagnosisHistory: result.diagnosisHistory,
-                    marketContext: existing.marketContext,
-                    cache: existing.cache
-                )
+            if var updated = portfolioDashboard {
+                updated.retrievedAt = result.retrievedAt
+                updated.partialFailures = result.partialFailures
+                updated.diagnosis = result.diagnosis
+                updated.diagnosisHistory = result.diagnosisHistory
                 portfolioDashboard = updated
                 portfolioLoadedAt = Date()
                 portfolioETag = nil
@@ -1387,45 +1242,17 @@ final class SpontraStore {
         }
     }
 
-    func refreshAll() async {
-        isLoadingResearch = true
-        defer { isLoadingResearch = false }
-
-        let homeETag = diskCache.meta(forKey: homeCacheKey)?.etag
-        let researchETag = diskCache.meta(forKey: researchListCacheKey)?.etag
-        let shouldRefreshCompany = activeDestination == .company && !selectedTicker.isEmpty
-        let shouldRefreshPortfolio = account.isSignedIn && (activeDestination == .portfolio || activeDestination == .home)
-        let tickerToRefresh = selectedTicker
-
-        async let homeTask = try? api.fetchHomeDigest(ifNoneMatch: homeETag)
-        async let researchTask = try? api.fetchResearchList(ifNoneMatch: researchETag)
-        async let macroTask: Void = loadMacroStage(force: true)
-        async let companyTask: Void = shouldRefreshCompany
-            ? loadCompanyBundle(ticker: tickerToRefresh, force: true)
-            : ()
-        async let accountTask: Void = account.isSignedIn ? account.reload() : ()
-        async let portfolioTask: Void = shouldRefreshPortfolio
-            ? loadPortfolio(force: true)
-            : ()
-
-        let (homeRes, researchRes, _, _, _, _) = await (homeTask, researchTask, macroTask, companyTask, accountTask, portfolioTask)
-        if let homeRes {
-            switch homeRes {
-            case .modified(let home, let data, let etag):
-                companies = sortedCompanies(home.companies)
-                diskCache.saveRaw(data, forKey: homeCacheKey, etag: etag)
-            case .notModified(let etag):
-                diskCache.touch(forKey: homeCacheKey, etag: etag)
-            }
+    func loadResearchList(force: Bool = false) async {
+        let meta = diskCache.meta(forKey: researchListCacheKey)
+        if !force,
+           !researchReports.isEmpty,
+           let meta,
+           Date().timeIntervalSince(meta.savedAt) < catalogRefreshTTL {
+            return
         }
-        if let researchRes {
-            switch researchRes {
-            case .modified(let res, let data, let etag):
-                researchReports = res.reports
-                diskCache.saveRaw(data, forKey: researchListCacheKey, etag: etag)
-            case .notModified(let etag):
-                diskCache.touch(forKey: researchListCacheKey, etag: etag)
-            }
+        if let (research, data) = try? await api.fetchResearchList() {
+            researchReports = research.reports
+            diskCache.saveRaw(data, forKey: researchListCacheKey)
         }
     }
 
@@ -1453,13 +1280,9 @@ final class SpontraStore {
         defer { isLoadingMacroStage = false }
 
         do {
-            switch try await api.fetchMacroStage(ifNoneMatch: meta?.etag) {
-            case .modified(let stage, let data, let etag):
-                macroStage = stage
-                diskCache.saveRaw(data, forKey: macroStageCacheKey, etag: etag, revision: stage.snapshotId)
-            case .notModified(let etag):
-                diskCache.touch(forKey: macroStageCacheKey, etag: etag)
-            }
+            let (stage, data) = try await api.fetchMacroStage()
+            macroStage = stage
+            diskCache.saveRaw(data, forKey: macroStageCacheKey)
         } catch {
             if macroStage == nil {
                 macroStageError = "加载宏观数据失败：\(error.localizedDescription)"
@@ -1494,15 +1317,10 @@ final class SpontraStore {
         defer { loadingMacroSeriesKeys.remove(key) }
 
         do {
-            switch try await api.fetchMacroSeries(seriesId: seriesId, range: range, ifNoneMatch: meta?.etag) {
-            case .modified(let detail, let data, let etag):
-                macroSeriesByKey[key] = detail
-                diskCache.saveRaw(data, forKey: cacheKey, etag: etag)
-                return detail
-            case .notModified(let etag):
-                diskCache.touch(forKey: cacheKey, etag: etag)
-                return macroSeriesByKey[key]
-            }
+            let (detail, data) = try await api.fetchMacroSeries(seriesId: seriesId, range: range)
+            macroSeriesByKey[key] = detail
+            diskCache.saveRaw(data, forKey: cacheKey)
+            return detail
         } catch {
             if macroSeriesByKey[key] == nil {
                 macroSeriesErrors[key] = "加载序列失败：\(error.localizedDescription)"
@@ -1612,8 +1430,10 @@ final class SpontraStore {
                 let etag = diskCache.meta(forKey: key)?.etag
                 switch try await api.fetchFilings(ticker: ticker, rev: rev, cfg: cfg, ifNoneMatch: etag) {
                 case .modified(let result, let data, let newETag):
-                    guard result.status != "failed" else { throw URLError(.badServerResponse) }
-                    filingsByTicker[ticker] = result.filings?.filings ?? []
+                    guard result.status == "ready", let payload = result.filings else {
+                        throw URLError(.badServerResponse)
+                    }
+                    filingsByTicker[ticker] = payload.filings
                     diskCache.saveRaw(data, forKey: key, etag: newETag, revision: rev, config: cfg)
                 case .notModified(let newETag):
                     diskCache.touch(forKey: key, etag: newETag, revision: rev, config: cfg)
@@ -1623,8 +1443,10 @@ final class SpontraStore {
                 let etag = diskCache.meta(forKey: key)?.etag
                 switch try await api.fetchEvents(ticker: ticker, rev: rev, cfg: cfg, ifNoneMatch: etag) {
                 case .modified(let result, let data, let newETag):
-                    guard result.status != "failed" else { throw URLError(.badServerResponse) }
-                    eventsByTicker[ticker] = result.events?.events ?? []
+                    guard result.status == "ready", let payload = result.events else {
+                        throw URLError(.badServerResponse)
+                    }
+                    eventsByTicker[ticker] = payload.events
                     diskCache.saveRaw(data, forKey: key, etag: newETag, revision: rev, config: cfg)
                 case .notModified(let newETag):
                     diskCache.touch(forKey: key, etag: newETag, revision: rev, config: cfg)
@@ -1653,17 +1475,13 @@ final class SpontraStore {
             researchDetails[summary.id] = detail
             return detail
         }
-        if let result = try? await api.fetchResearchDetail(
+        if let (resp, data) = try? await api.fetchResearchDetail(
             reportId: summary.reportId,
-            version: summary.version,
-            ifNoneMatch: nil
-        ) {
-            if case .modified(let resp, let data, let etag) = result,
-               let detail = resp.report {
-                researchDetails[summary.id] = detail
-                diskCache.saveRaw(data, forKey: cacheKey, etag: etag)
-                return detail
-            }
+            version: summary.version
+        ), let detail = resp.report {
+            researchDetails[summary.id] = detail
+            diskCache.saveRaw(data, forKey: cacheKey)
+            return detail
         }
         return nil
     }
@@ -1687,35 +1505,14 @@ final class SpontraStore {
         let currentFilingsRev = currentFilingsMeta?.revision
         let currentCfg = currentFilingsMeta?.config
 
-        if let diskEntry = diskCache.load(FilingDetailAPIResponse.self, forKey: cacheKey) {
+        let diskEntry = diskCache.load(FilingDetailAPIResponse.self, forKey: cacheKey)
+        if let diskEntry {
             let revMatches = currentFilingsRev == nil || diskEntry.meta.revision == currentFilingsRev
             let cfgMatches = currentCfg == nil || diskEntry.meta.config == currentCfg
             if revMatches && cfgMatches {
                 filingDetailsByKey[memKey] = diskEntry.value
                 return diskEntry.value
             }
-
-            if let result = try? await api.fetchFilingDetail(
-                ticker: ticker,
-                accession: accession,
-                rev: currentFilingsRev,
-                cfg: currentCfg,
-                ifNoneMatch: diskEntry.meta.etag
-            ) {
-                switch result {
-                case .modified(let detail, let data, let etag):
-                    filingDetailsByKey[memKey] = detail
-                    diskCache.saveRaw(data, forKey: cacheKey, etag: etag, revision: currentFilingsRev, config: currentCfg)
-                    return detail
-                case .notModified(let etag):
-                    diskCache.touch(forKey: cacheKey, etag: etag, revision: currentFilingsRev, config: currentCfg)
-                    filingDetailsByKey[memKey] = diskEntry.value
-                    return diskEntry.value
-                }
-            }
-
-            filingDetailsByKey[memKey] = diskEntry.value
-            return diskEntry.value
         }
 
         if let result = try? await api.fetchFilingDetail(
@@ -1723,13 +1520,25 @@ final class SpontraStore {
             accession: accession,
             rev: currentFilingsRev,
             cfg: currentCfg,
-            ifNoneMatch: nil
+            ifNoneMatch: diskEntry?.meta.etag
         ) {
-            if case .modified(let detail, let data, let etag) = result {
+            switch result {
+            case .modified(let detail, let data, let etag):
                 filingDetailsByKey[memKey] = detail
                 diskCache.saveRaw(data, forKey: cacheKey, etag: etag, revision: currentFilingsRev, config: currentCfg)
                 return detail
+            case .notModified(let etag):
+                if let diskEntry {
+                    diskCache.touch(forKey: cacheKey, etag: etag, revision: currentFilingsRev, config: currentCfg)
+                    filingDetailsByKey[memKey] = diskEntry.value
+                    return diskEntry.value
+                }
             }
+        }
+
+        if let diskEntry {
+            filingDetailsByKey[memKey] = diskEntry.value
+            return diskEntry.value
         }
         return nil
     }
@@ -1759,20 +1568,13 @@ final class SpontraStore {
             marketDailyStatusByTicker[key] = "loading"
         }
         do {
-            switch try await api.fetchMarketDaily(ticker: key, ifNoneMatch: cachedMeta?.etag) {
-            case .modified(let body, let data, let etag):
-                if body.schemaVersion == "market-daily.v1", !body.bars.isEmpty {
-                    marketDailyByTicker[key] = body
-                    marketDailyStatusByTicker[key] = "ready"
-                    diskCache.saveRaw(data, forKey: cacheKey, etag: etag)
-                } else if marketDailyByTicker[key] == nil {
-                    marketDailyStatusByTicker[key] = "unavailable"
-                }
-            case .notModified(let etag):
-                diskCache.touch(forKey: cacheKey, etag: etag)
-                if marketDailyByTicker[key] != nil {
-                    marketDailyStatusByTicker[key] = "ready"
-                }
+            let (body, data) = try await api.fetchMarketDaily(ticker: key)
+            if body.schemaVersion == "market-daily.v1", !body.bars.isEmpty {
+                marketDailyByTicker[key] = body
+                marketDailyStatusByTicker[key] = "ready"
+                diskCache.saveRaw(data, forKey: cacheKey)
+            } else if marketDailyByTicker[key] == nil {
+                marketDailyStatusByTicker[key] = "unavailable"
             }
         } catch {
             if marketDailyByTicker[key] == nil {
@@ -1809,9 +1611,8 @@ final class SpontraStore {
             let periodEnd = f.periodEnd ?? f.reportDate ?? f.filingDate
             let dateStr = f.date ?? f.filingDate
             let md = FinanceFormat.shortMonthDay(dateStr)
-            let quarter = trimmedNonEmpty(f.periodLabel) ?? inferQuarterHeading(from: periodEnd)
-            let periodEndLabel = FinanceFormat.dotDate(periodEnd)
-            let title = trimmedNonEmpty(f.reportTitle) ?? "\(companyName) \(quarter) 财报研读"
+            let quarter = f.periodLabel.trimmedNonEmpty ?? inferQuarterHeading(from: periodEnd)
+            let title = f.reportTitle.trimmedNonEmpty ?? "\(companyName) \(quarter) 财报研读"
             let metaLine = [md, "财报研读", quarter].filter { !$0.isEmpty }.joined(separator: " · ")
             let detailBody = buildFilingDetailBody(f)
 
@@ -1826,17 +1627,13 @@ final class SpontraStore {
                 metaLine: metaLine,
                 sortDate: dateStr,
                 quarterHeading: quarter,
-                periodEndLabel: periodEndLabel,
                 detailBody: detailBody,
                 sourceLabel: "财报研读 · 披露日 \(dateStr)",
                 edgarUrl: nil,
                 expectsLongReport: true,
                 overallSignal: f.overallSignal,
                 highlights: f.highlights ?? [],
-                fallbackHeadline: trimmedNonEmpty(f.headline),
-                periodEnd: trimmedNonEmpty(f.periodEnd) ?? trimmedNonEmpty(f.reportDate),
-                fiscalYear: f.fiscalYear,
-                fiscalQuarter: f.fiscalQuarter
+                fallbackHeadline: f.headline.trimmedNonEmpty
             ))
         }
 
@@ -1854,7 +1651,6 @@ final class SpontraStore {
                 let roleText = insider.title ?? (insider.isDirector == true ? "董事" : "内部人")
                 let metaLine = "\(md) · 内部人交易 · \(roleText) · Form \(e.form)"
                 let quarter = inferQuarterHeading(from: e.eventDate ?? e.filedAt)
-                let periodEnd = inferQuarterEnd(from: e.eventDate ?? e.filedAt)
 
                 var detailParts: [String] = ["申报人：\(insider.ownerName)（\(roleText)）"]
                 if isSell {
@@ -1891,14 +1687,13 @@ final class SpontraStore {
                     metaLine: metaLine,
                     sortDate: e.filedAt,
                     quarterHeading: quarter,
-                    periodEndLabel: periodEnd,
                     detailBody: detailParts.joined(separator: "\n\n"),
                     sourceLabel: "SEC Form \(e.form) · 披露日 \(e.filedAt)",
                     edgarUrl: e.edgarUrl
                 ))
             } else if !seenAccessions.contains(e.id) {
                 let matchingFiling = standaloneFilingsByAcc[e.id]
-                let headline = trimmedNonEmpty(e.summary?.headline) ?? trimmedNonEmpty(matchingFiling?.headline)
+                let headline = e.summary?.headline.trimmedNonEmpty ?? matchingFiling?.headline.trimmedNonEmpty
                 guard let headline else { continue }
 
                 seenAccessions.insert(e.id)
@@ -1906,10 +1701,9 @@ final class SpontraStore {
                 let isMgmt = e.eventClass == "executive"
                 let classWord = eventClassLabel(e.eventClass)
                 let quarter = inferQuarterHeading(from: e.eventDate ?? e.filedAt)
-                let periodEndLabel = FinanceFormat.dotDate(e.eventDate ?? e.filedAt)
 
                 let detailBody: String
-                if let view = trimmedNonEmpty(e.summary?.analystView) {
+                if let view = e.summary?.analystView.trimmedNonEmpty {
                     detailBody = view
                 } else if let matchingFiling {
                     detailBody = buildFilingDetailBody(matchingFiling)
@@ -1927,7 +1721,6 @@ final class SpontraStore {
                     metaLine: "\(md) · \(classWord) · \(e.form)",
                     sortDate: e.filedAt,
                     quarterHeading: quarter,
-                    periodEndLabel: periodEndLabel,
                     detailBody: detailBody,
                     sourceLabel: "SEC \(e.form) · 披露日 \(e.filedAt)",
                     edgarUrl: e.edgarUrl ?? matchingFiling?.edgarUrl,
@@ -1938,7 +1731,7 @@ final class SpontraStore {
 
         // 3. 兜底：若 /filings 中有带标题的非财报独立公告未出现在 /events 中，也纳入时间线
         for f in filings where !seenAccessions.contains(f.accessionNumber) {
-            guard let headline = trimmedNonEmpty(f.headline) else { continue }
+            guard let headline = f.headline.trimmedNonEmpty else { continue }
             seenAccessions.insert(f.accessionNumber)
             let dateStr = f.date ?? f.filingDate
             let md = FinanceFormat.shortMonthDay(dateStr)
@@ -1953,7 +1746,6 @@ final class SpontraStore {
                 metaLine: "\(md) · 公告 · \(f.form)",
                 sortDate: dateStr,
                 quarterHeading: inferQuarterHeading(from: dateStr),
-                periodEndLabel: FinanceFormat.dotDate(dateStr),
                 detailBody: detailBody,
                 sourceLabel: "SEC \(f.form) · 披露日 \(dateStr)",
                 edgarUrl: f.edgarUrl,
@@ -1992,16 +1784,9 @@ final class SpontraStore {
         return blocks
     }
 
-    private static func trimmedNonEmpty(_ raw: String?) -> String? {
-        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
-            return nil
-        }
-        return trimmed
-    }
-
     private static func buildFilingDetailBody(_ f: PublicFilingDigestDTO) -> String {
         var detailLines: [String] = []
-        if let view = trimmedNonEmpty(f.analystView) { detailLines.append(view) }
+        if let view = f.analystView.trimmedNonEmpty { detailLines.append(view) }
         if let risks = f.risks, !risks.isEmpty {
             detailLines.append("主要风险：\n" + risks.map { "• \($0)" }.joined(separator: "\n"))
         }
@@ -2035,19 +1820,5 @@ final class SpontraStore {
         }
         let q = ((month - 1) / 3) + 1
         return "\(year) 财年 Q\(q)"
-    }
-
-    private static func inferQuarterEnd(from iso: String) -> String {
-        guard iso.count >= 7,
-              let year = Int(iso.prefix(4)),
-              let month = Int(iso.dropFirst(5).prefix(2)) else {
-            return FinanceFormat.dotDate(iso)
-        }
-        switch ((month - 1) / 3) + 1 {
-        case 1: return "\(year).03.31"
-        case 2: return "\(year).06.30"
-        case 3: return "\(year).09.30"
-        default: return "\(year).12.31"
-        }
     }
 }

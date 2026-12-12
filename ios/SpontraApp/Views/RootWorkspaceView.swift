@@ -175,7 +175,7 @@ struct RootWorkspaceView: View {
                 case .macro:
                     MacroStageView()
                 case .industry:
-                    ResearchStageView(kind: .industry)
+                    ResearchStageView()
                 case .company:
                     TabView(selection: companySubView) {
                         Tab(value: CompanySubView.valuation) {
@@ -212,7 +212,6 @@ struct RootWorkspaceView: View {
             // 上方渐进模糊消失层
             VStack(spacing: 0) {
                 ProgressiveEdgeBlurView(
-                    edge: .top,
                     height: docked
                         ? DesignTokens.Layout.topSafeClearance
                         : DesignTokens.Layout.topProgressiveBlurHeight
@@ -231,13 +230,6 @@ struct RootWorkspaceView: View {
         let currentTicker = store.selectedTicker
         let canRefreshCompany = isCompany && (store.companySubView == .stream || store.companySubView == .valuation)
         let portraitTopPadding: CGFloat = 2
-        let headerTitle: String = switch store.activeDestination {
-        case .home: "Spontra"
-        case .portfolio: "持仓"
-        case .macro: "宏观"
-        case .industry: "行业"
-        case .company: currentTicker
-        }
 
         return HStack(alignment: isHome ? .top : .center) {
             Button {
@@ -257,7 +249,8 @@ struct RootWorkspaceView: View {
 
             Spacer()
 
-            if isHome {
+            switch store.activeDestination {
+            case .home:
                 Button {
                     if store.account.isSignedIn {
                         store.isHomeBriefingSheetPresented = true
@@ -270,19 +263,16 @@ struct RootWorkspaceView: View {
                 .buttonStyle(LiquidGlassPressStyle())
                 .accessibilityLabel("Spontra 金融智能体")
                 .accessibilityHint("查看离线简报与风控红线")
-            } else {
+
+            case .company:
                 Button {
-                    if isCompany {
-                        store.companyLookupSheet = .search
-                    } else {
-                        toggleSidebar(docked: docked)
-                    }
+                    store.companyLookupSheet = .search
                 } label: {
-                    centerHeaderLabel(isCompany: isCompany, currentTicker: currentTicker, headerTitle: headerTitle)
+                    companyHeaderLabel(ticker: currentTicker)
                 }
                 .buttonStyle(LiquidGlassPressStyle())
-                .accessibilityLabel(isCompany ? "当前公司：\(headerTitle)" : "当前页面：\(headerTitle)")
-                .accessibilityHint(isCompany ? "搜索并切换公司" : "切换侧边栏")
+                .accessibilityLabel("当前公司：\(currentTicker)")
+                .accessibilityHint("搜索并切换公司")
                 .contextMenu {
                     if canRefreshCompany {
                         Button {
@@ -293,6 +283,15 @@ struct RootWorkspaceView: View {
                         }
                     }
                 }
+
+            case .portfolio:
+                pageHeaderButton(title: "持仓", symbolName: "briefcase.fill", docked: docked)
+
+            case .macro:
+                pageHeaderButton(title: "宏观", symbolName: "globe.asia.australia.fill", docked: docked)
+
+            case .industry:
+                pageHeaderButton(title: "行业", symbolName: "square.grid.2x2.fill", docked: docked)
             }
 
             Spacer()
@@ -428,15 +427,30 @@ struct RootWorkspaceView: View {
         .contentShape(Rectangle())
     }
 
-    private func centerHeaderLabel(
-        isCompany: Bool,
-        currentTicker: String,
-        headerTitle: String
-    ) -> some View {
+    private func companyHeaderLabel(ticker: String) -> some View {
         HStack(spacing: 8) {
-            if isCompany {
-                CompanyLogoView(ticker: currentTicker, size: 34, cornerRadius: 10)
-            } else {
+            CompanyLogoView(ticker: ticker, size: 34, cornerRadius: 10)
+
+            Text(ticker)
+                .font(.system(size: companyHeaderTitleSize, weight: .bold).monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .lineLimit(1)
+
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: DesignTokens.Layout.floatingButtonSize)
+        .contentShape(Rectangle())
+    }
+
+    private func pageHeaderButton(title: String, symbolName: String, docked: Bool) -> some View {
+        Button {
+            toggleSidebar(docked: docked)
+        } label: {
+            HStack(spacing: 8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(
@@ -451,34 +465,23 @@ struct RootWorkspaceView: View {
                         )
                         .frame(width: 28, height: 28)
 
-                    let symbolName: String = switch store.activeDestination {
-                    case .home: "house.fill"
-                    case .portfolio: "briefcase.fill"
-                    case .macro: "globe.asia.australia.fill"
-                    case .industry: "square.grid.2x2.fill"
-                    case .company: ""
-                    }
                     Image(systemName: symbolName)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
                 }
-            }
 
-            Text(headerTitle)
-                .font(.system(size: isCompany ? companyHeaderTitleSize : headerTitleSize, weight: .bold).monospacedDigit())
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .lineLimit(1)
-
-            if isCompany {
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: headerTitleSize, weight: .bold).monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
             }
+            .padding(.horizontal, 12)
+            .frame(height: DesignTokens.Layout.floatingButtonSize)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 12)
-        .frame(height: DesignTokens.Layout.floatingButtonSize)
-        .contentShape(Rectangle())
+        .buttonStyle(LiquidGlassPressStyle())
+        .accessibilityLabel("当前页面：\(title)")
+        .accessibilityHint("切换侧边栏")
     }
 
     private var drawerAnimation: Animation {

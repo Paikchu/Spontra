@@ -8,13 +8,6 @@ struct ValuationRadarView: View {
     let selectedKey: String
     let onSelect: (String) -> Void
 
-    private static let orderedKeys = [
-        "businessQuality",
-        "growthExecution",
-        "valuationSafety",
-        "mispricingCatalysts",
-        "financialResilience"
-    ]
     private static let anchorLevels: [Double] = [2, 4, 6, 8, 10]
 
     private var byKey: [String: ValuationDimensionDTO] {
@@ -28,7 +21,7 @@ struct ValuationRadarView: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Self.orderedKeys, id: \.self) { key in
+                    ForEach(ValuationDimensionDTO.orderedKeys, id: \.self) { key in
                         dimensionButton(for: key, fullWidth: true)
                     }
                 }
@@ -45,7 +38,7 @@ struct ValuationRadarView: View {
                 radarCanvas(size: size, radius: radius)
 
                 // 5 个可点击顶点标签胶囊
-                ForEach(Array(Self.orderedKeys.enumerated()), id: \.element) { idx, key in
+                ForEach(Array(ValuationDimensionDTO.orderedKeys.enumerated()), id: \.element) { idx, key in
                     let angle = (Double(idx) * 72.0 - 90.0) * .pi / 180.0
                     let lx = cx + labelRadius * CGFloat(cos(angle))
                     let ly = cy + labelRadius * CGFloat(sin(angle))
@@ -94,19 +87,19 @@ struct ValuationRadarView: View {
 
             // 得分多边形
             var poly = Path()
-            var pts: [(key: String, point: CGPoint, score: Double?)] = []
-            for (i, key) in Self.orderedKeys.enumerated() {
+            var pts: [(key: String, point: CGPoint)] = []
+            for (i, key) in ValuationDimensionDTO.orderedKeys.enumerated() {
                 let score = byKey[key]?.score
                 let clamped = min(max(score ?? 0, 0), 10)
                 let p = vertex(i, radius * CGFloat(clamped / 10.0))
-                pts.append((key, p, score))
+                pts.append((key, p))
                 if i == 0 { poly.move(to: p) } else { poly.addLine(to: p) }
             }
             poly.closeSubpath()
-            ctx.fill(poly, with: .color(DesignTokens.Colors.chart2.opacity(0.16)))
+            ctx.fill(poly, with: .color(DesignTokens.Colors.financialUp.opacity(0.16)))
             ctx.stroke(
                 poly,
-                with: .color(DesignTokens.Colors.chart2),
+                with: .color(DesignTokens.Colors.financialUp),
                 style: StrokeStyle(lineWidth: 1.5, lineJoin: .round)
             )
 
@@ -115,12 +108,12 @@ struct ValuationRadarView: View {
                 let active = item.key == selectedKey
                 if active {
                     let haloRect = CGRect(x: item.point.x - 9, y: item.point.y - 9, width: 18, height: 18)
-                    ctx.fill(Path(ellipseIn: haloRect), with: .color(DesignTokens.Colors.chart2.opacity(0.22)))
-                    ctx.stroke(Path(ellipseIn: haloRect), with: .color(DesignTokens.Colors.chart2), lineWidth: 1)
+                    ctx.fill(Path(ellipseIn: haloRect), with: .color(DesignTokens.Colors.financialUp.opacity(0.22)))
+                    ctx.stroke(Path(ellipseIn: haloRect), with: .color(DesignTokens.Colors.financialUp), lineWidth: 1)
                 }
                 let r: CGFloat = active ? 5.5 : 4.2
                 let dotRect = CGRect(x: item.point.x - r, y: item.point.y - r, width: r * 2, height: r * 2)
-                let dotFill = active ? DesignTokens.Colors.chart2 : DesignTokens.Colors.textPrimary
+                let dotFill = active ? DesignTokens.Colors.financialUp : DesignTokens.Colors.textPrimary
                 ctx.fill(Path(ellipseIn: dotRect), with: .color(dotFill))
                 ctx.stroke(Path(ellipseIn: dotRect), with: .color(DesignTokens.Colors.canvas), lineWidth: 2)
             }
@@ -150,11 +143,11 @@ struct ValuationRadarView: View {
             .frame(maxWidth: fullWidth ? .infinity : nil, alignment: .leading)
             .background(
                 Capsule()
-                    .fill(active ? DesignTokens.Colors.chart2.opacity(0.16) : Color.clear)
+                    .fill(active ? DesignTokens.Colors.financialUp.opacity(0.16) : Color.clear)
             )
             .overlay(
                 Capsule()
-                    .strokeBorder(active ? DesignTokens.Colors.chart2.opacity(0.55) : (fullWidth ? DesignTokens.Colors.hairline : Color.clear), lineWidth: 1)
+                    .strokeBorder(active ? DesignTokens.Colors.financialUp.opacity(0.55) : (fullWidth ? DesignTokens.Colors.hairline : Color.clear), lineWidth: 1)
             )
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
@@ -322,10 +315,10 @@ struct ValuationNormalSpectrumView: View {
                         let bandWidth = min(w, max(6, bandEnd - bandStart))
                         let bandX = min(bandStart, max(0, w - bandWidth))
                         Capsule()
-                            .fill(DesignTokens.Colors.chart2.opacity(0.32))
+                            .fill(DesignTokens.Colors.financialUp.opacity(0.32))
                             .overlay(
                                 Capsule()
-                                    .strokeBorder(DesignTokens.Colors.chart2.opacity(0.60), lineWidth: 1)
+                                    .strokeBorder(DesignTokens.Colors.financialUp.opacity(0.60), lineWidth: 1)
                             )
                             .frame(width: bandWidth, height: 8)
                             .offset(x: bandX)
@@ -347,7 +340,7 @@ struct ValuationNormalSpectrumView: View {
                                 .offset(x: x - 6.5)
                         } else {
                             Circle()
-                                .fill(DesignTokens.Colors.chart2)
+                                .fill(DesignTokens.Colors.financialUp)
                                 .frame(width: 10, height: 10)
                                 .overlay(Circle().stroke(DesignTokens.Colors.canvas, lineWidth: 2))
                                 .offset(x: x - 5)
@@ -392,7 +385,7 @@ struct ValuationNormalSpectrumView: View {
                                 .frame(width: 3, height: 10)
                         } else {
                             Circle()
-                                .fill(mark.kind == "base" ? DesignTokens.Colors.brand : DesignTokens.Colors.chart2)
+                                .fill(DesignTokens.Colors.brand)
                                 .frame(width: 7, height: 7)
                         }
                         Text(mark.label)
@@ -415,7 +408,7 @@ struct ValuationNormalSpectrumView: View {
     private func endpoint(_ label: String, value: Double) -> some View {
         Text(value, format: .number.precision(.fractionLength(2)))
             .font(.caption2.weight(.semibold).monospacedDigit())
-            .foregroundStyle(DesignTokens.Colors.chart2)
+            .foregroundStyle(DesignTokens.Colors.financialUp)
             .lineLimit(1)
             .minimumScaleFactor(0.65)
             .accessibilityLabel(label + " " + ValuationFormat.perShare(value, currency: currency))
@@ -439,14 +432,12 @@ struct LivePriceValuationChartView: View {
         let date: String
         let generatedAt: String
         let low: Double
-        let mid: Double
         let high: Double
     }
 
     private struct TimelinePoint {
         let time: String
         let low: Double
-        let mid: Double
         let high: Double
     }
 
@@ -462,14 +453,14 @@ struct LivePriceValuationChartView: View {
         store.marketDailyStatusByTicker[symbol] ?? "loading"
     }
 
-    private var currentBounds: (low: Double, mid: Double, high: Double)? {
+    private var currentBounds: (low: Double, high: Double)? {
         guard let fair = model.fairValueRange, fair.status == "available",
-              let low = fair.low, let base = fair.base, let high = fair.high,
-              low.isFinite, base.isFinite, high.isFinite else { return nil }
-        return (low, base, high)
+              let low = fair.low, let high = fair.high,
+              low.isFinite, high.isFinite else { return nil }
+        return (low, high)
     }
 
-    private func buildTimeline(bars: [DailyPriceBarDTO], bounds: (low: Double, mid: Double, high: Double)) -> [TimelinePoint] {
+    private func buildTimeline(bars: [DailyPriceBarDTO], bounds: (low: Double, high: Double)) -> [TimelinePoint] {
         guard !bars.isEmpty else { return [] }
         let reportGen = report.generatedAt ?? ""
         var byDate: [String: Checkpoint] = [:]
@@ -481,10 +472,10 @@ struct LivePriceValuationChartView: View {
         for v in versions {
             if v.reportStatus != "ready" { continue }
             if !reportGen.isEmpty, v.generatedAt > reportGen { continue }
-            guard let range = v.normalRange, range.low.isFinite, range.base.isFinite, range.high.isFinite else { continue }
+            guard let range = v.normalRange, range.low.isFinite, range.high.isFinite else { continue }
             let date = String((v.researchAsOf.isEmpty ? v.generatedAt : v.researchAsOf).prefix(10))
             if date.count == 10 {
-                put(Checkpoint(date: date, generatedAt: v.generatedAt, low: range.low, mid: range.base, high: range.high))
+                put(Checkpoint(date: date, generatedAt: v.generatedAt, low: range.low, high: range.high))
             }
         }
 
@@ -492,7 +483,7 @@ struct LivePriceValuationChartView: View {
         let curRaw = currentVer?.researchAsOf ?? report.researchAsOf ?? report.generatedAt ?? ""
         let curDate = String(curRaw.prefix(10))
         if curDate.count == 10 {
-            put(Checkpoint(date: curDate, generatedAt: reportGen, low: bounds.low, mid: bounds.mid, high: bounds.high))
+            put(Checkpoint(date: curDate, generatedAt: reportGen, low: bounds.low, high: bounds.high))
         }
 
         let checkpoints = byDate.values.sorted { $0.date < $1.date }
@@ -502,7 +493,7 @@ struct LivePriceValuationChartView: View {
         for cp in checkpoints {
             let eff = cp.date > lastBarDate ? lastBarDate : cp.date
             if let prev = effectiveByDate[eff], cp.generatedAt < prev.generatedAt { continue }
-            effectiveByDate[eff] = Checkpoint(date: eff, generatedAt: cp.generatedAt, low: cp.low, mid: cp.mid, high: cp.high)
+            effectiveByDate[eff] = Checkpoint(date: eff, generatedAt: cp.generatedAt, low: cp.low, high: cp.high)
         }
         let ordered = effectiveByDate.values.sorted { $0.date < $1.date }
 
@@ -513,7 +504,7 @@ struct LivePriceValuationChartView: View {
                 idx += 1
             }
             let active = ordered[idx]
-            result.append(TimelinePoint(time: bar.time, low: active.low, mid: active.mid, high: active.high))
+            result.append(TimelinePoint(time: bar.time, low: active.low, high: active.high))
         }
         return result
     }
@@ -1057,7 +1048,6 @@ struct ValuationFootballFieldChartView: View {
         let low: Double?
         let base: Double?
         let high: Double?
-        let basis: String?
         let isComposite: Bool
 
         var hasAnyValue: Bool {
@@ -1130,7 +1120,6 @@ struct ValuationFootballFieldChartView: View {
                 low: m.low.flatMap { $0.isFinite ? $0 : nil },
                 base: m.base.flatMap { $0.isFinite ? $0 : nil },
                 high: m.high.flatMap { $0.isFinite ? $0 : nil },
-                basis: m.basis,
                 isComposite: false
             )
         }
@@ -1144,7 +1133,6 @@ struct ValuationFootballFieldChartView: View {
                     low: comp.low,
                     base: comp.base,
                     high: comp.high,
-                    basis: nil,
                     isComposite: true
                 )
             )
@@ -1240,14 +1228,7 @@ struct ValuationFootballFieldChartView: View {
                 }
                 .padding(.vertical, 12)
                 .padding(.horizontal, 12)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(DesignTokens.Colors.surface)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(DesignTokens.Colors.border, lineWidth: 1)
-                        )
-                )
+                .cardSurface(fill: DesignTokens.Colors.surface, stroke: DesignTokens.Colors.border, radius: 10)
 
                 // 刻度范围注记
                 HStack {
@@ -1322,10 +1303,6 @@ struct ValuationFootballFieldChartView: View {
     }
 
     private func footballRow(row: RowItem, frac: @escaping (Double) -> CGFloat) -> some View {
-        let headerLayout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
-
         let rangeLabel: String = {
             if let lo = row.low, let hi = row.high {
                 return ValuationFormat.range(
@@ -1356,7 +1333,7 @@ struct ValuationFootballFieldChartView: View {
         }()
 
         return VStack(alignment: .leading, spacing: 6) {
-            headerLayout {
+            AdaptiveRow(spacing: 8, verticalSpacing: 3) {
                 HStack(spacing: 6) {
                     Text(row.title)
                         .font(.caption.weight(row.isComposite ? .bold : .semibold))
@@ -1395,10 +1372,10 @@ struct ValuationFootballFieldChartView: View {
                 let w = max(1, geo.size.width)
                 let barFill = row.isComposite
                     ? DesignTokens.Colors.brand.opacity(0.24)
-                    : DesignTokens.Colors.chart2.opacity(0.24)
+                    : DesignTokens.Colors.financialUp.opacity(0.24)
                 let barStroke = row.isComposite
                     ? DesignTokens.Colors.brand.opacity(0.85)
-                    : DesignTokens.Colors.chart2.opacity(0.65)
+                    : DesignTokens.Colors.financialUp.opacity(0.65)
 
                 ZStack(alignment: .leading) {
                     Capsule()
@@ -1443,7 +1420,7 @@ struct ValuationFootballFieldChartView: View {
                         let bx = frac(base) * w
                         let d: CGFloat = row.isComposite ? 12 : 10
                         Circle()
-                            .fill(row.isComposite ? DesignTokens.Colors.brand : DesignTokens.Colors.chart2)
+                            .fill(row.isComposite ? DesignTokens.Colors.brand : DesignTokens.Colors.financialUp)
                             .frame(width: d, height: d)
                             .overlay(Circle().stroke(DesignTokens.Colors.surface, lineWidth: 2))
                             .offset(x: min(max(0, bx - d / 2), max(0, w - d)))
@@ -1522,21 +1499,14 @@ struct ValuationImpliedFrontierView: View {
                     Spacer()
                     Text("基准增速均值 \(ValuationFormat.pct(baseGrowth))")
                         .font(.caption2.monospacedDigit())
-                        .foregroundStyle(DesignTokens.Colors.chart2)
+                        .foregroundStyle(DesignTokens.Colors.financialUp)
                 }
 
                 frontierCurveCanvas(points: points, baseGrowth: baseGrowth)
                     .frame(height: 158)
                     .padding(.vertical, 8)
                     .padding(.horizontal, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(DesignTokens.Colors.surface)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(DesignTokens.Colors.border, lineWidth: 1)
-                            )
-                    )
+                    .cardSurface(fill: DesignTokens.Colors.surface, stroke: DesignTokens.Colors.border, radius: 10)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("市场隐含营业利润率与营收增速二维边界")
                     .accessibilityValue(
@@ -1630,7 +1600,7 @@ struct ValuationImpliedFrontierView: View {
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                         Text(ValuationFormat.pct(baseAvg))
                             .font(.subheadline.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(DesignTokens.Colors.chart2)
+                            .foregroundStyle(DesignTokens.Colors.financialUp)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -1645,14 +1615,7 @@ struct ValuationImpliedFrontierView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(10)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(DesignTokens.Colors.surface)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(DesignTokens.Colors.border, lineWidth: 1)
-                        )
-                )
+                .cardSurface(fill: DesignTokens.Colors.surface, stroke: DesignTokens.Colors.border, radius: 8)
             }
             .accessibilityElement(children: .combine)
         }
@@ -1705,7 +1668,7 @@ struct ValuationImpliedFrontierView: View {
             baseLine.addLine(to: CGPoint(x: ml + plotW, y: baseY))
             ctx.stroke(
                 baseLine,
-                with: .color(DesignTokens.Colors.chart2.opacity(0.85)),
+                with: .color(DesignTokens.Colors.financialUp.opacity(0.85)),
                 style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])
             )
 
@@ -2060,14 +2023,7 @@ struct ValuationSensitivityHeatmapView: View {
                 }
             }
             .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(DesignTokens.Colors.surface)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(DesignTokens.Colors.border, lineWidth: 1)
-                    )
-            )
+            .cardSurface(fill: DesignTokens.Colors.surface, stroke: DesignTokens.Colors.border, radius: 10)
         }
     }
 }
@@ -2108,7 +2064,7 @@ struct ValuationBridgeWaterfallView: View {
         return bridge.steps.map { step in
             let next = cursor + step.deltaPerShare
             let item = RunningStep(
-                id: step.id,
+                id: step.key,
                 key: step.key,
                 label: Self.localizedStepLabel(step),
                 delta: step.deltaPerShare,
@@ -2155,7 +2111,7 @@ struct ValuationBridgeWaterfallView: View {
                         .font(.caption)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                     Spacer()
-                    Text(signedPerShare(bridge.totalDelta))
+                    Text(ValuationFormat.signedPerShare(bridge.totalDelta, currency: currency))
                         .font(.caption.weight(.bold).monospacedDigit())
                         .foregroundStyle(totalColor)
                     if let pct = totalPct {
@@ -2205,7 +2161,7 @@ struct ValuationBridgeWaterfallView: View {
                                             .accessibilityHidden(true)
                                     }
                                     Spacer()
-                                    Text(signedPerShare(step.delta))
+                                    Text(ValuationFormat.signedPerShare(step.delta, currency: currency))
                                         .font(.caption.weight(.semibold).monospacedDigit())
                                         .foregroundStyle(barColor)
                                 }
@@ -2235,7 +2191,7 @@ struct ValuationBridgeWaterfallView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(!hasDetail)
-                        .accessibilityLabel("\(step.label)，变动 \(signedPerShare(step.delta))")
+                        .accessibilityLabel("\(step.label)，变动 \(ValuationFormat.signedPerShare(step.delta, currency: currency))")
                         .accessibilityHint(hasDetail ? "点击展开归因明细" : "")
 
                         if isExpanded, let detail = step.detail, !detail.isEmpty {
@@ -2261,14 +2217,7 @@ struct ValuationBridgeWaterfallView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(DesignTokens.Colors.surface)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(DesignTokens.Colors.border, lineWidth: 1)
-                    )
-            )
+            .cardSurface(fill: DesignTokens.Colors.surface, stroke: DesignTokens.Colors.border, radius: 10)
 
             if let notes = bridge.notes, !notes.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
@@ -2329,12 +2278,6 @@ struct ValuationBridgeWaterfallView: View {
         }
         .accessibilityElement(children: .combine)
     }
-
-    private func signedPerShare(_ delta: Double) -> String {
-        guard delta.isFinite else { return "—" }
-        let prefix = delta > 0.005 ? "+" : (delta < -0.005 ? ValuationFormat.minus : "")
-        return "\(prefix)\(ValuationFormat.perShare(abs(delta), currency: currency))"
-    }
 }
 
 // MARK: - 9. 分部营收与 EBIT 驱动拆解（Scenario Inspector Segment Breakdown）
@@ -2354,7 +2297,7 @@ struct ValuationSegmentBreakdownView: View {
     @State private var mode: ShareMode = .revenue
 
     private static let palette: [Color] = [
-        DesignTokens.Colors.chart2,
+        DesignTokens.Colors.financialUp,
         DesignTokens.Colors.techBlue,
         DesignTokens.Colors.chart3,
         DesignTokens.Colors.chart1,
@@ -2407,14 +2350,7 @@ struct ValuationSegmentBreakdownView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(DesignTokens.Colors.surface)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(DesignTokens.Colors.border, lineWidth: 1)
-                        )
-                )
+                .cardSurface(fill: DesignTokens.Colors.surface, stroke: DesignTokens.Colors.border, radius: 10)
 
                 // 逐年分部营收与利润率横向对照表
                 if let yearCount = segments.first?.yearly.count, yearCount > 0 {
@@ -2430,26 +2366,25 @@ struct ValuationSegmentBreakdownView: View {
             return max(0, raw)
         }
         let total = weights.reduce(0, +)
-
-        return Group {
-            if total > 0 {
-                GeometryReader { geo in
-                    let w = max(1, geo.size.width)
-                    HStack(spacing: 2) {
-                        ForEach(Array(segments.enumerated()), id: \.element.id) { idx, seg in
-                            let share = weights[idx] / total
-                            if share > 0.005 {
-                                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                    .fill(Self.palette[idx % Self.palette.count])
-                                    .frame(width: max(4, w * CGFloat(share) - 2))
-                                    .accessibilityLabel("\(seg.name) \(ValuationFormat.pct(share, digits: 0))")
-                            }
-                        }
-                    }
-                }
-                .frame(height: 10)
+        let barSegments: [StackedProportionBar.Segment] = total > 0
+            ? segments.enumerated().compactMap { idx, seg in
+                let share = weights[idx] / total
+                guard share > 0.005 else { return nil }
+                return .init(
+                    id: idx,
+                    share: share,
+                    color: Self.palette[idx % Self.palette.count],
+                    accessibilityLabel: "\(seg.name) \(ValuationFormat.pct(share, digits: 0))"
+                )
             }
-        }
+            : []
+
+        return StackedProportionBar(
+            segments: barSegments,
+            height: 10,
+            spacing: 2,
+            segmentCornerRadius: 3
+        )
     }
 
     private func segmentRow(_ seg: ValuationSegmentResultDTO, color: Color) -> some View {

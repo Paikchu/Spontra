@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct HomeAgentCardView: View {
-    @Environment(SpontraStore.self) private var store
     let card: UserAgentCardDTO
     let onPromptFollowUp: (String) -> Void
 
@@ -86,8 +85,8 @@ private struct RebalanceSimCardView: View {
                 )
                 metricDeltaCell(
                     title: "净敞口",
-                    before: formatCompactCurrency(simulation.before.netExposure, currency: simulation.baseCurrency),
-                    after: formatCompactCurrency(simulation.after.netExposure, currency: simulation.baseCurrency),
+                    before: FinanceFormat.compactMoney(simulation.before.netExposure, currency: simulation.baseCurrency, compactThousands: true),
+                    after: FinanceFormat.compactMoney(simulation.after.netExposure, currency: simulation.baseCurrency, compactThousands: true),
                     improved: abs(simulation.after.netExposure) <= abs(simulation.before.netExposure)
                 )
                 metricDeltaCell(
@@ -178,11 +177,7 @@ private struct RebalanceSimCardView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
-        }
+        .cardSurface(lineWidth: 0.75)
     }
 
     private func rerunWithPct(_ pct: Double, baseAction: RebalanceActionInputDTO) {
@@ -241,19 +236,6 @@ private struct RebalanceSimCardView: View {
 
     private func formatSignedPct(_ value: Double) -> String {
         String(format: "%+.1f%%", value)
-    }
-
-    private func formatCompactCurrency(_ value: Double, currency: String) -> String {
-        let absVal = abs(value)
-        let sign = value < 0 ? "-" : ""
-        let prefix = currency == "USD" ? "$" : "\(currency) "
-        if absVal >= 1_000_000 {
-            return String(format: "%@%@%.2fM", sign, prefix, absVal / 1_000_000)
-        }
-        if absVal >= 1_000 {
-            return String(format: "%@%@%.1fK", sign, prefix, absVal / 1_000)
-        }
-        return String(format: "%@%@%.0f", sign, prefix, absVal)
     }
 }
 
@@ -338,18 +320,14 @@ private struct GuardrailProposalCardView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
-        }
+        .cardSurface(lineWidth: 0.75)
     }
 
     private func applyGuardrail() {
         isSaving = true
         Task {
             defer { isSaving = false }
-            if await store.saveGuardrail(card.guardrail) != nil {
+            if await store.saveGuardrail(card.guardrail) {
                 withAnimation(.easeOut(duration: 0.2)) {
                     localDecision = "accepted"
                 }
@@ -391,7 +369,7 @@ private struct ReportLinkCardView: View {
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(DesignTokens.Colors.techCyan)
                         if let publishedAt = card.publishedAt, !publishedAt.isEmpty {
-                            Text("· \(String(publishedAt.prefix(10)))")
+                            Text("· \(FinanceFormat.isoDay(publishedAt))")
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                         }
@@ -422,11 +400,7 @@ private struct ReportLinkCardView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
-        }
+        .cardSurface(lineWidth: 0.75)
     }
 }
 
@@ -482,10 +456,6 @@ private struct BrokerageStatusCardView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
-        }
+        .cardSurface(lineWidth: 0.75)
     }
 }

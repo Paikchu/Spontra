@@ -2,7 +2,6 @@ import SwiftUI
 
 struct WorkspaceSidebar: View {
     @Environment(SpontraStore.self) private var store
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .headline) private var primaryTitleSize: CGFloat = 19
     @ScaledMetric(relativeTo: .subheadline) private var companyTitleSize: CGFloat = 16
     var isDocked = false
@@ -128,16 +127,10 @@ struct WorkspaceSidebar: View {
                 store.moveSidebarCompanies(from: source, to: destination)
             }
         } else if store.isBootstrapping || (store.account.isSignedIn && ((store.account.profile == nil && store.account.isBusy) || (store.isLoadingPortfolio && store.displayPortfolioDashboard == nil))) {
-            HStack(spacing: 8) {
-                ProgressView()
-                    .tint(DesignTokens.Colors.techCyan)
-                Text("加载公司...")
-                    .font(.subheadline)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-            }
-            .padding(.leading, rowInset)
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
+            StageLoadingRow("加载公司...", verticalPadding: 4)
+                .padding(.leading, rowInset)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
         } else {
             sidebarRow(isSelected: false) {
                 store.companyLookupSheet = .profile
@@ -152,9 +145,6 @@ struct WorkspaceSidebar: View {
     private func companyRow(_ item: SidebarCompanyItem) -> some View {
         let company = item.company
         let isSelected = store.activeDestination == .company && company.ticker == store.selectedTicker
-        let labelLayout = isDocked || dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout(spacing: 10))
 
         return sidebarRow(isSelected: isSelected) {
             DesignTokens.selectionTick()
@@ -163,7 +153,7 @@ struct WorkspaceSidebar: View {
             HStack(spacing: 10) {
                 CompanyLogoView(ticker: company.ticker, size: 22, cornerRadius: 6)
 
-                labelLayout {
+                AdaptiveRow(spacing: 10, verticalSpacing: 2, horizontalAlignment: .center, forceVertical: isDocked) {
                     Text(company.ticker)
                         .font(.system(size: companyTitleSize, weight: .semibold).monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -294,7 +284,7 @@ struct MenuBottomFloatingBar: View {
                 }
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .padding(.horizontal, isCompact ? 8 : 12)
-                .frame(height: DesignTokens.Layout.bottomPillHeight)
+                .frame(height: DesignTokens.Layout.floatingButtonSize)
                 .liquidGlass(Capsule())
             }
             .buttonStyle(LiquidGlassPressStyle())
@@ -310,8 +300,8 @@ struct MenuBottomFloatingBar: View {
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(
-                        width: DesignTokens.Layout.bottomPillHeight,
-                        height: DesignTokens.Layout.bottomPillHeight
+                        width: DesignTokens.Layout.floatingButtonSize,
+                        height: DesignTokens.Layout.floatingButtonSize
                     )
                     .liquidGlass(Circle(), tint: DesignTokens.Colors.techBlue)
             }
@@ -409,23 +399,10 @@ struct TickerWatchlistManagerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    if #available(iOS 26.0, *) {
-                        Button(role: .close) {
-                            dismiss()
-                        }
-                        .accessibilityLabel("关闭")
-                        .accessibilityIdentifier("company-search-close")
-                    } else {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        }
-                        .accessibilityLabel("关闭")
-                        .accessibilityIdentifier("company-search-close")
+                    SheetCloseButton(fallbackColor: DesignTokens.Colors.textSecondary) {
+                        dismiss()
                     }
+                    .accessibilityIdentifier("company-search-close")
                 }
             }
         }

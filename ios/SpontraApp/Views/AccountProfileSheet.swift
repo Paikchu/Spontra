@@ -135,12 +135,6 @@ struct AccountProfileSheet: View {
                     Label("管理自选股", systemImage: "star")
                 }
                 .accessibilityIdentifier("profile-manage-watchlist")
-                if !store.legacyWatchlist.isEmpty {
-                    Button("导入此设备的旧自选股") {
-                        Task { await store.importLegacyWatchlist() }
-                    }
-                    .disabled(store.account.isBusy)
-                }
             }
         }
     }

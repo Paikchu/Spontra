@@ -73,23 +73,14 @@ struct PortfolioStageView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
-        }
+        .cardSurface()
     }
 
     private var loadingCard: some View {
-        HStack(spacing: 12) {
-            ProgressView().tint(DesignTokens.Colors.techCyan)
-            Text("正在加载持仓与风控数据…")
-                .font(.subheadline)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
+        StageLoadingRow("正在加载持仓与风控数据…", verticalPadding: 0)
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
     }
 
     private func errorCard(_ message: String) -> some View {
@@ -125,11 +116,7 @@ struct PortfolioStageView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
-        }
+        .cardSurface()
     }
 
     // MARK: - 主内容
@@ -222,11 +209,7 @@ struct PortfolioStageView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
-        }
+        .cardSurface()
     }
 
     private func emptySyncHeroCard(_ dashboard: PortfolioDashboardDTO) -> some View {
@@ -346,11 +329,7 @@ struct PortfolioStageView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
-        }
+        .cardSurface()
     }
 
     private func connectionsStatusCard(_ connections: [PortfolioConnectionDTO]) -> some View {
@@ -479,11 +458,7 @@ struct PortfolioStageView: View {
             }
         }
         .padding(16)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
-        }
+        .cardSurface()
     }
 
     private func bannerCard(icon: String, title: String, detail: String, tint: Color) -> some View {
@@ -503,11 +478,7 @@ struct PortfolioStageView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
-                .strokeBorder(tint.opacity(0.35), lineWidth: 1)
-        }
+        .cardSurface(stroke: tint.opacity(0.35), radius: DesignTokens.Layout.subCardRadius)
     }
 
     private func heroCard(_ dashboard: PortfolioDashboardDTO) -> some View {
@@ -632,11 +603,7 @@ struct PortfolioStageView: View {
             }
         }
         .padding(18)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
-        }
+        .cardSurface()
     }
 
     private func metricPill(title: String, value: String) -> some View {
@@ -764,11 +731,7 @@ struct PortfolioStageView: View {
             }
         }
         .padding(16)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
-        }
+        .cardSurface()
     }
 
     private func riskRatingBadge(_ rating: String) -> some View {
@@ -972,13 +935,13 @@ struct PortfolioStageView: View {
                     .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous))
             } else {
                 ForEach(filtered) { pos in
-                    positionRow(pos, baseCurrency: dashboard.baseCurrency)
+                    positionRow(pos)
                 }
             }
         }
     }
 
-    private func positionRow(_ pos: PortfolioPositionDTO, baseCurrency: String) -> some View {
+    private func positionRow(_ pos: PortfolioPositionDTO) -> some View {
         let covered = pos.researchLink?.covered == true
         let content = VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
@@ -1045,11 +1008,7 @@ struct PortfolioStageView: View {
             }
         }
         .padding(14)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
-        }
+        .cardSurface(radius: DesignTokens.Layout.subCardRadius)
 
         return Group {
             if covered {
@@ -1176,18 +1135,11 @@ struct PortfolioStageView: View {
     }
 
     private func formatCurrency(_ value: Double?, currency: String) -> String {
-        guard let value, value.isFinite else { return "—" }
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        formatter.currencyCode = currency
-        formatter.maximumFractionDigits = abs(value) >= 1000 ? 0 : 2
-        return formatter.string(from: NSNumber(value: value)) ?? "\(value) \(currency)"
+        FinanceFormat.currency(value, code: currency)
     }
 
     private func formatSignedCurrency(_ value: Double?, currency: String) -> String {
-        guard let value, value.isFinite else { return "—" }
-        let prefix = value > 0 ? "+" : ""
-        return prefix + formatCurrency(value, currency: currency)
+        FinanceFormat.signedCurrency(value, code: currency)
     }
 
     private func formatQty(_ value: Double) -> String {
@@ -1198,14 +1150,7 @@ struct PortfolioStageView: View {
     }
 
     private func formatTimestamp(_ raw: String?) -> String {
-        guard let raw, !raw.isEmpty else { return "—" }
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = parser.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
-        guard let date else { return String(raw.prefix(16)) }
-        let fmt = DateFormatter()
-        fmt.dateFormat = "MM-dd HH:mm"
-        return fmt.string(from: date)
+        FinanceFormat.monthDayTime(raw)
     }
 
     private func macroLabel(_ raw: String) -> String {

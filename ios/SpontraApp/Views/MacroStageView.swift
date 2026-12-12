@@ -11,13 +11,8 @@ struct MacroStageView: View {
             if let stage = store.macroStage {
                 stageContent(stage)
             } else if store.isLoadingMacroStage {
-                VStack(spacing: 10) {
-                    ProgressView()
-                    Text("正在同步宏观定锚舞台...")
-                        .font(.footnote)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                StageLoadingRow("正在同步宏观定锚舞台...", axis: .vertical, verticalPadding: 0)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let error = store.macroStageError {
                 ContentUnavailableView {
                     Label("宏观数据暂不可用", systemImage: "chart.xyaxis.line")
@@ -143,11 +138,7 @@ struct MacroStageView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
-        )
+        .cardSurface(fill: DesignTokens.Colors.elevated, radius: 12)
     }
 
     private func keyMetricStrip(_ metrics: [MacroStageMetricCardDTO]) -> some View {
@@ -187,11 +178,7 @@ struct MacroStageView: View {
                     }
                     .padding(11)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
-                    )
+                    .cardSurface(fill: DesignTokens.Colors.elevated, radius: 10)
                 }
                 .buttonStyle(.plain)
             }
@@ -388,11 +375,7 @@ struct MacroStageView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
-        )
+        .cardSurface(fill: DesignTokens.Colors.elevated, radius: 12)
     }
 
     private func valuationAnchorsContent(_ pack: MacroValuationPackDTO) -> some View {

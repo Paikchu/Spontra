@@ -12,14 +12,6 @@ struct ValuationStageView: View {
     @State private var isWeightsExpanded: Bool = false
     @State private var moduleExpandedState: [String: Bool] = [:]
 
-    private static let orderedDimensionKeys = [
-        "businessQuality",
-        "growthExecution",
-        "valuationSafety",
-        "mispricingCatalysts",
-        "financialResilience"
-    ]
-
     private static let fallbackExpandedModuleIds = [
         "thesis",
         "expectations_gap",
@@ -139,11 +131,6 @@ struct ValuationStageView: View {
             status: "unavailable",
             reportVersionId: report.versionId,
             quote: nil,
-            position: nil,
-            gapToLow: nil,
-            gapToBase: nil,
-            gapToHigh: nil,
-            discountToBase: nil,
             reason: reason
         )
     }
@@ -163,7 +150,7 @@ struct ValuationStageView: View {
         guard report.reportStatus == "ready",
               let ws = report.weightedScore, ws.isFinite,
               let dims = report.dimensions else { return false }
-        return Self.orderedDimensionKeys.allSatisfy { key in
+        return ValuationDimensionDTO.orderedKeys.allSatisfy { key in
             dims.contains { $0.key == key && ($0.score?.isFinite == true) }
         }
     }
@@ -271,11 +258,11 @@ struct ValuationStageView: View {
                                     .padding(.vertical, 6)
                                     .background(
                                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .fill(active ? DesignTokens.Colors.chart2.opacity(0.14) : Color.clear)
+                                            .fill(active ? DesignTokens.Colors.financialUp.opacity(0.14) : Color.clear)
                                             .overlay(
                                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                                                     .strokeBorder(
-                                                        active ? DesignTokens.Colors.chart2.opacity(0.6) : DesignTokens.Colors.hairline,
+                                                        active ? DesignTokens.Colors.financialUp.opacity(0.6) : DesignTokens.Colors.hairline,
                                                         lineWidth: 1
                                                     )
                                             )
@@ -377,14 +364,7 @@ struct ValuationStageView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(DesignTokens.Colors.surface)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(DesignTokens.Colors.border, lineWidth: 1)
-                    )
-            )
+            .cardSurface(fill: DesignTokens.Colors.surface, stroke: DesignTokens.Colors.border, radius: 10)
         }
     }
 
@@ -494,21 +474,20 @@ struct ValuationStageView: View {
 
             if let range = model?.range {
                 decisionKpiStrip(range: range, currency: currency)
-            } else if !showsNormalRange(model: model, guide: guide) {
-                coreMetrics(report: report, model: model, guide: guide)
+            }
+
+            if !showsNormalRange(model: model, guide: guide),
+               guide.status == "unavailable" {
+                let reason = ValuationFormat.guideReason(guide.reason)
+                if !reason.isEmpty {
+                    Text(reason)
+                        .font(.caption2)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
             }
 
             if let model {
                 VStack(alignment: .leading, spacing: 12) {
-                    if !showsNormalRange(model: model, guide: guide),
-                       guide.status == "unavailable" {
-                        let reason = ValuationFormat.guideReason(guide.reason)
-                        if !reason.isEmpty {
-                            Text(reason)
-                                .font(.caption2)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        }
-                    }
                     rangeCharts(report: report, model: model, guide: guide, versions: val.versions ?? [])
                     macroAnchorSection(model: model, currency: currency)
                 }
@@ -574,19 +553,8 @@ struct ValuationStageView: View {
                 }
             }
             .padding(14)
-            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
-            )
+            .cardSurface(fill: DesignTokens.Colors.elevated, radius: 12)
         }
-    }
-
-    private func trimmedText(_ text: String?) -> String? {
-        guard let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            return nil
-        }
-        return raw
     }
 
     private func resolvedStageModules(
@@ -607,8 +575,8 @@ struct ValuationStageView: View {
                 resolved.append(
                     ValuationStageModuleDTO(
                         id: mod.id,
-                        headline: trimmedText(mod.headline),
-                        lead: trimmedText(mod.lead),
+                        headline: mod.headline.trimmedNonEmpty,
+                        lead: mod.lead.trimmedNonEmpty,
                         presentation: presentation,
                         emphasis: mod.emphasis
                     )
@@ -714,7 +682,7 @@ struct ValuationStageView: View {
             let tint: Color = bridge.totalDelta > 0.005
                 ? DesignTokens.Colors.financialUp
                 : (bridge.totalDelta < -0.005 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary)
-            return (signedPerShare(bridge.totalDelta, currency: currency), tint)
+            return (ValuationFormat.signedPerShare(bridge.totalDelta, currency: currency), tint)
 
         case "sensitivity":
             if let grid = model?.sensitivityGrid, !grid.rowLabels.isEmpty, !grid.colLabels.isEmpty {
@@ -755,8 +723,8 @@ struct ValuationStageView: View {
             if report.redTeamReview?.decisiveCounterEvidence == true {
                 return ("含决定性反方", DesignTokens.Colors.financialDown)
             }
-            let cCount = (report.sections?.catalysts ?? []).compactMap(trimmedText).count
-            let rCount = (report.sections?.counterEvidence ?? []).compactMap(trimmedText).count
+            let cCount = (report.sections?.catalysts ?? []).compactMap(\.trimmedNonEmpty).count
+            let rCount = (report.sections?.counterEvidence ?? []).compactMap(\.trimmedNonEmpty).count
                 + (report.redTeamReview?.weakestAssumptions?.count ?? 0)
             if cCount > 0 && rCount > 0 {
                 return ("\(cCount)催化 · \(rCount)风险", DesignTokens.Colors.textSecondary)
@@ -767,12 +735,12 @@ struct ValuationStageView: View {
             if rCount > 0 {
                 return ("\(rCount)项风险", DesignTokens.Colors.financialShift)
             }
-            let nCount = (report.sections?.nextChecks ?? []).compactMap(trimmedText).count
+            let nCount = (report.sections?.nextChecks ?? []).compactMap(\.trimmedNonEmpty).count
             return nCount > 0 ? ("\(nCount)项验证", DesignTokens.Colors.textSecondary) : nil
 
         case "thesis":
-            let hasSummary = trimmedText(report.sections?.summary) != nil
-            let hasThesis = trimmedText(report.sections?.thesis) != nil
+            let hasSummary = report.sections?.summary.trimmedNonEmpty != nil
+            let hasThesis = report.sections?.thesis.trimmedNonEmpty != nil
             if hasSummary && hasThesis { return ("摘要与论点", DesignTokens.Colors.textSecondary) }
             if hasSummary { return ("核心摘要", DesignTokens.Colors.textSecondary) }
             if hasThesis { return ("投资论点", DesignTokens.Colors.textSecondary) }
@@ -783,7 +751,7 @@ struct ValuationStageView: View {
             if flaggedCount > 0 {
                 return ("\(flaggedCount)项风控提示", DesignTokens.Colors.financialShift)
             }
-            let limCount = (model?.limitations ?? []).compactMap(trimmedText).count
+            let limCount = (model?.limitations ?? []).compactMap(\.trimmedNonEmpty).count
             if limCount > 0 {
                 return ("\(limCount)项边界", DesignTokens.Colors.textSecondary)
             }
@@ -889,15 +857,12 @@ struct ValuationStageView: View {
         preview: (text: String, tint: Color)?,
         isExpanded: Bool
     ) -> some View {
-        let headerLayout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         let barColor = emphasis == "supporting"
             ? DesignTokens.Colors.textTertiary.opacity(0.45)
             : DesignTokens.Colors.brand.opacity(0.85)
 
         VStack(alignment: .leading, spacing: 4) {
-            headerLayout {
+            AdaptiveRow(spacing: 8, verticalSpacing: 6) {
                 HStack(spacing: 8) {
                     Capsule()
                         .fill(barColor)
@@ -1166,7 +1131,7 @@ struct ValuationStageView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "doc.text.magnifyingglass")
                                 .font(.footnote.weight(.semibold))
-                                .foregroundStyle(DesignTokens.Colors.chart2)
+                                .foregroundStyle(DesignTokens.Colors.financialUp)
                                 .accessibilityHidden(true)
                             Text(isThesisExpanded ? "收起完整投资论点" : "展开完整投资论点")
                                 .font(.footnote.weight(.semibold))
@@ -1293,10 +1258,10 @@ struct ValuationStageView: View {
     }
 
     private func hasExpectationsGapData(sections: ValuationSectionsDTO?, model: ValuationModelDTO?) -> Bool {
-        if trimmedText(sections?.expectationsGap) != nil { return true }
+        if sections?.expectationsGap.trimmedNonEmpty != nil { return true }
         if let f = model?.impliedFrontier, !f.isEmpty { return true }
         if model?.implied?.implied != nil { return true }
-        if let mc = model?.managementComparison, !(mc.rows ?? []).isEmpty || trimmedText(mc.explanation) != nil { return true }
+        if let mc = model?.managementComparison, !(mc.rows ?? []).isEmpty || mc.explanation.trimmedNonEmpty != nil { return true }
         if let peers = model?.peers {
             if peers.qualitySpread != nil || !(peers.peerQuality ?? []).isEmpty { return true }
         }
@@ -1607,14 +1572,7 @@ struct ValuationStageView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(DesignTokens.Colors.surface)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(DesignTokens.Colors.border, lineWidth: 1)
-                )
-        )
+        .cardSurface(fill: DesignTokens.Colors.surface, stroke: DesignTokens.Colors.border, radius: 8)
         .accessibilityElement(children: .combine)
     }
 
@@ -1626,9 +1584,9 @@ struct ValuationStageView: View {
     }
 
     private func hasCatalystsOrRedTeam(report: ValuationReportDTO) -> Bool {
-        if (report.sections?.catalysts ?? []).contains(where: { trimmedText($0) != nil }) { return true }
-        if (report.sections?.counterEvidence ?? []).contains(where: { trimmedText($0) != nil }) { return true }
-        if (report.sections?.nextChecks ?? []).contains(where: { trimmedText($0) != nil }) { return true }
+        if (report.sections?.catalysts ?? []).contains(where: { $0.trimmedNonEmpty != nil }) { return true }
+        if (report.sections?.counterEvidence ?? []).contains(where: { $0.trimmedNonEmpty != nil }) { return true }
+        if (report.sections?.nextChecks ?? []).contains(where: { $0.trimmedNonEmpty != nil }) { return true }
         return report.redTeamReview != nil
     }
 
@@ -1668,7 +1626,7 @@ struct ValuationStageView: View {
                            !summary.isEmpty {
                             HStack(alignment: .top, spacing: 10) {
                                 RoundedRectangle(cornerRadius: 1.5)
-                                    .fill(rt.decisiveCounterEvidence == true ? DesignTokens.Colors.financialDown : DesignTokens.Colors.chart2)
+                                    .fill(rt.decisiveCounterEvidence == true ? DesignTokens.Colors.financialDown : DesignTokens.Colors.financialUp)
                                     .frame(width: 3)
                                     .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 3) {
@@ -1754,7 +1712,7 @@ struct ValuationStageView: View {
                 redTeamBadge(
                     icon: revised ? "checkmark.shield.fill" : "shield.lefthalf.filled",
                     text: revised ? "已按红队意见修订模型" : "红队复核后维持原假设",
-                    tint: revised ? DesignTokens.Colors.financialUp : DesignTokens.Colors.chart2
+                    tint: revised ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialUp
                 )
                 if decisive {
                     redTeamBadge(
@@ -1768,7 +1726,7 @@ struct ValuationStageView: View {
                 redTeamBadge(
                     icon: revised ? "checkmark.shield.fill" : "shield.lefthalf.filled",
                     text: revised ? "已按红队意见修订模型" : "红队复核后维持原假设",
-                    tint: revised ? DesignTokens.Colors.financialUp : DesignTokens.Colors.chart2
+                    tint: revised ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialUp
                 )
                 if decisive {
                     redTeamBadge(
@@ -1828,8 +1786,8 @@ struct ValuationStageView: View {
     }
 
     private func hasModelNotesOrLimitations(sections: ValuationSectionsDTO?, model: ValuationModelDTO?) -> Bool {
-        if trimmedText(sections?.modelNotes) != nil { return true }
-        if (model?.limitations ?? []).contains(where: { trimmedText($0) != nil }) { return true }
+        if sections?.modelNotes.trimmedNonEmpty != nil { return true }
+        if (model?.limitations ?? []).contains(where: { $0.trimmedNonEmpty != nil }) { return true }
         if (model?.gates ?? []).contains(where: { $0.status != "pass" }) { return true }
         return false
     }
@@ -1842,7 +1800,7 @@ struct ValuationStageView: View {
         onCite: @escaping (String) -> Void
     ) -> some View {
         let flaggedGates = (model?.gates ?? []).filter { $0.status != "pass" }
-        let limitations = (model?.limitations ?? []).compactMap(trimmedText)
+        let limitations = (model?.limitations ?? []).compactMap(\.trimmedNonEmpty)
         let modelNotes = sections?.modelNotes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
         VStack(alignment: .leading, spacing: 10) {
@@ -1896,46 +1854,6 @@ struct ValuationStageView: View {
         return "\(ValuationFormat.compactNumber(shares))股"
     }
 
-    private func signedPerShare(_ delta: Double, currency: String) -> String {
-        guard delta.isFinite else { return "—" }
-        let prefix = delta > 0.005 ? "+" : (delta < -0.005 ? ValuationFormat.minus : "")
-        return "\(prefix)\(ValuationFormat.perShare(abs(delta), currency: currency))"
-    }
-
-    @ViewBuilder
-    private func coreMetrics(
-        report: ValuationReportDTO,
-        model: ValuationModelDTO?,
-        guide: ValuationPriceGuideDTO
-    ) -> some View {
-        let currency = report.currency ?? "USD"
-        let columnCount = typeSize.isAccessibilitySize ? 1 : 2
-        let columns = Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: columnCount)
-
-        VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
-                kpiCell(
-                    label: "12 个月合理价值区间",
-                    value: "—"
-                )
-
-                kpiCell(
-                    label: "基准价值",
-                    value: ValuationFormat.perShare(model?.range?.base, currency: currency)
-                )
-            }
-
-            if guide.status == "unavailable" {
-                let reason = ValuationFormat.guideReason(guide.reason)
-                if !reason.isEmpty {
-                    Text(reason)
-                        .font(.caption2)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                }
-            }
-        }
-    }
-
     private func showsNormalRange(model: ValuationModelDTO?, guide: ValuationPriceGuideDTO) -> Bool {
         let fair = model?.fairValueRange
         guard fair?.status == "available", fair?.low != nil, fair?.base != nil, fair?.high != nil else { return false }
@@ -1957,13 +1875,6 @@ struct ValuationStageView: View {
         }
     }
 
-    private func adaptiveRow<Content: View>(spacing: CGFloat, @ViewBuilder content: () -> Content) -> some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: spacing))
-        return layout { content() }
-    }
-
     private var sharePriceHeader: some View {
         let val = store.currentValuation
         let report = val?.report
@@ -1979,7 +1890,7 @@ struct ValuationStageView: View {
         let showVerdict = report?.reportStatus == "ready" && val?.outdated != true
 
         return VStack(alignment: .leading, spacing: 6) {
-            adaptiveRow(spacing: 12) {
+            AdaptiveRow(spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(ValuationFormat.perShare(price, currency: currency))
                         .font(.system(size: priceSize, weight: .semibold).monospacedDigit())
@@ -2051,19 +1962,6 @@ struct ValuationStageView: View {
         .overlay(Capsule().strokeBorder(tint.opacity(0.32), lineWidth: 1))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("基本面估值结论：\(label)")
-    }
-
-    private func kpiCell(label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(DesignTokens.Colors.textTertiary)
-            Text(value)
-                .font(.headline.monospacedDigit())
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Section 3: 情景与经营路径检视（对齐 ValuationPanel.tsx WorkbenchView inspector）
@@ -2162,7 +2060,7 @@ struct ValuationStageView: View {
                     caseMetricItem("概率", ValuationFormat.pct(prob, digits: 0))
                 }
                 if let sotp = activeCase.entry.result.sotpPerShare, sotp.isFinite, abs(sotp) > 1e-6 {
-                    caseMetricItem("SOTP 调整", signedPerShare(sotp, currency: currency))
+                    caseMetricItem("SOTP 调整", ValuationFormat.signedPerShare(sotp, currency: currency))
                 }
                 if let termShares = activeCase.entry.result.terminalEconomicShares, termShares.isFinite, termShares > 0 {
                     caseMetricItem("终期稀释股本", formatShares(termShares))
@@ -2277,7 +2175,7 @@ struct ValuationStageView: View {
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                         Spacer()
                         if let sotpPerShare {
-                            Text("\(signedPerShare(sotpPerShare, currency: currency))/股")
+                            Text("\(ValuationFormat.signedPerShare(sotpPerShare, currency: currency))/股")
                                 .font(.caption.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(sotpPerShare >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
                         }
@@ -2312,7 +2210,7 @@ struct ValuationStageView: View {
                             .padding(.vertical, 4)
                         }
                     } else if let sotpPerShare {
-                        Text("在经营性企业价值桥之外，单列经证据支持的非经营/孵化资产股权调整 \(signedPerShare(sotpPerShare, currency: currency))/股。")
+                        Text("在经营性企业价值桥之外，单列经证据支持的非经营/孵化资产股权调整 \(ValuationFormat.signedPerShare(sotpPerShare, currency: currency))/股。")
                             .font(.caption2)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .lineSpacing(2)
@@ -2528,8 +2426,6 @@ struct ValuationStageView: View {
             case "dimensions_radar":
                 for d in report.dimensions ?? [] {
                     if let r = d.rationale { texts.append(r) }
-                    texts.append(contentsOf: d.supportingEvidenceIds ?? [])
-                    texts.append(contentsOf: d.counterEvidenceIds ?? [])
                 }
 
             case "postmortem":
@@ -2538,9 +2434,6 @@ struct ValuationStageView: View {
                 }
 
             case "model_notes":
-                if let fair = model?.fairValueRange, fair.status == "unavailable", let r = fair.reason {
-                    texts.append(r)
-                }
                 appendWithIds(report.sections?.modelNotes, nil)
 
             default:
@@ -2557,13 +2450,11 @@ struct ValuationStageView: View {
     // MARK: - 加载与空状态（对齐 ValuationPanel.tsx empty states）
 
     private var loadingState: some View {
-        HStack(spacing: 10) {
-            ProgressView().tint(DesignTokens.Colors.brand)
-            Text("正在加载 \(store.selectedTicker) 估值评估...")
-                .font(.footnote)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-        }
-        .padding(.vertical, 32)
+        StageLoadingRow(
+            "正在加载 \(store.selectedTicker) 估值评估...",
+            tint: DesignTokens.Colors.brand,
+            verticalPadding: 32
+        )
     }
 
     private func emptyState(failed: Bool) -> some View {
@@ -2632,11 +2523,11 @@ private struct ValuationSourceSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(DesignTokens.Colors.chart2.opacity(0.06))
+                            .fill(DesignTokens.Colors.financialUp.opacity(0.06))
                     )
                     .overlay(alignment: .leading) {
                         Rectangle()
-                            .fill(DesignTokens.Colors.chart2.opacity(0.55))
+                            .fill(DesignTokens.Colors.financialUp.opacity(0.55))
                             .frame(width: 2)
                     }
 

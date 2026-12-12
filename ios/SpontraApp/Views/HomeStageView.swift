@@ -3,7 +3,6 @@ import SwiftUI
 /// 主页舞台：ChatGPT Dots 风格单用户唯一持久 Agent 对话流 + 顶部离线简报通知窗 + 底部悬浮输入条。
 struct HomeStageView: View {
     @Environment(SpontraStore.self) private var store
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var draftText: String = ""
@@ -31,20 +30,6 @@ struct HomeStageView: View {
             } else {
                 chatStreamStage
             }
-
-            // 顶部柔和渐隐遮罩，避免滚动消息与悬浮顶栏、简报胶囊视觉重叠
-            LinearGradient(
-                stops: [
-                    .init(color: DesignTokens.Colors.canvas, location: 0),
-                    .init(color: DesignTokens.Colors.canvas.opacity(0.92), location: 0.52),
-                    .init(color: DesignTokens.Colors.canvas.opacity(0), location: 1)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: unreadBriefings.isEmpty ? 104 : (isBriefingCollapsed ? 148 : 112))
-            .ignoresSafeArea(edges: .top)
-            .allowsHitTesting(false)
 
             // 顶部离线简报通知窗（有未读简报时悬浮展示；滚动或打字时自动收拢为单行胶囊）
             if store.account.isSignedIn, !unreadBriefings.isEmpty {
@@ -97,9 +82,7 @@ struct HomeStageView: View {
                         bubbleId: "guest_1",
                         text: "你好，我是 **Spontra**。登录后我会为你维护一条专属的长期金融分析对话流，持续跟踪你的持仓风险与自选标的。",
                         emphasis: "normal"
-                    ),
-                    isFirstInGroup: true,
-                    isLastInGroup: false
+                    )
                 )
 
                 dotsAgentBubble(
@@ -107,9 +90,7 @@ struct HomeStageView: View {
                         bubbleId: "guest_2",
                         text: "你可以随时在这里发起**美股财报、估值、宏观行业与实时市场分析**，也可以在离线期间接收新财报与风控红线简报。",
                         emphasis: "normal"
-                    ),
-                    isFirstInGroup: false,
-                    isLastInGroup: true
+                    )
                 )
 
                 VStack(alignment: .leading, spacing: 12) {
@@ -144,11 +125,7 @@ struct HomeStageView: View {
                     .buttonStyle(.plain)
                 }
                 .padding(16)
-                .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
-                }
+                .cardSurface(lineWidth: 0.75)
                 .padding(.top, 6)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -198,7 +175,7 @@ struct HomeStageView: View {
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    let accent = briefingAccent(for: current)
+                    let accent = current.accentColor
                     Text(current.categoryLabel)
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(accent)
@@ -324,16 +301,6 @@ struct HomeStageView: View {
         }
     }
 
-    private func briefingAccent(for item: UserBriefingItemDTO) -> Color {
-        if item.severity == "high" || item.category == "guardrail_breach" {
-            return DesignTokens.Colors.financialDown
-        }
-        if item.category == "filing" || item.category == "valuation" {
-            return DesignTokens.Colors.techCyan
-        }
-        return DesignTokens.Colors.techBlue
-    }
-
     private func briefingActionTitle(for item: UserBriefingItemDTO) -> String {
         switch item.target {
         case .filing, .marketReport: "打开完整报告"
@@ -355,13 +322,7 @@ struct HomeStageView: View {
             ScrollView(showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if store.isLoadingAgentState && store.agentItems.isEmpty {
-                        HStack(spacing: 10) {
-                            ProgressView().tint(DesignTokens.Colors.techCyan)
-                            Text("正在同步你的专属金融对话流…")
-                                .font(.footnote)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        }
-                        .padding(.top, 16)
+                        StageLoadingRow("正在同步你的专属金融对话流…")
                     }
 
                     if let error = store.agentError {
@@ -497,12 +458,8 @@ struct HomeStageView: View {
             .padding(.vertical, 2)
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(Array(item.bubbles.enumerated()), id: \.element.id) { idx, bubble in
-                    dotsAgentBubble(
-                        bubble,
-                        isFirstInGroup: idx == 0,
-                        isLastInGroup: idx == item.bubbles.count - 1 && item.cards.isEmpty
-                    )
+                ForEach(item.bubbles) { bubble in
+                    dotsAgentBubble(bubble)
                 }
 
                 ForEach(item.cards) { card in
@@ -518,11 +475,7 @@ struct HomeStageView: View {
         }
     }
 
-    private func dotsAgentBubble(
-        _ bubble: UserAgentBubbleDTO,
-        isFirstInGroup _: Bool,
-        isLastInGroup _: Bool
-    ) -> some View {
+    private func dotsAgentBubble(_ bubble: UserAgentBubbleDTO) -> some View {
         markdownBubbleText(bubble.text)
             .font(.body)
             .lineSpacing(4.5)
@@ -560,12 +513,8 @@ struct HomeStageView: View {
                 .padding(.vertical, 2)
             }
 
-            ForEach(Array(store.streamingBubbles.enumerated()), id: \.element.id) { idx, bubble in
-                dotsAgentBubble(
-                    bubble,
-                    isFirstInGroup: idx == 0,
-                    isLastInGroup: idx == store.streamingBubbles.count - 1
-                )
+            ForEach(store.streamingBubbles) { bubble in
+                dotsAgentBubble(bubble)
             }
 
             ForEach(store.streamingCards) { card in
@@ -792,43 +741,16 @@ struct HomeStageView: View {
 
     private func shouldShowTimestamp(current: UserThreadItemDTO, previous: UserThreadItemDTO?) -> Bool {
         guard let previous else { return true }
-        guard let curDate = Self.parseISO(current.createdAt),
-              let prevDate = Self.parseISO(previous.createdAt) else { return false }
+        guard let curDate = FinanceFormat.parseISO(current.createdAt),
+              let prevDate = FinanceFormat.parseISO(previous.createdAt) else { return false }
         return curDate.timeIntervalSince(prevDate) >= 15 * 60
     }
 
     private func timestampDivider(_ iso: String) -> some View {
-        Text(Self.formatDotsTimestamp(iso))
+        Text(FinanceFormat.relativeTimestamp(iso))
             .font(.caption2.monospacedDigit())
             .foregroundStyle(DesignTokens.Colors.textTertiary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
-    }
-
-    private static let isoWithFractional: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-
-    private static let isoStandard = ISO8601DateFormatter()
-
-    private static func parseISO(_ raw: String) -> Date? {
-        isoWithFractional.date(from: raw) ?? isoStandard.date(from: raw)
-    }
-
-    private static func formatDotsTimestamp(_ raw: String) -> String {
-        guard let date = parseISO(raw) else { return String(raw.prefix(16)) }
-        let cal = Calendar.current
-        let timeFmt = DateFormatter()
-        timeFmt.locale = Locale(identifier: "zh_CN")
-        if cal.isDateInToday(date) {
-            timeFmt.dateFormat = "'今天' HH:mm"
-        } else if cal.isDateInYesterday(date) {
-            timeFmt.dateFormat = "'昨天' HH:mm"
-        } else {
-            timeFmt.dateFormat = "M月d日 HH:mm"
-        }
-        return timeFmt.string(from: date)
     }
 }

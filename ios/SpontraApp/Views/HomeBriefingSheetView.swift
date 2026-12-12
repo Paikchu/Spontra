@@ -67,11 +67,7 @@ struct HomeBriefingSheetView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    if #available(iOS 26.0, *) {
-                        Button(role: .close) { dismiss() }
-                    } else {
-                        Button("完成") { dismiss() }
-                    }
+                    SheetCloseButton(fallbackTitle: "完成") { dismiss() }
                 }
             }
         }
@@ -102,10 +98,10 @@ struct HomeBriefingSheetView: View {
                                 }
                                 Text(item.categoryLabel)
                                     .font(.caption2.weight(.bold))
-                                    .foregroundStyle(badgeColor(for: item))
+                                    .foregroundStyle(item.accentColor)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2)
-                                    .background(badgeColor(for: item).opacity(0.14), in: Capsule())
+                                    .background(item.accentColor.opacity(0.14), in: Capsule())
 
                                 if let ticker = item.ticker, !ticker.isEmpty {
                                     Text(ticker)
@@ -115,7 +111,7 @@ struct HomeBriefingSheetView: View {
 
                                 Spacer()
 
-                                Text(String(item.createdAt.prefix(16)).replacingOccurrences(of: "T", with: " "))
+                                Text(FinanceFormat.monthDayTime(item.createdAt))
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                             }
@@ -207,7 +203,6 @@ struct HomeBriefingSheetView: View {
                                                     ticker: rule.ticker,
                                                     label: rule.label,
                                                     threshold: rule.threshold,
-                                                    unit: rule.unit,
                                                     enabled: next
                                                 )
                                             )
@@ -280,10 +275,9 @@ struct HomeBriefingSheetView: View {
                 ticker: ticker.isEmpty ? nil : ticker,
                 label: nil,
                 threshold: value,
-                unit: nil,
                 enabled: true
             )
-            if await store.saveGuardrail(input) != nil {
+            if await store.saveGuardrail(input) {
                 newRuleTicker = ""
                 withAnimation(.easeOut(duration: 0.2)) {
                     isAddingRule = false
@@ -292,21 +286,23 @@ struct HomeBriefingSheetView: View {
         }
     }
 
-    private func badgeColor(for item: UserBriefingItemDTO) -> Color {
-        if item.severity == "high" || item.category == "guardrail_breach" {
-            return DesignTokens.Colors.financialDown
-        }
-        if item.category == "filing" || item.category == "valuation" {
-            return DesignTokens.Colors.techCyan
-        }
-        return DesignTokens.Colors.techBlue
-    }
-
     private func formatObserved(_ value: Double, unit: String) -> String {
         switch unit {
         case "pct": String(format: "%.1f%%", value)
-        case "usd": String(format: "$%.0f", value)
-        default: String(format: "$%.2f", value)
+        case "usd": FinanceFormat.currency(value, code: "USD")
+        default: FinanceFormat.price(value)
         }
+    }
+}
+
+extension UserBriefingItemDTO {
+    var accentColor: Color {
+        if severity == "high" || category == "guardrail_breach" {
+            return DesignTokens.Colors.financialDown
+        }
+        if category == "filing" || category == "valuation" {
+            return DesignTokens.Colors.techCyan
+        }
+        return DesignTokens.Colors.techBlue
     }
 }

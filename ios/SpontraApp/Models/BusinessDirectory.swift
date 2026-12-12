@@ -49,7 +49,6 @@ struct BusinessDirectory: Decodable {
         let operatingMarginPct: Double?
         let operatingMarginYoyPts: Double?
         let operatingIncomeSharePct: Double?
-        let margin100bpsAnnualEbitImpact: Double?
         let momentumSignal: MomentumSignal?
         let momentumLabel: String?
         var id: String { businessId }

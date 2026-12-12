@@ -29,6 +29,12 @@ enum ValuationFormat {
         return "\(sign)\(text)\(unit)"
     }
 
+    static func signedPerShare(_ delta: Double, currency: String) -> String {
+        guard delta.isFinite else { return "—" }
+        let prefix = delta > 0.005 ? "+" : (delta < -0.005 ? minus : "")
+        return "\(prefix)\(perShare(abs(delta), currency: currency))"
+    }
+
     /// 对齐 locale.ts range(): 中文共用单位只写一次，例如 "218.43–346.82美元"
     static func range(_ low: String, _ high: String) -> String {
         let lowUnit = trailingUnit(of: low)
@@ -110,7 +116,7 @@ enum ValuationFormat {
     }
 
     static func day(_ iso: String) -> String {
-        String(iso.prefix(10))
+        FinanceFormat.isoDay(iso)
     }
 
     static func methodLabel(_ key: String) -> String {
@@ -171,21 +177,6 @@ enum ValuationProse {
     private static func isFactKey(_ token: String) -> Bool {
         let range = NSRange(token.startIndex..., in: token)
         return factKeyRegex.firstMatch(in: token, range: range) != nil
-    }
-
-    static func pathLeaf(_ path: String?) -> String? {
-        guard let path, !path.isEmpty else { return nil }
-        let parts = path.split(separator: "›").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        guard var leaf = parts.last else { return nil }
-        if leaf.hasSuffix(":") { leaf.removeLast() }
-        return leaf.isEmpty ? nil : leaf
-    }
-
-    static func sourceName(_ e: ValuationEvidenceDTO) -> String {
-        if let leaf = pathLeaf(e.path), leaf != e.title {
-            return "\(e.title) · \(leaf)"
-        }
-        return e.title
     }
 
     static func citationOrder(texts: [String], evidenceIds: [String]) -> [String: Int] {
@@ -339,20 +330,20 @@ struct ValuationCitationText: View {
         func appendCites(_ ids: [String]) {
             guard !ids.isEmpty else { return }
             var open = AttributedString(" [")
-            open.foregroundColor = DesignTokens.Colors.chart2
+            open.foregroundColor = DesignTokens.Colors.financialUp
             open.font = .caption2.weight(.semibold).monospacedDigit()
             result.append(open)
 
             for (idx, id) in ids.enumerated() {
                 if idx > 0 {
                     var comma = AttributedString(",")
-                    comma.foregroundColor = DesignTokens.Colors.chart2
+                    comma.foregroundColor = DesignTokens.Colors.financialUp
                     comma.font = .caption2.weight(.semibold).monospacedDigit()
                     result.append(comma)
                 }
                 let num = citationOrder[id].map(String.init) ?? "?"
                 var token = AttributedString(num)
-                token.foregroundColor = DesignTokens.Colors.chart2
+                token.foregroundColor = DesignTokens.Colors.financialUp
                 token.font = .caption2.weight(.semibold).monospacedDigit()
                 if let url = URL(string: "spontra-cite://\(id)") {
                     token.link = url
@@ -361,7 +352,7 @@ struct ValuationCitationText: View {
             }
 
             var close = AttributedString("]")
-            close.foregroundColor = DesignTokens.Colors.chart2
+            close.foregroundColor = DesignTokens.Colors.financialUp
             close.font = .caption2.weight(.semibold).monospacedDigit()
             result.append(close)
         }

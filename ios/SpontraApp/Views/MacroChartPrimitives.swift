@@ -83,10 +83,9 @@ enum MacroFormat {
 
     static func color(for token: String) -> Color {
         switch token {
-        case "teal": DesignTokens.Colors.financialUp
+        case "teal", "purple": DesignTokens.Colors.financialUp
         case "amber": DesignTokens.Colors.chart3
         case "coral": DesignTokens.Colors.financialDown
-        case "purple": DesignTokens.Colors.chart2
         default: DesignTokens.Colors.brand
         }
     }
@@ -109,17 +108,9 @@ enum MacroFormat {
         }
     }
 
-    private static let dateParser: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(secondsFromGMT: 0)
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
-
+    @MainActor
     static func parseDay(_ raw: String) -> Date? {
-        let prefix = String(raw.prefix(10))
-        return dateParser.date(from: prefix)
+        FinanceFormat.parseDay(raw)
     }
 }
 
@@ -197,7 +188,6 @@ struct MacroMultiSeriesChartView: View {
     private struct FlattenedPoint: Identifiable {
         var id: String { "\(seriesId)-\(dateStr)" }
         let seriesId: String
-        let label: String
         let color: Color
         let date: Date
         let dateStr: String
@@ -211,7 +201,6 @@ struct MacroMultiSeriesChartView: View {
                 guard let d = MacroFormat.parseDay(pt.date), pt.value.isFinite else { return nil }
                 return FlattenedPoint(
                     seriesId: s.seriesId,
-                    label: s.label,
                     color: color,
                     date: d,
                     dateStr: pt.date,

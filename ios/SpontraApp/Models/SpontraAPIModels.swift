@@ -2,33 +2,18 @@ import Foundation
 
 // MARK: - 1. /api/business/v1/home?lang=zh-CN
 
-struct HomeDigestResponse: Codable, Sendable {
-    let schemaVersion: String?
-    let status: String
-    let generatedAt: String?
-    let coverage: HomeCoverage?
+struct HomeDigestResponse: Decodable, Sendable {
     let companies: [HomeCompanyDTO]
-    let popular: [String]?
 }
 
-struct HomeCoverage: Codable, Sendable {
-    let count: Int
-    let lastUpdatedAt: String?
-}
-
-struct HomeCompanyDTO: Codable, Identifiable, Hashable, Sendable {
+struct HomeCompanyDTO: Decodable, Identifiable, Hashable, Sendable {
     var id: String { ticker }
     let ticker: String
     let name: String
     let nameZh: String?
     let aliases: [String]?
-    let sector: String?
-    let status: String?
     let latestPeriod: HomeLatestPeriod?
     let revenue: HomeRevenueDTO?
-    let operatingMargin: HomeOperatingMarginDTO?
-    let findingCounts: HomeFindingCounts?
-    let topFindings: [HomeFindingDTO]?
 
     var displayName: String {
         if let zh = nameZh, !zh.isEmpty { return zh }
@@ -68,56 +53,24 @@ struct HomeCompanyDTO: Codable, Identifiable, Hashable, Sendable {
     ]
 }
 
-struct HomeLatestPeriod: Codable, Hashable, Sendable {
-    let periodEnd: String?
-    let periodStart: String?
+struct HomeLatestPeriod: Decodable, Hashable, Sendable {
     let fiscalLabel: String?
     let calendarLabel: String?
-    let filedAt: String?
     let fiscalYear: Int?
     let fiscalQuarter: Int?
     let labelSource: String?
 }
 
-struct HomeRevenueDTO: Codable, Hashable, Sendable {
+struct HomeRevenueDTO: Decodable, Hashable, Sendable {
     let value: String
     let currency: String
-    let yoyPct: Double?
-    let qoqPct: Double?
-}
-
-struct HomeOperatingMarginDTO: Codable, Hashable, Sendable {
-    let pct: Double
-    let yearAgoPct: Double?
-}
-
-struct HomeFindingCounts: Codable, Hashable, Sendable {
-    let risk: Int
-    let strength: Int
-    let shift: Int
-    let watch: Int
-}
-
-struct HomeFindingDTO: Codable, Identifiable, Hashable, Sendable {
-    let id: String
-    let kind: String
-    let severity: Int
-    let title: String
-    let periodEnd: String?
 }
 
 // MARK: - 2. /api/business/v1/research & /api/business/v1/research/:id
 
-enum PublicResearchKind: String, Codable, Hashable, Sendable {
+enum PublicResearchKind: String, Hashable, Sendable {
     case macro
     case industry
-
-    var label: String {
-        switch self {
-        case .macro: "宏观"
-        case .industry: "行业"
-        }
-    }
 
     var reportTitle: String {
         switch self {
@@ -125,41 +78,31 @@ enum PublicResearchKind: String, Codable, Hashable, Sendable {
         case .industry: "行业报告"
         }
     }
-
-    var defaultScopeLine: String {
-        switch self {
-        case .macro: "宏观基线"
-        case .industry: "行业研究"
-        }
-    }
 }
 
-struct PublicResearchListResponse: Codable, Sendable {
-    let status: String
+struct PublicResearchListResponse: Decodable, Sendable {
     let reports: [PublicReportSummaryDTO]
 }
 
-struct PublicReportScopeDTO: Codable, Hashable, Sendable {
+struct PublicReportScopeDTO: Decodable, Hashable, Sendable {
     let regions: [String]?
     let currency: String?
     let industryId: String?
     let description: String?
 }
 
-struct PublicReportSummaryDTO: Codable, Identifiable, Hashable, Sendable {
+struct PublicReportSummaryDTO: Decodable, Identifiable, Hashable, Sendable {
     var id: String { "\(reportId):\(version)" }
     let reportId: String
     let version: String
     let type: String // "macro" | "industry"
     let title: String
-    let language: String?
     let scope: PublicReportScopeDTO?
     let asOf: String?
     let publishedAt: String?
     let freshnessStatus: String?
     let coverage: String?
     let summary: String
-    let changes: [String]?
 
     var researchKind: PublicResearchKind {
         PublicResearchKind(rawValue: type.lowercased()) ?? .industry
@@ -171,11 +114,11 @@ struct PublicReportSummaryDTO: Codable, Identifiable, Hashable, Sendable {
         if !regions.isEmpty && !ccy.isEmpty { return "\(regions) · \(ccy)" }
         if let ind = scope?.industryId, !ind.isEmpty { return ind.uppercased() }
         if let desc = scope?.description, !desc.isEmpty { return desc }
-        return researchKind.defaultScopeLine
+        return "行业研究"
     }
 
     var shortDate: String {
-        String((asOf ?? publishedAt ?? "").prefix(10))
+        FinanceFormat.isoDay(asOf ?? publishedAt ?? "")
     }
 
     var freshnessLabel: String {
@@ -189,33 +132,22 @@ struct PublicReportSummaryDTO: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-struct PublicResearchDetailResponse: Codable, Sendable {
-    let status: String
+struct PublicResearchDetailResponse: Decodable, Sendable {
     let report: PublicReportDetailDTO?
 }
 
-struct PublicReportDetailDTO: Codable, Sendable {
-    let reportId: String
-    let version: String
-    let type: String
-    let title: String
-    let asOf: String?
-    let summary: String
+struct PublicReportDetailDTO: Decodable, Sendable {
     let bodyMarkdown: String?
 }
 
 // MARK: - 3. /api/business/v1/companies/:ticker/revision, /valuation & /market-daily
 
-struct CompanyRevisionsResponse: Codable, Sendable {
-    let schemaVersion: String?
-    let ticker: String?
+struct CompanyRevisionsResponse: Decodable, Sendable {
     let revisions: [String: String]?
     let config: String?
 }
 
-struct ValuationAPIResponse: Codable, Sendable {
-    let schemaVersion: String?
-    let ticker: String
+struct ValuationAPIResponse: Decodable, Sendable {
     let availability: String
     let report: ValuationReportDTO?
     let priceGuide: ValuationPriceGuideDTO?
@@ -226,106 +158,58 @@ struct ValuationAPIResponse: Codable, Sendable {
     let versions: [ValuationVersionSummaryDTO]?
 }
 
-struct ValuationGapDTO: Codable, Sendable {
+struct ValuationGapDTO: Decodable, Sendable {
     let code: String
-    let field: String?
-    let period: String?
-    let message: String?
-    let evidenceIds: [String]?
 }
 
-struct ValuationAttemptDTO: Codable, Sendable {
-    let runId: String?
+struct ValuationAttemptDTO: Decodable, Sendable {
     let status: String
-    let stage: String?
     let updatedAt: String
-    let reportStatus: String?
     let gaps: [ValuationGapDTO]?
-    let errorCode: String?
 }
 
-struct ValuationVersionRangeDTO: Codable, Sendable {
+struct ValuationVersionRangeDTO: Decodable, Sendable {
     let low: Double
-    let base: Double
     let high: Double
 }
 
-struct ValuationVersionSummaryDTO: Codable, Sendable {
+struct ValuationVersionSummaryDTO: Decodable, Sendable {
     let versionId: String
     let generatedAt: String
     let researchAsOf: String
     let reportStatus: String
-    let weightedScore: Double?
-    let verdict: String?
     let normalRange: ValuationVersionRangeDTO?
-    let stressRange: ValuationVersionRangeDTO?
 }
 
-struct ValuationQuoteDTO: Codable, Sendable {
+struct ValuationQuoteDTO: Decodable, Sendable {
     let price: Double?
     let currency: String?
     let priceDate: String?
-    let source: String?
-    let usable: Bool?
 }
 
-struct ValuationPriceGuideDTO: Codable, Sendable {
+struct ValuationPriceGuideDTO: Decodable, Sendable {
     let status: String?
     let reportVersionId: String?
     let quote: ValuationQuoteDTO?
-    let position: String?
-    let gapToLow: Double?
-    let gapToBase: Double?
-    let gapToHigh: Double?
-    let discountToBase: Double?
     let reason: String?
 }
 
-struct ValuationPriceImpactDTO: Codable, Sendable {
-    let currency: String?
-    let modelType: String?
-    let valuationAsOf: String?
+struct ValuationPriceImpactDTO: Decodable, Sendable {
     let quantificationStatus: String?
-    let referenceQuote: ValuationQuoteDTO?
-    let latestQuote: ValuationQuoteDTO?
-    let scenarios: [ValuationScenarioImpactDTO]?
-    let counterEvidence: [String]?
-    let nextChecks: [String]?
     let freshnessStatus: String?
 }
 
-struct ValuationScenarioImpactDTO: Codable, Identifiable, Sendable {
-    var id: String { key }
-    let key: String // "bear" | "base" | "bull"
-    let perShare: Double?
-    let gapToReference: Double?
-    let narrative: String?
-    let triggers: [String]?
-    let invalidation: [String]?
-
-    var labelZh: String {
-        switch key {
-        case "bear": "悲观"
-        case "base": "基准"
-        case "bull": "乐观"
-        default: key.uppercased()
-        }
-    }
-}
-
-struct ValuationEvidenceDTO: Codable, Identifiable, Sendable {
+struct ValuationEvidenceDTO: Decodable, Identifiable, Sendable {
     var id: String { evidenceId }
     let evidenceId: String
-    let kind: String?
     let title: String
     let url: String?
-    let form: String?
     let publishedAt: String?
     let excerpt: String
     let path: String?
 }
 
-struct ValuationStageModuleDTO: Codable, Identifiable, Sendable {
+struct ValuationStageModuleDTO: Decodable, Identifiable, Sendable {
     let id: String
     let headline: String?
     let lead: String?
@@ -333,17 +217,14 @@ struct ValuationStageModuleDTO: Codable, Identifiable, Sendable {
     let emphasis: String?
 }
 
-struct ValuationStageLayoutDTO: Codable, Sendable {
-    let schemaVersion: String?
+struct ValuationStageLayoutDTO: Decodable, Sendable {
     let modules: [ValuationStageModuleDTO]
 }
 
-struct ValuationReportDTO: Codable, Sendable {
+struct ValuationReportDTO: Decodable, Sendable {
     let ticker: String
-    let companyName: String?
     let currency: String?
     let researchAsOf: String?
-    let financialPeriodEnd: String?
     let generatedAt: String?
     let reportStatus: String?
     let verdict: String?
@@ -355,20 +236,25 @@ struct ValuationReportDTO: Codable, Sendable {
     let sections: ValuationSectionsDTO?
     let model: ValuationModelDTO?
     let evidence: [ValuationEvidenceDTO]?
-    let gaps: [ValuationGapDTO]?
     let redTeamReview: ValuationRedTeamReviewDTO?
     let postmortem: [ValuationPostmortemEntryDTO]?
     let stageLayout: ValuationStageLayoutDTO?
 }
 
-struct ValuationDimensionDTO: Codable, Identifiable, Sendable {
+struct ValuationDimensionDTO: Decodable, Identifiable, Sendable {
+    static let orderedKeys = [
+        "businessQuality",
+        "growthExecution",
+        "valuationSafety",
+        "mispricingCatalysts",
+        "financialResilience"
+    ]
+
     var id: String { key }
     let key: String
     let score: Double?
     let confidence: String?
     let rationale: String?
-    let supportingEvidenceIds: [String]?
-    let counterEvidenceIds: [String]?
     let gaps: [String]?
     let nextCheck: String?
 
@@ -395,7 +281,7 @@ struct ValuationDimensionDTO: Codable, Identifiable, Sendable {
     }
 }
 
-struct ValuationSectionsDTO: Codable, Sendable {
+struct ValuationSectionsDTO: Decodable, Sendable {
     let summary: String?
     let thesis: String?
     let expectationsGap: String?
@@ -405,19 +291,16 @@ struct ValuationSectionsDTO: Codable, Sendable {
     let modelNotes: String?
 }
 
-struct ValuationMethodDTO: Codable, Identifiable, Sendable {
-    var id: String { method }
+struct ValuationMethodDTO: Decodable, Sendable {
     let method: String
     let label: String?
     let low: Double?
     let base: Double?
     let high: Double?
     let weight: Double?
-    let basis: String?
-    let notes: [String]?
 }
 
-struct ValuationTriangulationDTO: Codable, Sendable {
+struct ValuationTriangulationDTO: Decodable, Sendable {
     let low: Double?
     let base: Double?
     let high: Double?
@@ -425,13 +308,13 @@ struct ValuationTriangulationDTO: Codable, Sendable {
     let weights: ValuationMethodWeightsDTO?
 }
 
-struct ValuationMethodWeightJudgementDTO: Codable, Sendable {
+struct ValuationMethodWeightJudgementDTO: Decodable, Sendable {
     let weight: Double?
     let rationale: String?
     let evidenceIds: [String]?
 }
 
-struct ValuationMethodWeightsDetailDTO: Codable, Sendable {
+struct ValuationMethodWeightsDetailDTO: Decodable, Sendable {
     let dcf: ValuationMethodWeightJudgementDTO?
     let evEbitdaForward: ValuationMethodWeightJudgementDTO?
     let peForward: ValuationMethodWeightJudgementDTO?
@@ -443,7 +326,7 @@ struct ValuationMethodWeightsDetailDTO: Codable, Sendable {
     }
 }
 
-struct ValuationSensitivityDTO: Codable, Identifiable, Sendable {
+struct ValuationSensitivityDTO: Decodable, Identifiable, Sendable {
     var id: String { "\(factor):\(step)" }
     let factor: String
     let step: String
@@ -451,7 +334,7 @@ struct ValuationSensitivityDTO: Codable, Identifiable, Sendable {
     let changePercent: Double
 }
 
-struct ValuationSensitivityGridDTO: Codable, Sendable {
+struct ValuationSensitivityGridDTO: Decodable, Sendable {
     let rowFactor: String
     let colFactor: String
     let rowLabels: [String]
@@ -459,7 +342,7 @@ struct ValuationSensitivityGridDTO: Codable, Sendable {
     let values: [[Double?]]
 }
 
-struct ValuationImpliedFrontierPointDTO: Codable, Identifiable, Sendable {
+struct ValuationImpliedFrontierPointDTO: Decodable, Identifiable, Sendable {
     var id: String { "\(marginDeltaPp):\(operatingMargin)" }
     let operatingMargin: Double
     let marginDeltaPp: Double
@@ -468,14 +351,13 @@ struct ValuationImpliedFrontierPointDTO: Codable, Identifiable, Sendable {
     let converged: Bool
 }
 
-struct ValuationMultipleQuartilesDTO: Codable, Sendable {
+struct ValuationMultipleQuartilesDTO: Decodable, Sendable {
     let p25: Double
     let median: Double
     let p75: Double
-    let count: Int
 }
 
-struct ValuationPeerQualityDTO: Codable, Identifiable, Sendable {
+struct ValuationPeerQualityDTO: Decodable, Identifiable, Sendable {
     var id: String { ticker }
     let ticker: String
     let revenueGrowthTtm: Double?
@@ -485,7 +367,7 @@ struct ValuationPeerQualityDTO: Codable, Identifiable, Sendable {
     let peRatio: Double?
 }
 
-struct ValuationQualitySpreadDTO: Codable, Sendable {
+struct ValuationQualitySpreadDTO: Decodable, Sendable {
     let subjectGrowth: Double?
     let peerMedianGrowth: Double?
     let subjectMargin: Double?
@@ -494,19 +376,15 @@ struct ValuationQualitySpreadDTO: Codable, Sendable {
     let peerMedianCapexToEbitda: Double?
 }
 
-struct ValuationPeerMultiplesDTO: Codable, Sendable {
-    let peers: [String]?
-    let asOf: String?
+struct ValuationPeerMultiplesDTO: Decodable, Sendable {
     let evToEbitda: ValuationMultipleQuartilesDTO?
     let peRatio: ValuationMultipleQuartilesDTO?
-    let notes: [String]?
     let basis: String?
-    let weights: [String: Double]?
     let peerQuality: [ValuationPeerQualityDTO]?
     let qualitySpread: ValuationQualitySpreadDTO?
 }
 
-struct ValuationConsensusDTO: Codable, Sendable {
+struct ValuationConsensusDTO: Decodable, Sendable {
     let mean: Double
     let low: Double?
     let high: Double?
@@ -515,13 +393,11 @@ struct ValuationConsensusDTO: Codable, Sendable {
     let evidenceId: String?
 }
 
-struct ValuationConsensusNoteDTO: Codable, Sendable {
-    let status: String?
-    let source: String?
+struct ValuationConsensusNoteDTO: Decodable, Sendable {
     let reason: String?
 }
 
-struct ValuationManagementComparisonRowDTO: Codable, Identifiable, Sendable {
+struct ValuationManagementComparisonRowDTO: Decodable, Identifiable, Sendable {
     var id: String { "\(metric):\(fiscalYear):\(year)" }
     let metric: String
     let fiscalYear: Int
@@ -531,22 +407,20 @@ struct ValuationManagementComparisonRowDTO: Codable, Identifiable, Sendable {
     let gap: Double
 }
 
-struct ValuationManagementComparisonDTO: Codable, Sendable {
+struct ValuationManagementComparisonDTO: Decodable, Sendable {
     let rows: [ValuationManagementComparisonRowDTO]?
     let explanation: String?
     let evidenceIds: [String]?
 }
 
-struct ValuationBridgeStepDTO: Codable, Identifiable, Sendable {
-    var id: String { key }
+struct ValuationBridgeStepDTO: Decodable, Sendable {
     let key: String
     let label: String
     let deltaPerShare: Double
     let detail: String?
 }
 
-struct ValuationBridgeDTO: Codable, Sendable {
-    let priorVersionId: String
+struct ValuationBridgeDTO: Decodable, Sendable {
     let priorPeriodEnd: String
     let priorResearchAsOf: String
     let priorBase: Double
@@ -556,16 +430,14 @@ struct ValuationBridgeDTO: Codable, Sendable {
     let notes: [String]?
 }
 
-struct ValuationGateDTO: Codable, Identifiable, Sendable {
+struct ValuationGateDTO: Decodable, Identifiable, Sendable {
     var id: String { key }
     let key: String
     let status: String
     let detail: String?
-    let value: Double?
-    let limit: Double?
 }
 
-struct ValuationSegmentYearRowDTO: Codable, Identifiable, Sendable {
+struct ValuationSegmentYearRowDTO: Decodable, Identifiable, Sendable {
     var id: Int { year }
     let year: Int
     let revenue: Double
@@ -573,7 +445,7 @@ struct ValuationSegmentYearRowDTO: Codable, Identifiable, Sendable {
     let operatingMargin: Double
 }
 
-struct ValuationSegmentResultDTO: Codable, Identifiable, Sendable {
+struct ValuationSegmentResultDTO: Decodable, Identifiable, Sendable {
     let id: String
     let name: String
     let revenue0: Double
@@ -582,17 +454,13 @@ struct ValuationSegmentResultDTO: Codable, Identifiable, Sendable {
     let ebitShareEnd: Double
 }
 
-struct ValuationSegmentDriverPathDTO: Codable, Identifiable, Sendable {
+struct ValuationSegmentDriverPathDTO: Decodable, Sendable {
     let id: String
-    let name: String
-    let revenue0: Double
-    let revenueGrowth: [Double]
-    let operatingMargin: [Double]
     let rationale: String?
     let evidenceIds: [String]?
 }
 
-struct ValuationSotpAdjustmentDTO: Codable, Identifiable, Sendable {
+struct ValuationSotpAdjustmentDTO: Decodable, Identifiable, Sendable {
     var id: String { "\(name):\(basis)" }
     let name: String
     let basis: String
@@ -601,33 +469,23 @@ struct ValuationSotpAdjustmentDTO: Codable, Identifiable, Sendable {
     let evidenceIds: [String]?
 }
 
-struct ValuationSharePathDTO: Codable, Sendable {
-    let annualNetChange: [Double]
+struct ValuationSharePathDTO: Decodable, Sendable {
     let rationale: String
     let evidenceIds: [String]?
 }
 
-struct ValuationDiscountRateDTO: Codable, Sendable {
-    let value: Double?
-    let basis: String?
-    let rationale: String?
-}
-
-struct ValuationShareCountDTO: Codable, Sendable {
-    let base: Double?
-    let dilutionReserve: Double?
+struct ValuationShareCountDTO: Decodable, Sendable {
     let economic: Double?
-    let basis: String?
 }
 
-struct ValuationRedTeamAssumptionDTO: Codable, Identifiable, Sendable {
+struct ValuationRedTeamAssumptionDTO: Decodable, Identifiable, Sendable {
     var id: String { "\(factor):\(why.prefix(24))" }
     let factor: String
     let why: String
     let evidenceIds: [String]?
 }
 
-struct ValuationRedTeamReviewDTO: Codable, Sendable {
+struct ValuationRedTeamReviewDTO: Decodable, Sendable {
     let weakestAssumptions: [ValuationRedTeamAssumptionDTO]?
     let revisedAfterReview: Bool?
     let resolutionSummary: String?
@@ -635,7 +493,7 @@ struct ValuationRedTeamReviewDTO: Codable, Sendable {
     let counterEvidenceIds: [String]?
 }
 
-struct ValuationPostmortemEntryDTO: Codable, Identifiable, Sendable {
+struct ValuationPostmortemEntryDTO: Decodable, Identifiable, Sendable {
     var id: String { "\(priorVersionId):\(metric):\(realizedPeriodEnd)" }
     let priorVersionId: String
     let priorPeriodEnd: String
@@ -647,21 +505,13 @@ struct ValuationPostmortemEntryDTO: Codable, Identifiable, Sendable {
     let takeaway: String
 }
 
-struct ValuationForwardRollDTO: Codable, Sendable {
-    let months: Int?
-    let factor: Double?
-    let basis: String?
-}
-
-struct ValuationImpliedPathDTO: Codable, Sendable {
-    let factor: String?
+struct ValuationImpliedPathDTO: Decodable, Sendable {
     let implied: Double?
     let baseAverage: Double?
     let gap: Double?
-    let converged: Bool?
 }
 
-struct ValuationMethodValuesDTO: Codable, Sendable {
+struct ValuationMethodWeightsDTO: Decodable, Sendable {
     let dcf: Double?
     let evEbitdaForward: Double?
     let peForward: Double?
@@ -673,25 +523,11 @@ struct ValuationMethodValuesDTO: Codable, Sendable {
     }
 }
 
-struct ValuationMethodWeightsDTO: Codable, Sendable {
-    let dcf: Double?
-    let evEbitdaForward: Double?
-    let peForward: Double?
-
-    enum CodingKeys: String, CodingKey {
-        case dcf
-        case evEbitdaForward = "ev_ebitda_forward"
-        case peForward = "pe_forward"
-    }
-}
-
-struct ValuationScenarioValuationDTO: Codable, Sendable {
-    let methods: ValuationMethodValuesDTO?
-    let weights: ValuationMethodWeightsDTO?
+struct ValuationScenarioValuationDTO: Decodable, Sendable {
     let perShare: Double?
 }
 
-struct ValuationYearRowDTO: Codable, Identifiable, Sendable {
+struct ValuationYearRowDTO: Decodable, Identifiable, Sendable {
     var id: Int { year }
     let year: Int
     let revenue: Double?
@@ -703,105 +539,77 @@ struct ValuationYearRowDTO: Codable, Identifiable, Sendable {
     let workingCapitalChange: Double?
 }
 
-struct ValuationScenarioResultDTO: Codable, Sendable {
+struct ValuationScenarioResultDTO: Decodable, Sendable {
     let perShare: Double
     let terminalShare: Double?
     let yearly: [ValuationYearRowDTO]?
-    let notes: [String]?
     let segments: [ValuationSegmentResultDTO]?
     let sotpPerShare: Double?
     let terminalEconomicShares: Double?
 }
 
-struct ValuationCapitalPlanDTO: Codable, Sendable {
-    let capex: [Double]?
-    let depreciation: [Double]?
-    let workingCapitalChange: [Double]?
-}
+/// Presence marker for explicit capital plan decoding (`drivers?.path?.capitalPlan != nil`).
+struct ValuationCapitalPlanDTO: Decodable, Sendable {}
 
-struct ValuationDriverPathDTO: Codable, Sendable {
+struct ValuationDriverPathDTO: Decodable, Sendable {
     let normalization: [Double]?
     let capitalPlan: ValuationCapitalPlanDTO?
 }
 
-struct ValuationDriversDTO: Codable, Sendable {
+struct ValuationDriversDTO: Decodable, Sendable {
     let modelType: String?
     let path: ValuationDriverPathDTO?
     let segments: [ValuationSegmentDriverPathDTO]?
-    let unallocatedEbit: [Double]?
     let sotpAdjustments: [ValuationSotpAdjustmentDTO]?
     let sharePath: ValuationSharePathDTO?
-    let interestPath: [Double]?
 }
 
-struct ValuationJudgementDTO: Codable, Sendable {
+struct ValuationJudgementDTO: Decodable, Sendable {
     let rationale: String
     let evidenceIds: [String]?
 }
 
-struct ValuationPathAssumptionsDTO: Codable, Sendable {
+struct ValuationPathAssumptionsDTO: Decodable, Sendable {
     let revenue: ValuationJudgementDTO
     let margin: ValuationJudgementDTO
     let capex: ValuationJudgementDTO
 }
 
-struct ValuationScenarioEntryDTO: Codable, Sendable {
+struct ValuationScenarioEntryDTO: Decodable, Sendable {
     let narrative: String
     let probability: Double?
     let triggers: [String]?
     let invalidation: [String]?
-    let evidenceIds: [String]?
     let drivers: ValuationDriversDTO?
     let assumptions: ValuationPathAssumptionsDTO?
     let result: ValuationScenarioResultDTO
     let valuation: ValuationScenarioValuationDTO?
 }
 
-struct ValuationScenariosDTO: Codable, Sendable {
+struct ValuationScenariosDTO: Decodable, Sendable {
     let bear: ValuationScenarioEntryDTO
     let base: ValuationScenarioEntryDTO
     let bull: ValuationScenarioEntryDTO
 }
 
-struct ValuationMacroAnchorsDTO: Codable, Sendable {
-    let snapshotId: String
-    let asOf: String
-    let regime: String
-    let materialAnchorHash: String
+struct ValuationMacroAnchorsDTO: Decodable, Sendable {
     let riskFree10y: Double?
-    let realRate10y: Double?
-    let breakeven10y: Double?
     let impliedErp: Double
-    let erpSource: String
-    let igOasBps: Double?
-    let bbbOasBps: Double?
     let hyOasBps: Double?
     let longRunNominalGrowth: Double
-    let terminalGrowthCeiling: Double
-    let effectiveCostOfDebtAnchor: Double?
-    let waccSpreadSignal: String
 }
 
-struct ValuationMacroStressResultDTO: Codable, Identifiable, Sendable {
+struct ValuationMacroStressResultDTO: Decodable, Identifiable, Sendable {
     let id: String
-    let labelEn: String
     let labelZh: String
-    let rfDeltaBps: Double
-    let erpDeltaBps: Double
-    let growthDeltaBps: Double
     let stressedWacc: Double
     let stressedPerShare: Double
     let changePercent: Double
 }
 
-struct ValuationModelDTO: Codable, Sendable {
-    let calculatorVersion: String?
-    let modelType: String?
+struct ValuationModelDTO: Decodable, Sendable {
     let currency: String?
-    let horizonYears: Int?
-    let discountRate: ValuationDiscountRateDTO?
     let shares: ValuationShareCountDTO?
-    let forward: ValuationForwardRollDTO?
     let range: ValuationRangeDTO?
     let implied: ValuationImpliedPathDTO?
     let impliedFrontier: [ValuationImpliedFrontierPointDTO]?
@@ -824,10 +632,9 @@ struct ValuationModelDTO: Codable, Sendable {
     let macroStressTests: [ValuationMacroStressResultDTO]?
 }
 
-struct ValuationRangeDTO: Codable, Sendable {
+struct ValuationRangeDTO: Decodable, Sendable {
     let low: Double?
     let base: Double?
-    let high: Double?
     let expected: Double?
     let price: Double?
     let marginOfSafety: Double?
@@ -836,20 +643,16 @@ struct ValuationRangeDTO: Codable, Sendable {
     let baseUpside: Double?
 }
 
-struct ValuationFairValueRangeDTO: Codable, Sendable {
+struct ValuationFairValueRangeDTO: Decodable, Sendable {
     let status: String?
-    let kind: String?
     let low: Double?
     let base: Double?
     let high: Double?
     let lower: ValuationScenarioEntryDTO?
     let upper: ValuationScenarioEntryDTO?
-    let rationale: String?
-    let reason: String?
 }
 
-struct DailyPriceBarDTO: Codable, Identifiable, Sendable {
-    var id: String { time }
+struct DailyPriceBarDTO: Decodable, Sendable {
     let time: String
     let open: Double
     let high: Double
@@ -857,16 +660,13 @@ struct DailyPriceBarDTO: Codable, Identifiable, Sendable {
     let close: Double
 }
 
-struct LiveMarketDailyDTO: Codable, Sendable {
+struct LiveMarketDailyDTO: Decodable, Sendable {
     let schemaVersion: String?
-    let ticker: String?
     let currency: String?
     let livePrice: Double?
-    let liveDate: String?
     let previousClose: Double?
     let fiftyTwoWeekLow: Double?
     let fiftyTwoWeekHigh: Double?
-    let marketState: String?
     let bars: [DailyPriceBarDTO]
 
     var fiftyTwoWeekBounds: ClosedRange<Double>? {
@@ -878,15 +678,14 @@ struct LiveMarketDailyDTO: Codable, Sendable {
 
 // MARK: - 4. /api/business/v1/companies/:ticker/filings & /events
 
-struct FilingDigestsResponse: Codable, Sendable {
+struct FilingDigestsResponse: Decodable, Sendable {
     let status: String?
     let filings: FilingDigestsPayload?
 }
 
 // MARK: - 4b. /api/business/v1/companies/:ticker/filings/:accession（线上单篇财报/公告完整文章）
 
-struct FilingDetailAPIResponse: Codable, Sendable {
-    let ticker: String?
+struct FilingDetailAPIResponse: Decodable, Sendable {
     let filing: FilingDetailRecordDTO?
     let artifact: PublishedArtifactDTO?
 }
@@ -897,10 +696,10 @@ extension FilingDetailAPIResponse {
     /// Returns true when the filing detail carries a full HTML artifact or a long Markdown report.
     /// Empirical production distribution: short 8-K notes are <= 260 chars; full reports are >= 3,600 chars.
     var isLongReport: Bool {
-        if let html = artifact?.html?.trimmingCharacters(in: .whitespacesAndNewlines), !html.isEmpty {
+        if artifact?.html.trimmedNonEmpty != nil {
             return true
         }
-        if let report = filing?.summary?.report?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if let report = filing?.summary?.report.trimmedNonEmpty,
            report.count >= Self.longReportCharThreshold {
             return true
         }
@@ -908,16 +707,13 @@ extension FilingDetailAPIResponse {
     }
 }
 
-struct FilingDetailRecordDTO: Codable, Sendable {
-    let accessionNumber: String?
-    let form: String?
-    let filingDate: String?
+struct FilingDetailRecordDTO: Decodable, Sendable {
     let edgarUrl: String?
     let summary: FilingDetailSummaryDTO?
     let reportBundle: FilingReportBundleDetailDTO?
 }
 
-struct FilingReportSourceDTO: Codable, Hashable, Sendable, Identifiable {
+struct FilingReportSourceDTO: Decodable, Hashable, Sendable, Identifiable {
     var id: String { sourceId ?? accessionNumber ?? url ?? edgarUrl ?? "\(form)-\(filingDate)" }
     let sourceId: String?
     let accessionNumber: String?
@@ -927,7 +723,6 @@ struct FilingReportSourceDTO: Codable, Hashable, Sendable, Identifiable {
     let title: String?
     let edgarUrl: String?
     let url: String?
-    let incorporatedInVersion: Int?
 
     var destinationURLString: String? {
         if let edgarUrl, !edgarUrl.isEmpty { return edgarUrl }
@@ -949,100 +744,44 @@ struct FilingReportSourceDTO: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-struct FilingReportBundleDetailDTO: Codable, Hashable, Sendable {
-    let topicId: String?
-    let topicKind: String?
+struct FilingReportBundleDetailDTO: Decodable, Hashable, Sendable {
     let version: Int?
-    let periodEnd: String?
-    let fiscalPeriod: String?
-    let canonicalAccession: String?
-    let headline: String?
-    let overallSignal: FilingOverallSignalDTO?
-    let highlights: [FilingHighlightDTO]?
     let sources: [FilingReportSourceDTO]?
 }
 
-struct FilingDetailSummaryDTO: Codable, Sendable {
-    let headline: String?
-    let analystView: String?
+struct FilingDetailSummaryDTO: Decodable, Sendable {
     let report: String?
 }
 
-struct FilingInvestmentChainDTO: Codable, Hashable, Sendable, Identifiable {
-    let id: String
-    let priorAssumption: String
-    let newEvidence: String
-    let revisedAssumption: String
-    let financialEffect: String
-    let valuationEffect: String
-    let quantificationStatus: String
-    let sourceIds: [String]?
-    let computationRefs: [String]?
-    let missingInputs: [String]?
-    let counterEvidence: String
-    let verification: String
-    let window: String
-
-    var statusLabelZh: String {
-        switch quantificationStatus {
-        case "quantifiable": "可量化"
-        case "sensitivity_only": "敏感性边界"
-        default: "待披露"
-        }
-    }
-}
-
-struct FilingImpactPublicationDTO: Codable, Sendable {
-    let schemaVersion: String?
-    let resultId: String?
-    let title: String?
-    let financialPeriodEnd: String?
-    let generatedAt: String?
-    let chains: [FilingInvestmentChainDTO]?
-}
-
-struct PublishedArtifactDTO: Codable, Sendable {
-    let id: String?
-    let title: String?
+struct PublishedArtifactDTO: Decodable, Sendable {
     let html: String?
     let css: String?
-    let publishedAt: String?
     let lang: String?
-    let filingImpact: FilingImpactPublicationDTO?
-    let filingImpactTranslations: [String: String]?
-
-    func localizedImpactText(_ english: String) -> String {
-        guard !english.isEmpty else { return english }
-        return filingImpactTranslations?[english] ?? english
-    }
 }
 
-struct FilingDigestsPayload: Codable, Sendable {
-    let ticker: String?
+struct FilingDigestsPayload: Decodable, Sendable {
     let filings: [PublicFilingDigestDTO]
 }
 
-struct FilingOverallSignalDTO: Codable, Hashable, Sendable {
+struct FilingOverallSignalDTO: Decodable, Hashable, Sendable {
     let direction: String // "up" | "down"
     let strength: Int     // 1 | 2 | 3
 }
 
-struct FilingHighlightDTO: Codable, Hashable, Sendable, Identifiable {
-    var id: String { "\(signal):\(text)" }
+struct FilingHighlightDTO: Decodable, Hashable, Sendable {
     let signal: String // "positive" | "negative" | "risk" | "neutral"
     let text: String
 }
 
-struct PublicFilingDigestDTO: Codable, Identifiable, Sendable {
-    var id: String { accessionNumber }
+struct FilingDigestBulletDTO: Decodable, Hashable, Sendable {}
+
+struct PublicFilingDigestDTO: Decodable, Sendable {
     let accessionNumber: String
     let form: String
     let filingDate: String
     let reportDate: String?
     let periodEnd: String?
     let periodLabel: String?
-    let fiscalYear: Int?
-    let fiscalQuarter: Int?
     let date: String?
     let headline: String?
     let bullets: [FilingDigestBulletDTO]?
@@ -1054,87 +793,66 @@ struct PublicFilingDigestDTO: Codable, Identifiable, Sendable {
     let reportTitle: String?
     let overallSignal: FilingOverallSignalDTO?
     let highlights: [FilingHighlightDTO]?
-    let topicId: String?
-    let reportVersionNumber: Int?
-    let reportBundle: FilingReportBundleDTO?
     let edgarUrl: String?
-}
-
-struct FilingDigestBulletDTO: Codable, Hashable, Sendable {
-    let label: String?
-    let detail: String?
-}
-
-struct FilingReportBundleDTO: Codable, Hashable, Sendable {
-    let topicId: String?
-    let version: Int?
-    let canonicalAccession: String?
 }
 
 extension PublicFilingDigestDTO {
     /// Predicts synchronously before detail fetch whether this filing opens a full-length report.
-    /// Matches 100% of bundled reports, 100% of periodic 10-Q/10-K with reports, and 100% of HTML 8-K/6-K artifacts
+    /// Matches 100% of periodic 10-Q/10-K with reports and 100% of HTML 8-K/6-K artifacts
     /// with zero false positives on short bulleted 8-K summaries.
     var expectsLongReport: Bool {
-        if isEarningsReport == true || reportBundle != nil { return true }
+        if isEarningsReport == true { return true }
         guard hasReport == true else { return false }
-        if let periodEnd, !periodEnd.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if periodEnd.trimmedNonEmpty != nil {
             return true
         }
         let hasBullets = !(bullets ?? []).isEmpty
-        let hasAnalystView = !(analystView?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasAnalystView = analystView.trimmedNonEmpty != nil
         return !hasBullets && !hasAnalystView
     }
 }
 
-struct EventsAPIResponse: Codable, Sendable {
+struct EventsAPIResponse: Decodable, Sendable {
     let status: String?
     let events: EventsPayload?
 }
 
-struct EventsPayload: Codable, Sendable {
-    let ticker: String?
+struct EventsPayload: Decodable, Sendable {
     let events: [CompanyEventDTO]
 }
 
-struct CompanyEventDTO: Codable, Identifiable, Sendable {
+struct CompanyEventDTO: Decodable, Sendable {
     let id: String
-    let ticker: String?
     let form: String
     let filedAt: String
     let eventDate: String?
-    let items: [String]?
     let eventClass: String?
-    let description: String?
-    let title: String?
-    let importance: String?
     let edgarUrl: String?
     let summary: EventSummaryDTO?
     let insider: InsiderTransactionDTO?
 
     enum CodingKeys: String, CodingKey {
-        case id, ticker, form, filedAt, eventDate, items
+        case id, form, filedAt, eventDate
         case eventClass = "class"
-        case description, title, importance, edgarUrl, summary, insider
+        case edgarUrl, summary, insider
     }
 }
 
-struct EventSummaryDTO: Codable, Sendable {
+struct EventSummaryDTO: Decodable, Sendable {
     let headline: String?
     let analystView: String?
 }
 
-struct InsiderTransactionDTO: Codable, Sendable {
+struct InsiderTransactionDTO: Decodable, Sendable {
     let ownerName: String
     let title: String?
     let isDirector: Bool?
-    let isOfficer: Bool?
     let rule10b51: Bool?
     let sold: InsiderAggregateDTO?
     let bought: InsiderAggregateDTO?
 }
 
-struct InsiderAggregateDTO: Codable, Sendable {
+struct InsiderAggregateDTO: Decodable, Sendable {
     let shares: Double?
     let proceeds: Double?
     let cost: Double?
@@ -1167,7 +885,6 @@ struct CompanyStreamItem: Identifiable, Hashable, Sendable {
     let metaLine: String
     let sortDate: String
     let quarterHeading: String
-    let periodEndLabel: String
     let detailBody: String
     let sourceLabel: String
     let edgarUrl: String?
@@ -1175,9 +892,6 @@ struct CompanyStreamItem: Identifiable, Hashable, Sendable {
     var overallSignal: FilingOverallSignalDTO? = nil
     var highlights: [FilingHighlightDTO] = []
     var fallbackHeadline: String? = nil
-    var periodEnd: String? = nil
-    var fiscalYear: Int? = nil
-    var fiscalQuarter: Int? = nil
 }
 
 enum CompanyStreamBlock: Identifiable, Hashable, Sendable {
@@ -1199,15 +913,60 @@ enum CompanyStreamBlock: Identifiable, Hashable, Sendable {
     }
 }
 
-// MARK: - 6. 数字与日期格式化工具
+// MARK: - 6. 数字与日期格式化工具（缓存 Formatter 避免热路径重复分配）
 
 enum FinanceFormat {
+    @MainActor private static var currencyFormatters: [String: NumberFormatter] = [:]
+
+    @MainActor private static let isoWithFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    @MainActor private static let isoStandard = ISO8601DateFormatter()
+
+    @MainActor private static let monthDayTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd HH:mm"
+        return f
+    }()
+
+    @MainActor private static let todayTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "'今天' HH:mm"
+        return f
+    }()
+
+    @MainActor private static let yesterdayTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "'昨天' HH:mm"
+        return f
+    }()
+
+    @MainActor private static let zhMonthDayTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M月d日 HH:mm"
+        return f
+    }()
+
+    @MainActor private static let utcDayParser: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
     static func compactMoney(_ rawValue: String?, currency: String = "USD") -> String {
         guard let rawValue, let amount = Double(rawValue) else { return "—" }
         return compactMoney(amount, currency: currency)
     }
 
-    static func compactMoney(_ amount: Double, currency: String = "USD") -> String {
+    static func compactMoney(_ amount: Double, currency: String = "USD", compactThousands: Bool = false) -> String {
         let symbol = currency == "USD" ? "$" : "\(currency) "
         let absVal = abs(amount)
         let sign = amount < 0 ? "−" : ""
@@ -1216,7 +975,9 @@ enum FinanceFormat {
         } else if absVal >= 1_000_000_000 {
             return String(format: "%@%@%.2fB", sign, symbol, absVal / 1_000_000_000)
         } else if absVal >= 1_000_000 {
-            return String(format: "%@%@%.1fM", sign, symbol, absVal / 1_000_000)
+            return String(format: compactThousands ? "%@%@%.2fM" : "%@%@%.1fM", sign, symbol, absVal / 1_000_000)
+        } else if compactThousands, absVal >= 1_000 {
+            return String(format: "%@%@%.1fK", sign, symbol, absVal / 1_000)
         }
         return String(format: "%@%@%.0f", sign, symbol, absVal)
     }
@@ -1227,10 +988,34 @@ enum FinanceFormat {
         return String(format: "%@%.2f", symbol, value)
     }
 
-    static func signedPercent(_ pct: Double?) -> String {
-        guard let pct else { return "—" }
-        let sign = pct > 0 ? "+" : (pct < 0 ? "−" : "")
-        return "\(sign)\(String(format: "%.1f%%", abs(pct)))"
+    @MainActor
+    static func currency(_ value: Double?, code: String) -> String {
+        guard let value, value.isFinite else { return "—" }
+        let maxDigits = abs(value) >= 1000 ? 0 : 2
+        let key = "\(code):\(maxDigits)"
+        let formatter: NumberFormatter
+        if let cached = currencyFormatters[key] {
+            formatter = cached
+        } else {
+            let f = NumberFormatter()
+            f.numberStyle = .currency
+            f.currencyCode = code
+            f.maximumFractionDigits = maxDigits
+            currencyFormatters[key] = f
+            formatter = f
+        }
+        return formatter.string(from: NSNumber(value: value)) ?? "\(value) \(code)"
+    }
+
+    @MainActor
+    static func signedCurrency(_ value: Double?, code: String) -> String {
+        guard let value, value.isFinite else { return "—" }
+        let prefix = value > 0 ? "+" : ""
+        return prefix + currency(value, code: code)
+    }
+
+    static func isoDay(_ raw: String) -> String {
+        String(raw.prefix(10))
     }
 
     static func shortMonthDay(_ isoDate: String) -> String {
@@ -1241,13 +1026,48 @@ enum FinanceFormat {
     }
 
     static func dotDate(_ isoDate: String) -> String {
-        String(isoDate.prefix(10)).replacingOccurrences(of: "-", with: ".")
+        isoDay(isoDate).replacingOccurrences(of: "-", with: ".")
+    }
+
+    @MainActor
+    static func isoNow() -> String {
+        isoStandard.string(from: Date())
+    }
+
+    @MainActor
+    static func parseISO(_ raw: String) -> Date? {
+        isoWithFractional.date(from: raw) ?? isoStandard.date(from: raw)
+    }
+
+    @MainActor
+    static func parseDay(_ raw: String) -> Date? {
+        utcDayParser.date(from: isoDay(raw))
+    }
+
+    @MainActor
+    static func monthDayTime(_ raw: String?) -> String {
+        guard let raw, !raw.isEmpty else { return "—" }
+        guard let date = parseISO(raw) else { return String(raw.prefix(16)) }
+        return monthDayTimeFormatter.string(from: date)
+    }
+
+    @MainActor
+    static func relativeTimestamp(_ raw: String) -> String {
+        guard let date = parseISO(raw) else { return String(raw.prefix(16)) }
+        let cal = Calendar.current
+        if cal.isDateInToday(date) {
+            return todayTimeFormatter.string(from: date)
+        } else if cal.isDateInYesterday(date) {
+            return yesterdayTimeFormatter.string(from: date)
+        } else {
+            return zhMonthDayTimeFormatter.string(from: date)
+        }
     }
 }
 
-// MARK: - 11. /api/business/v1/macro/stage, /series & /valuation-pack
+// MARK: - 7. /api/business/v1/macro/stage, /series & /valuation-pack
 
-enum MacroSeriesRange: String, CaseIterable, Identifiable, Codable, Sendable {
+enum MacroSeriesRange: String, CaseIterable, Identifiable, Sendable {
     case m1 = "1m"
     case m3 = "3m"
     case y1 = "1y"
@@ -1264,175 +1084,117 @@ enum MacroSeriesRange: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
-struct MacroYieldCurvePointDTO: Codable, Identifiable, Hashable, Sendable {
+struct MacroYieldCurvePointDTO: Decodable, Identifiable, Hashable, Sendable {
     var id: String { label }
-    let tenor: String?
     let label: String
     let yieldPct: Double
-    let decimal: Double?
 }
 
-struct MacroDiscountAnchorsDTO: Codable, Sendable {
+struct MacroDiscountAnchorsDTO: Decodable, Sendable {
     let riskFree10y: Double?
     let realRate10y: Double?
-    let breakeven10y: Double?
-    let inflation5y5y: Double?
-    let curveSlope10y2yBps: Double?
-    let curveSlope10y3mBps: Double?
     let impliedErp: Double
-    let erpSource: String
-    let igOasBps: Double?
-    let bbbOasBps: Double?
     let hyOasBps: Double?
-    let policyRateBps: Double?
     let effectiveCostOfDebtAnchor: Double?
     let waccSpreadSignal: String
-    let yieldCurve: [MacroYieldCurvePointDTO]
 }
 
-struct MacroGrowthAnchorsDTO: Codable, Sendable {
-    let longRunRealGdp: Double?
-    let longRunInflation: Double?
+struct MacroGrowthAnchorsDTO: Decodable, Sendable {
     let longRunNominalGrowth: Double
     let terminalGrowthCeiling: Double
-    let corporateProfitShareRegime: String
 }
 
-struct MacroScenarioBridgeItemDTO: Codable, Identifiable, Sendable {
+struct MacroScenarioBridgeItemDTO: Decodable, Identifiable, Sendable {
     let id: String
-    let labelEn: String
     let labelZh: String
     let probability: Double
-    let rfDeltaBps: Double
-    let erpDeltaBps: Double
-    let growthDeltaBps: Double
     let waccShiftBps: Double
-    let summaryEn: String
     let summaryZh: String
 }
 
-struct MacroScenarioBridgeDTO: Codable, Sendable {
-    let upside: MacroScenarioBridgeItemDTO
-    let base: MacroScenarioBridgeItemDTO
-    let downside: MacroScenarioBridgeItemDTO
-}
-
-struct MacroStressShockDTO: Codable, Identifiable, Sendable {
+struct MacroStressShockDTO: Decodable, Identifiable, Sendable {
     let id: String
-    let labelEn: String
     let labelZh: String
     let rfDeltaBps: Double
     let erpDeltaBps: Double
-    let hyOasDeltaBps: Double
-    let growthDeltaBps: Double
 }
 
-struct MacroValuationPackDTO: Codable, Sendable {
-    let schemaVersion: String
-    let snapshotId: String
-    let asOf: String
-    let regime: String
-    let regimeConfidence: Double
-    let materialAnchorHash: String
+struct MacroValuationPackDTO: Decodable, Sendable {
     let discountAnchors: MacroDiscountAnchorsDTO
     let growthAnchors: MacroGrowthAnchorsDTO
-    let scenarioBridge: MacroScenarioBridgeDTO
-    let stressShocks: [MacroStressShockDTO]
 }
 
-struct MacroStageRegimeDTO: Codable, Sendable {
-    let id: String
+struct MacroStageRegimeDTO: Decodable, Sendable {
     let label: String
     let confidence: Double
     let summary: String
 }
 
-struct MacroStageLiquidityRegimeDTO: Codable, Sendable {
-    let id: String
+struct MacroStageLiquidityRegimeDTO: Decodable, Sendable {
     let label: String
     let summary: String
 }
 
-struct MacroStageReportMetaDTO: Codable, Sendable {
-    let reportId: String
-    let version: String
-    let publishedAt: String
-    let headline: String
-    let summary: String
-    let approvedBy: String
-    let revisionNote: String
-}
-
-struct MacroStageMetricCardDTO: Codable, Identifiable, Sendable {
+struct MacroStageMetricCardDTO: Decodable, Identifiable, Sendable {
     var id: String { seriesId }
     let seriesId: String
     let title: String
-    let pillar: String
     let unit: String
     let latestValue: Double?
     let deltaAbs: Double?
     let zScore3y: Double?
-    let latestDate: String?
     let stance: String
 }
 
-struct MacroChartPointDTO: Codable, Identifiable, Hashable, Sendable {
-    var id: String { date }
+struct MacroChartPointDTO: Decodable, Hashable, Sendable {
     let date: String
     let value: Double
 }
 
-struct MacroChartSeriesDataDTO: Codable, Identifiable, Sendable {
+struct MacroChartSeriesDataDTO: Decodable, Identifiable, Sendable {
     var id: String { seriesId }
     let seriesId: String
     let label: String
-    let unit: String
     let colorToken: String
     let points: [MacroChartPointDTO]
 }
 
-struct MacroMatrixRowDTO: Codable, Identifiable, Sendable {
+struct MacroMatrixRowDTO: Decodable, Identifiable, Sendable {
     var id: String { seriesId }
-    let pillar: String
     let pillarLabel: String
     let seriesId: String
     let title: String
     let unit: String
     let latestValue: Double?
-    let deltaAbs: Double?
     let zScore3y: Double?
     let stance: String
 }
 
-struct MacroTransmissionLinkDTO: Codable, Identifiable, Sendable {
+struct MacroTransmissionLinkDTO: Decodable, Identifiable, Sendable {
     var id: String { "\(macroDriver)-\(valuationParameter)" }
     let macroDriver: String
     let transmissionChannel: String
     let valuationParameter: String
-    let direction: String
     let magnitudeNote: String
 }
 
-struct MacroWebIntelItemDTO: Codable, Identifiable, Sendable {
+struct MacroWebIntelItemDTO: Decodable, Identifiable, Sendable {
     var id: String { url }
     let title: String
-    let source: String
     let url: String
-    let publishedAt: String?
     let takeaway: String
     let impact: String
 }
 
-struct MacroClaimBriefItemDTO: Codable, Identifiable, Sendable {
+struct MacroClaimBriefItemDTO: Decodable, Identifiable, Sendable {
     var id: String { claimId }
     let claimId: String
     let headline: String
     let statement: String
     let invalidationCondition: String
-    let confidence: Double
 }
 
-struct MacroStageBlockDTO: Codable, Identifiable, Sendable {
+struct MacroStageBlockDTO: Decodable, Identifiable, Sendable {
     let type: String
     let id: String
     let title: String
@@ -1443,7 +1205,6 @@ struct MacroStageBlockDTO: Codable, Identifiable, Sendable {
     let slope10y3mBps: Double?
     let note: String?
     let chartKind: String?
-    let primarySeriesId: String?
     let series: [MacroChartSeriesDataDTO]?
     let rows: [MacroMatrixRowDTO]?
     let scenarios: [MacroScenarioBridgeItemDTO]?
@@ -1453,62 +1214,34 @@ struct MacroStageBlockDTO: Codable, Identifiable, Sendable {
     let claims: [MacroClaimBriefItemDTO]?
 }
 
-struct MacroStageTabDTO: Codable, Identifiable, Sendable {
+struct MacroStageTabDTO: Decodable, Identifiable, Sendable {
     let id: String
     let title: String
-    let subtitle: String
     let blocks: [MacroStageBlockDTO]
 }
 
-struct MacroStageClaimDTO: Codable, Identifiable, Sendable {
-    let id: String
-    let pillar: String
-    let stance: String
-    let statement: String
-    let invalidationCondition: String
-    let confidence: Double
-    let sourceUrls: [String]
-}
-
-struct MacroStageResponseDTO: Codable, Sendable {
-    let schemaVersion: String
+struct MacroStageResponseDTO: Decodable, Sendable {
     let mode: String
-    let lang: String
     let asOf: String
-    let updatedAt: String
     let regime: MacroStageRegimeDTO
     let liquidityRegime: MacroStageLiquidityRegimeDTO?
-    let reportMeta: MacroStageReportMetaDTO?
-    let snapshotId: String?
     let materialAnchorHash: String?
-    let valuationPack: MacroValuationPackDTO?
     let keyMetrics: [MacroStageMetricCardDTO]
     let tabs: [MacroStageTabDTO]
-    let claims: [MacroStageClaimDTO]
 }
 
-struct MacroSeriesRowDTO: Codable, Identifiable, Sendable {
-    var id: String { seriesId }
-    let seriesId: String
-    let pillar: String
-    let tier: String
-    let titleEn: String
+struct MacroSeriesRowDTO: Decodable, Sendable {
     let titleZh: String
     let unit: String
-    let frequency: String
     let sourceName: String
     let sourceSeriesCode: String
     let sourceUrl: String
     let latestDate: String?
     let latestValue: Double?
-    let prevValue: Double?
     let deltaAbs: Double?
-    let deltaPct: Double?
-    let zScore3y: Double?
-    let pctRank3y: Double?
 }
 
-struct MacroSeriesStatsDTO: Codable, Sendable {
+struct MacroSeriesStatsDTO: Decodable, Sendable {
     let min: Double?
     let max: Double?
     let mean: Double?
@@ -1516,7 +1249,7 @@ struct MacroSeriesStatsDTO: Codable, Sendable {
     let pctRank3y: Double?
 }
 
-struct MacroSeriesDetailResponseDTO: Codable, Sendable {
+struct MacroSeriesDetailResponseDTO: Decodable, Sendable {
     let series: MacroSeriesRowDTO
     let points: [MacroChartPointDTO]
     let stats: MacroSeriesStatsDTO

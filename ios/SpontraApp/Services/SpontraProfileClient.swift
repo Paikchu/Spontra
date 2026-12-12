@@ -23,7 +23,7 @@ enum ProfileLoginError: LocalizedError {
     case forbidden
     case http(Int)
     case serverMessage(Int, String)
-    case decodingFailed(String)
+    case decodingFailed(context: String, detail: String)
     case keychain
 
     var errorDescription: String? {
@@ -36,7 +36,7 @@ enum ProfileLoginError: LocalizedError {
         case .forbidden: "当前账号无权访问此持仓数据。"
         case .http(let code): "账号服务暂时无法完成请求（\(code)）。"
         case .serverMessage(let code, let detail): "\(detail)（\(code)）"
-        case .decodingFailed(let detail): "持仓数据解析失败：\(detail)"
+        case .decodingFailed(let context, let detail): "\(context)解析失败：\(detail)"
         case .keychain: "无法在此设备上保存登录状态。"
         }
     }
@@ -212,7 +212,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
             }
             throw ProfileLoginError.http(status)
         }
-        let dashboard = try Self.decodePortfolio(PortfolioDashboardDTO.self, from: data)
+        let dashboard = try Self.decodeJSON(PortfolioDashboardDTO.self, from: data, context: "持仓数据")
         return .modified(
             dashboard: dashboard,
             rawData: data,
@@ -222,20 +222,13 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
     }
 
     func diagnosePortfolio(session: ProfileSession) async throws -> PortfolioDiagnoseResponseDTO {
-        let endpoint = URL(string: "\(Self.profilePath)/portfolio/diagnose", relativeTo: Self.origin)!.absoluteURL
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-        let (data, status) = try await response(to: request, timeout: 75)
-        if status == 401 { throw ProfileLoginError.expired }
-        if status == 403 { throw ProfileLoginError.forbidden }
-        guard status == 200 else {
-            if let detail = Self.extractServerError(from: data) {
-                throw ProfileLoginError.serverMessage(status, detail)
-            }
-            throw ProfileLoginError.http(status)
-        }
-        return try Self.decodePortfolio(PortfolioDiagnoseResponseDTO.self, from: data)
+        try await authenticatedJSON(
+            session: session,
+            method: "POST",
+            subpath: "portfolio/diagnose",
+            timeout: 75,
+            decodeContext: "持仓诊断数据"
+        )
     }
 
     // MARK: - 主页 UserAgent 对话流 / 离线简报 / 风控红线 / 调仓推演
@@ -245,28 +238,17 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         afterSeq: Int = 0,
         limit: Int = 60
     ) async throws -> UserAgentStateResponseDTO {
-        var endpoint = URL(string: "\(Self.profilePath)/agent/state", relativeTo: Self.origin)!.absoluteURL
-        var comps = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
         var items: [URLQueryItem] = [.init(name: "limit", value: String(limit))]
         if afterSeq > 0 {
             items.append(.init(name: "afterSeq", value: String(afterSeq)))
         }
-        comps.queryItems = items
-        if let withQuery = comps.url { endpoint = withQuery }
-
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "GET"
-        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-        let (data, status) = try await response(to: request, timeout: 25)
-        if status == 401 { throw ProfileLoginError.expired }
-        if status == 403 { throw ProfileLoginError.forbidden }
-        guard status == 200 else {
-            if let detail = Self.extractServerError(from: data) {
-                throw ProfileLoginError.serverMessage(status, detail)
-            }
-            throw ProfileLoginError.http(status)
-        }
-        return try Self.decodePortfolio(UserAgentStateResponseDTO.self, from: data)
+        return try await authenticatedJSON(
+            session: session,
+            subpath: "agent/state",
+            queryItems: items,
+            timeout: 25,
+            decodeContext: "智能体状态数据"
+        )
     }
 
     func streamAgentMessage(
@@ -381,64 +363,53 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         read: Bool = true,
         dismiss: Bool = false
     ) async throws -> UserAgentBriefingsResponseDTO {
-        var endpoint = URL(string: "\(Self.profilePath)/agent/briefings", relativeTo: Self.origin)!.absoluteURL
-        endpoint.append(path: briefingId)
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "PATCH"
-        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(["read": read, "dismiss": dismiss])
-        let (data, status) = try await response(to: request, timeout: 15)
-        if status == 401 { throw ProfileLoginError.expired }
-        guard status == 200 else { throw ProfileLoginError.http(status) }
-        return try Self.decodePortfolio(UserAgentBriefingsResponseDTO.self, from: data)
+        try await authenticatedJSON(
+            session: session,
+            method: "PATCH",
+            subpath: "agent/briefings",
+            pathComponents: [briefingId],
+            body: ["read": read, "dismiss": dismiss],
+            timeout: 15,
+            decodeContext: "离线简报数据"
+        )
     }
 
     func markAllAgentBriefingsRead(session: ProfileSession) async throws -> UserAgentBriefingsResponseDTO {
-        let endpoint = URL(string: "\(Self.profilePath)/agent/briefings/read-all", relativeTo: Self.origin)!.absoluteURL
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-        let (data, status) = try await response(to: request, timeout: 15)
-        if status == 401 { throw ProfileLoginError.expired }
-        guard status == 200 else { throw ProfileLoginError.http(status) }
-        return try Self.decodePortfolio(UserAgentBriefingsResponseDTO.self, from: data)
+        try await authenticatedJSON(
+            session: session,
+            method: "POST",
+            subpath: "agent/briefings/read-all",
+            timeout: 15,
+            decodeContext: "离线简报数据"
+        )
     }
 
     func upsertAgentGuardrail(
         session: ProfileSession,
         input: UserRiskGuardrailInputDTO
-    ) async throws -> UserAgentUpsertGuardrailResponseDTO {
-        let endpoint = URL(string: "\(Self.profilePath)/agent/guardrails", relativeTo: Self.origin)!.absoluteURL
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "PUT"
-        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(input)
-        let (data, status) = try await response(to: request, timeout: 20)
-        if status == 401 { throw ProfileLoginError.expired }
-        guard status == 200 else {
-            if let detail = Self.extractServerError(from: data) {
-                throw ProfileLoginError.serverMessage(status, detail)
-            }
-            throw ProfileLoginError.http(status)
-        }
-        return try Self.decodePortfolio(UserAgentUpsertGuardrailResponseDTO.self, from: data)
+    ) async throws -> UserAgentGuardrailsResponseDTO {
+        try await authenticatedJSON(
+            session: session,
+            method: "PUT",
+            subpath: "agent/guardrails",
+            body: input,
+            timeout: 20,
+            decodeContext: "风控红线数据"
+        )
     }
 
     func deleteAgentGuardrail(
         session: ProfileSession,
         ruleId: String
-    ) async throws -> UserAgentDeleteGuardrailResponseDTO {
-        var endpoint = URL(string: "\(Self.profilePath)/agent/guardrails", relativeTo: Self.origin)!.absoluteURL
-        endpoint.append(path: ruleId)
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "DELETE"
-        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-        let (data, status) = try await response(to: request, timeout: 15)
-        if status == 401 { throw ProfileLoginError.expired }
-        guard status == 200 else { throw ProfileLoginError.http(status) }
-        return try Self.decodePortfolio(UserAgentDeleteGuardrailResponseDTO.self, from: data)
+    ) async throws -> UserAgentGuardrailsResponseDTO {
+        try await authenticatedJSON(
+            session: session,
+            method: "DELETE",
+            subpath: "agent/guardrails",
+            pathComponents: [ruleId],
+            timeout: 15,
+            decodeContext: "风控红线数据"
+        )
     }
 
     func simulateAgentRebalance(
@@ -446,21 +417,51 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         actions: [RebalanceActionInputDTO]
     ) async throws -> RebalanceSimulationResultDTO {
         struct Body: Encodable { let actions: [RebalanceActionInputDTO] }
-        let endpoint = URL(string: "\(Self.profilePath)/agent/simulate", relativeTo: Self.origin)!.absoluteURL
+        return try await authenticatedJSON(
+            session: session,
+            method: "POST",
+            subpath: "agent/simulate",
+            body: Body(actions: actions),
+            timeout: 25,
+            decodeContext: "调仓推演数据"
+        )
+    }
+
+    private func authenticatedJSON<T: Decodable>(
+        session: ProfileSession,
+        method: String = "GET",
+        subpath: String,
+        pathComponents: [String] = [],
+        queryItems: [URLQueryItem] = [],
+        body: (any Encodable)? = nil,
+        timeout: TimeInterval = 20,
+        decodeContext: String
+    ) async throws -> T {
+        var endpoint = URL(string: "\(Self.profilePath)/\(subpath)", relativeTo: Self.origin)!.absoluteURL
+        for component in pathComponents {
+            endpoint.append(path: component)
+        }
+        if !queryItems.isEmpty, var comps = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) {
+            comps.queryItems = queryItems
+            if let withQuery = comps.url { endpoint = withQuery }
+        }
         var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
+        request.httpMethod = method
         request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(Body(actions: actions))
-        let (data, status) = try await response(to: request, timeout: 25)
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(body)
+        }
+        let (data, status) = try await response(to: request, timeout: timeout)
         if status == 401 { throw ProfileLoginError.expired }
+        if status == 403 { throw ProfileLoginError.forbidden }
         guard status == 200 else {
             if let detail = Self.extractServerError(from: data) {
                 throw ProfileLoginError.serverMessage(status, detail)
             }
             throw ProfileLoginError.http(status)
         }
-        return try Self.decodePortfolio(RebalanceSimulationResultDTO.self, from: data)
+        return try Self.decodeJSON(T.self, from: data, context: decodeContext)
     }
 
     private static func extractServerError(from data: Data) -> String? {
@@ -475,13 +476,13 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         return msg
     }
 
-    private static func decodePortfolio<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+    private static func decodeJSON<T: Decodable>(_ type: T.Type, from data: Data, context: String) throws -> T {
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch let error as DecodingError {
-            throw ProfileLoginError.decodingFailed(describeDecodingError(error))
+            throw ProfileLoginError.decodingFailed(context: context, detail: describeDecodingError(error))
         } catch {
-            throw ProfileLoginError.decodingFailed(error.localizedDescription)
+            throw ProfileLoginError.decodingFailed(context: context, detail: error.localizedDescription)
         }
     }
 

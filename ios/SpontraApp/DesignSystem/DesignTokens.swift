@@ -83,16 +83,11 @@ enum DesignTokens {
         static let signalDownFill = adaptive(light: 0xC9342C, dark: 0xEF4444, lightAlpha: 0.14, darkAlpha: 0.20)
         static let signalDownRing = adaptive(light: 0xC9342C, dark: 0xEF4444, lightAlpha: 0.24, darkAlpha: 0.28)
 
-        static let highlightBadgeSurface = adaptive(light: 0xFFFFFF, dark: 0x0D0D0D)
         static let highlightBadgeRing = adaptive(light: 0x0B1F1A, dark: 0xFFFFFF, lightAlpha: 0.14, darkAlpha: 0.14)
         static let highlightRiskIcon = adaptive(light: 0xFFFFFF, dark: 0x111111)
         static let highlightRiskFill = adaptive(light: 0xD9822B, dark: 0xE5A952)
         static let highlightPositiveIcon = adaptive(light: 0x0284C7, dark: 0x38BDF8)
-        static let highlightPositiveFill = adaptive(light: 0x0284C7, dark: 0x38BDF8, lightAlpha: 0.14, darkAlpha: 0.18)
-        static let highlightNegativeIcon = adaptive(light: 0xB91C1C, dark: 0xF87171)
-        static let highlightNegativeFill = adaptive(light: 0xC9342C, dark: 0xEF4444, lightAlpha: 0.14, darkAlpha: 0.20)
         static let highlightNeutralIcon = adaptive(light: 0x55685F, dark: 0xA1A1A6)
-        static let highlightNeutralFill = adaptive(light: 0x55685F, dark: 0xA1A1A6, lightAlpha: 0.14, darkAlpha: 0.18)
 
         static let highlightText = adaptive(
             light: 0x3A4C44,
@@ -120,7 +115,6 @@ enum DesignTokens {
         static let fill = adaptive(light: 0xE9EFEA, dark: 0x141414)
         static let grid = adaptive(light: 0x74827C, dark: 0x666666)
         static let chart1 = adaptive(light: 0x637F9E, dark: 0x93B799)
-        static let chart2 = adaptive(light: 0x096B5F, dark: 0x79D9CD)
         static let chart3 = adaptive(light: 0xB96A26, dark: 0xE8B777)
         static let bandFill = adaptive(light: 0x22C55E, dark: 0x4ADE80, lightAlpha: 0.13, darkAlpha: 0.12)
         static let chartGrid = adaptive(light: 0x0B1F1A, dark: 0xFFFFFF, lightAlpha: 0.06, darkAlpha: 0.06)
@@ -148,7 +142,6 @@ enum DesignTokens {
         static let cardRadius: CGFloat = 20
         static let subCardRadius: CGFloat = 14
         static let floatingButtonSize: CGFloat = 46
-        static let bottomPillHeight: CGFloat = 46
         static let sidebarWidthRatio: CGFloat = 0.86
         /// 顶部渐进模糊消失区高度
         static let topProgressiveBlurHeight: CGFloat = 104
@@ -163,15 +156,8 @@ enum DesignTokens {
 
     // MARK: 景深模糊与缩放动效常量
     enum Motion {
-        /// 底层主视图退场高斯模糊半径（0 → 45）
-        static let mainBlurRadius: CGFloat = 45
-        /// 底层主视图暗化遮罩透明度（0 → 0.55）
-        static let mainDimOpacity: CGFloat = 0.55
-
         /// 前景菜单浮层入场初始模糊半径（16 → 0）
         static let menuEntryBlurRadius: CGFloat = 16
-        /// 前景菜单浮层入场初始缩放（0.95 → 1.0）
-        static let menuEntryScale: CGFloat = 0.95
 
         /// 所有悬浮毛玻璃按钮按压缩放（0.92）
         static let buttonPressScale: CGFloat = 0.92
@@ -260,21 +246,41 @@ struct LiquidGlassModifier<S: InsettableShape>: ViewModifier {
     }
 }
 
+struct CardSurfaceModifier: ViewModifier {
+    let fill: Color
+    let stroke: Color
+    let radius: CGFloat
+    let lineWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background(fill, in: shape)
+            .overlay {
+                shape.strokeBorder(stroke, lineWidth: lineWidth)
+            }
+    }
+}
+
 extension View {
     func liquidGlass<S: InsettableShape>(_ shape: S, tint: Color? = nil, interactive: Bool = true) -> some View {
         modifier(LiquidGlassModifier(shape: shape, highlightTint: tint, interactive: interactive))
     }
+
+    func cardSurface(
+        fill: Color = DesignTokens.Colors.card,
+        stroke: Color = DesignTokens.Colors.hairline,
+        radius: CGFloat = DesignTokens.Layout.cardRadius,
+        lineWidth: CGFloat = 1
+    ) -> some View {
+        modifier(CardSurfaceModifier(fill: fill, stroke: stroke, radius: radius, lineWidth: lineWidth))
+    }
 }
 
-// MARK: - 渐进高斯模糊边缘消失层（复刻参考图上下边缘渐进模糊淡出效果）
+// MARK: - 渐进高斯模糊边缘消失层（顶部渐进模糊淡出效果）
 
 struct ProgressiveEdgeBlurView: View {
-    enum EdgePosition { case top, bottom }
-    let edge: EdgePosition
     let height: CGFloat
-
-    private var startPoint: UnitPoint { edge == .top ? .bottom : .top }
-    private var endPoint: UnitPoint { edge == .top ? .top : .bottom }
 
     var body: some View {
         ZStack {
@@ -289,12 +295,12 @@ struct ProgressiveEdgeBlurView: View {
                             .init(color: .black.opacity(0.92), location: 0.72),
                             .init(color: .black, location: 1.0)
                         ],
-                        startPoint: startPoint,
-                        endPoint: endPoint
+                        startPoint: .bottom,
+                        endPoint: .top
                     )
                 )
 
-            // 第二层：中重度光学模糊（越靠近屏幕边缘与 Dock/顶栏越朦胧）
+            // 第二层：中重度光学模糊（越靠近屏幕边缘与顶栏越朦胧）
             Rectangle()
                 .fill(.regularMaterial)
                 .mask(
@@ -305,12 +311,12 @@ struct ProgressiveEdgeBlurView: View {
                             .init(color: .black.opacity(0.65), location: 0.65),
                             .init(color: .black, location: 1.0)
                         ],
-                        startPoint: startPoint,
-                        endPoint: endPoint
+                        startPoint: .bottom,
+                        endPoint: .top
                     )
                 )
 
-            // 第三层：画布底色平滑融出（在按钮与 Dock 区域彻底消融，保证图标绝对清晰）
+            // 第三层：画布底色平滑融出（在按钮区域彻底消融，保证图标绝对清晰）
             LinearGradient(
                 stops: [
                     .init(color: DesignTokens.Colors.canvas.opacity(0.0), location: 0.0),
@@ -319,8 +325,8 @@ struct ProgressiveEdgeBlurView: View {
                     .init(color: DesignTokens.Colors.canvas, location: 0.94),
                     .init(color: DesignTokens.Colors.canvas, location: 1.0)
                 ],
-                startPoint: startPoint,
-                endPoint: endPoint
+                startPoint: .bottom,
+                endPoint: .top
             )
         }
         .frame(height: height)
@@ -343,5 +349,163 @@ struct LiquidGlassPressStyle: ButtonStyle {
                     DesignTokens.lightImpact()
                 }
             }
+    }
+}
+
+// MARK: - 通用布局与状态占位组件
+
+struct AdaptiveRow<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let spacing: CGFloat
+    var verticalSpacing: CGFloat? = nil
+    var horizontalAlignment: VerticalAlignment = .firstTextBaseline
+    var forceVertical: Bool = false
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let layout = (forceVertical || typeSize.isAccessibilitySize)
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: verticalSpacing ?? spacing))
+            : AnyLayout(HStackLayout(alignment: horizontalAlignment, spacing: spacing))
+        layout { content() }
+    }
+}
+
+struct StageLoadingRow: View {
+    let text: String
+    var tint: Color = DesignTokens.Colors.techCyan
+    var axis: Axis = .horizontal
+    var verticalPadding: CGFloat = 16
+
+    init(
+        _ text: String,
+        tint: Color = DesignTokens.Colors.techCyan,
+        axis: Axis = .horizontal,
+        verticalPadding: CGFloat = 16
+    ) {
+        self.text = text
+        self.tint = tint
+        self.axis = axis
+        self.verticalPadding = verticalPadding
+    }
+
+    var body: some View {
+        Group {
+            if axis == .vertical {
+                VStack(spacing: 10) {
+                    ProgressView().tint(tint)
+                    Text(text).font(.footnote).foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+            } else {
+                HStack(spacing: 10) {
+                    ProgressView().tint(tint)
+                    Text(text).font(.footnote).foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+            }
+        }
+        .padding(.vertical, verticalPadding)
+    }
+}
+
+struct StageEmptyRow: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
+            .padding(.vertical, 16)
+    }
+}
+
+struct StackedProportionBar: View {
+    struct Segment: Identifiable {
+        let id: Int
+        let share: Double
+        let color: Color
+        let accessibilityLabel: String?
+
+        init(id: Int, share: Double, color: Color, accessibilityLabel: String? = nil) {
+            self.id = id
+            self.share = share
+            self.color = color
+            self.accessibilityLabel = accessibilityLabel
+        }
+    }
+
+    let segments: [Segment]
+    var height: CGFloat = 7
+    var spacing: CGFloat = 1.5
+    var segmentCornerRadius: CGFloat? = nil
+
+    var body: some View {
+        let visible = segments.filter { $0.share > 0 }
+        let total = visible.reduce(0) { $0 + $1.share }
+        if !visible.isEmpty, total > 0 {
+            let hasAccessibility = visible.contains { $0.accessibilityLabel != nil }
+            GeometryReader { geo in
+                let totalGap = CGFloat(max(0, visible.count - 1)) * spacing
+                let available = max(1, geo.size.width - totalGap)
+                HStack(spacing: spacing) {
+                    ForEach(visible) { seg in
+                        let width = max(segmentCornerRadius != nil ? 4 : 3, available * CGFloat(seg.share / total))
+                        Group {
+                            if let corner = segmentCornerRadius {
+                                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                                    .fill(seg.color)
+                            } else {
+                                seg.color
+                            }
+                        }
+                        .frame(width: width)
+                        .accessibilityLabel(seg.accessibilityLabel ?? "")
+                    }
+                }
+                .clipShape(segmentCornerRadius == nil ? AnyShape(Capsule()) : AnyShape(Rectangle()))
+            }
+            .frame(height: height)
+            .accessibilityHidden(!hasAccessibility)
+        }
+    }
+}
+
+struct SheetCloseButton: View {
+    var fallbackTitle: String? = nil
+    var fallbackColor: Color = DesignTokens.Colors.textPrimary
+    let action: () -> Void
+
+    @ViewBuilder
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            Button(role: .close, action: action)
+                .accessibilityLabel("关闭")
+        } else if let fallbackTitle {
+            Button(fallbackTitle, action: action)
+        } else {
+            Button(action: action) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(fallbackColor)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("关闭")
+        }
+    }
+}
+
+extension String {
+    var trimmedNonEmpty: String? {
+        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+extension Optional where Wrapped == String {
+    var trimmedNonEmpty: String? {
+        self?.trimmedNonEmpty
     }
 }
