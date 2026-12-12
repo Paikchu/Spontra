@@ -107,6 +107,12 @@ struct RootWorkspaceView: View {
                     .presentationDragIndicator(.visible)
             }
         }
+        // 宏观 / 行业研报已下沉为底层板块：任意页面（主页报告推送、估值页宏观定锚）统一由全文阅读器承接
+        .sheet(item: $bindableStore.homeMarketReportSummary) { summary in
+            ResearchReader(summary: summary)
+                .environment(store)
+                .presentationDragIndicator(.visible)
+        }
     }
 
     private func drawerBackdrop(width: CGFloat) -> some View {

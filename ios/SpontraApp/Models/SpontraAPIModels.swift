@@ -68,7 +68,7 @@ struct HomeRevenueDTO: Decodable, Hashable, Sendable {
 
 // MARK: - 2. /api/business/v1/research & /api/business/v1/research/:id
 
-enum PublicResearchKind: String, Hashable, Sendable {
+enum PublicResearchKind: String, Hashable, Sendable, CaseIterable {
     case macro
     case industry
 
@@ -1052,8 +1052,7 @@ enum FinanceFormat {
     }
 
     @MainActor
-    static func relativeTimestamp(_ raw: String) -> String {
-        guard let date = parseISO(raw) else { return String(raw.prefix(16)) }
+    static func relativeTimestamp(_ date: Date) -> String {
         let cal = Calendar.current
         if cal.isDateInToday(date) {
             return todayTimeFormatter.string(from: date)
@@ -1062,6 +1061,12 @@ enum FinanceFormat {
         } else {
             return zhMonthDayTimeFormatter.string(from: date)
         }
+    }
+
+    @MainActor
+    static func relativeTimestamp(_ raw: String) -> String {
+        guard let date = parseISO(raw) else { return String(raw.prefix(16)) }
+        return relativeTimestamp(date)
     }
 }
 

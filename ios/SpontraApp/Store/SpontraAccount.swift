@@ -17,11 +17,29 @@ final class SpontraAccount {
     private var inFlightReload: Task<Void, Never>?
 
     var isSignedIn: Bool { session != nil }
+    #if DEBUG
+    static let isAgentPreview = ProcessInfo.processInfo.arguments.contains("-agentPreview")
+    #endif
     var isBusy: Bool { isMutating || isReloading }
     var watchlist: [String] { profile?.watchlist ?? [] }
 
     init() {
         #if DEBUG
+        // 模拟器对话流调试：`-agentPreview` 以本地假会话进入已登录态，对话与流式回复由 Store 本地模拟
+        if Self.isAgentPreview {
+            self.session = ProfileSession(
+                clientId: "debug-agent-preview",
+                accessToken: "agent-preview",
+                refreshToken: nil,
+                expiresAt: Date().addingTimeInterval(86_400)
+            )
+            self.profile = SpontraProfile(
+                email: "preview@businessview.info",
+                displayName: "Preview",
+                watchlist: ["NVDA", "AAPL", "MSFT"]
+            )
+            return
+        }
         if let debugBearer = ProcessInfo.processInfo.environment["SPONTRA_DEBUG_BEARER"]?
             .trimmingCharacters(in: .whitespacesAndNewlines),
            !debugBearer.isEmpty {
@@ -77,6 +95,9 @@ final class SpontraAccount {
 
     func reload(userInitiated: Bool = false) async {
         guard isSignedIn else { return }
+        #if DEBUG
+        if Self.isAgentPreview { return }
+        #endif
         if let existing = inFlightReload {
             await existing.value
             return
@@ -272,6 +293,9 @@ final class SpontraAccount {
     }
 
     private func expireSession() {
+        #if DEBUG
+        if Self.isAgentPreview { return }
+        #endif
         inFlightRefresh = nil
         LocalDiskCache.privateAccount.remove(forKey: SpontraStore.portfolioCacheKey)
         LocalDiskCache.privateAccount.remove(forKey: SpontraStore.agentStateCacheKey)

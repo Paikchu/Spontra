@@ -12,6 +12,7 @@ struct WorkspaceSidebar: View {
         if isDocked {
             VStack(spacing: 0) {
                 sidebarList
+                    .padding(.top, DesignTokens.Layout.dockedSidebarTopOffset)
 
                 Divider().overlay(DesignTokens.Colors.hairline)
 
@@ -41,7 +42,8 @@ struct WorkspaceSidebar: View {
                         .frame(height: 72)
                     }
                 }
-                .padding(.top, 12)
+                // 整体下移，让主要入口更靠近拇指热区
+                .padding(.top, DesignTokens.Layout.drawerSidebarTopOffset)
         }
     }
 
@@ -66,23 +68,7 @@ struct WorkspaceSidebar: View {
                     store.selectDestination(.portfolio)
                 }
 
-                primaryEntryRow(
-                    icon: "globe.asia.australia",
-                    title: "宏观",
-                    isSelected: store.activeDestination == .macro
-                ) {
-                    DesignTokens.selectionTick()
-                    store.selectDestination(.macro)
-                }
-
-                primaryEntryRow(
-                    icon: "square.grid.2x2",
-                    title: "行业",
-                    isSelected: store.activeDestination == .industry
-                ) {
-                    DesignTokens.selectionTick()
-                    store.selectDestination(.industry)
-                }
+                // 宏观 / 行业已下沉为底层研报板块，以报告形式推送到主页 UserAgent 对话流
             }
 
             Section {
@@ -145,6 +131,7 @@ struct WorkspaceSidebar: View {
     private func companyRow(_ item: SidebarCompanyItem) -> some View {
         let company = item.company
         let isSelected = store.activeDestination == .company && company.ticker == store.selectedTicker
+        let weight = item.isHeld ? store.portfolioWeightByTicker[company.ticker.uppercased()] : nil
 
         return sidebarRow(isSelected: isSelected) {
             DesignTokens.selectionTick()
@@ -164,9 +151,17 @@ struct WorkspaceSidebar: View {
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .lineLimit(2)
                 }
+
+                if item.isHeld, let weight {
+                    Spacer(minLength: 4)
+                    PositionWeightIndicator(weightPct: weight, isCompact: isDocked)
+                }
             }
         }
-        .accessibilityLabel("\(company.ticker) \(company.displayName)")
+        .accessibilityLabel(
+            weight.map { "\(company.ticker) \(company.displayName)，仓位占比 \(PositionWeightIndicator.format($0))" }
+                ?? "\(company.ticker) \(company.displayName)"
+        )
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             if item.isWatched {
                 Button(role: .destructive) {
@@ -248,6 +243,55 @@ struct WorkspaceSidebar: View {
         .listRowInsets(EdgeInsets(top: 1, leading: isDocked ? 6 : 14, bottom: 1, trailing: 14))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
+    }
+}
+
+// MARK: - 持仓个股仓位占比提示控件（环形进度 + 百分比，集中度偏高时变为提醒色）
+
+struct PositionWeightIndicator: View {
+    let weightPct: Double
+    var isCompact = false
+
+    /// 单票仓位超过该阈值视为集中度偏高
+    static let concentrationThreshold: Double = 20
+
+    static func format(_ value: Double) -> String {
+        value >= 10 || value == 0 ? String(format: "%.0f%%", value) : String(format: "%.1f%%", value)
+    }
+
+    private var tint: Color {
+        weightPct >= Self.concentrationThreshold
+            ? DesignTokens.Colors.financialShift
+            : DesignTokens.Colors.techCyan
+    }
+
+    var body: some View {
+        let ringSize: CGFloat = isCompact ? 14 : 18
+        let fraction = min(max(weightPct / 100, 0), 1)
+
+        HStack(spacing: 5) {
+            Text(Self.format(weightPct))
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .contentTransition(.numericText(value: weightPct))
+                .fixedSize()
+
+            ZStack {
+                Circle()
+                    .stroke(DesignTokens.Colors.hairline, lineWidth: 3)
+                Circle()
+                    .trim(from: 0, to: max(fraction, 0.02))
+                    .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: ringSize, height: ringSize)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(tint.opacity(0.10), in: Capsule())
+        .animation(.smooth(duration: 0.35), value: weightPct)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("仓位占比 \(Self.format(weightPct))")
     }
 }
 

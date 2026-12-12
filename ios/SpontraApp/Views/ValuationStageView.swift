@@ -188,7 +188,7 @@ struct ValuationStageView: View {
                     Text("宏观锚发生重大变动，估值正在排队重算").fontWeight(.semibold).foregroundStyle(DesignTokens.Colors.textPrimary)
                     + Text(" 下方仍保留上一期完整估值模型供参考。").foregroundStyle(DesignTokens.Colors.textSecondary)
                     Button("查看最新宏观与估值锚") {
-                        store.selectDestination(.macro)
+                        store.openLatestResearchReport(kind: .macro)
                     }
                     .font(.caption.weight(.medium))
                     .foregroundStyle(DesignTokens.Colors.brand)
@@ -504,8 +504,8 @@ struct ValuationStageView: View {
                 HStack(alignment: .firstTextBaseline) {
                     sectionTitle("宏观定锚与压力测试")
                     Spacer()
-                    Button("宏观舞台") {
-                        store.selectDestination(.macro)
+                    Button("宏观报告") {
+                        store.openLatestResearchReport(kind: .macro)
                     }
                     .font(.caption.weight(.medium))
                     .foregroundStyle(DesignTokens.Colors.brand)

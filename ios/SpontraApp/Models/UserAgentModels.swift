@@ -355,3 +355,100 @@ struct PendingFilingTarget: Equatable, Sendable {
     let ticker: String
     let accession: String
 }
+
+#if DEBUG
+// MARK: - 模拟器对话流调试夹具（`-agentPreview`，仅 DEBUG）
+
+enum AgentPreviewFixtures {
+    static func iso(minutesAgo: Double) -> String {
+        ISO8601DateFormatter().string(from: Date().addingTimeInterval(-minutesAgo * 60))
+    }
+
+    static var initialItems: [UserThreadItemDTO] {
+        var items: [UserThreadItemDTO] = []
+        let pairs: [(String, [String])] = [
+            ("帮我看看 NVDA 现在的估值位置", [
+                "**NVDA** 当前前瞻 P/E 约 32x，处于近五年估值区间的中枢偏下位置。",
+                "数据中心收入仍是核心驱动，Blackwell 放量后毛利率有望维持在 **73%** 以上。"
+            ]),
+            ("我的持仓集中度高吗？", [
+                "你的前五大持仓合计约占 **68%**，单一标的 NVDA 占比 36%，集中度偏高。",
+                "如果希望把单票上限控制在 25%，可以考虑分批减仓约 11 个百分点。"
+            ])
+        ]
+        var seq = 1
+        for (idx, pair) in pairs.enumerated() {
+            let minutes = Double(240 - idx * 90)
+            items.append(UserThreadItemDTO(
+                seq: seq, itemId: "u_fixture_\(idx)", clientMessageId: "fixture_\(idx)", role: "user",
+                status: "completed",
+                bubbles: [UserAgentBubbleDTO(bubbleId: "ub_fixture_\(idx)", text: pair.0, emphasis: "normal")],
+                cards: [], attachments: [], createdAt: iso(minutesAgo: minutes)
+            ))
+            seq += 1
+            items.append(UserThreadItemDTO(
+                seq: seq, itemId: "a_fixture_\(idx)", clientMessageId: "fixture_\(idx)", role: "assistant",
+                status: "completed",
+                bubbles: pair.1.enumerated().map { UserAgentBubbleDTO(bubbleId: "ab_fixture_\(idx)_\($0.offset)", text: $0.element, emphasis: "normal") },
+                cards: [], attachments: [], createdAt: iso(minutesAgo: minutes - 1)
+            ))
+            seq += 1
+        }
+        return items
+    }
+
+    static let replyBubbles: [String] = [
+        "好的，我先基于你当前的持仓快照做一次快速复盘。整体来看，组合的 **Beta 约为 1.32**，对纳指的敏感度偏高，主要来自半导体和大型科技股的叠加暴露。",
+        "具体到个股：NVDA 仓位占比 36%，近一个月贡献了组合约 60% 的波动；AAPL 与 MSFT 合计 22%，属于相对稳健的压舱石。若市场出现 10% 级别的回撤，组合预计回撤在 **13%–15%** 区间。",
+        "我的建议是：把 NVDA 单票上限设为 25%，减出来的资金可分配到现金或低相关资产。需要的话，我可以帮你发起一次调仓压测推演。"
+    ]
+
+    static func stream(clientMessageId: String, text: String, lastSeq: Int) -> AsyncThrowingStream<UserAgentSseEventDTO, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                let op = clientMessageId
+                let userItem = UserThreadItemDTO(
+                    seq: lastSeq + 1, itemId: "usr_\(op.suffix(8))", clientMessageId: op, role: "user",
+                    status: "completed",
+                    bubbles: [UserAgentBubbleDTO(bubbleId: "ub_\(op.suffix(8))", text: text, emphasis: "normal")],
+                    cards: [], attachments: [], createdAt: iso(minutesAgo: 0)
+                )
+                try await Task.sleep(for: .milliseconds(350))
+                continuation.yield(.ack(userItem: userItem))
+                continuation.yield(.toolStatus(step: UserToolStepDTO(label: "正在读取持仓快照…", status: "running")))
+                try await Task.sleep(for: .milliseconds(900))
+                continuation.yield(.toolStatus(step: UserToolStepDTO(label: "正在读取持仓快照…", status: "done")))
+
+                // 模拟服务端 4~10Hz 的分块推送：每次推送累计全文，块大小不均匀
+                for (index, full) in replyBubbles.enumerated() {
+                    let chars = Array(full)
+                    var cursor = 0
+                    while cursor < chars.count {
+                        cursor = min(chars.count, cursor + Int.random(in: 6...22))
+                        continuation.yield(.bubbleDelta(
+                            bubbleIndex: index,
+                            bubbleId: "live_\(op.prefix(6))_\(index + 1)", text: String(chars[0..<cursor])
+                        ))
+                        try await Task.sleep(for: .milliseconds(Int.random(in: 140...260)))
+                    }
+                }
+
+                let finalBubbles = replyBubbles.enumerated().map {
+                    UserAgentBubbleDTO(bubbleId: "ab_\(op.prefix(6))_\($0.offset + 1)", text: $0.element, emphasis: "normal")
+                }
+                for (idx, bubble) in finalBubbles.enumerated() {
+                    continuation.yield(.bubbleDone(bubbleIndex: idx, bubble: bubble))
+                }
+                let assistant = UserThreadItemDTO(
+                    seq: lastSeq + 2, itemId: "ast_\(op.suffix(8))", clientMessageId: op, role: "assistant",
+                    status: "completed", bubbles: finalBubbles,
+                    cards: [], attachments: [], createdAt: iso(minutesAgo: 0)
+                )
+                continuation.yield(.done(assistantItem: assistant, lastSeq: lastSeq + 2))
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+#endif

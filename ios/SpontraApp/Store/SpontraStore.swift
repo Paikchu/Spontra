@@ -123,6 +123,8 @@ final class SpontraStore {
     var agentActiveToolStatus: String?
     var streamingBubbles: [UserAgentBubbleDTO] = []
     var streamingCards: [UserAgentCardDTO] = []
+    /// 当前流式回复对应的客户端消息 ID：对话流用它给「流式气泡 → 落库气泡」保持同一视图身份，避免完成瞬间闪烁跳动
+    var streamingClientMessageId: String?
     var agentError: String?
     var scrollToThreadItemId: String?
     var isHomeBriefingSheetPresented: Bool = false
@@ -261,6 +263,17 @@ final class SpontraStore {
                 return lhs.key < rhs.key
             }
             .map(\.key)
+    }
+
+    /// 个股仓位占比（按 ticker 合并多账户正股仓位权重，单位 %），供侧边栏仓位占比提示控件使用。
+    var portfolioWeightByTicker: [String: Double] {
+        let positions = displayPortfolioDashboard?.snapshot?.positions ?? []
+        var weights: [String: Double] = [:]
+        for pos in positions where Self.isIndividualStockPosition(pos) {
+            let ticker = pos.ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            weights[ticker, default: 0] += abs(pos.weightPct)
+        }
+        return weights
     }
 
     /// 侧边栏公司列表：默认合并自选公司与用户持仓中的个股（去重，自选优先，持仓按市值降序）。
@@ -665,6 +678,7 @@ final class SpontraStore {
         agentActiveToolStatus = nil
         streamingBubbles = []
         streamingCards = []
+        streamingClientMessageId = nil
         agentItems = []
         agentBriefings = []
         agentGuardrails = []
@@ -700,6 +714,16 @@ final class SpontraStore {
             await existing.value
             return
         }
+        #if DEBUG
+        if SpontraAccount.isAgentPreview {
+            if agentItems.isEmpty {
+                agentItems = AgentPreviewFixtures.initialItems
+                agentLastSeq = agentItems.last?.seq ?? 0
+                agentHasPortfolioAccess = true
+            }
+            return
+        }
+        #endif
         let afterSeq = incremental ? agentLastSeq : 0
         let task = Task<Void, Never> { @MainActor [weak self] in
             guard let self else { return }
@@ -750,11 +774,17 @@ final class SpontraStore {
     func cancelAgentStream() {
         activeAgentStreamTask?.cancel()
         activeAgentStreamTask = nil
+        resetAgentStreamingState()
+        Task { await loadAgentState(incremental: true) }
+    }
+
+    /// 一次性清理流式状态：与落库条目写入处于同一主线程周期，保证 SwiftUI 只看到一次「流式 → 落库」替换
+    private func resetAgentStreamingState() {
         isAgentStreaming = false
         agentActiveToolStatus = nil
         streamingBubbles = []
         streamingCards = []
-        Task { await loadAgentState(incremental: true) }
+        streamingClientMessageId = nil
     }
 
     func sendAgentMessage(text: String, attachments: [UserChatAttachmentDTO] = []) {
@@ -786,24 +816,37 @@ final class SpontraStore {
         agentActiveToolStatus = "正在连接 Spontra…"
         streamingBubbles = []
         streamingCards = []
+        streamingClientMessageId = clientMessageId
         agentError = nil
         DesignTokens.lightImpact()
 
         activeAgentStreamTask = Task<Void, Never> { @MainActor [weak self] in
             guard let self else { return }
             defer {
-                self.isAgentStreaming = false
-                self.agentActiveToolStatus = nil
-                self.streamingBubbles = []
-                self.streamingCards = []
+                if self.streamingClientMessageId == clientMessageId {
+                    self.resetAgentStreamingState()
+                }
                 self.activeAgentStreamTask = nil
             }
             do {
-                let stream = try await self.account.streamAgentMessage(
+                let stream: AsyncThrowingStream<UserAgentSseEventDTO, Error>
+                #if DEBUG
+                if SpontraAccount.isAgentPreview {
+                    stream = AgentPreviewFixtures.stream(clientMessageId: clientMessageId, text: displayText, lastSeq: self.agentLastSeq)
+                } else {
+                    stream = try await self.account.streamAgentMessage(
+                        clientMessageId: clientMessageId,
+                        text: trimmed,
+                        attachments: attachments
+                    )
+                }
+                #else
+                stream = try await self.account.streamAgentMessage(
                     clientMessageId: clientMessageId,
                     text: trimmed,
                     attachments: attachments
                 )
+                #endif
                 var receivedTerminal = false
                 for try await event in stream {
                     switch event {
@@ -813,6 +856,10 @@ final class SpontraStore {
                     case .toolStatus(let step):
                         self.agentActiveToolStatus = step.status == "running" ? step.label : nil
                     case .bubbleDelta(let index, let bubbleId, let text):
+                        // 收到正文流式片段说明工具阶段已结束，同步清除工具提示避免状态行残留抖动
+                        if self.agentActiveToolStatus != nil {
+                            self.agentActiveToolStatus = nil
+                        }
                         let nextBubble = UserAgentBubbleDTO(bubbleId: bubbleId, text: text, emphasis: "normal")
                         if index < self.streamingBubbles.count {
                             self.streamingBubbles[index] = nextBubble
@@ -832,11 +879,13 @@ final class SpontraStore {
                     case .guardBlocked(let assistantItem):
                         receivedTerminal = true
                         self.replaceOrAppendThreadItem(assistantItem)
+                        self.resetAgentStreamingState()
                         self.agentLastSeq = max(self.agentLastSeq, assistantItem.seq)
                         self.persistAgentStateToDisk()
                     case .done(let assistantItem, let lastSeq):
                         receivedTerminal = true
                         self.replaceOrAppendThreadItem(assistantItem)
+                        self.resetAgentStreamingState()
                         self.agentLastSeq = max(self.agentLastSeq, lastSeq)
                         self.persistAgentStateToDisk()
                         DesignTokens.selectionTick()
@@ -848,6 +897,7 @@ final class SpontraStore {
                         } else {
                             self.agentError = message
                         }
+                        self.resetAgentStreamingState()
                     }
                 }
                 if !receivedTerminal {
@@ -977,12 +1027,15 @@ final class SpontraStore {
             isHomeBriefingSheetPresented = false
         case .marketReport(let researchKind, let reportId):
             isHomeBriefingSheetPresented = false
+            // 宏观 / 行业已下沉为底层研报板块：统一以报告阅读器打开，不再跳转独立舞台
             if let match = researchReports.first(where: { $0.reportId == reportId }) {
                 homeMarketReportSummary = match
             } else {
-                switch researchKind {
-                case "industry": selectDestination(.industry)
-                default: selectDestination(.macro)
+                Task {
+                    await refreshResearchReports()
+                    let kind = PublicResearchKind(rawValue: researchKind.lowercased()) ?? .macro
+                    homeMarketReportSummary = researchReports.first(where: { $0.reportId == reportId })
+                        ?? latestResearchReport(kind: kind)
                 }
             }
         case .portfolio:
@@ -1240,6 +1293,44 @@ final class SpontraStore {
         } catch {
             portfolioError = error.localizedDescription
         }
+    }
+
+    // MARK: 宏观 / 行业底层研报（推送到主页 UserAgent 对话流，不再作为侧边栏舞台）
+
+    /// 主页对话流中以「报告推送」形式展示的最新宏观 / 行业研报（每类取最新若干篇）。
+    var pushedResearchReports: [PublicReportSummaryDTO] {
+        var result: [PublicReportSummaryDTO] = []
+        for kind in PublicResearchKind.allCases {
+            let latest = researchReports
+                .filter { $0.researchKind == kind }
+                .sorted { ($0.asOf ?? $0.publishedAt ?? "") > ($1.asOf ?? $1.publishedAt ?? "") }
+                .prefix(2)
+            result.append(contentsOf: latest)
+        }
+        return result
+    }
+
+    func latestResearchReport(kind: PublicResearchKind) -> PublicReportSummaryDTO? {
+        researchReports
+            .filter { $0.researchKind == kind }
+            .max { ($0.asOf ?? $0.publishedAt ?? "") < ($1.asOf ?? $1.publishedAt ?? "") }
+    }
+
+    /// 打开某一类最新研报（例如估值页「宏观定锚」入口），以全文阅读器呈现。
+    func openLatestResearchReport(kind: PublicResearchKind) {
+        DesignTokens.selectionTick()
+        if let report = latestResearchReport(kind: kind) {
+            homeMarketReportSummary = report
+            return
+        }
+        Task {
+            await refreshResearchReports()
+            homeMarketReportSummary = latestResearchReport(kind: kind)
+        }
+    }
+
+    func refreshResearchReports() async {
+        await loadResearchList(force: true)
     }
 
     func loadResearchList(force: Bool = false) async {

@@ -152,6 +152,10 @@ enum DesignTokens {
         static let minimumStageWidth: CGFloat = 430
         static let menuBottomClearance: CGFloat = 88
         static let topSafeClearance: CGFloat = 64
+        /// 抽屉侧边栏整体下移量（让主要入口更靠近拇指热区）
+        static let drawerSidebarTopOffset: CGFloat = 76
+        /// 常驻分栏侧边栏顶部下移量
+        static let dockedSidebarTopOffset: CGFloat = 24
     }
 
     // MARK: 景深模糊与缩放动效常量
@@ -175,6 +179,9 @@ enum DesignTokens {
             dampingFraction: 0.72,
             blendDuration: 0
         )
+
+        /// 对话流新消息 / 新气泡入场（无回弹，可被后续更新无缝接管）
+        static let chatInsert: Animation = .smooth(duration: 0.32)
     }
 
     // MARK: 触觉反馈（复用已预热生成器以降低延迟）

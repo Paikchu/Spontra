@@ -11,6 +11,51 @@ struct HomeStageView: View {
     @State private var activeBriefingIndex: Int = 0
     @State private var dictation = SpeechDictationController()
     @FocusState private var isComposerFocused: Bool
+    // 注意：不要用 scrollTo(edge: .bottom)。边缘型 ScrollPosition 会在内容增高时被系统「钉」在底部、
+    // 单帧硬跳，动画无效；统一用基于偏移量的 scrollTo(y:)，由贴底跟随逻辑以动画驱动。
+    @State private var chatScrollPosition = ScrollPosition()
+    @State private var chatBottomTargetY: CGFloat = 0
+    @State private var followBottomTask: Task<Void, Never>?
+    @State private var chatScrollPhase: ScrollPhase = .idle
+    @State private var isFollowingBottom = true
+
+    private struct ChatViewportMetrics: Equatable {
+        let contentHeight: CGFloat
+        let visibleHeight: CGFloat
+        let bottomTargetY: CGFloat
+    }
+
+    /// 内容增长后合并同一布局周期内的多次高度变化再平滑跟随：
+    /// LazyVStack 插入新行时会先按估算高度布局、同帧再修正为实测高度，延迟 ~20ms 可完全吸收估算尖峰。
+    private func scheduleFollowBottom(_ animation: Animation?) {
+        followBottomTask?.cancel()
+        followBottomTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(20))
+            guard !Task.isCancelled else { return }
+            guard isFollowingBottom,
+                  chatScrollPhase != .interacting,
+                  chatScrollPhase != .decelerating else { return }
+            scrollChatToBottom(animation)
+        }
+    }
+
+    private func scrollChatToBottom(_ animation: Animation?) {
+        withAnimation(animation) {
+            chatScrollPosition.scrollTo(y: chatBottomTargetY)
+        }
+    }
+
+    /// `ScrollPosition.scrollTo(y:)` 使用扣除顶部 inset 后的 0-based 坐标系（0 = 内容顶边贴齐顶部安全区），
+    /// 而 `containerSize.height` 已扣除上下安全区/输入框/键盘高度，因此精确贴底目标为 `contentSize.height - containerSize.height`。
+    private static func bottomScrollTargetY(_ geo: ScrollGeometry) -> CGFloat {
+        max(0, geo.contentSize.height - geo.containerSize.height)
+    }
+
+    /// `ScrollGeometry.contentOffset.y` 以全屏顶边为原点（顶边对齐时为 `-contentInsets.top`），
+    /// 因此真实底部对应的 `contentOffset.y` 为 `bottomScrollTargetY(geo) - contentInsets.top`。
+    private static func distanceFromBottom(_ geo: ScrollGeometry) -> CGFloat {
+        (bottomScrollTargetY(geo) - geo.contentInsets.top) - geo.contentOffset.y
+    }
 
     private static let bottomAnchorId = "home-chat-bottom-anchor"
     private static let dotsHeaderClearance: CGFloat = 94
@@ -50,15 +95,13 @@ struct HomeStageView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
-        .sheet(item: $bindableStore.homeMarketReportSummary) { summary in
-            ResearchReader(summary: summary)
-                .environment(store)
-                .presentationDragIndicator(.visible)
-        }
         .task {
             if store.account.isSignedIn {
                 await store.loadAgentState(incremental: !store.agentItems.isEmpty)
             }
+            #if DEBUG
+            await runAgentPreviewScript()
+            #endif
         }
         .onChange(of: isComposerFocused) { _, focused in
             if focused, !unreadBriefings.isEmpty {
@@ -311,12 +354,183 @@ struct HomeStageView: View {
         }
     }
 
-    // MARK: - Dots 对话流
+    // MARK: - Dots 对话流（扁平化行模型 + 贴底跟随滚动）
+    //
+    // 1. 每个气泡 / 卡片 / 时间戳都是 LazyVStack 中一个稳定 ID 的行，流式气泡与落库气泡共用同一 ID
+    //    （按 clientMessageId + 序号），完成瞬间只是文本替换，不再出现整段闪烁、重排。
+    // 2. 滚动采用「贴底跟随」：ScrollPosition + onScrollGeometryChange，内容增长、键盘弹出 /
+    //    输入框增高导致视口变化时保持底部对齐；用户上滑回看历史时暂停跟随，不再每个 delta 强制 scrollTo。
+    // 3. 流式文本由 StreamingMarkdownBubble 以帧节奏平滑展开，抹平服务端 4~10Hz 的分块跳变。
+
+    fileprivate enum ChatRow: Identifiable {
+        case timestamp(id: String, label: String)
+        case user(id: String, item: UserThreadItemDTO, showsStatus: Bool)
+        case agentBubble(id: String, bubble: UserAgentBubbleDTO, isLive: Bool)
+        case agentCard(id: String, card: UserAgentCardDTO, isLive: Bool)
+        case report(PublicReportSummaryDTO)
+        case liveStatus(String)
+
+        var id: String {
+            switch self {
+            case .timestamp(let id, _), .user(let id, _, _), .agentBubble(let id, _, _), .agentCard(let id, _, _):
+                id
+            case .report(let summary):
+                "report_\(summary.id)"
+            case .liveStatus:
+                "live_status"
+            }
+        }
+    }
+
+    private enum TimelineEntry {
+        case thread(UserThreadItemDTO, Date?)
+        case report(PublicReportSummaryDTO, Date?)
+
+        var date: Date? {
+            switch self {
+            case .thread(_, let date), .report(_, let date): date
+            }
+        }
+    }
+
+    private static func turnKey(_ item: UserThreadItemDTO) -> String {
+        if let clientId = item.clientMessageId, !clientId.isEmpty { return clientId }
+        return item.itemId
+    }
+
+    /// 把落库对话条目与推送研报按时间合并（研报插入到首个晚于其发布时间的对话之前）。
+    private func timelineEntries() -> [TimelineEntry] {
+        let threadEntries = store.agentItems.map { TimelineEntry.thread($0, FinanceFormat.parseISO($0.createdAt)) }
+        let reports = store.pushedResearchReports
+            .map { ($0, Self.parseReportDate($0)) }
+            .sorted { ($0.1 ?? .distantPast) < ($1.1 ?? .distantPast) }
+        guard !reports.isEmpty else { return threadEntries }
+
+        var result: [TimelineEntry] = []
+        result.reserveCapacity(threadEntries.count + reports.count)
+        var reportIndex = 0
+        for entry in threadEntries {
+            while reportIndex < reports.count,
+                  let entryDate = entry.date,
+                  (reports[reportIndex].1 ?? .distantPast) <= entryDate {
+                result.append(.report(reports[reportIndex].0, reports[reportIndex].1))
+                reportIndex += 1
+            }
+            result.append(entry)
+        }
+        while reportIndex < reports.count {
+            result.append(.report(reports[reportIndex].0, reports[reportIndex].1))
+            reportIndex += 1
+        }
+        return result
+    }
+
+    private func buildChatRows() -> [ChatRow] {
+        var rows: [ChatRow] = []
+        var usedIds = Set<String>()
+        func uniqueId(_ preferred: String, fallback: String) -> String {
+            let id = usedIds.contains(preferred) ? fallback : preferred
+            usedIds.insert(id)
+            return id
+        }
+
+        let items = store.agentItems
+        // 「已读 / 发送中」固定挂在最后一条用户消息下：若按「最后一条条目」判定，回复落库瞬间标签消失，
+        // 上方内容缩短 ~16pt，整屏会在完成时向下顿一下。
+        let lastItemId = items.last(where: \.isUser)?.itemId
+        var previousDate: Date?
+        var isFirstEntry = true
+
+        for entry in timelineEntries() {
+            let date = entry.date
+            let showsTimestamp: Bool = {
+                if isFirstEntry { return true }
+                guard let date, let previousDate else { return false }
+                return date.timeIntervalSince(previousDate) >= 15 * 60
+            }()
+
+            switch entry {
+            case .thread(let item, _):
+                let key = Self.turnKey(item)
+                if showsTimestamp {
+                    rows.append(.timestamp(
+                        id: uniqueId("ts_\(item.isUser ? "u" : "a")_\(key)", fallback: "ts_\(item.itemId)"),
+                        label: date.map(FinanceFormat.relativeTimestamp) ?? String(item.createdAt.prefix(16))
+                    ))
+                }
+                if item.isUser {
+                    rows.append(.user(
+                        id: uniqueId("user_\(key)", fallback: "user_\(item.itemId)"),
+                        item: item,
+                        showsStatus: item.itemId == lastItemId || item.status == "streaming"
+                    ))
+                } else {
+                    for (idx, bubble) in item.bubbles.enumerated() {
+                        rows.append(.agentBubble(
+                            id: uniqueId("agent_\(key)_\(idx)", fallback: "agent_\(item.itemId)_\(bubble.bubbleId)"),
+                            bubble: bubble,
+                            isLive: false
+                        ))
+                    }
+                    for card in item.cards {
+                        rows.append(.agentCard(
+                            id: uniqueId("card_\(card.id)", fallback: "card_\(item.itemId)_\(card.id)"),
+                            card: card,
+                            isLive: false
+                        ))
+                    }
+                }
+            case .report(let summary, _):
+                if showsTimestamp, let date {
+                    rows.append(.timestamp(id: uniqueId("ts_report_\(summary.id)", fallback: "ts_report_\(summary.id)_dup"), label: FinanceFormat.relativeTimestamp(date)))
+                }
+                let row = ChatRow.report(summary)
+                if !usedIds.contains(row.id) {
+                    usedIds.insert(row.id)
+                    rows.append(row)
+                }
+            }
+
+            if let date { previousDate = date }
+            isFirstEntry = false
+        }
+
+        if store.isAgentStreaming {
+            let key = store.streamingClientMessageId ?? "live"
+            for (idx, bubble) in store.streamingBubbles.enumerated() {
+                rows.append(.agentBubble(
+                    id: uniqueId("agent_\(key)_\(idx)", fallback: "agent_live_\(bubble.bubbleId)"),
+                    bubble: bubble,
+                    isLive: true
+                ))
+            }
+            for card in store.streamingCards {
+                rows.append(.agentCard(
+                    id: uniqueId("card_\(card.id)", fallback: "card_live_\(card.id)"),
+                    card: card,
+                    isLive: true
+                ))
+            }
+            if let toolStatus = store.agentActiveToolStatus {
+                rows.append(.liveStatus(toolStatus))
+            } else if store.streamingBubbles.isEmpty {
+                rows.append(.liveStatus("Spontra 正在思考…"))
+            }
+        }
+        return rows
+    }
+
+    private func rowId(forThreadItem itemId: String) -> String? {
+        guard let item = store.agentItems.first(where: { $0.itemId == itemId }) else { return nil }
+        let key = Self.turnKey(item)
+        return item.isUser ? "user_\(key)" : "agent_\(key)_0"
+    }
 
     private var chatStreamStage: some View {
         let topBriefingOffset: CGFloat = unreadBriefings.isEmpty
             ? 0
             : (isBriefingCollapsed ? 46 : 158)
+        let rows = buildChatRows()
 
         return ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
@@ -326,37 +540,11 @@ struct HomeStageView: View {
                     }
 
                     if let error = store.agentError {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.caption)
-                                .foregroundStyle(DesignTokens.Colors.financialDown)
-                            Text(error)
-                                .font(.caption)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 4)
-                            Button("重试") {
-                                Task { await store.loadAgentState(incremental: false) }
-                            }
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(DesignTokens.Colors.techBlue)
-                        }
-                        .padding(12)
-                        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        agentErrorBanner(error)
                     }
 
-                    ForEach(Array(store.agentItems.enumerated()), id: \.element.id) { index, item in
-                        let previous = index > 0 ? store.agentItems[index - 1] : nil
-                        if shouldShowTimestamp(current: item, previous: previous) {
-                            timestampDivider(item.createdAt)
-                        }
-
-                        threadItemView(item, isLastItem: index == store.agentItems.count - 1)
-                            .id(item.itemId)
-                    }
-
-                    if store.isAgentStreaming {
-                        liveStreamingSection
+                    ForEach(rows) { row in
+                        chatRowView(row)
                     }
 
                     Color.clear
@@ -368,173 +556,183 @@ struct HomeStageView: View {
                 .padding(.top, Self.dotsHeaderClearance + topBriefingOffset + 8)
                 .padding(.bottom, 16)
             }
+            // 仅用于首屏停在最新消息。不能用无 role 的 defaultScrollAnchor(.bottom)：它同时作用于 sizeChanges，
+            // 每多一行字就在单帧内硬跳 ~25pt。之后由「贴底跟随」状态机以动画接管。
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .scrollPosition($chatScrollPosition)
             .scrollDismissesKeyboard(.interactively)
             .refreshable {
-                await store.loadAgentState(incremental: true)
+                async let agent: Void = store.loadAgentState(incremental: true)
+                async let research: Void = store.refreshResearchReports()
+                _ = await (agent, research)
             }
-            .onScrollPhaseChange { _, next, _ in
+            .onScrollPhaseChange { old, next, context in
+                chatScrollPhase = next
+                if next == .interacting {
+                    followBottomTask?.cancel()
+                }
+                // 手势结束（拖动 → 惯性 / 静止）时按最终位置判定是否继续贴底跟随。
+                // 不能只依赖下方几何回调：首帧拖动的位移可能早于 phase 变为 .interacting 到达。
+                let userDriven = old == .interacting || old == .decelerating
+                if next == .decelerating || (next == .idle && userDriven) {
+                    isFollowingBottom = Self.distanceFromBottom(context.geometry) < 56
+                }
                 if next == .interacting, !isBriefingCollapsed, !unreadBriefings.isEmpty {
                     withAnimation(DesignTokens.Motion.transitionSpring) {
                         isBriefingCollapsed = true
                     }
                 }
             }
-            .onAppear {
-                scrollToBottom(proxy: proxy, animated: false)
+            // 用户手势离开底部 → 暂停跟随（便于回看历史）；重新滑到底部 → 恢复跟随。
+            // 内容增长导致的「离底」不算用户意图，只在拖动 / 惯性阶段才取消跟随。
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                Self.distanceFromBottom(geo) < 56
+            } action: { _, isNearBottom in
+                if isNearBottom {
+                    isFollowingBottom = true
+                } else if chatScrollPhase == .interacting || chatScrollPhase == .decelerating {
+                    isFollowingBottom = false
+                }
             }
-            .onChange(of: store.agentItems.count) { _, _ in
-                scrollToBottom(proxy: proxy, animated: !reduceMotion)
+            // 内容增长（流式文字换行、新气泡 / 卡片）或可视区域变化（键盘升降、输入框增高）时保持贴底
+            .onScrollGeometryChange(for: ChatViewportMetrics.self) { geo in
+                ChatViewportMetrics(
+                    contentHeight: geo.contentSize.height.rounded(),
+                    visibleHeight: geo.containerSize.height.rounded(),
+                    bottomTargetY: Self.bottomScrollTargetY(geo).rounded()
+                )
+            } action: { old, new in
+                chatBottomTargetY = new.bottomTargetY
+                guard isFollowingBottom,
+                      chatScrollPhase != .interacting,
+                      chatScrollPhase != .decelerating else { return }
+                let viewportShrank = new.visibleHeight < old.visibleHeight
+                let growth = new.contentHeight - old.contentHeight
+                guard growth > 0 || viewportShrank else { return }
+                if reduceMotion || growth > new.visibleHeight * 0.6 {
+                    // 首次加载 / 整段同步等大幅增长：直接对齐，避免长距离滚动动画
+                    followBottomTask?.cancel()
+                    scrollChatToBottom(nil)
+                } else if viewportShrank {
+                    // 键盘弹出：用贴近系统键盘的弹簧曲线，与键盘同步上移
+                    followBottomTask?.cancel()
+                    scrollChatToBottom(.interpolatingSpring(mass: 3, stiffness: 1000, damping: 500))
+                } else {
+                    // 流式文字换行 / 新气泡 / 新卡片：短促平滑滚动；连续触发时系统无缝重定向到新底部
+                    scheduleFollowBottom(.smooth(duration: 0.28))
+                }
             }
-            .onChange(of: store.agentItems.last?.id) { _, _ in
-                scrollToBottom(proxy: proxy, animated: !reduceMotion)
+            .onChange(of: isComposerFocused) { _, focused in
+                // 唤起键盘即表示要继续对话：回到最新消息并恢复跟随
+                guard focused else { return }
+                isFollowingBottom = true
+                scrollChatToBottom(reduceMotion ? nil : DesignTokens.Motion.chatInsert)
             }
-            .onChange(of: store.streamingBubbles.last?.text) { _, _ in
-                scrollToBottom(proxy: proxy, animated: false)
-            }
-            .onChange(of: store.streamingCards.count) { _, _ in
-                scrollToBottom(proxy: proxy, animated: !reduceMotion)
+            .onChange(of: store.streamingClientMessageId) { _, newId in
+                // 用户发出新消息时，即使正在回看历史也平滑回到底部并恢复跟随
+                guard newId != nil else { return }
+                isFollowingBottom = true
+                scrollChatToBottom(reduceMotion ? nil : DesignTokens.Motion.chatInsert)
             }
             .onChange(of: store.scrollToThreadItemId) { _, targetId in
                 guard let targetId else { return }
-                withAnimation(DesignTokens.Motion.transitionSpring) {
-                    proxy.scrollTo(targetId, anchor: .center)
+                if let rowId = rowId(forThreadItem: targetId) {
+                    withAnimation(DesignTokens.Motion.transitionSpring) {
+                        proxy.scrollTo(rowId, anchor: .center)
+                    }
                 }
                 store.scrollToThreadItemId = nil
             }
         }
     }
 
-    private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
-        if animated {
-            withAnimation(.easeOut(duration: 0.24)) {
-                proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
+    private func agentErrorBanner(_ error: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(DesignTokens.Colors.financialDown)
+            Text(error)
+                .font(.caption)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button("重试") {
+                Task { await store.loadAgentState(incremental: false) }
             }
-        } else {
-            proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(DesignTokens.Colors.techBlue)
         }
+        .padding(12)
+        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     @ViewBuilder
-    private func threadItemView(_ item: UserThreadItemDTO, isLastItem: Bool) -> some View {
-        if item.isUser {
-            VStack(alignment: .trailing, spacing: 5) {
-                if !item.attachments.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(item.attachments) { att in
-                            Text(att.label)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(DesignTokens.Colors.techCyan)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(DesignTokens.Colors.techCyan.opacity(0.14), in: Capsule())
-                        }
-                    }
-                }
-
-                ForEach(item.bubbles) { bubble in
-                    HStack {
-                        Spacer(minLength: 56)
-                        Text(bubble.text)
-                            .font(.body)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 15)
-                            .padding(.vertical, 10)
-                            .background(
-                                DesignTokens.Colors.techBlue,
-                                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            )
-                            .textSelection(.enabled)
-                    }
-                }
-
-                if isLastItem || item.status == "streaming" {
-                    Text(item.status == "streaming" ? "发送中" : "已读")
-                        .font(.caption2)
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
-                        .padding(.trailing, 4)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.vertical, 2)
-        } else {
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(item.bubbles) { bubble in
-                    dotsAgentBubble(bubble)
-                }
-
-                ForEach(item.cards) { card in
-                    HomeAgentCardView(card: card) { followUp in
-                        store.sendAgentMessage(text: followUp)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 2)
-                }
+    private func chatRowView(_ row: ChatRow) -> some View {
+        switch row {
+        case .timestamp(_, let label):
+            timestampDivider(label)
+        case .user(_, let item, let showsStatus):
+            ChatUserMessageRow(item: item, showsStatus: showsStatus)
+                .modifier(ChatRowAppearModifier(shouldAnimate: item.status == "streaming"))
+        case .agentBubble(_, let bubble, let isLive):
+            StreamingMarkdownBubble(text: bubble.text, isMuted: bubble.isMuted, revealsProgressively: isLive)
+        case .agentCard(_, let card, let isLive):
+            HomeAgentCardView(card: card) { followUp in
+                store.sendAgentMessage(text: followUp)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
+            .padding(.top, 2)
+            .modifier(ChatRowAppearModifier(shouldAnimate: isLive))
+        case .report(let summary):
+            pushedReportRow(summary)
+        case .liveStatus(let text):
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(DesignTokens.Colors.techCyan)
+                Text(text)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .contentTransition(.opacity)
+                    .animation(.easeInOut(duration: 0.2), value: text)
+            }
+            .frame(height: 22, alignment: .leading)
+            .modifier(ChatRowAppearModifier(shouldAnimate: true))
         }
     }
 
-    private func dotsAgentBubble(_ bubble: UserAgentBubbleDTO) -> some View {
-        markdownBubbleText(bubble.text)
-            .font(.body)
-            .lineSpacing(4.5)
-            .foregroundStyle(
-                bubble.isMuted
-                    ? DesignTokens.Colors.textSecondary
-                    : DesignTokens.Colors.textPrimary
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
-    }
-
-    private func markdownBubbleText(_ raw: String) -> Text {
-        if let attributed = try? AttributedString(
-            markdown: raw,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            return Text(attributed)
-        }
-        return Text(raw)
-    }
-
-    private var liveStreamingSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let toolStatus = store.agentActiveToolStatus {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(DesignTokens.Colors.techCyan)
-                    Text(toolStatus)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                }
-                .padding(.vertical, 2)
+    /// 宏观 / 行业研报以「Spontra 推送」的形式进入对话流，复用现成的研报直达卡片。
+    private func pushedReportRow(_ summary: PublicReportSummaryDTO) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: summary.researchKind == .macro ? "globe.asia.australia.fill" : "square.grid.2x2.fill")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.techCyan)
+                Text("Spontra 为你推送了最新\(summary.researchKind.reportTitle)")
+                    .font(.footnote)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
 
-            ForEach(store.streamingBubbles) { bubble in
-                dotsAgentBubble(bubble)
-            }
-
-            ForEach(store.streamingCards) { card in
-                HomeAgentCardView(card: card) { followUp in
-                    store.sendAgentMessage(text: followUp)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if store.streamingBubbles.isEmpty && store.agentActiveToolStatus == nil {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.mini).tint(DesignTokens.Colors.textSecondary)
-                    Text("Spontra 正在思考…")
-                        .font(.caption)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                }
-                .padding(.vertical, 2)
+            HomeAgentCardView(
+                card: .reportLink(ReportLinkCardDTO(
+                    cardId: "push_\(summary.id)",
+                    badge: "\(summary.researchKind.reportTitle) · \(summary.scopeLine)",
+                    title: summary.title,
+                    summary: summary.summary,
+                    ticker: nil,
+                    publishedAt: summary.asOf ?? summary.publishedAt,
+                    target: .marketReport(researchKind: summary.type, reportId: summary.reportId)
+                ))
+            ) { followUp in
+                store.sendAgentMessage(text: followUp)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 4)
+    }
+
+    private func dotsAgentBubble(_ bubble: UserAgentBubbleDTO) -> some View {
+        StreamingMarkdownBubble(text: bubble.text, isMuted: bubble.isMuted, revealsProgressively: false)
     }
 
     // MARK: - 底部悬浮输入胶囊（Dots Composer Bar）
@@ -733,24 +931,263 @@ struct HomeStageView: View {
         guard !text.isEmpty || !attachments.isEmpty else { return }
         draftText = ""
         pendingAttachments = []
-        isComposerFocused = false
         store.sendAgentMessage(text: text, attachments: attachments)
     }
 
+    #if DEBUG
+    /// 模拟器真机调试脚本：`-agentFocusComposer` 唤起键盘，`-agentAutoSend <文本>` 自动输入并发送。
+    private func runAgentPreviewScript() async {
+        let args = ProcessInfo.processInfo.arguments
+        guard SpontraAccount.isAgentPreview else { return }
+        if args.contains("-agentFocusComposer") {
+            try? await Task.sleep(for: .seconds(1.5))
+            isComposerFocused = true
+        }
+        if let idx = args.firstIndex(of: "-agentAutoSend"), idx + 1 < args.count {
+            try? await Task.sleep(for: .seconds(3))
+            draftText = args[idx + 1]
+            try? await Task.sleep(for: .milliseconds(600))
+            submitDraft()
+        }
+    }
+    #endif
+
     // MARK: - 时间戳分隔
 
-    private func shouldShowTimestamp(current: UserThreadItemDTO, previous: UserThreadItemDTO?) -> Bool {
-        guard let previous else { return true }
-        guard let curDate = FinanceFormat.parseISO(current.createdAt),
-              let prevDate = FinanceFormat.parseISO(previous.createdAt) else { return false }
-        return curDate.timeIntervalSince(prevDate) >= 15 * 60
-    }
-
-    private func timestampDivider(_ iso: String) -> some View {
-        Text(FinanceFormat.relativeTimestamp(iso))
+    private func timestampDivider(_ label: String) -> some View {
+        Text(label)
             .font(.caption2.monospacedDigit())
             .foregroundStyle(DesignTokens.Colors.textTertiary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
+    }
+
+    private static func parseReportDate(_ report: PublicReportSummaryDTO) -> Date? {
+        for raw in [report.publishedAt, report.asOf].compactMap({ $0 }) where !raw.isEmpty {
+            if let date = FinanceFormat.parseISO(raw) ?? FinanceFormat.parseDay(raw) {
+                return date
+            }
+        }
+        return nil
+    }
+}
+
+// MARK: - 用户消息行
+
+private struct ChatUserMessageRow: View, Equatable {
+    let item: UserThreadItemDTO
+    let showsStatus: Bool
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 5) {
+            if !item.attachments.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(item.attachments) { att in
+                        Text(att.label)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(DesignTokens.Colors.techCyan)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(DesignTokens.Colors.techCyan.opacity(0.14), in: Capsule())
+                    }
+                }
+            }
+
+            ForEach(item.bubbles) { bubble in
+                HStack {
+                    Spacer(minLength: 56)
+                    Text(bubble.text)
+                        .font(.body)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 10)
+                        .background(
+                            DesignTokens.Colors.techBlue,
+                            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        )
+                        .textSelection(.enabled)
+                }
+            }
+
+            if showsStatus {
+                Text(item.status == "streaming" ? "发送中" : "已读")
+                    .font(.caption2)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .padding(.trailing, 4)
+                    .contentTransition(.opacity)
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.vertical, 2)
+    }
+}
+
+// MARK: - 单行独立入场动效（不作用在 LazyVStack 容器上，避免影响相邻流式气泡重绘）
+
+private struct ChatRowAppearModifier: ViewModifier {
+    let shouldAnimate: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared: Bool
+
+    init(shouldAnimate: Bool) {
+        self.shouldAnimate = shouldAnimate
+        _appeared = State(initialValue: !shouldAnimate)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(appeared ? 1 : 0)
+            .offset(y: appeared ? 0 : 8)
+            .onAppear {
+                guard !appeared else { return }
+                if reduceMotion {
+                    appeared = true
+                } else {
+                    withAnimation(DesignTokens.Motion.chatInsert) {
+                        appeared = true
+                    }
+                }
+            }
+    }
+}
+
+// MARK: - 流式 Markdown 气泡（VSync 同步帧节奏 + 尾部柔光渐显，抹平服务端分块跳变）
+
+/// 纯时钟积分器（非 @Observable），在 TimelineView(.animation) 回调中按真实帧间隔推进字符进度，
+/// 避免在视图求值期间写 @State，同时自动锁定屏幕 60/120Hz VSync。
+@MainActor
+private final class StreamingRevealPacer {
+    static let fadeTrail: Double = 4.0
+
+    private(set) var progress: Double
+    private var lastDate: Date?
+
+    init(initiallyComplete: Bool) {
+        self.progress = initiallyComplete ? .greatestFiniteMagnitude : 1.0
+    }
+
+    func isComplete(target: Int) -> Bool {
+        progress >= Double(target) + Self.fadeTrail
+    }
+
+    func advance(to date: Date, target: Int) -> Double {
+        let cap = Double(target) + Self.fadeTrail
+        guard progress < cap else {
+            lastDate = nil
+            return cap
+        }
+        guard let prev = lastDate else {
+            lastDate = date
+            return progress
+        }
+        let dt = min(max(date.timeIntervalSince(prev), 0), 0.05)
+        lastDate = date
+
+        let remaining = Double(target) - progress
+        // 速度随积压量自适应：保留约 0.42s 缓冲吸收服务端 4~10Hz 分块间隔，
+        // 最低 20 字/秒，大量积压时平滑提速追平；字符全部到达后快速完成尾部渐显。
+        let charsPerSecond: Double = remaining > 0
+            ? min(max(remaining / 0.42, 20), 900)
+            : 28
+        progress = min(cap, progress + charsPerSecond * dt)
+        return progress
+    }
+
+    func snapToEnd(target: Int) {
+        progress = Double(target) + Self.fadeTrail
+        lastDate = nil
+    }
+}
+
+private struct StreamingMarkdownBubble: View {
+    let text: String
+    let isMuted: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 仅在 text 变化时重解析 Markdown，避免 60/120fps 每帧重复解析
+    @State private var cachedAttributed: AttributedString
+    @State private var pacer: StreamingRevealPacer
+    @State private var isAnimatingReveal: Bool
+
+    init(text: String, isMuted: Bool, revealsProgressively: Bool) {
+        self.text = text
+        self.isMuted = isMuted
+        _cachedAttributed = State(initialValue: Self.attributed(text))
+        _pacer = State(initialValue: StreamingRevealPacer(initiallyComplete: !revealsProgressively))
+        _isAnimatingReveal = State(initialValue: revealsProgressively)
+    }
+
+    private var baseTextColor: Color {
+        isMuted ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textPrimary
+    }
+
+    var body: some View {
+        let total = cachedAttributed.characters.count
+
+        TimelineView(.animation(paused: !isAnimatingReveal || reduceMotion)) { context in
+            let displayed = renderedAttributed(at: context.date, total: total)
+            Text(displayed)
+                .font(.body)
+                .lineSpacing(4.5)
+                .foregroundStyle(baseTextColor)
+                .frame(maxWidth: .infinity, minHeight: 22, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .onChange(of: text) { _, newValue in
+            let parsed = Self.attributed(newValue)
+            cachedAttributed = parsed
+            if reduceMotion {
+                pacer.snapToEnd(target: parsed.characters.count)
+                isAnimatingReveal = false
+            } else if !pacer.isComplete(target: parsed.characters.count) {
+                isAnimatingReveal = true
+            }
+        }
+        .onChange(of: reduceMotion) { _, reduced in
+            if reduced {
+                pacer.snapToEnd(target: cachedAttributed.characters.count)
+                isAnimatingReveal = false
+            }
+        }
+    }
+
+    private func renderedAttributed(at date: Date, total: Int) -> AttributedString {
+        guard isAnimatingReveal, !reduceMotion, total > 0 else {
+            return cachedAttributed
+        }
+        let progress = pacer.advance(to: date, target: total)
+        if pacer.isComplete(target: total) {
+            Task { @MainActor in
+                if pacer.isComplete(target: cachedAttributed.characters.count) {
+                    isAnimatingReveal = false
+                }
+            }
+            return cachedAttributed
+        }
+
+        let visibleCount = min(total, max(1, Int(ceil(progress))))
+        let endIdx = cachedAttributed.index(cachedAttributed.startIndex, offsetByCharacters: visibleCount)
+        var slice = AttributedString(cachedAttributed[cachedAttributed.startIndex..<endIdx])
+
+        // 仅对最前沿 4 个字符施加平滑透明度梯度，不改变字体度量与换行，彻底消除逐字硬跳感
+        let trail = Int(StreamingRevealPacer.fadeTrail)
+        let fadeStart = max(0, visibleCount - trail)
+        for charOffset in fadeStart..<visibleCount {
+            let alpha = min(max((progress - Double(charOffset)) / StreamingRevealPacer.fadeTrail, 0.12), 1.0)
+            guard alpha < 0.99 else { continue }
+            let lo = slice.index(slice.startIndex, offsetByCharacters: charOffset)
+            let hi = slice.index(afterCharacter: lo)
+            slice[lo..<hi].foregroundColor = baseTextColor.opacity(alpha)
+        }
+        return slice
+    }
+
+    private static func attributed(_ raw: String) -> AttributedString {
+        (try? AttributedString(
+            markdown: raw,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )) ?? AttributedString(raw)
     }
 }
