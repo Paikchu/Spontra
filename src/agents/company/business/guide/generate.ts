@@ -32,12 +32,15 @@ import {
 import {
   BLUEPRINT_ANGLES,
   buildLensManifest,
+  BUSINESS_ARCHETYPES,
   collectLensLookupTerms,
   LENS_LIBRARY,
+  LIFECYCLE_STAGES,
   renderSelectedLensPlaybooks,
   segmentBlueprintSchema,
   trimQueryForSearch,
   type BlueprintAngle,
+  type BusinessProfile,
   type LensId,
   type SegmentBlueprint,
 } from "./lenses.ts";
@@ -118,14 +121,31 @@ export function isHardPaywallHost(host: string): boolean {
   return HARD_PAYWALL_HOSTS.some(d => hostMatches(host, d));
 }
 
-/** Scores search hits so open high-signal research & official IR pages outrank hard paywalls. */
+/** Detects web excerpts dominated by unsupported non-English scripts (e.g. Hindi, Arabic, Cyrillic, Thai, Kana, Hangul) that LLMs tend to translate instead of quoting verbatim. */
+export function isUnsupportedForeignScript(text: string): boolean {
+  const nonSpace = text.replace(/\s+/g, "").length;
+  if (nonSpace === 0) return false;
+  const foreignMatches = text.match(/[\u0400-\u04FF\u0600-\u06FF\u0900-\u097F\u0E00-\u0E7F\u3040-\u30FF\uAC00-\uD7AF]/g);
+  const foreignCount = foreignMatches ? foreignMatches.length : 0;
+  return foreignCount >= 30 && foreignCount / nonSpace > 0.15;
+}
+
+/** Scores search hits so open high-signal research & official IR pages outrank hard paywalls and localized foreign-language pages. */
 export function scoreWebCandidate(url: string, baseScore: number | null | undefined): number {
   const host = hostOf(url);
   const base = Number.isFinite(baseScore) ? Number(baseScore) : 0;
-  if ([...OPEN_TIER1_HOSTS].some(d => hostMatches(host, d))) return base + 0.35;
-  if (/^(?:investor|ir|newsroom|press)\./i.test(host)) return base + 0.3;
-  if (isHardPaywallHost(host)) return base - 0.25;
-  return base;
+  let penalty = 0;
+  try {
+    const pathname = new URL(url).pathname;
+    if (/^\/(?:hi|ar|id|vi|th|tr|ru|pl|pt|es|fr|de|it|nl|ja|ko)(?:\/|$)/i.test(pathname)
+      || /^(?:hi|ar|id|vi|th|tr|ru|pl|pt|es|fr|de|it|nl|ja|ko)\./i.test(host)) {
+      penalty = -0.65;
+    }
+  } catch { /* ignore invalid URL */ }
+  if ([...OPEN_TIER1_HOSTS].some(d => hostMatches(host, d))) return base + 0.35 + penalty;
+  if (/^(?:investor|ir|newsroom|press)\./i.test(host)) return base + 0.3 + penalty;
+  if (isHardPaywallHost(host)) return base - 0.25 + penalty;
+  return base + penalty;
 }
 
 /** Steps down reasoning effort for structured blueprint planning while preserving full depth for compose/review/synthesis. */
@@ -136,7 +156,11 @@ export function effortForGuideStage(stage: string, base: ReasoningEffort): Reaso
   return base;
 }
 
-const conformance = z.object({ approved: z.boolean(), issues: z.array(z.string()) });
+const conformance = z.object({
+  approved: z.boolean(),
+  issues: z.array(z.string()),
+  advisories: z.array(z.string()).optional(),
+});
 
 const companySynthesisSchema = z.object({
   overview: z.string().trim().min(1),
@@ -200,17 +224,29 @@ Read the lightweight company/segment snapshot and the lensManifest carefully, th
 3. Formulate 2 to 4 sharp keyDebates ({topic, consensusView, hypothesisToTest}) capturing what actually drives valuation & earnings divergence for this business.
 4. Propose 1 to 4 targeted English filingQueries (lowercase keywords to search archived 10-K/10-Q/20-F tables & footnotes for segment-specific KPIs, e.g. net interest margin, store count, deferred revenue, backlog, utilization) and up to 6 transcriptTerms.
 5. Propose 4 to 6 targeted English webQuestions ({lensId, angle, question, query, maxAgeDays, freshOnly}) aligned to your selectedLenses and keyDebates. Keep each query concise keyword phrases <= 80 characters (no full sentences, to avoid search-API query truncation). When growth-quality-qor is selected, orient quality-voc queries toward structured review platforms (e.g. G2, Trustpilot, Gartner Peer Insights, Consumer Reports). Avoid SEO market-size farms and stale commentary. Valid angles: ${BLUEPRINT_ANGLES.join(", ")}.
+
+Length & count limits (hard schema bounds — keep well within targets):
+- profile.archetypes: 1–2 values; profile.rationale: 1–2 concise sentences (<= 400 chars, hard max 800).
+- selectedLenses: 4–7 unique IDs (>= 2 core, >= 1 dynamic, MUST include "risks-gaps-watchlist").
+- omittedLensesNote: group skipped lenses concisely in 2–4 sentences (<= 600 chars, hard max 1200) rather than enumerating every lens verbosely.
+- keyDebates: 2–4 items (topic <= 120 chars / max 300; consensusView <= 350 chars / max 600; hypothesisToTest <= 350 chars / max 600).
+- filingQueries: 1–4 short English keyword phrases (each <= 80 chars / max 160); transcriptTerms: 0–6 short terms (each <= 40 chars / max 80).
+- webQuestions: 4–6 items (question <= 260 chars / max 600; query <= 80 chars keyword phrase / max 200; maxAgeDays integer 30..365).
 Return {profile, selectedLenses, omittedLensesNote, keyDebates, filingQueries, transcriptTerms, webQuestions}.`;
 
 export const GUIDE_REVIEW_TASK = `Perform an adversarial buy-side hedge-fund PM & IB Red-Team review of the drafted business report against the supplied blueprint, selected lens playbooks, and cited evidence.
 Check:
-1. Zero fact/unit distortion: disclosed SEC figures, historical series, and external analyst estimates must remain strictly separated; never state external forecasts as disclosed company results; reject mechanical translation "十亿美元" or "十亿 USD".
+1. Zero fact/unit distortion: disclosed SEC figures, historical series, and external analyst estimates must remain strictly separated; never state external forecasts as disclosed company results; reject mechanical translation "十亿美元" or "十亿 USD". When latestFilingPeriodEnd is provided and newer than periodEnd, citing verified SEC filing tables from latestFilingPeriodEnd is valid provided every figure's exact fiscal period is labeled explicitly and company-level/non-GAAP proxies are clearly distinguished from segment GAAP figures.
 2. Stale/unverified external views: reject outdated (>120d) analyst price targets or consensus claims presented as post-earnings consensus, and reject any peer number not grounded in peerBenchmarks or supplied evidence.
 3. Dynamic sector fit & anti-boilerplate: verify the report truly confronts the decisive mechanisms for THIS business's profile (e.g., store UE/comp sales for retail, NIM/credit quality/capital for financials, cohort retention/pricing/gross margin for software, utilization/CapEx-D&A lag for heavy infra, clinical/LOE for biopharma) instead of generic PR capture or mismatched template filler.
 4. Causal rigor & quality penetration: verify the causalChain (if present) and sections form a coherent commercial cause-and-effect loop, top-line growth is tested against QoR/Value Stick/QoE, and undisclosed critical KPIs are explicitly logged as data gaps rather than guessed.
 5. Buy-side actionability: confirm "本季边际变化" highlights genuine quarterly deltas, "前瞻" addresses consensus vs. variant scenario triggers, watch items are falsifiable over 1–4 quarters, and <details> deep-dives keep static mechanics out of the top thesis.
-Synthesized forward-looking judgement clearly framed as analysis/outlook/scenario and grounded in cited SEC facts, transcripts, peerBenchmarks, or external research is encouraged—do NOT reject reasonable analytical synthesis as unsupported; DO reject invented figures, stale targets presented as current, mechanical 十亿美元 wording, AI clichés, broken evidence citations, or missing blueprint lenses without a gap explanation.
-For every rejection, quote the flawed phrase and cite the conflicting or missing evidence ID. Return {approved:boolean,issues:string[]}.`;
+Synthesized forward-looking judgement clearly framed as analysis/outlook/scenario and grounded in cited SEC facts, transcripts, peerBenchmarks, or external research is encouraged—do NOT reject reasonable analytical synthesis as unsupported.
+Strictly separate Blocking Defects (approved: false, list in issues) from Non-Blocking Advisories (approved: true, optionally note in advisories):
+- Blocking ONLY: fabricated or contradicted SEC/peer figures or order-of-magnitude math errors; external analyst estimates or guidance presented as historical SEC disclosures; stale (>120d) price targets presented as current post-earnings consensus; mechanical 十亿美元/十亿 USD wording or AI clichés; broken/mismatched evidence[].id citations; or completely missing core/closing blueprint lenses without an explicit gap note.
+- Non-blocking (MUST NOT set approved: false): stylistic wording tweaks, alternate ratio denominators (quarterly vs. annualized) when the exact formula and numerator/denominator are explicitly stated, declining to derive unstated standalone quarterly figures by subtracting cumulative tables when honestly marked as non-standalone, or suggesting additional secondary citations when a cited source already supports the claim.
+Monotonic Repair Rule: when previousIssues is provided (repairRound >= 1), check ONLY whether the blocking defects in previousIssues have been resolved and no NEW blocking factual/citation error was introduced. Never contradict previousIssues or introduce brand-new stylistic nitpicks on a repair round — if prior blocking defects are fixed, return approved: true.
+For every rejection, quote the flawed phrase and cite the conflicting or missing evidence ID. Return {approved:boolean,issues:string[],advisories?:string[]}.`;
 
 export const GUIDE_SYNTHESIS_TASK = `Synthesize all business segments (including each segment's dynamic businessProfile and causalChain), SEC fundamentals snapshot (dilutedEps, ordinaryShares, D&A, SBC, RPO), financial quality ratios (cfoToOperatingIncomePct, sbcToRevenuePct, capexToDaRatio), multi-quarter RPO/buybacks, earnings transcript outlook, memory items, and macro/industry context into an institutional buy-side thesis & forward judgement.
 Never write the mechanical translation "十亿美元"; use "亿美元" or "百万美元".
@@ -430,7 +466,7 @@ Prefer primary SEC evidence ("secmat-*", "figure-*", "peer-sec-*") and transcrip
 
 Execute the dynamic research blueprint and JIT-loaded analytical lenses faithfully:
 1. Top-level positioning, causal loop & dynamic KPIs:
-   - businessProfile: {archetypes, lifecycle, profileLabel} (where profileLabel is a short 6–18 Chinese char badge such as "成长期订阅软件" or "重资产算力基建").
+   - businessProfile: {archetypes, lifecycle, profileLabel} ONLY (copy archetypes from [${BUSINESS_ARCHETYPES.join(", ")}] and lifecycle from [${LIFECYCLE_STAGES.join(" | ")}] verbatim from blueprint.profile; close the businessProfile object brace right after profileLabel; put investmentRole and all other fields at top level; profileLabel is a short 6–18 Chinese char badge such as "成长期订阅软件" or "重资产算力基建").
    - investmentRole: short 2-6 Chinese character label defining portfolio role (e.g. 现金牛底座, 利润增量引擎, 期权型探索, 周期弹性资产).
    - momentumSignal: "accelerating" | "steady" | "decelerating" | "investing" (distinguish real trajectory honestly; avoid defaulting every segment to the same tone).
    - momentumLabel: short 3-6 Chinese character trajectory badge (e.g. 加速扩张, 温和降速, 高位投入期, 拐点未至).
@@ -439,11 +475,11 @@ Execute the dynamic research blueprint and JIT-loaded analytical lenses faithful
    - outlookHeadline: 1 crisp sentence (<= 55 Chinese chars) stating the variant view & core tension for investors.
    - summary: 2-3 sentences stating the core business essence, economic model, and primary valuation tension (cite sourceIds).
    - causalChain: 3-4 step cross-module causal loop ([{stage, text, sourceIds}]) wiring industry/competitive constraints -> pricing/cost or product choices -> retention/growth quality -> profit/cash flow outcome.
-   - customKpis (optional, up to 4): sector-native quantitative KPIs grounded in evidence (e.g., NRR, NIM, NPL ratio, CET1, comp-store sales, backlog, SBC/Rev, CFO/EBIT) with {label, value, tone?, sourceIds}.
+   - customKpis (optional, up to 4): sector-native quantitative KPIs grounded in evidence (e.g., NRR, NIM, NPL ratio, CET1, comp-store sales, backlog, SBC/Rev, CFO/EBIT) with {label, value, tone?: "up" | "down" | "neutral", sourceIds}.
 2. Dynamically assembled sections (4 to 8 sections matching your blueprint's selectedLenses; choose the best UI component kind for each section):
-   - Always include an early inflection/debate section (kind "what-changed", anchor "what-changed", Title "本季边际变化", tags: 向上拐点 / 向下承压 / 新变量 / 指引兑现) and an outlook/debate section (kind "outlook", tags: 管理层展望 / 市场共识（仅多机构一致预期可用；单一机构须标「单一机构观点」） / 预期差与情景 / 核心约束).
+   - Always include an early inflection/debate section (kind "what-changed", anchor "what-changed", Title "本季边际变化", tags: 向上拐点 / 向下承压 / 新变量 / 指引兑现) and an outlook/debate section (kind "outlook", tags: 管理层展望 / 市场共识 / 单一机构观点 / 预期差与情景 / 核心约束; use 市场共识 only for multi-broker consensus and 单一机构观点 for single-broker claims).
    - Include a kind "revenue" section (ONLY if revenueSeries has >= 2 comparable periods; items: []) to explain the multi-quarter trajectory across the 8-quarter curve.
-   - Include kind "comparison" when peerBenchmarks or competitive positioning is covered: pick 2-4 exact ids in peerIds (matching peerBenchmarks[].id) and provide 2-3 tabs comparing Bull Thesis, Bear Thesis, and Named Peer Positioning. Never fabricate peer numbers not present in peerBenchmarks or evidence.
+   - Include kind "comparison" when peerBenchmarks or competitive positioning is covered: pick 2-6 exact ids in peerIds (matching peerBenchmarks[].id) and provide 2-3 tabs comparing Bull Thesis, Bear Thesis, and Named Peer Positioning. Never fabricate peer numbers not present in peerBenchmarks or evidence.
    - Use decoupled pure-CSS components where they sharpen clarity:
      · "causal-steps": numbered causal/evolution timeline (items: [{label, tag?, metric?, text, sourceIds}]);
      · "driver-cards": atomic Volume x Price x Mix or KPI cards (items: [{label, tag?, metric?, text, sourceIds}]);
@@ -452,12 +488,22 @@ Execute the dynamic research blueprint and JIT-loaded analytical lenses faithful
      · "deep-dive": 2-4 expandable <details> items for unit economics, billing/contract accounting, QoE checks, or regulatory timelines.
    - Tag each section with its lensId from your blueprint (selectedLenses) and emphasis ("primary" | "standard" | "supporting").
 
+Field length & count limits (hard schema bounds — keep tags/labels crisp and well below limits):
+- businessProfile.profileLabel: target 6–18 Chinese chars (hard max 80).
+- investmentRole: target 2–8 Chinese chars (hard max 60); momentumLabel: target 3–8 Chinese chars (hard max 48); outlookLabel: target 3–10 Chinese chars (hard max 60).
+- outlookHeadline: target <= 60 Chinese chars (hard max 240).
+- causalChain: 2–6 steps (target 3–4); stage <= 16 Chinese chars (hard max 60), text <= 160 Chinese chars (hard max 500).
+- customKpis: up to 4 items; label <= 20 chars (hard max 64), value <= 28 chars (hard max 80), tone?: "up" | "down" | "neutral".
+- sections: 4–8 sections; peerIds: up to 6 exact IDs; items[].tag: short badge <= 16 Chinese chars (hard max 60); items[].metric: compact figure <= 24 chars (hard max 80).
+- webLocators[].quote: verbatim passage quote 10–200 chars (hard max 500).
+
 Rules:
+- Period & scope discipline: when latestFilingPeriodEnd is newer than periodEnd, explicitly label each figure's exact fiscal period; never subtract or combine company-level / non-GAAP figures with segment GAAP figures to infer segment margins, never interpolate missing historical segment margins, and explicitly tag company-level proxies as 「公司口径代理」.
 - Cite supplied evidence IDs verbatim from evidence[].id in every claim's sourceIds (never synthesize figure-* accession-date combinations). Drop unsupported claims.
 - Cross-verify using at least two external web sources ("w*") alongside primary SEC/transcript evidence when available.
 - Never extrapolate or fabricate figures or undisclosed unit metrics; put missing critical KPIs in risk-matrix (bucket "gap") or watch-list.
 - Never state an external analyst estimate as a company-disclosed figure.
-- For every external web source ("w*") cited, supply one verbatim quote (5-250 chars) copied from its passage in webLocators: [{id, quote}].
+- For every external web source ("w*") cited, supply one verbatim quote (10-200 chars, hard max 500) copied from its passage in webLocators: [{id, quote}].
 - Never mention JSON field names, internal IDs, or research workflow steps in reader-facing Chinese prose.
 Return {businessProfile, investmentRole, momentumSignal, momentumLabel, outlookSignal, outlookLabel, outlookHeadline, summary:{text,sourceIds}, causalChain, customKpis, sections:[{anchor,title,lensId?,emphasis?,kind,peerIds?,lead:{text,sourceIds},items:[{label,tag?,metric?,bucket?,text,sourceIds}]}], webLocators:[{id,quote}]}.`;
 
@@ -701,6 +747,7 @@ async function readResearch(
           async url => (await search.fetchContent({ url }, policy)).data,
         );
         const shortPaywallStub = Boolean(read && paywalled && read.record.excerpt.trim().length < MIN_PAYWALL_EXCERPT_CHARS);
+        const foreignScript = Boolean(read && !shortPaywallStub && isUnsupportedForeignScript(read.record.excerpt));
         toolCalls.push({
           name: "read_web_page",
           args: JSON.stringify({ lensId: item.lensId, angle: item.angle, url: item.hit.url }).slice(0, 4000),
@@ -708,12 +755,14 @@ async function readResearch(
             ? "skipped or unreadable"
             : shortPaywallStub
               ? `paywall stub dropped (${read.record.excerpt.trim().length} chars)`
-              : `[${read.record.id}] ${read.record.title} (${read.record.excerpt.length} chars)`,
+              : foreignScript
+                ? "unsupported foreign-script page dropped"
+                : `[${read.record.id}] ${read.record.title} (${read.record.excerpt.length} chars)`,
           durationMs: Math.max(0, Date.now() - tRead),
           startedAt: readStartIso,
           error: !read,
         });
-        if (!read || shortPaywallStub) continue;
+        if (!read || shortPaywallStub || foreignScript) continue;
         const r = read.record;
         if (sources.some(s => s.id === r.id)) continue;
         const trimmedPassage = r.excerpt.slice(0, 4_500);
@@ -850,9 +899,123 @@ export function editorialIssue(drawn: DrawnBusiness): string | null {
   return null;
 }
 
-function matchesPassage(passage: string, quote: string): boolean {
+function isEditDistanceOne(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1 || a === b) return false;
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      i++;
+      j++;
+      continue;
+    }
+    edits++;
+    if (edits > 1) return false;
+    if (a.length > b.length) i++;
+    else if (b.length > a.length) j++;
+    else { i++; j++; }
+  }
+  if (i < a.length || j < b.length) edits++;
+  return edits === 1;
+}
+
+/** Resolves exact figure period fallbacks, -dyn- prefix swaps, and unique 1-char transcription typos on long evidence IDs. */
+export function resolveEvidenceId(
+  id: string,
+  knownIds: ReadonlySet<string>,
+  figureByPeriod: ReadonlyMap<string, string>,
+): string {
+  if (knownIds.has(id)) return id;
+  const figMatch = id.match(/^figure-.+-(\d{4}-\d{2}-\d{2})$/);
+  if (figMatch && figureByPeriod.has(figMatch[1]!)) return figureByPeriod.get(figMatch[1]!)!;
+  const dynSwaps = [
+    id.replace(/^secmat-(md|tbl)-/, "secmat-dyn-$1-"),
+    id.replace(/^secmat-dyn-(md|tbl)-/, "secmat-$1-"),
+    id.replace(/^tr-(?!dyn-)/, "tr-dyn-"),
+    id.replace(/^tr-dyn-/, "tr-"),
+  ];
+  for (const candidate of dynSwaps) {
+    if (candidate !== id && knownIds.has(candidate)) return candidate;
+  }
+  if (id.length >= 14) {
+    let uniqueMatch: string | null = null;
+    for (const candidate of knownIds) {
+      if (!isEditDistanceOne(id, candidate)) continue;
+      if (uniqueMatch !== null) return id;
+      uniqueMatch = candidate;
+    }
+    if (uniqueMatch !== null) return uniqueMatch;
+  }
+  return id;
+}
+
+const ARCHETYPE_SET: ReadonlySet<string> = new Set(BUSINESS_ARCHETYPES);
+const LIFECYCLE_SET: ReadonlySet<string> = new Set(LIFECYCLE_STAGES);
+
+/** Recovers top-level draft shape if an LLM wraps `{draft}`, leaves fields nested inside `businessProfile`, or drifts from blueprint enum values. */
+export function normalizeDraftEnvelope(
+  raw: Record<string, unknown>,
+  fallbackProfile?: Pick<BusinessProfile, "archetypes" | "lifecycle">,
+): Record<string, unknown> {
+  let obj = raw;
+  if (!Array.isArray(obj.sections) && obj.draft && typeof obj.draft === "object" && !Array.isArray(obj.draft)) {
+    const inner = obj.draft as Record<string, unknown>;
+    if (Array.isArray(inner.sections)) {
+      obj = {
+        ...inner,
+        ...(obj.webLocators && !inner.webLocators ? { webLocators: obj.webLocators } : {}),
+      };
+    }
+  }
+  if (!Array.isArray(obj.sections) && obj.businessProfile && typeof obj.businessProfile === "object" && !Array.isArray(obj.businessProfile)) {
+    const bp = obj.businessProfile as Record<string, unknown>;
+    if (Array.isArray(bp.sections)) {
+      const { archetypes, lifecycle, profileLabel, ...lifted } = bp;
+      obj = {
+        ...obj,
+        ...lifted,
+        businessProfile: { archetypes, lifecycle, profileLabel },
+      };
+    }
+  }
+  if (obj.businessProfile && typeof obj.businessProfile === "object" && !Array.isArray(obj.businessProfile)) {
+    const bp = obj.businessProfile as Record<string, unknown>;
+    const validArchetypes: string[] = [];
+    if (Array.isArray(bp.archetypes)) {
+      for (const a of bp.archetypes) {
+        if (typeof a === "string" && ARCHETYPE_SET.has(a) && !validArchetypes.includes(a)) {
+          validArchetypes.push(a);
+          if (validArchetypes.length >= 2) break;
+        }
+      }
+    }
+    const archetypes = validArchetypes.length > 0
+      ? validArchetypes
+      : fallbackProfile ? [...fallbackProfile.archetypes] : bp.archetypes;
+    const lifecycle = typeof bp.lifecycle === "string" && LIFECYCLE_SET.has(bp.lifecycle)
+      ? bp.lifecycle
+      : fallbackProfile ? fallbackProfile.lifecycle : bp.lifecycle;
+    obj = {
+      ...obj,
+      businessProfile: {
+        ...bp,
+        archetypes,
+        lifecycle,
+      },
+    };
+  }
+  return obj;
+}
+
+export function matchesPassage(passage: string, quote: string): boolean {
   if (passage.includes(quote)) return true;
   const norm = (s: string) => s
+    .replace(/\\([\\`*_{}[\]()#+\-.!$~|&%:;,?/@=])/g, "$1")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&nbsp;/gi, " ")
     .replace(/[\u201C\u201D]/g, '"')
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u2013\u2014]/g, "-")
@@ -915,7 +1078,7 @@ async function prepareBusiness(
   const priorIssue = prior ? editorialIssue(prior.drawn) : null;
   if (!priorIssue && prior?.researchDigest === researchDigest) return { ...prior, checkedAt: now.getTime() };
 
-  const savedRepair = await repository.getCache<{ issues: string[]; draft?: Record<string, unknown>; researchDigest: string }>(key + ":repair");
+  const savedRepair = await repository.getCache<{ issues: string[]; draft?: Record<string, unknown>; researchDigest: string; repairRound?: number; fromReview?: boolean }>(key + ":repair");
   const repair = savedRepair && (!prior || Date.parse(savedRepair.fetchedAt) > prior.checkedAt) && savedRepair.payload.researchDigest === researchDigest
     ? savedRepair.payload
     : null;
@@ -923,12 +1086,16 @@ async function prepareBusiness(
 
   const jitPlaybooks = renderSelectedLensPlaybooks(blueprint.selectedLenses);
   const composeTask = `${GUIDE_WRITING_TASK}\n\n${jitPlaybooks}`;
+  const latestFilingPeriodEnd = archive.snapshots[0]?.filing.reportDate || null;
+  const newerFilingPeriod = latestFilingPeriodEnd && latestFilingPeriodEnd > facts.periodEnd ? { latestFilingPeriodEnd } : {};
 
   let raw: Record<string, unknown> = {};
+  let reviewRejected = false;
   try {
     const payload = {
       company: facts.company,
       periodEnd: facts.periodEnd,
+      ...newerFilingPeriod,
       currency: facts.currency,
       companyFinancials: facts.companyFinancials,
       macroIndustryContext: facts.macroIndustryContext,
@@ -964,7 +1131,7 @@ async function prepareBusiness(
           }
         : {}),
     };
-    raw = await model("compose", composeTask, payload);
+    raw = normalizeDraftEnvelope(await model("compose", composeTask, payload), blueprint.profile);
     const draft = guideDraft.parse(raw);
     const knownIds = new Set(research.evidence.map(e => e.id));
     const figureByPeriod = new Map<string, string>();
@@ -975,11 +1142,7 @@ async function prepareBusiness(
     const normalizeIds = (ids: string[]) => {
       const out: string[] = [];
       for (const id of ids) {
-        let resolved = id;
-        if (!knownIds.has(id)) {
-          const m = id.match(/^figure-.+-(\d{4}-\d{2}-\d{2})$/);
-          if (m && figureByPeriod.has(m[1]!)) resolved = figureByPeriod.get(m[1]!)!;
-        }
+        const resolved = resolveEvidenceId(id, knownIds, figureByPeriod);
         if (!out.includes(resolved)) out.push(resolved);
       }
       return out;
@@ -991,7 +1154,10 @@ async function prepareBusiness(
       s.lead.sourceIds = normalizeIds(s.lead.sourceIds);
       for (const item of s.items) item.sourceIds = normalizeIds(item.sourceIds);
     }
-    const locators = z.array(z.object({ id: z.string(), quote: z.string().trim().min(5).max(250) })).parse(raw.webLocators);
+    const locators = z
+      .array(z.object({ id: z.string(), quote: z.string().trim().min(5).max(500) }))
+      .parse(raw.webLocators)
+      .map(l => ({ ...l, id: resolveEvidenceId(l.id, knownIds, figureByPeriod) }));
 
     const hasWebEvidence = research.evidence.some(e => e.id.startsWith("w"));
     const allRefs = new Set([
@@ -1007,7 +1173,9 @@ async function prepareBusiness(
     const sourceEvidence = research.evidence.map(e => {
       if (!e.id.startsWith("w") || !allRefs.has(e.id)) return e;
       const quote = locators.find(l => l.id === e.id)?.quote;
-      if (!quote || !matchesPassage(e.passage, quote)) throw Error("Missing verbatim evidence locator: " + e.id);
+      if (!quote || !matchesPassage(e.passage, quote)) {
+        throw Error(`Missing verbatim evidence locator: ${e.id}. For every cited "w*" id, copy an exact 15-180 char substring verbatim from evidence[id].passage without translating or editing.`);
+      }
       return { ...e, locator: quote };
     });
 
@@ -1040,6 +1208,7 @@ async function prepareBusiness(
       {
         business: business.title,
         periodEnd: facts.periodEnd,
+        ...newerFilingPeriod,
         blueprint: {
           profile: blueprint.profile,
           selectedLenses: blueprint.selectedLenses,
@@ -1049,9 +1218,13 @@ async function prepareBusiness(
         peerBenchmarks: business.peerBenchmarks ?? [],
         evidence: reviewEvidence,
         draft,
+        ...(repair?.fromReview ? { repairRound: repair.repairRound ?? 1, previousIssues: repair.issues } : {}),
       },
     ));
-    if (!reviewed.approved) throw Error(reviewed.issues.join("; ") || "Evidence review rejected this business");
+    if (!reviewed.approved) {
+      reviewRejected = true;
+      throw Error(reviewed.issues.join("; ") || "Evidence review rejected this business");
+    }
     if (!env.BROWSER) throw Error("Business guide requires browser QA before publication");
     const qaStartMs = Date.now();
     try {
@@ -1137,7 +1310,7 @@ async function prepareBusiness(
     const issueMsg = msg.includes("Unknown evidence:")
       ? `${msg} | Valid evidence IDs: ${research.evidence.map(e => e.id).join(", ")}`
       : msg;
-    await repository.setCache(key + ":repair", { issues: [issueMsg.slice(0, 3000)], draft: raw, researchDigest }, now.toISOString());
+    await repository.setCache(key + ":repair", { issues: [issueMsg.slice(0, 3000)], draft: Array.isArray(raw.sections) ? raw : (repair?.draft ?? raw), researchDigest, repairRound: (repair?.repairRound ?? 0) + 1, fromReview: reviewRejected }, now.toISOString());
     throw error;
   }
 }

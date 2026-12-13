@@ -8,6 +8,13 @@ import {
   buildFallbackWebQueries,
   editorialIssue,
   effortForGuideStage,
+  GUIDE_BLUEPRINT_TASK,
+  GUIDE_REVIEW_TASK,
+  GUIDE_WRITING_TASK,
+  isUnsupportedForeignScript,
+  matchesPassage,
+  normalizeDraftEnvelope,
+  resolveEvidenceId,
   scoreWebCandidate,
   verifyDraftAgainstBlueprint,
 } from "./generate.ts";
@@ -568,4 +575,239 @@ test("selectGuideQuarter and explainerNodes tolerate a newer geographic-only qua
     branches: [{ flowNodeId: "seg-compute" }],
   } as unknown as Parameters<typeof selectGuideQuarter>[1];
   assert.equal(selectGuideQuarter(quarters, staleTree, explainer), null);
+});
+
+test("segmentBlueprintSchema and guideDraft support expanded caps and prompts explicitly guide length limits", () => {
+  const base = sampleBlueprint();
+  const detailedBlueprint = segmentBlueprintSchema.parse({
+    ...base,
+    profile: {
+      ...base.profile,
+      rationale: "Detailed public semiconductor segment analysis rationale ".repeat(8).trim(),
+    },
+    omittedLensesNote: "Omitted retail, financial, and pharma lenses while explaining why each non-selected dynamic lens adds low incremental signal for this quarter. ".repeat(4).trim(),
+  });
+  assert.ok(detailedBlueprint.omittedLensesNote.length > 300);
+  assert.ok(detailedBlueprint.profile.rationale.length > 320);
+
+  assert.throws(() =>
+    segmentBlueprintSchema.parse({
+      ...base,
+      omittedLensesNote: "x".repeat(1205),
+    }),
+  );
+
+  const blueprintPrompt = GUIDE_BLUEPRINT_TASK("2026-07-26");
+  assert.match(blueprintPrompt, /omittedLensesNote/);
+  assert.match(blueprintPrompt, /hard max 1200/);
+  assert.match(blueprintPrompt, /hard max 800/);
+  assert.match(GUIDE_WRITING_TASK, /outlookHeadline/);
+  assert.match(GUIDE_WRITING_TASK, /causalChain/);
+  assert.match(GUIDE_WRITING_TASK, /webLocators/);
+  assert.match(GUIDE_WRITING_TASK, /tone\?: "up" \| "down" \| "neutral"/);
+  assert.match(GUIDE_REVIEW_TASK, /previousIssues/);
+  assert.match(GUIDE_REVIEW_TASK, /advisories/);
+  assert.match(GUIDE_REVIEW_TASK, /Non-blocking/i);
+
+  const detailedDraft = guideDraft.parse({
+    businessProfile: {
+      archetypes: ["hardtech-mfg", "infra-capex"],
+      lifecycle: "scaling-inflection",
+      profileLabel: "算力基建与芯片系统龙头（扩展描述标签边界验证测试）",
+    },
+    investmentRole: "核心营收及增量利润绝对主导引擎",
+    momentumSignal: "accelerating",
+    momentumLabel: "产能爬坡加速扩张期",
+    outlookSignal: "positive",
+    outlookLabel: "高景气延续且盈利能见度较高",
+    outlookHeadline: "新一代算力架构放量与软件栈粘性共振，短期供给约束缓释正在兑现为增量收入与现金流高质量转化。",
+    summary: { text: "测试扩展后的文案长度上限。", sourceIds: ["secmat-1"] },
+    causalChain: [
+      {
+        stage: "需求与供应链传导机制",
+        text: "云厂商资本开支持续上修并提前锁定先进封装产能，推动系统级机柜出货占比抬升并拉动单瓦算力变现率。",
+        sourceIds: ["secmat-1"],
+      },
+      {
+        stage: "盈利质量与现金流兑现",
+        text: "规模效应摊薄研发与营运费用率，经营活动现金流对营业利润保持高比率转化，支撑扩产与股东回报并行。",
+        sourceIds: ["secmat-1"],
+      },
+    ],
+    customKpis: [
+      { label: "数据中心分部季度营业利润率", value: "66.4%（同比+2.1pp）", tone: "up", sourceIds: ["secmat-1"] },
+      { label: "增量营业利润率", value: "71.5%", tone: "positive", sourceIds: ["secmat-1"] },
+      { label: "供应与产能承诺", value: "3,900亿美元", tone: "warning", sourceIds: ["secmat-1"] },
+    ],
+    sections: [
+      {
+        anchor: "what-changed",
+        title: "本季边际变化",
+        kind: "what-changed",
+        lead: { text: "新架构放量。", sourceIds: ["secmat-1"] },
+        items: [
+          {
+            label: "指引兑现",
+            tag: "新一代架构爬坡超出此前指引中枢",
+            metric: "季度营收占比超85%且同比+62%",
+            text: "产能爬坡进展顺利。",
+            sourceIds: ["secmat-1"],
+          },
+        ],
+      },
+    ],
+  });
+  assert.ok(detailedDraft.outlookHeadline.length > 40);
+  assert.equal(detailedDraft.customKpis?.[1]?.tone, "up");
+  assert.equal(detailedDraft.customKpis?.[2]?.tone, "down");
+});
+
+test("matchesPassage ignores Markdown backslash escapes and HTML entities while keeping numbers strict", () => {
+  const passage = "The trailing PE ratio is 13.70 and the forward PE ratio is 8.83\\. Segment A &amp; B grew 24\\%.";
+  assert.equal(
+    matchesPassage(passage, "The trailing PE ratio is 13.70 and the forward PE ratio is 8.83."),
+    true,
+  );
+  assert.equal(matchesPassage(passage, "Segment A & B grew 24%."), true);
+  assert.equal(
+    matchesPassage(passage, "The trailing PE ratio is 13.70 and the forward PE ratio is 8.84."),
+    false,
+  );
+});
+
+test("normalizeDraftEnvelope lifts fields accidentally nested inside businessProfile", () => {
+  const nested = {
+    businessProfile: {
+      archetypes: ["hardtech-mfg", "infra-capex"],
+      lifecycle: "hypergrowth-investing",
+      profileLabel: "全栈AI算力平台",
+      investmentRole: "利润主引擎",
+      momentumSignal: "steady",
+      momentumLabel: "高增扩规模",
+      outlookSignal: "mixed",
+      outlookLabel: "量增而毛利承压",
+      outlookHeadline: "市场已定价部分增速回落。",
+      summary: { text: "测试嵌套修复。", sourceIds: ["secmat-1"] },
+      sections: [
+        {
+          anchor: "what-changed",
+          title: "本季边际变化",
+          kind: "what-changed",
+          lead: { text: "收入增长。", sourceIds: ["secmat-1"] },
+          items: [{ label: "变化", text: "增长延续。", sourceIds: ["secmat-1"] }],
+        },
+      ],
+      webLocators: [{ id: "w1", quote: "exact quote from web" }],
+    },
+  };
+  const unwrapped = normalizeDraftEnvelope(nested);
+  const parsed = guideDraft.parse(unwrapped);
+  assert.equal(parsed.businessProfile?.profileLabel, "全栈AI算力平台");
+  assert.equal(parsed.investmentRole, "利润主引擎");
+  assert.equal(parsed.sections.length, 1);
+  assert.ok(Array.isArray(unwrapped.webLocators));
+});
+
+test("resolveEvidenceId recovers unique 1-char typos on long IDs without guessing ambiguous or short IDs", () => {
+  const known = new Set([
+    "peer-sec-INTC-2026-09-26",
+    "peer-sec-TSM-2026-06-30",
+    "peer-sec-AAA-2026-09-26",
+    "peer-sec-AAB-2026-09-26",
+    "w2",
+  ]);
+  const figByPeriod = new Map([["2026-07-26", "figure-0001-2026-07-26"]]);
+
+  assert.equal(resolveEvidenceId("peer-sec-INT-2026-09-26", known, figByPeriod), "peer-sec-INTC-2026-09-26");
+  assert.equal(resolveEvidenceId("figure-9999-2026-07-26", known, figByPeriod), "figure-0001-2026-07-26");
+  assert.equal(resolveEvidenceId("w1", known, figByPeriod), "w1");
+  assert.equal(resolveEvidenceId("peer-sec-AAC-2026-09-26", known, figByPeriod), "peer-sec-AAC-2026-09-26");
+
+  const dynKnown = new Set([
+    "secmat-dyn-md-0000000001-26-000101-b01bae46db311891ea9b6c9d54bed",
+    "secmat-tbl-0000000001-26-000101-a123",
+    "tr-dyn-TEST-2026-07-26-seg",
+  ]);
+  assert.equal(
+    resolveEvidenceId("secmat-md-0000000001-26-000101-b01bae46db311891ea9b6c9d54bed", dynKnown, figByPeriod),
+    "secmat-dyn-md-0000000001-26-000101-b01bae46db311891ea9b6c9d54bed",
+  );
+  assert.equal(
+    resolveEvidenceId("secmat-dyn-tbl-0000000001-26-000101-a123", dynKnown, figByPeriod),
+    "secmat-tbl-0000000001-26-000101-a123",
+  );
+  assert.equal(
+    resolveEvidenceId("tr-TEST-2026-07-26-seg", dynKnown, figByPeriod),
+    "tr-dyn-TEST-2026-07-26-seg",
+  );
+});
+
+test("normalizeDraftEnvelope sanitizes and falls back invalid businessProfile enum values", () => {
+  const sanitized = normalizeDraftEnvelope({
+    businessProfile: {
+      archetypes: ["hardtech-mfg", "platform-ecosystem"],
+      lifecycle: "mature-reacceleration",
+      profileLabel: "成熟独显与AI PC期权",
+    },
+    investmentRole: "利润增量引擎",
+    momentumSignal: "accelerating",
+    momentumLabel: "加速扩张",
+    outlookSignal: "mixed",
+    outlookLabel: "量能待证",
+    outlookHeadline: "价格驱动加速但持久性仍待验证。",
+    summary: { text: "测试枚举回退。", sourceIds: ["secmat-1"] },
+    sections: [
+      {
+        anchor: "what-changed",
+        title: "本季边际变化",
+        kind: "what-changed",
+        lead: { text: "收入增长。", sourceIds: ["secmat-1"] },
+        items: [{ label: "变化", text: "增长延续。", sourceIds: ["secmat-1"] }],
+      },
+    ],
+  }, { archetypes: ["hardtech-mfg"], lifecycle: "scaling-inflection" });
+  const parsed = guideDraft.parse(sanitized);
+  assert.deepEqual(parsed.businessProfile?.archetypes, ["hardtech-mfg"]);
+  assert.equal(parsed.businessProfile?.lifecycle, "scaling-inflection");
+
+  const allInvalid = normalizeDraftEnvelope({
+    businessProfile: {
+      archetypes: ["bogus-archetype"],
+      lifecycle: "bogus-lifecycle",
+      profileLabel: "测试回退",
+    },
+    investmentRole: "利润增量引擎",
+    momentumSignal: "steady",
+    momentumLabel: "稳健扩张",
+    outlookSignal: "positive",
+    outlookLabel: "景气延续",
+    outlookHeadline: "需求稳健。",
+    summary: { text: "测试全非法回退。", sourceIds: ["secmat-1"] },
+    sections: [
+      {
+        anchor: "what-changed",
+        title: "本季边际变化",
+        kind: "what-changed",
+        lead: { text: "收入稳健。", sourceIds: ["secmat-1"] },
+        items: [{ label: "变化", text: "需求稳健。", sourceIds: ["secmat-1"] }],
+      },
+    ],
+  }, { archetypes: ["hardtech-mfg", "infra-capex"], lifecycle: "scaling-inflection" });
+  const parsedFallback = guideDraft.parse(allInvalid);
+  assert.deepEqual(parsedFallback.businessProfile?.archetypes, ["hardtech-mfg", "infra-capex"]);
+  assert.equal(parsedFallback.businessProfile?.lifecycle, "scaling-inflection");
+});
+
+test("isUnsupportedForeignScript flags Hindi Devanagari pages while allowing English/Chinese", () => {
+  const hindi = "यह लेख डेटा सेंटर और गेमिंग चिप बाजार में हालिया बदलावों और आपूर्ति श्रृंखला की चुनौतियों का विस्तृत विश्लेषण प्रस्तुत करता है।";
+  assert.equal(isUnsupportedForeignScript(hindi), true);
+  assert.equal(isUnsupportedForeignScript("Gaming GPU demand remains strong across desktop and laptop channels in 2026, with AI inference adoption accelerating."), false);
+  assert.equal(isUnsupportedForeignScript("2026 年消费级与数据中心显卡需求保持稳健增长，AI PC 推动中高端产品渗透率持续提升。"), false);
+});
+
+test("scoreWebCandidate penalizes localized non-English URLs below regular candidates", () => {
+  const base = 0.8;
+  assert.ok(scoreWebCandidate("https://example.com/hi/news/gpu-update", base) < scoreWebCandidate("https://example.com/news/gpu-update", base));
+  assert.ok(scoreWebCandidate("https://fr.reuters.com/article/tech", base) < scoreWebCandidate("https://www.reuters.com/technology/chips", base));
+  assert.equal(scoreWebCandidate("https://example.com/hi/news/gpu-update", base), base - 0.65);
 });

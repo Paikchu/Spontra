@@ -24,37 +24,57 @@ const section = z.object({
   emphasis: z.enum(["primary", "standard", "supporting"]).optional(),
   kind: z.enum(SECTION_KINDS),
   lead: statement,
-  peerIds: z.array(text).max(4).optional(),
+  peerIds: z.array(text).max(6).optional(),
   items: z.array(statement.extend({
     label: text,
-    tag: z.string().trim().min(1).max(24).optional(),
-    metric: z.string().trim().min(1).max(36).optional(),
+    tag: z.string().trim().min(1).max(60).optional(),
+    metric: z.string().trim().min(1).max(80).optional(),
     bucket: z.enum(["external", "internal", "gap"]).optional(),
   })),
 });
+
+const KPI_TONE_ALIASES: Record<string, "up" | "down" | "neutral"> = {
+  positive: "up",
+  bullish: "up",
+  good: "up",
+  negative: "down",
+  warning: "down",
+  cautious: "down",
+  bearish: "down",
+  risk: "down",
+  mixed: "neutral",
+  flat: "neutral",
+  info: "neutral",
+};
+
+function normalizeKpiTone(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw;
+  const v = raw.trim().toLowerCase();
+  return KPI_TONE_ALIASES[v] ?? v;
+}
 
 export const guideDraft = z.object({
   businessProfile: z.object({
     archetypes: z.array(z.enum(BUSINESS_ARCHETYPES)).min(1).max(2),
     lifecycle: z.enum(LIFECYCLE_STAGES),
-    profileLabel: text.max(40),
+    profileLabel: text.max(80),
   }).optional(),
-  investmentRole: text.max(30),
+  investmentRole: text.max(60),
   momentumSignal: z.enum(MOMENTUM_SIGNALS),
-  momentumLabel: text.max(24),
+  momentumLabel: text.max(48),
   outlookSignal: z.enum(OUTLOOK_SIGNALS),
-  outlookLabel: text.max(30),
-  outlookHeadline: text.max(140),
+  outlookLabel: text.max(60),
+  outlookHeadline: text.max(240),
   summary: statement,
   causalChain: z.array(z.object({
-    stage: text.max(24),
-    text: text.max(220),
+    stage: text.max(60),
+    text: text.max(500),
     sourceIds: z.array(text).min(1),
-  })).min(2).max(5).optional(),
+  })).min(2).max(6).optional(),
   customKpis: z.array(z.object({
-    label: text.max(28),
-    value: text.max(42),
-    tone: z.enum(["up", "down", "neutral"]).optional(),
+    label: text.max(64),
+    value: text.max(80),
+    tone: z.preprocess(normalizeKpiTone, z.enum(["up", "down", "neutral"])).optional(),
     sourceIds: z.array(text).min(1),
   })).max(4).optional(),
   sections: z.array(section).min(1),

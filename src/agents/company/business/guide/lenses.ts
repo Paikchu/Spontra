@@ -34,7 +34,7 @@ export const businessProfileSchema = z.object({
   archetypes: z.array(z.enum(BUSINESS_ARCHETYPES)).min(1).max(2),
   lifecycle: z.enum(LIFECYCLE_STAGES),
   disclosureDepth: z.enum(DISCLOSURE_DEPTHS),
-  rationale: z.string().trim().min(10).max(320),
+  rationale: z.string().trim().min(10).max(800),
 });
 
 export type BusinessProfile = z.infer<typeof businessProfileSchema>;
@@ -334,26 +334,26 @@ export const segmentBlueprintSchema = z.object({
       ids => ids.some(id => LENS_LIBRARY[id].tier === "dynamic"),
       "selectedLenses must include at least 1 dynamic lens",
     ),
-  omittedLensesNote: z.string().trim().min(5).max(300),
+  omittedLensesNote: z.string().trim().min(5).max(1200),
   keyDebates: z
     .array(
       z.object({
-        topic: z.string().trim().min(4).max(160),
-        consensusView: z.string().trim().min(4).max(240),
-        hypothesisToTest: z.string().trim().min(4).max(240),
+        topic: z.string().trim().min(4).max(300),
+        consensusView: z.string().trim().min(4).max(600),
+        hypothesisToTest: z.string().trim().min(4).max(600),
       }),
     )
     .min(2)
     .max(4),
-  filingQueries: z.array(z.string().trim().min(2).max(80)).min(1).max(4),
-  transcriptTerms: z.array(z.string().trim().min(2).max(40)).max(6).default([]),
+  filingQueries: z.array(z.string().trim().min(2).max(160)).min(1).max(4),
+  transcriptTerms: z.array(z.string().trim().min(2).max(80)).max(6).default([]),
   webQuestions: z
     .array(
       z.object({
         lensId: z.enum(LENS_IDS),
         angle: z.enum(BLUEPRINT_ANGLES),
-        question: z.string().trim().min(5).max(300),
-        query: z.string().trim().min(5).max(140),
+        question: z.string().trim().min(5).max(600),
+        query: z.string().trim().min(5).max(200),
         maxAgeDays: z.number().int().min(30).max(365).default(180),
         freshOnly: z.boolean().default(true),
       }),
