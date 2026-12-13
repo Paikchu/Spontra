@@ -2,6 +2,7 @@ import { effectiveProviderFor, modelFor, reasoningFor } from "../../../../ai/con
 import { treeLibrary } from "../tree/source.ts";
 import type { BusinessExplainerResponse } from "../explainer-contract.ts";
 import type { PublicBusinessFlow } from "../../../../foundation/financials/business-flow-contract.ts";
+import { isGeographicSegmentPartition } from "../tree/workflow.ts";
 import { readBusinessExplainer } from "../explainer-runtime.ts";
 import { issuerNames } from "../tree-runtime.ts";
 import { sha256 } from "../../../../lib/sha256.ts";
@@ -23,9 +24,13 @@ export const BUSINESS_EXPLAINER_VERSION = "business-explainer.sections.v5";
 export const businessExplainerCacheKey = (ticker: string) => `business-explainer:v1:${ticker}`;
 export type BusinessExplainerParams = { ticker: string; fingerprint: string };
 
-/** Every business the newest quarter discloses, in any non-geographic, non-customer partition. */
+/** Every business the newest operating quarter discloses, in any non-geographic, non-customer partition. */
 export function explainerNodes(flow: PublicBusinessFlow | null): ExplainerNode[] {
-  const quarter = [...flow?.quarters ?? []].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd))[0];
+  const sortedQuarters = [...flow?.quarters ?? []].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
+  const quarter =
+    sortedQuarters.find(
+      q => q.segments.length > 0 && !isGeographicSegmentPartition(q.segments),
+    ) ?? sortedQuarters[0];
   if (!quarter) return [];
   const nodes = new Map<string, ExplainerNode>();
   const add = (nodeId: string, name: string, parentId: string | null) => {

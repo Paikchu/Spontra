@@ -51,18 +51,34 @@ export const businessTreeCacheKey = (ticker: string) => `business-tree:v1:${tick
 export type BusinessTreeParams = { ticker: string; fingerprint: string };
 
 /** A region is where a business sells, not what it sells: breaking it into products would repeat the product lines once per region. */
-const REGION = /americas|europe|emea|asia|pacific|china|japan|international|domestic|united\s?states|north\s?america|latin\s?america|geograph|region/i;
+const REGION = /americas|europe|emea|asia|pacific|china|japan|taiwan|international|domestic|united\s?states|north\s?america|latin\s?america|geograph|region/i;
+const GEO_RESIDUAL = /^(?:filing-)?(?:all[-_\s]*)?other(?:\s+(?:countries|regions|geographies))?$|^rest\s+of\s+(?:the\s+)?world$|^row$/i;
+
+/** True when every segment in a partition is a geographic region (or a residual "Other" bucket alongside named regions). */
+export function isGeographicSegmentPartition(segments: readonly { id: string; name: string }[]): boolean {
+  if (!segments.length) return false;
+  let hasNamedRegion = false;
+  for (const segment of segments) {
+    const isRegion = REGION.test(`${segment.id} ${segment.name}`);
+    const isResidual = GEO_RESIDUAL.test(segment.id.trim()) || GEO_RESIDUAL.test(segment.name.trim());
+    if (!isRegion && !isResidual) return false;
+    if (isRegion) hasNamedRegion = true;
+  }
+  return hasNamedRegion;
+}
 
 /**
- * The businesses the map draws for the newest quarter: its top-level segments with the children the statement discloses
+ * The businesses the map draws for the newest operating quarter: its top-level segments with the children the statement discloses
  * under them. Regions are left out only when every segment at that level is one (a company organised purely by geography
  * sells the same lines everywhere); a company mixing regional and product segments (AMZN: North America, International,
  * AWS) has each broken down. Statements drawn as a bank or an insurer are not broken down here.
  */
 export function treeBusinesses(flow: PublicBusinessFlow | null): { periodEnd: string; businesses: TreeBusiness[] } | null {
-  const quarter = [...flow?.quarters ?? []].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd))[0];
+  const sortedQuarters = [...flow?.quarters ?? []].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
+  const quarter =
+    sortedQuarters.find(q => q.segments.length > 0 && !isGeographicSegmentPartition(q.segments)) ?? sortedQuarters[0];
   if (!quarter || quarter.incomeModel === "financial" || quarter.incomeModel === "insurance") return null;
-  const notAllRegions = <T extends { id: string; name: string }>(list: T[]) => list.every(s => REGION.test(`${s.id} ${s.name}`)) ? [] : list;
+  const notAllRegions = <T extends { id: string; name: string }>(list: T[]) => isGeographicSegmentPartition(list) ? [] : list;
   const businesses = notAllRegions(quarter.segments)
     .map(s => ({ flowNodeId: s.id, name: s.name, children: notAllRegions(s.children ?? []).map(c => ({ flowNodeId: c.id, name: c.name })) }));
   return businesses.length ? { periodEnd: quarter.periodEnd, businesses: businesses.slice(0, 8) } : null;

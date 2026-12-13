@@ -171,6 +171,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
     { task: "memory", when: e => e.detail?.feature === "filings" },
     { task: "explainer", when: e => e.detail?.feature === "tree" },
     { task: "tree", when: e => e.detail?.feature === "tree" },
+    { task: "business-guide", when: e => e.detail?.feature === "tree" },
     { task: "valuation", when: e => e.detail?.feature === "valuation" },
   ],
 };
