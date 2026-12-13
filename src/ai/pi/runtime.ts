@@ -897,10 +897,16 @@ export class PiRuntime {
       const usage = await (await this.harness.pi())
         .snapshot(UsageDoc, latest.conversation_id as never, BACKGROUND_CONTEXT)
         .catch(() => null);
-      const spent = Object.values(usage?.models ?? {}).reduce(
+      const sdkSpent = Object.values(usage?.models ?? {}).reduce(
         (sum, u) => sum + Number(u.input ?? 0) + Number(u.cacheWrite ?? 0) + Number(u.output ?? 0),
         0,
       );
+
+      // The provider may have completed before UsageDoc becomes visible to the afterRun hook.
+      const billed = latest.session_id ? this.db().exec<{n:number|null}>(
+        "SELECT SUM(input-cached+output) n FROM pi_request_meter WHERE operation_id=?", latest.operation_id,
+      ).toArray()[0]?.n : null;
+      const spent = Math.max(sdkSpent,billed ?? 0);
 
       const toolsSpec: TraceToolSpec[] = this.installedTools.map((t) => ({
         name: t.name,

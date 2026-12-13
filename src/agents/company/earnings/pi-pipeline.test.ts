@@ -584,3 +584,13 @@ test("focused facts retain period, scale, identifiers and a continuation cursor"
   assert.equal(lookupFacts([snapshot],{query:"revenue",months:9}).total,0);
   assert.equal(lookupFacts(Array(9).fill(snapshot),{query:"Revenue"}).nextOffset,12);
 });
+
+test("do not compare growth on different bases or accept a ratio with missing operands", async () => {
+  const {mixedGrowthComparison,computationProvenanceIssues}=await import("./pi-pipeline.ts");
+  assert.equal(mixedGrowthComparison("Sales grew 10% sequentially against cost growth of 18% year over year."),true);
+  assert.equal(mixedGrowthComparison("Sales grew 10% sequentially and 18% year over year."),false);
+  const ctx=setupCtx();
+  const rec={id:"ratio",label:"Profit margin",unit:"percent",codeSnippet:"round(profit / revenue * 100, 2)",inputs:[{ref:"f_rev"}],value:25};
+  assert.match(computationProvenanceIssues(rec,ctx.sourceProvenance).join(" "),/distinct original reference/);
+  assert.deepEqual(computationProvenanceIssues({...rec,inputs:[{ref:"f_opinc"},{ref:"f_rev"}]},ctx.sourceProvenance),[]);
+});
