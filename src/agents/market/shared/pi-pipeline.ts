@@ -517,6 +517,7 @@ export function createPublicResearchPiLoader(strategies: MarketResearchStrategie
       workspaceFiles,
       enableExec: true,
       hostState: { web: webState },
+      maxTokens: run.maxTokens,
       strictBudget: true,
       ledger: { kind: "public-research", runId: run.runId },
       reserve: async () => {

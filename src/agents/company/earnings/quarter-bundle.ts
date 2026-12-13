@@ -1,3 +1,4 @@
+import { sha256 } from "../../../lib/sha256.ts";
 import type { FilingReportBundleMeta, FilingReportSourceRef, ReportTopicKind } from "./filings-contract.ts";
 import type { MaterialRef, MaterialSnapshot } from "../../../foundation/filing-material/contract.ts";
 import { listFilingMaterials, readMaterialSnapshot } from "../../../foundation/filing-material/index.ts";
@@ -79,6 +80,7 @@ export function mergeTopicSources(
       byKey.set(key, src);
       return;
     }
+    const changed = src.contentHash && src.contentHash !== prev.contentHash;
     byKey.set(key, {
       ...prev,
       ...src,
@@ -86,8 +88,8 @@ export function mergeTopicSources(
       edgarUrl: src.edgarUrl ?? prev.edgarUrl,
       url: src.url ?? prev.url,
       title: src.title ?? prev.title,
-      incorporatedInVersion: prev.incorporatedInVersion ?? src.incorporatedInVersion ?? null,
-      checkedAt: prev.checkedAt ?? src.checkedAt ?? null,
+      incorporatedInVersion: changed ? null : prev.incorporatedInVersion ?? src.incorporatedInVersion ?? null,
+      checkedAt: changed ? null : prev.checkedAt ?? src.checkedAt ?? null,
     });
   };
   for (const s of existingSources) add(s);
@@ -406,7 +408,8 @@ export async function buildEventTopicBundle(
 ): Promise<TopicBundleSpec> {
   const db = env.DB!;
   const existing = await readExistingTopicRecord(db, input.ticker, input.topicId, input.periodEnd ?? null);
-  const incomingRefs: FilingReportSourceRef[] = input.incomingSources.map(s => ({
+  const incomingRefs: FilingReportSourceRef[] = await Promise.all(input.incomingSources.map(async s => ({
+    ...(s.text ? {contentHash: await sha256(s.text)} : {}),
     sourceId: s.sourceId,
     ...(s.material ? { accessionNumber: s.material.accession } : {}),
     form: s.form,
@@ -415,7 +418,7 @@ export async function buildEventTopicBundle(
     title: s.title ?? null,
     ...(s.edgarUrl ? { edgarUrl: s.edgarUrl } : {}),
     ...(s.url ? { url: s.url } : {}),
-  }));
+  })));
   const sources = mergeTopicSources(existing?.sources ?? [], incomingRefs);
   const published = await findPublishedTopicArtifact(db, input.ticker, [
     input.topicId,

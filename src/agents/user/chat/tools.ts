@@ -89,6 +89,7 @@ function trimJsonResult(value: unknown, maxChars = 14_000): string {
 
 const getPortfolioArgs = z.object({
   forceRefresh: z.boolean().optional(),
+  positionOffset: z.number().int().min(0).default(0),
   includeOrdersAndTransactions: z.boolean().optional(),
 });
 
@@ -197,6 +198,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
         type: "object",
         properties: {
           forceRefresh: { type: "boolean", description: "Force refresh from SnapTrade if needed (default false)." },
+          positionOffset: { type: "integer", minimum: 0, description: "Use nextPositionOffset to read the next page of positions." },
           includeOrdersAndTransactions: { type: "boolean", description: "Include recent orders and transactions." },
         },
         additionalProperties: false,
@@ -246,7 +248,11 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
 
         const guardrails = ctx.readGuardrails();
         const evaluations = evaluateRiskGuardrails(dashboard.snapshot, guardrails);
-        return trimJsonResult({
+        const offset = args.positionOffset;
+        const total = dashboard.snapshot?.positions.length ?? 0;
+        const result = {
+          positionsTotal: total,
+          nextPositionOffset: offset + 12 < total ? offset + 12 : null,
           configured: dashboard.configured,
           retrievedAt: dashboard.retrievedAt,
           baseCurrency: dashboard.baseCurrency,
@@ -271,7 +277,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
                 exposure: dashboard.snapshot.exposure,
                 margin: dashboard.snapshot.margin,
                 stressTests: dashboard.snapshot.stressTests,
-                positions: dashboard.snapshot.positions.slice(0, 35).map((p) => ({
+                positions: dashboard.snapshot.positions.slice(offset, offset + 12).map((p) => ({
                   positionId: p.positionId,
                   brokerageName: p.brokerageName,
                   ticker: p.ticker,
@@ -312,7 +318,13 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
                 transactions: dashboard.transactions.slice(0, 20),
               }
             : {}),
-        });
+        };
+        const page = result.snapshot?.positions;
+        while (page && page.length > 1 && JSON.stringify(result).length > 14_000) {
+          page.pop();
+          result.nextPositionOffset = offset + page.length;
+        }
+        return JSON.stringify(result);
       },
     ),
 

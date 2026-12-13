@@ -940,7 +940,7 @@ export function buildFilingWorkspaceFiles(deps: {
   for (const ext of deps.externalSources ?? []) {
     if (typeof ext.text !== "string") continue;
     const safeId = ext.sourceId.replace(/[^A-Za-z0-9._-]/g, "_");
-    files.push({ path: `/workspace/in/sources/${safeId}.md`, content: ext.text.slice(0, 120_000), readOnly: true });
+    files.push({ path: `/workspace/in/sources/${safeId}.md`, content: ext.text, readOnly: true });
     if (!sourceProvenance[ext.sourceId]) {
       sourceProvenance[ext.sourceId] = {
         origin: "source",
@@ -1362,7 +1362,7 @@ async function publishFilingDoc(opts: {
     material: snapshot.ref,
     ...(periodic ? { periodic } : {}),
     web: webRecord,
-    read: [],
+    read: Object.keys(composer.sources),
     ...(opts.copy ? { copy: opts.copy } : {}),
   };
 
@@ -1427,7 +1427,7 @@ async function publishFilingDoc(opts: {
 
   const memory =
     spec.profile === "periodic"
-      ? await filingMemoryStatements(env, { filing: spec.filing, summary, sessionId: spec.sessionId, readSectionIds: [], material: snapshot })
+      ? await filingMemoryStatements(env, { filing: spec.filing, summary, sessionId: spec.sessionId, readSectionIds: Object.keys(composer.sources), material: snapshot })
       : [];
   const dependencies = await companyResearchDependencyStatements(env, {
     ticker: spec.ticker,
@@ -1449,11 +1449,11 @@ async function publishFilingDoc(opts: {
           overallSignal: periodic?.reportCard?.overallSignal ?? null,
           highlights: periodic?.reportCard?.highlights ?? [],
           reportText,
-          sources: spec.quarterBundle.meta.sources.map((s) => ({
-            ...s,
-            checkedAt: s.checkedAt ?? now,
-            incorporatedInVersion: s.incorporatedInVersion ?? saved.version,
-          })),
+          sources: spec.quarterBundle.meta.sources.map(s => {
+            const id = s.sourceId ?? s.accessionNumber ?? "";
+            if (s.accessionNumber !== accession && !Object.hasOwn(composer.sources,id)) return s;
+            return {...s, checkedAt: now, incorporatedInVersion: s.incorporatedInVersion ?? saved.version};
+          }),
         },
         now,
       )
@@ -1584,6 +1584,20 @@ async function archiveTrace(
         label: `财报分析单代理 (${spec.profile} · Pi · ${mode})`,
       }
     : undefined;
+  const tools = sessionTrace.steps.flatMap(step => step.tools);
+  const reads = tools.filter(tool => !tool.error && tool.name === "read");
+  const metrics = {
+    reviewRounds: tools.filter(t => t.name === "exec" && /\bverify\s*\(/.test(t.args)).length,
+    renderRounds: tools.filter(t => t.name === "exec" && /\bpreview\s*\(/.test(t.args)).length,
+    sectionsRead: new Set(reads.map(t => { try {return JSON.parse(t.args).path;} catch {return null;} }).filter(Boolean)).size,
+    charsRead: reads.reduce((sum,t) => sum+t.observation.length,0),
+  };
+  const counts: Record<string,number> = {};
+  for (const t of tools) counts[t.name] = (counts[t.name] ?? 0)+1;
+  const compactions = sessionTrace.steps.reduce((sum,s) => sum+(s.compactions?.length ?? 0),0);
+  await env.DB.prepare("UPDATE filing_run_summary SET started_at=?,turns=?,tools=?,review_rounds=?,render_rounds=?,sections_read=?,chars_read=?,compactions=? WHERE run_id=?")
+    .bind(sessionTrace.steps[0]?.startedAt ?? sessionTrace.startedAt,sessionTrace.turns,JSON.stringify(counts),metrics.reviewRounds,metrics.renderRounds,metrics.sectionsRead,metrics.charsRead,compactions,spec.sessionId)
+    .run().catch(() => undefined);
   const doc = buildArticleTrace({
     traceId: spec.sessionId,
     runId: spec.sessionId,
@@ -1600,10 +1614,7 @@ async function archiveTrace(
     effort: sessionTrace.effort,
     startedAt: sessionTrace.startedAt,
     endedAt: sessionTrace.endedAt,
-    reviewRounds: 0,
-    renderRounds: 0,
-    sectionsRead: 0,
-    charsRead: 0,
+    ...metrics,
     blocks,
     degraded: [],
     promptFidelity: "captured",

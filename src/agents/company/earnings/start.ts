@@ -69,7 +69,11 @@ export function filingOpening(
       },
     } : {}),
     ...(flow ? { releasePeriod: flow.releasePeriod } : {}),
-    ...(expectations ? { expectations } : {}),
+    ...(expectations ? { expectations: {
+      path: "/workspace/in/expectations.json", asOf: expectations.asOf,
+      prior: expectations.comparison?.accession, guidanceCount: expectations.guidance.length,
+      pending: expectations.memory.items.slice(0, 4).map(item => item.nextTest || item.topicKey),
+    } } : {}),
     ...(hasOp ? {
       operatorDirectives: {
         ...(operatorContext?.guidance?.trim() ? { guidance: operatorContext.guidance.trim() } : {}),
@@ -643,7 +647,8 @@ export async function startPendingTranscriptEvolutions(
       continue;
     }
     const sourceId = `transcript:${call.id}`;
-    const alreadyChecked = topic.sources.some(s => (s.sourceId === sourceId || s.accessionNumber === sourceId) && (s.incorporatedInVersion != null || Boolean(s.checkedAt)));
+    const contentHash = await sha256(call.content);
+    const alreadyChecked = topic.sources.some(s => (s.sourceId === sourceId || s.accessionNumber === sourceId) && s.contentHash === contentHash && (s.incorporatedInVersion != null || Boolean(s.checkedAt)));
     if (alreadyChecked && !options.force) {
       skipped.push({ transcriptId: call.id, reason: "already_incorporated" });
       continue;

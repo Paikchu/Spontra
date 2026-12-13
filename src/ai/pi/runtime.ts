@@ -68,6 +68,7 @@ export type PiAgentSpec<TResult = unknown> = {
   effort: string;
   maxTurns: number;
   wallMs: number;
+  maxTokens?: number;
   systemPrompt: string;
   workspaceFiles: WorkspaceFile[];
   enableExec?: boolean;
@@ -306,6 +307,7 @@ export class PiRuntime {
       }
       sql.exec("CREATE TABLE IF NOT EXISTS pi_trace_queue (seq INTEGER PRIMARY KEY AUTOINCREMENT, turn TEXT NOT NULL)");
       sql.exec("CREATE TABLE IF NOT EXISTS pi_host_state (operation_id TEXT, section TEXT, item TEXT, payload TEXT, PRIMARY KEY(operation_id,section,item))");
+      sql.exec("CREATE TABLE IF NOT EXISTS pi_request_meter (id INTEGER PRIMARY KEY, operation_id TEXT, attempt TEXT, at INTEGER, reserved INTEGER, input INTEGER, cached INTEGER, output INTEGER, reason TEXT)");
       this.tablesReady = true;
     }
     return sql;
@@ -388,11 +390,10 @@ export class PiRuntime {
               return undefined;
             }
             const loaded = await this.ensureLoaded(row);
-            const turnCount = req.messages.filter((m) => m.role === "assistant").length + 1;
             const outDigest = await computeWorkspaceOutDigest(this.workspace.fs);
             const gs = this.loadGuardrailState(row);
-            const progress = evaluateTurnProgress(gs, outDigest, turnCount);
             const monotonicTurn = recordModelRequest(gs);
+            const progress = evaluateTurnProgress(gs, outDigest, monotonicTurn);
             this.saveGuardrailState(row.operation_id, gs);
             if (progress.earlyExit) {
               this.db().exec("UPDATE pi_runtime_runs SET capped = 1 WHERE operation_id = ?", row.operation_id);
@@ -407,6 +408,10 @@ export class PiRuntime {
                 await this.harness.sessions.get(row.session_id).abort(this.activeOpIdOf(row)).catch(() => undefined);
                 return undefined;
               }
+            }
+            const remaining = row.max_turns - monotonicTurn;
+            if (remaining === 8 || remaining === 4) {
+              progress.steerMessage = "Only "+remaining+" turns remain. Stop exploration, verify and finish now. State unresolved gaps explicitly.";
             }
             if (progress.steerMessage) {
               return {
@@ -520,15 +525,32 @@ export class PiRuntime {
     this.piRegistry = piModels(this.env, ids, endpoints, providers);
     installProviderRequestGate(this.piRegistry, async (providerSession) => {
       const convId = providerSession ? this.providerSessions.get(providerSession) : undefined;
-      const row = convId ? this.rowByConversation(convId) : undefined;
-      if (!row || !row.strict_budget) return null;
-      const loaded = await this.ensureLoaded(row);
-      if (!loaded?.reserve) return null;
-      return async () => {
-        if (row.capped || this.options.isStopped?.() || !(await loaded.reserve!(Date.now()))) {
-          this.db().exec("UPDATE pi_runtime_runs SET capped = 1 WHERE operation_id = ?", row.operation_id);
-          throw new Error("Strict provider request budget exhausted");
-        }
+      const active = convId ? [this.rowByConversation(convId)] :
+        this.db().exec<RunRow>("SELECT * FROM pi_runtime_runs WHERE status='running' LIMIT 2").toArray();
+      const row = active.length === 1 ? active[0] : undefined;
+      if (!row || row.status !== "running") throw new Error("Cannot attribute provider request");
+      const spec = await this.ensureLoaded(row);
+      if (!spec) throw new Error("Missing agent specification");
+      return async (estimate) => {
+        const op = row.operation_id;
+        const cap = () => {
+          this.db().exec("UPDATE pi_runtime_runs SET capped = 1 WHERE operation_id = ?", op);
+          throw new Error("Provider request budget exhausted");
+        };
+        if (row.capped || this.options.isStopped?.() || Date.now() - row.started_at > row.wall_ms) return cap();
+        if (row.strict_budget && !(await spec.reserve?.(Date.now()))) return cap();
+        const id = this.db().exec<{id:number}>(
+          "INSERT INTO pi_request_meter(operation_id,attempt,at,reserved) SELECT ?,?,?,? WHERE (SELECT COALESCE(SUM(COALESCE(input+output,reserved)),0) FROM pi_request_meter WHERE operation_id=?)+?<=? RETURNING id",
+          op, this.activeOpIdOf(row), Date.now(), estimate, op, estimate, spec.maxTokens ?? 16_000_000,
+        ).toArray()[0]?.id;
+        if (!id) return cap();
+        return (message) => {
+          const u = message.usage;
+          const input = (u?.input ?? 0)+(u?.cacheRead ?? 0)+(u?.cacheWrite ?? 0);
+          const output = u?.output ?? 0;
+          this.db().exec("UPDATE pi_request_meter SET input=?,cached=?,output=?,reason=? WHERE id=?",
+            input+output ? input : null, u?.cacheRead ?? 0, input+output ? output : null, message.stopReason, id);
+        };
       };
     });
   }
@@ -845,10 +867,15 @@ export class PiRuntime {
 
   private async readAllEntries(sessionId: string): Promise<EntryRecord[]> {
     const session = this.harness.sessions.get(sessionId);
-    const active = await session.messages().catch(() => []);
-    if (active.length) return active;
-    const page = await session.entries({ order: "ascending" }, 500).catch(() => null);
-    return page?.items ? [...page.items] : [];
+    const conv = await this.harness.conversation(session.id);
+    const entries: EntryRecord[] = [];
+    let cursor;
+    do {
+      const page = await conv.entries({ order: "ascending" }, 100, cursor, BACKGROUND_CONTEXT);
+      entries.push(...page.items);
+      cursor = page.next;
+    } while (cursor);
+    return entries;
   }
 
   private async finalizeRun(row: RunRow, status: "done" | "unanswered", reason?: string): Promise<void> {
@@ -899,6 +926,7 @@ export class PiRuntime {
             systemPrompt: loaded.systemPrompt,
             maxTurns: loaded.maxTurns,
             wallMs: loaded.wallMs,
+            maxTokens: loaded.maxTokens ?? 16_000_000,
             strictBudget: loaded.strictBudget,
             tools: toolsSpec,
           })
@@ -1079,7 +1107,8 @@ export class PiRuntime {
         }
       }
     }
-    return { source: "pi.usage", includesCompaction: true, status: sessions.some((s) => !s.usage) ? "partial" : "available", tokens, sessions };
+    const requests = this.db().exec("SELECT id,operation_id,attempt,at,reserved,input,cached,output,reason FROM pi_request_meter ORDER BY id").toArray();
+    return { requests, source: "pi.usage", includesCompaction: true, status: sessions.some((s) => !s.usage) ? "partial" : "available", tokens, sessions };
   }
 
   /** Synchronous SQL-only ended-session export for admin & checkpoint inspection; never opens PiHarness. */

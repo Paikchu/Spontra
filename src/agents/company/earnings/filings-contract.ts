@@ -58,6 +58,7 @@ export type FilingReportSourceRef = {
   /** Which Artifact version first incorporated or verified this source. */
   incorporatedInVersion?: number | null;
   checkedAt?: string | null;
+  contentHash?: string;
 };
 
 export type FilingReportBundleMeta = {
