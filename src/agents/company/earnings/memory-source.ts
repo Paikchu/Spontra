@@ -29,7 +29,8 @@ export async function filingMemoryStatements(env: { DB?: D1Database; SEC_FILINGS
   const db = env.DB!;
   const { filing, summary, sessionId } = input;
   const read = new Set(input.readSectionIds.map(materialBlockId));
-  const evidence = input.material.blocks.filter(b => read.has(b.id) || input.material.facts.some(f => read.has(f.factId) && f.passageId === b.id))
+  const passages = new Set(input.material.facts.filter(f => read.has(f.factId)).map(f => f.passageId));
+  const evidence = input.material.blocks.filter(b => read.has(b.id) || passages.has(b.id))
     .map(b => ({ id: b.id, path: b.path.join(" › ") || b.title }));
   // Memory items must cite evidence; a report written without reading any section has nothing to cite.
   if (!evidence.length || !/^\d{4}-\d{2}-\d{2}$/.test(filing.reportDate)) return [];

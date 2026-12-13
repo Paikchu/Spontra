@@ -28,7 +28,7 @@ import { aiUsageFromMetrics, recordAiUsage } from "../runs/usage.ts";
 import { listEndpoints } from "./endpoints.ts";
 import { installPiModels, PI_PROVIDER, piModels, piThinkingLevel } from "./model.ts";
 import { listStoredProviders } from "../providers/index.ts";
-import { installProviderRequestGate } from "./request-budget.ts";
+import { installProviderRequestGate, reserveRequest, initializeRequestMeter } from "./request-budget.ts";
 import {
   computeWorkspaceOutDigest,
   DEFAULT_GUARDRAIL_CONFIG,
@@ -307,7 +307,7 @@ export class PiRuntime {
       }
       sql.exec("CREATE TABLE IF NOT EXISTS pi_trace_queue (seq INTEGER PRIMARY KEY AUTOINCREMENT, turn TEXT NOT NULL)");
       sql.exec("CREATE TABLE IF NOT EXISTS pi_host_state (operation_id TEXT, section TEXT, item TEXT, payload TEXT, PRIMARY KEY(operation_id,section,item))");
-      sql.exec("CREATE TABLE IF NOT EXISTS pi_request_meter (id INTEGER PRIMARY KEY, operation_id TEXT, attempt TEXT, at INTEGER, reserved INTEGER, input INTEGER, cached INTEGER, output INTEGER, reason TEXT)");
+      initializeRequestMeter(sql);
       this.tablesReady = true;
     }
     return sql;
@@ -539,18 +539,9 @@ export class PiRuntime {
         };
         if (row.capped || this.options.isStopped?.() || Date.now() - row.started_at > row.wall_ms) return cap();
         if (row.strict_budget && !(await spec.reserve?.(Date.now()))) return cap();
-        const id = this.db().exec<{id:number}>(
-          "INSERT INTO pi_request_meter(operation_id,attempt,at,reserved) SELECT ?,?,?,? WHERE (SELECT COALESCE(SUM(COALESCE(input+output,reserved)),0) FROM pi_request_meter WHERE operation_id=?)+?<=? RETURNING id",
-          op, this.activeOpIdOf(row), Date.now(), estimate, op, estimate, spec.maxTokens ?? 16_000_000,
-        ).toArray()[0]?.id;
-        if (!id) return cap();
-        return (message) => {
-          const u = message.usage;
-          const input = (u?.input ?? 0)+(u?.cacheRead ?? 0)+(u?.cacheWrite ?? 0);
-          const output = u?.output ?? 0;
-          this.db().exec("UPDATE pi_request_meter SET input=?,cached=?,output=?,reason=? WHERE id=?",
-            input+output ? input : null, u?.cacheRead ?? 0, input+output ? output : null, message.stopReason, id);
-        };
+        const settle = reserveRequest(this.db(),op,this.activeOpIdOf(row),estimate,spec.maxTokens ?? 16_000_000);
+        if (!settle) return cap();
+        return settle;
       };
     });
   }
@@ -728,7 +719,7 @@ export class PiRuntime {
     }
 
     const session = this.harness.sessions.get(row.session_id);
-    if (await session.busy().catch(() => false)) {
+    if (await session.busy().catch(() => true)) {
       return {
         ok: false,
         code: "already_running",

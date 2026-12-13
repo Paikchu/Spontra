@@ -417,7 +417,7 @@ export async function treePiLoader(spec: TreeSpec, env: AnalysisEnv): Promise<Pi
         webState,
       ),
       spontra: {
-        verify: async () => verifyTreeDeliverables(workspace, spec),
+        verify: async () => { const {ok,errors} = await verifyTreeDeliverables(workspace,spec); return {ok,errors}; },
       },
     }),
     validateBeforeFinish: async (workspace) => {

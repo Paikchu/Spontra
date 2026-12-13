@@ -1242,13 +1242,24 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv): Promis
       };
     },
     finalize: async ({ workspace, status, reason, sessionTrace }) => {
-      const canSalvageVerified = status === "done" && !["model_error", "aborted", "turn_limit"].includes(reason ?? "");
-      const verified = canSalvageVerified
+      const finished = status === "done" && !["model_error", "aborted", "turn_limit"].includes(reason ?? "");
+      const verified = finished
         ? await verifyFilingDeliverables(workspace, verifyCtx)
         : { ok: false, errors: [`Session did not finish (${reason ?? status})`], warnings: [] };
       const assembled = verified.assembled;
       const webRecord = Object.fromEntries(Object.values(webState.fetched).map((p) => [p.id, p.text]));
 
+      if (!spec.shadow && verified.ok) {
+        for (const head of publicationBases) {
+          const current = await readArtifactHead(env.DB!,head.id);
+          if (current.version !== head.version) {
+            const reason = "The report has changed. Restart from its current published version.";
+            await finalizeFailure({env, spec, profile, reason});
+            await archiveTrace(env, spec, sessionTrace, "failed", null, 0);
+            return {ok:false,output:false,state:{errors:[reason]}};
+          }
+        }
+      }
       if (verified.ok && assembled?.noRevision) {
         await finalizeNoRevision({
           env,
@@ -1318,7 +1329,7 @@ async function finalizeNoRevision(opts: {
       import("./sec/d1.ts"),
       import("./store.ts"),
     ]);
-    const [{ artifactHeadGuard, isArtifactPublicationConflict, recordCheck }, { topicRecordStatements }] = await Promise.all([
+    const [{ artifactHeadGuard, recordCheck }, { topicRecordStatements }] = await Promise.all([
       import("../../../foundation/publishing/artifact/store.ts"),
       import("./quarter-bundle.ts"),
     ]);
@@ -1414,7 +1425,12 @@ async function publishFilingDoc(opts: {
 
   if (periodic?.investmentChains?.length && !periodic.semanticAuditReceipt) {
     const auditPayload = {
-      mode: "pi-self-audit",
+      mode: "pi-deterministic-checks",
+      independentSemanticReview: false,
+      provenance: composer.dataProvenance,
+      testedChains: periodic.investmentChains.map(c => ({
+        id:c.id, sources:c.sourceIds, inputs:c.computationRefs, contrary:c.counterEvidence, check:c.verification, horizon:c.window,
+      })),
       runId: spec.sessionId,
       version: saved.version,
       hash: saved.hash,
@@ -1531,7 +1547,7 @@ async function publishFilingDoc(opts: {
     ticker: spec.ticker,
     accessionNumber: accession,
     analysisVersion: spec.jobVersion,
-    attempt: 1,
+    attempt: spec.attempt ?? 1,
     requestedBy: spec.requestedBy,
     workflowInstanceId: spec.sessionId,
     status: "complete",
@@ -1575,17 +1591,19 @@ async function finalizeFailure(opts: { env: AnalysisEnv; spec: FilingSpec; profi
   }
   if (!env.DB) return;
   const now = new Date().toISOString();
-  const [{ D1SecRepository }, { recordRunSummary, updateFiling }] = await Promise.all([
+  const [{ D1SecRepository }, { recordRunSummary }] = await Promise.all([
     import("./sec/d1.ts"),
     import("./store.ts"),
   ]);
-  await updateFiling(env.DB, spec.ticker, spec.filing.accessionNumber, { status: "failed", reason }, now);
+  // A stale run may fail after a newer job already published. Only settle the row it owns.
+  await env.DB.prepare("UPDATE filing_analyses SET status=CASE WHEN published_at IS NULL THEN 'failed' ELSE 'published' END, reason=?, updated_at=? WHERE ticker=? AND accession_number=? AND run_id=?")
+    .bind(reason.slice(0,900),now,spec.ticker,spec.filing.accessionNumber,spec.sessionId).run();
   await new D1SecRepository(env.DB).upsertAnalysisJob({
     jobId: spec.jobId,
     ticker: spec.ticker,
     accessionNumber: spec.filing.accessionNumber,
     analysisVersion: spec.jobVersion,
-    attempt: 1,
+    attempt: spec.attempt ?? 1,
     requestedBy: spec.requestedBy,
     workflowInstanceId: spec.sessionId,
     status: "failed",

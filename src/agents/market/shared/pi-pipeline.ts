@@ -89,7 +89,7 @@ Available tools:
 
 Rules:
 1. Read /workspace/CONTRACT.md and /workspace/in/* first. Distinguish observed facts, assumptions, and scenarios; never invent numbers.
-2. Source availability (publishedAt & periodEnd) MUST not exceed asOf; URLs in out/sources.json MUST belong to allowedDomains.
+2. Fetch new sources via web.read and copy exact excerpts, with every observed value present in its cited excerpt. Source availability (publishedAt & periodEnd) MUST not exceed asOf; URLs in out/sources.json MUST belong to allowedDomains.
 3. Always write /workspace/out/draft.json, /workspace/out/review.json (checking every claim in draft.json once), and /workspace/out/sources.json when adding new excerpts.
 4. For macro runs with stageSpec, run codemode:spontra.previewStage(stageSpec) until ok=true, then run codemode:spontra.verify() before ending your turn.`;
 
@@ -272,6 +272,10 @@ export async function verifyPublicResearchDeliverables(
       }
       const revision = page?.sha256 ?? await publicSourceRevision(entry.excerpt);
       const id = entry.id ?? `s${(await sha256(`${entry.url}:${revision}`)).slice(0, 24)}`;
+      if (sources.some(s => s.id === id && (s.excerpt !== entry.excerpt || s.uri !== entry.url))) {
+        sourceErrors.push("Duplicate ID with conflicting evidence: "+id);
+        continue;
+      }
       if (!sources.some((s) => s.id === id)) {
         sources.push({
           id,
@@ -363,7 +367,10 @@ export async function verifyPublicResearchDeliverables(
     for (const observation of draft.observations) {
       if (observation.status !== "observed" || observation.value === null) continue;
       const source = sources.find(s => s.id === observation.sourceId);
-      const numbers = source?.excerpt.replaceAll(",", "").replaceAll("−","-").match(/[+-]?\d+(?:\.\d+)?/g) ?? [];
+      const text = source?.excerpt.replaceAll(",", "").replaceAll("−","-") ?? "";
+      const numbers = observation.unit === "percent" && /%|\bpercent\b/i.test(text)
+        ? text.match(/[+-]?\d+(?:\.\d+)?(?=\s*(?:%|percent\b))/gi) ?? []
+        : text.match(/[+-]?\d+(?:\.\d+)?/g) ?? [];
       if (!numbers.some(n => Number(n) === observation.value)) {
         return persistResearchIssues(workspace, ["Observed value must occur in its original excerpt: "+observation.id]);
       }

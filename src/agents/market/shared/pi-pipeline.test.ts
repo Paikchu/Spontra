@@ -179,3 +179,23 @@ test("verifyPublicResearchDeliverables rejects disallowed domain and post-asOf t
   assert.equal(bad.ok, false);
   assert.ok(bad.errors.some((e) => e.includes("allowedDomains")));
 });
+
+test("reject conflicting observations, require archived excerpts and use the full page hash", async () => {
+  const ws=createInMemoryWorkspace();
+  const spec=sampleSessionSpec();
+  await seedValidMarketOut(ws);
+  const path="/workspace/out/draft.json";
+  const draft=JSON.parse(await ws.fs.readFile(path, "utf8"));
+  const [entry]=JSON.parse(await ws.fs.readFile("/workspace/out/sources.json","utf8"));
+  const page={id:"w1",url:entry.url,sha256:"a".repeat(64),text:"start "+entry.excerpt+" end",publishedAt:null,title:"Document"};
+  const opts={spec,strategy:{},initialSources:[],webState:{hits:[],used:{searches:0,webReads:1},fetched:{w1:page}}};
+  const result=await verifyPublicResearchDeliverables(ws,opts);
+  assert.equal(result.ok,true,result.errors.join("; "));
+  assert.equal(result.state?.sources[0]?.revision,page.sha256);
+  draft.observations[0].value=9.9;
+  await ws.fs.writeFile(path,JSON.stringify(draft));
+  const wrong=await verifyPublicResearchDeliverables(ws,opts);
+  assert.ok(wrong.errors.some(s=>s.includes("Observed value")));
+  page.text="Different document";
+  assert.ok((await verifyPublicResearchDeliverables(ws,opts)).errors.some(s=>s.includes("archived text")));
+});

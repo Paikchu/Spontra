@@ -184,7 +184,7 @@ ${options.hasPriorRequest ? "- `/workspace/in/prior-request.json`: baseline calc
 ## 2. Host Modules inside \`execute\`
 - \`import * as valuation from "codemode:valuation"\`:
   - \`await valuation.calculate(request)\` -> validates schema + evidence IDs, runs DCF / multiples calculator, returns \`{ ok, result, errors }\`.
-  - Live helpers (when available): \`await valuation.readFilingPassage({ accession, query })\`, \`await valuation.readTranscript({ transcriptId, focus })\`, \`await valuation.readBusinessGuide({ businessId? })\` -> returns excerpts AND registers citable \`[e...]\` IDs automatically.
+  - Use host-registered evidence IDs only. Do not write new-evidence.json. Snapshot mode can only use frozen inputs. Live helpers (when available): \`await valuation.readFilingPassage({ accession, query })\`, \`await valuation.readTranscript({ transcriptId, focus })\`, \`await valuation.readBusinessGuide({ businessId? })\` -> returns excerpts AND registers citable \`[e...]\` IDs automatically.
 - \`import * as web from "codemode:web"\` (non-SEC public pages only; subject to search/read quotas).
 - \`import * as utils from "codemode:utils"\` (\`round\`, \`safeDiv\`, \`pctChange\`, \`cagr\`, \`parseCsv\`).
 - \`import * as spontra from "codemode:spontra"\`: \`await spontra.verify()\`.
@@ -826,7 +826,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
                 path: ["earnings call", `FY${meta.fiscalYear} Q${meta.fiscalQuarter}`],
                 text: excerpt,
               },
-              "sec",
+              "web",
               meta.filedAt,
             );
             return { ok: true, evidenceId, title: meta.title, text: excerpt };
@@ -835,7 +835,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
             if (start.frozenSources) return { ok: false, error: "Use frozen evidence only" };
             const input = (args[0] ?? {}) as { businessId?: string };
             const guide = start.input.businessGuide;
-            if (!guide?.businesses?.length) return { ok: false, error: "No published business guide available" };
+            if (!guide?.businesses?.length || guide.periodEnd > start.researchAsOf.slice(0,10)) return { ok: false, error: "No published business guide available" };
             if (!input.businessId) {
               const summaryText = JSON.stringify({ overview: guide.overview, businesses: guide.businesses }, null, 2).slice(0, 6_000);
               const evidenceId = await registerEvidence(
@@ -853,7 +853,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
                 "web",
                 guide.periodEnd,
               );
-              return { ok: true, evidenceId, businesses: guide.businesses, text: summaryText };
+              return { ok: true, evidenceId, text: summaryText };
             }
             const entry =
               guide.businesses.find((b) => b.businessId === input.businessId) ??

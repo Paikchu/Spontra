@@ -251,7 +251,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
       ...(request.operatorContext ? { operatorContext: request.operatorContext } : {}),
       ...mode,
     };
-    await updateFiling(db, ticker, row.accession, { status: "running", reason: null, runId }, at);
+    await updateFiling(db, ticker, row.accession, { status: "running", reason: null, runId: sessionId }, at);
     await new D1SecRepository(db).upsertAnalysisJob({ jobId, ticker, accessionNumber: row.accession, analysisVersion: jobVersion, status: "running", currentStage: "analysis", attempt: 1, requestedBy: request.requestedBy, workflowInstanceId: sessionId, updatedAt: at });
     await sessions!.start(sessionId, "filing", spec, filingOpening(filing, material, mode.mode ?? "rewrite", expectations, copyFlow, quarterBundle, request.operatorContext), `${sessionId}:report`);
     await db.prepare("DELETE FROM sec_cache WHERE cache_key = ?").bind(requestKey(row.accession)).run();
