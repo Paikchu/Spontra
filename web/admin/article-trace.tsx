@@ -281,7 +281,13 @@ export function ArticleTracePanel({
   const metaParts = trace ? [
     trace.summary.model ? <code key="model" className="ra-mono">{trace.summary.model}</code> : null,
     trace.summary.effort ? <span key="effort">推理 {trace.summary.effort}</span> : null,
-    trace.summary.mode ? <span key="mode">{MODE_LABEL[trace.summary.mode] ?? trace.summary.mode}</span> : null,
+    trace.summary.mode ? (
+      <span key="mode">
+        {trace.summary.articleKind === "business-guide-overview" && trace.steps.length > 1
+          ? "完整分析"
+          : (MODE_LABEL[trace.summary.mode] ?? trace.summary.mode)}
+      </span>
+    ) : null,
     <span key="fidelity" className="at-fidelity" data-tone={trace.summary.fidelity === "full" ? "ok" : "warn"}>
       {trace.summary.fidelity === "full" ? "完整埋点" : "历史重建"}
     </span>,
@@ -527,7 +533,7 @@ function TraceContent({
 
           {childTraces && childTraces.length > 0 && (
             <div className="at-section-sub">
-              <h4>关联业务板块生成追踪 ({childTraces.length})</h4>
+              <h4>各业务板块耗时与 Token 拆分 ({childTraces.length})</h4>
               <div className="min-w-0 overflow-x-auto" tabIndex={0}>
                 <Table className="min-w-[42rem] tabular-nums">
                   <TableHeader>

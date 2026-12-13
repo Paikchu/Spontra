@@ -35,6 +35,7 @@ export type Section =
   | "valuation"
   | "stream"
   | "business"
+  | "business-map"
   | "company"
   | "l1"
   | "directory"
@@ -47,7 +48,8 @@ const PAGES: Record<Section, Page> = {
   portfolio: { path: "/admin/portfolio", title: "持仓风控", global: true },
   valuation: { path: "/admin/valuation", title: "估值" },
   stream: { path: "/admin/stream", title: "动态" },
-  business: { path: "/admin/business", title: "业务地图" },
+  business: { path: "/admin/business", title: "公司业务" },
+  "business-map": { path: "/admin/business-segments", title: "业务地图" },
   company: { path: "/admin/company", title: "公司设置" },
   l1: { path: "/admin/l1", title: "原始文件" },
   directory: { path: "/admin/directory", title: "数据与生成", global: true },
@@ -58,7 +60,7 @@ export const THEME_KEY = "businessview-admin-theme";
 const SIDEBAR_KEY = "businessview-admin-sidebar";
 const RECENT_TICKERS_KEY = "businessview-admin-recent-tickers";
 const legacy: Record<string, Section> = {
-  "/admin/business-map": "company",
+  "/admin/business-map": "business-map",
   "/admin/whitelist": "directory",
   "/admin/companies": "company",
   "/admin/library": "l1",
@@ -95,7 +97,7 @@ function fromLocation() {
   const ticker = addressTicker(search);
   const match = (Object.keys(PAGES) as Section[]).find(key => PAGES[key].path === path);
   const section: Section = match ?? (path === "/admin/ai"
-    ? new URLSearchParams(search).get("kind") === "valuation" ? "valuation" : "business"
+    ? new URLSearchParams(search).get("kind") === "valuation" ? "valuation" : "business-map"
     : legacy[path] ?? (ticker ? "valuation" : "macro"));
   let normalizedSearch = search;
   if (path === "/admin/financials") {
@@ -198,7 +200,8 @@ export function BusinessViewAdmin() {
       >
         <AdminDisclosure label="财报发布管理"><CompanyReports ticker={ticker} {...auth} onMutated={bumpStage}/></AdminDisclosure>
       </AppStream>
-      : section === "business" ? <AppBusiness ticker={ticker} refreshKey={stageRefresh} onUnauthorized={onUnauthorized}><BusinessSegments {...auth} onMutated={bumpStage} companyTicker={ticker}/></AppBusiness>
+      : section === "business" ? <AppBusiness ticker={ticker} refreshKey={stageRefresh} onUnauthorized={onUnauthorized}/>
+      : section === "business-map" ? <BusinessSegments {...auth} onMutated={bumpStage} companyTicker={ticker}/>
       : section === "company" ? <BusinessMapCompanies {...auth} companyTicker={ticker}/>
       : section === "l1" ? <FilingMaterials {...auth} title={page.title} ticker={ticker} accession={params.get("accession") ?? ""} source={params.get("source") ?? undefined}/>
       : section === "directory" ? <BusinessMapCompanies {...auth} onOpenCompany={symbol => go("company", symbol)}/>

@@ -4,7 +4,14 @@ import type { TaskContext, TaskOutcome } from "../../../../pipeline/tasks.ts";
 import { effectiveProviderFor, modelFor, reasoningFor, type ReasoningEffort } from "../../../../ai/config.ts";
 import { resolveModelTarget } from "../../../../ai/providers/index.ts";
 import { aiUsageFromMetrics } from "../../../../ai/runs/usage.ts";
-import { buildArticleTrace, emptyUsage, normalizeUsage, saveArticleTrace } from "../../../../ai/runs/article-trace.ts";
+import {
+  buildArticleTrace,
+  emptyUsage,
+  mergeBusinessGuideOverviewTrace,
+  normalizeUsage,
+  readStoredArticleTrace,
+  saveArticleTrace,
+} from "../../../../ai/runs/article-trace.ts";
 import { SEC_MODEL_OUTPUT_TOKENS } from "../../../../lib/retry-policy.ts";
 import type {
   TraceChildSummary,
@@ -1078,10 +1085,16 @@ async function prepareBusiness(
   const priorIssue = prior ? editorialIssue(prior.drawn) : null;
   if (!priorIssue && prior?.researchDigest === researchDigest) return { ...prior, checkedAt: now.getTime() };
 
-  const savedRepair = await repository.getCache<{ issues: string[]; draft?: Record<string, unknown>; researchDigest: string; repairRound?: number; fromReview?: boolean }>(key + ":repair");
+  const savedRepair = await repository.getCache<{ issues: string[]; draft?: Record<string, unknown>; researchDigest: string; repairRound?: number; fromReview?: boolean; priorSteps?: TraceStep[] }>(key + ":repair");
   const repair = savedRepair && (!prior || Date.parse(savedRepair.fetchedAt) > prior.checkedAt) && savedRepair.payload.researchDigest === researchDigest
     ? savedRepair.payload
     : null;
+  if (repair?.fromReview && repair.priorSteps?.length) {
+    for (const s of repair.priorSteps) {
+      traceSteps.push({ ...s, step: traceSteps.length + 1 });
+    }
+  }
+  const attemptStartIdx = traceSteps.length;
   const acceptedDraft = priorIssue ? (await repository.getCache<{ draft: unknown }>(key + ":evidence"))?.payload.draft : null;
 
   const jitPlaybooks = renderSelectedLensPlaybooks(blueprint.selectedLenses);
@@ -1295,7 +1308,7 @@ async function prepareBusiness(
       effort: reasoningFor(env, "explainer"),
       startedAt: traceStartedAt,
       endedAt: new Date().toISOString(),
-      reviewRounds: 1,
+      reviewRounds: 1 + (repair?.fromReview && repair.priorSteps?.length ? repair.priorSteps.filter(s => s.phase === "guide-review").length : 0),
       renderRounds: 1,
       blocks: accepted.entry.bookmarks.length || 1,
       promptFidelity: "captured",
@@ -1310,7 +1323,29 @@ async function prepareBusiness(
     const issueMsg = msg.includes("Unknown evidence:")
       ? `${msg} | Valid evidence IDs: ${research.evidence.map(e => e.id).join(", ")}`
       : msg;
-    await repository.setCache(key + ":repair", { issues: [issueMsg.slice(0, 3000)], draft: Array.isArray(raw.sections) ? raw : (repair?.draft ?? raw), researchDigest, repairRound: (repair?.repairRound ?? 0) + 1, fromReview: reviewRejected }, now.toISOString());
+    const priorSteps = reviewRejected
+      ? [
+          ...(repair?.priorSteps ?? []),
+          ...traceSteps.slice(attemptStartIdx).map(s => {
+            const label = s.label ?? GUIDE_STAGE_LABELS.review ?? "review";
+            return s.phase === "guide-review" && !label.includes("驳回返工")
+              ? { ...s, label: `${label}（驳回返工）` }
+              : s;
+          }),
+        ].slice(-6)
+      : repair?.priorSteps;
+    await repository.setCache(
+      key + ":repair",
+      {
+        issues: [issueMsg.slice(0, 3000)],
+        draft: Array.isArray(raw.sections) ? raw : (repair?.draft ?? raw),
+        researchDigest,
+        repairRound: (repair?.repairRound ?? 0) + 1,
+        fromReview: reviewRejected,
+        ...(priorSteps?.length ? { priorSteps } : {}),
+      },
+      now.toISOString(),
+    );
     throw error;
   }
 }
@@ -1446,42 +1481,59 @@ export async function generateBusinessGuide(env: AnalysisEnv, ticker: string, co
         .bind(ticker, candidate.directory.publicationVersion).first<{ trace_id: string }>().catch(() => null);
   if ((changed || !existingOverviewTrace) && overviewSteps.length) {
     const docIds = drawn.map(d => d.document.documentId);
-    type ChildRow = { trace_id: string; article_kind: "business-guide-doc"; article_key: string; subject_label: string | null; status: string; total_duration_ms: number; total_tokens: number; turns: number; tool_calls: number; tool_errors: number; has_thinking: number; created_at: string };
+    type ChildRow = {
+      trace_id: string;
+      article_kind: "business-guide-doc";
+      article_key: string;
+      subject_label: string | null;
+      status: string;
+      total_duration_ms: number;
+      total_tokens: number;
+      turns: number;
+      tool_calls: number;
+      tool_errors: number;
+      has_thinking: number;
+      r2_key: string;
+      created_at: string;
+    };
     const childRows = docIds.length
       ? (await db.prepare(
-          `SELECT trace_id, article_kind, article_key, subject_label, status, total_duration_ms, total_tokens, turns, tool_calls, tool_errors, has_thinking, created_at
+          `SELECT trace_id, article_kind, article_key, subject_label, status, total_duration_ms, total_tokens, turns, tool_calls, tool_errors, has_thinking, r2_key, created_at
            FROM agent_article_traces
            WHERE article_kind = 'business-guide-doc' AND ticker = ? AND article_key IN (SELECT value FROM json_each(?))
            ORDER BY created_at DESC`,
         ).bind(ticker, JSON.stringify(docIds)).all<ChildRow>().catch(() => ({ results: [] as ChildRow[] }))).results
       : [];
-    const seenChild = new Set<string>();
-    const childTraces: TraceChildSummary[] = [];
+    const byArticleKey = new Map<string, ChildRow>();
     for (const row of childRows) {
-      if (seenChild.has(row.article_key)) continue;
-      seenChild.add(row.article_key);
-      childTraces.push({
-        traceId: row.trace_id,
-        articleKind: row.article_kind,
-        articleKey: row.article_key,
-        label: row.subject_label ?? row.article_key,
-        status: row.status,
-        totalDurationMs: row.total_duration_ms,
-        totalTokens: row.total_tokens,
-        turns: row.turns,
-        toolCalls: row.tool_calls,
-        toolErrors: row.tool_errors,
-        hasThinking: Boolean(row.has_thinking),
-      });
+      if (!byArticleKey.has(row.article_key)) byArticleKey.set(row.article_key, row);
     }
-    await saveArticleTrace(env, buildArticleTrace({
+    const orderedRows = docIds.map(id => byArticleKey.get(id)).filter((r): r is ChildRow => Boolean(r));
+    const childTraces: TraceChildSummary[] = orderedRows.map(row => ({
+      traceId: row.trace_id,
+      articleKind: row.article_kind,
+      articleKey: row.article_key,
+      label: row.subject_label ?? row.article_key,
+      status: row.status,
+      totalDurationMs: row.total_duration_ms,
+      totalTokens: row.total_tokens,
+      turns: row.turns,
+      toolCalls: row.tool_calls,
+      toolErrors: row.tool_errors,
+      hasThinking: Boolean(row.has_thinking),
+    }));
+    const loadedChildren = (await Promise.all(orderedRows.map(async row => {
+      const doc = row.r2_key ? await readStoredArticleTrace(env, row.r2_key) : null;
+      return doc ? { label: row.subject_label ?? doc.summary.subjectLabel ?? row.article_key, doc } : null;
+    }))).filter((x): x is NonNullable<typeof x> => x !== null);
+    const baseOverview = buildArticleTrace({
       traceId: overviewRunId,
       runId: overviewRunId,
       articleKind: "business-guide-overview",
       ticker,
       articleKey: candidate.directory.publicationVersion,
       articleVersion: candidate.directory.publicationVersion,
-      subjectLabel: `${ticker} 业务地图总览`,
+      subjectLabel: `${ticker} 公司业务分析`,
       profile: "business-guide",
       mode: changed ? "publish" : "refresh",
       status: "published",
@@ -1494,7 +1546,9 @@ export async function generateBusinessGuide(env: AnalysisEnv, ticker: string, co
       ...(overviewPromptContexts.length ? { promptFidelity: "captured" as const, promptContexts: overviewPromptContexts } : {}),
       steps: overviewSteps,
       childTraces,
-    }));
+    });
+    const overviewDoc = loadedChildren.length ? mergeBusinessGuideOverviewTrace(baseOverview, loadedChildren) : baseOverview;
+    await saveArticleTrace(env, overviewDoc);
   }
   return { status: "done", detail: { publicationVersion: candidate.directory.publicationVersion, documents: drawn.length } };
 }
