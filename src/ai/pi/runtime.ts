@@ -71,6 +71,8 @@ export type PiAgentSpec<TResult = unknown> = {
   systemPrompt: string;
   workspaceFiles: WorkspaceFile[];
   enableExec?: boolean;
+  /** Private host data, persisted outside the model-writable filesystem. */
+  hostState?: { web: import("../computer/contract.ts").WorkspaceWebState; evidence?: Map<string, unknown> };
   /** Optional host module handlers scoped to the workspace for this run. */
   hostModules?(workspace: ReturnType<typeof createTaskWorkspace>): HostModuleDispatch;
   ledger: { kind: string; ticker?: string; runId?: string; userHash?: string; conversationId?: string };
@@ -303,6 +305,7 @@ export class PiRuntime {
         // Column already exists on initialized tables.
       }
       sql.exec("CREATE TABLE IF NOT EXISTS pi_trace_queue (seq INTEGER PRIMARY KEY AUTOINCREMENT, turn TEXT NOT NULL)");
+      sql.exec("CREATE TABLE IF NOT EXISTS pi_host_state (operation_id TEXT, section TEXT, item TEXT, payload TEXT, PRIMARY KEY(operation_id,section,item))");
       this.tablesReady = true;
     }
     return sql;
@@ -351,6 +354,7 @@ export class PiRuntime {
             const row = this.rowByConversation(String(api.conversationId));
             if (!row) return undefined;
             const gs = this.loadGuardrailState(row);
+            if (call.name === "exec") this.persistHostState(row.operation_id);
             const verdict = evaluateAfterTool(gs, call, result);
             this.saveGuardrailState(row.operation_id, gs);
             if (verdict.tripCircuit) {
@@ -529,6 +533,30 @@ export class PiRuntime {
     });
   }
 
+  private restoreHostState(op: string, spec: PiAgentSpec) {
+    const state = spec.hostState;
+    if (!state) return;
+    for (const row of this.db().exec<{section:string; item:string; payload:string}>(
+      "SELECT section,item,payload FROM pi_host_state WHERE operation_id=?",op).toArray()) {
+      const value = JSON.parse(row.payload);
+      if (row.section === "usage") Object.assign(state.web, value);
+      if (row.section === "page") state.web.fetched[row.item] = value;
+      if (row.section === "evidence") state.evidence?.set(row.item, value);
+    }
+  }
+
+  private persistHostState(op: string) {
+    const state = this.loadedByOp.get(op)?.hostState;
+    if (!state) return;
+    const save = (section: string, key: string, data: unknown) => this.db().exec(
+      "INSERT INTO pi_host_state VALUES (?,?,?,?) ON CONFLICT(operation_id,section,item) DO UPDATE SET payload=excluded.payload WHERE payload<>excluded.payload",
+      op, section, key, JSON.stringify(data));
+    const { used, hits, fetched } = state.web;
+    save("usage", "", {used, hits});
+    for (const [id,page] of Object.entries(fetched)) save("page", id, page);
+    for (const [id,item] of state.evidence ?? []) save("evidence", id, item);
+  }
+
   private async ensureLoaded(row: RunRow): Promise<PiAgentSpec<unknown> | null> {
     const existing = this.loadedByOp.get(row.operation_id);
     if (existing) {
@@ -540,6 +568,7 @@ export class PiRuntime {
     const loader = this.loaders[row.kind];
     if (!loader) return null;
     const loaded = await loader(JSON.parse(row.spec));
+    this.restoreHostState(row.operation_id, loaded);
     this.loadedByOp.set(row.operation_id, loaded);
     this.opByConversation.set(row.conversation_id, row.operation_id);
     if (loaded.hostModules) {
@@ -708,11 +737,20 @@ export class PiRuntime {
       }
     }
 
+    if (row.kind === "filing") {
+      const last = row.outcome ? unpackState<PiRuntimeOutcome>(row.outcome) : null;
+      const version = (last?.state as { version?: number } | null)?.version;
+      if (typeof version === "number") nextSpec.targetVersion = version;
+      if (nextSpec.targetVersion === undefined) {
+        return { ok: false, code: "unsupported", error: "缺少原始版本，请从最新报告重新分析。" };
+      }
+    }
     await this.mountModels();
 
     this.loadedByOp.delete(row.operation_id);
     this.hostModulesByOp.delete(row.operation_id);
     const loaded = await loader(nextSpec);
+    this.restoreHostState(row.operation_id, loaded);
 
     const target = resolveModelTarget(this.env, loaded.model, { providerId: loaded.providerId });
     await session.setModel({ provider: target.piProviderId, id: loaded.model });
@@ -793,9 +831,10 @@ export class PiRuntime {
     if (row.outcome) return unpackState<PiRuntimeOutcome<O>>(row.outcome);
     const activeOp = this.activeOpIdOf(row);
     return within(POLL_WAIT_MS, async (signal) => {
-      const pending = await this.harness.pending({ session: row.session_id }).catch(() => []);
-      if (pending.some((p) => p.operationId === activeOp)) return null;
+      const pending = await this.harness.pending({ session: row.session_id }).catch(() => null);
+      if (!pending || pending.some((p) => p.operationId === activeOp)) return null;
       const result = await this.harness.sessions.get(row.session_id).wait(activeOp, signal).catch(() => null);
+      if (!result) return null;
       const updated = this.rowByOp(operationId);
       if (updated?.outcome) return unpackState<PiRuntimeOutcome<O>>(updated.outcome);
       await this.finalizeRun(row, result?.status === "done" ? "done" : "unanswered", result?.reason);
@@ -814,7 +853,7 @@ export class PiRuntime {
 
   private async finalizeRun(row: RunRow, status: "done" | "unanswered", reason?: string): Promise<void> {
     const latest = this.rowByOp(row.operation_id);
-    if (!latest || latest.status !== "running" || this.finishing.has(row.operation_id)) return;
+    if (!latest || this.activeOpIdOf(latest) !== this.activeOpIdOf(row) || latest.status !== "running" || this.finishing.has(row.operation_id)) return;
     this.finishing.add(row.operation_id);
     try {
       const loaded = await this.ensureLoaded(latest);
@@ -943,11 +982,15 @@ export class PiRuntime {
     for (const row of rows) {
       const activeOp = this.activeOpIdOf(row);
       const pending = await this.harness.pending({ session: row.session_id }).catch(() => null);
-      if (pending?.some((p) => p.operationId === activeOp)) {
+      if (!pending || pending.some((p) => p.operationId === activeOp)) {
         out.push({ operationId: row.operation_id, state: "running" });
         continue;
       }
       const res = await within(POLL_WAIT_MS, (sig) => this.harness.sessions.get(row.session_id).wait(activeOp, sig)).catch(() => null);
+      if (!res) {
+        out.push({ operationId: row.operation_id, state: "running" });
+        continue;
+      }
       await this.finalizeRun(row, res?.status === "done" ? "done" : "unanswered", res?.reason);
       out.push({ operationId: row.operation_id, state: "recovered" });
     }

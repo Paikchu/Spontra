@@ -385,7 +385,7 @@ export async function resumeFilingRun(
     resumeOperationId,
     followUpPrompt,
     operatorSources: mountedSupplements,
-    specPatch: { targetVersion: undefined, attempt: nextAttempt },
+    specPatch: { attempt: nextAttempt },
   });
 
   if (!res.ok) return res;

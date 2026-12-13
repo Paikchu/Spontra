@@ -47,7 +47,7 @@ import {
   probeInlineArtifact,
   runStaticArtifactAudit,
 } from "../../../foundation/visual-qa/index.ts";
-import { computedDisplayIssue, evaluateArithmetic } from "../../../lib/computed-units.ts";
+import { arithmeticNames, arithmeticUnit, computedDisplayIssue, evaluateArithmetic } from "../../../lib/computed-units.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { Computed } from "./facts.ts";
@@ -135,7 +135,7 @@ const chartSpecSchema = z.object({
   span: z.enum(["quarter", "fiscal_year"]),
   mark: z.enum(["bar", "line", "stacked_bar", "waterfall", "diverging_bar"]),
   series: z.array(pointSeriesSchema).min(1),
-  sourceIds: z.array(z.string()).optional(),
+  sourceIds: z.array(z.string()).min(1),
 });
 
 export const PURE_PI_FILING_SYSTEM = `You are Spontra's single autonomous senior equity filing analyst.
@@ -191,6 +191,7 @@ ${companionSummary}${options.hasExternalSources ? "- `/workspace/in/sources/<sou
    - Export \`export default async function (input) { const inDir = input?.inDir ?? "/workspace/in"; ... return { computations }; }\` (tolerate null/empty input cleanly).
    - ALWAYS import \`import fs from "node:fs/promises"\` and \`import { parseCsv, parseCsvRows, round, pctChange, bpsDiff, safeDiv, cagr } from "codemode:utils"\` — do NOT hand-write CSV parsers. No network or randomness.
    - Each computation item: \`{ id, label, codeSnippet, value, unit, inputs: [{ ref }] }\`. \`"percent"\` values use percentage points (e.g. \`25.0\` for \`25.0%\`).
+   - For arithmetic use valueBase from facts, variables in first-use order matching inputs, e.g. round(profit / revenue * 100, 2). Bind exact signed numeric value attributes in source units or base units. Every chart point must match a sourceIds fact in valueBase and end (USD in dollars, percent in percentage points) or an exact computation. Omit charts if unavailable. Each investmentChain needs at least one source, counterEvidence, verification and window. Quantifiable chains need computationRefs.
    - To run & test directly via \`exec\`, run \`import calc from "/workspace/out/calc.js"; export default async function () { return await calc({ inDir: "/workspace/in" }); }\` OR run \`codemode:spontra.verify()\` directly (which automatically re-executes \`/workspace/out/calc.js\` and writes \`/workspace/out/computations.json\`).
 2. **HTML Blocks** (\`/workspace/out/blocks/<blockId>.html\`):
    - Required blocks: \`${blockList}\`.
@@ -207,7 +208,7 @@ ${companionSummary}${options.hasExternalSources ? "- `/workspace/in/sources/<sou
      - \`overlooked\`: \`<h2>\`, default-collapsed accordion disclosures using exact artifact-frame markup: \`<div data-slot="accordion" data-type="multiple" data-pattern="disclosure-list"><div data-slot="accordion-item" data-value="k1"><button data-slot="accordion-trigger"><span>Concise takeaway</span><small>$Anchor</small></button><div data-slot="accordion-content">...</div></div></div>\` (NEVER use \`class="accordion-*"\` or non-\`<button>\` triggers).
      - \`risks\`, \`versus-prior\`, \`what-to-watch\`: \`<h2>\` + tight buy-side prose; wrap any \`<table>\` in \`<div data-slot="table-container" data-pattern="compare">\` and state gaps honestly.
 3. **Charts** (\`/workspace/out/charts/<chartId>.json\`, optional):
-   - \`{ id, title, aspect: "wide"|"square"|"tall", span: "quarter"|"fiscal_year", mark: "bar"|"line"|"stacked_bar"|"waterfall"|"diverging_bar", series: [{ id, label, unit: "USD"|"percent"|"per_share"|"shares"|"ratio"|"points", currency, points: [{ end, label?, value }] }], sourceIds? }\`.
+   - \`{ id, title, aspect: "wide"|"square"|"tall", span: "quarter"|"fiscal_year", mark: "bar"|"line"|"stacked_bar"|"waterfall"|"diverging_bar", series: [{ id, label, unit: "USD"|"percent"|"per_share"|"shares"|"ratio"|"points", currency, points: [{ end, label?, value }] }], sourceIds }\`.
 4. **Metadata** (\`/workspace/out/meta.json\`):
    - \`{ status?: "complete"|"partial_data_insufficient", missingFactors?: string[], title, category: "earnings_update"|"guidance"|"m&a"|"executive"|"legal"|"other", reportCard: { overallSignal: { direction: "up"|"down", strength: 1|2|3 }|null, highlights: [{ signal: "positive"|"negative"|"risk"|"neutral", text, sourceIds }] }, investmentChains: [{ id, priorAssumption, newEvidence, revisedAssumption, financialEffect, valuationEffect, quantificationStatus: "quantifiable"|"sensitivity_only"|"not_quantifiable", sourceIds, computationRefs, missingInputs, counterEvidence, verification, window }]${options.releasePeriod ? ", earningsQuestions: [{ question, disclosure, source }]" : ""} }\`${options.mode === "evolve" ? `\n   - Or write \`{ "noRevision": { "reason": "...", "checkedSources": [...] } }\` if new source requires no update.` : ""}
    - **Honest bailout when source data is incomplete**: If the filing lacks specific tables, guidance, or comparables needed to compute a figure, do NOT loop or fabricate numbers; set \`"status": "partial_data_insufficient"\`, list concrete gaps in \`"missingFactors"\`, mark affected chains \`"not_quantifiable"\` with \`missingInputs\`, verify cleanly, and submit.
@@ -251,25 +252,27 @@ function countAnchorNodes(nodes: HtmlNode[]): number {
   return count;
 }
 
-const SOURCE_FACT_SCALES = [1, 1e2, 1e3, 1e6, 1e9, 1e-2, 1e-3, 1e-6, 1e-9] as const;
 
 /** Verifies that a `data-origin="source"` tag's `value` attribute matches its cited fact's `valueBase` magnitude. */
 export function sourceFactMagnitudeIssue(
-  dn: { ref: string; value: string | null; text: string },
+  dn: { ref: string; value: string | null; text: string; unit?: string | null },
   src: DataProvenanceSourceEntry,
 ): string | null {
   if (typeof src.valueBase !== "number" || !Number.isFinite(src.valueBase)) return null;
   const rawVal = dn.value === null ? Number.NaN : numericValue(dn.value);
-  if (!Number.isFinite(rawVal)) return null;
-  if (src.valueBase === 0) {
-    return Math.abs(rawVal) <= 1e-6
-      ? null
-      : `value "${dn.value}" (${dn.text}) does not match zero-valued cited fact "${src.label}"`;
-  }
-  const matched = SOURCE_FACT_SCALES.some(
-    (scale) => Math.abs(Math.abs(rawVal) * scale - Math.abs(src.valueBase!)) <= Math.max(1e-6, Math.abs(src.valueBase!) * 0.02),
-  );
-  if (matched) return null;
+  const unit = src.unit ?? "number";
+  const expected = src.valueBase;
+  try {
+    const scale = arithmeticUnit(unit).scale;
+    const declared = dn.unit || (Math.abs(rawVal - expected) <= 1e-8 ? arithmeticUnit(unit).baseUnit : unit);
+    const issue = computedDisplayIssue({ value: expected / scale, unit }, {
+      value: String(rawVal), unit: declared, text: dn.text,
+    });
+    if (!issue && Number.isFinite(rawVal)) {
+      const plain = dn.text.trim().replaceAll(",", "").replace("−", "-");
+      if (!/^[+-]?[\d.]+$/.test(plain) || Number(plain) === rawVal) return null;
+    }
+  } catch { /* Reject an unknown or inconsistent unit. */ }
   return `value "${dn.value}" (${dn.text}) does not match cited fact "${src.label}" (reported ${src.shown ?? src.valueBase}); bind the exact factId for this figure`;
 }
 
@@ -286,7 +289,7 @@ export function computationProvenanceIssues(
   const issues: string[] = [];
   const byEndDate = new Map<string, Array<{ ref: string; months: number }>>();
   for (const inp of rec.inputs) {
-    const period = (inp.period ?? sourceProvenance[inp.ref]?.period ?? "").trim();
+    const period = (sourceProvenance[inp.ref]?.period ?? inp.period ?? "").trim();
     const m = PERIOD_DURATION_RE.exec(period);
     if (!m) continue;
     const months = Number(m[1]);
@@ -327,6 +330,25 @@ export function computationProvenanceIssues(
     }
   }
 
+  // Evaluate named arithmetic from the frozen facts. Variables follow the first-use order.
+  if (/[a-z_]/i.test(expr) && rec.inputs.length && !/\b(?:Math|utils)\./.test(expr)) {
+    const values = rec.inputs.map(input => sourceProvenance[input.ref]?.valueBase);
+    if (values.every((x): x is number => typeof x === "number" && Number.isFinite(x))) {
+      try {
+        const names = arithmeticNames(expr);
+        if (names.length === values.length) {
+          const vars = Object.fromEntries(names.map((name,i) => [name, values[i]!]));
+          const raw = evaluateArithmetic(expr, vars);
+          const exact = digits === null ? raw : Number(raw.toFixed(digits));
+          if (!Number.isFinite(exact) || Math.abs(exact - rec.value) > Math.max(1e-8, Math.abs(exact) * 1e-9)) {
+            issues.push('Computation '+rec.id+' expected '+exact+' from original facts. Use valueBase and list inputs in variable order.');
+          }
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message === "Division by zero") issues.push(rec.id+" divides by zero");
+      }
+    }
+  }
   return issues;
 }
 
@@ -480,6 +502,11 @@ export async function verifyFilingDeliverables(
     if (!isEvolution) {
       return { ok: false, errors: ["`noRevision` is only allowed in evolve mode."], warnings: [] };
     }
+    const incoming = spec.quarterBundle?.incomingSourceIds ?? spec.incomingSources?.map(s => s.sourceId) ?? [spec.filing.accessionNumber];
+    const checked = new Set(metaParsed.noRevision.checkedSources);
+    if (!incoming.length || incoming.some(id => !checked.has(id)) || [...checked].some(id => !incoming.includes(id))) {
+      return { ok: false, errors: ["checkedSources must match incoming sources: "+incoming.join(", ")], warnings: [] };
+    }
     return {
       ok: true,
       errors: [],
@@ -552,6 +579,29 @@ export async function verifyFilingDeliverables(
     if (!rawChart) continue;
     try {
       const parsedChart = chartSpecSchema.parse(JSON.parse(rawChart));
+      for (const series of parsedChart.series) {
+        for (const point of series.points) {
+          const match = parsedChart.sourceIds.some(ref => {
+            const source = sourceProvenance[ref];
+            const calc = reexec.verified[ref];
+            const unit = series.unit === "per_share" ? (series.currency ?? "USD")+"/shares"
+              : series.unit === "points" ? "number" : series.unit;
+            if (calc) {
+              try {
+                return arithmeticUnit(calc.unit).baseUnit === arithmeticUnit(unit).baseUnit &&
+                  Math.abs(calc.value * arithmeticUnit(calc.unit).scale - point.value * arithmeticUnit(unit).scale) < 1e-7 &&
+                  calc.inputs.some(i => sourceProvenance[i.ref]?.period?.endsWith(point.end));
+              } catch { return false; }
+            }
+            if (!source?.unit || typeof source.valueBase !== "number" || !source.period?.endsWith(point.end)) return false;
+            try {
+              return arithmeticUnit(source.unit).baseUnit === arithmeticUnit(unit).baseUnit &&
+                Math.abs(source.valueBase - point.value * arithmeticUnit(unit).scale) < 1e-7;
+            } catch { return false; }
+          });
+          if (!match) chartErrors.push(series.label+" "+point.end+" "+point.value+" needs a matching valueBase and date in sourceIds");
+        }
+      }
       const compiled = compilePoints(
         {
           id: parsedChart.id,
@@ -592,6 +642,10 @@ export async function verifyFilingDeliverables(
 
   const metaRefErrors: string[] = [];
   for (const chain of metaParsed.investmentChains ?? []) {
+    if (!chain.sourceIds.length || !chain.counterEvidence.trim() || !chain.verification.trim() || !chain.window.trim()
+      || (chain.quantificationStatus === "quantifiable" && !chain.computationRefs.length)) {
+      metaRefErrors.push("Chain "+chain.id+" needs sources, counterEvidence, verification, window and computationRefs if quantifiable");
+    }
     for (const ref of chain.sourceIds) {
       if (!validSourceSet.has(ref) && !reexec.verified[ref]) {
         metaRefErrors.push(`investmentChain "${chain.id}": unknown sourceId "${ref}"`);
@@ -628,7 +682,7 @@ export async function verifyFilingDeliverables(
   const checkErrors: string[] = [];
   const allClasses = new Set<string>();
   const dataProvenance: Record<string, DataProvenanceEntry> = {};
-  const checkedComputationIds = new Set<string>();
+  for (const rec of Object.values(reexec.verified)) checkErrors.push(...computationProvenanceIssues(rec, sourceProvenance));
   let totalAnchorLinks = 0;
   let combinedBlockText = "";
 
@@ -659,10 +713,6 @@ export async function verifyFilingDeliverables(
         );
         if (unitIssue) {
           checkErrors.push(`block "${id}" (<data data-ref="${dn.ref}">): ${unitIssue}`);
-        }
-        if (!checkedComputationIds.has(rec.id)) {
-          checkedComputationIds.add(rec.id);
-          checkErrors.push(...computationProvenanceIssues(rec, sourceProvenance));
         }
         dataProvenance[dn.ref] = buildComputedProvenanceEntry(rec, sourceProvenance);
         for (const inp of rec.inputs) {
@@ -788,6 +838,9 @@ export async function previewFilingDeliverables(
   screenshots: string[];
 }> {
   const verified = await verifyFilingDeliverables(workspace, ctx);
+  if (verified.ok && verified.assembled?.noRevision) {
+    return { ok: true, browserAvailable: Boolean(env.BROWSER), errors: [], geometryIssues: [], screenshots: [] };
+  }
   if (!verified.ok || !verified.assembled?.doc) {
     return {
       ok: false,
@@ -796,9 +849,6 @@ export async function previewFilingDeliverables(
       geometryIssues: [],
       screenshots: [],
     };
-  }
-  if (verified.assembled.noRevision) {
-    return { ok: true, browserAvailable: Boolean(env.BROWSER), errors: [], geometryIssues: [], screenshots: [] };
   }
   if (!env.BROWSER) {
     return {
@@ -1103,6 +1153,7 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv): Promis
     maxTurns,
     wallMs: profile.wallMs,
     systemPrompt: PURE_PI_FILING_SYSTEM,
+    hostState: { web: webState },
     workspaceFiles: built.files,
     ledger: { kind: "filing", ticker: spec.ticker, runId: spec.sessionId },
     ...(shadowReserve ? { strictBudget: true as const, reserve: shadowReserve } : {}),
@@ -1152,7 +1203,7 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv): Promis
       };
     },
     finalize: async ({ workspace, status, reason, sessionTrace }) => {
-      const canSalvageVerified = status === "done" || reason === "turn_limit" || reason === "aborted" || reason === "model_error";
+      const canSalvageVerified = status === "done" && !["model_error", "aborted", "turn_limit"].includes(reason ?? "");
       const verified = canSalvageVerified
         ? await verifyFilingDeliverables(workspace, verifyCtx)
         : { ok: false, errors: [`Session did not finish (${reason ?? status})`], warnings: [] };
@@ -1231,15 +1282,14 @@ async function finalizeNoRevision(opts: {
         version: priorVersion,
         artifactSubject: spec.priorArtifactSubject ?? subject,
         updatedAt: noRevision.at,
+        sources: spec.quarterBundle.meta.sources.map(source =>
+          noRevision.checkedSources.includes(source.sourceId ?? source.accessionNumber ?? "")
+            ? { ...source, checkedAt: noRevision.at } : source),
       };
-      try {
-        await db.batch([
+      await db.batch([
           ...publicationBases.map((head) => artifactHeadGuard(db, head)),
           ...topicRecordStatements(db, spec.ticker, updatedMeta, noRevision.at),
-        ]);
-      } catch (err) {
-        if (!isArtifactPublicationConflict(err)) throw err;
-      }
+      ]);
     }
     await recordCheck(env, "filing-report", spec.ticker, subject, priorVersion, "no-revision", 0, {
       ...noRevision,

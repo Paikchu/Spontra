@@ -226,6 +226,7 @@ export async function verifyPublicResearchDeliverables(
     spec: PublicResearchSessionSpec;
     strategy: Pick<MarketResearchStrategy, "validateDraft">;
     initialSources: readonly SourceSnapshot[];
+    webState?: WorkspaceWebState;
     filingSourceRefs?: readonly string[];
     validateStageSpec?: (stageSpec: unknown, allSources: SourceSnapshot[]) => Promise<{ ok: boolean; errors?: string[] }>;
     nowIso?: string;
@@ -263,7 +264,13 @@ export async function verifyPublicResearchDeliverables(
       }
       const normalizedPub = new Date(pubMs).toISOString();
       const contentHash = await sha256(entry.excerpt);
-      const revision = await publicSourceRevision(entry.excerpt);
+      const page = Object.values(options.webState?.fetched ?? {}).find(p => p.url === entry.url &&
+        entry.excerpt.split(/\n\n+/).filter(Boolean).every(part => p.text.includes(part)));
+      if (options.webState && !page && !sources.some(s => s.uri === entry.url && s.excerpt === entry.excerpt && s.id === entry.id)) {
+        sourceErrors.push("Use web.read and quote exact archived text for "+entry.url);
+        continue;
+      }
+      const revision = page?.sha256 ?? await publicSourceRevision(entry.excerpt);
       const id = entry.id ?? `s${(await sha256(`${entry.url}:${revision}`)).slice(0, 24)}`;
       if (!sources.some((s) => s.id === id)) {
         sources.push({
@@ -351,6 +358,14 @@ export async function verifyPublicResearchDeliverables(
         spec.draft.observations.some((o) => !draft.observations.some((n) => n.id === o.id))
       ) {
         return persistResearchIssues(workspace, ["Enrichment must retain original claim and observation IDs."]);
+      }
+    }
+    for (const observation of draft.observations) {
+      if (observation.status !== "observed" || observation.value === null) continue;
+      const source = sources.find(s => s.id === observation.sourceId);
+      const numbers = source?.excerpt.replaceAll(",", "").replaceAll("−","-").match(/[+-]?\d+(?:\.\d+)?/g) ?? [];
+      if (!numbers.some(n => Number(n) === observation.value)) {
+        return persistResearchIssues(workspace, ["Observed value must occur in its original excerpt: "+observation.id]);
       }
     }
     for (const dep of draft.dependencies) {
@@ -482,6 +497,7 @@ export function createPublicResearchPiLoader(strategies: MarketResearchStrategie
         spec,
         strategy,
         initialSources: sources,
+        webState,
         filingSourceRefs,
         validateStageSpec: strategy.validateStageSpec
           ? (stageSpec, allSources) => strategy.validateStageSpec!({ env, run, stageSpec, sources: allSources })
@@ -500,6 +516,7 @@ export function createPublicResearchPiLoader(strategies: MarketResearchStrategie
       systemPrompt: PURE_PI_PUBLIC_RESEARCH_SYSTEM,
       workspaceFiles,
       enableExec: true,
+      hostState: { web: webState },
       strictBudget: true,
       ledger: { kind: "public-research", runId: run.runId },
       reserve: async () => {
@@ -529,7 +546,7 @@ export function createPublicResearchPiLoader(strategies: MarketResearchStrategie
             if (!strategy.validateStageSpec) return { ok: true };
             return strategy.validateStageSpec({ env, run, stageSpec: args[0], sources });
           },
-          verify: async () => runVerification(workspace),
+          verify: async () => { const {ok, errors} = await runVerification(workspace); return {ok, errors}; },
         },
       }),
       validateBeforeFinish: async (workspace) => {

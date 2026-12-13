@@ -226,7 +226,7 @@ test("verifyValuationDeliverables rejects unknown evidence citations", async () 
   assert.ok(bad.errors.some((e) => e.includes("e9999999999")));
 });
 
-test("verifyValuationDeliverables hydrates dynamically registered evidence persisted across DO eviction", async () => {
+test("verifyValuationDeliverables ignores untrusted model workspace evidence on cold start", async () => {
   const ws = createInMemoryWorkspace();
   const full = sampleValuationState();
   const persistedEvidence = [...full.evidence.values()];
@@ -238,8 +238,9 @@ test("verifyValuationDeliverables hydrates dynamically registered evidence persi
   // Simulate cold DO reload where baseState.evidence only has pre-registered non-SEC items.
   const coldBase: ValuationState = { ...full, evidence: new Map() };
   const res = await verifyValuationDeliverables(ws, coldBase);
-  assert.equal(res.ok, true, res.errors.join("; "));
-  assert.equal(res.state?.evidence.has("e1111111111"), true);
+  assert.equal(res.ok, false);
+  await ws.fs.writeFile("/workspace/out/new-evidence.json", JSON.stringify([{...persistedEvidence[0],publishedAt:"2030-10-30"}]));
+  assert.equal((await verifyValuationDeliverables(ws,full)).ok,false);
 });
 
 test("researchValuation preserves Map fields (evidence, dimensions) across PiRuntime outcome persistence", async () => {
