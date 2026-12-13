@@ -69,6 +69,7 @@ export function filingOpening(
       },
     } : {}),
     ...(flow ? { releasePeriod: flow.releasePeriod } : {}),
+    incomingSourceIds: quarterBundle?.incomingSourceIds,
     ...(expectations ? { expectations: {
       path: "/workspace/in/expectations.json", asOf: expectations.asOf,
       prior: expectations.comparison?.accession, guidanceCount: expectations.guidance.length,
@@ -99,7 +100,7 @@ export function filingOpening(
       sources: "/workspace/in/filing/sources.json",
       outDir: "/workspace/out/",
     },
-    first: "Read /workspace/CONTRACT.md and /workspace/in/filing/manifest.json using native read/ls/grep tools (in parallel), write and execute /workspace/out/calc.js via exec (importing parseCsv/round/pctChange from codemode:utils), author HTML blocks with data-origin=\"source|computed\", validate and inspect rendered screenshots via codemode:spontra (verify() and preview()), then end your turn concisely to submit.",
+    first: "Read /workspace/CONTRACT.md and the first 40 lines of /workspace/in/filing/manifest.json in parallel. Start with targeted codemode:spontra.facts calls, write and execute /workspace/out/calc.js via exec (importing parseCsv/round/pctChange from codemode:utils), author HTML blocks with data-origin=\"source|computed\", validate and inspect rendered screenshots via codemode:spontra (verify() and preview()), then end your turn concisely to submit.",
   });
 }
 

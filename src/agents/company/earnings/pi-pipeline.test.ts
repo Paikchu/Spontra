@@ -573,3 +573,14 @@ test("reported values, chart points and independent arithmetic must match frozen
     assert.equal(result.ok,false,variation);
   }
 });
+
+test("focused facts retain period, scale, identifiers and a continuation cursor", async () => {
+  const {lookupFacts}=await import("./pi-pipeline.ts");
+  const snapshot=sampleSnapshot();
+  const hit=lookupFacts([snapshot],{query:"Revenue",months:3,end:"2026-09-30"});
+  assert.equal(hit.items?.[0]?.valueBase,1200000000);
+  assert.equal(hit.items?.[0]?.ref,"f_rev");
+  assert.equal(hit.total,1);
+  assert.equal(lookupFacts([snapshot],{query:"revenue",months:9}).total,0);
+  assert.equal(lookupFacts(Array(9).fill(snapshot),{query:"Revenue"}).nextOffset,12);
+});
