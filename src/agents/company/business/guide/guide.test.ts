@@ -48,8 +48,6 @@ function sampleBusiness(): GuideBusiness {
         yoyGrowthPct: 19.0,
         companyOpMarginPct: 21.5,
         companyCapexToRevPct: 8.5,
-        forwardPe: 26.4,
-        evToRevenue: 6.2,
         tier: "direct",
         sector: "software",
         sourceId: "peer-sec-RIVAL-2026-09-30",

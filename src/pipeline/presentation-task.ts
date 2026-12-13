@@ -9,7 +9,7 @@ import { SecModelOutputError } from "../ai/model-stream.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../operations.ts";
 import { knownCik } from "./identity.ts";
 import { flushOutbox, outboxStatement } from "./outbox.ts";
-import type { TaskImplementation, TaskOutcome } from "./tasks.ts";
+import { reserveDailyBudget, type TaskImplementation, type TaskOutcome } from "./tasks.ts";
 
 /** Changing the judge's prompt or checks judges every degraded issuer once more. */
 export const PRESENTATION_VERSION = "presentation.v1";
@@ -17,12 +17,8 @@ export const PRESENTATION_VERSION = "presentation.v1";
 const DEFAULT_DAILY_CALLS = 60;
 const MODEL_BUDGET_MS = 3 * 60_000;
 
-async function reserveCall(env: AnalysisEnv, now: Date): Promise<boolean> {
-  const cap = Number(env.PRESENTATION_DAILY_CALLS) || DEFAULT_DAILY_CALLS;
-  const row = await env.DB!.prepare("INSERT INTO feature_budget (day,feature,units) VALUES (?,?,1) ON CONFLICT(day,feature) DO UPDATE SET units=units+1 WHERE units<? RETURNING units")
-    .bind(now.toISOString().slice(0, 10), "presentation-calls", cap).first<{ units: number }>().catch(() => null);
-  return !!row;
-}
+const reserveCall = (env: AnalysisEnv, now: Date) =>
+  reserveDailyBudget(env.DB!, "presentation-calls", Number(env.PRESENTATION_DAILY_CALLS) || DEFAULT_DAILY_CALLS, now);
 
 /**
  * Judges the income statement of an issuer whose newest published quarter shows the lines after operating income as one

@@ -1,5 +1,6 @@
 import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
 import { z } from "zod";
+import { aiUsageFromMetrics, recordAiUsage } from "../runs/usage.ts";
 import { WebSearchError, type ContentData, type ContentRequest, type SearchData, type SearchProvider, type SearchRequest } from "./types.ts";
 import { isEdgarUrl, normalizeContent, normalizeSearch, publicUrl } from "./validation.ts";
 
@@ -65,4 +66,43 @@ export class DeepSeekWebProvider implements SearchProvider {
     const data = pageResponse.parse(await this.request("fetch", { url: r.url }));
     return { kind: "content", url: r.url, text: data.content, format: "markdown", completeness: "unverified" };
   }
+}
+
+export type WebLedgerContext = {
+  kind: string;
+  ticker?: string;
+  runId?: string;
+  userHash?: string;
+  conversationId?: string;
+};
+
+/** Shared DeepSeek Search/Fetch provider wired to the `ai_usage` ledger. */
+export function createDeepSeekWebProvider(
+  env: { DB?: D1Database },
+  apiKey: string,
+  ledger: WebLedgerContext,
+  signal?: AbortSignal,
+): DeepSeekWebProvider {
+  return new DeepSeekWebProvider({
+    apiKey,
+    signal,
+    record: (call) =>
+      recordAiUsage(
+        env,
+        aiUsageFromMetrics(
+          { stage: call.stage, model: "search-fetch-api", ...(call.error ? { error: call.error } : {}) },
+          {
+            at: new Date(Date.now() - call.durationMs).toISOString(),
+            durationMs: call.durationMs,
+            provider: "deepseek",
+            kind: ledger.kind,
+            searchCalls: call.searchCalls,
+            ...(ledger.ticker ? { ticker: ledger.ticker } : {}),
+            ...(ledger.runId ? { runId: ledger.runId } : {}),
+            ...(ledger.userHash ? { userHash: ledger.userHash } : {}),
+            ...(ledger.conversationId ? { conversationId: ledger.conversationId } : {}),
+          },
+        ),
+      ),
+  });
 }

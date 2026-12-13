@@ -65,16 +65,12 @@ export async function handlePipelineQueue(batch: MessageBatch<unknown>, env: Ana
     return;
   }
   if (batch.queue === DEAD_QUEUE_NAME) {
-    const db = env.DB!;
-    const at = new Date().toISOString();
-    await db.batch(batch.messages.map(item => {
+    for (const item of batch.messages) {
       const body = item.body as { kind?: string; type?: string; task?: string; ticker?: string } | null;
       const name = body?.kind === "task" ? body.task : body?.type;
       // Error level, so a dead letter raises the Worker's error notification.
       console.error(JSON.stringify({ event: "pipeline-dead", id: item.id, kind: body?.kind, name, ticker: body?.ticker, attempts: item.attempts }));
-      return db.prepare("INSERT INTO pipeline_dead (id, kind, name, ticker, body, attempts, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING")
-        .bind(item.id, body?.kind ?? null, name ?? null, body?.ticker ?? null, JSON.stringify(item.body), item.attempts, at);
-    }));
+    }
     batch.ackAll();
     return;
   }

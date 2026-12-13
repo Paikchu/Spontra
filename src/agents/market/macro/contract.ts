@@ -48,8 +48,6 @@ export const MACRO_CANONICAL_CLAIM_IDS = [
   "macro_valuation_scenario_bridge",
 ] as const;
 
-export type MacroCanonicalClaimId = (typeof MACRO_CANONICAL_CLAIM_IDS)[number];
-
 export type MacroYieldCurvePoint = {
   tenor: "3m" | "2y" | "5y" | "10y" | "30y";
   label: string;

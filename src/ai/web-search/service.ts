@@ -1,13 +1,14 @@
+import { sha256 } from "../../lib/sha256.ts";
 import { WebSearchError, type CachePolicy, type ContentData, type ContentRequest, type Retrieval,
   type RetrievalData, type SearchData, type SearchProvider, type SearchRequest } from "./types.ts";
-import type { SearchStore, StoredResult } from "./store.ts";
-import { digest, isEdgarUrl, normalizeContent, normalizeSearch } from "./validation.ts";
+import type { D1R2SearchStore, StoredResult } from "./store.ts";
+import { isEdgarUrl, normalizeContent, normalizeSearch } from "./validation.ts";
 const MINUTE = 60_000;
 export class WebSearchService {
   private readonly provider: SearchProvider;
-  private readonly store: SearchStore;
+  private readonly store: D1R2SearchStore;
   private readonly now: () => number;
-  constructor(provider: SearchProvider, store: SearchStore, now: () => number = Date.now) {
+  constructor(provider: SearchProvider, store: D1R2SearchStore, now: () => number = Date.now) {
     this.provider = provider; this.store = store; this.now = now;
   }
   async search(request: SearchRequest, policy: CachePolicy): Promise<Retrieval<SearchData>> {
@@ -31,7 +32,7 @@ export class WebSearchService {
     if (!Number.isFinite(maxAge) || maxAge < 0 || maxAge > 30 * 24 * 60 * MINUTE)
       throw new WebSearchError("invalid_request");
     const provider = kind === "content" ? this.provider.contentId ?? this.provider.id : this.provider.id;
-    const key = await digest({ version: 1, provider, scope: policy.scope, kind, request });
+    const key = await sha256(JSON.stringify({ version: 1, provider, scope: policy.scope, kind, request }));
     const wrap = (stored: StoredResult, cache: "hit" | "miss"): Retrieval<T> => ({
       data: stored.data as T, provider, fetchedAt: new Date(stored.fetchedAt).toISOString(),
       expiresAt: new Date(stored.expiresAt).toISOString(), cacheKey: key, cache,

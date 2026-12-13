@@ -2,8 +2,6 @@
 export interface SearchRequest {
   query: string;
   maxResults?: number;
-  depth?: "basic" | "advanced";
-  topic?: "general" | "news";
   includeDomains?: string[];
   excludeDomains?: string[];
   startDate?: string;

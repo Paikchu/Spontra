@@ -3,7 +3,6 @@ import { posix } from "node:path";
 import { pathToFileURL } from "node:url";
 import ts from "typescript";
 import { validateRegistry } from "../../src/pipeline/registry.ts";
-import { validateAgentTeamRegistry } from "../../src/agents/registry.ts";
 import { AGENT_TIERS, canDependOnTier, type AgentTier } from "../../src/agents/types.ts";
 import { checkProductCode, selfTest } from "./check-issuer-literals.ts";
 
@@ -15,11 +14,9 @@ import { checkProductCode, selfTest } from "./check-issuer-literals.ts";
 const BROWSER_SAFE_SRC = new Set([
   "src/foundation/publishing/artifact-contract.ts",
   "src/foundation/publishing/artifact-theme.css",
-  "src/foundation/publishing/translation-runtime.ts",
   "src/foundation/policy/features-contract.ts",
   "src/foundation/policy/features-runtime.ts",
   "src/foundation/financials/business-flow-contract.ts",
-  "src/foundation/financials/runtime/policy.ts",
   "src/lib/locale.ts",
 ]);
 
@@ -33,7 +30,7 @@ function parseAgentPath(filePath: string): AgentPath | null {
 }
 
 function isPublicAgentTarget({ rest }: AgentPath): boolean {
-  return !rest || /^(?:index|manifest|reader|contract|[^/]+-contract)(?:\.ts)?$/.test(rest);
+  return !rest || /^(?:index|reader|contract|[^/]+-contract)(?:\.ts)?$/.test(rest);
 }
 
 function isAllowedMarketSharedCrossImport(srcAgent: AgentPath, targetAgent: AgentPath): boolean {
@@ -93,7 +90,7 @@ export function checkSourceBoundary(file: string, source: string): string[] {
           errors.push(`${file}: lower-tier agent (${srcAgent.tier}) imports higher-tier agent (${targetAgent.tier}) via ${specifier}`);
         }
         if (!typeOnly && !isAllowedMarketSharedCrossImport(srcAgent, targetAgent) && !isPublicAgentTarget(targetAgent)) {
-          errors.push(`${file}: import ${specifier} through the agent's top-level index, manifest, reader, contract or *-contract`);
+          errors.push(`${file}: import ${specifier} through the agent's top-level index, reader, contract or *-contract`);
         }
       }
     }
@@ -179,7 +176,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const errors = [
     ...await checkArchitecture(),
     ...validateRegistry().map(error => `analysis events: ${error}`),
-    ...validateAgentTeamRegistry().map(error => `agent team registry: ${error}`),
     ...selfTest(),
     ...await checkProductCode(),
   ];

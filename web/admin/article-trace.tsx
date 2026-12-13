@@ -20,8 +20,9 @@ import type {
   ArticleTraceDocument,
   ArticleTraceKind,
   TracePromptContext,
-} from "@/src/api/admin/types/article-trace-admin";
-import { adminApi, AdminApiError } from "./admin-api";
+} from "@/src/ai/runs/article-trace-contract";
+import { adminApi } from "./admin-api";
+import { isAdminUnauthorized } from "./admin-utils";
 import {
   buildLimitEntries,
   buildTrajectoryEvents,
@@ -52,7 +53,6 @@ type Props = {
   runOptions?: ReadonlyArray<{ runId: string; label: string }>;
   onSelectRunId?: (runId: string | null) => void;
   title?: string;
-  embedded?: boolean;
   onUnauthorized?: () => void;
 };
 
@@ -223,7 +223,6 @@ export function ArticleTracePanel({
   runOptions,
   onSelectRunId,
   title,
-  embedded = false,
   onUnauthorized,
 }: Props) {
   const [refresh, setRefresh] = useState(0);
@@ -260,7 +259,7 @@ export function ArticleTracePanel({
       })
       .catch(error => {
         if (controller.signal.aborted) return;
-        if (error instanceof AdminApiError && error.status === 401) unauthRef.current?.();
+        if (isAdminUnauthorized(error)) unauthRef.current?.();
         setState({
           key: requestKey,
           status: "error",
@@ -300,12 +299,10 @@ export function ArticleTracePanel({
   return (
     <section
       className="at-panel"
-      data-embedded={embedded ? "true" : undefined}
       aria-label={title ? `${title} Agent 分析过程` : "Agent 分析过程"}
     >
       <header className="at-head">
         <div className="at-title-row">
-          {!embedded && <h3>Agent 调用轨迹与耗时</h3>}
           {trace && statusMeta && (
             <div className="at-status-line">
               <span className="at-status" data-tone={statusMeta.tone}>{statusMeta.label}</span>
@@ -981,7 +978,7 @@ function TrajectoryWorkbench({
                 >
                   <span className="at-gutter" aria-hidden="true">
                     {ev.turnStart
-                      ? <span className="at-gutter-turn">第 {ev.turn} 轮</span>
+                      ? <span>第 {ev.turn} 轮</span>
                       : <span className="at-gutter-dot">•</span>}
                   </span>
 

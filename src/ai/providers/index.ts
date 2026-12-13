@@ -13,10 +13,10 @@ import {
   type ChatRequestInput,
   type LlmProviderAdapter,
   type ProviderEnv,
+  type ProviderProtocol,
   type ResolvedModelTarget,
   type ResolvedProviderConfig,
   type StoredProvider,
-  type ThinkingProtocol,
 } from "./types.ts";
 
 export * from "./types.ts";
@@ -27,14 +27,11 @@ export {
   inferProtocolFromUrl,
   thinkingLevelMapFromEfforts,
 } from "./capabilities.ts";
-export { deepseekAdapter } from "./deepseek.ts";
-export { openrouterAdapter } from "./openrouter.ts";
 export {
   activateStoredProvider,
   deleteStoredProvider,
   dismissStoredProvider,
   listStoredProviders,
-  readStoredProviders,
   saveStoredProvider,
   updateProviderCapabilities,
 } from "./store.ts";
@@ -46,10 +43,6 @@ export const LLM_PROVIDERS: Record<"deepseek" | "openrouter", LlmProviderAdapter
 
 /** Pi provider id reserved for legacy in-flight sessions and custom `ai_endpoints` models. */
 export const PI_LEGACY_PROVIDER = "spontra";
-
-export function inferCustomThinkingProtocol(url: string): ThinkingProtocol {
-  return inferProtocolFromUrl(url);
-}
 
 export function isOfficialOpenAiUrl(url: string): boolean {
   try {
@@ -63,7 +56,7 @@ export function hasEnvOpenAiProvider(env: ProviderEnv): boolean {
   return Boolean(env.OPENAI_REVIEW_MODEL?.trim() || env.OPENAI_API_KEY?.trim());
 }
 
-export function envFallbackKey(env: ProviderEnv, protocol: ThinkingProtocol, baseUrl = ""): string {
+export function envFallbackKey(env: ProviderEnv, protocol: ProviderProtocol, baseUrl = ""): string {
   if (protocol === "deepseek") return env.DEEPSEEK_API_KEY?.trim() || "";
   if (protocol === "openrouter") return env.OPENROUTER_API_KEY?.trim() || "";
   if (protocol === "openai" && isOfficialOpenAiUrl(baseUrl)) return env.OPENAI_API_KEY?.trim() || "";
@@ -249,7 +242,7 @@ export function resolveModelTarget(
 
   const custom = endpoints.find((endpoint) => endpoint.name === modelId);
   if (custom) {
-    const protocol = inferCustomThinkingProtocol(custom.url);
+    const protocol = inferProtocolFromUrl(custom.url);
     return {
       providerId: "custom",
       providerName: custom.name,
@@ -334,7 +327,7 @@ export function buildChatCompletionRequest(
   }
 
   if (target.thinkingProtocol === "deepseek") {
-    return LLM_PROVIDERS.deepseek.buildChatRequest({ ...input, effort: effectiveEffort });
+    return LLM_PROVIDERS.deepseek.buildChatRequest!({ ...input, effort: effectiveEffort });
   }
 
   const omitEffort = !supportsReasoning || effectiveEffort === null || effectiveEffort === "off";
@@ -343,7 +336,7 @@ export function buildChatCompletionRequest(
     messages: input.messages,
     ...(omitEffort ? {} : { reasoning_effort: effectiveEffort as ChatCompletionCreateParamsStreaming["reasoning_effort"] }),
     max_tokens: input.maxTokens,
-    ...(input.continuation || !target.supportsJsonObjectResponseFormat ? {} : { response_format: { type: "json_object" } }),
+    ...(!target.supportsJsonObjectResponseFormat ? {} : { response_format: { type: "json_object" } }),
     stream: true,
     stream_options: { include_usage: true },
   };

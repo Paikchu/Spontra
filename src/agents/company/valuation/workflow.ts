@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { AiRunStore, quietly } from "../../../ai/runs/store.ts";
 import { runPiSession } from "../../../ai/pi/runs.ts";
 import { packState } from "../../../ai/pi/state.ts";
@@ -20,10 +19,8 @@ import {
   type RedTeamReview,
   type ValuationAttempt,
   type ValuationDimension,
-  type ValuationDimensionKey,
   type ValuationEvidence,
   type ValuationGap,
-  type ValuationModelResult,
   type ValuationPublication,
 } from "./contract.ts";
 import { buildValuationInput, type ValuationInput } from "./input.ts";

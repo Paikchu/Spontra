@@ -93,21 +93,25 @@ export function createInMemoryWorkspace(options?: {
     }
   };
 
+  function readFile(path: string, encoding: "utf8"): Promise<string>;
+  function readFile(path: string): Promise<ReadableStream<Uint8Array>>;
+  async function readFile(path: string, encoding?: "utf8"): Promise<string | ReadableStream<Uint8Array>> {
+    const val = files.get(norm(path));
+    if (val === undefined) throw new Error(`ENOENT: ${path}`);
+    if (encoding === "utf8") {
+      return typeof val === "string" ? val : new TextDecoder().decode(val);
+    }
+    const bytes = typeof val === "string" ? new TextEncoder().encode(val) : val;
+    return new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        ctrl.enqueue(bytes);
+        ctrl.close();
+      },
+    });
+  }
+
   const fs: ComputerFsLike = {
-    async readFile(path: string, encoding?: "utf8"): Promise<any> {
-      const val = files.get(norm(path));
-      if (val === undefined) throw new Error(`ENOENT: ${path}`);
-      if (encoding === "utf8") {
-        return typeof val === "string" ? val : new TextDecoder().decode(val);
-      }
-      const bytes = typeof val === "string" ? new TextEncoder().encode(val) : val;
-      return new ReadableStream<Uint8Array>({
-        start(ctrl) {
-          ctrl.enqueue(bytes);
-          ctrl.close();
-        },
-      });
-    },
+    readFile,
     async writeFile(path: string, content: string | Uint8Array) {
       const p = norm(path);
       ensureParents(p);

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Button } from "@/web/shared/ui/button";
@@ -10,7 +10,11 @@ import type {
   PublicReportVersion,
   PublicResearchRead,
 } from "@/src/agents/market/shared/contract";
+import { fmtDate, fmtDateTime, safeHttps, syncUrlSearchParams, usePopState } from "./admin-utils";
+import { usePublicFeedCache } from "./public-feed-cache";
 import "./valuation-stage.css";
+
+export { fmtDate, fmtDateTime, safeHttps };
 
 const RESEARCH_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
 
@@ -26,53 +30,11 @@ export function reportKey(r: Pick<PublicReportSummary, "reportId" | "version">):
   return `${r.reportId}::${r.version}`;
 }
 
-export function fmtDate(value: string | null | undefined): string {
-  return value ? value.slice(0, 10) : "—";
-}
-
-export function fmtDateTime(value: string | null | undefined): string {
-  if (!value) return "—";
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) return value;
-  return new Date(ms).toLocaleString("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-}
-
-export function safeHttps(url: string | null | undefined): string | undefined {
-  return url && url.startsWith("https://") ? url : undefined;
-}
-
 export function usePublicMarketFeed<T>(url: string | null, refreshKey = 0) {
-  const [state, setState] = useState<{ url: string; data?: T; failure?: boolean }>();
-  useEffect(() => {
-    if (!url) return;
-    const ctrl = new AbortController();
-    void fetch(url, {
-      signal: ctrl.signal,
-      credentials: "same-origin",
-      cache: refreshKey > 0 ? "no-store" : "default",
-    })
-      .then(async res => {
-        if (!res.ok) throw new Error(String(res.status));
-        const data = await res.json() as T;
-        if (!ctrl.signal.aborted) setState({ url, data });
-      })
-      .catch(() => {
-        if (!ctrl.signal.aborted) setState({ url, failure: true });
-      });
-    return () => ctrl.abort();
-  }, [url, refreshKey]);
-  return url && state?.url === url ? state : undefined;
+  return usePublicFeedCache<T>(url ?? "", refreshKey);
 }
 
-export function initialMarketTargetFromUrl(): { reportId: string; version: string } | null {
+function initialMarketTargetFromUrl(): { reportId: string; version: string } | null {
   try {
     const params = new URLSearchParams(window.location.search);
     const reportId = params.get("reportId");
@@ -86,36 +48,12 @@ export function initialMarketTargetFromUrl(): { reportId: string; version: strin
   }
 }
 
-export function syncMarketTargetInUrl(target: { reportId: string; version: string } | null, push = false) {
-  try {
-    const url = new URL(window.location.href);
-    if (target) {
-      url.searchParams.set("reportId", target.reportId);
-      url.searchParams.set("version", target.version);
-    } else {
-      url.searchParams.delete("reportId");
-      url.searchParams.delete("version");
-    }
-    const next = `${url.pathname}${url.search}${url.hash}`;
-    if (next !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
-      if (push) window.history.pushState(null, "", next);
-      else window.history.replaceState(null, "", next);
-    }
-  } catch {
-    /* ignore history errors */
-  }
-}
-
 export function useMarketUrlTarget() {
   const [selectedTarget, setSelectedTarget] = useState<{ reportId: string; version: string } | null>(initialMarketTargetFromUrl);
-  useEffect(() => {
-    const onPopState = () => setSelectedTarget(initialMarketTargetFromUrl());
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, []);
+  usePopState(() => setSelectedTarget(initialMarketTargetFromUrl()));
   const updateTarget = (target: { reportId: string; version: string } | null, push = true) => {
     setSelectedTarget(target);
-    syncMarketTargetInUrl(target, push);
+    syncUrlSearchParams({ reportId: target?.reportId ?? null, version: target?.version ?? null }, push);
   };
   return [selectedTarget, updateTarget] as const;
 }

@@ -6,7 +6,6 @@ import type { DailyPriceBar, LiveMarketDaily, MarketSessionState } from "../mark
  * Every request sends the same headers.
  */
 const YAHOO_CHART_ENDPOINT = "https://query1.finance.yahoo.com/v8/finance/chart";
-export const YAHOO_FUNDAMENTALS_ENDPOINT = "https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries";
 export const YAHOO_HEADERS = { accept: "application/json", "user-agent": "Mozilla/5.0 (compatible; Spontra/1.0)" } as const;
 
 /** Yahoo writes a share class with a dash (BRK-B) where filings use a dot (BRK.B). */

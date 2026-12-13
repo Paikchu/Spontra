@@ -5,7 +5,6 @@
 import { AI_MODELS, AI_EFFORTS, type AiModel, type AiEffort } from "../../../ai/models.ts";
 import type {
   EffortSource,
-  LlmProviderId,
   OpenRouterProviderRouting,
   ProviderKeySource,
   ProviderProtocol,
@@ -13,7 +12,7 @@ import type {
 } from "../../../ai/providers/types.ts";
 
 export { AI_MODELS, AI_EFFORTS, type AiModel, type AiEffort };
-export type { EffortSource, LlmProviderId, OpenRouterProviderRouting, ProviderKeySource, ProviderProtocol, ProviderVerifyResult };
+export type { EffortSource, OpenRouterProviderRouting, ProviderKeySource, ProviderProtocol, ProviderVerifyResult };
 
 export type AiProviderView = {
   id: string;
@@ -48,24 +47,6 @@ export type AiModelOption = {
   effortSource: EffortSource;
   isActiveProvider: boolean;
   supportsVision: boolean;
-};
-
-export type AiProviderUpdateInput = {
-  provider?: string;
-  name: string;
-  baseUrl: string;
-  apiKey?: string;
-  clearApiKey?: boolean;
-  modelName: string;
-  providerRouting?: OpenRouterProviderRouting | null;
-  activate?: boolean;
-};
-
-export type AiProviderVerifyInput = {
-  provider?: string;
-  baseUrl: string;
-  apiKey?: string;
-  modelName: string;
 };
 
 export type AiToolModelRow = {

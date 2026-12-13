@@ -74,8 +74,7 @@ export function BenchmarkPlaceholder({ scopeLabel }: { scopeLabel: string }) {
   );
 }
 
-export type ReportSplitWorkspaceProps = {
-  className?: string;
+type ReportSplitWorkspaceProps = {
   articlePaneClassName?: string;
   ariaLabel: string;
   backLabel?: string;
@@ -83,7 +82,7 @@ export type ReportSplitWorkspaceProps = {
   contextText: string;
   versionControl?: ReactNode;
   extraControls?: ReactNode;
-  historyNotice?: { label: string; returnLabel?: string; onReturn: () => void } | null;
+  historyNotice?: { label: string; onReturn: () => void } | null;
   inspectorOpen: boolean;
   onToggleInspector?: () => void;
   inspectorTab: SplitInspectorPanel;
@@ -93,7 +92,6 @@ export type ReportSplitWorkspaceProps = {
   sourcesLoading?: boolean;
   sources?: readonly SplitWorkspaceSourceItem[];
   sourcesEmptyText?: string;
-  sourcesContent?: ReactNode;
   children: ReactNode;
 };
 
@@ -102,7 +100,6 @@ export type ReportSplitWorkspaceProps = {
  * Filing Stream, Valuation, and Business Map so all three share identical inspection ergonomics.
  */
 export function ReportSplitWorkspace({
-  className,
   articlePaneClassName,
   ariaLabel,
   backLabel,
@@ -120,7 +117,6 @@ export function ReportSplitWorkspace({
   sourcesLoading = false,
   sources,
   sourcesEmptyText = "当前版本暂无可追溯的数据来源记录。",
-  sourcesContent,
   children,
 }: ReportSplitWorkspaceProps) {
   const splitRef = useRef<HTMLDivElement>(null);
@@ -196,11 +192,10 @@ export function ReportSplitWorkspace({
     onInspectorTabChange(next);
   }
 
-  const rootClass = className ? `stream-detail-active flex min-w-0 flex-col ${className}` : "stream-detail-active flex min-w-0 flex-col";
   const leftPaneClass = articlePaneClassName ? `stream-article-pane ${articlePaneClassName}` : "stream-article-pane";
 
   return (
-    <article className={rootClass} aria-label={ariaLabel} data-report-layout>
+    <article className="stream-detail-active flex min-w-0 flex-col" aria-label={ariaLabel} data-report-layout>
       <div className="stream-detail-bar">
         <div className="stream-detail-identity">
           {backLabel && onBack && (
@@ -245,7 +240,7 @@ export function ReportSplitWorkspace({
             <div className="stream-history-notice" role="status">
               <span>{historyNotice.label}</span>
               <button type="button" className="stream-history-return" onClick={historyNotice.onReturn}>
-                {historyNotice.returnLabel ?? "回到当前线上"}
+                回到当前线上
               </button>
             </div>
           )}
@@ -290,7 +285,7 @@ export function ReportSplitWorkspace({
                 {traceContent}
               </TabsContent>
               <TabsContent value="sources" className="stream-inspector-body">
-                {sourcesContent ? sourcesContent : sourcesLoading ? (
+                {sourcesLoading ? (
                   <p className="text-sm text-muted-foreground" role="status">正在加载数据来源…</p>
                 ) : sources && sources.length > 0 ? (
                   <div className="stream-sources-panel">

@@ -1,4 +1,3 @@
-export { macroAgentManifest } from "./manifest.ts";
 export { MACRO_RESEARCH_STRATEGY, readMacroFrozenLedgerForDraft } from "./policy.ts";
 export {
   MACRO_CANONICAL_CLAIM_IDS,
@@ -28,7 +27,6 @@ export {
   macroSyncRequestSchema,
   macroTriggerResearchRequestSchema,
 } from "./schema.ts";
-export { computeMacroMaterialityDiff } from "./compute.ts";
 export {
   buildAndFreezeMacroLedger,
   readFrozenMacroLedger,
@@ -51,7 +49,6 @@ export {
 export {
   listMacroReports,
   readCompiledMacroStage,
-  readCurrentMacroValuationPack,
   readMacroAdminStatus,
   readMacroReport,
   readMacroSeriesChartDetail,

@@ -14,20 +14,11 @@ import {
 import { verifyAccessClaims } from "../../foundation/auth/cloudflare-access.ts";
 import { readUserProfile, updateUserDisplayName, updateUserWatchlist } from "../services/user/profile.ts";
 import type { InterfaceReadEnv, SiteContext } from "../types.ts";
+import { matchesEtag } from "./http.ts";
 
 const root = "/api/profile/v1";
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers });
-
-function matchesEtag(header: string | null, etag: string): boolean {
-  if (!header) return false;
-  if (header.trim() === "*") return true;
-  const normalizedTarget = etag.replace(/^W\//, "");
-  return header
-    .split(",")
-    .map((candidate) => candidate.trim())
-    .some((candidate) => candidate === etag || candidate.replace(/^W\//, "") === normalizedTarget);
-}
 
 const VALID_GUARDRAIL_KINDS = new Set([
   "max_single_weight",
@@ -93,7 +84,7 @@ export async function handleProfileRequest(
   } else if (agentBriefingItem) {
     if (method !== "PATCH") return json({ error: "Method not allowed" }, 405);
   } else if (isAgentGuardrails) {
-    if (method !== "GET" && method !== "PUT" && method !== "POST") return json({ error: "Method not allowed" }, 405);
+    if (method !== "PUT") return json({ error: "Method not allowed" }, 405);
   } else if (agentGuardrailItem) {
     if (method !== "DELETE") return json({ error: "Method not allowed" }, 405);
   } else if (item ? method !== "PUT" && method !== "DELETE" : method !== "GET" && method !== "PATCH") {
@@ -274,9 +265,6 @@ async function handleAgentRoute(input: {
     }
 
     if (input.isAgentGuardrails) {
-      if (input.request.method === "GET") {
-        return json(await stub.listGuardrailsRpc(caller));
-      }
       const body = (await input.request.json().catch(() => null)) as Record<string, unknown> | null;
       if (
         !body ||

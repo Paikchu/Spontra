@@ -1,19 +1,11 @@
 /* Model-written outputs (findings, business tree, explainer): runs and versions, on Spontra tokens. */
-.ai-detail { min-width: 0; overflow: auto; }
-.ai-workspace .ra-report-row { align-items: flex-start; }
-.ai-workspace .company-logo { margin-top: 2px; }
-.ai-workspace .ra-row-info { display: grid; gap: 4px; }
-.ai-workspace .ra-row-info small { margin-left: 0; font-size: 11px; white-space: normal; line-height: 1.5; }
 .ai-pad { padding: 20px 0 32px; }
-.bs-panel .ai-pad { padding: 0 0 var(--space-6); }
 .ai-empty { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-6); color: var(--ink-muted); font-size: 14px; }
 .ai-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-5); flex-wrap: wrap; }
 .ai-head > div { min-width: 0; }
 .ai-head h2 { margin: 0 0 6px; color: var(--ink); font-size: 19px; font-weight: 650; }
 .ai-head p { margin: 0; color: var(--ink-muted); font-size: 13px; overflow-wrap: anywhere; }
 .ai-trigger { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.ai-trigger label, .ai-versions-head label { display: flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--ink-muted); font-size: 12px; }
-.ai-trigger select, .ai-versions select { max-width: min(100%, 380px); height: var(--control-sm); padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--sp-radius-sm); background: var(--surface-sunken); color: var(--ink); font-size: 12px; }
 .ai-confirm { display: flex; gap: var(--space-2); }
 .ai-hint { margin: var(--space-3) 0; color: var(--ink-muted); font-size: 13px; line-height: 1.6; }
 .ai-muted { display: flex; align-items: center; gap: 6px; color: var(--ink-muted); font-size: 13px; }
@@ -42,7 +34,6 @@
 .ai-card header small { color: var(--ink-muted); font-family: var(--mono); font-size: 11px; }
 .ai-card p { max-width: 72ch; margin: 0 0 var(--space-2); color: var(--ink-soft); font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
 .ai-card > small { display: block; color: var(--ink-muted); font-size: 12px; }
-.ai-severity { color: var(--ink-muted); font-size: 12px; }
 .ai-section h4 { margin: var(--space-3) 0 4px; color: var(--ink); font-size: 13px; }
 .ai-section ul { margin: 0; padding-left: 18px; color: var(--ink-soft); font-size: 13px; line-height: 1.7; }
 .ai-usage-panel { margin-top: var(--space-4); }
@@ -61,8 +52,7 @@
 .ai-tree-steps p { margin: 0 0 4px; }
 .ai-tree-steps code { display: block; color: var(--ink-muted); font-size: 11px; overflow-wrap: anywhere; }
 .ai-tree-steps pre { max-height: 220px; margin: 4px 0 0; }
-@media (max-width: 768px) { .ai-workspace { display: block; } .ai-workspace .ra-list { border-right: 0; border-bottom: 1px solid var(--line); } .ai-workspace .ra-list-scroll { max-height: 260px; } .ai-detail { max-height: none; } .ai-pad { padding: var(--space-4); } }
-.ai-lens-warnings { margin: 6px 0 10px; padding-left: 18px; color: var(--muted-foreground); font-size: 12px; }
+@media (max-width: 768px) { .ai-pad { padding: var(--space-4); } }
 
 /* 中文译文: coverage per resource, then each English string beside its Chinese. */
 .tr-link { padding: 0; border: 0; background: none; color: var(--ink); font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
@@ -78,8 +68,6 @@
 .tr-pair p { margin: 0; color: var(--ink-soft); font-size: 13px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tr-pair p[lang="zh-CN"] { color: var(--ink); }
 @media (max-width: 900px) { .tr-pair { grid-template-columns: 1fr; } }
-@media (max-width: 768px) { .ai-versions-head label { flex-wrap: wrap; } }
 @media (pointer: coarse) {
-  .ai-head :is(.ra-primary, .fm-button), .ai-versions select, .tr-link, .tr-filters .ra-segmented button,
-  .ai-workspace .ra-segmented > button { min-height: 44px; }
+  .ai-head :is(.ra-primary, .fm-button), .tr-link, .tr-filters .ra-segmented button { min-height: 44px; }
 }

@@ -8,10 +8,10 @@ import type {
   FinancialMaintenanceCompanyList, FinancialMaintenanceTask,
 } from "@/src/foundation/financials/maintenance-contract";
 import { adminApi, AdminApiError } from "./admin-api";
+import { getSessionStorage, isAdminUnauthorized, usePolling } from "./admin-utils";
 import { FinancialQuarterSummary } from "./financial-quarter-summary";
 import { FinancialUpdateHistory, financialDate } from "./financial-update-history";
 import { completeRequestId, pendingRequestId } from "./financial-maintenance-state";
-import { useOnReturn, usePageActive } from "./admin-page";
 import "./financial-maintenance.css";
 
 type Action = "extract" | "analyze" | "reread" | "retry";
@@ -26,7 +26,6 @@ function filingsOf(detail: FinancialMaintenanceCompanyDetail): Filing[] {
 }
 const filingLabel = (filing: Filing) => `${filing.filedAt} · ${filing.form}${filing.reportDate && filing.reportDate !== filing.filedAt ? ` · 期末 ${filing.reportDate}` : ""} · ${filing.accession}`;
 const activeStatuses = new Set(["queued", "running", "cancel_requested"]);
-function storage(): Storage | undefined { try { return window.sessionStorage; } catch { return undefined; } }
 
 export function FinancialMaintenance({
   onUnauthorized,
@@ -39,13 +38,13 @@ export function FinancialMaintenance({
   onMutated?: () => void;
   companyTicker: string;
 }) {
-  const [list, setList] = useState<FinancialMaintenanceCompanyList | null>(null);
-  const [ticker, setTicker] = useState(companyTicker);
+  const ticker = companyTicker;
+  const [environment, setEnvironment] = useState<FinancialMaintenanceCompanyList["environment"] | null>(null);
   const [detail, setDetail] = useState<FinancialMaintenanceCompanyDetail | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refresh, setRefresh] = useState(0);
-  const [listRefresh, setListRefresh] = useState(0);
+  const [envRefresh, setEnvRefresh] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [mutation, setMutation] = useState("");
@@ -56,88 +55,68 @@ export function FinancialMaintenance({
   const mounted = useRef(true);
   const unauthorized = useRef(onUnauthorized);
   const authenticated = useRef(onAuthenticated);
-  const selectedTicker = useRef(ticker);
   useEffect(() => { unauthorized.current = onUnauthorized; authenticated.current = onAuthenticated; }, [onUnauthorized, onAuthenticated]);
-  useEffect(() => { selectedTicker.current = ticker; }, [ticker]);
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     const controller = new AbortController();
     void adminApi<FinancialMaintenanceCompanyList>("financials/companies", { signal: controller.signal }).then(result => {
       if (controller.signal.aborted) return;
-      setList(result);
+      setEnvironment(result.environment);
       authenticated.current();
       if (!result.companies.length) setLoading(false);
     }).catch((err: Error) => {
       if (controller.signal.aborted) return;
-      if (err instanceof AdminApiError && err.status === 401) unauthorized.current();
+      if (isAdminUnauthorized(err)) unauthorized.current();
       else { setError(err.message); setLoading(false); }
     });
     return () => controller.abort();
-  }, [listRefresh]);
+  }, [envRefresh]);
 
-  const shown = usePageActive();
   useEffect(() => {
     if (!ticker) return;
     const controller = new AbortController();
-    if (shown.current) {
-      const url = new URL(window.location.href);
-      url.searchParams.set("ticker", ticker);
-      window.history.replaceState(null, "", url.pathname + url.search);
-    }
     void adminApi<FinancialMaintenanceCompanyDetail>(`financials/companies/${ticker}`, { signal: controller.signal }).then(result => {
       if (controller.signal.aborted) return;
       setDetail(result);
-      setList(previous => previous ? { ...previous, companies: previous.companies.map(company => company.ticker === result.company.ticker ? result.company : company) } : previous);
-
     }).catch((err: Error) => {
       if (controller.signal.aborted) return;
-      if (err instanceof AdminApiError && err.status === 401) unauthorized.current();
+      if (isAdminUnauthorized(err)) unauthorized.current();
       else setError(err.message);
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [ticker, refresh, shown]);
+  }, [ticker, refresh]);
 
-  useEffect(() => {
-    const timer = setInterval(() => {
-      if (!document.hidden && shown.current && !mutationLock.current) setRefresh(value => value + 1);
-    }, 10_000);
-    return () => clearInterval(timer);
-  }, [shown]);
-  useOnReturn(() => { if (!mutationLock.current) setRefresh(value => value + 1); });
+  usePolling(() => {
+    if (!mutationLock.current) setRefresh(value => value + 1);
+  }, 10_000);
   useEffect(() => { if (operation) dialog.current?.showModal(); else dialog.current?.close(); }, [operation]);
 
-  function chooseCompany(value: string) {
-    if (value === selectedTicker.current) return;
-    selectedTicker.current = value;
-    setTicker(value); setLoading(true); setDetail(null); setHistoryOpen(false); setError(""); setNotice(""); setRereadAccession("");
-  }
-  function requestRefresh() { setError(""); setRefresh(value => value + 1); setListRefresh(value => value + 1); }
+  function requestRefresh() { setError(""); setRefresh(value => value + 1); setEnvRefresh(value => value + 1); }
 
   async function performOperation() {
     if (!operation || mutationLock.current) return;
     const current = operation;
     const key = `${current.ticker}:${current.action}:${current.retryTaskId ?? ""}:${current.accessionNumber ?? ""}`;
-    const requestId = pendingRequestId(key, storage());
+    const requestId = pendingRequestId(key, getSessionStorage());
     mutationLock.current = true; setMutation(key); setError("");
     try {
       const result = await adminApi<FinancialMaintenanceActionResponse>(`financials/companies/${current.ticker}/actions`, {
         method: "POST", headers: { "idempotency-key": requestId }, body: JSON.stringify({ ...current, requestId }),
       });
-      completeRequestId(key, storage());
+      completeRequestId(key, getSessionStorage());
       if (!mounted.current) return;
       setOperation(null);
-      if (current.ticker !== selectedTicker.current) chooseCompany(current.ticker);
-      else setDetail(previous => previous ? { ...previous, tasks: [result.task, ...previous.tasks.filter(task => task.id !== result.task.id)] } : previous);
+      setDetail(previous => previous ? { ...previous, tasks: [result.task, ...previous.tasks.filter(task => task.id !== result.task.id)] } : previous);
       setNotice(result.reused ? "更新进行中" : "更新已开始");
-      setRefresh(value => value + 1); setListRefresh(value => value + 1);
+      setRefresh(value => value + 1); setEnvRefresh(value => value + 1);
       onMutated?.();
     } catch (err) {
       if (!mounted.current) return;
-      if (err instanceof AdminApiError && err.status === 401) unauthorized.current();
+      if (isAdminUnauthorized(err)) unauthorized.current();
       else {
         const definiteRejection = err instanceof AdminApiError && err.status >= 400 && err.status < 500;
-        if (definiteRejection) completeRequestId(key, storage());
+        if (definiteRejection) completeRequestId(key, getSessionStorage());
         setError(`${(err as Error).message}${definiteRejection ? "" : " · 状态未确认"}`);
         setRefresh(value => value + 1);
       }
@@ -159,13 +138,13 @@ export function FinancialMaintenance({
       onMutated?.();
     } catch (err) {
       if (!mounted.current) return;
-      if (err instanceof AdminApiError && err.status === 401) unauthorized.current();
+      if (isAdminUnauthorized(err)) unauthorized.current();
       else setError((err as Error).message);
     } finally { mutationLock.current = false; if (mounted.current) setMutation(""); }
   }
 
   const activeTask = detail?.tasks.find(task => activeStatuses.has(task.status));
-  const canAnalyze = Boolean(list?.environment.aiEnabled && list.environment.workflowAvailable);
+  const canAnalyze = Boolean(environment?.aiEnabled && environment.workflowAvailable);
   const filings = detail ? filingsOf(detail) : [];
   const rereadFiling = filings.find(filing => filing.accession === rereadAccession) ?? filings[0];
   const operationFiling = operation?.accessionNumber ? filings.find(filing => filing.accession === operation.accessionNumber) : undefined;
@@ -179,7 +158,7 @@ export function FinancialMaintenance({
           <header className="fm-company-header">
             <div><h2>{detail.company.name || ticker}{detail.company.name && detail.company.name !== ticker && <span>{ticker}</span>}</h2><p>{detail.company.lastUpdatedAt ? `最近更新 ${financialDate(detail.company.lastUpdatedAt)}` : "无数据"}</p></div>
             <div className="fm-actions">
-              <button className="ra-primary" disabled={!!mutation || !!activeTask || !list} onClick={() => setOperation({ ticker, action: "extract" })}>{activeTask ? <LoaderCircle className="ra-spin" size={18} strokeWidth={1.5} /> : <RefreshCw size={18} strokeWidth={1.5} />}{activeTask ? "更新中" : "更新数据"}</button>
+              <button className="ra-primary" disabled={!!mutation || !!activeTask || !environment} onClick={() => setOperation({ ticker, action: "extract" })}>{activeTask ? <LoaderCircle className="ra-spin" size={18} strokeWidth={1.5} /> : <RefreshCw size={18} strokeWidth={1.5} />}{activeTask ? "更新中" : "更新数据"}</button>
               <button className="fm-button" onClick={() => setHistoryOpen(true)}><History size={18} strokeWidth={1.5} />{activeTask ? "查看进度" : "更新记录"}</button>
             </div>
           </header>

@@ -102,6 +102,7 @@ export type EndedPiSession = {
   startupPending: boolean;
 };
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type PiAgentLoader = (spec: any) => Promise<PiAgentSpec<any>>;
 
 export type PiResumeRequest = {
@@ -176,7 +177,7 @@ export class PiRuntime {
   readonly harness: PiHarness;
   readonly workspace: ReturnType<typeof createTaskWorkspace>;
 
-  private readonly loadedByOp = new Map<string, PiAgentSpec<any>>();
+  private readonly loadedByOp = new Map<string, PiAgentSpec<unknown>>();
   private readonly opByConversation = new Map<string, string>();
   private readonly hostModulesByOp = new Map<string, HostModuleDispatch>();
   private readonly providerSessions = new Map<string, string>();
@@ -527,7 +528,7 @@ export class PiRuntime {
     });
   }
 
-  private async ensureLoaded(row: RunRow): Promise<PiAgentSpec<any> | null> {
+  private async ensureLoaded(row: RunRow): Promise<PiAgentSpec<unknown> | null> {
     const existing = this.loadedByOp.get(row.operation_id);
     if (existing) {
       if (existing.hostModules && !this.hostModulesByOp.has(row.operation_id)) {

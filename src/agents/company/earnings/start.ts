@@ -1,7 +1,7 @@
 import { earningsReleasePeriod, latestEarningsHandoff } from "./earnings-handoff.ts";
 import { buildEventTopicBundle, buildQuarterBundle, QUARTER_ALIAS_PREFIX, readReportTopics, sameQuarterEnd, type QuarterBundleSpec, type TopicSourceInput } from "./quarter-bundle.ts";
 import { readyTranscripts } from "./transcripts/library.ts";
-import { extractMaterialExcerpt, routeIncomingSource, type TopicRouteDecision } from "./topic-router.ts";
+import { extractMaterialExcerpt, routeIncomingSource } from "./topic-router.ts";
 import type { FilingReportBundleMeta, ReportTopicKind } from "./filings-contract.ts";
 import { disclosureCutoff, freezeFilingExpectations, type FilingExpectations } from "./expectations.ts";
 import { isPilotMaterial, materialSnapshotKey } from "../../../foundation/filing-material/store.ts";
@@ -121,7 +121,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
   const at = now.toISOString();
   const runId = options.runId ?? `filings-${ticker}-${now.getTime()}`;
   const manual = options.requestedBy === "manual" ? options.accession ?? null : null;
-  const operations = deps.operations ?? createAnalysisOperations(env, fetch, runId);
+  const operations = deps.operations ?? createAnalysisOperations(env, fetch);
   const repository = new D1SecRepository(db);
   const requestKey = (accession: string) => `filing-material:analysis-request:v1:${ticker}:${accession}`;
   let filings: SecFiling[];
@@ -686,64 +686,4 @@ export async function startPendingTranscriptEvolutions(
   }
 
   return { started, skipped };
-}
-
-/**
- * Unified ingestion entry point for non-SEC filings, transcripts, follow-up news, and web-search items:
- * classifies the incoming source into an existing or new living topic via `topic-router.ts`, then launches evolution.
- */
-export async function ingestAndRouteTopicSource(
-  env: AnalysisEnv,
-  input: {
-    ticker: string;
-    companyName?: string;
-    source: TopicSourceInput;
-    reportDate?: string | null;
-    items?: string | null;
-    knownEarningsPeriodEnd?: string | null;
-    requestedBy?: "scheduled" | "manual";
-    runId?: string;
-  },
-  deps: { sessions?: SessionStarter; fetcher?: typeof fetch } = {},
-): Promise<{
-  decision: TopicRouteDecision;
-  started: boolean;
-  run?: { sessionId: string; topicId: string; mode: "evolve" | "rewrite"; version: number };
-}> {
-  const excerpt = input.source.material
-    ? await extractMaterialExcerpt(env, await readMaterialSnapshot(env, input.source.material)).catch(() => input.source.text ?? "")
-    : (input.source.text ?? input.source.title ?? input.source.form);
-
-  const decision = await routeIncomingSource(env, {
-    ticker: input.ticker,
-    companyName: input.companyName,
-    sourceId: input.source.sourceId,
-    form: input.source.form,
-    filingDate: input.source.filingDate,
-    reportDate: input.reportDate,
-    items: input.items,
-    title: input.source.title,
-    url: input.source.url ?? input.source.edgarUrl,
-    excerpt,
-    knownEarningsPeriodEnd: input.knownEarningsPeriodEnd,
-  }, { fetcher: deps.fetcher, runId: input.runId });
-
-  if (decision.action === "ignore") {
-    return { decision, started: false };
-  }
-
-  const run = await startTopicEvolution(env, {
-    ticker: input.ticker,
-    companyName: input.companyName,
-    topicId: decision.topicId,
-    topicKind: decision.action === "attach_earnings" ? "earnings" : "event",
-    title: decision.action === "create_event" ? decision.title : undefined,
-    periodEnd: decision.action === "attach_earnings" ? decision.periodEnd : input.source.filingDate.slice(0, 10),
-    fiscalPeriod: decision.action === "attach_earnings" ? decision.fiscalPeriod : null,
-    incomingSources: [input.source],
-    requestedBy: input.requestedBy,
-    runId: input.runId,
-  }, { sessions: deps.sessions });
-
-  return { decision, started: true, run };
 }

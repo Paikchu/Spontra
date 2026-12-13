@@ -6,9 +6,6 @@ export const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 export const MODEL_ID_PATTERN = /^[A-Za-z0-9._:/-]{1,128}$/;
 
 export type ProviderProtocol = "deepseek" | "openrouter" | "openai";
-export type ThinkingProtocol = ProviderProtocol;
-export type LlmProviderId = string;
-export type ResolvedProviderId = string;
 export type EffortSource = "api" | "catalog" | "inferred" | "none";
 export type ProviderKeySource = "admin" | "env" | "none";
 
@@ -21,15 +18,7 @@ export const OPENAI_BASE_URL = "https://api.openai.com/v1";
 
 export const DEEPSEEK_SUGGESTED_MODELS = ["deepseek-flash", "deepseek-v4-pro"] as const;
 export const DEEPSEEK_VISION_MODEL = "deepseek-flash";
-export const OPENROUTER_DEFAULT_MODEL = "inclusionai/ling-3.2-flash";
 export const OPENROUTER_GUARD_DEFAULT_MODEL = "meta/muse-ember-1.1:free";
-export const OPENROUTER_SUGGESTED_MODELS = [
-  "meta/muse-ember-1.1:free",
-  "meta/muse-ember",
-  "meta/muse-spark-1.1",
-  "inclusionai/ling-3.2-flash",
-  "inclusionai/ling-3.2-flash:free",
-] as const;
 
 export function isValidModelId(value: unknown): value is string {
   return (
@@ -199,7 +188,6 @@ export type ChatRequestInput = {
   messages: ChatCompletionMessageParam[];
   effort: string | null;
   maxTokens: number;
-  continuation?: boolean;
 };
 
 export type ChatCompletionStreamBody = ChatCompletionCreateParamsStreaming & {
@@ -212,7 +200,7 @@ export type ResolvedModelTarget = {
   providerId: string;
   providerName: string;
   piProviderId: string;
-  thinkingProtocol: ThinkingProtocol;
+  thinkingProtocol: ProviderProtocol;
   supportsJsonObjectResponseFormat: boolean;
   modelId: string;
   baseUrl: string;
@@ -225,15 +213,8 @@ export type ResolvedModelTarget = {
 };
 
 export interface LlmProviderAdapter {
-  readonly id: "deepseek" | "openrouter";
-  readonly label: string;
-  readonly defaultBaseUrl: string;
-  readonly envKeyName: "DEEPSEEK_API_KEY" | "OPENROUTER_API_KEY";
-  readonly thinkingProtocol: ThinkingProtocol;
-  readonly supportsJsonObjectResponseFormat: boolean;
-  readonly suggestedModels: readonly string[];
   headers?(env: ProviderEnv): Record<string, string> | undefined;
-  buildChatRequest(input: ChatRequestInput): ChatCompletionStreamBody;
+  buildChatRequest?(input: ChatRequestInput): ChatCompletionStreamBody;
   buildPiModel(
     modelId: string,
     config: Pick<ResolvedProviderConfig, "baseUrl" | "supportedEfforts" | "providerRouting">,

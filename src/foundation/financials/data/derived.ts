@@ -160,7 +160,7 @@ async function readFiling(env: DisclosureArchiveEnv, record: StoredAudit, indust
  */
 export function filingQuarters(filing: { html: string; source: DocumentSource }, thirdQuarter: { html: string; source: DocumentSource } | null, priorAnnual: { html: string; source: DocumentSource } | null = null): BusinessFlowQuarter[] {
   const reviewed = priorPresentationOnly(filing.html);
-  let quarters = extractDisclosedQuarters(filing.html, filing.source, [], reviewed).quarters;
+  let quarters = extractDisclosedQuarters(filing.html, filing.source).quarters;
   const worded = !!thirdQuarter && reviewed && priorPresentationOnly(thirdQuarter.html);
   if (thirdQuarter && (worded || priorAnnual)) {
     const annual = readReportedFacts(filing.html, filing.source), nineMonths = readReportedFacts(thirdQuarter.html, thirdQuarter.source);

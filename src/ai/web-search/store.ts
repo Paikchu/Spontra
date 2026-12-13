@@ -1,18 +1,12 @@
 import type { D1Like } from "../../foundation/storage/d1-support.ts";
 import type { RetrievalData } from "./types.ts";
 export interface StoredResult { data: RetrievalData; fetchedAt: number; expiresAt: number }
-export interface SearchStore {
-  read(key: string): Promise<StoredResult | null>;
-  claim(key: string, owner: string, now: number, until: number): Promise<boolean>;
-  publish(key: string, owner: string, now: () => number, value: StoredResult): Promise<boolean>;
-  release(key: string, owner: string): Promise<void>;
-}
 /** Narrow structural port accepts the actual R2 binding and an in-memory test double. */
 export interface SearchBucket {
   get(key: string): Promise<{ json<T>(): Promise<T> } | null>;
   put(key: string, value: string): Promise<unknown>;
 }
-export class D1R2SearchStore implements SearchStore {
+export class D1R2SearchStore {
   private readonly db: D1Like;
   private readonly bucket: SearchBucket;
   constructor(db: D1Like, bucket: SearchBucket) { this.db = db; this.bucket = bucket; }

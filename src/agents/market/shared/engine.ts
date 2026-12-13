@@ -142,7 +142,6 @@ export type PublicResearchRunSpec = PublicResearchRunInput & {
 
 type ResearchNotes = { conclusions: string[]; gaps: string[]; sources: SourceSnapshot[] };
 type MachineReview = { approved: boolean; claimChecks: ResearchReview["claimChecks"]; issues: string[] };
-
 export type PublicResearchSessionSpec = {
   run: PublicResearchRunSpec;
   stage: PublicResearchStage;
@@ -151,7 +150,6 @@ export type PublicResearchSessionSpec = {
   review?: MachineReview;
   previousReview?: MachineReview | null;
 };
-
 const now = () => new Date().toISOString();
 const dayStamp = (s: string) => (s.includes("T") ? s : `${s.slice(0, 10)}T00:00:00.000Z`);
 const evidenceStages = ["research-demand", "research-financing", "synthesis", "repair"];

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, PanelRight, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, SidebarRight as PanelRight, Xmark as X } from "reicon-react";
 import type { MaterialPage, MaterialSnapshot } from "@/src/foundation/filing-material/contract";
 import { ExportTools } from "./filing-export";
 import { adminApi, adminText } from "./admin-api";
+import { safeHttps } from "./admin-utils";
 import { MarkdownInspector, indexMarkdown } from "./filing-source";
 
 const tabs = {
@@ -289,7 +290,7 @@ export function FilingInspector({ snapshot, source, tab, setTab, onError }: Prop
         <div className="l1-row"><strong>{doc.type}</strong><button className="l1-end" aria-label="关闭" onClick={() => dialog.current?.close()}><X size={16}/></button></div>
         <h2>{doc.filename}</h2><p>{doc.bytes.toLocaleString()} bytes</p><code>SHA-256　{doc.sha256}</code>
         <div className="l1-links">
-          {doc.url.startsWith("https://") && <a target="_blank" rel="noreferrer" href={doc.url}>SEC 原件</a>}
+          {safeHttps(doc.url) && <a target="_blank" rel="noreferrer" href={safeHttps(doc.url)}>SEC 原件</a>}
           <button onClick={() => showBlocks({ documentId: doc.id })}>内容块 · {counts.get(doc.id) ?? 0}</button>
           {snapshot.blocks.filter(b => b.documentId === doc.id && b.range).slice(0, 1).map(b => <button key={b.id} onClick={() => openText(b.id)}>定位 Markdown</button>)}
           {snapshot.tables.filter(t => t.documentId === doc.id).slice(0, 1).map(t => <button key={t.tableId} onClick={() => openTable(t.tableId)}>查看表格</button>)}

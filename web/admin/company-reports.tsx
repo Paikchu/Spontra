@@ -2,9 +2,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Fragment, useEffect, useState } from 'react';
 import { Refresh as RefreshCw } from "reicon-react";
 import type { ReportAdminItem, ReportAdminPage, ReportAdminStatus, ReportRunProcess } from '@/src/api/admin/types/admin';
-import { adminApi, AdminApiError } from './admin-api';
+import { adminApi } from './admin-api';
 import { FilingRunControlDialog } from './filing-run-control-dialog';
-import { useOnReturn, usePageActive } from './admin-page';
+import { isAdminUnauthorized, usePolling } from './admin-utils';
+import './business-map-companies.css';
 
 type State = { status: 'loading' } | { status: 'ready'; reports: ReportAdminItem[] } | { status: 'error' };
 const STATUS: Record<ReportAdminStatus, string> = { unreviewed: '已生成', reviewed: '已检查', processing: '生成中', failed: '失败', pending: '未生成' };
@@ -28,30 +29,25 @@ export function CompanyReports({
   const [viewing, setViewing] = useState<string | null>(null);
   const [process, setProcess] = useState<ReportRunProcess | 'loading' | 'error' | null>(null);
   const [controlDialog, setControlDialog] = useState<{ report: ReportAdminItem; mode: 'resume' | 'fresh' } | null>(null);
-  const active = usePageActive();
   useEffect(() => {
     const controller = new AbortController();
     void adminApi<ReportAdminPage>(`reports?ticker=${encodeURIComponent(ticker)}`, { signal: controller.signal })
       .then(page => { setState({ status: 'ready', reports: page.reports }); onAuthenticated?.(); })
       .catch(error => {
         if (controller.signal.aborted) return;
-        if (error instanceof AdminApiError && (error.status === 401 || error.status === 403)) onUnauthorized();
+        if (isAdminUnauthorized(error)) onUnauthorized();
         setState({ status: 'error' });
       });
     return () => controller.abort();
   }, [ticker, refresh, onUnauthorized, onAuthenticated]);
-  useEffect(() => {
-    const timer = setInterval(() => { if (!document.hidden && active.current) setRefresh(n => n + 1); }, 30_000);
-    return () => clearInterval(timer);
-  }, [active]);
-  useOnReturn(() => setRefresh(n => n + 1));
+  usePolling(() => setRefresh(n => n + 1), 30_000);
 
   async function view(report: ReportAdminItem) {
     if (viewing === report.accessionNumber) { setViewing(null); return; }
     setViewing(report.accessionNumber);
     setProcess('loading');
     try { setProcess(await adminApi<ReportRunProcess>(`reports/${report.ticker}/${report.accessionNumber}/runs/${encodeURIComponent(report.workflowInstanceId ?? '')}`)); }
-    catch (error) { if (error instanceof AdminApiError && error.status === 401) onUnauthorized(); setProcess('error'); }
+    catch (error) { if (isAdminUnauthorized(error)) onUnauthorized(); setProcess('error'); }
   }
 
   async function recheck(report: ReportAdminItem) {
@@ -62,7 +58,7 @@ export function CompanyReports({
       setSent(s => ({ ...s, [key]: `v${result.version} · ${result.checked} 处 · 不符 ${result.differs} · 读不到 ${result.unreadable}` }));
       setRechecked(s => ({ ...s, [key]: result.items.filter(i => i.status !== 'holds') }));
     } catch (error) {
-      if (error instanceof AdminApiError && error.status === 401) onUnauthorized();
+      if (isAdminUnauthorized(error)) onUnauthorized();
       setSent(s => ({ ...s, [key]: error instanceof Error ? error.message : '核对失败' }));
     }
   }
@@ -77,7 +73,7 @@ export function CompanyReports({
       setRefresh(n => n + 1);
       onMutated?.();
     } catch (error) {
-      if (error instanceof AdminApiError && (error.status === 401 || error.status === 403)) onUnauthorized();
+      if (isAdminUnauthorized(error)) onUnauthorized();
       setSent(s => ({ ...s, [key]: error instanceof Error ? error.message : '抽取失败' }));
     }
   }
@@ -91,7 +87,7 @@ export function CompanyReports({
       setRefresh(n => n + 1);
       onMutated?.();
     } catch (error) {
-      if (error instanceof AdminApiError && (error.status === 401 || error.status === 403)) onUnauthorized();
+      if (isAdminUnauthorized(error)) onUnauthorized();
       setSent(s => ({ ...s, [key]: error instanceof Error ? error.message : '提交失败' }));
     }
   }

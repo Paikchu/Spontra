@@ -1,45 +1,27 @@
 import type { PublicResearchType } from "../../agents/market/shared/index.ts";
 import { canonicalTicker } from "../../foundation/financials/runtime/policy.ts";
 import { LAYERS, type Layer } from "../../foundation/policy/features-contract.ts";
-import { DISPLAY_CONFIG_TOKEN, MAP_RESOURCES, REVISION, type MapResource, type MapRevisions } from "../../foundation/publishing/revisions-contract.ts";
+import { DISPLAY_CONFIG_TOKEN, REVISION, type MapResource, type MapRevisions } from "../../foundation/publishing/revisions-contract.ts";
 import { isLocale, type Locale } from "../../lib/locale.ts";
 import { sha256 as sha256Hex } from "../../lib/sha256.ts";
 import { getRawBusinessMap, getRawBusinessMapVersions, getPublicCapitalStructure, getPublicCompanyFlowAndBusiness } from "../services/company/business.ts";
 import { getPublicEvents, getPublicFilingDetail, getPublicFilingDigests } from "../services/company/earnings.ts";
 import { getCompanyRevisions } from "../services/company/revisions.ts";
 import { getMarketDaily, getPublicValuation } from "../services/company/valuation.ts";
-import { getPublicHomeDigest } from "../services/home.ts";
-import { MACRO_SERIES_RANGES, getPublicMacroSeries, getPublicMacroStage, getPublicMacroValuationPack, type MacroSeriesRange } from "../services/market/macro.ts";
+import { getPublicHomeDigest, homeLocale, unavailableHome } from "../services/home.ts";
+import { MACRO_SERIES_RANGES, getPublicMacroSeries, getPublicMacroStage, type MacroSeriesRange } from "../services/market/macro.ts";
 import { getMarketResearch, listMarketResearch, verifyPublicResearchList, verifyPublicResearchRead } from "../services/market/research.ts";
 import { getArtifactPreview } from "../services/preview.ts";
-import { homeLocale, unavailableHome } from "../support/home-model.ts";
 import type { SiteContext, SiteEnv } from "../types.ts";
-import { dataResponse, errorResponse } from "./http.ts";
-import { handleMapRead } from "./map-reads-adapter.ts";
+import { dataResponse, errorResponse, matchesEtag } from "./http.ts";
 
-const ANALYSIS_ORIGIN = "https://spontra-analysis.internal";
 const RESEARCH_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
-const inLocale = (path: string, locale: Locale | null) => locale && locale !== "en" ? `${path}${path.includes("?") ? "&" : "?"}locale=${locale}` : path;
-function withStageQuery(path: string, locale: Locale | null, reportId: string | null, version: string | null): string {
-  const params = new URLSearchParams();
-  if (locale && locale !== "en") params.set("locale", locale);
-  if (reportId) params.set("reportId", reportId);
-  if (version) params.set("version", version);
-  const query = params.toString();
-  return query ? `${path}?${query}` : path;
-}
 const HOME_EDGE_SECONDS = 30;
 
 const security = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "strict-origin-when-cross-origin",
   "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://images.financialmodelingprep.com; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
-};
-
-const artifactFrameSecurity = {
-  "x-content-type-options": "nosniff",
-  "referrer-policy": "strict-origin-when-cross-origin",
-  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; font-src 'self'; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
 };
 
 function json(body: unknown, status = 200) {
@@ -56,16 +38,12 @@ function json(body: unknown, status = 200) {
 export function isPublicSitePath(pathname: string): boolean {
   return pathname.startsWith("/api/business/v1/")
     || pathname === "/spontra-ios" || pathname.startsWith("/spontra-ios/")
-    || pathname === "/article-preview" || pathname === "/article-preview/"
-    || pathname === "/artifact-frame" || pathname === "/artifact-frame.html"
-    || pathname === "/theme.js"
-    || pathname.startsWith("/assets/");
+    || pathname === "/article-preview" || pathname === "/article-preview/";
 }
 
 function revalidated(request: Request, response: Response): Response {
   const etag = response.headers.get("etag");
-  const asked = request.headers.get("if-none-match");
-  if (etag && asked && asked.split(",").some(tag => tag.trim().replace(/^W\//, "") === etag.replace(/^W\//, ""))) {
+  if (etag && matchesEtag(request.headers.get("if-none-match"), etag)) {
     return new Response(null, { status: 304, headers: { ...security, etag, "cache-control": "no-cache" } });
   }
   const out = new Response(response.body, response);
@@ -77,8 +55,7 @@ function companyRevalidated(request: Request, response: Response): Response {
   const etag = response.headers.get("etag");
   const isImmutable = (response.headers.get("cache-control") ?? "").includes("immutable");
   const clientCacheControl = isImmutable ? "private, max-age=3600, immutable" : "private, no-cache";
-  const asked = request.headers.get("if-none-match");
-  if (etag && asked && asked.split(",").some(tag => tag.trim().replace(/^W\//, "") === etag.replace(/^W\//, ""))) {
+  if (etag && matchesEtag(request.headers.get("if-none-match"), etag)) {
     return new Response(null, { status: 304, headers: { ...security, etag, "cache-control": clientCacheControl } });
   }
   const out = new Response(response.body, response);
@@ -150,7 +127,7 @@ async function finalizeCompanyResponse(
   response: Response,
   cacheKey: Request | null,
   cache: Cache | undefined,
-  ctx: SiteContext,
+  ctx: SiteContext | undefined,
   privateRead: boolean,
 ): Promise<Response> {
   const cc = response.headers.get("cache-control") ?? "";
@@ -169,7 +146,7 @@ async function finalizeCompanyResponse(
   if (!headers.get("etag")) headers.set("etag", `W/"${(await sha256Hex(text)).slice(0, 32)}"`);
   headers.set("cache-control", cc.includes("immutable") ? "public, max-age=86400, immutable" : "public, max-age=14400");
   const edge = new Response(text, { status: response.status, headers });
-  if (cache && cacheKey) ctx.waitUntil(cache.put(cacheKey, edge.clone()));
+  if (cache && cacheKey && ctx) ctx.waitUntil(cache.put(cacheKey, edge.clone()));
   return companyRevalidated(request, edge);
 }
 
@@ -181,57 +158,19 @@ async function serveAsset(assetRequest: Request, env: SiteEnv, extraHeaders: Rec
   return new Response(response.body, { status: response.status, headers });
 }
 
-/** Optional fallback fetcher when an explicit upstream binding/mock is injected. */
-function remoteFetcher(env: SiteEnv, upstream?: typeof fetch): typeof fetch | null {
-  if (upstream) return upstream;
-  const binding = env.SPONTRA_ANALYSIS;
-  if (binding && typeof binding.fetch === "function") {
-    return (input, init) => binding.fetch(new Request(input, init));
-  }
-  return null;
-}
-
-async function loadRemoteRevisionState(ticker: string, fetcher: typeof fetch): Promise<{ revisions: MapRevisions; config: string | null } | null> {
-  try {
-    const response = await fetcher(ANALYSIS_ORIGIN + `/api/v1/companies/${ticker}/revision`, { signal: AbortSignal.timeout(5000), headers: { accept: "application/json" } });
-    if (!response.ok) return null;
-    const body = await response.json() as { schemaVersion?: unknown; revisions?: unknown; config?: unknown };
-    if (body.schemaVersion !== "revisions.v1" || !body.revisions || typeof body.revisions !== "object") return null;
-    const source = body.revisions as Record<string, unknown>, revisions: MapRevisions = {};
-    for (const resource of MAP_RESOURCES) {
-      const value = source[resource];
-      if (typeof value === "string" && REVISION.test(value)) revisions[resource] = value;
-    }
-    const config = typeof body.config === "string" && DISPLAY_CONFIG_TOKEN.test(body.config) ? body.config : null;
-    return { revisions, config };
-  } catch {
-    return null;
-  }
-}
-
 export async function handlePublicGatewayRequest(
   request: Request,
   env: SiteEnv,
-  ctx: SiteContext,
-  upstream?: typeof fetch,
+  ctx?: SiteContext,
   cache?: Cache,
-  trustedConfig?: string | null,
 ): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname.startsWith("/api/")) {
-    const remote = remoteFetcher(env, upstream);
-
     // 1. Signed artifact preview (for visual review & admin preview).
     const preview = url.pathname.match(/^\/api\/business\/v1\/artifact-preview\/([A-Za-z0-9_.-]{20,1000})$/);
     if (preview) {
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
       try {
-        if (remote) {
-          const response = await remote(ANALYSIS_ORIGIN + `/api/v1/artifact-preview/${preview[1]}`, { signal: AbortSignal.timeout(12000), headers: { accept: "application/json" } });
-          const out = response.ok ? json(await response.json()) : json({ error: "Not found" }, 404);
-          out.headers.set("cache-control", "no-store");
-          return out;
-        }
         if (!env.DB) return json({ error: "Preview unavailable" }, 503);
         const draft = await getArtifactPreview(env, preview[1]!);
         const out = draft ? json(draft) : json({ error: "Not found" }, 404);
@@ -254,42 +193,30 @@ export async function handlePublicGatewayRequest(
         return json({ error: "Not found" }, 404);
       }
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-      if (url.href.length > 2048 || [...url.searchParams.keys()].some(k => !["type", "industryId", "version", "history"].includes(k))) return json({ error: "Not found" }, 404);
+      if (url.href.length > 2048 || [...url.searchParams.keys()].some(k => !["type", "version", "history"].includes(k))) return json({ error: "Not found" }, 404);
       try {
         if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success) {
           return json({ error: "Too many requests" }, 429);
         }
-        let body: unknown;
-        if (remote) {
-          const response = await remote(ANALYSIS_ORIGIN + "/api/v1/research" + (research[1] ? `/${research[1]}` : "") + url.search, { signal: AbortSignal.timeout(12000), headers: { accept: "application/json" } });
-          if (!response.ok) {
-            const out = json({ error: "Research unavailable" }, response.status);
-            out.headers.set("cache-control", "private, no-store");
-            return out;
-          }
-          body = await response.json();
-        } else {
-          if (!env.DB) {
-            const out = json({ error: "Research unavailable" }, 503);
-            out.headers.set("cache-control", "private, no-store");
-            return out;
-          }
-          const typeParam = url.searchParams.get("type");
-          const historyParam = url.searchParams.get("history");
-          const industryId = url.searchParams.get("industryId") ?? undefined;
-          const version = url.searchParams.get("version") ?? undefined;
-          if ((typeParam !== null && typeParam !== "macro" && typeParam !== "industry") ||
-            (historyParam !== null && historyParam !== "all") ||
-            [industryId, version].some(v => v !== undefined && !RESEARCH_ID_RE.test(v)) ||
-            (research[1] ? typeParam !== null || industryId !== undefined || historyParam !== null : version !== undefined)) {
-            const out = json({ error: "Research unavailable" }, 404);
-            out.headers.set("cache-control", "private, no-store");
-            return out;
-          }
-          body = research[1]
-            ? await getMarketResearch(env, research[1], { version })
-            : await listMarketResearch(env, { type: (typeParam as PublicResearchType | null) ?? undefined, industryId, allVersions: historyParam === "all" });
+        if (!env.DB) {
+          const out = json({ error: "Research unavailable" }, 503);
+          out.headers.set("cache-control", "private, no-store");
+          return out;
         }
+        const typeParam = url.searchParams.get("type");
+        const historyParam = url.searchParams.get("history");
+        const version = url.searchParams.get("version") ?? undefined;
+        if ((typeParam !== null && typeParam !== "macro" && typeParam !== "industry") ||
+          (historyParam !== null && historyParam !== "all") ||
+          (version !== undefined && !RESEARCH_ID_RE.test(version)) ||
+          (research[1] ? typeParam !== null || historyParam !== null : version !== undefined)) {
+          const out = json({ error: "Research unavailable" }, 404);
+          out.headers.set("cache-control", "private, no-store");
+          return out;
+        }
+        const body = research[1]
+          ? await getMarketResearch(env, research[1], { version })
+          : await listMarketResearch(env, { type: (typeParam as PublicResearchType | null) ?? undefined, allVersions: historyParam === "all" });
         const parsed = research[1] ? verifyPublicResearchRead(body) : verifyPublicResearchList(body);
         const out = parsed.success ? json(parsed.data) : json({ error: "Research response could not be verified" }, 503);
         out.headers.set("cache-control", "private, no-store");
@@ -299,7 +226,7 @@ export async function handlePublicGatewayRequest(
       }
     }
 
-    // 2b. Macro stage, series detail & valuation anchor pack — read-only.
+    // 2b. Macro stage & series detail — read-only.
     if (url.pathname === "/api/business/v1/macro/stage" || url.pathname === "/api/business/v1/macro/stage/") {
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
       if (url.href.length > 2048 || [...url.searchParams.keys()].some(k => !["lang", "reportId", "version"].includes(k))) return json({ error: "Not found" }, 404);
@@ -313,23 +240,12 @@ export async function handlePublicGatewayRequest(
         if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success) {
           return json({ error: "Too many requests" }, 429);
         }
-        let body: unknown;
-        if (remote) {
-          const response = await remote(ANALYSIS_ORIGIN + withStageQuery("/api/v1/macro/stage", locale, reportId, version), { signal: AbortSignal.timeout(12000), headers: { accept: "application/json" } });
-          if (!response.ok) {
-            const out = json({ error: "Macro stage unavailable" }, response.status);
-            out.headers.set("cache-control", "private, no-store");
-            return out;
-          }
-          body = await response.json();
-        } else {
-          if (!env.DB) {
-            const out = json({ error: "Macro stage unavailable" }, 503);
-            out.headers.set("cache-control", "private, no-store");
-            return out;
-          }
-          body = await getPublicMacroStage(env, locale, reportId ? { reportId, version: version ?? undefined } : undefined);
+        if (!env.DB) {
+          const out = json({ error: "Macro stage unavailable" }, 503);
+          out.headers.set("cache-control", "private, no-store");
+          return out;
         }
+        const body = await getPublicMacroStage(env, locale, reportId ? { reportId, version: version ?? undefined } : undefined);
         const out = json(body);
         out.headers.set("cache-control", "private, no-store");
         return out;
@@ -358,67 +274,22 @@ export async function handlePublicGatewayRequest(
         if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success) {
           return json({ error: "Too many requests" }, 429);
         }
-        let body: unknown;
-        if (remote) {
-          const response = await remote(ANALYSIS_ORIGIN + `/api/v1/macro/series/${encodeURIComponent(seriesId)}?range=${range}`, { signal: AbortSignal.timeout(12000), headers: { accept: "application/json" } });
-          if (!response.ok) {
-            const out = json({ error: response.status === 404 ? "Series not found" : "Macro series unavailable" }, response.status);
-            out.headers.set("cache-control", "private, no-store");
-            return out;
-          }
-          body = await response.json();
-        } else {
-          if (!env.DB) {
-            const out = json({ error: "Macro series unavailable" }, 503);
-            out.headers.set("cache-control", "private, no-store");
-            return out;
-          }
-          body = await getPublicMacroSeries(env, seriesId, range);
-          if (!body) {
-            const out = json({ error: "Series not found" }, 404);
-            out.headers.set("cache-control", "private, no-store");
-            return out;
-          }
+        if (!env.DB) {
+          const out = json({ error: "Macro series unavailable" }, 503);
+          out.headers.set("cache-control", "private, no-store");
+          return out;
+        }
+        const body = await getPublicMacroSeries(env, seriesId, range);
+        if (!body) {
+          const out = json({ error: "Series not found" }, 404);
+          out.headers.set("cache-control", "private, no-store");
+          return out;
         }
         const out = json(body);
         out.headers.set("cache-control", "public, max-age=1800");
         return out;
       } catch {
         const out = json({ error: "Macro series unavailable" }, 503);
-        out.headers.set("cache-control", "private, no-store");
-        return out;
-      }
-    }
-
-    if (url.pathname === "/api/business/v1/macro/valuation-pack" || url.pathname === "/api/business/v1/macro/valuation-pack/") {
-      if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-      if (url.href.length > 2048 || [...url.searchParams.keys()].length > 0) return json({ error: "Not found" }, 404);
-      try {
-        if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success) {
-          return json({ error: "Too many requests" }, 429);
-        }
-        let body: unknown;
-        if (remote) {
-          const response = await remote(ANALYSIS_ORIGIN + "/api/v1/macro/valuation-pack", { signal: AbortSignal.timeout(12000), headers: { accept: "application/json" } });
-          if (!response.ok) {
-            const out = json({ error: "Macro valuation pack unavailable" }, response.status);
-            out.headers.set("cache-control", "private, no-store");
-            return out;
-          }
-          body = await response.json();
-        } else {
-          if (!env.DB) {
-            const out = json({ error: "Macro valuation pack unavailable" }, 503);
-            out.headers.set("cache-control", "private, no-store");
-            return out;
-          }
-          body = await getPublicMacroValuationPack(env);
-        }
-        const out = json(body);
-        out.headers.set("cache-control", "private, no-store");
-        return out;
-      } catch {
-        const out = json({ error: "Macro valuation pack unavailable" }, 503);
         out.headers.set("cache-control", "private, no-store");
         return out;
       }
@@ -440,30 +311,20 @@ export async function handlePublicGatewayRequest(
       const cached = await cache?.match(key);
       if (cached) return revalidated(request, cached);
       let digest = null;
-      let readStatus = 0;
       try {
-        if (remote) {
-          const response = await remote(ANALYSIS_ORIGIN + inLocale("/api/v1/home", locale), { signal: AbortSignal.timeout(12000), headers: { accept: "application/json" } });
-          if (!response.ok) readStatus = response.status === 429 ? 429 : 503;
-          else {
-            const { parseHomeDigest } = await import("../support/home-model.ts");
-            digest = parseHomeDigest(await response.json());
-          }
-        } else if (env.DB) {
-          digest = await getPublicHomeDigest(env.DB, locale);
-        }
+        if (env.DB) digest = await getPublicHomeDigest(env.DB);
       } catch {
         digest = null;
       }
       if (!digest) {
-        const failed = json(unavailableHome(), readStatus || 503);
+        const failed = json(unavailableHome(), 503);
         failed.headers.set("cache-control", "no-store");
         return failed;
       }
       const response = json(digest);
       response.headers.set("cache-control", `public, max-age=${HOME_EDGE_SECONDS}`);
       response.headers.set("etag", `W/"${(await sha256Hex(JSON.stringify(digest))).slice(0, 32)}"`);
-      if (cache) ctx.waitUntil(cache.put(key, response.clone()));
+      if (cache && ctx) ctx.waitUntil(cache.put(key, response.clone()));
       return revalidated(request, response);
     }
 
@@ -477,18 +338,10 @@ export async function handlePublicGatewayRequest(
           return json({ error: "Too many requests" }, 429);
         }
         const ticker = canonicalTicker(businessMapVersions[1]!);
-        if (remote) {
-          const headers = new Headers({ accept: "application/json" });
-          const etag = request.headers.get("if-none-match");
-          if (etag) headers.set("if-none-match", etag);
-          return await remote(`${ANALYSIS_ORIGIN}/api/v1/companies/${ticker}/business-map/versions`, { headers, signal: AbortSignal.timeout(12000) });
-        }
         if (!env.DB) return errorResponse("STORAGE_UNAVAILABLE", "The analysis store is not available on this deployment.");
         const bypass = requestBypassesCache(request);
-        const liveState = cache && trustedConfig === undefined
-          ? await readCachedRevisionState(request, env.DB, ticker)
-          : null;
-        const liveConfig = trustedConfig !== undefined ? trustedConfig : liveState?.config ?? null;
+        const liveState = cache ? await readCachedRevisionState(request, env.DB, ticker) : null;
+        const liveConfig = liveState?.config ?? null;
         const liveRev = url.searchParams.get("rev") ?? liveState?.revisions.company;
         const key = cache && !bypass && liveConfig && !liveConfig.startsWith("0") && liveRev
           ? companyCacheKey(url, liveConfig, liveRev)
@@ -518,20 +371,11 @@ export async function handlePublicGatewayRequest(
           return json({ error: "Too many requests" }, 429);
         }
         const ticker = canonicalTicker(businessMap[1]!);
-        if (remote) {
-          const headers = new Headers({ accept: "application/json" });
-          const etag = request.headers.get("if-none-match");
-          if (etag) headers.set("if-none-match", etag);
-          const query = versionParam ? `?version=${encodeURIComponent(versionParam)}` : "";
-          return await remote(`${ANALYSIS_ORIGIN}/api/v1/companies/${ticker}${businessMap[2]}${query}`, { headers, signal: AbortSignal.timeout(12000) });
-        }
         if (!env.DB) return errorResponse("STORAGE_UNAVAILABLE", "The analysis store is not available on this deployment.");
         const isPinned = Boolean((businessMap[3] && businessMap[4]) || versionParam);
         const bypass = requestBypassesCache(request);
-        const liveState = cache && trustedConfig === undefined
-          ? await readCachedRevisionState(request, env.DB, ticker)
-          : null;
-        const liveConfig = trustedConfig !== undefined ? trustedConfig : liveState?.config ?? null;
+        const liveState = cache ? await readCachedRevisionState(request, env.DB, ticker) : null;
+        const liveConfig = liveState?.config ?? null;
         const liveRev = isPinned ? "pinned" : (url.searchParams.get("rev") ?? liveState?.revisions.company);
         const key = cache && !bypass && liveConfig && !liveConfig.startsWith("0") && liveRev
           ? companyCacheKey(url, liveConfig, liveRev)
@@ -554,12 +398,12 @@ export async function handlePublicGatewayRequest(
     }
 
     // 5. Company agent endpoints (`/companies/:ticker/...`).
-    const match = url.pathname.match(/^\/api\/business\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})(\/revision|\/capital|\/events|\/filings|\/filings\/(?:\d{10}-\d{2}-\d{6}|(?:earnings|event):[A-Za-z0-9][A-Za-z0-9._-]{0,119})|\/market-daily|\/valuation|\/valuation\/versions|\/valuation\/versions\/[0-9a-f]{8,64}|\/valuation\/versions\/[0-9a-f]{8,64}\/evidence\/e[0-9a-f]{6,20})?$/);
+    const match = url.pathname.match(/^\/api\/business\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})(\/revision|\/capital|\/events|\/filings|\/filings\/(?:\d{10}-\d{2}-\d{6}|(?:earnings|event):[A-Za-z0-9][A-Za-z0-9._-]{0,119})|\/market-daily|\/valuation|\/valuation\/versions|\/valuation\/versions\/[0-9a-f]{8,64})?$/);
     const detail = match?.[2]?.startsWith("/filings/") ? match[2].slice("/filings/".length) : null;
     const allowed = match?.[2] === "/revision" || match?.[2] === "/market-daily"
       ? new Set<string>()
       : detail
-        ? new Set(["reportDate", "reportVersion", "artifactVersion", "artifactHash", "lang", "rev", "cfg", "schema", "includeImpact"])
+        ? new Set(["artifactVersion", "artifactHash", "lang", "rev", "cfg", "schema", "includeImpact"])
         : match?.[2] === "/valuation/versions"
           ? new Set<string>(["before", "limit"])
           : new Set<string>(["lang", "rev", "cfg"]);
@@ -572,7 +416,7 @@ export async function handlePublicGatewayRequest(
     const lang = url.searchParams.get("lang");
     if (lang != null && !isLocale(lang)) return json({ error: "Not found" }, 404);
     const schema = url.searchParams.get("schema");
-    if (schema != null && schema !== "artifact-i18n-v1" && schema !== "artifact-i18n-v2-layers" && schema !== "artifact-i18n-v3-merged") {
+    if (schema != null && schema !== "artifact-i18n-v3-merged") {
       return json({ error: "Not found" }, 404);
     }
     const locale: Locale | null = isLocale(lang) && lang !== "en" ? lang : null;
@@ -588,9 +432,7 @@ export async function handlePublicGatewayRequest(
 
     if (match[2] === "/revision") {
       let state: { revisions: MapRevisions; config: string | null } | null = null;
-      if (remote) {
-        state = await loadRemoteRevisionState(ticker, remote);
-      } else if (env.DB) {
+      if (env.DB) {
         try {
           const revResult = await getCompanyRevisions(env.DB, ticker);
           state = { revisions: revResult.revisions, config: revResult.config ?? null };
@@ -613,19 +455,13 @@ export async function handlePublicGatewayRequest(
       const hit = await cache?.match(cacheKey);
       if (hit) return hit;
       try {
-        let body: { schemaVersion?: unknown; bars?: unknown } | null = null;
-        if (remote) {
-          const res = await remote(ANALYSIS_ORIGIN + `/api/v1/companies/${ticker}/market-daily`, { signal: AbortSignal.timeout(8000), headers: { accept: "application/json" } });
-          if (res.ok) body = await res.json() as { schemaVersion?: unknown; bars?: unknown };
-        } else {
-          body = await getMarketDaily(ticker);
-        }
+        const body = await getMarketDaily(ticker);
         if (!body || body.schemaVersion !== "market-daily.v1" || !Array.isArray(body.bars)) {
           return json({ error: "Market data temporarily unavailable" }, 503);
         }
         const response = json(body);
         response.headers.set("cache-control", "public, max-age=60, stale-while-revalidate=60");
-        if (cache) ctx.waitUntil(cache.put(cacheKey, response.clone()));
+        if (cache && ctx) ctx.waitUntil(cache.put(cacheKey, response.clone()));
         return response;
       } catch {
         return json({ error: "Market data temporarily unavailable" }, 503);
@@ -634,12 +470,8 @@ export async function handlePublicGatewayRequest(
 
     const resourceKind = companyResourceOf(match[2]);
     const bypass = requestBypassesCache(request);
-    let liveState: { revisions: MapRevisions; config: string | null } | null = null;
-    if (cache && trustedConfig === undefined) {
-      if (remote) liveState = await loadRemoteRevisionState(ticker, remote);
-      else if (env.DB) liveState = await readCachedRevisionState(request, env.DB, ticker);
-    }
-    const liveConfig = trustedConfig !== undefined ? trustedConfig : liveState?.config ?? null;
+    const liveState = cache && env.DB ? await readCachedRevisionState(request, env.DB, ticker) : null;
+    const liveConfig = liveState?.config ?? null;
     const liveRev = rev ?? (resourceKind ? liveState?.revisions[resourceKind] : undefined);
     const canUseEdgeCache = Boolean(cache && !bypass && liveConfig && !liveConfig.startsWith("0") && (liveRev || !resourceKind));
     const key = canUseEdgeCache ? companyCacheKey(url, liveConfig!, liveRev) : null;
@@ -648,39 +480,6 @@ export async function handlePublicGatewayRequest(
 
     const decodedLayers = decodeLayersConfig(liveConfig);
     const finish = (response: Response) => finalizeCompanyResponse(request, response, key, cache, ctx, false);
-
-    // If an explicit upstream/binding was passed, keep legacy remote path for tests/bindings; otherwise execute directly in-process.
-    if (remote) {
-      let readFailureStatus = 0;
-      let readRetryAfter: string | null = null;
-      const fetcher: typeof fetch = async (input, init) => {
-        try {
-          const response = await remote(input, init);
-          if (!response.ok) {
-            readFailureStatus = response.status === 429 ? 429 : 503;
-            readRetryAfter = response.headers.get("retry-after");
-          }
-          return response;
-        } catch (error) {
-          readFailureStatus = 503;
-          throw error;
-        }
-      };
-      const moduleJson = (body: unknown) => {
-        const response = json(body, readFailureStatus || 200);
-        if (readFailureStatus === 429) response.headers.set("retry-after", readRetryAfter ?? "60");
-        return response;
-      };
-      const fakeRequest = (path: string) => new Request(ANALYSIS_ORIGIN + path, { headers: { accept: "application/json" } });
-      if (match[2]) {
-        const response = await fetcher(fakeRequest(inLocale(`/api/v1/companies/${ticker}${match[2]}${url.search}`, locale)));
-        if (!response.ok) return finish(moduleJson({ error: "Upstream unavailable" }));
-        return finish(json(await response.json()));
-      }
-      const response = await fetcher(fakeRequest(inLocale(`/api/v1/companies/${ticker}/business-flow`, locale)));
-      if (!response.ok) return finish(moduleJson({ error: "Public company data temporarily unavailable" }));
-      return finish(json(await response.json()));
-    }
 
     if (!env.DB) {
       return finish(json({ error: "Public company data temporarily unavailable" }, 503));
@@ -718,18 +517,13 @@ export async function handlePublicGatewayRequest(
       }
       if (detail) {
         try {
-          const reportDate = url.searchParams.get("reportDate");
-          const reportVersion = url.searchParams.get("reportVersion");
           const artifactVersion = url.searchParams.get("artifactVersion");
           const artifactHash = url.searchParams.get("artifactHash");
-          const includeImpact = url.searchParams.get("includeImpact") !== "0";
           if ((artifactVersion !== null || artifactHash !== null) && (!artifactVersion || !/^[1-9]\d{0,8}$/.test(artifactVersion) || !artifactHash || !/^[0-9a-f]{64}$/.test(artifactHash))) {
             return finish(json({ error: "Not found" }, 404));
           }
           const result = await getPublicFilingDetail(env, ticker, detail, locale, {
-            ...(reportDate && reportVersion ? { reportDate, reportVersion } : {}),
             ...(artifactVersion && artifactHash ? { artifactVersion, artifactHash } : {}),
-            includeImpact,
             layers: decodedLayers,
           });
           if (!result) return finish(json({ error: "Not found" }, 404));
@@ -760,21 +554,5 @@ export async function handlePublicGatewayRequest(
   if (url.pathname === "/article-preview" || url.pathname === "/article-preview/") {
     return serveAsset(new Request(new URL("/preview", url), request), env, { ...security, "cache-control": "no-store" });
   }
-  if (url.pathname === "/artifact-frame" || url.pathname === "/artifact-frame.html") {
-    return serveAsset(new Request(new URL("/artifact-frame", url), request), env, artifactFrameSecurity);
-  }
-  if (url.pathname === "/theme.js") {
-    return serveAsset(request, env, security);
-  }
-  if (url.pathname.startsWith("/assets/")) {
-    return serveAsset(request, env, {
-      "x-content-type-options": "nosniff",
-      "access-control-allow-origin": "*",
-      "cache-control": "public, max-age=31536000, immutable",
-    });
-  }
   return new Response("Not found", { status: 404, headers: { ...security, "cache-control": "no-store" } });
 }
-
-export const handle = handlePublicGatewayRequest;
-export { handleMapRead };

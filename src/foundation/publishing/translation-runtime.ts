@@ -9,9 +9,8 @@
  * Pure and worker-safe.
  */
 import { proseFigures } from "../../lib/findings-runtime.ts";
-import type { Locale } from "../../lib/locale.ts";
 
-export type TranslatedResource = "flow" | "explainer" | "tree" | "events" | "filings" | "filing" | "filing-impact" | "valuation" | "artifact";
+export type TranslatedResource = "flow" | "explainer" | "tree" | "events" | "filings" | "filing" | "valuation" | "artifact";
 /** English text → translated text, for one resource of one company in one locale. */
 export type TranslationTable = Readonly<Record<string, string>>;
 
@@ -22,8 +21,6 @@ type Rule = {
   prose?: boolean;
   /** Subtrees never read: sources, quotes, identifiers, figures. */
   skip: ReadonlySet<string>;
-  /** Objects never read, such as a lens block quoting a filing verbatim. */
-  skipWhen?: (value: Record<string, unknown>) => boolean;
 };
 
 const set = (...values: string[]) => new Set(values);
@@ -63,10 +60,6 @@ const RULES: Record<TranslatedResource, Rule> = {
       "fiscalPeriod", "earningsGroup", "company", "status", "type", "kind", "version", "form", "path", "filename", "dataQuality",
       "sources", "topicId", "topicKind", "artifactSubject", "canonicalAccession", "overallSignal", "periodEnd", "updatedAt", "reportText", "reportDate", "filingDate", "signal"),
   },
-  "filing-impact": {
-    keys: set("priorAssumption", "newEvidence", "revisedAssumption", "financialEffect", "valuationEffect", "missingInputs", "counterEvidence", "verification", "window", "label", "limitations", "rationale"),
-    skip: set("sources"),
-  },
 };
 
 const MAX_UNIT = 8000;
@@ -105,7 +98,6 @@ function walk(value: unknown, rule: Rule, visit: (text: string) => string | unde
   }
   if (value && typeof value === "object") {
     const object = value as Record<string, unknown>;
-    if (rule.skipWhen?.(object)) return value;
     let changed = false;
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(object)) {
@@ -132,8 +124,6 @@ export function localize<T>(resource: TranslatedResource, payload: T, table: Tra
 }
 
 const CJK = /[㐀-鿿豈-﫿]/;
-/** The language a piece of generated text is in, for its `lang` attribute: Chinese once it carries Chinese characters. */
-export const langOf = (text: string | null | undefined): Locale => text && CJK.test(text) ? "zh-CN" : "en";
 
 const PLACEHOLDER = /\{(?:value|change|label|period)\}/g;
 const placeholders = (s: string) => (s.match(PLACEHOLDER) ?? []).sort().join(",");

@@ -1,4 +1,4 @@
-import type { D1Like } from "./d1-support.ts";
+import type { D1Like } from "../../../../foundation/storage/d1-support.ts";
 
 type SecAnalysisJobUpdate = {
   jobId: string;
@@ -18,17 +18,7 @@ type SecAnalysisJobUpdate = {
 
 type SecAnalysisJobStatus = SecAnalysisJobUpdate["status"];
 
-/**
- * How long a job may sit in a non-terminal state before another run is allowed to take it over.
- *
- * Model progress renews the row at least every 30 seconds; a
- * workflow that dies in between — the model provider rate-limiting a whole batch does exactly this
- * — leaves `running` as the newest row for that filing forever. `shouldAnalyze` only proceeds on a
- * missing or `failed` status, so without a lease that filing is skipped by every later scheduled
- * run and silently stops being re-analysed.
- *
- * This covers a full 60-minute step plus backoff. It is not a total report-duration limit.
- */
+/** How long a job may sit in a non-terminal state before another run is allowed to take it over. */
 export const SEC_ANALYSIS_JOB_LEASE_MS = 2 * 60 * 60 * 1_000;
 
 /**
@@ -81,34 +71,9 @@ export class SecAnalysisJobRepository {
     ).run();
   }
 
-  async getAnalysisJobStatus(
-    ticker: string,
-    accessionNumber: string,
-    analysisVersion: string,
-    now = Date.now(),
-  ): Promise<SecAnalysisJobStatus | null> {
-    const row = await this.database.prepare(`
-      SELECT status, updated_at AS updatedAt
-      FROM sec_analysis_jobs
-      WHERE ticker = ? AND accession_number = ? AND analysis_version = ?
-      ORDER BY CASE WHEN status IN ('running', 'queued') AND updated_at >= ? THEN 0 ELSE 1 END, updated_at DESC
-      LIMIT 1
-    `).bind(ticker, accessionNumber, analysisVersion, new Date(now - SEC_ANALYSIS_JOB_LEASE_MS).toISOString()).first<{ status: SecAnalysisJobStatus; updatedAt: string }>();
-    if (!row) return null;
-    // Reported as failed rather than dropped to null so the caller keeps treating it as a job that
-    // ran and did not finish, which is what an expired lease means.
-    return isExpiredJobLease(row.status, row.updatedAt, now) ? "failed" : row.status;
-  }
-
-  async getLatestAnalysisJobStatus(ticker: string, accessionNumber: string): Promise<SecAnalysisJobStatus | null> {
-    return (await this.getLatestAnalysisJobSummary(ticker, accessionNumber)).status;
-  }
-
   /**
    * The newest analysis job for a filing, with the two extra columns a reader needs to tell a
-   * failed run from a filing nothing ever ran against. `getLatestAnalysisJobStatus` keeps its
-   * signature and delegates here, so the same single query serves both and paging a filing list
-   * still costs exactly one job lookup per filing.
+   * failed run from a filing nothing ever ran against.
    *
    * `error_detail` is deliberately not selected: it can hold a provider message, and nothing
    * outside this Worker has any business seeing one.
@@ -154,16 +119,4 @@ export class SecAnalysisJobRepository {
     }
     return out;
   }
-
-}
-
-/**
- * A `queued` or `running` row older than the lease belongs to a workflow that never wrote its
- * terminal state. An unparseable timestamp keeps the stored status: a row that cannot be dated
- * must not be handed to a second workflow on a guess.
- */
-function isExpiredJobLease(status: SecAnalysisJobStatus, updatedAt: string, now: number): boolean {
-  if (status !== "queued" && status !== "running") return false;
-  const updated = Date.parse(updatedAt);
-  return Number.isFinite(updated) && now - updated > SEC_ANALYSIS_JOB_LEASE_MS;
 }

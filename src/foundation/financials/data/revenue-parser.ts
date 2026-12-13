@@ -12,7 +12,7 @@ const clean = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/&#(?:x([\
 export function extractRevenueHistory(html: string, source: DocumentSource, form: string, verified: RevenueHistoryQuarter[] = [], reported = readReportedFacts(html, source)): {quarters: RevenueHistoryQuarter[]; issues: string[]} {
   if (html.length > SEC_DOCUMENT_MAX_BYTES) return {quarters: [], issues: ['DOCUMENT_TOO_LARGE']};
   const historySource: HistorySource = {accession: source.accession, url: source.url, filedAt: source.filedAt, form};
-  const generic = extractDisclosedQuarters(html, source, [], false, reported);
+  const generic = extractDisclosedQuarters(html, source, [], reported);
   const revenueConcepts = new Set(['RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues', 'SalesRevenueNet', 'RevenuesNetOfInterestExpense', 'Revenue', 'RevenueFromContractsWithCustomers']);
   // Read original direct-quarter revenue facts in isolation. A conflicting or unsupported
   // expense/net fact has no bearing on whether the revenue total and its split reconcile.

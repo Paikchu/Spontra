@@ -91,7 +91,7 @@ async function defaultSearch(
   if (researchSearchConfigured(env)) {
     const client = researchSearch(env, { runId: policy.operationId, kind: "sandbox-web-search" });
     const res = await client.search(
-      { query, maxResults: 8, depth: "advanced", excludeDomains },
+      { query, maxResults: 8, excludeDomains },
       { scope: `sandbox:${policy.operationId}`, maxAgeMs: PAGE_CACHE_MS },
     );
     return res.data.results;

@@ -1,14 +1,13 @@
 /// <reference types="vite/client" />
 import spontraIcon from "./spontra-icon.png";
-import { useEffect, useState } from "react";
-import { Activity, Bell, BriefcaseDollar, Building, CalendarDate, ChartLine, ChevronDown, Cpu, FolderFiles, Globe, Grid2, Menu, Moon, Search, Settings, SidebarLeft, Sun, TagPrice } from "reicon-react";
+import { useState } from "react";
+import { Activity, Bell, BriefcaseDollar, Building, ChartLine, ChevronDown, Cpu, FolderFiles, Globe, Grid2, Menu, Moon, Search, Settings, SidebarLeft, Sun, TagPrice } from "reicon-react";
 import { cn } from "cn";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from "@/web/shared/ui/sidebar";
 import { Button } from "@/web/shared/ui/button";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/web/shared/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/web/shared/ui/popover";
-import type { BusinessMapDirectory, IssuerSuggestion } from "@/src/api/admin/types/business-map-admin";
-import { adminApi } from "./admin-api";
+import { useCompanySearch } from "./admin-utils";
 import type { Section } from "./business-view-admin";
 
 const MARKET_ITEMS = [
@@ -21,7 +20,6 @@ const COMPANY_TABS = [
   ["valuation", TagPrice],
   ["stream", Activity],
   ["business", ChartLine],
-  ["events", CalendarDate],
 ] as const;
 
 const COMPANY_TOOLS = [
@@ -69,21 +67,7 @@ export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unr
   const { state, isMobile, setOpenMobile } = useSidebar();
   const collapsed = !isMobile && state === "collapsed";
   const [open, setOpen] = useState(false), [query, setQuery] = useState("");
-  const [result, setResult] = useState<{ query: string; rows: IssuerSuggestion[]; failed: boolean }>();
-  useEffect(() => {
-    if (!open) return;
-    const term = query.trim();
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      const options = { signal: controller.signal };
-      const rows = term ? adminApi<{ issuers: IssuerSuggestion[] }>(`business-map/issuers?${new URLSearchParams({ q: term })}`, options).then(x => x.issuers)
-        : adminApi<BusinessMapDirectory>("business-map/directory?filter=on&page=1", options).then(x => x.rows);
-      void rows.then(rows => { if (!controller.signal.aborted) setResult({ query: term, rows, failed: false }); })
-        .catch(() => { if (!controller.signal.aborted) setResult({ query: term, rows: [], failed: true }); });
-    }, 160);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [open, query]);
-  const current = result?.query === query.trim() ? result : null;
+  const current = useCompanySearch(query, { enabled: open });
   const tickerQuery = ticker ? `?${new URLSearchParams({ ticker })}` : "";
   const companyPickerLabel = ticker ? `切换公司（${ticker}）` : "搜索公司";
 

@@ -128,23 +128,6 @@ type GuardrailRow = {
   updated_at: string;
 };
 
-type TraceRow = {
-  seq: number;
-  operation_id: string;
-  kind: string;
-  model: string;
-  provider: string;
-  effort: string;
-  started_at: string;
-  ended_at: string;
-  input_tokens: number;
-  cached_tokens: number;
-  output_tokens: number;
-  tools_json: string;
-  compactions: number;
-  created_at: string;
-};
-
 type ActiveRunContext = {
   operationId: string;
   kind: "user-chat" | "user-briefing";
@@ -213,7 +196,7 @@ function encodeSse(event: UserAgentSseEvent): string {
 
 /**
  * Per-user persistent financial companion Durable Object (`1 user sub = 1 UserAgent DO = 1 PiHarness thread`).
- * Shares the exact same `Agent` + `PiHarness` + `SpontraSandbox` + `AI_TOOLS` architecture as backend research agents.
+ * Shares the exact same `Agent` + `PiHarness` + `AI_TOOLS` architecture as backend research agents.
  */
 export class UserAgent extends Agent<Env> {
   private readonly registry = createRegistry();
@@ -248,7 +231,10 @@ export class UserAgent extends Agent<Env> {
     },
   });
 
-  private readonly piInstalled = this.lifecycle.use(this.piHarness);
+  constructor(...args: ConstructorParameters<typeof Agent<Env>>) {
+    super(...args);
+    this.lifecycle.use(this.piHarness);
+  }
 
   private db(): SqlStorage {
     const sql = this.ctx.storage.sql;
@@ -311,22 +297,6 @@ export class UserAgent extends Agent<Env> {
         event_key TEXT PRIMARY KEY,
         category TEXT NOT NULL,
         last_fired_at TEXT NOT NULL
-      )`);
-      sql.exec(`CREATE TABLE IF NOT EXISTS user_turn_traces (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        operation_id TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        model TEXT NOT NULL,
-        provider TEXT NOT NULL,
-        effort TEXT NOT NULL,
-        started_at TEXT NOT NULL,
-        ended_at TEXT NOT NULL,
-        input_tokens INTEGER NOT NULL DEFAULT 0,
-        cached_tokens INTEGER NOT NULL DEFAULT 0,
-        output_tokens INTEGER NOT NULL DEFAULT 0,
-        tools_json TEXT NOT NULL DEFAULT '[]',
-        compactions INTEGER NOT NULL DEFAULT 0,
-        created_at TEXT NOT NULL
       )`);
       this.tablesReady = true;
     }
@@ -639,7 +609,6 @@ export class UserAgent extends Agent<Env> {
 - 涉及减/加仓、平仓或目标权重调整时，主动调用 \`simulate_position_change\` 生成调仓前后对比交互卡片。
 - 当用户同意或你建议新增/修改风控红线时，调用 \`manage_risk_guardrails\`（建议用 \`propose\` 生成确认卡，明确指令用 \`apply\` 直接生效）。
 - 涉及个股基本面/估值/财报时，优先用 \`read_company_research\` 查站内深度数据，并用 \`attach_report_card\` 挂载直达报告卡片；需要最新市场动态/新闻/外部信息时，使用 DeepSeek 官方 \`web_search\` / \`web_fetch\`。
-- 需要复杂定量测算（期权盈亏曲面、相关性矩阵、多情景敏感度）时，可按需调用 \`run_quant_sandbox\` 在 Python 3.12 容器中精确计算。
 
 ## 四、当前用户上下文
 - 持仓通道权限：${hasPortfolio ? "已开通 SnapTrade 只读持仓" : "未绑定券商（纯投研与自选股模式）"}
@@ -649,21 +618,27 @@ ${guardrailBlock}`;
   }
 
   private createActiveTools(): UserAgentToolDef[] {
-    const meta = this.readMeta();
-    const run = this.activeRun;
-    const userId = meta?.user_sub ?? "anonymous";
-    const email = meta?.email ?? "";
-    const hasPortfolioAccess = Boolean(meta?.has_portfolio_access);
-    const watchlist = parseJsonSafe<string[]>(meta?.watchlist_json, []);
-
+    const readUserHash = () => {
+      const meta = this.readMeta();
+      return this.cachedUserHash ?? (meta?.user_sub ?? "anonymous").slice(0, 16);
+    };
+    const readHasPortfolioAccess = () => Boolean(this.readMeta()?.has_portfolio_access);
+    const readWatchlist = () => parseJsonSafe<string[]>(this.readMeta()?.watchlist_json, []);
+    const readOperationId = () => this.activeRun?.operationId ?? `op_${Date.now()}`;
     return buildUserAgentTools({
       env: this.analysisEnv,
-      userId,
-      userHash: this.cachedUserHash ?? userId.slice(0, 16),
-      email,
-      hasPortfolioAccess,
-      watchlist,
-      operationId: run?.operationId ?? `op_${Date.now()}`,
+      get userHash() {
+        return readUserHash();
+      },
+      get hasPortfolioAccess() {
+        return readHasPortfolioAccess();
+      },
+      get watchlist() {
+        return readWatchlist();
+      },
+      get operationId() {
+        return readOperationId();
+      },
       readGuardrails: () => this.listGuardrails(),
       upsertGuardrail: (rule) => this.upsertGuardrail(rule),
       deleteGuardrail: (ruleId) => this.deleteGuardrail(ruleId),
@@ -700,7 +675,7 @@ ${guardrailBlock}`;
         });
       },
       getCachedPortfolio: async () => {
-        if (!hasPortfolioAccess) return null;
+        if (!this.readMeta()?.has_portfolio_access) return null;
         if (this.activeRun?.portfolioPromise) return this.activeRun.portfolioPromise;
         const promise = readPortfolioDashboard(this.analysisEnv, {
           waitUntil: (p) => this.ctx.waitUntil(p),
@@ -717,8 +692,7 @@ ${guardrailBlock}`;
     if (this.extensionInstalled) return;
     this.extensionInstalled = true;
 
-    const templateTools = this.createActiveTools();
-    const piTools: ToolRegistration[] = templateTools.map((toolDef) => ({
+    const piTools: ToolRegistration[] = this.createActiveTools().map((toolDef) => ({
       name: toolDef.name,
       description: toolDef.description,
       parameters: toolDef.parameters as never,
@@ -729,11 +703,7 @@ ${guardrailBlock}`;
         _api: { conversationId: ConversationId; callId: string },
         context: { abortSignal?: AbortSignal },
       ) => {
-        const liveTool = this.createActiveTools().find((t) => t.name === toolDef.name);
-        if (!liveTool) {
-          return { output: [{ type: "text" as const, text: `Tool ${toolDef.name} unavailable.` }], isError: true };
-        }
-        const outputText = await liveTool.execute(args, context.abortSignal);
+        const outputText = await toolDef.execute(args, context.abortSignal);
         return { output: [{ type: "text" as const, text: outputText }] };
       },
     } as unknown as ToolRegistration));
@@ -758,37 +728,19 @@ ${guardrailBlock}`;
             const cached = u.cacheRead ?? 0;
             const cacheWrite = u.cacheWrite ?? 0;
             const output = u.output ?? 0;
-            const endedAt = new Date().toISOString();
             const durationMs = Math.max(0, Date.now() - Date.parse(run.startedAt));
-            this.db().exec(
-              `INSERT INTO user_turn_traces (
-                operation_id, kind, model, provider, effort, started_at, ended_at,
-                input_tokens, cached_tokens, output_tokens, tools_json, compactions, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              run.operationId,
-              run.kind,
-              run.model,
-              run.providerId,
-              run.effort,
-              run.startedAt,
-              endedAt,
-              input + cacheWrite,
-              cached,
-              output,
-              JSON.stringify(run.toolsInvoked),
-              run.compactions,
-              endedAt,
-            );
             await recordAiUsage(
               this.analysisEnv,
               aiUsageFromMetrics(
                 {
                   stage: run.kind,
                   model: run.model,
-                  promptTokens: input + cached + cacheWrite,
-                  cachedTokens: cached,
-                  completionTokens: output,
-                  totalTokens: input + cached + cacheWrite + output,
+                  reasoning: run.effort,
+                  usage: {
+                    prompt_tokens: input + cached + cacheWrite,
+                    completion_tokens: output,
+                    prompt_tokens_details: { cached_tokens: cached },
+                  },
                 },
                 {
                   at: run.startedAt,
@@ -1149,11 +1101,6 @@ ${guardrailBlock}`;
     return { briefings, unreadBriefingsCount: 0 };
   }
 
-  async listGuardrailsRpc(caller: UserAgentCallerContext): Promise<{ guardrails: UserRiskGuardrail[] }> {
-    this.syncMeta(caller);
-    return { guardrails: this.listGuardrails() };
-  }
-
   async upsertGuardrailRpc(
     caller: UserAgentCallerContext,
     input: UserRiskGuardrailInput,
@@ -1394,12 +1341,7 @@ ${breachSummary}
       target = { kind: "valuation", ticker: event.ticker };
     } else {
       category = "market";
-      badge =
-        event.researchKind === "macro"
-          ? "宏观研报"
-          : event.researchKind === "industry"
-            ? "行业研报"
-            : "资金面研报";
+      badge = event.researchKind === "macro" ? "宏观研报" : "行业研报";
       headline = event.title;
       summary = event.summary;
       target = {
@@ -1475,51 +1417,6 @@ ${breachSummary}
     });
 
     return { accepted: true, briefingId: briefing?.briefingId, threadItemId: threadItem.itemId };
-  }
-
-  /** Storage-only trace read for Spontra Admin inspection. */
-  readTraceReport(): {
-    userSub: string | null;
-    lastSeq: number;
-    traces: Array<{
-      seq: number;
-      operationId: string;
-      kind: string;
-      model: string;
-      provider: string;
-      effort: string;
-      startedAt: string;
-      endedAt: string;
-      inputTokens: number;
-      cachedTokens: number;
-      outputTokens: number;
-      tools: string[];
-      compactions: number;
-    }>;
-  } {
-    const meta = this.readMeta();
-    const rows = this.db()
-      .exec<TraceRow>("SELECT * FROM user_turn_traces ORDER BY seq DESC LIMIT 50")
-      .toArray();
-    return {
-      userSub: meta?.user_sub ?? null,
-      lastSeq: meta?.last_seq ?? 0,
-      traces: rows.map((r) => ({
-        seq: r.seq,
-        operationId: r.operation_id,
-        kind: r.kind,
-        model: r.model,
-        provider: r.provider,
-        effort: r.effort,
-        startedAt: r.started_at,
-        endedAt: r.ended_at,
-        inputTokens: r.input_tokens,
-        cachedTokens: r.cached_tokens,
-        outputTokens: r.output_tokens,
-        tools: parseJsonSafe<string[]>(r.tools_json, []),
-        compactions: r.compactions,
-      })),
-    };
   }
 
   // MARK: - HTTP SSE Endpoint (`POST /messages`)

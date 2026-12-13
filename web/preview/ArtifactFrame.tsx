@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import type { ArtifactFrameMessage, PublishedArtifact } from "@/src/foundation/publishing/artifact-contract";
-import { ArtifactLanguage } from "./ArtifactLanguage";
 
 const isDark = () => !document.documentElement.classList.contains("light");
 
@@ -10,29 +9,16 @@ const isDark = () => !document.documentElement.classList.contains("light");
  * frame to the height it reports, and opens the links it forwards. `data-rendered` tells the visual review the report
  * has drawn.
  */
-export function ArtifactFrame({ artifact, showLanguage = true, hostTitle }: { artifact: Pick<PublishedArtifact, "id" | "hash" | "lang" | "translation" | "title" | "html" | "css" | "dataProvenance">; showLanguage?: boolean; hostTitle?: string }) {
-  return <>
-    {showLanguage && <ArtifactLanguage artifact={artifact} row />}
-    <ArtifactDocumentFrame artifact={artifact} hostTitle={hostTitle} />
-  </>;
-}
-
-export function ArtifactDocumentFrame({ artifact, hostTitle, filing, onClose }: {
+export function ArtifactDocumentFrame({ artifact, hostTitle }: {
   artifact: Pick<PublishedArtifact, "title" | "html" | "css" | "lang" | "hash" | "dataProvenance">;
   hostTitle?: string;
-  filing?: Extract<ArtifactFrameMessage, { type: "artifact:render" }>["filing"];
-  onClose?: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [initialDark] = useState(isDark);
   const provenanceCount = artifact.dataProvenance ? Object.keys(artifact.dataProvenance).length : 0;
   const renderKey = `${artifact.hash}:${artifact.lang}:${hostTitle ?? ""}:${provenanceCount}`;
   const [ready, setReady] = useState(false), [renderedKey, setRenderedKey] = useState<string | null>(null), [height, setHeight] = useState(480);
-  const onCloseRef = useRef(onClose);
   const renderKeyRef = useRef(renderKey);
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
   const post = (message: ArtifactFrameMessage) => frame.current?.contentWindow?.postMessage(message, "*");
   useEffect(() => {
     const listener = (event: MessageEvent<ArtifactFrameMessage>) => {
@@ -42,14 +28,10 @@ export function ArtifactDocumentFrame({ artifact, hostTitle, filing, onClose }: 
       else if (m.type === "artifact:rendered") { setHeight(m.height); setRenderedKey(renderKeyRef.current); }
       else if (m.type === "artifact:size") setHeight(m.height);
       else if (m.type === "artifact:link" && /^https:\/\//.test(m.href)) window.open(m.href, "_blank", "noopener,noreferrer");
-      else if (m.type === "artifact:close") onCloseRef.current?.();
     };
     addEventListener("message", listener);
     return () => removeEventListener("message", listener);
   }, []);
-  const byline = filing?.byline ?? "";
-  const closeLabel = filing?.close ?? "";
-  const notice = filing?.notice ?? "";
   useEffect(() => {
     if (!ready) return;
     renderKeyRef.current = renderKey;
@@ -60,10 +42,9 @@ export function ArtifactDocumentFrame({ artifact, hostTitle, filing, onClose }: 
       dark: isDark(),
       lang: artifact.lang,
       hostTitle,
-      filing: byline || closeLabel ? { byline, close: closeLabel, ...(notice ? { notice } : {}) } : undefined,
       ...(artifact.dataProvenance ? { provenance: artifact.dataProvenance } : {}),
     });
-  }, [ready, renderKey, artifact.html, artifact.css, artifact.lang, artifact.dataProvenance, hostTitle, byline, closeLabel, notice]);
+  }, [ready, renderKey, artifact.html, artifact.css, artifact.lang, artifact.dataProvenance, hostTitle]);
   useEffect(() => {
     const observer = new MutationObserver(() => post({ type: "artifact:theme", dark: isDark() }));
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });

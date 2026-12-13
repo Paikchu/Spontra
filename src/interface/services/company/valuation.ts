@@ -4,7 +4,6 @@ import {
   readValuationPublication,
   readValuationResponse,
   ValuationStore,
-  type ValuationEvidence,
   type ValuationPublication,
   type ValuationResponse,
 } from "../../../agents/company/valuation/index.ts";
@@ -16,11 +15,11 @@ import type { Locale } from "../../../lib/locale.ts";
 import type { InterfaceReadEnv, InterfaceResult } from "../../types.ts";
 import { isFeatureHidden, requireTicker, resolveCompanyLayers, translateResource } from "../access.ts";
 
-export async function getRawValuation(
+async function getRawValuation(
   env: InterfaceReadEnv,
   rawTicker: string,
   locale: Locale | null,
-  opts: { list?: boolean; versionId?: string; evidenceId?: string; before?: string; limit?: number; layers?: Record<Layer, boolean> } = {},
+  opts: { list?: boolean; versionId?: string; before?: string; limit?: number; layers?: Record<Layer, boolean> } = {},
 ): Promise<InterfaceResult<Record<string, unknown>> | null> {
   const database = env.DB!;
   const ticker = requireTicker(rawTicker);
@@ -41,14 +40,6 @@ export async function getRawValuation(
           items,
           nextCursor: items.length === limit ? items[items.length - 1]!.versionId : null,
         },
-        cachePolicy: "cacheable",
-      };
-    }
-    if (opts.evidenceId) {
-      const evidence: ValuationEvidence | null = await store.evidence(ticker, opts.versionId!, opts.evidenceId);
-      if (!evidence) return null;
-      return {
-        payload: { schemaVersion: "valuation-evidence.v1", ticker, evidence },
         cachePolicy: "cacheable",
       };
     }
@@ -84,11 +75,10 @@ export async function getPublicValuation(
   layers?: Record<Layer, boolean>,
 ): Promise<InterfaceResult<Record<string, unknown>> | null> {
   const isList = subpath === "/valuation/versions";
-  const versionMatch = /^\/valuation\/versions\/([0-9a-f]{8,64})(?:\/evidence\/(e[0-9a-f]{6,20}))?$/.exec(subpath);
+  const versionMatch = /^\/valuation\/versions\/([0-9a-f]{8,64})$/.exec(subpath);
   const raw = await getRawValuation(env, ticker, locale, {
     list: isList,
     versionId: versionMatch?.[1],
-    evidenceId: versionMatch?.[2],
     before: params.get("before") ?? undefined,
     limit: params.has("limit") ? Number(params.get("limit")) : undefined,
     layers,
@@ -143,12 +133,6 @@ export async function getPublicValuation(
           },
           cachePolicy: "cacheable",
         }
-      : null;
-  }
-
-  if (subpath.includes("/evidence/")) {
-    return body.schemaVersion === "valuation-evidence.v1" && body.evidence && typeof body.evidence === "object"
-      ? { payload: { schemaVersion: "valuation-evidence.v1", ticker, evidence: body.evidence }, cachePolicy: "cacheable" }
       : null;
   }
 

@@ -1,7 +1,7 @@
 import type { EventMessage } from "./messages.ts";
 import type { PipelineEvent } from "./registry.ts";
 
-/** Who caused the event, for the trail in `pipeline_log`; null where the write was not itself a task run. */
+/** Who caused the event; null where the write was not itself a task run. */
 export type OutboxEvent = PipelineEvent & { causeId?: string | null };
 type OutboxRow = { id: string; type: string; ticker: string; cik: string | null; task: string | null; detail: string | null; cause_id: string | null; created_at: string };
 

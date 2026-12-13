@@ -135,7 +135,6 @@ export async function syncMacroTelemetry(
     if (options?.forceResearch) {
       const triggered = await triggerMacroResearchRun(env, {
         reason: "Manual sync requested research run",
-        force: true,
         snapshot,
       });
       scheduledReportId = triggered.reportId;
@@ -171,7 +170,7 @@ export async function syncMacroTelemetry(
 
 export async function triggerMacroResearchRun(
   env: AnalysisEnv,
-  opts?: { reason?: string; force?: boolean; snapshot?: MacroFrozenLedger },
+  opts?: { reason?: string; snapshot?: MacroFrozenLedger },
 ): Promise<{ reportId: string; runId: string; snapshotId: string; reused?: boolean }> {
   const db = requireDb(env);
   const snapEnv = { DB: db, SEC_FILINGS: env.SEC_FILINGS };

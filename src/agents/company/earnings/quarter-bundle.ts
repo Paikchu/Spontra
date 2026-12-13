@@ -499,8 +499,6 @@ export function topicRecordStatements(
   return stmts;
 }
 
-export const quarterBundleStatements = topicRecordStatements;
-
 /** Reads all persisted living topics (and legacy quarter bundles) for a company, indexed by topicId and member accessions. */
 export async function readReportTopics(
   db: D1Database,
@@ -529,22 +527,4 @@ export async function readReportTopics(
   for (const row of newRows.results) ingest(row.payload);
   for (const row of oldRows.results) ingest(row.payload);
   return byKey;
-}
-
-export const readQuarterBundles = readReportTopics;
-
-/** Resolves a member accession to its living topic + canonical accession. */
-export async function resolveQuarterCanonicalAccession(
-  db: D1Database,
-  ticker: string,
-  accession: string,
-): Promise<{ topicId?: string; canonicalAccession: string; artifactSubject?: string; periodEnd: string } | null> {
-  const row = await db.prepare("SELECT payload FROM sec_cache WHERE cache_key = ?")
-    .bind(quarterAliasKey(ticker, accession)).first<{ payload: string }>();
-  if (!row) return null;
-  try {
-    return JSON.parse(row.payload) as { topicId?: string; canonicalAccession: string; artifactSubject?: string; periodEnd: string };
-  } catch {
-    return null;
-  }
 }

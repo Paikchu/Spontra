@@ -19,7 +19,6 @@ import {
 } from "../../../ai/computer/index.ts";
 import type { PiAgentSpec } from "../../../ai/pi/runtime.ts";
 import type { PiSessionTrace } from "../../../ai/pi/trace-export.ts";
-import type { AiUsageTraceRow } from "../../../ai/runs/article-trace.ts";
 import type { TracePromptContext } from "../../../ai/runs/article-trace-contract.ts";
 import type { MaterialSnapshot } from "../../../foundation/filing-material/contract.ts";
 import { exportMaterialWorkspaceFiles } from "../../../foundation/filing-material/export.ts";

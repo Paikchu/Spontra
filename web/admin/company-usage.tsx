@@ -3,8 +3,8 @@ import { useEffect, useState } from 'react';
 import { Refresh as RefreshCw } from "reicon-react";
 import type { BusinessMapUsage, CompanyLayerStatus } from '@/src/api/admin/types/business-map-admin';
 import type { Layer } from '@/src/foundation/policy/features-contract';
-import { adminApi, AdminApiError } from './admin-api';
-import { useOnReturn, usePageActive } from './admin-page';
+import { adminApi } from './admin-api';
+import { isAdminUnauthorized, usePolling } from './admin-utils';
 
 type UsageState = { status: 'loading' } | { status: 'ready'; data: BusinessMapUsage } | { status: 'error' };
 type LayerState = { layer: Layer; label: string; state: CompanyLayerStatus | undefined };
@@ -13,23 +13,18 @@ const count = (value: number) => value.toLocaleString('en-US');
 export function CompanyUsage({ ticker, rows, onUnauthorized }: { ticker: string; rows: LayerState[]; onUnauthorized: () => void }) {
   const [state, setState] = useState<UsageState>({ status: 'loading' });
   const [refresh, setRefresh] = useState(0);
-  const active = usePageActive();
   useEffect(() => {
     const controller = new AbortController();
     void adminApi<BusinessMapUsage>(`business-map/companies/${ticker}/usage`, { signal: controller.signal })
       .then(data => setState({ status: 'ready', data }))
       .catch(error => {
         if (controller.signal.aborted) return;
-        if (error instanceof AdminApiError && error.status === 401) onUnauthorized();
+        if (isAdminUnauthorized(error)) onUnauthorized();
         setState({ status: 'error' });
       });
     return () => controller.abort();
   }, [ticker, refresh, onUnauthorized]);
-  useEffect(() => {
-    const timer = setInterval(() => { if (!document.hidden && active.current) setRefresh(n => n + 1); }, 30_000);
-    return () => clearInterval(timer);
-  }, [active]);
-  useOnReturn(() => setRefresh(n => n + 1));
+  usePolling(() => setRefresh(n => n + 1), 30_000);
   const data = state.status === 'ready' ? state.data : null;
   return <section className="bm-usage" aria-label={`${ticker} Token 用量`} aria-busy={state.status === 'loading'}>
     <header><h4>Token 用量</h4><button className="ra-icon-button" type="button" aria-label="刷新 Token 用量" onClick={() => setRefresh(n => n + 1)}><RefreshCw size={18} strokeWidth={1.5} /></button></header>

@@ -351,7 +351,6 @@ ${bodyHtml}
 </body>
 </html>`;
 }
-
 /** L1 deterministic headless browser measurement + block screenshot capture (0 LLM tokens). */
 export async function probeRenderedArtifact(
   binding: BrowserWorker | undefined,
