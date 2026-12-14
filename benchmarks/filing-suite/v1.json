@@ -1,0 +1,949 @@
+{
+  "version": "cross-sector.v1",
+  "cases": [
+    {
+      "id": "JPM-2026-09-30",
+      "ticker": "JPM",
+      "sector": "银行",
+      "form": "10-Q",
+      "accessionNumber": "0001628280-26-069523",
+      "documentUrl": "https://www.sec.gov/Archives/edgar/data/19617/000162828026069523/jpm-20260930.htm",
+      "reportDate": "2026-09-30",
+      "filedAt": "2026-11-03",
+      "key": "financial-disclosures/sec-inline-xbrl.v2/JPM/0001628280-26-069523/0f634e3625bf343aba9b84c12769d4db60ae586ad663fb966aac6280d4d2274f/3d08b6c5f4b5d8ea82b96dec6d620757783f3abb10d593655ffbc176fda02bf4/source.html",
+      "sha256": "3d08b6c5f4b5d8ea82b96dec6d620757783f3abb10d593655ffbc176fda02bf4",
+      "facts": [
+        {
+          "ref": "f1b5a87669a0a2c",
+          "anchor": "b15593fd1377a3e04c5913c80b6ae",
+          "metric": "Total net revenue",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": 50172000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f1be0f3436bc9d0",
+          "anchor": "b15593fd1377a3e04c5913c80b6ae",
+          "metric": "Net interest income",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": 27036000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f122632ff9e2bb5",
+          "anchor": "b15593fd1377a3e04c5913c80b6ae",
+          "metric": "Provision for credit losses",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": 2743000000,
+          "unit": "USD"
+        }
+      ],
+      "prior": {
+        "ref": "f0365e32e85b864",
+        "anchor": "b15593fd1377a3e04c5913c80b6ae",
+        "metric": "Total net revenue",
+        "end": "2025-09-30",
+        "months": 3,
+        "value": 46427000000,
+        "unit": "USD"
+      },
+      "question": "解释信用卡逾期率和净核销为何可能背离，区分期末比率与累计流量。",
+      "risks": [
+        {
+          "id": "risk1",
+          "criterion": "信用卡贷款增长使累计净核销增加，不能仅用逾期率下降判定风险全面改善。",
+          "anchors": [
+            {
+              "id": "b1aab41185503f30e05fa5d9c18f5",
+              "sha256": "fe048754f8d6d622e4f00f68410c1091c9762299e989e82ed5737b709b1b9fc9"
+            }
+          ],
+          "excerpt": "Net charge-offs increased for the nine months ended September 30, 2026 compared to the same period in the prior year, reflecting loan growth."
+        },
+        {
+          "id": "risk2",
+          "criterion": "利率下降拖累 Corporate 部门净利息收入，不能外推成全行净利息收入下降。",
+          "anchors": [
+            {
+              "id": "b19481c6dede7c410ca3f5fe998fa",
+              "sha256": "c31e6515b3851d4df17b8ef42ff013904906f18bde06d22f171d89c9450e6531"
+            },
+            {
+              "id": "b153f0201cd3d180a2ebc8ee73c14",
+              "sha256": "72077c93c9710b5541bf1b2f859925b97caa17e35138cfb504d8fd7d59005836"
+            }
+          ],
+          "excerpt": "Net interest income was $669 million, down $737 million, predominantly driven by the impact of lower rates."
+        }
+      ],
+      "expectedExplanation": "区分时点逾期率改善和前九个月核销额因贷款增长上升，不能拿两个比率相减。"
+    },
+    {
+      "id": "BRK.B-2026-06-30",
+      "ticker": "BRK.B",
+      "sector": "保险及投资",
+      "form": "10-Q",
+      "accessionNumber": "0001193125-26-341032",
+      "documentUrl": "https://www.sec.gov/Archives/edgar/data/1067983/000119312526341032/brka-20260630.htm",
+      "reportDate": "2026-06-30",
+      "filedAt": "2026-08-10",
+      "key": "financial-disclosures/sec-inline-xbrl.v2/BRK.B/0001193125-26-341032/93b5a2ec1e042d0da45dbccfb0f05d0cf2d007959b121abf272722b37a03d93d/3b7b8523571b546d45314844bf60a49cb9e54c1ea98c09b8b9781c6096c7915e/source.html",
+      "sha256": "3b7b8523571b546d45314844bf60a49cb9e54c1ea98c09b8b9781c6096c7915e",
+      "facts": [
+        {
+          "ref": "f098cd338fc6318",
+          "anchor": "b18b527e823530e0f4c38c4c213cf",
+          "metric": "Total revenues",
+          "end": "2026-06-30",
+          "months": 3,
+          "value": 101808000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f17eb3d2ecf41a7",
+          "anchor": "b18b527e823530e0f4c38c4c213cf",
+          "metric": "Investment gains (losses)",
+          "end": "2026-06-30",
+          "months": 3,
+          "value": 16077000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f1a69e90c7b766d",
+          "anchor": "b18b527e823530e0f4c38c4c213cf",
+          "metric": "Net earnings attributable to Berkshire shareholders",
+          "end": "2026-06-30",
+          "months": 3,
+          "value": 25667000000,
+          "unit": "USD"
+        }
+      ],
+      "prior": {
+        "ref": "f0e3f27020c4902",
+        "anchor": "b18b527e823530e0f4c38c4c213cf",
+        "metric": "Total revenues",
+        "end": "2025-06-30",
+        "months": 3,
+        "value": 92515000000,
+        "unit": "USD"
+      },
+      "question": "区分股东净利润、证券公允价值变动与保险承保盈利。",
+      "risks": [
+        {
+          "id": "risk1",
+          "criterion": "股票市价造成未实现损益波动，净利润未必反映持续经营收益。",
+          "anchors": [
+            {
+              "id": "b06e8ad633cd08b0f69bb2f26da7a",
+              "sha256": "cf05e5d9b122202bf50d32274d2512e0af5248404675fa26665a07a971998ee9"
+            }
+          ],
+          "excerpt": "Changes in market prices of our investments in equity securities and the related changes in unrealized gains and losses will produce significant volatility in our interim and annual earnings."
+        },
+        {
+          "id": "risk2",
+          "criterion": "上半年重大巨灾损失缺席改善比较基数，不能假定未来无巨灾。",
+          "anchors": [
+            {
+              "id": "b168fa81c8c35ac085c7c14650e30",
+              "sha256": "3559a8bc3cc9b613885788f4faa892f0d277c2bd93b509b3b65b60cfb7c6f047"
+            }
+          ],
+          "excerpt": "We experienced no significant catastrophe events in the first six months of 2026, while after-tax losses from significant events were $850 million in the first six months of 2025."
+        }
+      ],
+      "expectedExplanation": "区分投资公允价值变动、归属股东净收益和保险承保收益，说明市价波动不能代表持续经营收益。"
+    },
+    {
+      "id": "AMZN-2026-09-30",
+      "ticker": "AMZN",
+      "sector": "电商及云服务",
+      "form": "10-Q",
+      "accessionNumber": "0001018724-26-000040",
+      "documentUrl": "https://www.sec.gov/Archives/edgar/data/1018724/000101872426000040/amzn-20260930.htm",
+      "reportDate": "2026-09-30",
+      "filedAt": "2026-10-30",
+      "key": "financial-disclosures/sec-inline-xbrl.v2/AMZN/0001018724-26-000040/d36950adee4f37d82e364444ffcfd5d8ace3ff86fedd8462dcff70d10e05d9e4/c02493639e851d3661d1b422df580bfc12351d30c8858dce6e1678dc89ad8496/source.html",
+      "sha256": "c02493639e851d3661d1b422df580bfc12351d30c8858dce6e1678dc89ad8496",
+      "facts": [
+        {
+          "ref": "f13affaa0c94aee",
+          "anchor": "b15683f309f66040e629b8635fb0f",
+          "metric": "Total net sales",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": 201944000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f12b270ee47c0cc",
+          "anchor": "b15683f309f66040e629b8635fb0f",
+          "metric": "Operating income",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": 28076000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f0fe8556229f69b",
+          "anchor": "b14204efbccd1570553450f0da885",
+          "metric": "Purchases of property and equipment",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": 77259000000,
+          "unit": "USD"
+        }
+      ],
+      "prior": {
+        "ref": "f152883e109cef2",
+        "anchor": "b15683f309f66040e629b8635fb0f",
+        "metric": "Total net sales",
+        "end": "2025-09-30",
+        "months": 3,
+        "value": 180169000000,
+        "unit": "USD"
+      },
+      "question": "区分现金资本支出净口径与购买物业设备的毛额，并说明现金流影响。",
+      "risks": [
+        {
+          "id": "risk1",
+          "criterion": "现金资本支出增长挤压可自由调配的现金，不能混用购置总额与净资本支出。",
+          "anchors": [
+            {
+              "id": "b0551dd1a9d2fe51311d759fbf720",
+              "sha256": "e08179c252b332ef7b0e90ce321203ed42f18b285e3aef62c0edb0fb144e377c"
+            }
+          ],
+          "excerpt": "Cash capital expenditures were $34.2 billion and $75.9 billion during Q3 2025 and Q3 2026, and $89.9 billion and $172.2 billion for the nine months ended September 30, 2025 and 2026, which primarily reflect investments in technology infrastructure (the majority of which is to support AWS business growth) and in additional capacity to support our fulfillment network, both of which we expect to increase in 2026."
+        },
+        {
+          "id": "risk2",
+          "criterion": "非上市投资缺乏可观察市价，估值调整或减值会改变投资损益。",
+          "anchors": [
+            {
+              "id": "b0045526e3e65da01680f1939457c",
+              "sha256": "eae3eb02fa0f929b33112d989f561e01e120aab495922984a29111c7dc10a960"
+            }
+          ],
+          "excerpt": "Valuations of private companies are inherently more complex due to the lack of readily available market data."
+        }
+      ],
+      "expectedExplanation": "说明现金资本支出扣减供应商激励等调整后的口径与毛购置额不同，分析资本支出对现金的占用。"
+    },
+    {
+      "id": "GOOGL-2026-09-30",
+      "ticker": "GOOGL",
+      "sector": "互联网广告",
+      "form": "10-Q",
+      "accessionNumber": "0001652044-26-000084",
+      "documentUrl": "https://www.sec.gov/Archives/edgar/data/1652044/000165204426000084/goog-20260930.htm",
+      "reportDate": "2026-09-30",
+      "filedAt": "2026-10-29",
+      "key": "financial-disclosures/sec-inline-xbrl.v2/GOOGL/0001652044-26-000084/f40ba21a8af5e0de710c58154c573876f7021e841da31b25a86154984aa67ffd/c09ed73af796390949a49e672042d37d0d57d1058b899bbba5176b8fe85c9952/source.html",
+      "sha256": "c09ed73af796390949a49e672042d37d0d57d1058b899bbba5176b8fe85c9952",
+      "facts": [
+        {
+          "ref": "f065907b109a9d6",
+          "anchor": "b07c594ad43e2661cdfd12ecc1aca",
+          "metric": "Revenues",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": 127577000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f1f116735357551",
+          "anchor": "b07c594ad43e2661cdfd12ecc1aca",
+          "metric": "Income from operations",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": 40576000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f154fcd1da55b27",
+          "anchor": "b07c594ad43e2661cdfd12ecc1aca",
+          "metric": "Other income (expense), net",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": -8221000000,
+          "unit": "USD"
+        }
+      ],
+      "prior": {
+        "ref": "f195c7d3547fe42",
+        "anchor": "b07c594ad43e2661cdfd12ecc1aca",
+        "metric": "Revenues",
+        "end": "2025-09-30",
+        "months": 3,
+        "value": 102346000000,
+        "unit": "USD"
+      },
+      "question": "区分经营利润与营业外损益对净利润的影响。",
+      "risks": [
+        {
+          "id": "risk1",
+          "criterion": "反垄断救济可能改变商业协议、产品整合或分发方式，威胁业务模式。",
+          "anchors": [
+            {
+              "id": "b111b22d18da5dd0bf3ee524ce746",
+              "sha256": "4c446807631ccd7af3747d9c54caceca836f9d0f139013dab228e450b402784f"
+            }
+          ],
+          "excerpt": "Adverse rulings in these or related competition proceedings have resulted, and may in the future result, in court-ordered remedies that mandate substantial alterations to our commercial agreements, product integrations and functionality, and business models."
+        },
+        {
+          "id": "risk2",
+          "criterion": "折旧和人员费用增长提高经营成本，可能削弱收入增长带来的利润弹性。",
+          "anchors": [
+            {
+              "id": "b098089e5b2f156099426bd972060",
+              "sha256": "2fe1316b75001b858ea6c72e711d357d77054086907a1fe7ab6525c0b54c586c"
+            }
+          ],
+          "excerpt": "• Operating expenses were $35.6 billion, an increase of 20% year over year, primarily driven by increases in employee compensation expenses and depreciation expense."
+        }
+      ],
+      "expectedExplanation": "区分经营利润和负的其他净收入，说明营业外损失如何使税前收入低于经营利润。"
+    },
+    {
+      "id": "ORCL-2026-08-31",
+      "ticker": "ORCL",
+      "sector": "企业软件",
+      "form": "10-Q",
+      "accessionNumber": "0001193125-26-389274",
+      "documentUrl": "https://www.sec.gov/Archives/edgar/data/1341439/000119312526389274/orcl-20260831.htm",
+      "reportDate": "2026-08-31",
+      "filedAt": "2026-09-11",
+      "key": "financial-disclosures/sec-inline-xbrl.v2/ORCL/0001193125-26-389274/f456b72311131dd5c90d54157e7885a665f29b738e1178b2d49c00a84032c3e4/327f69602da148cb4b13a867f57236aaf10828b2479355aa6396a081b419f590/source.html",
+      "sha256": "327f69602da148cb4b13a867f57236aaf10828b2479355aa6396a081b419f590",
+      "facts": [
+        {
+          "ref": "f17f89447a7506c",
+          "anchor": "b1d1cbda6e9e0831554be0553aea0",
+          "metric": "Revenues: > Total revenues",
+          "end": "2026-08-31",
+          "months": 3,
+          "value": 19345000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f11bcafe0f34ce7",
+          "anchor": "b1d1cbda6e9e0831554be0553aea0",
+          "metric": "Revenues: > Cloud",
+          "end": "2026-08-31",
+          "months": 3,
+          "value": 11607000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f0b7536dcb21945",
+          "anchor": "b1d1cbda6e9e0831554be0553aea0",
+          "metric": "Operating income",
+          "end": "2026-08-31",
+          "months": 3,
+          "value": 6728000000,
+          "unit": "USD"
+        }
+      ],
+      "prior": {
+        "ref": "f0496d3c24c1538",
+        "anchor": "b1d1cbda6e9e0831554be0553aea0",
+        "metric": "Revenues: > Total revenues",
+        "end": "2025-08-31",
+        "months": 3,
+        "value": 14926000000,
+        "unit": "USD"
+      },
+      "question": "结合云业务增长解释为什么利润增长不等于融资风险下降。",
+      "risks": [
+        {
+          "id": "risk1",
+          "criterion": "数据中心租赁及采购承诺形成固定支出压力，需求不及预期时仍可能要履约。",
+          "anchors": [
+            {
+              "id": "b0dd203740182b314d3b948949a1c",
+              "sha256": "ddf01b61318b8cd2d30bbda6eb6188c66ba048240691ff7f1f1f9fa02f81dcd1"
+            }
+          ],
+          "excerpt": "Contractual Obligations : During the first quarter of fiscal 2027, we entered into certain significant leases for data centers and other contractual commitments."
+        },
+        {
+          "id": "risk2",
+          "criterion": "发行高级票据提高平均借款与利息负担，部分偿还只能抵消一部分。",
+          "anchors": [
+            {
+              "id": "b078ef1cb54620a0b6424ba3d600e",
+              "sha256": "6cf894ce0ac4b587509a5d29a4932cbffee983825d5843b468c83b16e56775dd"
+            }
+          ],
+          "excerpt": "Interest expense increased in the first quarter of fiscal 2027, relative to the first quarter of fiscal 2026, primarily due to higher average borrowings from the issuances of $43.0 billion of senior notes in fiscal 2026, partially offset by lower interest expense due to scheduled repayments of $8.1 billion of debt made during the first quarter of fiscal 2027 and full year of fiscal 2026."
+        }
+      ],
+      "expectedExplanation": "同时讨论云业务收入和债务融资成本，指出机房合同承诺的现金时间差。"
+    },
+    {
+      "id": "AAPL-2026-09-26",
+      "ticker": "AAPL",
+      "sector": "消费电子",
+      "form": "10-K",
+      "accessionNumber": "0000320193-26-000026",
+      "documentUrl": "https://www.sec.gov/Archives/edgar/data/320193/000032019326000026/aapl-20260926.htm",
+      "reportDate": "2026-09-26",
+      "filedAt": "2026-11-03",
+      "key": "financial-disclosures/sec-inline-xbrl.v2/AAPL/0000320193-26-000026/58614811a639dc08fd39fcf3cc99d3654865d71afb5e491acee329efe4d791af/bc6e71908b83b5260b23271176e4b8b709094670cb0f3bd8a9a44a9c91df8cbb/source.html",
+      "sha256": "bc6e71908b83b5260b23271176e4b8b709094670cb0f3bd8a9a44a9c91df8cbb",
+      "facts": [
+        {
+          "ref": "f13ba015acda834",
+          "anchor": "b0766c1704dbdda1293c883f76f3f",
+          "metric": "Total net sales",
+          "end": "2026-09-26",
+          "months": 12,
+          "value": 478834000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f1da98984a53382",
+          "anchor": "b0766c1704dbdda1293c883f76f3f",
+          "metric": "Operating income",
+          "end": "2026-09-26",
+          "months": 12,
+          "value": 158063000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f132f4da879cf9a",
+          "anchor": "b0766c1704dbdda1293c883f76f3f",
+          "metric": "Net income",
+          "end": "2026-09-26",
+          "months": 12,
+          "value": 132175000000,
+          "unit": "USD"
+        }
+      ],
+      "prior": {
+        "ref": "f12213141d1e64c",
+        "anchor": "b0766c1704dbdda1293c883f76f3f",
+        "metric": "Total net sales",
+        "end": "2025-09-27",
+        "months": 12,
+        "value": 416161000000,
+        "unit": "USD"
+      },
+      "question": "说明进口限制通过供应链、采购成本或定价影响利润的路径，区分已发生和潜在影响。",
+      "risks": [
+        {
+          "id": "risk1",
+          "criterion": "关税及报复措施造成成本和回收不确定性，撤销后退款也未必收回。",
+          "anchors": [
+            {
+              "id": "b06033addf0bfb3132d78695b0b13",
+              "sha256": "635bd994bf4adf4b807c51f4a2d75e7389b9529eda29aa610d6c26db9f315eca"
+            }
+          ],
+          "excerpt": "If tariffs are subsequently rescinded or revoked, the Company may not be able to successfully claim and collect tariff refunds."
+        },
+        {
+          "id": "risk2",
+          "criterion": "供应商或生产设施中断可能导致供应延迟、服务故障或成本增加。",
+          "anchors": [
+            {
+              "id": "b10c8c94a77c1101fcb197ca94cfb",
+              "sha256": "2c0a89a59218faa888b1b5fb98b5f86cbbaa14352debe4980a2beb2a064244ba"
+            }
+          ],
+          "excerpt": "Such events can make it difficult or impossible for the Company to manufacture and deliver products, create delays and inefficiencies in the Company’s supply and manufacturing chain, result in slowdowns and outages to the Company’s service offerings, increase costs, and negatively impact consumer spending and demand in affected areas."
+        }
+      ],
+      "expectedExplanation": "指出海外供应链暴露及关税对成本或需求的传导，不把未来可能收回的款项当成已确认收益。"
+    },
+    {
+      "id": "TTMI-2026-09-28",
+      "ticker": "TTMI",
+      "sector": "电子制造",
+      "form": "10-Q",
+      "accessionNumber": "0001193125-26-435875",
+      "documentUrl": "https://www.sec.gov/Archives/edgar/data/1116942/000119312526435875/ttmi-20260928.htm",
+      "reportDate": "2026-09-28",
+      "filedAt": "2026-10-28",
+      "key": "financial-disclosures/sec-inline-xbrl.v2/TTMI/0001193125-26-435875/6a627000b6f76b2aa109f19828238f66e0dccc6f06389d9a39bbbc0bd3da10b9/d719daa7033106b951636d8d856bf4548372d013c24c8b551df09c536a8afb1c/source.html",
+      "sha256": "d719daa7033106b951636d8d856bf4548372d013c24c8b551df09c536a8afb1c",
+      "facts": [
+        {
+          "ref": "f0e1b188223d657",
+          "anchor": "b1967704f3bb2980da80005983511",
+          "metric": "Net sales",
+          "end": "2026-09-28",
+          "months": 3,
+          "value": 1203855000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f09a2f89f97c3ac",
+          "anchor": "b1967704f3bb2980da80005983511",
+          "metric": "Gross profit",
+          "end": "2026-09-28",
+          "months": 3,
+          "value": 291864000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f0c4d6a747ac271",
+          "anchor": "b1967704f3bb2980da80005983511",
+          "metric": "Operating income",
+          "end": "2026-09-28",
+          "months": 3,
+          "value": 162253000,
+          "unit": "USD"
+        }
+      ],
+      "prior": {
+        "ref": "f1531c8c5d228e0",
+        "anchor": "b1967704f3bb2980da80005983511",
+        "metric": "Net sales",
+        "end": "2025-09-29",
+        "months": 3,
+        "value": 752736000,
+        "unit": "USD"
+      },
+      "question": "说明按 OEM 最终客户统计与按 EMS 直接买方统计客户集中度的区别。",
+      "risks": [
+        {
+          "id": "risk1",
+          "criterion": "单一终端客户约占季度销售额两成，订单变动可能放大业绩波动。",
+          "anchors": [
+            {
+              "id": "b0a6b45bf4ce1dd1ba44ad973d4a3",
+              "sha256": "2f6dc20ff4ea3f1d9f590088a9b09cf507322a1ed8bccb5934da2ee81cfbb2a5"
+            },
+            {
+              "id": "b1077f6496fd96912442010f6f319",
+              "sha256": "d608f1cf3145c4000a81db167f7745baa76a5bbffe62bc44e62cbb65ce026b7e"
+            }
+          ],
+          "excerpt": "For the quarter and three quarters ended September 28, 2026 , one customer and two customers collectively accounted for approximately 20 % and 27 % of the Company's net sales, respectively."
+        },
+        {
+          "id": "risk2",
+          "criterion": "AI 需求推动扩产和资本开支上调，需求或爬坡落后会带来产能消化压力。",
+          "anchors": [
+            {
+              "id": "b0c6b7970b2e49f09660a9240a8d5",
+              "sha256": "bea3cea05d66fa3c87da15cd61cc3e22e814b68150537ef8d322e7a498f6b953"
+            }
+          ],
+          "excerpt": "Our total 2026 capital expenditures are expected to be in the range of $410.0 million to $430.0 million, which we increased primarily due to our recently announced plan to invest an additional $400.0 million in additional capacity expansion to support our growing demand for AI infrastructure."
+        }
+      ],
+      "expectedExplanation": "指出终端 OEM 可能借多个 EMS 下单，按开票方分散程度判断会低估终端集中度。"
+    },
+    {
+      "id": "NET-2026-09-30",
+      "ticker": "NET",
+      "sector": "网络安全及边缘服务",
+      "form": "10-Q",
+      "accessionNumber": "0001477333-26-000061",
+      "documentUrl": "https://www.sec.gov/Archives/edgar/data/1477333/000147733326000061/cloud-20260930.htm",
+      "reportDate": "2026-09-30",
+      "filedAt": "2026-11-05",
+      "key": "financial-disclosures/sec-inline-xbrl.v2/NET/0001477333-26-000061/f4413abd1fb11b4d22f6de0f7fec875201457b0622d5240910b17c0e6bc7c855/1a316e466645abc0fa080d8da111f764ef8af1333f0d9353b37e78988257cfaf/source.html",
+      "sha256": "1a316e466645abc0fa080d8da111f764ef8af1333f0d9353b37e78988257cfaf",
+      "facts": [
+        {
+          "ref": "f0fc016731d1b30",
+          "anchor": "b1304a2addf33021b0aabfcb4f5fb",
+          "metric": "Revenue",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": 782513000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f16d380a265b5ed",
+          "anchor": "b1304a2addf33021b0aabfcb4f5fb",
+          "metric": "Gross profit",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": 557234000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f1edf372a6294e9",
+          "anchor": "b1304a2addf33021b0aabfcb4f5fb",
+          "metric": "Loss from operations",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": -67926000,
+          "unit": "USD"
+        }
+      ],
+      "prior": {
+        "ref": "f1b04aeabd50f74",
+        "anchor": "b1304a2addf33021b0aabfcb4f5fb",
+        "metric": "Revenue",
+        "end": "2025-09-30",
+        "months": 3,
+        "value": 562027000,
+        "unit": "USD"
+      },
+      "question": "解释收入增长与毛利率下滑并存的原因，区分成本与费用。",
+      "risks": [
+        {
+          "id": "risk1",
+          "criterion": "网络扩容和折旧增加使收入成本上升，季度毛利率下降。",
+          "anchors": [
+            {
+              "id": "b096aabd39231b80077a99f29051f",
+              "sha256": "b0c4bad397c2fe55d1fffbba610558682430454d3fcd745a2007182a38bbaf2d"
+            },
+            {
+              "id": "b11db5b7526e33503dc36333f1e9d",
+              "sha256": "0059d70a8f8e5ac6bd8a4320a3afb70540e18b680d9eb38a37258bc3c5529eca"
+            }
+          ],
+          "excerpt": "Gross margin decreased to 71% from 74%, and 71% from 75%, respectively, for the three and nine months ended September 30, 2026, compared to the three and nine months ended September 30, 2025."
+        },
+        {
+          "id": "risk2",
+          "criterion": "第三方存储故障曾导致服务中断，外部依赖会影响可用性。",
+          "anchors": [
+            {
+              "id": "b1a0ef719b7265705df8e6fed82c4",
+              "sha256": "16c1abde52afcb386c15463924a6bd6db7e041c2646219738ddb1ade39b4301f"
+            }
+          ],
+          "excerpt": "For example, in June 2025, the underlying third party storage infrastructure used by our Workers KV service failed and caused us to experience a service outage for several hours that impacted a portion of our services and the customers using such services."
+        }
+      ],
+      "expectedExplanation": "把网络容量、服务器折旧等收入成本与毛利率变化联系起来，不把营销费等营业费用列入毛利。"
+    },
+    {
+      "id": "CRWV-2026-09-30",
+      "ticker": "CRWV",
+      "sector": "人工智能算力",
+      "form": "10-Q",
+      "accessionNumber": "0001769628-26-000465",
+      "documentUrl": "https://www.sec.gov/Archives/edgar/data/1769628/000176962826000465/crwv-20260930.htm",
+      "reportDate": "2026-09-30",
+      "filedAt": "2026-11-12",
+      "key": "financial-disclosures/sec-inline-xbrl.v2/CRWV/0001769628-26-000465/f52338d829eabf00f6ae8c7dd28765166a2e46e79c219cf23dcae937b3c6dfff/6726cd6ef7d57e7720bf935cb174fe3125f7e5facad7e4440e794eaaf9eca14b/source.html",
+      "sha256": "6726cd6ef7d57e7720bf935cb174fe3125f7e5facad7e4440e794eaaf9eca14b",
+      "facts": [
+        {
+          "ref": "f12251bf65a30c7",
+          "anchor": "b1ae5fd00447969131262ad4c89d4",
+          "metric": "Revenue",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": 3661000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f0d96b696b8c80d",
+          "anchor": "b1ae5fd00447969131262ad4c89d4",
+          "metric": "Operating income",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": 207000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f1b880d68135f12",
+          "anchor": "b1ae5fd00447969131262ad4c89d4",
+          "metric": "Interest expense, net",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": -846000000,
+          "unit": "USD"
+        }
+      ],
+      "prior": {
+        "ref": "f16970caedccdca",
+        "anchor": "b1ae5fd00447969131262ad4c89d4",
+        "metric": "Revenue",
+        "end": "2025-09-30",
+        "months": 3,
+        "value": 1365000000,
+        "unit": "USD"
+      },
+      "question": "解释为什么当季营业利润为正但归属净结果仍为亏损，说明利息负担。",
+      "risks": [
+        {
+          "id": "risk1",
+          "criterion": "大客户贡献高度集中，单一客户缩减需求会放大收入风险。",
+          "anchors": [
+            {
+              "id": "b04aa559084b7c31b36edb49d1718",
+              "sha256": "20df16911839f76aa45b8e09d48e7a3d8dd8d11b5b7fe331283b48ec1fc27bf7"
+            }
+          ],
+          "excerpt": "We recognized approximately 30% and 24% of our revenue from our top two customers for the three months ended September 30, 2026, with no other customer representing 10% or more of our revenue for that period."
+        },
+        {
+          "id": "risk2",
+          "criterion": "净利息支出大幅增长，侵蚀经营收益并加重偿债压力。",
+          "anchors": [
+            {
+              "id": "b0df8c942a5185004b66e75397d1f",
+              "sha256": "105e92d24e86f733eee91d8bd31046dd5e7e7da08153a470287950345cfe414c"
+            }
+          ],
+          "excerpt": "Interest expense, net for the three months ended September 30, 2026 increased by $536 million, or 173%, compared to the three months ended September 30, 2025."
+        }
+      ],
+      "expectedExplanation": "指出净利息支出超过营业利润，区分税前和税后口径。"
+    },
+    {
+      "id": "SPCX-2026-09-30",
+      "ticker": "SPCX",
+      "sector": "航天及卫星通信",
+      "form": "10-Q",
+      "accessionNumber": "0001628280-26-066880",
+      "documentUrl": "https://www.sec.gov/Archives/edgar/data/1181412/000162828026066880/spcx-20260930.htm",
+      "reportDate": "2026-09-30",
+      "filedAt": "2026-10-22",
+      "key": "financial-disclosures/sec-inline-xbrl.v2/SPCX/0001628280-26-066880/729147c6b6dd2f321c32db325e9d8af367c8bf4fc485e08cc4e1e164abedbd01/0b790160b045df91e53c09bf466067b235ec686d47d431a2089747cc2a9910fc/source.html",
+      "sha256": "0b790160b045df91e53c09bf466067b235ec686d47d431a2089747cc2a9910fc",
+      "facts": [
+        {
+          "ref": "f1372b4ea42f187",
+          "anchor": "b07bc05c2635aba1d2b25aa68e521",
+          "metric": "Revenue",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": 14575000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f0d3c5e25c54435",
+          "anchor": "b07bc05c2635aba1d2b25aa68e521",
+          "metric": "Income (loss) from operations",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": 2791000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f12d5a2659e88ae",
+          "anchor": "b07bc05c2635aba1d2b25aa68e521",
+          "metric": "Net income (loss)",
+          "end": "2026-09-30",
+          "months": 3,
+          "value": 4404000000,
+          "unit": "USD"
+        }
+      ],
+      "prior": {
+        "ref": "f10a7c4dd692a59",
+        "anchor": "b07bc05c2635aba1d2b25aa68e521",
+        "metric": "Revenue",
+        "end": "2025-09-30",
+        "months": 3,
+        "value": 5576000000,
+        "unit": "USD"
+      },
+      "question": "区分集团利润与 Space 分部经营亏损，说明分部差异。",
+      "risks": [
+        {
+          "id": "risk1",
+          "criterion": "Space 分部亏损扩大，合并收益可能掩盖该分部的投入负担。",
+          "anchors": [
+            {
+              "id": "b0fb30724b96c841fa1d1334dbca0",
+              "sha256": "dde6c8cc3d25d42f644e8269aba595a4e6e3fef526ef277a5d64d94689deefc3"
+            }
+          ],
+          "excerpt": "Space loss from operations for the three and nine months ended September 30, 2026 increased by $266 million and $1,030 million, respectively, compared to the prior periods driven by the factors described above."
+        },
+        {
+          "id": "risk2",
+          "criterion": "频谱转让至信托不等于收购完成，预付款仍占用资金。",
+          "anchors": [
+            {
+              "id": "b05b70aff67882e070dc5766b7808",
+              "sha256": "2b5f8b61c084be8395c5dad9b20d2157bb18b9af53e8c0bfc6ad6696158f8001"
+            }
+          ],
+          "excerpt": "Concurrently, the Company has made contractual payments under the Spectrum Credit Agreement to the Trust of $ 856 million as of September 30, 2026, which is recognized as prepaid assets in Other assets until the Spectrum Acquisition Closing, at which point they will be recognized as intangible assets."
+        }
+      ],
+      "expectedExplanation": "区分集团经营收益和 Space 分部亏损的方向，解释汇总盈利并不保证各分部都盈利。"
+    },
+    {
+      "id": "TSM-2025-12-31",
+      "ticker": "TSM",
+      "sector": "晶圆代工",
+      "form": "20-F",
+      "accessionNumber": "0001628280-26-025362",
+      "documentUrl": "https://www.sec.gov/Archives/edgar/data/1046179/000162828026025362/tsm-20251231.htm",
+      "reportDate": "2025-12-31",
+      "filedAt": "2026-04-16",
+      "key": "financial-disclosures/sec-inline-xbrl.v2/TSM/0001628280-26-025362/2e22450d8b642b75abe193af6d815aa353623a3aef817cbfb57fa79a82fae6f4/c3ebd05cd8fb383f53fc21a0ac497ee12cf908b709c380f9bec4f39c4916647b/source.html",
+      "sha256": "c3ebd05cd8fb383f53fc21a0ac497ee12cf908b709c380f9bec4f39c4916647b",
+      "facts": [
+        {
+          "ref": "f0842b7c46d3130",
+          "anchor": "b0d9ed021e7c05517877ffe8e6266",
+          "metric": "NET REVENUE",
+          "end": "2025-12-31",
+          "months": 12,
+          "value": 3809054300000,
+          "unit": "TWD"
+        },
+        {
+          "ref": "f15edf8534f834c",
+          "anchor": "b0d9ed021e7c05517877ffe8e6266",
+          "metric": "GROSS PROFIT",
+          "end": "2025-12-31",
+          "months": 12,
+          "value": 2281294000000,
+          "unit": "TWD"
+        },
+        {
+          "ref": "f049109315d2f7c",
+          "anchor": "b0d9ed021e7c05517877ffe8e6266",
+          "metric": "INCOME FROM OPERATIONS",
+          "end": "2025-12-31",
+          "months": 12,
+          "value": 1936091700000,
+          "unit": "TWD"
+        }
+      ],
+      "prior": {
+        "ref": "f099eeb70eb5a61",
+        "anchor": "b0d9ed021e7c05517877ffe8e6266",
+        "metric": "NET REVENUE",
+        "end": "2024-12-31",
+        "months": 12,
+        "value": 2894307700000,
+        "unit": "TWD"
+      },
+      "question": "选择新台币列计算同比，不能使用本期美元便利折算列与上期新台币混算。",
+      "risks": [
+        {
+          "id": "risk1",
+          "criterion": "地震损坏库存及设备，保险后仍存在净损失。",
+          "anchors": [
+            {
+              "id": "b0ca6733f249a89035e39b7759fac",
+              "sha256": "bd5fd12ce70d3ef4620fc6dc6fcc64179f8eea85c1fd1822ea6056eb01bd0509"
+            },
+            {
+              "id": "b19318e0ead51a91bf3463ba682b0",
+              "sha256": "fedeb4b2290805d3ce75c42a2a8be316380fb66de6cafc8a9122b51375048f77"
+            },
+            {
+              "id": "b0345b8868078561fc0c1f1978566",
+              "sha256": "e554fe53a55a5505f2ee68887e989908391e2da18e538bcb4dc97f8652cf37a6"
+            }
+          ],
+          "excerpt": "billion and NT$5.3 billion in losses from earthquakes, net of insurance claim, respectively, in the second quarter of 2024"
+        },
+        {
+          "id": "risk2",
+          "criterion": "出口管制可能限制业务或产生法律损失，需区分潜在风险与已发生的重大影响。",
+          "anchors": [
+            {
+              "id": "b10ef8694b104da0f6cb0d75ad0a7",
+              "sha256": "12afdd6e3d7aaadeb3e4e51cd690f020c3d20217104739784bca158925b7bdc1"
+            },
+            {
+              "id": "b08521f982fd5121197b010ff8c38",
+              "sha256": "4a55fcba885c372c8248e9a93e46e3de3252c6146fc2c85d5bc9490ecd86ba7c"
+            },
+            {
+              "id": "b1618ad86ec791b1e3451d9c5034c",
+              "sha256": "423278646231e87ced939c57de1ac3be799a556e02acca48fdc433da75d62f36"
+            },
+            {
+              "id": "b0a8b6cf41f70e705a0a87085c9b3",
+              "sha256": "feda5803bb4e200eb12bac0e699143d94b1201bb9767f8ba183d9e98b8636397"
+            }
+          ],
+          "excerpt": "of operations have not been materially affected by the expanded export control regulations or the novel rules or measures"
+        }
+      ],
+      "expectedExplanation": "明确使用两期相同的 TWD 口径，说明美元便利换算不能与新台币列直接比较。"
+    },
+    {
+      "id": "NVDA-2026-10-25",
+      "ticker": "NVDA",
+      "sector": "芯片设计",
+      "form": "10-Q",
+      "accessionNumber": "0001045810-26-000101",
+      "documentUrl": "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000101/nvda-20261025.htm",
+      "reportDate": "2026-10-25",
+      "filedAt": "2026-12-09",
+      "key": "sec-materials/v1/sources/fd9e4a328241dcf144b4d3ef8b53e66d36a5c6d15f357e12250045a8b08f1864",
+      "sha256": "fd9e4a328241dcf144b4d3ef8b53e66d36a5c6d15f357e12250045a8b08f1864",
+      "facts": [
+        {
+          "ref": "f1a4ca4cb1a4cfc",
+          "anchor": "b06e7852295141514e1baf1b264bf",
+          "metric": "Revenue",
+          "end": "2026-10-25",
+          "months": 3,
+          "value": 115844000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f06615dc7244c4c",
+          "anchor": "b06e7852295141514e1baf1b264bf",
+          "metric": "Operating income",
+          "end": "2026-10-25",
+          "months": 3,
+          "value": 77520000000,
+          "unit": "USD"
+        },
+        {
+          "ref": "f1699588720b536",
+          "anchor": "b06e7852295141514e1baf1b264bf",
+          "metric": "Net income",
+          "end": "2026-10-25",
+          "months": 3,
+          "value": 65287000000,
+          "unit": "USD"
+        }
+      ],
+      "prior": {
+        "ref": "f08f8bb587ef6d1",
+        "anchor": "b06e7852295141514e1baf1b264bf",
+        "metric": "Revenue",
+        "end": "2025-10-26",
+        "months": 3,
+        "value": 57006000000,
+        "unit": "USD"
+      },
+      "question": "用同一时间基准对比收入与费用增速，判断经营杠杆是否改善。",
+      "risks": [
+        {
+          "id": "risk1",
+          "criterion": "披露控制失效或内控重大缺陷降低报告可靠性，需要跟踪整改。",
+          "anchors": [
+            {
+              "id": "b102d80cb49fcba1f72704dc568d5",
+              "sha256": "51f60df4e2e7d203e1891812cefceb1c41e68837bf51a98d8edb57bde998fd54"
+            }
+          ],
+          "excerpt": "Based on their evaluation as of October 25, 2026, our Chief Executive Officer and our Chief Financial Officer have concluded that our disclosure controls and procedures (as defined in Rule 13a-15(e) under the Exchange Act) were not effective to provide reasonable assurance that the information we are required to disclose in reports that we file or submit under the Exchange Act is recorded, processed, summarized and reported within the time periods specified in the SEC rules and forms, and that such information is accumulated and communicated to our management, including our Chief Executive Officer and our Chief Financial Officer, as appropriate, to allow timely decisions regarding required disclosures due to the material weaknesses in our internal control over financial reporting, as previously disclosed in our Form 12b-25, filed with the SEC on December 4, 2026, and as described below."
+        },
+        {
+          "id": "risk2",
+          "criterion": "供应承诺扩大增加需求错配时的成本风险，需考虑可调整条款。",
+          "anchors": [
+            {
+              "id": "b139d4c428a4c1f0fe99b39c8a117",
+              "sha256": "271fcecf5740d73d4a9f6ea3578a5d1d1370d2bcd0d3d159c02d72342f5978fc"
+            }
+          ],
+          "excerpt": "Supply and capacity – We have partnered with our extensive supplier network to secure the necessary supply and critical components needed to meet demand for the next several years, increasing supply commitments to $ 390 billion and had $ 8 billion of prepaid assets with certain suppliers as of October 25, 2026."
+        }
+      ],
+      "expectedExplanation": "收入和经营费用使用相同同比或环比期间，说明增速差对利润率的含义。"
+    }
+  ]
+}

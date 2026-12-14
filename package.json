@@ -27,13 +27,16 @@
     "deploy:dry-run": "wrangler deploy --config wrangler.jsonc --env=\"\" --dry-run",
     "deploy": "npm run migrate:ci && npm run check:migrations && wrangler deploy --config wrangler.jsonc --env=\"\"",
     "check:repository": "node scripts/checks/check-repository.mjs",
-    "check:benchmark": "node --experimental-strip-types scripts/checks/check-benchmark.mjs",
+    "check:benchmark": "node --experimental-strip-types scripts/checks/check-benchmark.mjs && node --experimental-strip-types --test scripts/filing-suite/score.test.mjs",
+    "benchmark:filings": "node --experimental-strip-types scripts/filing-suite/run.mjs",
+    "benchmark:prepare": "node --experimental-strip-types scripts/filing-suite/prepare.mjs",
     "postdeploy": "node --experimental-strip-types scripts/checks/check-live.mjs",
     "acceptance:sec": "node --experimental-strip-types scripts/acceptance/sec-material-acceptance.ts",
     "acceptance:sec:worker": "wrangler dev --config scripts/acceptance/wrangler.acceptance.jsonc",
     "acceptance:sec:proxy": "wrangler dev --config scripts/acceptance/wrangler.acceptance-proxy.jsonc",
     "acceptance:business-guide": "node scripts/acceptance/business-guide.mjs",
-    "check:guards": "node scripts/acceptance/ci-guards.mjs"
+    "check:guards": "node scripts/acceptance/ci-guards.mjs",
+    "benchmark:collect": "node --experimental-strip-types scripts/filing-suite/collect.mjs"
   },
   "dependencies": {
     "@cloudflare/computer": "0.11.5",

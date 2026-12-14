@@ -1,0 +1,53 @@
+{
+  "suite": "cross-sector.v1",
+  "inputs": [
+    {
+      "file": "JPM-2026-09-30.json",
+      "sha256": "4fbd5b1b32fafd9ec8c0f57645b0d8d39f129b1383af4380296536dffa2a8903"
+    },
+    {
+      "file": "BRK.B-2026-06-30.json",
+      "sha256": "737c4522ff8f444e3ef024ec05ffa0c21369b7d52575bb65e73a59d3fb13f5b1"
+    },
+    {
+      "file": "AMZN-2026-09-30.json",
+      "sha256": "5320ad16497da0ad07358d519bea581cb72dfd5e997c0b351abfbdb0d03683d7"
+    },
+    {
+      "file": "GOOGL-2026-09-30.json",
+      "sha256": "c9838391354733a4979b02da52984083ce0dac1afa1904b87b5c185fba062da6"
+    },
+    {
+      "file": "ORCL-2026-08-31.json",
+      "sha256": "0aadb844505e376b77295271d9e170b8afcc565609de51d86bce3992f7c08152"
+    },
+    {
+      "file": "AAPL-2026-09-26.json",
+      "sha256": "3d8959baabe3991b20764ae743691476263a21155aeb253ac983d9faeb696580"
+    },
+    {
+      "file": "TTMI-2026-09-28.json",
+      "sha256": "3ef18217528db8d48924b9d9da22b2666ad5cde6c52f998fb61836079632b15e"
+    },
+    {
+      "file": "NET-2026-09-30.json",
+      "sha256": "a4f33eb0d29e631fdfe777e07ee8d0070a673bab6482ec6b3af5267c1eb1328f"
+    },
+    {
+      "file": "CRWV-2026-09-30.json",
+      "sha256": "74a0e912f19bd4d8896414158225a81e84398c5213bf8ec35c7111064cf19c60"
+    },
+    {
+      "file": "SPCX-2026-09-30.json",
+      "sha256": "5193f27c62b08836d7d6470ac373d82981932b37e2e891ff49fd52f0a8c31def"
+    },
+    {
+      "file": "TSM-2025-12-31.json",
+      "sha256": "5841a9bf1e857e4d356bf322f8b884283a2f0f888b5695fe3d23ff6e52e2e699"
+    },
+    {
+      "file": "NVDA-2026-10-25.json",
+      "sha256": "acf97515ec3502bd2b1df265303a86b2ca12df2f8c718f2dd35a552213f122d6"
+    }
+  ]
+}
