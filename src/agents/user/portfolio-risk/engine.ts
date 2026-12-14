@@ -24,6 +24,7 @@ import type {
   StressTestResult,
   UnderlyingExposure,
 } from "./contract.ts";
+import type { DailyQuoteSnapshot } from "./enrichment.ts";
 
 export type TickerEnrichment = {
   ticker: string;
@@ -37,6 +38,7 @@ export type NormalizePersonalPortfolioInput = {
   baseCurrency: string;
   fxRatesToBase: Record<string, number>;
   enrichments?: Record<string, TickerEnrichment>;
+  dailyQuotes?: Record<string, DailyQuoteSnapshot>;
   staleAfterHours?: number;
 };
 
@@ -414,6 +416,19 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
       const sector = enrichment?.sector ?? (assetType === "etf" ? "指数与 ETF" : assetType === "crypto" ? "数字资产" : null);
       const beta = enrichment?.beta ?? defaultBetaForAsset(assetType, sector);
 
+      let posDayPnl: number | null = null;
+      let posDayChangePct: number | null = null;
+      if (!raw.cash_equivalent && (assetType === "equity" || assetType === "etf" || assetType === "crypto")) {
+        const quote = input.dailyQuotes?.[ticker];
+        if (quote && quote.previousClose > 0 && (!quote.currency || quote.currency.toUpperCase() === posCurrency)) {
+          const r = quote.changePct / 100;
+          if (1 + r > 0.01) {
+            posDayPnl = roundMoney(marketValueNative * (r / (1 + r)));
+            posDayChangePct = roundPct(quote.changePct);
+          }
+        }
+      }
+
       if (!raw.cash_equivalent) {
         positionsMarketValueBaseSum += estimatedBaseMarketValue;
       }
@@ -435,6 +450,8 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
         estimatedBaseMarketValue,
         unrealizedPnl,
         unrealizedPnlPct,
+        dayPnl: posDayPnl,
+        dayChangePct: posDayChangePct,
         weightPct: 0,
         currency: posCurrency,
         fxRateToBase: rate,
@@ -599,6 +616,8 @@ export function computeExposureBreakdown(input: {
   let optionPremiumValue = 0;
   let optionNotional = 0;
   let weightedBetaNumerator = 0;
+  let dayPnlBaseSum = 0;
+  let hasDayPnl = false;
 
   const sectorTotals: Record<string, number> = {};
   const assetTotals: Record<string, number> = {};
@@ -609,6 +628,11 @@ export function computeExposureBreakdown(input: {
     if (pos.cashEquivalent) {
       assetTotals.cash_equivalent = (assetTotals.cash_equivalent ?? 0) + Math.abs(pos.estimatedBaseMarketValue);
       continue;
+    }
+
+    if (typeof pos.dayPnl === "number" && Number.isFinite(pos.dayPnl)) {
+      dayPnlBaseSum += pos.dayPnl * pos.fxRateToBase;
+      hasDayPnl = true;
     }
 
     if (pos.estimatedBaseMarketValue >= 0) {
@@ -693,6 +717,12 @@ export function computeExposureBreakdown(input: {
   const currencyTotalSum = Object.values(currencyTotals).reduce((s, v) => s + v, 0);
   const weightedBeta = input.netEquity > 0 ? roundMoney(weightedBetaNumerator / input.netEquity) : 0;
 
+  const dayPnl = hasDayPnl ? roundMoney(dayPnlBaseSum) : null;
+  const priorCloseEquity = input.netEquity - dayPnlBaseSum;
+  const dayChangePct = hasDayPnl && priorCloseEquity > 0.01
+    ? roundPct((dayPnlBaseSum / priorCloseEquity) * 100)
+    : null;
+
   return {
     netEquity: roundMoney(input.netEquity),
     grossExposure,
@@ -701,6 +731,8 @@ export function computeExposureBreakdown(input: {
     shortExposure: roundMoney(shortExposure),
     cashTotal: roundMoney(input.cashTotal),
     cashWeightPct: roundPct((input.cashTotal / denom) * 100),
+    dayPnl,
+    dayChangePct,
     optionPremiumValue: roundMoney(optionPremiumValue),
     optionNotional: roundMoney(optionNotional),
     top1WeightPct,

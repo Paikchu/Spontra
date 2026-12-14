@@ -271,3 +271,85 @@ test("normalizePersonalPortfolio falls back to non-null strings when order id, t
   assert.equal(result.transactions[0]!.description, "");
   assert.equal(result.transactions[0]!.transactionId, "acct-nulls::0");
 });
+
+test("normalizePersonalPortfolio computes daily P&L and portfolio daily change pct from dailyQuotes", () => {
+  const fetched: SnapTradeFetchedPortfolio = {
+    retrievedAt: "2026-12-10T16:00:00.000Z",
+    connections: [
+      { id: "conn-1", brokerage: { slug: "IBKR", name: "IBKR", display_name: "IBKR" }, type: "read", disabled: false },
+    ],
+    partialFailures: [],
+    accounts: [
+      {
+        account: {
+          kind: "investment",
+          id: "acct-daily",
+          connection_id: "conn-1",
+          display_name: "Main",
+          masked_account_number: "****1111",
+          is_paper: false,
+        } as never,
+        balances: {
+          account_id: "acct-daily",
+          cash_or_margin: "cash",
+          net_value: { amount: "20000.00", currency: "USD" },
+          cash: [{ currency: "USD", amount: "5000.00" }],
+          buying_power: null,
+          margin: null,
+          data_freshness: { as_of: "2026-12-10T15:59:00.000Z" },
+        },
+        positionsAsOf: "2026-12-10T15:59:00.000Z",
+        recentOrdersAsOf: "2026-12-10T15:59:00.000Z",
+        positions: [
+          {
+            // $11,000 today after +10% gain => yesterday was $10,000 => +$1,000 dayPnl
+            instrument: { kind: "stock", id: "s-1", symbol: "NVDA", raw_symbol: "NVDA", currency: "USD" },
+            units: "100",
+            price: "110",
+            cost_basis: "80",
+            currency: "USD",
+          },
+          {
+            // $4,000 today after -20% drop => yesterday was $5,000 => -$1,000 dayPnl
+            instrument: { kind: "etf", id: "e-1", symbol: "QQQ", raw_symbol: "QQQ", currency: "USD" },
+            units: "10",
+            price: "400",
+            cost_basis: "350",
+            currency: "USD",
+          },
+        ],
+        recentOrders: [],
+        transactions: null,
+      },
+    ],
+  };
+
+  // Without dailyQuotes, dayPnl/dayChangePct remain null
+  const withoutQuotes = normalizePersonalPortfolio({
+    fetched,
+    baseCurrency: "USD",
+    fxRatesToBase: { USD: 1 },
+  });
+  assert.equal(withoutQuotes.snapshot?.exposure.dayPnl, null);
+  assert.equal(withoutQuotes.snapshot?.exposure.dayChangePct, null);
+
+  // With mixed positive + negative moves (+10% on $11k and -5% on $4k):
+  // NVDA dayPnl = +1000; QQQ dayPnl = 4000 * (-0.05 / 0.95) = -210.53; net = +789.47
+  // Prior close equity = 20000 - 789.47 = 19210.53 => +789.47 / 19210.53 = +4.11%
+  const withQuotes = normalizePersonalPortfolio({
+    fetched,
+    baseCurrency: "USD",
+    fxRatesToBase: { USD: 1 },
+    dailyQuotes: {
+      NVDA: { currency: "USD", livePrice: 110, previousClose: 100, change: 10, changePct: 10 },
+      QQQ: { currency: "USD", livePrice: 400, previousClose: 421.0526, change: -21.0526, changePct: -5 },
+    },
+  });
+  const snap = withQuotes.snapshot!;
+  assert.equal(snap.positions[0]!.dayPnl, 1000);
+  assert.equal(snap.positions[0]!.dayChangePct, 10);
+  assert.equal(snap.positions[1]!.dayPnl, -210.53);
+  assert.equal(snap.positions[1]!.dayChangePct, -5);
+  assert.equal(snap.exposure.dayPnl, 789.47);
+  assert.equal(snap.exposure.dayChangePct, 4.11);
+});
