@@ -1,4 +1,4 @@
-import { readYahooChart, yahooChartUrl } from "../../../foundation/financials/market/yahoo.ts";
+import { readYahooChart, YAHOO_HEADERS, yahooChartUrl, yahooSymbol } from "../../../foundation/financials/market/yahoo.ts";
 import { readEventsResponse } from "../../company/earnings/reader.ts";
 import { readValuationResponse } from "../../company/valuation/index.ts";
 import {
@@ -81,6 +81,140 @@ export async function resolveFxRatesToBase(
       }
       const curUsd = FALLBACK_RATES_TO_USD[cur] ?? 1;
       out[cur] = Math.round((curUsd / baseUsdRate) * 10000) / 10000;
+    }),
+  );
+
+  return out;
+}
+
+export type DailyQuoteSnapshot = {
+  currency: string | null;
+  livePrice: number;
+  previousClose: number;
+  change: number;
+  changePct: number;
+};
+
+const DAILY_QUOTE_CACHE_TTL_MS = 2 * 60_000;
+const DAILY_QUOTE_CACHE_MAX_ENTRIES = 128;
+const dailyQuoteIsolateCache = new Map<string, { quote: DailyQuoteSnapshot; expiresAt: number }>();
+
+function setDailyQuoteIsolateCache(key: string, quote: DailyQuoteSnapshot, nowMs: number): void {
+  if (dailyQuoteIsolateCache.size >= DAILY_QUOTE_CACHE_MAX_ENTRIES) {
+    const oldest = dailyQuoteIsolateCache.keys().next().value;
+    if (oldest) dailyQuoteIsolateCache.delete(oldest);
+  }
+  dailyQuoteIsolateCache.set(key, { quote, expiresAt: nowMs + DAILY_QUOTE_CACHE_TTL_MS });
+}
+
+function asPositiveNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function formatExchangeDate(timeZone: string, date: Date): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+  } catch {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+  }
+}
+
+export async function resolvePortfolioDailyQuotes(
+  rawTickers: Iterable<string>,
+  fetcher: typeof fetch = fetch,
+  now = new Date(),
+): Promise<Record<string, DailyQuoteSnapshot>> {
+  const unique = [...new Set(
+    [...rawTickers]
+      .map(normalizeSymbolTicker)
+      .filter((t) => /^[A-Z][A-Z0-9.-]{0,11}$/.test(t)),
+  )].slice(0, 40);
+
+  const out: Record<string, DailyQuoteSnapshot> = {};
+  if (!unique.length) return out;
+
+  const useIsolateCache = fetcher === fetch;
+  const nowMs = now.getTime();
+  const pending: string[] = [];
+
+  for (const ticker of unique) {
+    if (useIsolateCache) {
+      const cached = dailyQuoteIsolateCache.get(ticker);
+      if (cached && cached.expiresAt > nowMs) {
+        out[ticker] = cached.quote;
+        continue;
+      }
+    }
+    pending.push(ticker);
+  }
+
+  if (!pending.length) return out;
+
+  await Promise.all(
+    pending.map(async (ticker) => {
+      try {
+        const url = yahooChartUrl(yahooSymbol(ticker), { range: "5d", interval: "1d" });
+        const response = await fetcher(url.href, { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(5000) });
+        if (!response.ok) return;
+        const body = (await response.json()) as {
+          chart?: {
+            result?: Array<{
+              meta?: Record<string, unknown>;
+              timestamp?: unknown[];
+              indicators?: { quote?: Array<{ close?: unknown[] }> };
+            }>;
+          };
+        };
+        const result = body?.chart?.result?.[0];
+        const meta = result?.meta ?? {};
+        const times = Array.isArray(result?.timestamp) ? result.timestamp : [];
+        const closes = Array.isArray(result?.indicators?.quote?.[0]?.close) ? result.indicators.quote[0].close : [];
+        const timeZone = typeof meta.exchangeTimezoneName === "string" && meta.exchangeTimezoneName
+          ? meta.exchangeTimezoneName
+          : "America/New_York";
+
+        const byDate = new Map<string, number>();
+        for (let i = 0; i < times.length; i++) {
+          const ts = asPositiveNumber(times[i]);
+          const close = asPositiveNumber(closes[i]);
+          if (ts == null || close == null) continue;
+          byDate.set(formatExchangeDate(timeZone, new Date(ts * 1000)), close);
+        }
+
+        const regPrice = asPositiveNumber(meta.regularMarketPrice);
+        const regTime = asPositiveNumber(meta.regularMarketTime);
+        let liveDate: string | null = null;
+        if (regPrice != null && regTime != null) {
+          liveDate = formatExchangeDate(timeZone, new Date(regTime * 1000));
+          byDate.set(liveDate, regPrice);
+        }
+
+        const sorted = [...byDate.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+        if (!sorted.length) return;
+        const last = sorted.at(-1)!;
+        const activeDate = liveDate ?? last[0];
+        const livePrice = regPrice ?? last[1];
+        const priorEntries = sorted.filter(([d]) => d < activeDate);
+        const previousClose =
+          priorEntries.at(-1)?.[1]
+          ?? (sorted.length >= 2 ? sorted.at(-2)![1] : null)
+          ?? asPositiveNumber(meta.chartPreviousClose)
+          ?? asPositiveNumber(meta.previousClose);
+
+        if (livePrice == null || previousClose == null || livePrice <= 0 || previousClose <= 0) return;
+        const change = livePrice - previousClose;
+        const changePct = (change / previousClose) * 100;
+        const currency = typeof meta.currency === "string" && meta.currency.trim()
+          ? meta.currency.trim().toUpperCase()
+          : null;
+        const quote: DailyQuoteSnapshot = { currency, livePrice, previousClose, change, changePct };
+        out[ticker] = quote;
+        if (useIsolateCache) {
+          setDailyQuoteIsolateCache(ticker, quote, nowMs);
+        }
+      } catch {
+        // Never block portfolio load if an individual daily quote fails
+      }
     }),
   );
 

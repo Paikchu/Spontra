@@ -57,6 +57,8 @@ export type PortfolioPosition = {
   estimatedBaseMarketValue: number;
   unrealizedPnl: number | null;
   unrealizedPnlPct: number | null;
+  dayPnl?: number | null;
+  dayChangePct?: number | null;
   weightPct: number;
   currency: string;
   fxRateToBase: number;
@@ -85,6 +87,8 @@ export type ExposureBreakdown = {
   shortExposure: number;
   cashTotal: number;
   cashWeightPct: number;
+  dayPnl?: number | null;
+  dayChangePct?: number | null;
   optionPremiumValue: number;
   optionNotional: number;
   top1WeightPct: number;

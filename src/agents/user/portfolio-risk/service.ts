@@ -16,7 +16,12 @@ import {
   type PortfolioPartialFailure,
 } from "./contract.ts";
 import { computePortfolioMacroStressTests, normalizePersonalPortfolio } from "./engine.ts";
-import { loadPortfolioTickerEnrichments, readPortfolioMarketContext, resolveFxRatesToBase } from "./enrichment.ts";
+import {
+  loadPortfolioTickerEnrichments,
+  readPortfolioMarketContext,
+  resolveFxRatesToBase,
+  resolvePortfolioDailyQuotes,
+} from "./enrichment.ts";
 import {
   listPortfolioDiagnosisHistory,
   OWNER_PORTFOLIO_KEY,
@@ -156,9 +161,10 @@ async function fetchAndBuildCachedPayload(
 ): Promise<{ payload: PortfolioCachedPayload; payloadHash: string }> {
   const fetched = await fetchPersonalPortfolio(config, { sdk: options.sdk, now: options.now });
   const { currencies, tickers } = extractSymbolsAndCurrencies(fetched, BASE_CURRENCY);
-  const [fxRatesToBase, enrichments] = await Promise.all([
+  const [fxRatesToBase, enrichments, dailyQuotes] = await Promise.all([
     resolveFxRatesToBase(currencies, BASE_CURRENCY, options.fetcher),
     loadPortfolioTickerEnrichments(env.DB, tickers),
+    resolvePortfolioDailyQuotes(tickers, options.fetcher, options.now),
   ]);
 
   const normalized = normalizePersonalPortfolio({
@@ -166,6 +172,7 @@ async function fetchAndBuildCachedPayload(
     baseCurrency: BASE_CURRENCY,
     fxRatesToBase,
     enrichments,
+    dailyQuotes,
   });
 
   const payload: PortfolioCachedPayload = {
