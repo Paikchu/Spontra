@@ -42,13 +42,13 @@ export function TranslationsPanel({
   const queued = queuedTicker === ticker && !data?.run;
   const activeTriggerError = triggerError?.ticker === ticker ? triggerError.message : "";
   usePolling(() => setRefresh(n => n + 1), data?.run || queued ? 10000 : 300000);
-  const translate = async () => {
+  const translate = async (automatic?: boolean | null) => {
     setSubmitting(true); setTriggerError(null);
-    if (!requestId.current || requestId.current.ticker !== ticker) requestId.current = { ticker, id: crypto.randomUUID() };
+    if (automatic !== undefined || !requestId.current || requestId.current.ticker !== ticker) requestId.current = { ticker, id: crypto.randomUUID() };
     try {
-      await adminApi<TranslationStarted>(`ai/companies/${ticker}/translations`, { method: "POST", body: JSON.stringify({ requestId: requestId.current.id }) });
+      const result = await adminApi<TranslationStarted | { scheduled: false }>(`ai/companies/${ticker}/translations`, { method: "POST", body: JSON.stringify({ requestId: requestId.current.id, automatic }) });
       requestId.current = null;
-      setQueuedTicker(ticker); setRefresh(n => n + 1);
+      setQueuedTicker("status" in result ? ticker : null); setRefresh(n => n + 1);
     } catch (error) {
       if (isAdminUnauthorized(error)) callbacks.current.onUnauthorized();
       else setTriggerError({ ticker, message: error instanceof Error ? error.message : "翻译任务未能提交" });
@@ -69,6 +69,13 @@ export function TranslationsPanel({
         <p className="tabular-nums">已翻译 {translated} / {total} · 未通过 {rejected}{data.run ? ` · 翻译中 ${date(data.run.startedAt)}` : ""} · {!data.scheduled ? "已暂停" : data.enabled ? "自动开启" : "手动"}</p>
       </div>
       <div className="ai-trigger">
+        <label>自动翻译 <select className="fm-button" disabled={submitting || data.ticker !== ticker}
+          value={data.automatic == null ? "inherit" : data.automatic ? "on" : "off"}
+          onChange={e => void translate(e.target.value === "inherit" ? null : e.target.value === "on")}>
+          <option value="inherit">跟随定时分析</option>
+          <option value="on">独立开启</option>
+          <option value="off">独立暂停</option>
+        </select></label>
         <button type="button" className="fm-button" disabled={submitting || !!data.run || !data.enabled} onClick={() => void translate()}>{submitting ? "提交中" : "翻译已发布内容"}</button>
         <button className="fm-button" onClick={() => setRefresh(n => n + 1)}><RefreshCw size={18} strokeWidth={1.5} />刷新</button>
       </div>

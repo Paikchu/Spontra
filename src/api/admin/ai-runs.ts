@@ -29,7 +29,7 @@ import { flushOutbox } from "../../pipeline/outbox.ts";
 import { scheduledAnalysisPauses } from "../../pipeline/scheduled-analysis.ts";
 
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const translationRequest = z.object({ requestId: z.string().regex(UUID) });
+const translationRequest = z.object({ requestId: z.string().regex(UUID), automatic: z.boolean().nullable().optional() });
 /** A run with no news for this long is checked against the Workflow engine. */
 const SETTLE_AFTER_MS = 60_000, MISSING_AFTER_MS = 10 * 60_000;
 
@@ -141,18 +141,36 @@ async function start(env: AnalysisEnv, db: D1Database, kind: AiRunKind, ticker: 
 async function startTranslation(request: Request, env: AnalysisEnv, db: D1Database, ticker: string, now: number): Promise<Response> {
   const parsed = translationRequest.safeParse(await request.json());
   if (!parsed.success) return json({ error: "操作参数无效。" }, 400);
-  if ((await scheduledAnalysisPauses(db)).at(ticker) !== null) return json({ error: "该公司的定时任务已关闭，翻译已暂停。" }, 409);
-  if (env.TRANSLATION_ENABLED === "false") return json({ error: "中文翻译已关闭。" }, 503);
-  if (!hasConfiguredLlmProvider(env, modelFor(env, "translate")) || !env.TRANSLATE_WORKFLOW) return json({ error: "翻译工作流尚未配置。" }, 503);
-  if (!env.PIPELINE_EVENTS) return json({ error: "发布通知队列未配置。" }, 503);
+  const { automatic } = parsed.data;
+  const pauses = await scheduledAnalysisPauses(db);
+  const scheduled = automatic === undefined ? pauses.at(ticker, "translate") === null : (automatic ?? (pauses.at(ticker) === null));
+  if (!scheduled && automatic === undefined) return json({ error: "该公司的自动翻译已暂停。" }, 409);
   const { requestId } = parsed.data, at = new Date(now).toISOString(), key = `translate:request:v1:${requestId}`;
-  const sources = await readSources(db, ticker, env);
-  const hashes = await Promise.all([...new Set(sources.flatMap(source => source.strings))].map(sha256));
-  // The receipt and every reset commit together; repeats of the request never reset a later failure or a ready translation.
-  const firstRequest = "EXISTS (SELECT 1 FROM sec_cache WHERE cache_key = ? AND json_extract(payload, '$.ticker') = ? AND json_extract(payload, '$.resetPending') = 1)";
+  const firstRequest = "EXISTS (SELECT 1 FROM sec_cache WHERE cache_key=? AND json_extract(payload, '$.ticker')=? AND json_extract(payload, '$.resetPending')=1)";
   const statements = [
     db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO NOTHING")
       .bind(key, JSON.stringify({ ticker, resetPending: true }), at),
+  ];
+  if (automatic !== undefined) {
+    statements.push(automatic === null
+      ? db.prepare(`DELETE FROM scheduled_translation_company WHERE ticker = ? AND ${firstRequest}`).bind(ticker, key, ticker)
+      : db.prepare(`INSERT INTO scheduled_translation_company (ticker, enabled, updated_at) SELECT ?, ?, ? WHERE ${firstRequest}
+          ON CONFLICT(ticker) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at`)
+        .bind(ticker, automatic ? 1 : 0, at, key, ticker));
+  }
+  const finish = db.prepare(`UPDATE sec_cache SET payload = json_remove(payload, '$.resetPending') WHERE cache_key = ? AND ${firstRequest}`)
+    .bind(key, key, ticker);
+  if (!scheduled) {
+    await db.batch([...statements, finish]);
+    return json({ scheduled, automatic });
+  }
+  if (env.TRANSLATION_ENABLED === "false") return json({ error: "中文翻译已关闭。" }, 503);
+  if (!hasConfiguredLlmProvider(env, modelFor(env, "translate")) || !env.TRANSLATE_WORKFLOW) return json({ error: "翻译工作流尚未配置。" }, 503);
+  if (!env.PIPELINE_EVENTS) return json({ error: "发布通知队列未配置。" }, 503);
+  const sources = await readSources(db, ticker, env);
+  const hashes = await Promise.all([...new Set(sources.flatMap(source => source.strings))].map(sha256));
+  // The receipt and every reset commit together; repeats of the request never reset a later failure or a ready translation.
+  statements.push(
     db.prepare(`DELETE FROM sec_cache WHERE cache_key IN (?, ?) AND ${firstRequest}`)
       .bind(failedInputKey("translate", ticker), `translate:stalled:v1:${ticker}`, key, ticker),
     db.prepare(`UPDATE analysis_artifact_translations SET status = 'translating', error = NULL, updated_at = ?
@@ -160,15 +178,14 @@ async function startTranslation(request: Request, env: AnalysisEnv, db: D1Databa
         SELECT 1 FROM analysis_artifacts a WHERE a.ticker = ? AND a.artifact_id = analysis_artifact_translations.artifact_id
         AND a.published_version = analysis_artifact_translations.source_version AND a.published_hash = analysis_artifact_translations.source_hash
       ) AND ${firstRequest}`).bind(at, ticker, key, ticker),
-  ];
+  );
   for (let i = 0; i < hashes.length; i += 500) {
     statements.push(db.prepare(`DELETE FROM i18n_strings WHERE locale = 'zh-CN' AND status = 'rejected'
       AND source_sha256 IN (SELECT value FROM json_each(?)) AND ${firstRequest}`)
       .bind(JSON.stringify(hashes.slice(i, i + 500)), key, ticker));
   }
   statements.push(contentPublishedStatement(db, ticker, at, { sql: firstRequest, binds: [key, ticker] }, requestId));
-  statements.push(db.prepare(`UPDATE sec_cache SET payload = json_remove(payload, '$.resetPending') WHERE cache_key = ? AND ${firstRequest}`)
-    .bind(key, key, ticker));
+  statements.push(finish);
   const written = await db.batch(statements);
   const receipt = (await db.prepare("SELECT json_extract(payload, '$.ticker') ticker FROM sec_cache WHERE cache_key = ?")
     .bind(key).first<{ ticker: string }>())!;

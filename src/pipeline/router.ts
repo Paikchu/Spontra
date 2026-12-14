@@ -75,7 +75,7 @@ export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now 
     fanout.set(event.id, list.length);
     for (const target of list) {
       const key = `${target.ticker}\u0000${target.task}`, before = wanted.get(key);
-      const pausedAt = pauses.at(target.ticker);
+      const pausedAt = pauses.at(target.ticker, target.task);
       const parked = pausedAt !== null && (TASKS[target.task].scope === "publication" || event.type === "task.version_changed");
       // A run something else in the batch asked for stays that run: it happens on the deployed code either way.
       if (parked && before && !before.parked) continue;
@@ -99,7 +99,7 @@ export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now 
           .bind(target.ticker, target.task, at, at, target.causeId, at));
         continue;
       }
-      const paused = pauses.at(target.ticker);
+      const paused = pauses.at(target.ticker, target.task);
       const { dueAt, first } = nextDue(target.task, paused && !target.heldSince ? undefined : existing.get(key), now);
       statements.push(db.prepare(`INSERT INTO pipeline_due (ticker, task, due_at, first_requested_at, cause_id) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT (ticker, task) DO UPDATE SET due_at = excluded.due_at, first_requested_at = excluded.first_requested_at, cause_id = excluded.cause_id, held_at = NULL`)
