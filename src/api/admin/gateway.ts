@@ -79,7 +79,7 @@ async function dispatchAdminApi(
   }
   if (path[0] === "macro") {
     const route = path.slice(1).join("/");
-    const read = request.method === "GET" && route === "status";
+    const read = request.method === "GET" && (route === "status" || route === "series-points");
     const write = request.method === "POST"
       && (/^(?:sync|harness-config|trigger-run)$/.test(route) || /^series\/[A-Za-z0-9._:-]{1,128}(?:\/toggle)?$/.test(route));
     if (!read && !write) return json({ error: "Not found" }, 404);
