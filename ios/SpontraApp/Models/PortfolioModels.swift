@@ -78,6 +78,8 @@ struct PortfolioExposureDTO: Codable, Equatable, Sendable {
     let netEquity: Double
     let grossExposure: Double
     let cashWeightPct: Double
+    let dayPnl: Double?
+    let dayChangePct: Double?
     let top1WeightPct: Double
     let top5WeightPct: Double
     let factorExposures: [String: Double]
@@ -396,6 +398,8 @@ enum PortfolioPreviewFixtures {
                     netEquity: 200340,
                     grossExposure: 179380,
                     cashWeightPct: 22.1,
+                    dayPnl: 2199,
+                    dayChangePct: 1.11,
                     top1WeightPct: 36.2,
                     top5WeightPct: 68.2,
                     factorExposures: ["portfolio_beta": 1.38]

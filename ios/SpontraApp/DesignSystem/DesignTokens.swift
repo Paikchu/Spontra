@@ -142,7 +142,7 @@ enum DesignTokens {
         static let cardRadius: CGFloat = 20
         static let subCardRadius: CGFloat = 14
         static let floatingButtonSize: CGFloat = 46
-        static let sidebarWidthRatio: CGFloat = 0.86
+        static let sidebarWidthRatio: CGFloat = 1.0
         /// 顶部渐进模糊消失区高度
         static let topProgressiveBlurHeight: CGFloat = 104
         static let glassBorderWidth: CGFloat = 0.5
@@ -152,8 +152,8 @@ enum DesignTokens {
         static let minimumStageWidth: CGFloat = 430
         static let menuBottomClearance: CGFloat = 88
         static let topSafeClearance: CGFloat = 64
-        /// 抽屉侧边栏整体下移量（让主要入口更靠近拇指热区）
-        static let drawerSidebarTopOffset: CGFloat = 76
+        /// 抽屉侧边栏静止态顶部留白（位于安全区下方，上滑时内容可顺滑滚入状态栏渐隐区）
+        static let drawerSidebarTopOffset: CGFloat = 44
         /// 常驻分栏侧边栏顶部下移量
         static let dockedSidebarTopOffset: CGFloat = 24
     }

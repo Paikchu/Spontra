@@ -1,18 +1,68 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct WorkspaceSidebar: View {
     @Environment(SpontraStore.self) private var store
-    @ScaledMetric(relativeTo: .headline) private var primaryTitleSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .subheadline) private var companyTitleSize: CGFloat = 16
-    var isDocked = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ScaledMetric(relativeTo: .title3) private var primaryTitleSize: CGFloat = 22
+    @ScaledMetric(relativeTo: .callout) private var companyTitleSize: CGFloat = 17.5
+    @ScaledMetric(relativeTo: .largeTitle) private var heroAmountSize: CGFloat = 44
+    @ScaledMetric(relativeTo: .title2) private var heroCurrencySize: CGFloat = 26
+    @State private var pullDownOffset: CGFloat = 0
+    @State private var draggingTicker: String?
 
-    private var rowInset: CGFloat { isDocked ? 10 : 12 }
+    var isDocked = false
+    var topSafeAreaInset: CGFloat = 0
+    var bottomSafeAreaInset: CGFloat = 0
+
+    private static let scrollCoordinateSpace = "workspaceSidebarScroll"
+
+    private var outerHorizontalInset: CGFloat { isDocked ? 6 : 14 }
+    private var rowInset: CGFloat { isDocked ? 10 : 14 }
+    private var contentLeadingInset: CGFloat { outerHorizontalInset + rowInset }
+
+    private var topRestInset: CGFloat {
+        topSafeAreaInset + DesignTokens.Layout.drawerSidebarTopOffset
+    }
+
+    private var bottomRestInset: CGFloat {
+        bottomSafeAreaInset + DesignTokens.Layout.menuBottomClearance
+    }
+
+    private var topFadeHeight: CGFloat {
+        max(28, topSafeAreaInset + 18)
+    }
+
+    private var topBlurStartY: CGFloat {
+        max(30, topSafeAreaInset + 22)
+    }
+
+    private var bottomFadeHeight: CGFloat {
+        bottomSafeAreaInset + 64
+    }
+
+    private var pullDownExtraGap: CGFloat {
+        guard !reduceMotion, pullDownOffset > 0.5 else { return 0 }
+        let maxGapPerItem: CGFloat = 14
+        let damping: CGFloat = 70
+        return (maxGapPerItem * pullDownOffset) / (pullDownOffset + damping)
+    }
+
+    private var rowHighlightFill: Color {
+        if isDocked || reduceTransparency {
+            return DesignTokens.Colors.elevated
+        }
+        return colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)
+    }
 
     var body: some View {
         if isDocked {
             VStack(spacing: 0) {
-                sidebarList
-                    .padding(.top, DesignTokens.Layout.dockedSidebarTopOffset)
+                sidebarScrollView
+                    .contentMargins(.top, DesignTokens.Layout.dockedSidebarTopOffset, for: .scrollContent)
+                    .contentMargins(.bottom, 16, for: .scrollContent)
 
                 Divider().overlay(DesignTokens.Colors.hairline)
 
@@ -22,64 +72,301 @@ struct WorkspaceSidebar: View {
             }
             .background(DesignTokens.Colors.canvas)
         } else {
-            sidebarList
-                .contentMargins(.bottom, DesignTokens.Layout.menuBottomClearance, for: .scrollContent)
-                .mask {
-                    VStack(spacing: 0) {
-                        LinearGradient(
-                            colors: [.clear, .black],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(height: 8)
-
-                        Color.black
-                        LinearGradient(
-                            colors: [.black, .clear],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(height: 72)
+            sidebarScrollView
+                .contentMargins(.top, topRestInset, for: .scrollContent)
+                .contentMargins(.bottom, bottomRestInset, for: .scrollContent)
+                .mask { drawerEdgeFadeMask }
+                .ignoresSafeArea(edges: [.top, .bottom])
+                .onChange(of: store.isMenuOpen) { _, isOpen in
+                    if !isOpen {
+                        pullDownOffset = 0
+                        draggingTicker = nil
                     }
                 }
-                // 整体下移，让主要入口更靠近拇指热区
-                .padding(.top, DesignTokens.Layout.drawerSidebarTopOffset)
         }
     }
 
-    private var sidebarList: some View {
-        List {
-            Section {
-                primaryEntryRow(
-                    icon: "house",
-                    title: "主页",
-                    isSelected: store.activeDestination == .home
-                ) {
-                    DesignTokens.selectionTick()
-                    store.selectDestination(.home)
-                }
+    private var drawerEdgeFadeMask: some View {
+        VStack(spacing: 0) {
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .black.opacity(0.18), location: 0.22),
+                    .init(color: .black.opacity(0.62), location: 0.56),
+                    .init(color: .black.opacity(0.94), location: 0.84),
+                    .init(color: .black, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: topFadeHeight)
 
-                primaryEntryRow(
-                    icon: "briefcase",
-                    title: "持仓",
-                    isSelected: store.activeDestination == .portfolio
-                ) {
-                    DesignTokens.selectionTick()
-                    store.selectDestination(.portfolio)
-                }
+            Color.black
 
-                // 宏观 / 行业已下沉为底层研报板块，以报告形式推送到主页 UserAgent 对话流
-            }
-
-            Section {
-                watchlistRows
-            } header: {
-                watchlistTitle
-            }
+            LinearGradient(
+                stops: [
+                    .init(color: .black, location: 0.0),
+                    .init(color: .black.opacity(0.84), location: 0.36),
+                    .init(color: .black.opacity(0.34), location: 0.76),
+                    .init(color: .clear, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: bottomFadeHeight)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
+    }
+
+    private static let integerDecimalFormatter: NumberFormatter = {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.maximumFractionDigits = 0
+        f.minimumFractionDigits = 0
+        return f
+    }()
+
+    private static let fractionalDecimalFormatter: NumberFormatter = {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.maximumFractionDigits = 2
+        f.minimumFractionDigits = 2
+        return f
+    }()
+
+    private var portfolioHeroState: SidebarPortfolioHeroState? {
+        if let dashboard = store.displayPortfolioDashboard {
+            if dashboard.configured, !dashboard.accounts.isEmpty, let snapshot = dashboard.snapshot {
+                let base = dashboard.baseCurrency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                let resolvedBase = base.isEmpty ? "USD" : base
+
+                var resolvedDayPnl = snapshot.exposure.dayPnl
+                var resolvedDayChangePct = snapshot.exposure.dayChangePct
+
+                if resolvedDayPnl == nil && resolvedDayChangePct == nil {
+                    var daySum: Double = 0
+                    var hasComputed = false
+                    for pos in snapshot.positions where !pos.cashEquivalent {
+                        let type = pos.assetType.lowercased()
+                        guard type == "equity" || type == "etf" || type == "crypto" else { continue }
+                        let ticker = pos.ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                        guard let daily = store.marketDailyByTicker[ticker],
+                              let live = daily.livePrice,
+                              let prev = daily.previousClose,
+                              live.isFinite, prev.isFinite, live > 0, prev > 0 else {
+                            continue
+                        }
+                        let r = (live - prev) / prev
+                        guard 1 + r > 0.01 else { continue }
+                        daySum += pos.estimatedBaseMarketValue * (r / (1 + r))
+                        hasComputed = true
+                    }
+                    if hasComputed {
+                        resolvedDayPnl = daySum
+                        let priorCloseEquity = snapshot.exposure.netEquity - daySum
+                        if priorCloseEquity > 0.01 {
+                            resolvedDayChangePct = (daySum / priorCloseEquity) * 100
+                        }
+                    }
+                }
+
+                return .populated(.init(
+                    baseCurrency: resolvedBase,
+                    netEquity: snapshot.exposure.netEquity,
+                    dayPnl: resolvedDayPnl,
+                    dayChangePct: resolvedDayChangePct
+                ))
+            }
+            if dashboard.configured, dashboard.accounts.isEmpty, !dashboard.connections.isEmpty {
+                return .syncing(detail: "等待券商回传账户数据")
+            }
+            return nil
+        }
+
+        if store.account.isSignedIn, store.isLoadingPortfolio {
+            return .syncing(detail: "正在拉取持仓快照…")
+        }
+        return nil
+    }
+
+    private func currencySymbol(for code: String) -> String {
+        switch code.uppercased() {
+        case "USD": "$"
+        case "CAD": "CA$"
+        case "HKD": "HK$"
+        case "EUR": "€"
+        case "GBP": "£"
+        case "CNY", "JPY": "¥"
+        default: "\(code.uppercased()) "
+        }
+    }
+
+    private func formattedDecimalMagnitude(_ amount: Double) -> String {
+        let absVal = abs(amount)
+        let formatter = absVal >= 1000 ? Self.integerDecimalFormatter : Self.fractionalDecimalFormatter
+        return formatter.string(from: NSNumber(value: absVal)) ?? String(format: absVal >= 1000 ? "%.0f" : "%.2f", absVal)
+    }
+
+    private func formattedSignedDayChange(dayPnl: Double?, dayChangePct: Double?, currencyCode: String) -> String {
+        if let dayPnl, dayPnl.isFinite {
+            let sign = dayPnl > 0 ? "+" : (dayPnl < 0 ? "−" : "")
+            let amountPart = "\(sign)\(currencySymbol(for: currencyCode))\(formattedDecimalMagnitude(dayPnl))"
+            guard let pct = dayChangePct, pct.isFinite else { return amountPart }
+            let pctSign = pct > 0 ? "+" : (pct < 0 ? "−" : "")
+            return "\(amountPart) (\(pctSign)\(String(format: "%.2f", abs(pct)))%)"
+        }
+        if let pct = dayChangePct, pct.isFinite {
+            let pctSign = pct > 0 ? "+" : (pct < 0 ? "−" : "")
+            return "\(pctSign)\(String(format: "%.2f", abs(pct)))%"
+        }
+        return ""
+    }
+
+    private var sidebarScrollView: some View {
+        let heroState = portfolioHeroState
+        let hasHero = heroState != nil
+        let slotShift: CGFloat = hasHero ? 1.15 : 0
+
+        return ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 0) {
+                if let heroState {
+                    portfolioHeroHeader(heroState)
+                        .modifier(sidebarRowScrollEffect(stretchSlot: 0))
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    primaryEntryRow(
+                        icon: "house",
+                        title: "主页",
+                        isSelected: store.activeDestination == .home,
+                        stretchSlot: slotShift
+                    ) {
+                        DesignTokens.selectionTick()
+                        store.selectDestination(.home)
+                    }
+
+                    if !hasHero {
+                        primaryEntryRow(
+                            icon: "briefcase",
+                            title: "持仓",
+                            isSelected: store.activeDestination == .portfolio,
+                            stretchSlot: 1
+                        ) {
+                            DesignTokens.selectionTick()
+                            store.selectDestination(.portfolio)
+                        }
+                    }
+
+                    // 宏观 / 行业已下沉为底层研报板块，以报告形式推送到主页 UserAgent 对话流
+                }
+
+                watchlistTitle
+                    .padding(.top, isDocked ? 18 : 26)
+                    .padding(.bottom, isDocked ? 6 : 10)
+                    .modifier(sidebarRowScrollEffect(stretchSlot: hasHero ? 2.35 : 2.2))
+
+                watchlistRows(baseStretchSlot: hasHero ? 3.35 : 3.2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
         .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.always, axes: .vertical)
+        .modifier(SidebarScrollEdgeEffectHiddenModifier())
+        .coordinateSpace(name: Self.scrollCoordinateSpace)
+        .onScrollGeometryChange(for: CGFloat.self) { geo in
+            max(0, -(geo.contentOffset.y + geo.contentInsets.top))
+        } action: { _, newValue in
+            pullDownOffset = newValue
+        }
+    }
+
+    @ViewBuilder
+    private func portfolioHeroHeader(_ state: SidebarPortfolioHeroState) -> some View {
+        switch state {
+        case .populated(let summary):
+            let symbol = currencySymbol(for: summary.baseCurrency)
+            let amountPrefix = summary.netEquity < 0 ? "−\(symbol)" : symbol
+            let accessibilityAmount = "\(amountPrefix)\(formattedDecimalMagnitude(summary.netEquity))"
+            let dayChangeText = formattedSignedDayChange(
+                dayPnl: summary.dayPnl,
+                dayChangePct: summary.dayChangePct,
+                currencyCode: summary.baseCurrency
+            )
+            let accessibilityDayChange = dayChangeText.isEmpty ? "" : "，今日涨跌 \(dayChangeText)"
+
+            Button {
+                DesignTokens.selectionTick()
+                store.selectDestination(.portfolio)
+            } label: {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        Text(amountPrefix)
+                            .font(.system(size: isDocked ? 20 : heroCurrencySize, weight: .semibold, design: .rounded))
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+
+                        Text(formattedDecimalMagnitude(summary.netEquity))
+                            .font(.system(size: isDocked ? 32 : heroAmountSize, weight: .bold, design: .rounded).monospacedDigit())
+                            .tracking(-1.0)
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .contentTransition(.numericText(value: summary.netEquity))
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+
+                    if summary.dayPnl != nil || summary.dayChangePct != nil {
+                        let isPositive = (summary.dayPnl ?? summary.dayChangePct ?? 0) >= 0
+                        Text(dayChangeText)
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(isPositive ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .padding(.top, 5)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(SidebarHeroPressStyle())
+            .padding(.horizontal, contentLeadingInset)
+            .padding(.bottom, isDocked ? 16 : 22)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("总净资产 \(accessibilityAmount)\(accessibilityDayChange)")
+            .accessibilityHint("打开持仓详情")
+
+        case .syncing(let detail):
+            Button {
+                DesignTokens.selectionTick()
+                store.selectDestination(.portfolio)
+            } label: {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("同步持仓中…")
+                        .font(.system(size: isDocked ? 22 : 28, weight: .bold, design: .rounded))
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .lineLimit(1)
+                        .padding(.top, 4)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(SidebarHeroPressStyle())
+            .padding(.horizontal, contentLeadingInset)
+            .padding(.bottom, isDocked ? 16 : 22)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("总净资产，同步持仓中，\(detail)")
+            .accessibilityHint("打开持仓详情")
+        }
+    }
+
+    private func sidebarRowScrollEffect(stretchSlot: CGFloat) -> SidebarRowScrollEffect {
+        SidebarRowScrollEffect(
+            stretchOffset: stretchSlot * pullDownExtraGap,
+            blurStartY: topBlurStartY,
+            scrollSpace: Self.scrollCoordinateSpace,
+            enableTopBlur: !isDocked && !reduceMotion
+        )
     }
 
     private var watchlistTitle: some View {
@@ -95,30 +382,28 @@ struct WorkspaceSidebar: View {
         }
 
         return Text(title)
-            .font(.footnote.weight(.semibold))
+            .font(.subheadline.weight(.semibold))
             .foregroundStyle(DesignTokens.Colors.textSecondary)
             .textCase(nil)
-            .padding(.leading, rowInset)
+            .padding(.leading, contentLeadingInset)
             .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder
-    private var watchlistRows: some View {
+    private func watchlistRows(baseStretchSlot: CGFloat) -> some View {
         let items = store.sidebarCompanies
         if !items.isEmpty {
-            ForEach(items) { item in
-                companyRow(item)
-            }
-            .onMove { source, destination in
-                store.moveSidebarCompanies(from: source, to: destination)
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    companyRow(item, stretchSlot: baseStretchSlot + CGFloat(index))
+                }
             }
         } else if store.isBootstrapping || (store.account.isSignedIn && ((store.account.profile == nil && store.account.isBusy) || (store.isLoadingPortfolio && store.displayPortfolioDashboard == nil))) {
             StageLoadingRow("加载公司...", verticalPadding: 4)
-                .padding(.leading, rowInset)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
+                .padding(.leading, contentLeadingInset)
+                .modifier(sidebarRowScrollEffect(stretchSlot: baseStretchSlot))
         } else {
-            sidebarRow(isSelected: false) {
+            sidebarRow(isSelected: false, minHeight: 44, stretchSlot: baseStretchSlot) {
                 store.companyLookupSheet = .profile
             } label: {
                 Text(store.account.isSignedIn ? "在个人资料中添加自选" : "登录后查看自选")
@@ -128,17 +413,18 @@ struct WorkspaceSidebar: View {
         }
     }
 
-    private func companyRow(_ item: SidebarCompanyItem) -> some View {
+    private func companyRow(_ item: SidebarCompanyItem, stretchSlot: CGFloat) -> some View {
         let company = item.company
         let isSelected = store.activeDestination == .company && company.ticker == store.selectedTicker
         let weight = item.isHeld ? store.portfolioWeightByTicker[company.ticker.uppercased()] : nil
+        let normalizedTicker = company.ticker.uppercased()
 
-        return sidebarRow(isSelected: isSelected) {
+        return sidebarRow(isSelected: isSelected, minHeight: isDocked ? 46 : 52, stretchSlot: stretchSlot) {
             DesignTokens.selectionTick()
             store.selectCompany(company.ticker)
         } label: {
-            HStack(spacing: 10) {
-                CompanyLogoView(ticker: company.ticker, size: 22, cornerRadius: 6)
+            HStack(spacing: 12) {
+                CompanyLogoView(ticker: company.ticker, size: isDocked ? 22 : 25, cornerRadius: 7)
 
                 AdaptiveRow(spacing: 10, verticalSpacing: 2, horizontalAlignment: .center, forceVertical: isDocked) {
                     Text(company.ticker)
@@ -147,7 +433,7 @@ struct WorkspaceSidebar: View {
                         .fixedSize(horizontal: true, vertical: false)
 
                     Text(company.displayName)
-                        .font(isDocked ? .caption : .subheadline)
+                        .font(isDocked ? .caption : .callout)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .lineLimit(2)
                 }
@@ -162,28 +448,16 @@ struct WorkspaceSidebar: View {
             weight.map { "\(company.ticker) \(company.displayName)，仓位占比 \(PositionWeightIndicator.format($0))" }
                 ?? "\(company.ticker) \(company.displayName)"
         )
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            if item.isWatched {
-                Button(role: .destructive) {
-                    store.toggleWatchlist(company.ticker)
-                } label: {
-                    Label("移出自选", systemImage: "star.slash")
-                }
-            } else {
-                Button {
-                    store.toggleWatchlist(company.ticker)
-                } label: {
-                    Label("加入自选", systemImage: "star")
-                }
-                .tint(DesignTokens.Colors.techCyan)
-            }
+        .accessibilityAction(named: item.isWatched ? "移出自选" : "加入自选") {
+            store.toggleWatchlist(company.ticker)
         }
         .onDrag {
             DesignTokens.lightImpact()
+            draggingTicker = normalizedTicker
             return NSItemProvider(object: company.ticker as NSString)
         } preview: {
             HStack(spacing: 10) {
-                CompanyLogoView(ticker: company.ticker, size: 22, cornerRadius: 6)
+                CompanyLogoView(ticker: company.ticker, size: isDocked ? 22 : 25, cornerRadius: 7)
                 Text(company.ticker)
                     .font(.system(size: companyTitleSize, weight: .semibold).monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -199,22 +473,31 @@ struct WorkspaceSidebar: View {
                 in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
             )
         }
+        .onDrop(
+            of: [.plainText],
+            delegate: SidebarCompanyDropDelegate(
+                targetTicker: normalizedTicker,
+                draggingTicker: $draggingTicker,
+                store: store
+            )
+        )
     }
 
     private func primaryEntryRow(
         icon: String,
         title: String,
         isSelected: Bool,
+        stretchSlot: CGFloat,
         action: @escaping () -> Void
     ) -> some View {
-        sidebarRow(isSelected: isSelected, action: action) {
-            HStack(spacing: 14) {
+        sidebarRow(isSelected: isSelected, minHeight: isDocked ? 50 : 56, stretchSlot: stretchSlot, action: action) {
+            HStack(spacing: isDocked ? 12 : 16) {
                 Image(systemName: icon)
-                    .font(.system(size: 19, weight: .regular))
-                    .frame(width: 24, alignment: .center)
+                    .font(.system(size: isDocked ? 19 : 22, weight: .medium))
+                    .frame(width: 26, height: 26, alignment: .center)
 
                 Text(title)
-                    .font(.system(size: primaryTitleSize, weight: .bold))
+                    .font(.system(size: isDocked ? 19 : primaryTitleSize, weight: .semibold))
             }
             .foregroundStyle(DesignTokens.Colors.textPrimary)
         }
@@ -222,6 +505,8 @@ struct WorkspaceSidebar: View {
 
     private func sidebarRow<Label: View>(
         isSelected: Bool,
+        minHeight: CGFloat,
+        stretchSlot: CGFloat,
         action: @escaping () -> Void,
         @ViewBuilder label: () -> Label
     ) -> some View {
@@ -229,20 +514,82 @@ struct WorkspaceSidebar: View {
             label()
                 .padding(.horizontal, rowInset)
                 .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .background {
-                    if isSelected {
-                        RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
-                            .fill(DesignTokens.Colors.elevated)
-                    }
-                }
+                .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(SidebarRowPressStyle())
+        .buttonStyle(SidebarRowPressStyle(highlightFill: rowHighlightFill))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .listRowInsets(EdgeInsets(top: 1, leading: isDocked ? 6 : 14, bottom: 1, trailing: 14))
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
+        .padding(.horizontal, outerHorizontalInset)
+        .modifier(sidebarRowScrollEffect(stretchSlot: stretchSlot))
+    }
+}
+
+// MARK: - 侧边栏滚动边缘效果与弹性/渐隐修饰器
+
+private struct SidebarScrollEdgeEffectHiddenModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectHidden(true, for: .all)
+        } else {
+            content
+        }
+    }
+}
+
+private struct SidebarRowScrollEffect: ViewModifier {
+    let stretchOffset: CGFloat
+    let blurStartY: CGFloat
+    let scrollSpace: String
+    let enableTopBlur: Bool
+
+    func body(content: Content) -> some View {
+        let localBlurStartY = blurStartY
+        let localScrollSpace = scrollSpace
+        let localEnableTopBlur = enableTopBlur
+
+        content
+            .offset(y: stretchOffset)
+            .visualEffect { effect, proxy in
+                guard localEnableTopBlur, localBlurStartY > 0 else {
+                    return effect.blur(radius: 0)
+                }
+                let frame = proxy.frame(in: .named(localScrollSpace))
+                let anchorY = frame.minY + min(frame.height * 0.35, 18)
+                let progress = min(max((localBlurStartY - anchorY) / localBlurStartY, 0), 1)
+                let blurRadius = pow(progress, 1.25) * 6.5
+                return effect.blur(radius: blurRadius)
+            }
+    }
+}
+
+private struct SidebarCompanyDropDelegate: DropDelegate {
+    let targetTicker: String
+    @Binding var draggingTicker: String?
+    let store: SpontraStore
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func dropEntered(info: DropInfo) {
+        guard let draggingTicker, draggingTicker != targetTicker else { return }
+        let items = store.sidebarCompanies
+        guard let fromIndex = items.firstIndex(where: { $0.company.ticker.uppercased() == draggingTicker }),
+              let toIndex = items.firstIndex(where: { $0.company.ticker.uppercased() == targetTicker }),
+              fromIndex != toIndex else {
+            return
+        }
+        withAnimation(.snappy(duration: 0.25)) {
+            store.moveSidebarCompanies(
+                from: IndexSet(integer: fromIndex),
+                to: toIndex > fromIndex ? toIndex + 1 : toIndex
+            )
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingTicker = nil
+        return true
     }
 }
 
@@ -266,12 +613,12 @@ struct PositionWeightIndicator: View {
     }
 
     var body: some View {
-        let ringSize: CGFloat = isCompact ? 14 : 18
+        let ringSize: CGFloat = isCompact ? 14 : 19
         let fraction = min(max(weightPct / 100, 0), 1)
 
         HStack(spacing: 5) {
             Text(Self.format(weightPct))
-                .font(.caption2.weight(.semibold).monospacedDigit())
+                .font(.caption.weight(.semibold).monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .contentTransition(.numericText(value: weightPct))
                 .fixedSize()
@@ -286,8 +633,8 @@ struct PositionWeightIndicator: View {
             }
             .frame(width: ringSize, height: ringSize)
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4.5)
         .background(tint.opacity(0.10), in: Capsule())
         .animation(.smooth(duration: 0.35), value: weightPct)
         .accessibilityElement(children: .ignore)
@@ -295,15 +642,58 @@ struct PositionWeightIndicator: View {
     }
 }
 
-private struct SidebarRowPressStyle: ButtonStyle {
+private enum SidebarPortfolioHeroState {
+    struct Summary {
+        let baseCurrency: String
+        let netEquity: Double
+        let dayPnl: Double?
+        let dayChangePct: Double?
+    }
+
+    case populated(Summary)
+    case syncing(detail: String)
+}
+
+private struct SidebarHeroPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background {
-                if configuration.isPressed {
-                    RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius)
-                        .fill(Color(uiColor: .quaternarySystemFill))
+            .opacity(configuration.isPressed ? 0.72 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
+private struct SidebarRowPressStyle: ButtonStyle {
+    let highlightFill: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        SidebarRowPressBody(
+            configuration: configuration,
+            highlightFill: highlightFill
+        )
+    }
+
+    private struct SidebarRowPressBody: View {
+        let configuration: Configuration
+        let highlightFill: Color
+        @State private var isHovered = false
+
+        private var isHighlighted: Bool {
+            configuration.isPressed || isHovered
+        }
+
+        var body: some View {
+            configuration.label
+                .background {
+                    if isHighlighted {
+                        RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
+                            .fill(highlightFill)
+                    }
                 }
-            }
+                .animation(.easeOut(duration: 0.14), value: isHighlighted)
+                .onHover { hovering in
+                    isHovered = hovering
+                }
+        }
     }
 }
 

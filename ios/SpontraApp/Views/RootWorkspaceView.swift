@@ -52,14 +52,18 @@ struct RootWorkspaceView: View {
                             .allowsHitTesting(isDrawerOpen)
                             .accessibilityHidden(true)
 
-                        WorkspaceSidebar()
-                            .frame(width: drawerWidth)
-                            .offset(x: reduceMotion ? 0 : -drawerWidth * (1 - progress))
-                            .blur(radius: reduceMotion ? 0 : DesignTokens.Motion.menuEntryBlurRadius * (1 - progress))
-                            .opacity(progress)
-                            .allowsHitTesting(isDrawerOpen)
-                            .accessibilityHidden(!isDrawerOpen)
-                            .accessibilityAction(.escape) { toggleMenu(open: false) }
+                        WorkspaceSidebar(
+                            topSafeAreaInset: geo.safeAreaInsets.top,
+                            bottomSafeAreaInset: geo.safeAreaInsets.bottom
+                        )
+                        .frame(width: drawerWidth)
+                        .ignoresSafeArea(edges: [.top, .bottom])
+                        .offset(x: reduceMotion ? 0 : -drawerWidth * (1 - progress))
+                        .blur(radius: reduceMotion ? 0 : DesignTokens.Motion.menuEntryBlurRadius * (1 - progress))
+                        .opacity(progress)
+                        .allowsHitTesting(isDrawerOpen)
+                        .accessibilityHidden(!isDrawerOpen)
+                        .accessibilityAction(.escape) { toggleMenu(open: false) }
                     }
                 }
             }
@@ -124,8 +128,7 @@ struct RootWorkspaceView: View {
                 LinearGradient(
                     stops: [
                         .init(color: DesignTokens.Colors.sidebarReadingTint, location: 0),
-                        .init(color: DesignTokens.Colors.sidebarReadingTint.opacity(0.8), location: 0.65),
-                        .init(color: .clear, location: 1)
+                        .init(color: DesignTokens.Colors.sidebarReadingTint.opacity(0.88), location: 1)
                     ],
                     startPoint: .leading,
                     endPoint: .trailing
