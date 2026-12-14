@@ -15,18 +15,30 @@ import { modelFor } from "../ai/config.ts";
 import { hasConfiguredLlmProvider } from "../ai/providers/index.ts";
 import { readBusinessMapDirectory } from "../agents/company/business/publication/store.ts";
 
+const MANUAL_GUIDE_ALLOW_PREFIX = "business-guide:manual-allow:";
+const MANUAL_GUIDE_ALLOW_MAX_AGE_MS = 2 * 60 * 60_000;
+
 export const BUSINESS_TASKS = {
   "business-guide": {
     version: GUIDE_RULE_VERSION,
     async run(env, ticker, context): Promise<TaskOutcome> {
       const before = await readBusinessMapDirectory(env.DB!, ticker);
-      if (!before) {
+      const d1 = new D1SecRepository(env.DB!);
+      const manualKey = `${MANUAL_GUIDE_ALLOW_PREFIX}${ticker}`;
+      const manualAllow = before ? null : await d1.getCache<{ at?: string }>(manualKey);
+      const manualAgeMs = manualAllow ? context.now.getTime() - Date.parse(manualAllow.fetchedAt) : Number.POSITIVE_INFINITY;
+      const isManuallyAllowed =
+        Number.isFinite(manualAgeMs) && manualAgeMs >= -60_000 && manualAgeMs <= MANUAL_GUIDE_ALLOW_MAX_AGE_MS;
+      if (!before && !isManuallyAllowed) {
         return { status: "done", detail: { skipped: "guide not published for this company" } };
       }
       const outcome = await generateBusinessGuide(env, ticker, context);
       if (outcome.status === "done") {
         const after = await readBusinessMapDirectory(env.DB!, ticker);
-        if (after && after.publicationVersion !== before.publicationVersion) {
+        if (after && manualAllow) {
+          await env.DB!.prepare("DELETE FROM sec_cache WHERE cache_key = ?").bind(manualKey).run();
+        }
+        if (after && after.publicationVersion !== before?.publicationVersion) {
           await emit(env, [{ type: "business.guide.published", ticker, cik: await knownCik(env.DB!, ticker) ?? undefined }]);
         }
       }

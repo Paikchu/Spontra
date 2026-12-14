@@ -234,6 +234,9 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
       if (body.on && !belowOn) return json({error:`请先开启该公司的${LAYER_LABEL[below!]}。`},409);
       const now = new Date().toISOString();
       await writeFeatureSetting(db,ticker,feature,body.on,now);
+      if (feature === "tree" && body.on) {
+        await new D1SecRepository(db).setCache(`business-guide:manual-allow:${ticker}`, { at: now }, now);
+      }
       // Switched on again after a failure: the failed input no longer holds the feature's tasks back, it runs at once.
       if (body.on) await clearFailures(db,ticker,feature);
       const closed = body.on ? [] : layersAbove(feature).filter((f): f is Feature => f !== 'map' && featureCompaniesFor(policy, f).includes(ticker));

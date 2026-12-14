@@ -8,7 +8,6 @@ import {
 import { AlertTriangle, ArrowUpRightCircle, BoltCircle, ChartBar, ChevronRight, InfoCircle, Target } from "reicon-react";
 import { Button } from "@/web/shared/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
-import { AdminDisclosure } from "./admin-disclosure";
 import { AdminPageLoading } from "./admin-loading";
 import { syncUrlSearchParams, usePopState } from "./admin-utils";
 import type {
@@ -121,7 +120,7 @@ function syncBusinessRouteUrl(next: BusinessRouteState, push = true) {
   syncUrlSearchParams({ version: next.version, doc: next.doc, panel: next.panel }, push);
 }
 
-export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }: Scoped) {
+export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized }: Omit<Scoped, "children">) {
   const versionSelectId = useId();
   const segmentSelectId = useId();
   const dark = useAdminDarkTheme();
@@ -270,31 +269,31 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
   if (isHistoricalVersion && dirFeed?.failure) {
     return (
       <ReportSplitWorkspace
-        ariaLabel={`${ticker} 历史业务地图`}
+        ariaLabel={`${ticker} 历史公司业务`}
         backLabel="回到当前线上"
         onBack={returnToCurrentVersion}
-        contextText={`${ticker} · 业务地图 · 历史版本`}
+        contextText={`${ticker} · 公司业务 · 历史版本`}
         versionControl={versionControl}
         inspectorOpen={inspectorOpen}
         onToggleInspector={() => setInspectorOpen(v => !v)}
         inspectorTab={inspectorTab}
         onInspectorTabChange={next => updateRoute({ ...routeState, panel: next }, false)}
-        benchmarkContent={<BenchmarkPlaceholder scopeLabel="业务地图" />}
+        benchmarkContent={<BenchmarkPlaceholder scopeLabel="公司业务" />}
         traceContent={
           <ArticleTracePanel
             kind="business-guide-overview"
             ticker={ticker}
             articleKey={requestedVersion ?? ""}
             version={requestedVersion}
-            title={`${ticker} 业务地图总览`}
+            title={`${ticker} 公司业务完整分析`}
             onUnauthorized={onUnauthorized}
           />
         }
         sources={[]}
-        sourcesEmptyText="当前业务地图版本读取失败，暂无可追溯的数据来源记录。"
+        sourcesEmptyText="当前公司业务版本读取失败，暂无可追溯的数据来源记录。"
       >
         <div className="val-banner flex flex-wrap items-center justify-between gap-2" data-tone="warn" role="alert">
-          <span>读取所选历史业务地图版本失败。</span>
+          <span>读取所选历史公司业务版本失败。</span>
           <div className="flex gap-2">
             <Button type="button" size="sm" variant="outline" onClick={() => setRetryNonce(n => n + 1)}>重试</Button>
             <Button type="button" size="sm" variant="outline" onClick={returnToCurrentVersion}>回到当前线上</Button>
@@ -376,7 +375,7 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
         <ReportSplitWorkspace
           ariaLabel={`${ticker} ${activeEntry.title} 业务研报`}
           articlePaneClassName={doc ? "bm-doc-pane" : undefined}
-          backLabel="返回业务地图"
+          backLabel="返回公司业务"
           onBack={() => openBusinessDoc(null)}
           contextText={`${ticker} · ${activeEntry.title} · 截至 ${directory.periodEnd}`}
           versionControl={versionControl}
@@ -386,14 +385,14 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
           onToggleInspector={() => setInspectorOpen(v => !v)}
           inspectorTab={inspectorTab}
           onInspectorTabChange={next => updateRoute({ ...routeState, panel: next }, false)}
-          benchmarkContent={<BenchmarkPlaceholder scopeLabel="业务地图" />}
+          benchmarkContent={<BenchmarkPlaceholder scopeLabel="公司业务" />}
           traceContent={
             <ArticleTracePanel
-              kind="business-guide-doc"
+              kind="business-guide-overview"
               ticker={ticker}
-              articleKey={activeEntry.documentId}
-              version={activeEntry.documentId}
-              title={activeEntry.title}
+              articleKey={directory.publicationVersion}
+              version={directory.publicationVersion}
+              title={`${ticker} 公司业务完整分析`}
               onUnauthorized={onUnauthorized}
             />
           }
@@ -427,30 +426,30 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
 
     return (
       <ReportSplitWorkspace
-        ariaLabel={`${ticker} 业务地图总览`}
-        contextText={`${ticker} · 业务地图 · 截至 ${directory.periodEnd}`}
+        ariaLabel={`${ticker} 公司业务总览`}
+        contextText={`${ticker} · 公司业务 · 截至 ${directory.periodEnd}`}
         versionControl={versionControl}
         historyNotice={historyNotice}
         inspectorOpen={inspectorOpen}
         onToggleInspector={() => setInspectorOpen(v => !v)}
         inspectorTab={inspectorTab}
         onInspectorTabChange={next => updateRoute({ ...routeState, panel: next }, false)}
-        benchmarkContent={<BenchmarkPlaceholder scopeLabel="业务地图" />}
+        benchmarkContent={<BenchmarkPlaceholder scopeLabel="公司业务" />}
         traceContent={
           <ArticleTracePanel
             kind="business-guide-overview"
             ticker={ticker}
             articleKey={directory.publicationVersion}
             version={directory.publicationVersion}
-            title={`${ticker} 业务地图总览`}
+            title={`${ticker} 公司业务完整分析`}
             onUnauthorized={onUnauthorized}
           />
         }
         sources={overviewSources}
-        sourcesEmptyText="当前业务地图暂无分部数据来源索引。"
+        sourcesEmptyText="当前公司业务暂无分部数据来源索引。"
       >
         <div className="bm-guide">
-          <section className="bm-overview" aria-label="业务地图总览">
+          <section className="bm-overview" aria-label="公司业务总览">
             <div className="bm-overview-head">
               <time className="bm-period">截至 {directory.periodEnd}</time>
               {outlook && (
@@ -679,8 +678,6 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
               </p>
             )}
           </section>
-
-          <AdminDisclosure label="业务地图管理">{children}</AdminDisclosure>
         </div>
       </ReportSplitWorkspace>
     );
@@ -688,8 +685,7 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized, children }
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      {status(dirFeed, "暂无已发布业务地图")}
-      <AdminDisclosure label="业务地图管理">{children}</AdminDisclosure>
+      {status(dirFeed, "暂无已发布公司业务报告")}
     </div>
   );
 }
