@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { MACRO_SERIES_CATALOG, type MacroAdminSeriesPointsResponse } from "../../agents/market/macro/index.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { createAdminSession } from "./auth.ts";
+import { handleAdminGatewayRequest } from "./gateway.ts";
 import { handleMacroAdminRequest } from "./macro.ts";
 
 describe("admin/macro API", () => {
@@ -57,5 +58,23 @@ describe("admin/macro API", () => {
       env,
     );
     assert.equal(badRes.status, 400);
+
+    const gwRes = await handleAdminGatewayRequest(
+      new Request("https://spontra.test/api/admin/macro/series-points?range=1y"),
+      env,
+      (req, gwEnv) => handleMacroAdminRequest(req, gwEnv),
+    );
+    assert.equal(gwRes.status, 200);
+    const gwBody = (await gwRes.json()) as MacroAdminSeriesPointsResponse;
+    assert.equal(gwBody.range, "1y");
+    assert.equal(Object.keys(gwBody.pointsBySeries).length, MACRO_SERIES_CATALOG.length);
+    assert.equal(gwBody.pointsBySeries.macro_liq_tga_balance?.[0]?.value, 785.4);
+
+    const unknownGwRes = await handleAdminGatewayRequest(
+      new Request("https://spontra.test/api/admin/macro/unknown"),
+      env,
+      (req, gwEnv) => handleMacroAdminRequest(req, gwEnv),
+    );
+    assert.equal(unknownGwRes.status, 404);
   });
 });
