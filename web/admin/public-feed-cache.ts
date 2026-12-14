@@ -36,9 +36,13 @@ async function fetchPublicFeed<T>(
   if (!promise) {
     const headers: Record<string, string> = {};
     if (bookmark) headers["x-d1-bookmark"] = bookmark;
+    // The cached translation can hide a new source edition and its version
+    // picker entry. Keep local prefetch reuse, but ask the origin for the head.
+    const liveFiling = /\/filings(?:\/[^/?]+)?(?:\?|$)/.test(url) && !url.includes("artifactVersion=");
+    if (liveFiling) headers["Cache-Control"] = "no-cache";
     promise = fetch(url, {
       credentials: "same-origin",
-      cache: force || bookmark ? "no-store" : "default",
+      cache: force || bookmark || liveFiling ? "no-store" : "default",
       headers,
     })
       .then(async response => {
