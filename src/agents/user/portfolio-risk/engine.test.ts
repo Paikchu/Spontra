@@ -353,3 +353,128 @@ test("normalizePersonalPortfolio computes daily P&L and portfolio daily change p
   assert.equal(snap.exposure.dayPnl, 789.47);
   assert.equal(snap.exposure.dayChangePct, 4.11);
 });
+
+test("option positions support compact OCC symbols and signed buy/sell weights", () => {
+  const fetched: SnapTradeFetchedPortfolio = {
+    retrievedAt: "2026-12-10T16:00:00.000Z",
+    connections: [
+      { id: "conn-1", brokerage: { slug: "IBKR", name: "IBKR", display_name: "IBKR" }, type: "read", disabled: false },
+    ],
+    partialFailures: [],
+    accounts: [
+      {
+        account: {
+          kind: "investment",
+          id: "acct-opt",
+          connection_id: "conn-1",
+          display_name: "Options",
+          masked_account_number: "****2222",
+          is_paper: false,
+        } as never,
+        balances: {
+          account_id: "acct-opt",
+          cash_or_margin: "margin",
+          net_value: { amount: "10000.00", currency: "USD" },
+          cash: [{ currency: "USD", amount: "10500.00" }],
+          buying_power: null,
+          margin: null,
+          data_freshness: { as_of: "2026-12-10T15:59:00.000Z" },
+        },
+        positionsAsOf: "2026-12-10T15:59:00.000Z",
+        recentOrdersAsOf: "2026-12-10T15:59:00.000Z",
+        positions: [
+          {
+            units: "2",
+            price: "15",
+            cost_basis: "10",
+            currency: "USD",
+            instrument: {
+              kind: "option",
+              symbol: "ORCL270115C00180000",
+              raw_symbol: "ORCL270115C00180000",
+              currency: "USD",
+              option_type: "CALL",
+              strike_price: "180",
+              expiration_date: "2027-01-15",
+              multiplier: "0",
+            } as never,
+          },
+          {
+            units: "-2",
+            price: "10",
+            cost_basis: "15",
+            currency: "USD",
+            instrument: {
+              kind: "option",
+              id: "opt-msft",
+              symbol: "MSFT  270115C00460000",
+              option_type: "CALL",
+              strike_price: "460",
+              expiration_date: "2027-01-15",
+              multiplier: "100",
+              underlying: {
+                kind: "stock",
+                id: "s-msft",
+                symbol: "MSFT",
+                raw_symbol: "MSFT",
+                currency: "USD",
+              },
+            },
+          },
+          {
+            units: "-3",
+            price: "5",
+            cost_basis: "4",
+            currency: "USD",
+            instrument: {
+              kind: "option",
+              id: "opt-nvda",
+              symbol: "NVDA  270115P00120000",
+              option_type: "PUT",
+              strike_price: "120",
+              expiration_date: "2027-01-15",
+              multiplier: "100",
+              underlying: {
+                kind: "stock",
+                id: "s-nvda",
+                symbol: "NVDA",
+                raw_symbol: "NVDA",
+                currency: "USD",
+              },
+            },
+          },
+        ],
+        recentOrders: [],
+        transactions: null,
+      },
+    ],
+  };
+
+  const result = normalizePersonalPortfolio({
+    fetched,
+    baseCurrency: "USD",
+    fxRatesToBase: { USD: 1 },
+  });
+
+  const snap = result.snapshot!;
+  const orcl = snap.positions.find((p) => p.ticker === "ORCL")!;
+  const msft = snap.positions.find((p) => p.ticker === "MSFT")!;
+  const nvda = snap.positions.find((p) => p.ticker === "NVDA")!;
+
+  assert.ok(orcl);
+  assert.equal(orcl.assetType, "option");
+  assert.equal(orcl.optionDetails?.underlyingTicker, "ORCL");
+  assert.equal(orcl.optionDetails?.multiplier, 100);
+  assert.equal(orcl.marketValue, 3000);
+  assert.ok(orcl.weightPct > 0);
+
+  assert.ok(msft);
+  assert.equal(msft.marketValue, -2000);
+  assert.equal(msft.unrealizedPnl, 1000);
+  assert.ok(msft.weightPct < 0);
+
+  assert.ok(nvda);
+  assert.equal(nvda.marketValue, -1500);
+  assert.equal(nvda.unrealizedPnl, -300);
+  assert.ok(nvda.weightPct < 0);
+});
