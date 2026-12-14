@@ -3,7 +3,6 @@ import { sortAndDedupePoints, type ProviderPoint, type ProviderSeriesResult } fr
 
 const OFR_TIMEOUT_MS = 12_000;
 const OFR_HF_BASE = "https://data.financialresearch.gov/hf/v1";
-const OFR_V1_BASE = "https://data.financialresearch.gov/v1";
 
 type OfrTuple = [string, number | null];
 

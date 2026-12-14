@@ -197,39 +197,28 @@ export async function ensureMacroSeriesCatalogSeeded(db: D1Database, now = new D
   }
 }
 
-export async function upsertMacroSeriesPoints(
+export function filterChangedMacroPoints(
+  points: ProviderPoint[],
+  existingByDate?: Map<string, number>,
+  maxPoints = 780,
+): ProviderPoint[] {
+  const trimmed = points.slice(-maxPoints);
+  if (!existingByDate) return trimmed;
+  return trimmed.filter(pt => {
+    const prev = existingByDate.get(pt.date);
+    return prev === undefined || Math.abs(prev - pt.value) > 1e-9;
+  });
+}
+
+export function prepareMacroSeriesUpdateStatement(
   db: D1Database,
   def: MacroSeriesDefinition,
-  points: ProviderPoint[],
   metrics: ComputedSeriesMetrics,
   now: string,
   error?: string,
-): Promise<number> {
-  let upserted = 0;
-  if (points.length) {
-    await db.prepare("DELETE FROM macro_points WHERE series_id = ? AND obs_date > ?")
-      .bind(def.seriesId, now.slice(0, 10))
-      .run();
-    const trimmed = points.slice(-780);
-    for (let i = 0; i < trimmed.length; i += 40) {
-      const chunk = trimmed.slice(i, i + 40);
-      await db.batch(
-        chunk.map(pt =>
-          db.prepare(
-            `INSERT INTO macro_points (series_id, obs_date, value, revision_tag, ingested_at)
-             VALUES (?, ?, ?, 'latest', ?)
-             ON CONFLICT(series_id, obs_date) DO UPDATE SET
-               value = excluded.value,
-               ingested_at = excluded.ingested_at`,
-          ).bind(def.seriesId, pt.date, pt.value, now),
-        ),
-      );
-      upserted += chunk.length;
-    }
-  }
-
+): D1PreparedStatement {
   const nextStatus = error && !metrics.latestDate ? "error" : metrics.latestDate ? "ok" : "pending";
-  await db.prepare(
+  return db.prepare(
     `UPDATE macro_series
      SET latest_date = COALESCE(?, latest_date),
          latest_value = COALESCE(?, latest_value),
@@ -254,7 +243,78 @@ export async function upsertMacroSeriesPoints(
     error ?? null,
     now,
     def.seriesId,
-  ).run();
+  );
+}
+
+export async function batchUpdateMacroSeriesRows(db: D1Database, stmts: D1PreparedStatement[]): Promise<void> {
+  for (let i = 0; i < stmts.length; i += 35) {
+    await db.batch(stmts.slice(i, i + 35));
+  }
+}
+
+export async function deleteFutureMacroPoints(db: D1Database, todayIso: string): Promise<void> {
+  await db.prepare("DELETE FROM macro_points WHERE obs_date > ?").bind(todayIso).run();
+}
+
+export async function failStaleRunningMacroSyncRuns(
+  db: D1Database,
+  staleBeforeIso: string,
+  completedAtIso: string,
+): Promise<void> {
+  await db.prepare(
+    `UPDATE macro_sync_runs
+     SET status = 'failed',
+         error = COALESCE(error, 'Sync interrupted or timed out before completion'),
+         completed_at = ?
+     WHERE status = 'running' AND started_at < ?`,
+  ).bind(completedAtIso, staleBeforeIso).run();
+}
+
+export async function upsertMacroSeriesPoints(
+  db: D1Database,
+  def: MacroSeriesDefinition,
+  points: ProviderPoint[],
+  metrics: ComputedSeriesMetrics,
+  now: string,
+  error?: string,
+  options?: {
+    existingByDate?: Map<string, number>;
+    skipFutureDelete?: boolean;
+    skipSeriesRowUpdate?: boolean;
+  },
+): Promise<number> {
+  let upserted = 0;
+  if (points.length) {
+    if (!options?.skipFutureDelete) {
+      await db.prepare("DELETE FROM macro_points WHERE series_id = ? AND obs_date > ?")
+        .bind(def.seriesId, now.slice(0, 10))
+        .run();
+    }
+    const toWrite = filterChangedMacroPoints(points, options?.existingByDate, 780);
+    const stmts: D1PreparedStatement[] = [];
+    for (let i = 0; i < toWrite.length; i += 20) {
+      const rowChunk = toWrite.slice(i, i + 20);
+      const placeholders = rowChunk.map(() => "(?, ?, ?, 'latest', ?)").join(", ");
+      const binds = rowChunk.flatMap(pt => [def.seriesId, pt.date, pt.value, now]);
+      stmts.push(
+        db.prepare(
+          `INSERT INTO macro_points (series_id, obs_date, value, revision_tag, ingested_at)
+           VALUES ${placeholders}
+           ON CONFLICT(series_id, obs_date) DO UPDATE SET
+             value = excluded.value,
+             ingested_at = excluded.ingested_at`,
+        ).bind(...binds),
+      );
+    }
+    for (let i = 0; i < stmts.length; i += 20) {
+      await db.batch(stmts.slice(i, i + 20));
+    }
+    upserted = toWrite.length;
+  }
+
+  if (!options?.skipSeriesRowUpdate) {
+    await prepareMacroSeriesUpdateStatement(db, def, metrics, now, error).run();
+  }
 
   return upserted;
 }
@@ -329,13 +389,18 @@ export async function listMacroSeriesRows(db: D1Database): Promise<MacroSeriesRo
   return results.map(mapSeriesRow);
 }
 
-export async function readRecentPointsMap(db: D1Database, limitPerSeries = 400): Promise<Map<string, ProviderPoint[]>> {
+export async function readRecentPointsMap(
+  db: D1Database,
+  limitPerSeries = 400,
+  minDateIso?: string,
+): Promise<Map<string, ProviderPoint[]>> {
   const todayIso = new Date().toISOString().slice(0, 10);
+  const floorIso = minDateIso ?? new Date(Date.now() - 6 * 366 * 86_400_000).toISOString().slice(0, 10);
   const { results } = await db.prepare(
     `SELECT series_id, obs_date, value FROM macro_points
-     WHERE obs_date <= ?
+     WHERE obs_date >= ? AND obs_date <= ?
      ORDER BY series_id, obs_date DESC`,
-  ).bind(todayIso).all<Pick<MacroPointRecord, never> & { series_id: string; obs_date: string; value: number }>();
+  ).bind(floorIso, todayIso).all<Pick<MacroPointRecord, never> & { series_id: string; obs_date: string; value: number }>();
 
   const out = new Map<string, ProviderPoint[]>();
   for (const row of results) {

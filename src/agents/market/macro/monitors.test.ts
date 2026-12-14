@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MACRO_SERIES_CATALOG } from "./catalog.ts";
-import { evaluateMacroResearchScheduleDecision } from "./collect.ts";
+import { decideMacroCronSyncAction, evaluateMacroResearchScheduleDecision } from "./collect.ts";
 import {
   YIELD_CURVE_INVERSION_RECESSION_SHOCK,
   buildMacroValuationPack,
@@ -29,6 +29,7 @@ import { defaultMacroStageSpec } from "./stage/policy.ts";
 import {
   defaultMacroHarnessConfig,
   downsampleSeriesPoints,
+  filterChangedMacroPoints,
   readMacroHarnessConfig,
   readMacroSeriesPointsBatch,
 } from "./store.ts";
@@ -1155,5 +1156,102 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
     assert.equal(derived.get("macro_liq_g3_cb_assets_usd")?.[0]?.value, 17.281);
     assert.equal(derived.get("macro_rates_us_jp_10y_spread")?.[0]?.value, 205);
     assert.equal(derived.get("macro_rates_us_de_10y_spread")?.[0]?.value, 140);
+  });
+
+  it("filters only changed or new macro points within the 780-point retention window", () => {
+    const pts: ProviderPoint[] = [
+      { date: "2026-12-01", value: 4.1 },
+      { date: "2026-12-02", value: 4.2 },
+      { date: "2026-12-03", value: 4.35 },
+      { date: "2026-12-04", value: 4.4 },
+    ];
+    assert.deepEqual(filterChangedMacroPoints(pts, undefined, 3), pts.slice(-3));
+
+    const existing = new Map<string, number>([
+      ["2026-12-01", 4.1],
+      ["2026-12-02", 4.2],
+      ["2026-12-03", 4.3],
+    ]);
+    assert.deepEqual(filterChangedMacroPoints(pts, existing, 780), [
+      { date: "2026-12-03", value: 4.35 },
+      { date: "2026-12-04", value: 4.4 },
+    ]);
+  });
+
+  it("enforces cron refresh scheduling, lock/backoff guards, and pending-series backfill", () => {
+    const baseMs = Date.parse("2026-12-14T12:00:00Z");
+    const makeRun = (overrides: Partial<{ status: string; startedAt: string; completedAt: string | null }>) => ({
+      runId: "r1",
+      triggerType: "cron",
+      status: "completed",
+      seriesSynced: 98,
+      pointsUpserted: 120,
+      anomalies: [],
+      snapshotId: "snap1",
+      scheduledReportId: null,
+      error: null,
+      startedAt: "2026-12-14T11:30:00Z",
+      completedAt: "2026-12-14T11:31:00Z",
+      ...overrides,
+    });
+
+    assert.deepEqual(
+      decideMacroCronSyncAction({ enabled: false, telemetrySyncIntervalMinutes: 360, recentRuns: [], hasPendingEnabledSeries: true, nowMs: baseMs }),
+      { action: "skip", reason: "disabled" },
+    );
+    assert.deepEqual(
+      decideMacroCronSyncAction({
+        enabled: true,
+        telemetrySyncIntervalMinutes: 360,
+        recentRuns: [makeRun({ status: "running", startedAt: "2026-12-14T11:55:00Z", completedAt: null })],
+        hasPendingEnabledSeries: false,
+        nowMs: baseMs,
+      }),
+      { action: "skip", reason: "already_running" },
+    );
+    assert.deepEqual(
+      decideMacroCronSyncAction({
+        enabled: true,
+        telemetrySyncIntervalMinutes: 360,
+        recentRuns: [makeRun({ status: "failed", startedAt: "2026-12-14T11:50:00Z", completedAt: "2026-12-14T11:51:00Z" })],
+        hasPendingEnabledSeries: true,
+        nowMs: baseMs,
+      }),
+      { action: "skip", reason: "retry_backoff" },
+    );
+    assert.deepEqual(
+      decideMacroCronSyncAction({ enabled: true, telemetrySyncIntervalMinutes: 360, recentRuns: [], hasPendingEnabledSeries: true, nowMs: baseMs }),
+      { action: "run", reason: "initial_sync" },
+    );
+    assert.deepEqual(
+      decideMacroCronSyncAction({
+        enabled: true,
+        telemetrySyncIntervalMinutes: 360,
+        recentRuns: [makeRun({ completedAt: "2026-12-14T11:30:00Z" })],
+        hasPendingEnabledSeries: false,
+        nowMs: baseMs,
+      }),
+      { action: "skip", reason: "interval_not_elapsed" },
+    );
+    assert.deepEqual(
+      decideMacroCronSyncAction({
+        enabled: true,
+        telemetrySyncIntervalMinutes: 360,
+        recentRuns: [makeRun({ completedAt: "2026-12-14T11:30:00Z" })],
+        hasPendingEnabledSeries: true,
+        nowMs: baseMs,
+      }),
+      { action: "run", reason: "pending_series_backfill" },
+    );
+    assert.deepEqual(
+      decideMacroCronSyncAction({
+        enabled: true,
+        telemetrySyncIntervalMinutes: 360,
+        recentRuns: [makeRun({ completedAt: "2026-12-14T05:59:00Z" })],
+        hasPendingEnabledSeries: false,
+        nowMs: baseMs,
+      }),
+      { action: "run", reason: "interval_elapsed" },
+    );
   });
 });

@@ -45,11 +45,19 @@ export type MacroSnapshotEnv = {
 export async function buildAndFreezeMacroLedger(
   env: MacroSnapshotEnv,
   now = new Date().toISOString(),
+  opts?: { preloadedPointsMap?: Map<string, Array<{ date: string; value: number }>> },
 ): Promise<MacroFrozenLedger> {
+  const pointsPromise = opts?.preloadedPointsMap
+    ? Promise.resolve(
+        new Map(
+          [...opts.preloadedPointsMap.entries()].map(([id, pts]) => [id, pts.slice(-260)]),
+        ),
+      )
+    : readRecentPointsMap(env.DB, 260);
   const [harness, rows, pointsMap, previous] = await Promise.all([
     readMacroHarnessConfig(env.DB),
     listMacroSeriesRows(env.DB),
-    readRecentPointsMap(env.DB, 260),
+    pointsPromise,
     readLatestMacroSnapshotRecord(env.DB),
   ]);
 

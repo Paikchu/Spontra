@@ -709,6 +709,21 @@ export function MacroAdmin({
     [allSeries, customSeriesIds],
   );
 
+const scheduleSummary = useMemo(() => {
+    const cfg = status?.config;
+    if (!cfg) return null;
+    const mins = cfg.telemetrySyncIntervalMinutes;
+    const intervalLabel = mins % 60 === 0 ? `${mins / 60} 小时` : `${mins} 分钟`;
+    const lastCompleted = status?.recentRuns.find(r => r.status === "completed" && r.completedAt);
+    const nextIso = lastCompleted?.completedAt
+      ? new Date(Date.parse(lastCompleted.completedAt) + mins * 60_000).toISOString()
+      : null;
+    const parts = [`定时刷新：${cfg.enabled ? `每 ${intervalLabel}` : "已暂停"}`];
+    if (lastCompleted?.completedAt) parts.push(`上次同步 ${fmtDateTime(lastCompleted.completedAt)}`);
+    if (cfg.enabled && nextIso) parts.push(`下次预计 ${fmtDateTime(nextIso)}`);
+    return parts.join(" · ");
+  }, [status?.config, status?.recentRuns]);
+
   return (
     <div className="bbg-terminal space-y-4">
       {/* Terminal Command Bar */}
@@ -722,8 +737,8 @@ export function MacroAdmin({
           </div>
           <p className="bbg-mono text-[11px] text-[var(--bbg-muted)]">
             {latestObservedDate
-              ? `AS OF ${latestObservedDate} · 启用 ${healthCounts.enabled}/${healthCounts.total} · 正常 ${healthCounts.ok} · 报错/待同步 ${healthCounts.errorOrStale}`
-              : "尚无观察点位，请点击「同步数据」拉取全部 8 个原生数据源"}
+              ? `AS OF ${latestObservedDate} · 启用 ${healthCounts.enabled}/${healthCounts.total} · 正常 ${healthCounts.ok} · 报错/待同步 ${healthCounts.errorOrStale}${scheduleSummary ? ` · ${scheduleSummary}` : ""}`
+              : `尚无观察点位，请点击「同步数据」拉取全部 8 个原生数据源${scheduleSummary ? ` · ${scheduleSummary}` : ""}`}
           </p>
         </div>
 

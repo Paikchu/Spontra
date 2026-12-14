@@ -28,11 +28,15 @@ import { sortAndDedupePoints, type ProviderPoint, type ProviderSeriesResult } fr
 import { fetchYahooMacroProxies } from "./providers/yahoo-fallback.ts";
 import { buildAndFreezeMacroLedger, type MacroFrozenLedger } from "./snapshot.ts";
 import {
+  batchUpdateMacroSeriesRows,
   completeMacroSyncRun,
+  deleteFutureMacroPoints,
   ensureMacroSeriesCatalogSeeded,
+  failStaleRunningMacroSyncRuns,
   insertMacroSyncRun,
   listMacroSeriesRows,
   listRecentMacroSyncRuns,
+  prepareMacroSeriesUpdateStatement,
   readMacroHarnessConfig,
   readRecentPointsMap,
   upsertMacroSeriesPoints,
@@ -101,46 +105,79 @@ export async function syncMacroTelemetry(
     const defillamaDefs = harness.providers.defillamaEnabled ? defs.filter(d => d.provider === "defillama") : [];
     const yahooDefs = harness.providers.yahooFallbackEnabled ? defs.filter(d => d.provider === "yahoo_fallback") : [];
 
-    const batchResults = await Promise.all([
-      fetchTreasuryCurveSeries(treasuryDefs, now),
-      fetchTreasuryFiscalSeries(treasuryFiscalDefs, now),
-      fetchNyFedMacroSeries(nyfedDefs, now),
+    const todayIso = nowIso.slice(0, 10);
+    const [, existingPointsMap, wave1Results] = await Promise.all([
+      deleteFutureMacroPoints(db, todayIso),
+      readRecentPointsMap(db, 780),
+      Promise.all([
+        fetchTreasuryCurveSeries(treasuryDefs, now),
+        fetchTreasuryFiscalSeries(treasuryFiscalDefs, now),
+        fetchNyFedMacroSeries(nyfedDefs, now),
+        fetchOfrMacroSeries(ofrDefs, now),
+        fetchCftcMacroSeries(cftcDefs, now, env.CFTC_APP_TOKEN),
+        fetchDefiLlamaMacroSeries(defillamaDefs, now),
+      ]),
+    ]);
+    const wave2Results = await Promise.all([
       fetchFredMacroSeries(fredDefs, now, env.FRED_API_KEY),
-      fetchOfrMacroSeries(ofrDefs, now),
-      fetchCftcMacroSeries(cftcDefs, now, env.CFTC_APP_TOKEN),
-      fetchDefiLlamaMacroSeries(defillamaDefs, now),
       fetchYahooMacroProxies(yahooDefs, now),
     ]);
 
-    const flatResults: ProviderSeriesResult[] = batchResults.flat();
+    const flatResults: ProviderSeriesResult[] = [...wave1Results.flat(), ...wave2Results.flat()];
     const defById = new Map(MACRO_SERIES_CATALOG.map(d => [d.seriesId, d]));
-    const todayIso = nowIso.slice(0, 10);
 
+    const existingBySeriesDate = new Map<string, Map<string, number>>();
+    const workingPointsMap = new Map<string, ProviderPoint[]>();
+    for (const [seriesId, pts] of existingPointsMap.entries()) {
+      workingPointsMap.set(seriesId, pts);
+      existingBySeriesDate.set(seriesId, new Map(pts.map(pt => [pt.date, pt.value])));
+    }
+
+    const metadataStmts: D1PreparedStatement[] = [];
     let seriesSynced = 0;
     let pointsUpserted = 0;
     for (const res of flatResults) {
       const def = defById.get(res.seriesId);
       if (!def) continue;
       const cleanPoints = sortAndDedupePoints(res.points).filter(p => p.date <= todayIso);
+      const priorPoints = workingPointsMap.get(def.seriesId) ?? [];
+      if (cleanPoints.length > 0) {
+        workingPointsMap.set(def.seriesId, sortAndDedupePoints([...priorPoints, ...cleanPoints]).slice(-780));
+      }
       const metrics = computeMacroPointMetrics(cleanPoints);
-      const upserted = await upsertMacroSeriesPoints(db, def, cleanPoints, metrics, nowIso, res.error);
+      const effectiveError = res.error ?? (cleanPoints.length === 0 ? "No observations returned" : undefined);
+      const upserted = await upsertMacroSeriesPoints(db, def, cleanPoints, metrics, nowIso, effectiveError, {
+        existingByDate: existingBySeriesDate.get(def.seriesId),
+        skipFutureDelete: true,
+        skipSeriesRowUpdate: true,
+      });
+      metadataStmts.push(prepareMacroSeriesUpdateStatement(db, def, metrics, nowIso, effectiveError));
       if (cleanPoints.length) seriesSynced += 1;
       pointsUpserted += upserted;
     }
 
-    const pointsMap: Map<string, ProviderPoint[]> = await readRecentPointsMap(db, 520);
-    const derivedMap = synthesizeDerivedMacroSeries(pointsMap);
+    const derivedMap = synthesizeDerivedMacroSeries(workingPointsMap);
     for (const [derivedId, derivedPoints] of derivedMap.entries()) {
       if (!enabledIds.has(derivedId)) continue;
       const def = defById.get(derivedId);
       if (!def) continue;
+      if (derivedPoints.length > 0) {
+        workingPointsMap.set(derivedId, derivedPoints.slice(-780));
+      }
       const metrics = computeMacroPointMetrics(derivedPoints);
-      const upserted = await upsertMacroSeriesPoints(db, def, derivedPoints, metrics, nowIso);
+      const effectiveError = derivedPoints.length === 0 ? "No observations derived" : undefined;
+      const upserted = await upsertMacroSeriesPoints(db, def, derivedPoints, metrics, nowIso, effectiveError, {
+        existingByDate: existingBySeriesDate.get(derivedId),
+        skipFutureDelete: true,
+        skipSeriesRowUpdate: true,
+      });
+      metadataStmts.push(prepareMacroSeriesUpdateStatement(db, def, metrics, nowIso, effectiveError));
       if (derivedPoints.length) seriesSynced += 1;
       pointsUpserted += upserted;
     }
 
-    const snapshot = await buildAndFreezeMacroLedger(snapEnv, nowIso);
+    await batchUpdateMacroSeriesRows(db, metadataStmts);
+    const snapshot = await buildAndFreezeMacroLedger(snapEnv, nowIso, { preloadedPointsMap: workingPointsMap });
 
     let scheduledReportId: string | null = null;
     if (options?.forceResearch) {
@@ -354,6 +391,55 @@ async function maybeScheduleMacroRun(
   return started.reportId;
 }
 
+const CRON_LOCK_WINDOW_MS = 15 * 60_000;
+
+export function decideMacroCronSyncAction(input: {
+  enabled: boolean;
+  telemetrySyncIntervalMinutes: number;
+  recentRuns: MacroSyncRunRecord[];
+  hasPendingEnabledSeries: boolean;
+  nowMs: number;
+}): { action: "run" | "skip"; reason: string } {
+  if (!input.enabled) {
+    return { action: "skip", reason: "disabled" };
+  }
+
+  const activeRun = input.recentRuns.find(r => {
+    if (r.status !== "running") return false;
+    const startedMs = Date.parse(r.startedAt);
+    return Number.isFinite(startedMs) && input.nowMs - startedMs < CRON_LOCK_WINDOW_MS;
+  });
+  if (activeRun) {
+    return { action: "skip", reason: "already_running" };
+  }
+
+  const latestRun = input.recentRuns[0];
+  if (latestRun?.status === "failed") {
+    const failedTs = Date.parse(latestRun.completedAt ?? latestRun.startedAt);
+    if (Number.isFinite(failedTs) && input.nowMs - failedTs < CRON_LOCK_WINDOW_MS) {
+      return { action: "skip", reason: "retry_backoff" };
+    }
+  }
+
+  const lastCompleted = input.recentRuns.find(r => r.status === "completed" && r.completedAt);
+  if (!lastCompleted?.completedAt) {
+    return { action: "run", reason: "initial_sync" };
+  }
+
+  const completedMs = Date.parse(lastCompleted.completedAt);
+  if (!Number.isFinite(completedMs)) {
+    return { action: "run", reason: "initial_sync" };
+  }
+  const elapsedMs = input.nowMs - completedMs;
+  if (elapsedMs >= input.telemetrySyncIntervalMinutes * 60_000) {
+    return { action: "run", reason: "interval_elapsed" };
+  }
+  if (input.hasPendingEnabledSeries && elapsedMs >= CRON_LOCK_WINDOW_MS) {
+    return { action: "run", reason: "pending_series_backfill" };
+  }
+  return { action: "skip", reason: "interval_not_elapsed" };
+}
+
 export async function refreshMacroTelemetryAndSchedule(
   env: AnalysisEnv,
   now = new Date(),
@@ -370,19 +456,24 @@ export async function refreshMacroTelemetryAndSchedule(
   scheduledReportId?: string | null;
 }> {
   const db = requireDb(env);
-  await ensureMacroSeriesCatalogSeeded(db, now.toISOString());
-  const harness = await readMacroHarnessConfig(db);
-  if (!harness.enabled) {
-    return { ok: true, skipped: "disabled" };
-  }
+  const nowIso = now.toISOString();
+  await ensureMacroSeriesCatalogSeeded(db, nowIso);
+  await failStaleRunningMacroSyncRuns(db, new Date(now.getTime() - CRON_LOCK_WINDOW_MS).toISOString(), nowIso);
+  const [harness, recentRuns, seriesRows] = await Promise.all([
+    readMacroHarnessConfig(db),
+    listRecentMacroSyncRuns(db, 10),
+    listMacroSeriesRows(db),
+  ]);
 
-  const recentRuns = await listRecentMacroSyncRuns(db, 3);
-  const lastCompleted = recentRuns.find(r => r.status === "completed" && r.completedAt);
-  if (lastCompleted?.completedAt) {
-    const elapsedMs = now.getTime() - Date.parse(lastCompleted.completedAt);
-    if (elapsedMs < harness.telemetrySyncIntervalMinutes * 60_000) {
-      return { ok: true, skipped: "interval_not_elapsed" };
-    }
+  const decision = decideMacroCronSyncAction({
+    enabled: harness.enabled,
+    telemetrySyncIntervalMinutes: harness.telemetrySyncIntervalMinutes,
+    recentRuns,
+    hasPendingEnabledSeries: seriesRows.some(r => r.enabled && r.status === "pending"),
+    nowMs: now.getTime(),
+  });
+  if (decision.action === "skip") {
+    return { ok: true, skipped: decision.reason };
   }
 
   const outcome = await syncMacroTelemetry(env, "cron", now);

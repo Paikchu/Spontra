@@ -61,7 +61,7 @@ async function fetchFredSingleCode(fredCode: string, startDate: string, apiKey?:
   if (apiKey?.trim()) {
     const url = `https://api.stlouisfed.org/fred/series/observations?series_id=${encodeURIComponent(fredCode)}&api_key=${encodeURIComponent(apiKey.trim())}&file_type=json&observation_start=${startDate}`;
     try {
-      const res = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(10000) });
+      const res = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15000) });
       if (res.ok) {
         const json = (await res.json()) as { observations?: Array<{ date?: string; value?: string }> };
         const pts: ProviderPoint[] = [];
@@ -78,17 +78,29 @@ async function fetchFredSingleCode(fredCode: string, startDate: string, apiKey?:
   }
 
   const csvUrl = `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${encodeURIComponent(fredCode)}&cosd=${startDate}`;
-  try {
-    const res = await fetch(csvUrl, {
-      headers: { accept: "text/csv,text/plain,*/*", "user-agent": "Mozilla/5.0 (compatible; Spontra/1.0)" },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) return { points: [], error: `FRED HTTP ${res.status}` };
-    const text = await res.text();
-    return { points: parseFredCsv(text) };
-  } catch (error) {
-    return { points: [], error: error instanceof Error ? error.message : String(error) };
+  let lastError = "FRED request failed";
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await fetch(csvUrl, {
+        headers: { accept: "text/csv,text/plain,*/*", "user-agent": "Mozilla/5.0 (compatible; Spontra/1.0)" },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (res.ok) {
+        const text = await res.text();
+        return { points: parseFredCsv(text) };
+      }
+      lastError = `FRED HTTP ${res.status}`;
+      if (res.status !== 429 && res.status < 500) {
+        return { points: [], error: lastError };
+      }
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+    }
+    if (attempt === 0) {
+      await new Promise(resolve => setTimeout(resolve, 350));
+    }
   }
+  return { points: [], error: lastError };
 }
 
 export async function fetchFredMacroSeries(
@@ -101,8 +113,8 @@ export async function fetchFredMacroSeries(
   const codeCache = new Map<string, Promise<{ points: ProviderPoint[]; error?: string }>>();
 
   const results: ProviderSeriesResult[] = [];
-  for (let i = 0; i < definitions.length; i += 8) {
-    const batch = definitions.slice(i, i + 8);
+  for (let i = 0; i < definitions.length; i += 5) {
+    const batch = definitions.slice(i, i + 5);
     const batchResults = await Promise.all(batch.map(async (def): Promise<ProviderSeriesResult> => {
       const { fredCode, transform } = parseFredRef(def.providerRef);
       let pending = codeCache.get(fredCode);

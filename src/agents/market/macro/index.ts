@@ -55,6 +55,15 @@ export {
 } from "./schema.ts";
 export { MACRO_SERIES_CATALOG, macroSeriesById } from "./catalog.ts";
 export {
+  YIELD_CURVE_INVERSION_RECESSION_SHOCK,
+  buildMacroValuationPack,
+  computeDeterministicErpPct,
+  computeMacroMaterialityDiff,
+  computeMacroPointMetrics,
+  evaluateMacroRegimeAndAnomalies,
+  synthesizeDerivedMacroSeries,
+} from "./compute.ts";
+export {
   buildAndFreezeMacroLedger,
   hydrateMacroValuationPack,
   readFrozenMacroLedger,

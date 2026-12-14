@@ -402,7 +402,6 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
         ]);
 
         const valReport = valuation?.report ?? null;
-        const valReport = valuation?.report ?? null;
         return trimJsonResult({
           ticker,
           valuation: valReport

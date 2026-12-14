@@ -730,9 +730,7 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
 
     const tools = buildUserAgentTools({
       env: { DB: mockDb } as never,
-      userId: "u1",
       userHash: "h1",
-      email: "owner@example.com",
       hasPortfolioAccess: true,
       watchlist: ["ALPHA"],
       operationId: "op1",
