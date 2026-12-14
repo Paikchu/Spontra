@@ -38,6 +38,7 @@ export const MACRO_CANONICAL_CLAIM_IDS = [
   "macro_growth_trend",
   "macro_inflation_trend",
   "macro_rates_curve",
+  "macro_yield_curve_signal",
   "macro_credit_spreads",
   "macro_fx_commodities",
   "macro_policy_stance",
@@ -50,8 +51,144 @@ export const MACRO_CANONICAL_CLAIM_IDS = [
 
 export type MacroCanonicalClaimId = (typeof MACRO_CANONICAL_CLAIM_IDS)[number];
 
+export const MACRO_SIGNAL_CATEGORIES = [
+  "yield_curve",
+  "credit_stress",
+  "real_rates",
+  "liquidity",
+  "inflation",
+  "growth_labor",
+  "volatility_positioning",
+] as const;
+
+export type MacroSignalCategory = (typeof MACRO_SIGNAL_CATEGORIES)[number];
+
+export const MACRO_SIGNAL_SEVERITIES = ["normal", "watch", "alert", "critical"] as const;
+export type MacroSignalSeverity = (typeof MACRO_SIGNAL_SEVERITIES)[number];
+
+export type MacroSignalTransition =
+  | "new"
+  | "escalated"
+  | "persisting"
+  | "uninverted"
+  | "eased"
+  | "steady";
+
+export type MacroValuationChannel =
+  | "risk_free"
+  | "erp"
+  | "cost_of_debt"
+  | "terminal_growth"
+  | "earnings_cyclicality"
+  | "multiple_duration";
+
+export const MACRO_YIELD_CURVE_STATUSES = [
+  "normal",
+  "flat",
+  "inverted_partial",
+  "inverted_broad",
+  "deeply_inverted",
+  "bull_steepening_uninvert",
+] as const;
+
+export type MacroYieldCurveStatus = (typeof MACRO_YIELD_CURVE_STATUSES)[number];
+
+export type MacroYieldCurveDynamics =
+  | "bear_flattening"
+  | "bull_flattening"
+  | "bear_steepening"
+  | "bull_steepening"
+  | "parallel_shift"
+  | "stable";
+
+export type MacroYieldCurveSpreadPoint = {
+  pair: "10Y-2Y" | "10Y-3M" | "30Y-2Y" | "2Y-3M";
+  seriesId: string;
+  spreadBps: number | null;
+  prevSpreadBps: number | null;
+  delta5dBps: number | null;
+  isInverted: boolean;
+  consecutiveInvertedDays: number;
+  min90dBps: number | null;
+};
+
+export type MacroYieldCurveAnalysis = {
+  status: MacroYieldCurveStatus;
+  isInverted: boolean;
+  justInverted: boolean;
+  justUninverted: boolean;
+  inversionDepthBps: number | null;
+  inversionDurationDays: number;
+  curveDynamics: MacroYieldCurveDynamics;
+  spreads: MacroYieldCurveSpreadPoint[];
+  headlineZh: string;
+  headlineEn: string;
+  whatItMeansZh: string;
+  whatItMeansEn: string;
+  portfolioImpactZh: string;
+  portfolioImpactEn: string;
+  valuationImpactZh: string;
+  valuationImpactEn: string;
+};
+
+export type MacroSignalMetric = {
+  labelZh: string;
+  labelEn: string;
+  value: string;
+  seriesId?: string | null;
+};
+
+export type MacroSignal = {
+  signalId: string;
+  monitorKey: string;
+  category: MacroSignalCategory;
+  pillar: MacroPillar;
+  severity: MacroSignalSeverity;
+  active: boolean;
+  transition: MacroSignalTransition;
+  asOf: string;
+  titleZh: string;
+  titleEn: string;
+  summaryZh: string;
+  summaryEn: string;
+  whatItMeansZh: string;
+  whatItMeansEn: string;
+  portfolioImpactZh: string;
+  portfolioImpactEn: string;
+  valuationImpactZh: string;
+  valuationImpactEn: string;
+  invalidationConditionZh: string;
+  invalidationConditionEn: string;
+  metrics: MacroSignalMetric[];
+  relatedSeriesIds: string[];
+  valuationChannels: MacroValuationChannel[];
+  portfolioStance: "defensive" | "cautious" | "neutral" | "opportunistic";
+};
+
+export type MacroSignalSummary = Pick<
+  MacroSignal,
+  | "signalId"
+  | "monitorKey"
+  | "category"
+  | "pillar"
+  | "severity"
+  | "transition"
+  | "titleZh"
+  | "titleEn"
+  | "summaryZh"
+  | "summaryEn"
+  | "whatItMeansZh"
+  | "whatItMeansEn"
+  | "portfolioImpactZh"
+  | "portfolioImpactEn"
+  | "valuationImpactZh"
+  | "valuationImpactEn"
+  | "valuationChannels"
+  | "portfolioStance"
+>;
+
 export type MacroYieldCurvePoint = {
-  tenor: "3m" | "2y" | "5y" | "10y" | "30y";
+  tenor: "3m" | "6m" | "1y" | "2y" | "5y" | "10y" | "20y" | "30y";
   label: string;
   yieldPct: number;
   decimal: number;
@@ -94,6 +231,8 @@ export type MacroValuationPack = {
     inflation5y5y: number | null;
     curveSlope10y2yBps: number | null;
     curveSlope10y3mBps: number | null;
+    curveSlope30y2yBps?: number | null;
+    curveSlope2y3mBps?: number | null;
     impliedErp: number;
     erpSource: "deterministic_macro" | "researched_override" | "fallback";
     igOasBps: number | null;
@@ -103,6 +242,7 @@ export type MacroValuationPack = {
     effectiveCostOfDebtAnchor: number | null;
     waccSpreadSignal: "tightening" | "neutral" | "widening";
     yieldCurve: MacroYieldCurvePoint[];
+    yieldCurveAnalysis?: MacroYieldCurveAnalysis | null;
   };
   growthAnchors: {
     longRunRealGdp: number | null;
@@ -117,6 +257,7 @@ export type MacroValuationPack = {
     downside: MacroValuationScenarioBridgeItem;
   };
   stressShocks: MacroStressShockSpec[];
+  activeSignals?: MacroSignalSummary[];
   provenance: {
     claimIds: string[];
     ledgerHash: string;
@@ -132,6 +273,8 @@ export type MacroMaterialityDiff = {
   erpDeltaBps: number | null;
   hyOasDeltaBps: number | null;
   nominalGrowthDeltaBps: number | null;
+  curveSlope10y2yDeltaBps?: number | null;
+  curveInversionFlipped?: boolean;
   regimeFlipped: boolean;
   invalidateClaimIds: string[];
 };
@@ -220,6 +363,8 @@ export type MacroSnapshotSummary = {
     headlineEn: string;
     headlineZh: string;
   }>;
+  yieldCurveAnalysis?: MacroYieldCurveAnalysis | null;
+  signals?: MacroSignal[];
   anomalies: MacroAnomalySignal[];
   highlights: Array<{
     seriesId: string;
@@ -252,6 +397,12 @@ export type MacroHarnessConfig = {
     netLiquidity4wChangeBnThreshold: number;
     sofrIorbSpreadBpsThreshold: number;
     vixTermRatioThreshold: number;
+    curve10y2yInversionBpsThreshold: number;
+    curve10y3mInversionBpsThreshold: number;
+    curveDeepInversionBpsThreshold: number;
+    sahmRuleThresholdPp: number;
+    realRate10yThresholdPct: number;
+    corePceAlertPct: number;
   };
   materialityGate: {
     enabled: boolean;
@@ -259,7 +410,9 @@ export type MacroHarnessConfig = {
     impliedErpBps: number;
     hyOasBps: number;
     longRunNominalGrowthBps: number;
+    curveSlopeBps: number;
     invalidateOnRegimeFlip: boolean;
+    invalidateOnCurveInversionFlip: boolean;
     invalidateClaimIds: string[];
   };
   providers: {
@@ -311,6 +464,15 @@ export type MacroSeriesDetailResponse = {
     zScore3y: number | null;
     pctRank3y: number | null;
   };
+};
+
+export type MacroSeriesPointsRange = "1m" | "3m" | "1y" | "3y";
+
+export type MacroAdminSeriesPointsResponse = {
+  range: MacroSeriesPointsRange;
+  generatedAt: string;
+  effectiveRangeBySeries: Record<string, MacroSeriesPointsRange>;
+  pointsBySeries: Record<string, Array<{ date: string; value: number }>>;
 };
 
 export type MacroAdminStatusResponse = {

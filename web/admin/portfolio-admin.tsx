@@ -258,13 +258,17 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
   }, [dashboard?.snapshot?.exposure.assetClassWeights]);
 
   const stressChartData = useMemo(() => {
-    return (dashboard?.snapshot?.stressTests ?? []).map((item) => ({
-      label: item.label.replace("与波动率飙升", "· 升波"),
+    const combined = [
+      ...(dashboard?.snapshot?.stressTests ?? []),
+      ...(dashboard?.marketContext?.macroStressTests ?? []),
+    ];
+    return combined.map((item) => ({
+      label: item.label.replace("与波动率飙升", "· 升波").replace(/（.*?）/g, ""),
       drawdown: Math.abs(item.estimatedDrawdownPct),
       rawDrawdown: item.estimatedDrawdownPct,
       estimatedPnl: item.estimatedPnl,
     }));
-  }, [dashboard?.snapshot?.stressTests]);
+  }, [dashboard?.snapshot?.stressTests, dashboard?.marketContext]);
 
   const brokenConnections = (dashboard?.connections ?? []).filter((c) => c.disabled);
   const staleAccounts = (dashboard?.accounts ?? []).filter((a) => a.isStale);
@@ -307,6 +311,19 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
                 流动性：{LIQUIDITY_REGIME_LABEL[dashboard.marketContext.liquidityRegime] ?? dashboard.marketContext.liquidityRegime}
               </span>
             )}
+            {(dashboard?.marketContext.curveSlope10y2yBps != null || dashboard?.marketContext.curveSlope10y3mBps != null) && (
+              <span className={dashboard.marketContext.yieldCurveInverted ? "font-semibold text-[var(--danger)]" : ""}>
+                {dashboard.marketContext.curveSlope10y2yBps != null ? `10Y-2Y：${Math.round(dashboard.marketContext.curveSlope10y2yBps)} bps` : ""}
+                {dashboard.marketContext.curveSlope10y3mBps != null && (dashboard.marketContext.curveSlope10y3mBps < 0 || dashboard.marketContext.curveSlope10y2yBps == null)
+                  ? `${dashboard.marketContext.curveSlope10y2yBps != null ? " · " : ""}10Y-3M：${Math.round(dashboard.marketContext.curveSlope10y3mBps)} bps`
+                  : ""}
+                {dashboard.marketContext.yieldCurveInverted
+                  ? "（曲线倒挂）"
+                  : dashboard.marketContext.yieldCurveStatus === "bull_steepening_uninvert"
+                    ? "（牛陡解倒挂）"
+                    : ""}
+              </span>
+            )}
           </div>
         </div>
 
@@ -344,6 +361,68 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
           后台同步失败（当前展示最近一次成功缓存快照）：{dashboard.cache.lastSyncError}
         </div>
       )}
+
+      {dashboard && (() => {
+        const mc = dashboard.marketContext;
+        const isCurveAlert = Boolean(mc.yieldCurveInverted || mc.yieldCurveStatus === "bull_steepening_uninvert");
+        const alertSignals = (mc.activeMacroSignals ?? []).filter((s) => s.severity === "critical" || s.severity === "alert");
+        const leadAlert = alertSignals[0] ?? null;
+        if (!isCurveAlert && !leadAlert) return null;
+        const badgeText = mc.yieldCurveInverted
+          ? "美债倒挂预警"
+          : mc.yieldCurveStatus === "bull_steepening_uninvert"
+            ? "曲线解倒挂预警"
+            : "宏观风险预警";
+        const headline = (isCurveAlert ? mc.yieldCurveHeadlineZh : null) || leadAlert?.titleZh || "宏观风险预警";
+        const whatItMeans = (isCurveAlert ? mc.yieldCurveWhatItMeansZh : null) || leadAlert?.whatItMeansZh || "";
+        const portfolioImpact = (isCurveAlert ? mc.yieldCurvePortfolioImpactZh : null) || leadAlert?.portfolioImpactZh || "";
+        const valuationImpact = (isCurveAlert ? mc.yieldCurveValuationImpactZh : null) || leadAlert?.valuationImpactZh || "";
+        const isUninvertingOnly = Boolean(!mc.yieldCurveInverted && mc.yieldCurveStatus === "bull_steepening_uninvert");
+        return (
+          <section
+            className={`rounded-lg border p-4 flex flex-col gap-2.5 ${
+              isUninvertingOnly
+                ? "border-[var(--caution)]/45 bg-[var(--caution-soft)]/35"
+                : "border-[var(--danger)]/40 bg-[var(--danger-soft)]/35"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                    isUninvertingOnly
+                      ? "border-[var(--caution)]/35 bg-[var(--caution-soft)] text-[var(--caution)]"
+                      : "border-[var(--danger)]/35 bg-[var(--danger-soft)] text-[var(--danger)]"
+                  }`}
+                >
+                  {badgeText}
+                </span>
+                <span className="text-sm font-semibold">{headline}</span>
+              </div>
+              {isCurveAlert && (mc.curveSlope10y2yBps != null || mc.curveSlope10y3mBps != null) && (
+                <span className={`text-xs font-mono font-semibold ${isUninvertingOnly ? "text-[var(--caution)]" : "text-[var(--danger)]"}`}>
+                  {mc.curveSlope10y2yBps != null ? `10Y-2Y ${Math.round(mc.curveSlope10y2yBps)}bps` : ""}
+                  {mc.curveSlope10y3mBps != null ? `${mc.curveSlope10y2yBps != null ? " · " : ""}10Y-3M ${Math.round(mc.curveSlope10y3mBps)}bps` : ""}
+                </span>
+              )}
+            </div>
+            <div className="grid gap-3 md:grid-cols-3 text-xs leading-relaxed">
+              <div className="rounded-md bg-background/80 p-2.5">
+                <div className="font-semibold">说明了什么</div>
+                <p className="mt-1 text-muted-foreground">{whatItMeans}</p>
+              </div>
+              <div className="rounded-md bg-background/80 p-2.5">
+                <div className="font-semibold">对仓位的影响</div>
+                <p className="mt-1 text-muted-foreground">{portfolioImpact}</p>
+              </div>
+              <div className="rounded-md bg-background/80 p-2.5">
+                <div className="font-semibold">对公司估值的影响</div>
+                <p className="mt-1 text-muted-foreground">{valuationImpact}</p>
+              </div>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* 未配置凭证引导 */}
       {dashboard && !dashboard.configured && (
@@ -662,7 +741,7 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
                 </div>
               )}
 
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="grid gap-4 md:grid-cols-3">
                 {dashboard.diagnosis.optionAndMarginReview && (
                   <div className="rounded-md border border-border p-3">
                     <div className="text-xs font-semibold text-muted-foreground">期权与保证金审查</div>
@@ -673,6 +752,12 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
                   <div className="rounded-md border border-border p-3">
                     <div className="text-xs font-semibold text-muted-foreground">站内估值锚点对齐</div>
                     <p className="mt-1 text-xs leading-relaxed">{dashboard.diagnosis.valuationAlignmentNotes}</p>
+                  </div>
+                )}
+                {dashboard.diagnosis.macroRegimeAlignmentNotes && (
+                  <div className="rounded-md border border-border p-3">
+                    <div className="text-xs font-semibold text-muted-foreground">宏观体制与收益率曲线匹配</div>
+                    <p className="mt-1 text-xs leading-relaxed">{dashboard.diagnosis.macroRegimeAlignmentNotes}</p>
                   </div>
                 )}
               </div>

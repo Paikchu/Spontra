@@ -214,10 +214,34 @@ export type PortfolioTransaction = {
   fxRate: number | null;
 };
 
+export type PortfolioMacroSignalItem = {
+  signalId: string;
+  category: string;
+  severity: "normal" | "watch" | "alert" | "critical";
+  transition: string;
+  titleZh: string;
+  summaryZh: string;
+  whatItMeansZh: string;
+  portfolioImpactZh: string;
+  valuationImpactZh: string;
+  portfolioStance: "defensive" | "cautious" | "neutral" | "opportunistic";
+};
+
 export type PortfolioMarketContext = {
   macroRegime: string | null;
   macroAsOf: string | null;
   liquidityRegime: string | null;
+  yieldCurveStatus?: string | null;
+  yieldCurveInverted?: boolean;
+  curveSlope10y2yBps?: number | null;
+  curveSlope10y3mBps?: number | null;
+  curveInversionDays?: number | null;
+  yieldCurveHeadlineZh?: string | null;
+  yieldCurveWhatItMeansZh?: string | null;
+  yieldCurvePortfolioImpactZh?: string | null;
+  yieldCurveValuationImpactZh?: string | null;
+  activeMacroSignals?: PortfolioMacroSignalItem[];
+  macroStressTests?: StressTestResult[];
 };
 
 export const PORTFOLIO_CACHE_SCHEMA_VERSION = "portfolio-cache.v1" as const;
@@ -274,6 +298,7 @@ export type PortfolioAiDiagnosis = {
   concentrationFindings: string[];
   optionAndMarginReview: string;
   valuationAlignmentNotes: string;
+  macroRegimeAlignmentNotes?: string;
   suggestedActions: PortfolioDiagnosisAction[];
 };
 

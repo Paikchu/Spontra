@@ -1,4 +1,5 @@
 import {
+  adaptUserAgentStateForLegacyClient,
   getUserAgentStub,
   registerUserAgentSubscriber,
   type RebalanceActionInput,
@@ -37,6 +38,10 @@ const VALID_GUARDRAIL_KINDS = new Set([
   "max_option_notional_pct",
   "price_below",
   "price_above",
+  "macro_curve_10y_2y_below",
+  "macro_curve_10y_3m_below",
+  "macro_hy_oas_above",
+  "macro_real_10y_above",
 ]);
 
 const VALID_REBALANCE_ACTIONS = new Set([
@@ -216,13 +221,17 @@ async function handleAgentRoute(input: {
   if (input.ctx) input.ctx.waitUntil(registerPromise);
   else await registerPromise;
 
+  const clientCaps = (input.request.headers.get("x-spontra-agent-capabilities") ?? "").toLowerCase();
+  const supportsMacroSignalCard = clientCaps.includes("macro_signal");
+
   try {
     if (input.isAgentState) {
       const afterSeqRaw = Number(input.url.searchParams.get("afterSeq") ?? "0");
       const limitRaw = Number(input.url.searchParams.get("limit") ?? "60");
       const afterSeq = Number.isFinite(afterSeqRaw) && afterSeqRaw > 0 ? Math.floor(afterSeqRaw) : 0;
       const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(100, Math.floor(limitRaw)) : 60;
-      return json(await stub.readState(caller, { afterSeq, limit }));
+      const state = await stub.readState(caller, { afterSeq, limit });
+      return json(supportsMacroSignalCard ? state : adaptUserAgentStateForLegacyClient(state));
     }
 
     if (input.isAgentMessages) {
@@ -254,7 +263,7 @@ async function handleAgentRoute(input: {
       const doReq = new Request("https://user-agent.internal/messages", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ caller, clientMessageId, text, attachments }),
+        body: JSON.stringify({ caller, clientMessageId, text, attachments, supportsMacroSignalCard }),
       });
       return stub.fetch(doReq);
     }

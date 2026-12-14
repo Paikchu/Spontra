@@ -15,6 +15,12 @@ export const macroHarnessConfigSchema = z.object({
     netLiquidity4wChangeBnThreshold: z.number().min(20).max(500),
     sofrIorbSpreadBpsThreshold: z.number().min(2).max(50),
     vixTermRatioThreshold: z.number().min(0.95).max(1.5),
+    curve10y2yInversionBpsThreshold: z.number().min(-100).max(50),
+    curve10y3mInversionBpsThreshold: z.number().min(-100).max(50),
+    curveDeepInversionBpsThreshold: z.number().min(-200).max(0),
+    sahmRuleThresholdPp: z.number().min(0.2).max(1.5),
+    realRate10yThresholdPct: z.number().min(1.0).max(5.0),
+    corePceAlertPct: z.number().min(2.0).max(6.0),
   }),
   materialityGate: z.object({
     enabled: z.boolean(),
@@ -22,7 +28,9 @@ export const macroHarnessConfigSchema = z.object({
     impliedErpBps: z.number().min(10).max(200),
     hyOasBps: z.number().min(20).max(500),
     longRunNominalGrowthBps: z.number().min(10).max(200),
+    curveSlopeBps: z.number().min(10).max(150),
     invalidateOnRegimeFlip: z.boolean(),
+    invalidateOnCurveInversionFlip: z.boolean(),
     invalidateClaimIds: z.array(z.string().min(1)).max(20),
   }),
   providers: z.object({

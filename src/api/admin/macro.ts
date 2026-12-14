@@ -7,13 +7,18 @@ import {
   macroSeriesToggleRequestSchema,
   macroSyncRequestSchema,
   macroTriggerResearchRequestSchema,
+  readMacroAdminSeriesPoints,
   readMacroAdminStatus,
   readMacroHarnessConfig,
   saveMacroHarnessConfig,
   setMacroSeriesEnabled,
   syncMacroTelemetry,
   triggerMacroResearchRun,
+  type MacroSeriesPointsRange,
 } from "../../agents/market/macro/index.ts";
+
+const VALID_SERIES_RANGES = new Set<MacroSeriesPointsRange>(["1m", "3m", "1y", "3y"]);
+import { dispatchMacroSignalEvents } from "../../agents/user/chat/index.ts";
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -41,6 +46,14 @@ export async function handleMacroAdminRequest(request: Request, env: AnalysisEnv
       return json(await readMacroAdminStatus({ DB: db, SEC_FILINGS: env.SEC_FILINGS }));
     }
 
+    if (request.method === "GET" && path === "/admin/macro/series-points") {
+      const rawRange = url.searchParams.get("range");
+      if (rawRange && !VALID_SERIES_RANGES.has(rawRange as MacroSeriesPointsRange)) {
+        return json({ error: "Invalid range; expected 1m, 3m, 1y, or 3y" }, 400);
+      }
+      return json(await readMacroAdminSeriesPoints({ DB: db }, (rawRange as MacroSeriesPointsRange | null) ?? "1y"));
+    }
+
     if (request.method === "POST" && path === "/admin/macro/sync") {
       const raw = await readJsonBody(request);
       const parsed = macroSyncRequestSchema.safeParse(raw);
@@ -48,6 +61,13 @@ export async function handleMacroAdminRequest(request: Request, env: AnalysisEnv
         return json({ error: "Invalid sync payload", issues: parsed.error.issues }, 400);
       }
       const outcome = await syncMacroTelemetry(env, "manual", new Date(), parsed.data);
+      const userAgentFanout = await dispatchMacroSignalEvents(env, {
+        snapshotId: outcome.snapshot.snapshotId,
+        asOf: outcome.snapshot.asOf,
+        signals: outcome.notableSignals,
+        yieldCurveAnalysis: outcome.yieldCurveAnalysis,
+        valuationPack: outcome.snapshot.valuationPack,
+      }).catch(() => ({ dispatched: 0, triggered: 0 }));
       return json({
         ok: true,
         runId: outcome.runId,
@@ -57,6 +77,10 @@ export async function handleMacroAdminRequest(request: Request, env: AnalysisEnv
         seriesSynced: outcome.seriesSynced,
         pointsUpserted: outcome.pointsUpserted,
         anomalies: outcome.anomalies,
+        signals: outcome.signals,
+        notableSignals: outcome.notableSignals,
+        yieldCurveAnalysis: outcome.yieldCurveAnalysis,
+        userAgentFanout,
         scheduledReportId: outcome.scheduledReportId,
         valuationPack: outcome.snapshot.valuationPack,
       });
@@ -76,10 +100,12 @@ export async function handleMacroAdminRequest(request: Request, env: AnalysisEnv
       const raw = await readJsonBody(request);
       const patch = macroHarnessPatchSchema.safeParse(raw);
       if (!patch.success) {
-        return json({ error: "Invalid harness config patch", issues: patch.error.issues }, 400);
+        const first = patch.error.issues[0];
+        const detail = first ? `: ${first.path.join(".") || "config"} (${first.message})` : "";
+        return json({ error: `Invalid harness config patch${detail}`, issues: patch.error.issues }, 400);
       }
       const current = await readMacroHarnessConfig(db);
-      const merged = macroHarnessConfigSchema.parse({
+      const merged = macroHarnessConfigSchema.safeParse({
         ...current,
         ...patch.data,
         anomalyTrigger: { ...current.anomalyTrigger, ...(patch.data.anomalyTrigger ?? {}) },
@@ -88,7 +114,12 @@ export async function handleMacroAdminRequest(request: Request, env: AnalysisEnv
         webResearch: { ...current.webResearch, ...(patch.data.webResearch ?? {}) },
         valuationOverrides: { ...current.valuationOverrides, ...(patch.data.valuationOverrides ?? {}) },
       });
-      const saved = await saveMacroHarnessConfig(db, merged, "admin");
+      if (!merged.success) {
+        const first = merged.error.issues[0];
+        const detail = first ? `: ${first.path.join(".") || "config"} (${first.message})` : "";
+        return json({ error: `Invalid harness config${detail}`, issues: merged.error.issues }, 400);
+      }
+      const saved = await saveMacroHarnessConfig(db, merged.data, "admin");
       return json({ ok: true, config: saved });
     }
 

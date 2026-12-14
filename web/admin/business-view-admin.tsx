@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
+import type { MacroStageResponse } from "@/src/agents/market/macro/stage/contract";
 import { SidebarInset, SidebarProvider } from "@/web/shared/ui/sidebar";
 import { Tabs, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
 import type { AiModelsTab } from "./ai-models";
@@ -8,8 +9,8 @@ import { AdminPageLoading } from "./admin-loading";
 import { AdminDisclosure, CompanyEmptyPicker } from "./admin-disclosure";
 import { AdminInbox, useInbox } from "./admin-messages";
 import { addressTicker } from "./address-ticker";
+import { usePublicFeedCache } from "./public-feed-cache";
 
-const AppMacro = lazy(() => import("./macro-stage").then(m => ({ default: m.AppMacro })));
 const MacroAdmin = lazy(() => import("./macro-admin").then(m => ({ default: m.MacroAdmin })));
 const AppIndustry = lazy(() => import("./industry-stage").then(m => ({ default: m.AppIndustry })));
 const IndustryAdmin = lazy(() => import("./industry-admin").then(m => ({ default: m.IndustryAdmin })));
@@ -123,6 +124,8 @@ export function BusinessViewAdmin() {
   });
   const { section, ticker, search } = address, page = PAGES[section];
   const { inbox, read } = useInbox(true);
+  const macroStageFeed = usePublicFeedCache<MacroStageResponse>("/api/business/v1/macro/stage?lang=zh-CN", stageRefresh);
+  const liveMacroStage = macroStageFeed?.data ?? null;
   useEffect(() => {
     const loadAddress = () => {
       const next = fromLocation();
@@ -182,10 +185,10 @@ export function BusinessViewAdmin() {
   }
   let content: ReactNode = null;
   if (page.global || ticker) {
-    content = section === "macro" ? <AppMacro refreshKey={stageRefresh}><MacroAdmin {...auth} onMutated={bumpStage}/></AppMacro>
+    content = section === "macro" ? <MacroAdmin {...auth} onMutated={bumpStage}/>
       : section === "industry" ? <AppIndustry refreshKey={stageRefresh}><IndustryAdmin {...auth} onMutated={bumpStage}/></AppIndustry>
       : section === "portfolio" ? <PortfolioAdmin {...auth} onOpenCompany={symbol => go("valuation", symbol)}/>
-      : section === "valuation" ? <AppValuation ticker={ticker} refreshKey={stageRefresh} {...auth} onOpenMacro={() => go("macro")}>
+      : section === "valuation" ? <AppValuation ticker={ticker} refreshKey={stageRefresh} liveMacro={liveMacroStage} {...auth} onOpenMacro={() => go("macro")}>
         <div className="flex flex-col gap-6">
           <ValuationInputs ticker={ticker} {...auth} onMutated={bumpStage}/>
           <AiKindPanel ticker={ticker} kind="valuation" {...auth} onMutated={bumpStage}/>

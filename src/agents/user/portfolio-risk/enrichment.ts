@@ -1,7 +1,10 @@
 import { readYahooChart, yahooChartUrl } from "../../../foundation/financials/market/yahoo.ts";
 import { readEventsResponse } from "../../company/earnings/reader.ts";
 import { readValuationResponse } from "../../company/valuation/index.ts";
-import { readLatestMacroSnapshotRecord } from "../../market/macro/index.ts";
+import {
+  hydrateMacroSignalsFromSnapshot,
+  readLatestMacroSnapshotRecord,
+} from "../../market/macro/index.ts";
 import type { PortfolioMarketContext, PortfolioResearchLink } from "./contract.ts";
 import { normalizeSymbolTicker, type TickerEnrichment } from "./engine.ts";
 
@@ -93,10 +96,60 @@ export async function readPortfolioMarketContext(db: D1Database | undefined): Pr
     };
   }
   const macro = await readLatestMacroSnapshotRecord(db).catch(() => null);
+  if (!macro) {
+    return {
+      macroRegime: null,
+      macroAsOf: null,
+      liquidityRegime: null,
+    };
+  }
+  const hydrated = hydrateMacroSignalsFromSnapshot({
+    asOf: macro.asOf,
+    summary: macro.summary,
+    valuationPack: macro.valuationPack,
+  });
+  const curve = hydrated.yieldCurveAnalysis;
+  const slope10y2y =
+    macro.valuationPack.discountAnchors.curveSlope10y2yBps
+    ?? curve?.spreads.find((s) => s.pair === "10Y-2Y")?.spreadBps
+    ?? null;
+  const slope10y3m =
+    macro.valuationPack.discountAnchors.curveSlope10y3mBps
+    ?? curve?.spreads.find((s) => s.pair === "10Y-3M")?.spreadBps
+    ?? null;
+  const isInverted = curve?.isInverted
+    ?? ((slope10y2y !== null && slope10y2y < 0) || (slope10y3m !== null && slope10y3m < 0));
+  const rawSignals = hydrated.signals;
+  const activeMacroSignals = rawSignals
+    .filter((s) => s.active || s.severity !== "normal")
+    .slice(0, 6)
+    .map((s) => ({
+      signalId: s.signalId,
+      category: s.category,
+      severity: s.severity,
+      transition: s.transition,
+      titleZh: s.titleZh,
+      summaryZh: s.summaryZh,
+      whatItMeansZh: s.whatItMeansZh,
+      portfolioImpactZh: s.portfolioImpactZh,
+      valuationImpactZh: s.valuationImpactZh,
+      portfolioStance: s.portfolioStance,
+    }));
+
   return {
-    macroRegime: macro?.regime ?? null,
-    macroAsOf: macro?.asOf ?? null,
-    liquidityRegime: macro?.summary.liquidityRegime ?? null,
+    macroRegime: macro.regime,
+    macroAsOf: macro.asOf,
+    liquidityRegime: macro.summary.liquidityRegime ?? null,
+    yieldCurveStatus: curve?.status ?? null,
+    yieldCurveInverted: isInverted,
+    curveSlope10y2yBps: slope10y2y,
+    curveSlope10y3mBps: slope10y3m,
+    curveInversionDays: curve?.inversionDurationDays ?? null,
+    yieldCurveHeadlineZh: curve?.headlineZh ?? null,
+    yieldCurveWhatItMeansZh: curve?.whatItMeansZh ?? null,
+    yieldCurvePortfolioImpactZh: curve?.portfolioImpactZh ?? null,
+    yieldCurveValuationImpactZh: curve?.valuationImpactZh ?? null,
+    ...(activeMacroSignals.length ? { activeMacroSignals } : {}),
   };
 }
 

@@ -15,7 +15,7 @@ import {
   type PortfolioMarketContext,
   type PortfolioPartialFailure,
 } from "./contract.ts";
-import { normalizePersonalPortfolio } from "./engine.ts";
+import { computePortfolioMacroStressTests, normalizePersonalPortfolio } from "./engine.ts";
 import { loadPortfolioTickerEnrichments, readPortfolioMarketContext, resolveFxRatesToBase } from "./enrichment.ts";
 import {
   listPortfolioDiagnosisHistory,
@@ -307,6 +307,18 @@ function assembleDashboard(input: {
     };
   }
 
+  const enrichedMarketContext: PortfolioMarketContext = input.payload.snapshot
+    ? {
+      ...input.marketContext,
+      macroStressTests: computePortfolioMacroStressTests({
+        positions: input.payload.snapshot.positions,
+        exposure: input.payload.snapshot.exposure,
+        margin: input.payload.snapshot.margin,
+        marketContext: input.marketContext,
+      }),
+    }
+    : input.marketContext;
+
   return {
     schemaVersion: "user-portfolio-dashboard.v1",
     configured: true,
@@ -322,7 +334,7 @@ function assembleDashboard(input: {
     transactionsTotalCount: input.payload.transactionsTotalCount,
     diagnosis: input.diagnosis,
     diagnosisHistory: input.diagnosisHistory,
-    marketContext: input.marketContext,
+    marketContext: enrichedMarketContext,
     cache: input.cache,
   };
 }

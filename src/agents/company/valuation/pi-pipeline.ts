@@ -172,7 +172,8 @@ Company: \`${options.ticker}\` · Research Model: Single-Agent Pure Pi + Codemod
 
 ## 1. Read-Only Inputs (\`/workspace/in/\`)
 - \`/workspace/in/valuation-input.json\`: validated trailing financial facts, historical distributions, diagnostics, RPO schedule, management targets, businessGuideSummary, memoryItems, postmortem, documents, transcripts.
-- \`/workspace/in/market.json\`: reference quote, risk-free rate, beta, macro valuation pack, equity risk premium, peer multiples, EV/EBITDA multiple history.
+- \`/workspace/in/market.json\`: reference quote, risk-free rate, beta, macro valuation pack (including yieldCurveAnalysis, activeSignals, curve slopes, ERP, credit spreads, and macro stress shocks), equity risk premium, peer multiples, EV/EBITDA multiple history.
+  - **Macro & Yield Curve Discipline**: If \`macroPack.discountAnchors.yieldCurveAnalysis.isInverted\` is true (or \`status === "bull_steepening_uninvert"\`) or \`macroPack.activeSignals\` contains \`alert\`/\`critical\` signals, explicitly evaluate the impact on this company's WACC/ERP, debt refinancing wall, cyclical revenue/margin resilience, and terminal growth inside \`financialResilience\`, \`valuationSafety\`, \`redteam.json\`, and \`composed.json\`.
 - \`/workspace/in/evidence.json\`: pre-registered evidence passages keyed by \`evidenceId\` (\`e...\`).
 ${options.hasPriorRequest ? "- `/workspace/in/prior-request.json`: baseline calculator request from company history.\n" : ""}${
     options.isSnapshot

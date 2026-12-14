@@ -7,7 +7,9 @@ import {
   type MacroRegime,
   type MacroSeriesRow,
 } from "../contract.ts";
-import type { MacroFrozenLedger } from "../snapshot.ts";
+import { evaluateMacroSignalMonitors } from "../monitors.ts";
+import { hydrateMacroValuationPack, type MacroFrozenLedger } from "../snapshot.ts";
+import { defaultMacroHarnessConfig } from "../store.ts";
 import type {
   MacroChartSeriesData,
   MacroStageBlock,
@@ -64,6 +66,8 @@ function buildKeyMetrics(rows: MacroSeriesRow[], lang: "zh" | "en", ledger: Macr
   const stances = pillarStanceMap(ledger);
   const featured = [
     "macro_us_ust_10y",
+    "macro_us_curve_10y_2y",
+    "macro_us_curve_10y_3m",
     "macro_us_implied_erp",
     "macro_us_hy_oas",
     "macro_us_tips_10y_real",
@@ -108,7 +112,7 @@ export function compileMacroStage(params: {
         .filter(d => d <= todayIso)
         .sort()
         .at(-1) ?? todayIso);
-  const safeValuationPack = ledger.valuationPack.asOf <= todayIso
+  const baseValuationPack = ledger.valuationPack.asOf <= todayIso
     ? ledger.valuationPack
     : { ...ledger.valuationPack, asOf: safeAsOf };
   const rowById = new Map(ledger.series.map(s => [s.seriesId, s]));
@@ -116,11 +120,57 @@ export function compileMacroStage(params: {
   const claimsById = new Map((params.draft?.claims ?? []).map(c => [c.id, c]));
   const sourceUrlById = new Map((params.draft?.sources ?? []).map(s => [s.id, s.uri]));
 
+  let resolvedYieldCurveAnalysis = ledger.summary.yieldCurveAnalysis
+    ?? baseValuationPack.discountAnchors.yieldCurveAnalysis
+    ?? null;
+  let resolvedSignals = ledger.summary.signals ?? [];
+
+  if (!resolvedYieldCurveAnalysis || !resolvedSignals.length) {
+    const pointsMap = new Map(Object.entries(ledger.recentPoints ?? {}));
+    const fallbackEval = evaluateMacroSignalMonitors({
+      asOf: safeAsOf,
+      rows: ledger.series,
+      byId: rowById,
+      pointsBySeriesId: pointsMap,
+      harness: defaultMacroHarnessConfig(),
+    });
+    if (!resolvedYieldCurveAnalysis) resolvedYieldCurveAnalysis = fallbackEval.yieldCurveAnalysis;
+    if (!resolvedSignals.length) resolvedSignals = fallbackEval.signals;
+  }
+
+  const safeValuationPack = hydrateMacroValuationPack({
+    pack: baseValuationPack,
+    summary: {
+      ...ledger.summary,
+      yieldCurveAnalysis: resolvedYieldCurveAnalysis,
+      signals: resolvedSignals,
+    },
+    asOf: safeAsOf,
+  });
+
   const compiledTabs = spec.tabs.map(tab => {
     const blocks: MacroStageBlock[] = [];
     for (const block of tab.blocks) {
       const title = lang === "zh" ? block.titleZh : block.titleEn;
-      if (block.type === "valuation_anchors") {
+      if (block.type === "macro_signals") {
+        let filtered = resolvedSignals;
+        if (block.categories?.length) {
+          const allowed = new Set(block.categories);
+          filtered = filtered.filter(s => allowed.has(s.category));
+        }
+        if (block.activeOnly) {
+          filtered = filtered.filter(s => s.active || s.severity !== "normal");
+        }
+        if (filtered.length) {
+          blocks.push({
+            type: "macro_signals",
+            id: block.id,
+            title,
+            subtitle: lang === "zh" ? block.subtitleZh : block.subtitleEn,
+            signals: filtered,
+          });
+        }
+      } else if (block.type === "valuation_anchors") {
         blocks.push({
           type: "valuation_anchors",
           id: block.id,
@@ -141,6 +191,9 @@ export function compileMacroStage(params: {
           })),
           slope10y2yBps: safeValuationPack.discountAnchors.curveSlope10y2yBps,
           slope10y3mBps: safeValuationPack.discountAnchors.curveSlope10y3mBps,
+          slope30y2yBps: safeValuationPack.discountAnchors.curveSlope30y2yBps ?? null,
+          slope2y3mBps: safeValuationPack.discountAnchors.curveSlope2y3mBps ?? null,
+          yieldCurveAnalysis: resolvedYieldCurveAnalysis,
           note: lang === "zh" ? block.noteZh : block.noteEn,
         });
       } else if (block.type === "chart") {
@@ -202,11 +255,11 @@ export function compileMacroStage(params: {
           id: block.id,
           title,
           scenarios: [
-            ledger.valuationPack.scenarioBridge.upside,
-            ledger.valuationPack.scenarioBridge.base,
-            ledger.valuationPack.scenarioBridge.downside,
+            safeValuationPack.scenarioBridge.upside,
+            safeValuationPack.scenarioBridge.base,
+            safeValuationPack.scenarioBridge.downside,
           ],
-          stressShocks: ledger.valuationPack.stressShocks,
+          stressShocks: safeValuationPack.stressShocks,
         });
       } else if (block.type === "transmission_map") {
         blocks.push({
@@ -265,6 +318,19 @@ export function compileMacroStage(params: {
     };
   });
 
+  const hasSignalsBlock = compiledTabs.some(tab => tab.blocks.some(b => b.type === "macro_signals"));
+  if (!hasSignalsBlock && resolvedSignals.length > 0 && compiledTabs[0]) {
+    compiledTabs[0].blocks.unshift({
+      type: "macro_signals",
+      id: "signals_radar_auto",
+      title: lang === "zh" ? "多宏观风险雷达与异动监测" : "Multi-Macro Signal & Risk Radar",
+      subtitle: lang === "zh"
+        ? "自动监测美债收益率倒挂、信用利差、实际利率、美元流动性、通胀与就业拐点"
+        : "Live monitors across yield curve inversion, credit spreads, real rates, USD liquidity, inflation & labor",
+      signals: resolvedSignals,
+    });
+  }
+
   const regimeLabel = lang === "zh"
     ? REGIME_LABELS[ledger.summary.regime].zh
     : REGIME_LABELS[ledger.summary.regime].en;
@@ -302,6 +368,8 @@ export function compileMacroStage(params: {
     snapshotId: ledger.snapshotId,
     materialAnchorHash: ledger.materialAnchorHash,
     valuationPack: safeValuationPack,
+    yieldCurveAnalysis: resolvedYieldCurveAnalysis,
+    signals: resolvedSignals,
     keyMetrics: buildKeyMetrics(ledger.series, lang, ledger),
     tabs: compiledTabs,
     claims: (params.draft?.claims ?? []).map(c => ({

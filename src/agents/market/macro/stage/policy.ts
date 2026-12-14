@@ -72,6 +72,14 @@ export function defaultMacroStageSpec(snapshotId: string): MacroStageSpec {
         subtitleEn: "Valuation anchors & Treasury curve",
         blocks: [
           {
+            type: "macro_signals",
+            id: "signals_radar",
+            titleZh: "多宏观风险雷达与异动监测",
+            titleEn: "Multi-Macro Signal & Risk Radar",
+            subtitleZh: "自动监测美债收益率倒挂、信用利差、实际利率、美元流动性、通胀与就业拐点，并拆解对仓位与公司估值的影响",
+            subtitleEn: "Live monitors across yield curve inversion, credit spreads, real rates, USD liquidity, inflation & labor inflection",
+          },
+          {
             type: "valuation_anchors",
             id: "anchors_core",
             titleZh: "直接供给公司估值的宏观锚",
@@ -84,8 +92,8 @@ export function defaultMacroStageSpec(snapshotId: string): MacroStageSpec {
             id: "curve_par",
             titleZh: "美债收益率曲线结构 (3M–30Y)",
             titleEn: "US Treasury Par Curve (3M–30Y)",
-            noteZh: "10Y 作为名义无风险利率锚，10Y-2Y 与 10Y-3M 刻画货币政策限制性程度",
-            noteEn: "10Y anchors risk-free rate while curve slopes track policy restrictiveness",
+            noteZh: "10Y 作为名义无风险利率锚，10Y-2Y、10Y-3M 与 30Y-2Y 实时刻画曲线倒挂与货币政策限制性程度",
+            noteEn: "10Y anchors risk-free rate while 10Y-2Y, 10Y-3M & 30Y-2Y track inversion and policy restrictiveness",
           },
           {
             type: "macro_matrix",
@@ -102,6 +110,14 @@ export function defaultMacroStageSpec(snapshotId: string): MacroStageSpec {
         subtitleZh: "实际利率、盈亏平衡与信用利差",
         subtitleEn: "Real yields, breakevens & credit spreads",
         blocks: [
+          {
+            type: "chart",
+            id: "chart_curve_slopes",
+            titleZh: "美债期限利差与倒挂轨迹 (10Y-2Y / 10Y-3M / 30Y-2Y, bps)",
+            titleEn: "Treasury Curve Spreads & Inversion History (bps)",
+            chartKind: "line",
+            seriesIds: ["macro_us_curve_10y_2y", "macro_us_curve_10y_3m", "macro_us_curve_30y_2y"],
+          },
           {
             type: "chart",
             id: "chart_rates_real",
@@ -210,6 +226,17 @@ export function defaultMacroStageSpec(snapshotId: string): MacroStageSpec {
             titleZh: "宏观到估值参数传导链",
             titleEn: "Macro-to-Valuation Transmission",
             links: [
+              {
+                macroDriverZh: "国债收益率曲线倒挂 (10Y-2Y / 10Y-3M < 0)",
+                macroDriverEn: "Yield Curve Inversion (10Y-2Y / 10Y-3M < 0)",
+                transmissionChannelZh: "银行净息差压缩与信贷标准收紧，滞后 6–18 个月传导至盈利周期并抬升风险溢价",
+                transmissionChannelEn: "Bank NIM compression & tighter lending standards raise ERP and weigh on cyclical earnings",
+                valuationParameterZh: "erp / costOfDebt / cyclicalMargin & portfolioBeta",
+                valuationParameterEn: "erp / costOfDebt / cyclicalMargin & portfolioBeta",
+                direction: "tightening",
+                magnitudeNoteZh: "触发 ERP 晚周期上调与倒挂衰退压力情景，需下调组合高贝塔杠杆并审视再融资墙",
+                magnitudeNoteEn: "Adds late-cycle ERP buffer & inversion recession shock; trims high-beta leverage",
+              },
               {
                 macroDriverZh: "10Y 名义美债与实际利率",
                 macroDriverEn: "10Y Treasury & Real Yield",

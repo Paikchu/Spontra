@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MACRO_PILLARS } from "../contract.ts";
+import { MACRO_PILLARS, MACRO_SIGNAL_CATEGORIES } from "../contract.ts";
 
 const chartBlockSchema = z.object({
   type: z.literal("chart"),
@@ -11,6 +11,16 @@ const chartBlockSchema = z.object({
 });
 
 const stageBlockSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("macro_signals"),
+    id: z.string().min(1),
+    titleZh: z.string().min(1),
+    titleEn: z.string().min(1),
+    subtitleZh: z.string().optional(),
+    subtitleEn: z.string().optional(),
+    categories: z.array(z.enum(MACRO_SIGNAL_CATEGORIES)).optional(),
+    activeOnly: z.boolean().optional(),
+  }),
   z.object({
     type: z.literal("valuation_anchors"),
     id: z.string().min(1),

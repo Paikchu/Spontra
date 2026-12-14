@@ -32,7 +32,14 @@ import {
 import { aiUsageFromMetrics, recordAiUsage } from "../../../ai/runs/usage.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
+import { readValuationResponse } from "../../company/valuation/reader.ts";
 import {
+  hydrateMacroSignalsFromSnapshot,
+  hydrateMacroValuationPack,
+  readLatestMacroSnapshotRecord,
+} from "../../market/macro/index.ts";
+import {
+  normalizeSymbolTicker,
   readPortfolioDashboard,
   type PortfolioDashboardResponse,
 } from "../portfolio-risk/index.ts";
@@ -59,7 +66,16 @@ import {
 } from "./contract.ts";
 import { evaluateFinancialDomainGuard, GUARD_BLOCKED_REFUSAL } from "./guard.ts";
 import {
+  adaptUserAgentSseEventForLegacyClient,
+  buildMacroSignalDedupKeys,
+  buildPersonalizedMacroSignalDelivery,
+  formatCompactMacroSystemContext,
+  selectPendingMacroSignalsForSync,
+} from "./macro-impact.ts";
+import {
+  evaluateMacroGuardrails,
   evaluateRiskGuardrails,
+  isMacroGuardrailKind,
   normalizeGuardrailInput,
   simulatePortfolioRebalance,
 } from "./simulator.ts";
@@ -167,6 +183,7 @@ type PiAssistantLike = {
 
 const GUARDRAIL_COOLDOWN_MS = 6 * 60 * 60_000;
 const PROACTIVE_REPORT_COOLDOWN_MS = 12 * 60 * 60_000;
+const MACRO_SIGNAL_PERSIST_COOLDOWN_MS = 72 * 60 * 60_000;
 const SSE_HEADERS = {
   "content-type": "text/event-stream; charset=utf-8",
   "cache-control": "private, no-store, no-transform",
@@ -567,6 +584,16 @@ export class UserAgent extends Agent<Env> {
     return true;
   }
 
+  private hasCooldownRecord(eventKey: string): boolean {
+    const row = this.db()
+      .exec<{ event_key: string }>(
+        "SELECT event_key FROM user_event_cooldowns WHERE event_key = ?",
+        eventKey,
+      )
+      .toArray()[0];
+    return Boolean(row);
+  }
+
   private isOnCooldown(eventKey: string, cooldownMs: number, nowMs = Date.now()): boolean {
     const row = this.db()
       .exec<{ last_fired_at: string }>(
@@ -605,12 +632,16 @@ export class UserAgent extends Agent<Env> {
     }
   }
 
-  private buildSystemPrompt(): string {
+  private async buildSystemPrompt(): Promise<string> {
     const meta = this.readMeta();
     const watchlist = parseJsonSafe<string[]>(meta?.watchlist_json, []);
     const hasPortfolio = Boolean(meta?.has_portfolio_access);
     const guardrails = this.listGuardrails().filter((g) => g.enabled);
     const nowDate = new Date().toISOString().slice(0, 10);
+    const macroSnap = this.analysisEnv.DB
+      ? await readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null)
+      : null;
+    const macroContextBlock = formatCompactMacroSystemContext(macroSnap?.summary, macroSnap?.valuationPack);
 
     const guardrailBlock = guardrails.length
       ? guardrails
@@ -633,15 +664,18 @@ export class UserAgent extends Agent<Env> {
 - 把一条完整答复自然拆分为 **2–4 条简短气泡**，在气泡边界使用 \`[[BUBBLE]]\` 分隔（例如：先给核心结论气泡，再给关键数据与逻辑气泡，最后给可执行观察点或下一步选项气泡）。
 - 重要数字、标的与关键结论使用 **加粗** 强调；绝不编造未从工具返回的持仓数量、价格或财报数据。
 
-## 三、主动仓位控制与工具原则（纯只读券商）
+## 三、主动仓位控制、宏观联动与工具原则（纯只读券商）
 - 严禁宣称替用户自动实盘下单；所有仓位控制均通过「目标权重/价位区间建议 + 个人风控红线 + 调仓前后敞口/压测推演」完成。
+- 涉及国债收益率曲线倒挂、利率/信用利差/流动性/通胀/萨姆规则等宏观问题时，先调用 \`read_macro_monitor\` 获取实时硬数据账本与多宏观风险信号，并按「① 信号说明了什么 ② 对当前仓位与杠杆的影响 ③ 对持仓/关注公司估值（WACC/ERP/盈利周期）的影响」三个维度清晰拆解，必要时附带 \`MacroSignalCard\` 或 \`attach_report_card(kind="macro_stage")\`。
 - 涉及用户持仓、保证金、期权风险或调仓建议时，先调用 \`get_portfolio_snapshot\` 核对最新实盘快照。
 - 涉及减/加仓、平仓或目标权重调整时，主动调用 \`simulate_position_change\` 生成调仓前后对比交互卡片。
-- 当用户同意或你建议新增/修改风控红线时，调用 \`manage_risk_guardrails\`（建议用 \`propose\` 生成确认卡，明确指令用 \`apply\` 直接生效）。
+- 当用户同意或你建议新增/修改仓位或宏观风控红线（含 10Y-2Y / 10Y-3M 倒挂、HY OAS、10Y 实际利率）时，调用 \`manage_risk_guardrails\`（建议用 \`propose\` 生成确认卡，明确指令用 \`apply\` 直接生效）。
 - 涉及个股基本面/估值/财报时，优先用 \`read_company_research\` 查站内深度数据，并用 \`attach_report_card\` 挂载直达报告卡片；需要最新市场动态/新闻/外部信息时，使用 DeepSeek 官方 \`web_search\` / \`web_fetch\`。
-- 需要复杂定量测算（期权盈亏曲面、相关性矩阵、多情景敏感度）时，可按需调用 \`run_quant_sandbox\` 在 Python 3.12 容器中精确计算。
 
-## 四、当前用户上下文
+## 四、当前实时宏观监控态势
+${macroContextBlock}
+
+## 五、当前用户上下文
 - 持仓通道权限：${hasPortfolio ? "已开通 SnapTrade 只读持仓" : "未绑定券商（纯投研与自选股模式）"}
 - 自选标的：${watchlist.length ? watchlist.join(", ") : "暂无"}
 - 已启用风控红线：
@@ -1064,10 +1098,112 @@ ${guardrailBlock}`;
         case "rebalance_request":
           return `[用户附加动作：请调用 simulate_position_change 进行调仓前后风控推演${a.ticker ? `（涉及 ${a.ticker}）` : ""}]`;
         case "guardrail_review":
-          return "[用户附加动作：请检查并建议个人风控红线，必要时用 manage_risk_guardrails 发出确认卡]";
+          return "[用户附加动作：请检查并建议个人仓位及宏观风控红线，必要时用 manage_risk_guardrails 发出确认卡]";
+        case "macro_monitor":
+          return "[用户附加动作：请先调用 read_macro_monitor(focus='all', emitCard=true) 核对最新美债收益率曲线倒挂与全部宏观监测信号，并结合持仓和覆盖公司估值说明影响]";
       }
     });
     return `${hints.join("\n")}\n\n${text || "请基于上述上下文给出核心建议。"}`;
+  }
+
+  private evaluateAndNotifyMacroGuardrails(
+    macroPack: NonNullable<Awaited<ReturnType<typeof readLatestMacroSnapshotRecord>>>["valuationPack"] | null,
+    nowIso: string,
+  ): { triggered: boolean; briefingId?: string; threadItemId?: string } {
+    if (!macroPack) return { triggered: false };
+    const guardrails = this.listGuardrails();
+    const evals = evaluateMacroGuardrails(macroPack, guardrails);
+    const newlyBreached: Array<{ rule: UserRiskGuardrail; detail: string }> = [];
+
+    for (const ev of evals) {
+      const rule = guardrails.find((g) => g.ruleId === ev.ruleId);
+      if (!rule) continue;
+      rule.lastState = ev.nextState;
+      rule.lastObservedValue = ev.observedValue;
+      if (ev.newlyBreached) {
+        rule.lastTriggeredAt = nowIso;
+        if (!this.isOnCooldown(`guardrail:${rule.ruleId}`, GUARDRAIL_COOLDOWN_MS)) {
+          newlyBreached.push({ rule, detail: ev.detail });
+          this.markCooldown(`guardrail:${rule.ruleId}`, "guardrail_breach", nowIso);
+        }
+      }
+      rule.updatedAt = nowIso;
+      this.upsertGuardrail(rule);
+    }
+
+    if (!newlyBreached.length) return { triggered: false };
+    const first = newlyBreached[0]!;
+    const lines = newlyBreached.map((b) => `- **${b.rule.label}**：${b.detail}`).join("\n");
+    const item = this.insertItem({
+      itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,
+      clientMessageId: null,
+      role: "assistant",
+      origin: "proactive_event",
+      status: "completed",
+      bubbles: [
+        {
+          bubbleId: `mg_${crypto.randomUUID().slice(0, 8)}`,
+          text: `**宏观风控红线已触发**\n${lines}\n\n你可以直接让我结合当前实盘仓位或自选股估值推演应对方案。`,
+        },
+      ],
+      cards: [],
+      toolSteps: [],
+      attachments: [],
+      createdAt: nowIso,
+    });
+    const briefing = this.insertBriefingIfNew({
+      eventKey: `macro-guardrail:${first.rule.ruleId}:${nowIso.slice(0, 10)}`,
+      category: "guardrail_breach",
+      severity: "high",
+      title: `宏观红线触发 · ${first.rule.label}`,
+      summary: newlyBreached.map((b) => b.detail).join("；").slice(0, 220),
+      ticker: null,
+      target: { kind: "thread_item", threadItemId: item.itemId },
+      threadItemId: item.itemId,
+      createdAt: nowIso,
+    });
+    return { triggered: true, briefingId: briefing?.briefingId, threadItemId: item.itemId };
+  }
+
+  private async syncActiveMacroSignalsIfNeeded(caller: UserAgentCallerContext): Promise<void> {
+    if (!this.analysisEnv.DB) return;
+    const macroSnap = await readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null);
+    if (!macroSnap) return;
+    const nowIso = new Date().toISOString();
+    const hydratedPack = hydrateMacroValuationPack({
+      pack: macroSnap.valuationPack,
+      summary: macroSnap.summary,
+      asOf: macroSnap.asOf,
+    });
+    this.evaluateAndNotifyMacroGuardrails(hydratedPack, nowIso);
+
+    const hydrated = hydrateMacroSignalsFromSnapshot({
+      asOf: macroSnap.asOf,
+      summary: macroSnap.summary,
+      valuationPack: hydratedPack,
+    });
+    const pending = selectPendingMacroSignalsForSync({
+      signals: hydrated.signals,
+      asOf: macroSnap.asOf,
+      isDelivered: (dedup) =>
+        this.hasCooldownRecord(dedup.asOfDeliveryKey)
+        || this.hasCooldownRecord(dedup.eventKey)
+        || this.isOnCooldown(dedup.eventKey, PROACTIVE_REPORT_COOLDOWN_MS),
+      isPersistOnCooldown: (dedup) =>
+        this.isOnCooldown(dedup.cooldownKey, MACRO_SIGNAL_PERSIST_COOLDOWN_MS),
+    });
+
+    for (const { signal, dedup } of pending) {
+      await this.ingestProactiveEvent(caller, {
+        kind: "macro_signal",
+        eventKey: dedup.eventKey,
+        snapshotId: macroSnap.snapshotId,
+        asOf: macroSnap.asOf,
+        signal,
+        yieldCurveAnalysis: hydrated.yieldCurveAnalysis,
+        valuationPack: hydratedPack,
+      }).catch(() => undefined);
+    }
   }
 
   // MARK: - Typed RPC Methods (called by Worker / profile-router / events)
@@ -1079,6 +1215,7 @@ ${guardrailBlock}`;
     this.syncMeta(caller);
     await this.userHashFor(caller.userId);
     await this.seedInitialStateIfNeeded(caller);
+    await this.syncActiveMacroSignalsIfNeeded(caller);
 
     const afterSeq = typeof options.afterSeq === "number" && options.afterSeq > 0 ? Math.floor(options.afterSeq) : 0;
     const limit = Math.min(100, Math.max(1, Math.floor(options.limit ?? 60)));
@@ -1161,7 +1298,17 @@ ${guardrailBlock}`;
     this.syncMeta(caller);
     const nowIso = new Date().toISOString();
     const rule = normalizeGuardrailInput(input, nowIso, input.ruleId);
-    if (caller.hasPortfolioAccess) {
+    if (isMacroGuardrailKind(rule.kind)) {
+      const macroSnap = this.analysisEnv.DB
+        ? await readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null)
+        : null;
+      const ev = evaluateMacroGuardrails(macroSnap?.valuationPack ?? null, [rule])[0];
+      if (ev) {
+        rule.lastState = ev.nextState;
+        rule.lastObservedValue = ev.observedValue;
+        if (ev.nextState === "breached") rule.lastTriggeredAt = nowIso;
+      }
+    } else if (caller.hasPortfolioAccess) {
       const dashboard = await readPortfolioDashboard(this.analysisEnv, {
         waitUntil: (p) => this.ctx.waitUntil(p),
       })
@@ -1201,7 +1348,7 @@ ${guardrailBlock}`;
     if (!dashboard.snapshot || dashboard.snapshot.positions.length === 0) {
       throw new Error("当前没有可供推演的持仓头寸。");
     }
-    return simulatePortfolioRebalance(dashboard.snapshot, actions);
+    return simulatePortfolioRebalance(dashboard.snapshot, actions, dashboard.marketContext);
   }
 
   async ingestProactiveEvent(
@@ -1358,6 +1505,123 @@ ${breachSummary}
       return { accepted: true, briefingId: briefing?.briefingId, threadItemId: item.itemId };
     }
 
+    if (event.kind === "macro_sync") {
+      if (this.hasCooldownRecord(event.eventKey)) {
+        return { accepted: false };
+      }
+      this.markCooldown(event.eventKey, "macro_sync", nowIso);
+      const gr = this.evaluateAndNotifyMacroGuardrails(event.valuationPack, nowIso);
+      return {
+        accepted: gr.triggered,
+        ...(gr.briefingId ? { briefingId: gr.briefingId } : {}),
+        ...(gr.threadItemId ? { threadItemId: gr.threadItemId } : {}),
+      };
+    }
+
+    if (event.kind === "macro_signal") {
+      const { signal } = event;
+      const dedup = buildMacroSignalDedupKeys(signal, event.asOf);
+      let resolvedPack = event.valuationPack
+        ? hydrateMacroValuationPack({ pack: event.valuationPack, asOf: event.asOf })
+        : null;
+      if (!resolvedPack && this.analysisEnv.DB) {
+        const latestSnap = await readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null);
+        if (latestSnap) {
+          resolvedPack = hydrateMacroValuationPack({
+            pack: latestSnap.valuationPack,
+            summary: latestSnap.summary,
+            asOf: latestSnap.asOf,
+          });
+        }
+      }
+
+      // Always evaluate user's personal macro guardrails even if the global signal card is deduplicated or on cooldown.
+      const grResult = this.evaluateAndNotifyMacroGuardrails(resolvedPack, nowIso);
+
+      if (
+        this.hasCooldownRecord(dedup.asOfDeliveryKey)
+        || this.hasCooldownRecord(event.eventKey)
+        || this.isOnCooldown(dedup.eventKey, PROACTIVE_REPORT_COOLDOWN_MS)
+      ) {
+        return {
+          accepted: grResult.triggered,
+          ...(grResult.briefingId ? { briefingId: grResult.briefingId } : {}),
+          ...(grResult.threadItemId ? { threadItemId: grResult.threadItemId } : {}),
+        };
+      }
+      if (!dedup.isFreshTransition && this.isOnCooldown(dedup.cooldownKey, MACRO_SIGNAL_PERSIST_COOLDOWN_MS)) {
+        return {
+          accepted: grResult.triggered,
+          ...(grResult.briefingId ? { briefingId: grResult.briefingId } : {}),
+          ...(grResult.threadItemId ? { threadItemId: grResult.threadItemId } : {}),
+        };
+      }
+
+      this.markCooldown(dedup.asOfDeliveryKey, "macro_signal", nowIso);
+      this.markCooldown(dedup.eventKey, "macro_signal", nowIso);
+      if (event.eventKey !== dedup.eventKey) {
+        this.markCooldown(event.eventKey, "macro_signal", nowIso);
+      }
+      this.markCooldown(dedup.cooldownKey, "macro_signal", nowIso);
+
+      const dashboard = caller.hasPortfolioAccess
+        ? await readPortfolioDashboard(this.analysisEnv, {
+            waitUntil: (p) => this.ctx.waitUntil(p),
+          })
+            .then((r) => r.dashboard)
+            .catch(() => null)
+        : null;
+
+      const candidateTickers = [
+        ...(dashboard?.snapshot?.exposure.underlyingExposures.map((u) => u.ticker) ?? []),
+        ...caller.watchlist,
+      ];
+      const uniqueTickers = [...new Set(candidateTickers.map((t) => normalizeSymbolTicker(t)).filter(Boolean))].slice(0, 4);
+      const companyValuations = this.analysisEnv.DB
+        ? await Promise.all(
+            uniqueTickers.map(async (ticker) => ({
+              ticker,
+              valuation: await readValuationResponse(this.analysisEnv.DB!, ticker).catch(() => null),
+            })),
+          )
+        : [];
+
+      const delivery = buildPersonalizedMacroSignalDelivery({
+        signal,
+        yieldCurveAnalysis: event.yieldCurveAnalysis ?? resolvedPack?.discountAnchors.yieldCurveAnalysis ?? null,
+        portfolioDashboard: dashboard,
+        companyValuations,
+        watchlist: caller.watchlist,
+      });
+
+      const threadItem = this.insertItem({
+        itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,
+        clientMessageId: null,
+        role: "assistant",
+        origin: "proactive_event",
+        status: "completed",
+        bubbles: delivery.bubbles,
+        cards: [delivery.card],
+        toolSteps: [],
+        attachments: [],
+        createdAt: nowIso,
+      });
+
+      const briefing = this.insertBriefingIfNew({
+        eventKey: dedup.eventKey,
+        category: "macro_signal",
+        severity: delivery.severity,
+        title: delivery.briefingTitle,
+        summary: delivery.briefingSummary,
+        ticker: null,
+        target: delivery.card.target,
+        threadItemId: threadItem.itemId,
+        createdAt: nowIso,
+      });
+
+      return { accepted: true, briefingId: briefing?.briefingId, threadItemId: threadItem.itemId };
+    }
+
     // Research publication events (filing / valuation / market_report)
     if (this.isOnCooldown(event.eventKey, PROACTIVE_REPORT_COOLDOWN_MS)) {
       return { accepted: false };
@@ -1435,6 +1699,7 @@ ${breachSummary}
       target,
     };
 
+    const extraCards: UserAgentCard[] = [reportCard];
     const bubbles: UserAgentBubble[] = [
       {
         bubbleId: `pb_${crypto.randomUUID().slice(0, 8)}`,
@@ -1449,6 +1714,32 @@ ${breachSummary}
       },
     ];
 
+    if (event.kind === "market_report_published" && event.researchKind === "macro" && this.analysisEnv.DB) {
+      const macroSnap = await readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null);
+      const hydrated = macroSnap
+        ? hydrateMacroSignalsFromSnapshot({
+            asOf: macroSnap.asOf,
+            summary: macroSnap.summary,
+            valuationPack: macroSnap.valuationPack,
+          })
+        : null;
+      const curve = hydrated?.yieldCurveAnalysis ?? null;
+      const topAlert = (hydrated?.signals ?? []).find((s) => s.severity === "critical" || s.severity === "alert");
+      if (curve?.isInverted || topAlert) {
+        const noteText = curve?.isInverted
+          ? `**实时曲线提示**：${curve.headlineZh}。${curve.portfolioImpactZh.slice(0, 140)}`
+          : topAlert
+            ? `**实时宏观监控**：${topAlert.titleZh} — ${topAlert.summaryZh.slice(0, 140)}`
+            : "";
+        if (noteText) {
+          bubbles.push({
+            bubbleId: `pb_${crypto.randomUUID().slice(0, 8)}`,
+            text: noteText,
+          });
+        }
+      }
+    }
+
     const threadItem = this.insertItem({
       itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,
       clientMessageId: null,
@@ -1456,7 +1747,7 @@ ${breachSummary}
       origin: "proactive_event",
       status: "completed",
       bubbles,
-      cards: [reportCard],
+      cards: extraCards,
       toolSteps: [],
       attachments: [],
       createdAt: nowIso,
@@ -1538,6 +1829,7 @@ ${breachSummary}
       clientMessageId?: string;
       text?: string;
       attachments?: UserChatAttachment[];
+      supportsMacroSignalCard?: boolean;
     };
     try {
       body = (await request.json()) as typeof body;
@@ -1549,6 +1841,7 @@ ${breachSummary}
     const clientMessageId = (body.clientMessageId || "").trim().slice(0, 96);
     const text = (body.text || "").trim().slice(0, 6000);
     const attachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 6) : [];
+    const supportsMacroSignalCard = body.supportsMacroSignalCard !== false;
     if (!caller?.userId || !clientMessageId || (!text && attachments.length === 0)) {
       return Response.json({ error: "Missing caller, clientMessageId, or message content" }, { status: 400 });
     }
@@ -1575,11 +1868,13 @@ ${breachSummary}
         const userItem = this.rowToItem(existingUser);
         const assistantItem = this.rowToItem(existingAssistant);
         const meta = this.readMeta()!;
+        const formatEvent = (ev: UserAgentSseEvent) =>
+          encodeSse(supportsMacroSignalCard ? ev : adaptUserAgentSseEventForLegacyClient(ev));
         const chunks = [
-          encodeSse({ type: "ack", userItem, operationId: clientMessageId }),
+          formatEvent({ type: "ack", userItem, operationId: clientMessageId }),
           ...(assistantItem.origin === "guard_blocked"
-            ? [encodeSse({ type: "guard_blocked", operationId: clientMessageId, category: "off_topic", assistantItem })]
-            : [encodeSse({ type: "done", operationId: clientMessageId, assistantItem, lastSeq: meta.last_seq })]),
+            ? [formatEvent({ type: "guard_blocked", operationId: clientMessageId, category: "off_topic", assistantItem })]
+            : [formatEvent({ type: "done", operationId: clientMessageId, assistantItem, lastSeq: meta.last_seq })]),
         ];
         return new Response(chunks.join(""), { status: 200, headers: SSE_HEADERS });
       }
@@ -1592,7 +1887,8 @@ ${breachSummary}
 
     const sendEvent = (event: UserAgentSseEvent) => {
       if (streamClosed) return;
-      void writer.write(encoder.encode(encodeSse(event))).catch(() => {
+      const wireEvent = supportsMacroSignalCard ? event : adaptUserAgentSseEventForLegacyClient(event);
+      void writer.write(encoder.encode(encodeSse(wireEvent))).catch(() => {
         streamClosed = true;
       });
     };

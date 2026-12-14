@@ -62,10 +62,11 @@ export function AdminSidebarToggle({ mobileOnly = false }: { mobileOnly?: boolea
 type Props = {
   section: Section; ticker: string; pages: Record<Section, { title: string; path: string }>;
   navigate: (section: Section) => void; selectTicker: (ticker: string) => void;
-  unread: number; light: boolean; toggleTheme: () => void;
+  unread: number; macroBadge?: { text: string; tone?: "danger" | "warn" } | null;
+  light: boolean; toggleTheme: () => void;
 };
 
-export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unread, light, toggleTheme }: Props) {
+export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unread, macroBadge, light, toggleTheme }: Props) {
   const { state, isMobile, setOpenMobile } = useSidebar();
   const collapsed = !isMobile && state === "collapsed";
   const [open, setOpen] = useState(false), [query, setQuery] = useState("");
@@ -90,7 +91,11 @@ export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unr
   function renderItems(items: ReadonlyArray<readonly [Section, typeof Globe]>, label?: string) {
     return <SidebarMenu className="ra-nav-list" aria-label={label}>
       {items.map(([key, Icon]) => {
-        const label = key === "messages" && unread > 0 ? `${pages[key].title} (${unread})` : pages[key].title;
+        const label = key === "messages" && unread > 0
+          ? `${pages[key].title} (${unread})`
+          : key === "macro" && macroBadge
+            ? `${pages[key].title} (${macroBadge.text})`
+            : pages[key].title;
         return <SidebarMenuItem key={key}>
           <SidebarMenuButton
             asChild
@@ -113,6 +118,15 @@ export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unr
               <span className="group-data-[collapsible=icon]:hidden">{pages[key].title}</span>
             </a>
           </SidebarMenuButton>
+          {key === "macro" && macroBadge && (
+            <SidebarMenuBadge
+              data-tone={macroBadge.tone ?? "danger"}
+              aria-label={`宏观状态：${macroBadge.text}`}
+              className="rounded-full px-1.5 text-[11px] font-semibold"
+            >
+              {macroBadge.text}
+            </SidebarMenuBadge>
+          )}
           {key === "messages" && unread > 0 && <SidebarMenuBadge aria-label={`${unread} 条未读`}>{unread > 99 ? "99+" : unread}</SidebarMenuBadge>}
         </SidebarMenuItem>;
       })}

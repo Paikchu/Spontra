@@ -1,6 +1,15 @@
 import type { AgentId } from "../../types.ts";
 import type { UserAgentIsolationSpec } from "../types.ts";
 import type { MarginBufferStatus } from "../portfolio-risk/contract.ts";
+import type {
+  MacroSignal,
+  MacroSignalCategory,
+  MacroSignalMetric,
+  MacroSignalSeverity,
+  MacroSignalTransition,
+  MacroValuationPack,
+  MacroYieldCurveAnalysis,
+} from "../../market/macro/index.ts";
 
 export const USER_CHAT_ISOLATION: UserAgentIsolationSpec = {
   scope: "per_user",
@@ -21,7 +30,7 @@ export type ChatCitation = {
 };
 
 export type UserChatAttachment = {
-  kind: "portfolio_snapshot" | "ticker" | "rebalance_request" | "guardrail_review";
+  kind: "portfolio_snapshot" | "ticker" | "rebalance_request" | "guardrail_review" | "macro_monitor";
   ticker?: string | null;
   label: string;
 };
@@ -63,6 +72,12 @@ export type UserBriefingTarget =
       title?: string | null;
     }
   | {
+      kind: "macro_stage";
+      focusTab?: string | null;
+      seriesId?: string | null;
+      signalId?: string | null;
+    }
+  | {
       kind: "portfolio";
     }
   | {
@@ -75,6 +90,7 @@ export type UserBriefingCategory =
   | "valuation"
   | "portfolio_risk"
   | "guardrail_breach"
+  | "macro_signal"
   | "market";
 
 export type UserBriefingSeverity = "info" | "watch" | "high";
@@ -101,9 +117,13 @@ export type UserRiskGuardrailKind =
   | "min_margin_excess"
   | "max_option_notional_pct"
   | "price_below"
-  | "price_above";
+  | "price_above"
+  | "macro_curve_10y_2y_below"
+  | "macro_curve_10y_3m_below"
+  | "macro_hy_oas_above"
+  | "macro_real_10y_above";
 
-export type UserRiskGuardrailUnit = "pct" | "usd" | "price";
+export type UserRiskGuardrailUnit = "pct" | "usd" | "price" | "bps";
 
 export type UserRiskGuardrail = {
   ruleId: string;
@@ -228,11 +248,40 @@ export type BrokerageStatusCard = {
   actionKind: "open_portfolio" | "refresh_portfolio";
 };
 
+export type MacroSignalCardHoldingImpact = {
+  ticker: string;
+  weightPct: number | null;
+  pricePosition: "below" | "within" | "above" | null;
+  gapToBasePct: number | null;
+  stressDrawdownPct: number | null;
+  note: string;
+};
+
+export type MacroSignalCard = {
+  kind: "macro_signal";
+  cardId: string;
+  signalId: string;
+  category: MacroSignalCategory;
+  severity: MacroSignalSeverity;
+  transition: MacroSignalTransition;
+  badge: string;
+  title: string;
+  asOf: string;
+  metrics: MacroSignalMetric[];
+  whatItMeans: string;
+  portfolioImpact: string;
+  valuationImpact: string;
+  affectedHoldings: MacroSignalCardHoldingImpact[];
+  suggestedFollowUps: string[];
+  target: UserBriefingTarget;
+};
+
 export type UserAgentCard =
   | RebalanceSimCard
   | GuardrailProposalCard
   | ReportLinkCard
-  | BrokerageStatusCard;
+  | BrokerageStatusCard
+  | MacroSignalCard;
 
 export type UserThreadItem = {
   seq: number;
@@ -361,6 +410,22 @@ export type UserProactiveEventInput =
       title: string;
       summary: string;
       publishedAt: string;
+    }
+  | {
+      kind: "macro_signal";
+      eventKey: string;
+      snapshotId: string;
+      asOf: string;
+      signal: MacroSignal;
+      yieldCurveAnalysis?: MacroYieldCurveAnalysis | null;
+      valuationPack?: MacroValuationPack | null;
+    }
+  | {
+      kind: "macro_sync";
+      eventKey: string;
+      snapshotId: string;
+      asOf: string;
+      valuationPack: MacroValuationPack;
     };
 
 export type UserChatMessage = {

@@ -2,9 +2,12 @@ import type {
   MacroLiquidityRegime,
   MacroPillar,
   MacroRegime,
+  MacroSignal,
+  MacroSignalCategory,
   MacroStressShockSpec,
   MacroValuationPack,
   MacroValuationScenarioBridgeItem,
+  MacroYieldCurveAnalysis,
 } from "../contract.ts";
 
 export type MacroChartSeriesData = {
@@ -16,6 +19,13 @@ export type MacroChartSeriesData = {
 };
 
 export type MacroStageBlock =
+  | {
+    type: "macro_signals";
+    id: string;
+    title: string;
+    subtitle?: string;
+    signals: MacroSignal[];
+  }
   | {
     type: "valuation_anchors";
     id: string;
@@ -31,6 +41,9 @@ export type MacroStageBlock =
     tenors: Array<{ tenor: string; label: string; yieldPct: number; decimal: number }>;
     slope10y2yBps: number | null;
     slope10y3mBps: number | null;
+    slope30y2yBps?: number | null;
+    slope2y3mBps?: number | null;
+    yieldCurveAnalysis?: MacroYieldCurveAnalysis | null;
     note: string;
   }
   | {
@@ -156,6 +169,8 @@ export type MacroStageResponse = {
   snapshotId: string | null;
   materialAnchorHash: string | null;
   valuationPack: MacroValuationPack | null;
+  yieldCurveAnalysis?: MacroYieldCurveAnalysis | null;
+  signals?: MacroSignal[];
   keyMetrics: MacroStageMetricCard[];
   tabs: MacroStageTab[];
   claims: Array<{
@@ -170,6 +185,16 @@ export type MacroStageResponse = {
 };
 
 export type MacroStageSpecBlock =
+  | {
+    type: "macro_signals";
+    id: string;
+    titleZh: string;
+    titleEn: string;
+    subtitleZh?: string;
+    subtitleEn?: string;
+    categories?: MacroSignalCategory[];
+    activeOnly?: boolean;
+  }
   | {
     type: "valuation_anchors";
     id: string;

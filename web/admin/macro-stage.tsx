@@ -1,11 +1,15 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceLine, XAxis, YAxis } from "recharts";
 import { Button } from "@/web/shared/ui/button";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/web/shared/ui/chart";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/web/shared/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
-import type { MacroSeriesDetailResponse, MacroValuationPack } from "@/src/agents/market/macro/contract";
+import type {
+  MacroSeriesDetailResponse,
+  MacroSignal,
+  MacroValuationPack,
+} from "@/src/agents/market/macro/contract";
 import type { MacroChartSeriesData, MacroStageBlock, MacroStageResponse } from "@/src/agents/market/macro/stage/contract";
 import type { PublicReportSummary, PublicResearchList } from "@/src/agents/market/shared/contract";
 import { AdminDisclosure } from "./admin-disclosure";
@@ -37,6 +41,22 @@ const DIRECTION_LABEL: Record<string, { text: string; tone: "up" | "down" | "war
   easing: { text: "宽松传导", tone: "up" },
   tightening: { text: "收紧传导", tone: "down" },
   mixed: { text: "双向分化", tone: "warn" },
+};
+
+const SIGNAL_SEVERITY_LABEL: Record<MacroSignal["severity"], { text: string; tone: "up" | "down" | "warn" | "neutral" }> = {
+  critical: { text: "高危预警", tone: "down" },
+  alert: { text: "预警", tone: "down" },
+  watch: { text: "关注", tone: "warn" },
+  normal: { text: "正常", tone: "neutral" },
+};
+
+const CURVE_STATUS_LABEL: Record<string, { text: string; tone: "up" | "down" | "warn" | "neutral" }> = {
+  deeply_inverted: { text: "深度倒挂", tone: "down" },
+  inverted_broad: { text: "全面倒挂", tone: "down" },
+  inverted_partial: { text: "局部倒挂", tone: "down" },
+  bull_steepening_uninvert: { text: "牛陡解倒挂", tone: "warn" },
+  flat: { text: "曲线平坦", tone: "warn" },
+  normal: { text: "正向陡峭", tone: "up" },
 };
 
 const COLOR_MAP: Record<MacroChartSeriesData["colorToken"], string> = {
@@ -233,6 +253,50 @@ export function AppMacro({ refreshKey = 0, children }: { refreshKey?: number; ch
             </div>
           </section>
 
+          {(() => {
+            const curve = stage.yieldCurveAnalysis;
+            const alertSignals = (stage.signals ?? []).filter(s => s.severity === "critical" || s.severity === "alert");
+            const showCurveBanner = Boolean(curve && (curve.isInverted || curve.status === "bull_steepening_uninvert"));
+            if (!showCurveBanner && alertSignals.length === 0) return null;
+            const lead = alertSignals[0] ?? null;
+            return (
+              <section
+                aria-label="宏观风险主动预警"
+                className="rounded-lg border border-[var(--danger)]/40 bg-[var(--danger-soft)]/50 p-4 flex flex-col gap-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="val-badge" data-tone="down">
+                      {showCurveBanner ? (CURVE_STATUS_LABEL[curve!.status]?.text ?? "倒挂预警") : "宏观预警"}
+                    </span>
+                    <span className="text-sm font-semibold text-foreground">
+                      {showCurveBanner ? curve!.headlineZh : lead!.titleZh}
+                    </span>
+                  </div>
+                  {alertSignals.length > 1 && (
+                    <span className="text-xs text-muted-foreground">
+                      共 {alertSignals.length} 项活跃宏观预警
+                    </span>
+                  )}
+                </div>
+                <div className="grid gap-3 md:grid-cols-3 text-xs leading-relaxed">
+                  <div className="rounded-md bg-background/75 p-2.5">
+                    <div className="font-semibold text-foreground">说明了什么</div>
+                    <p className="mt-1 text-muted-foreground">{showCurveBanner ? curve!.whatItMeansZh : lead!.whatItMeansZh}</p>
+                  </div>
+                  <div className="rounded-md bg-background/75 p-2.5">
+                    <div className="font-semibold text-foreground">对仓位的影响</div>
+                    <p className="mt-1 text-muted-foreground">{showCurveBanner ? curve!.portfolioImpactZh : lead!.portfolioImpactZh}</p>
+                  </div>
+                  <div className="rounded-md bg-background/75 p-2.5">
+                    <div className="font-semibold text-foreground">对公司估值的影响</div>
+                    <p className="mt-1 text-muted-foreground">{showCurveBanner ? curve!.valuationImpactZh : lead!.valuationImpactZh}</p>
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
+
           {stage.keyMetrics.length > 0 && (
             <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="核心宏观指标">
               {stage.keyMetrics.map(item => {
@@ -337,36 +401,126 @@ function MacroBlockCard({
   return (
     <section className="flex flex-col gap-3">
       <h3 className="text-sm font-semibold text-foreground">{block.title}</h3>
+      {block.subtitle && <p className="text-xs text-muted-foreground">{block.subtitle}</p>}
+
+      {block.type === "macro_signals" && (
+        <div className="grid gap-3 md:grid-cols-2">
+          {block.signals.map(sig => {
+            const sev = SIGNAL_SEVERITY_LABEL[sig.severity] ?? SIGNAL_SEVERITY_LABEL.normal;
+            return (
+              <div
+                key={sig.signalId}
+                className={`rounded-lg border p-3.5 flex flex-col gap-2 ${
+                  sig.severity === "critical" || sig.severity === "alert"
+                    ? "border-[var(--danger)]/40 bg-[var(--danger-soft)]/25"
+                    : sig.severity === "watch"
+                      ? "border-[var(--caution)]/40 bg-[var(--caution-soft)]/25"
+                      : "border-border bg-card"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-foreground">{sig.titleZh}</span>
+                  <span className="val-badge shrink-0" data-tone={sev.tone}>{sev.text}</span>
+                </div>
+                {sig.metrics.length > 0 && (
+                  <div className="flex flex-wrap gap-3 text-xs tabular-nums">
+                    {sig.metrics.map((m, idx) => (
+                      <button
+                        key={`${sig.signalId}-m-${idx}`}
+                        type="button"
+                        disabled={!m.seriesId}
+                        onClick={() => m.seriesId && onInspectSeries(m.seriesId, m.labelZh)}
+                        className="rounded bg-secondary/70 px-2 py-0.5 text-left transition-colors hover:bg-secondary disabled:cursor-default"
+                      >
+                        <span className="text-muted-foreground">{m.labelZh} </span>
+                        <span className="font-semibold text-foreground">{m.value}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="space-y-1.5 text-xs leading-relaxed text-muted-foreground">
+                  <p><span className="font-medium text-foreground">说明了什么：</span>{sig.whatItMeansZh}</p>
+                  <p><span className="font-medium text-foreground">仓位影响：</span>{sig.portfolioImpactZh}</p>
+                  <p><span className="font-medium text-foreground">估值影响：</span>{sig.valuationImpactZh}</p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {block.type === "valuation_anchors" && <MacroValuationAnchors pack={block.valuationPack} />}
 
-      {block.type === "yield_curve" && (
-        <div className="flex flex-col gap-3">
-          <ChartContainer
-            className="aspect-auto h-52 w-full"
-            config={{ yieldPct: { label: "收益率 (%)", color: "var(--primary)" } }}
-          >
-            <LineChart accessibilityLayer data={block.tenors}>
-              <CartesianGrid vertical={false} />
-              <XAxis dataKey="label" />
-              <YAxis width={48} domain={["auto", "auto"]} tickFormatter={v => `${v}%`} />
-              <ChartTooltip content={<ChartTooltipContent />} />
-              <Line type="monotone" dataKey="yieldPct" stroke="var(--color-yieldPct)" strokeWidth={2} isAnimationActive={false} />
-            </LineChart>
-          </ChartContainer>
-          <div className="flex flex-wrap gap-4 text-xs text-muted-foreground tabular-nums">
-            <span>10Y-2Y: {block.slope10y2yBps != null ? `${Math.round(block.slope10y2yBps)} bps` : "—"}</span>
-            <span>10Y-3M: {block.slope10y3mBps != null ? `${Math.round(block.slope10y3mBps)} bps` : "—"}</span>
+      {block.type === "yield_curve" && (() => {
+        const analysis = block.yieldCurveAnalysis;
+        const isInverted = Boolean(analysis?.isInverted || (block.slope10y2yBps != null && block.slope10y2yBps < 0) || (block.slope10y3mBps != null && block.slope10y3mBps < 0));
+        const statusBadge = analysis ? CURVE_STATUS_LABEL[analysis.status] : (isInverted ? CURVE_STATUS_LABEL.inverted_partial : CURVE_STATUS_LABEL.normal);
+        return (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {statusBadge && <span className="val-badge" data-tone={statusBadge.tone}>{statusBadge.text}</span>}
+              {analysis?.isInverted && analysis.inversionDurationDays > 0 && (
+                <span className="text-muted-foreground tabular-nums">已连续倒挂 {analysis.inversionDurationDays} 个交易日</span>
+              )}
+              {analysis && <span className="text-muted-foreground">{analysis.headlineZh}</span>}
+            </div>
+            <ChartContainer
+              className="aspect-auto h-52 w-full"
+              config={{ yieldPct: { label: "收益率 (%)", color: isInverted ? "var(--danger)" : "var(--primary)" } }}
+            >
+              <LineChart accessibilityLayer data={block.tenors}>
+                <CartesianGrid vertical={false} />
+                <XAxis dataKey="label" />
+                <YAxis width={48} domain={["auto", "auto"]} tickFormatter={v => `${v}%`} />
+                <ChartTooltip content={<ChartTooltipContent />} />
+                <Line type="monotone" dataKey="yieldPct" stroke="var(--color-yieldPct)" strokeWidth={2.2} isAnimationActive={false} />
+              </LineChart>
+            </ChartContainer>
+            <div className="flex flex-wrap gap-4 text-xs text-muted-foreground tabular-nums">
+              <span className={block.slope10y2yBps != null && block.slope10y2yBps < 0 ? "font-semibold text-[var(--danger)]" : ""}>
+                10Y-2Y: {block.slope10y2yBps != null ? `${Math.round(block.slope10y2yBps)} bps` : "—"}
+              </span>
+              <span className={block.slope10y3mBps != null && block.slope10y3mBps < 0 ? "font-semibold text-[var(--danger)]" : ""}>
+                10Y-3M: {block.slope10y3mBps != null ? `${Math.round(block.slope10y3mBps)} bps` : "—"}
+              </span>
+              {block.slope30y2yBps != null && (
+                <span className={block.slope30y2yBps < 0 ? "font-semibold text-[var(--danger)]" : ""}>
+                  30Y-2Y: {Math.round(block.slope30y2yBps)} bps
+                </span>
+              )}
+              {block.slope2y3mBps != null && (
+                <span className={block.slope2y3mBps < 0 ? "font-semibold text-[var(--danger)]" : ""}>
+                  2Y-3M: {Math.round(block.slope2y3mBps)} bps
+                </span>
+              )}
+            </div>
+            {analysis && (
+              <div className="grid gap-2.5 md:grid-cols-3 text-xs leading-relaxed text-muted-foreground">
+                <div className="rounded-md border border-border p-2.5">
+                  <div className="font-semibold text-foreground">曲线信号含义</div>
+                  <p className="mt-1">{analysis.whatItMeansZh}</p>
+                </div>
+                <div className="rounded-md border border-border p-2.5">
+                  <div className="font-semibold text-foreground">对仓位与杠杆影响</div>
+                  <p className="mt-1">{analysis.portfolioImpactZh}</p>
+                </div>
+                <div className="rounded-md border border-border p-2.5">
+                  <div className="font-semibold text-foreground">对公司估值影响</div>
+                  <p className="mt-1">{analysis.valuationImpactZh}</p>
+                </div>
+              </div>
+            )}
+            {block.note && <p className="text-xs text-muted-foreground">{block.note}</p>}
           </div>
-          {block.note && <p className="text-xs text-muted-foreground">{block.note}</p>}
-        </div>
-      )}
+        );
+      })()}
 
       {block.type === "chart" && (() => {
         const merged = mergeChartSeries(block.series);
         const config = Object.fromEntries(
           block.series.map(s => [s.seriesId, { label: s.label, color: COLOR_MAP[s.colorToken] }]),
         );
+        const hasNegativeValues = block.series.some(s => s.points.some(pt => pt.value < 0));
         return (
           <div className="flex flex-col gap-2">
             <ChartContainer className="aspect-auto h-56 w-full" config={config}>
@@ -375,6 +529,7 @@ function MacroBlockCard({
                   <CartesianGrid vertical={false} />
                   <XAxis dataKey="date" minTickGap={24} />
                   <YAxis width={52} />
+                  {hasNegativeValues && <ReferenceLine y={0} stroke="var(--danger)" strokeDasharray="3 3" />}
                   <ChartTooltip content={<ChartTooltipContent />} />
                   {block.series.map(s => (
                     <Bar key={s.seriesId} dataKey={s.seriesId} fill={`var(--color-${s.seriesId})`} isAnimationActive={false} />
@@ -385,6 +540,7 @@ function MacroBlockCard({
                   <CartesianGrid vertical={false} />
                   <XAxis dataKey="date" minTickGap={24} />
                   <YAxis width={52} domain={["auto", "auto"]} />
+                  {hasNegativeValues && <ReferenceLine y={0} stroke="var(--danger)" strokeDasharray="3 3" />}
                   <ChartTooltip content={<ChartTooltipContent />} />
                   {block.series.map(s => (
                     <Line key={s.seriesId} type="monotone" dataKey={s.seriesId} dot={false} stroke={`var(--color-${s.seriesId})`} strokeWidth={2} isAnimationActive={false} />
@@ -548,70 +704,92 @@ function MacroBlockCard({
   );
 }
 
-function MacroSeriesDialog({
+export function MacroSeriesDialog({
   series,
+  defaultRange = "3m",
   onClose,
 }: {
   series: { id: string; title: string } | null;
+  defaultRange?: (typeof MACRO_RANGES)[number];
   onClose: () => void;
 }) {
-  const [range, setRange] = useState<(typeof MACRO_RANGES)[number]>("3m");
-  const url = series ? `/api/business/v1/macro/series/${encodeURIComponent(series.id)}?range=${range}` : null;
-  const feed = usePublicMarketFeed<MacroSeriesDetailResponse>(url);
-  const detail = feed?.data;
-
   return (
     <Dialog open={Boolean(series)} onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{detail?.series.titleZh ?? series?.title ?? "宏观序列明细"}</DialogTitle>
-          <DialogDescription>
-            {detail ? `${detail.series.sourceName} · ${detail.series.seriesId} · ${detail.series.frequency}` : series?.id ?? ""}
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="flex flex-wrap gap-1.5">
-          {MACRO_RANGES.map(r => (
-            <Button key={r} type="button" size="sm" variant={range === r ? "default" : "outline"} onClick={() => setRange(r)}>
-              {r.toUpperCase()}
-            </Button>
-          ))}
-        </div>
-
-        {!feed && <p className="text-sm text-muted-foreground" role="status">正在加载历史序列…</p>}
-        {feed?.failure && <p className="text-sm text-destructive" role="alert">读取序列失败。</p>}
-
-        {detail && (
-          <div className="flex flex-col gap-4">
-            {detail.points.length > 0 && (
-              <ChartContainer
-                className="aspect-auto h-56 w-full"
-                config={{ value: { label: detail.series.unit || "数值", color: "var(--primary)" } }}
-              >
-                <LineChart accessibilityLayer data={detail.points}>
-                  <CartesianGrid vertical={false} />
-                  <XAxis dataKey="date" minTickGap={24} />
-                  <YAxis width={52} domain={["auto", "auto"]} />
-                  <ChartTooltip content={<ChartTooltipContent />} />
-                  <Line type="monotone" dataKey="value" dot={false} stroke="var(--color-value)" strokeWidth={2} isAnimationActive={false} />
-                </LineChart>
-              </ChartContainer>
-            )}
-            <dl className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-5 tabular-nums">
-              <div><dt className="text-muted-foreground">区间最低</dt><dd className="font-semibold">{fmtMetric(detail.stats.min, detail.series.unit)}</dd></div>
-              <div><dt className="text-muted-foreground">区间均值</dt><dd className="font-semibold">{fmtMetric(detail.stats.mean, detail.series.unit)}</dd></div>
-              <div><dt className="text-muted-foreground">区间最高</dt><dd className="font-semibold">{fmtMetric(detail.stats.max, detail.series.unit)}</dd></div>
-              <div><dt className="text-muted-foreground">3Y Z-Score</dt><dd className="font-semibold">{detail.stats.zScore3y != null ? detail.stats.zScore3y.toFixed(2) : "—"}</dd></div>
-              <div><dt className="text-muted-foreground">3Y 分位</dt><dd className="font-semibold">{detail.stats.pctRank3y != null ? `${Math.round(detail.stats.pctRank3y)}%` : "—"}</dd></div>
-            </dl>
-            {safeHttps(detail.series.sourceUrl) && (
-              <a href={safeHttps(detail.series.sourceUrl)} target="_blank" rel="noreferrer" className="text-xs underline">
-                查看原始数据源（{detail.series.sourceName}）
-              </a>
-            )}
-          </div>
-        )}
+        {series && <MacroSeriesDialogInner key={`${series.id}:${defaultRange}`} series={series} defaultRange={defaultRange} />}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function MacroSeriesDialogInner({
+  series,
+  defaultRange,
+}: {
+  series: { id: string; title: string };
+  defaultRange: (typeof MACRO_RANGES)[number];
+}) {
+  const [range, setRange] = useState<(typeof MACRO_RANGES)[number]>(defaultRange);
+  const url = `/api/business/v1/macro/series/${encodeURIComponent(series.id)}?range=${range}`;
+  const feed = usePublicMarketFeed<MacroSeriesDetailResponse>(url);
+  const detail = feed?.data;
+  const hasCrossZero = Boolean(
+    detail?.points.some(p => p.value < 0) && detail?.points.some(p => p.value > 0),
+  );
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{detail?.series.titleZh ?? series.title ?? "宏观序列明细"}</DialogTitle>
+        <DialogDescription>
+          {detail
+            ? `${detail.series.sourceName} · ${detail.series.sourceSeriesCode} · ${detail.series.seriesId} · ${detail.series.frequency}`
+            : series.id}
+        </DialogDescription>
+      </DialogHeader>
+
+      <div className="flex flex-wrap gap-1.5">
+        {MACRO_RANGES.map(r => (
+          <Button key={r} type="button" size="sm" variant={range === r ? "default" : "outline"} onClick={() => setRange(r)}>
+            {r.toUpperCase()}
+          </Button>
+        ))}
+      </div>
+
+      {!feed && <p className="text-sm text-muted-foreground" role="status">正在加载历史序列…</p>}
+      {feed?.failure && <p className="text-sm text-destructive" role="alert">读取序列失败。</p>}
+
+      {detail && (
+        <div className="flex flex-col gap-4">
+          {detail.points.length > 0 && (
+            <ChartContainer
+              className="aspect-auto h-56 w-full"
+              config={{ value: { label: detail.series.unit || "数值", color: "var(--primary)" } }}
+            >
+              <LineChart accessibilityLayer data={detail.points}>
+                <CartesianGrid vertical={false} />
+                <XAxis dataKey="date" minTickGap={24} />
+                <YAxis width={52} domain={["auto", "auto"]} />
+                {hasCrossZero && <ReferenceLine y={0} stroke="var(--muted-foreground)" strokeDasharray="3 3" />}
+                <ChartTooltip content={<ChartTooltipContent />} />
+                <Line type="monotone" dataKey="value" dot={false} stroke="var(--color-value)" strokeWidth={2} isAnimationActive={false} />
+              </LineChart>
+            </ChartContainer>
+          )}
+          <dl className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-5 tabular-nums">
+            <div><dt className="text-muted-foreground">区间最低</dt><dd className="font-semibold">{fmtMetric(detail.stats.min, detail.series.unit)}</dd></div>
+            <div><dt className="text-muted-foreground">区间均值</dt><dd className="font-semibold">{fmtMetric(detail.stats.mean, detail.series.unit)}</dd></div>
+            <div><dt className="text-muted-foreground">区间最高</dt><dd className="font-semibold">{fmtMetric(detail.stats.max, detail.series.unit)}</dd></div>
+            <div><dt className="text-muted-foreground">3Y Z-Score</dt><dd className="font-semibold">{detail.stats.zScore3y != null ? detail.stats.zScore3y.toFixed(2) : "—"}</dd></div>
+            <div><dt className="text-muted-foreground">3Y 分位</dt><dd className="font-semibold">{detail.stats.pctRank3y != null ? `${Math.round(detail.stats.pctRank3y)}%` : "—"}</dd></div>
+          </dl>
+          {safeHttps(detail.series.sourceUrl) && (
+            <a href={safeHttps(detail.series.sourceUrl)} target="_blank" rel="noreferrer" className="text-xs underline">
+              查看原始数据源（{detail.series.sourceName}）
+            </a>
+          )}
+        </div>
+      )}
+    </>
   );
 }

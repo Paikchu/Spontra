@@ -4,6 +4,7 @@ import { sortAndDedupePoints, type ProviderPoint, type ProviderSeriesResult } fr
 const NYFED_ENDPOINT: Record<string, string> = {
   effr: "https://markets.newyorkfed.org/api/rates/unsecured/effr/last/400.json",
   sofr: "https://markets.newyorkfed.org/api/rates/secured/sofr/last/400.json",
+  bgcr: "https://markets.newyorkfed.org/api/rates/secured/bgcr/last/400.json",
 };
 
 type NyFedRateRow = {
@@ -16,6 +17,27 @@ type NyFedRepoRow = {
   operationType?: string;
   totalAmtAccepted?: number;
 };
+
+type NyFedPrimaryDealerRow = {
+  asofdate?: string;
+  value?: string | number | null;
+};
+
+const NYFED_PD_TREASURY_REPO_URL = "https://markets.newyorkfed.org/api/pd/get/PDSORA-UTSETTOT.json";
+
+/** Parses NY Fed Primary Dealer Treasury repo rows (USD millions -> USD billions), skipping redacted values such as '*'. */
+export function parseNyFedPrimaryDealerPoints(rows: NyFedPrimaryDealerRow[], todayIso: string): ProviderPoint[] {
+  const points: ProviderPoint[] = [];
+  for (const row of rows) {
+    const date = row.asofdate?.slice(0, 10);
+    if (!date || date > todayIso) continue;
+    if (typeof row.value === "string" && !row.value.trim()) continue;
+    const rawVal = Number(row.value);
+    if (!Number.isFinite(rawVal)) continue;
+    points.push({ date, value: Number((rawVal / 1000).toFixed(3)) });
+  }
+  return sortAndDedupePoints(points).slice(-450);
+}
 
 export async function fetchNyFedMacroSeries(
   definitions: MacroSeriesDefinition[],
@@ -42,6 +64,24 @@ export async function fetchNyFedMacroSeries(
         }
         const points = [...byDate.entries()].map(([date, value]) => ({ date, value: Number(value.toFixed(4)) }));
         return { seriesId: def.seriesId, points: sortAndDedupePoints(points) };
+      } catch (error) {
+        return {
+          seriesId: def.seriesId,
+          points: [],
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+
+    if (def.providerRef === "pd_treasury_repo") {
+      try {
+        const res = await fetch(NYFED_PD_TREASURY_REPO_URL, {
+          headers: { accept: "application/json", "user-agent": "Mozilla/5.0 (compatible; Spontra/1.0)" },
+          signal: AbortSignal.timeout(12000),
+        });
+        if (!res.ok) return { seriesId: def.seriesId, points: [], error: `NY Fed PD HTTP ${res.status}` };
+        const json = (await res.json()) as { pd?: { timeseries?: NyFedPrimaryDealerRow[] } };
+        return { seriesId: def.seriesId, points: parseNyFedPrimaryDealerPoints(json.pd?.timeseries ?? [], todayIso) };
       } catch (error) {
         return {
           seriesId: def.seriesId,

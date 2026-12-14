@@ -1,5 +1,6 @@
 import { sha256 } from "../../../lib/sha256.ts";
 import {
+  YIELD_CURVE_INVERSION_RECESSION_SHOCK,
   buildMacroSnapshotHighlights,
   buildMacroValuationPack,
   evaluateMacroRegimeAndAnomalies,
@@ -10,6 +11,7 @@ import type {
   MacroSnapshotSummary,
   MacroValuationPack,
 } from "./contract.ts";
+import { hydrateMacroSignalsFromSnapshot, toMacroSignalSummary } from "./monitors.ts";
 import {
   insertMacroSnapshotRecord,
   listMacroSeriesRows,
@@ -51,12 +53,6 @@ export async function buildAndFreezeMacroLedger(
     readLatestMacroSnapshotRecord(env.DB),
   ]);
 
-  const { regime, regimeConfidence, liquidityRegime, liquiditySummary, pillarScores, anomalies } = evaluateMacroRegimeAndAnomalies(
-    rows,
-    pointsMap,
-    harness,
-  );
-
   const todayIso = now.slice(0, 10);
   const asOfDates = rows
     .map(r => r.latestDate)
@@ -64,6 +60,22 @@ export async function buildAndFreezeMacroLedger(
     .filter(d => d <= todayIso)
     .sort();
   const asOf = asOfDates[asOfDates.length - 1] ?? todayIso;
+
+  const {
+    regime,
+    regimeConfidence,
+    liquidityRegime,
+    liquiditySummary,
+    pillarScores,
+    yieldCurveAnalysis,
+    signals,
+    anomalies,
+  } = evaluateMacroRegimeAndAnomalies(
+    rows,
+    pointsMap,
+    harness,
+    { previousSummary: previous?.summary ?? null, asOf },
+  );
 
   const canonicalSeriesPayload = rows.map(r => ({
     id: r.seriesId,
@@ -82,6 +94,8 @@ export async function buildAndFreezeMacroLedger(
     regimeConfidence,
     rows,
     harness,
+    yieldCurveAnalysis,
+    signals,
     previousPack: previous?.valuationPack ?? null,
     sourceReportId: previous?.stageReportId ?? null,
     sourceVersion: previous?.stageVersion ?? null,
@@ -97,6 +111,8 @@ export async function buildAndFreezeMacroLedger(
     liquidityRegime,
     liquiditySummary,
     pillarScores,
+    yieldCurveAnalysis,
+    signals,
     anomalies,
     highlights: buildMacroSnapshotHighlights(rows),
     stageReportId: null,
@@ -163,14 +179,89 @@ export async function readFrozenMacroLedger(
   return JSON.parse(await obj.text()) as MacroFrozenLedger;
 }
 
+/**
+ * Hydrates a stored `MacroValuationPack` so legacy pre-upgrade D1 snapshot rows still expose
+ * `yieldCurveAnalysis`, `activeSignals`, and the `yield_curve_inversion_recession` stress shock
+ * before the next scheduled macro sync runs.
+ */
+export function hydrateMacroValuationPack(input: {
+  pack: MacroValuationPack;
+  summary?: MacroSnapshotSummary | null;
+  asOf?: string;
+}): MacroValuationPack {
+  const safeAsOf = input.asOf ?? input.pack.asOf;
+  const d = input.pack.discountAnchors;
+  const hasCurveTenors = (d.yieldCurve?.length ?? 0) >= 2;
+  const needsSlopeBackfill =
+    hasCurveTenors
+    && (d.curveSlope10y2yBps == null
+      || d.curveSlope10y3mBps == null
+      || d.curveSlope30y2yBps == null
+      || d.curveSlope2y3mBps == null);
+  const needsSignalHydration =
+    !d.yieldCurveAnalysis
+    || input.pack.activeSignals === undefined
+    || needsSlopeBackfill;
+  const hasInversionShock = input.pack.stressShocks.some(
+    s => s.id === YIELD_CURVE_INVERSION_RECESSION_SHOCK.id,
+  );
+
+  if (!needsSignalHydration && hasInversionShock && safeAsOf === input.pack.asOf) {
+    return input.pack;
+  }
+
+  const hydrated = needsSignalHydration
+    ? hydrateMacroSignalsFromSnapshot({
+        asOf: safeAsOf,
+        summary: input.summary ?? null,
+        valuationPack: input.pack,
+      })
+    : null;
+
+  const resolvedYieldCurveAnalysis =
+    d.yieldCurveAnalysis
+    ?? hydrated?.yieldCurveAnalysis
+    ?? null;
+  const spreadByPair = new Map(
+    (resolvedYieldCurveAnalysis?.spreads ?? []).map(sp => [sp.pair, sp.spreadBps]),
+  );
+  const resolvedActiveSignals =
+    input.pack.activeSignals !== undefined
+      ? input.pack.activeSignals
+      : (hydrated?.signals ?? [])
+          .filter(s => s.active || s.severity !== "normal")
+          .map(toMacroSignalSummary);
+  const resolvedStressShocks = hasInversionShock
+    ? input.pack.stressShocks
+    : [...input.pack.stressShocks, YIELD_CURVE_INVERSION_RECESSION_SHOCK];
+
+  return {
+    ...input.pack,
+    asOf: safeAsOf,
+    discountAnchors: {
+      ...d,
+      curveSlope10y2yBps: d.curveSlope10y2yBps ?? spreadByPair.get("10Y-2Y") ?? null,
+      curveSlope10y3mBps: d.curveSlope10y3mBps ?? spreadByPair.get("10Y-3M") ?? null,
+      curveSlope30y2yBps: d.curveSlope30y2yBps ?? spreadByPair.get("30Y-2Y") ?? null,
+      curveSlope2y3mBps: d.curveSlope2y3mBps ?? spreadByPair.get("2Y-3M") ?? null,
+      yieldCurveAnalysis: resolvedYieldCurveAnalysis,
+    },
+    stressShocks: resolvedStressShocks,
+    activeSignals: resolvedActiveSignals,
+  };
+}
+
 export async function readLatestMacroValuationPack(db: D1Database): Promise<MacroValuationPack | null> {
   const latest = await readLatestMacroSnapshotRecord(db);
   if (!latest) return null;
   const todayIso = new Date().toISOString().slice(0, 10);
-  if (latest.valuationPack.asOf <= todayIso) return latest.valuationPack;
   const fallbackAsOf = latest.createdAt.slice(0, 10);
-  return {
-    ...latest.valuationPack,
-    asOf: fallbackAsOf <= todayIso ? fallbackAsOf : todayIso,
-  };
+  const safeAsOf = latest.valuationPack.asOf <= todayIso
+    ? latest.valuationPack.asOf
+    : (fallbackAsOf <= todayIso ? fallbackAsOf : todayIso);
+  return hydrateMacroValuationPack({
+    pack: latest.valuationPack,
+    summary: latest.summary,
+    asOf: safeAsOf,
+  });
 }

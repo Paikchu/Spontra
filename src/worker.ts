@@ -201,7 +201,23 @@ const worker = {
     } finally {
       try { console.log(JSON.stringify({ event: "valuation-quotes", ...await refreshValuationQuotes(env) })); }
       catch (error) { console.error(JSON.stringify({ event: "valuation-quotes", error: error instanceof Error ? error.message : String(error) })); }
-      try { console.log(JSON.stringify({ event: "macro-telemetry", ...await refreshMacroTelemetryAndSchedule(env) })); }
+      try {
+        const macroResult = await refreshMacroTelemetryAndSchedule(env);
+        console.log(JSON.stringify({ event: "macro-telemetry", ...macroResult, valuationPack: undefined, signals: macroResult.signals?.length ?? 0, notableSignals: macroResult.notableSignals?.length ?? 0 }));
+        if (!macroResult.skipped && macroResult.snapshotId && macroResult.asOf && (macroResult.notableSignals?.length || macroResult.valuationPack)) {
+          const { dispatchMacroSignalEvents } = await import("./agents/user/chat/index.ts");
+          const fanout = await dispatchMacroSignalEvents(env, {
+            snapshotId: macroResult.snapshotId,
+            asOf: macroResult.asOf,
+            signals: macroResult.notableSignals ?? [],
+            yieldCurveAnalysis: macroResult.yieldCurveAnalysis ?? null,
+            valuationPack: macroResult.valuationPack ?? null,
+          });
+          if (fanout.dispatched > 0) {
+            console.log(JSON.stringify({ event: "user-agent-macro-signals", ...fanout }));
+          }
+        }
+      }
       catch (error) { console.error(JSON.stringify({ event: "macro-telemetry", error: error instanceof Error ? error.message : String(error) })); }
       try {
         const portfolioResult = await refreshPortfolioCacheIfDue(env);

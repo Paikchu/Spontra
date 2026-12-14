@@ -39,8 +39,7 @@ async function fetchOfrMnemonic(
 
 const DIRECT_OFR_SPECS: Record<string, { baseUrl: string; mnemonic: string; windowed: boolean; scale: number }> = {
   ficc_sponsored_repo: { baseUrl: OFR_HF_BASE, mnemonic: "FICC-SPONSORED_REPO_VOL", windowed: true, scale: 1e9 },
-  pd_treasury_repo: { baseUrl: OFR_V1_BASE, mnemonic: "NYPD-PD_RP_T_TOT-A", windowed: false, scale: 1e9 },
-  scoos_tightening: { baseUrl: OFR_HF_BASE, mnemonic: "SCOOS-TIGHTENING", windowed: false, scale: 1 },
+  scoos_tightening: { baseUrl: OFR_HF_BASE, mnemonic: "SCOOS-NET_HF_CREDITTERMS", windowed: false, scale: 1 },
 };
 
 /** Fetches Office of Financial Research (OFR) Short-Term Funding & Hedge Fund Monitor series. */

@@ -1,13 +1,17 @@
 import type { PublicResearchList, PublicResearchRead } from "../shared/contract.ts";
 import { listPublicResearch, readPublicResearch, type PublicResearchEnv } from "../shared/store.ts";
 import type {
+  MacroAdminSeriesPointsResponse,
   MacroAdminStatusResponse,
   MacroRegime,
   MacroSeriesDetailResponse,
+  MacroSeriesPointsRange,
   MacroValuationPack,
 } from "./contract.ts";
+import { hydrateMacroSignalsFromSnapshot } from "./monitors.ts";
 import {
   buildAndFreezeMacroLedger,
+  hydrateMacroValuationPack,
   readFrozenMacroLedger,
   readLatestMacroValuationPack,
   type MacroSnapshotEnv,
@@ -21,6 +25,7 @@ import {
   readLatestMacroSnapshotRecord,
   readMacroHarnessConfig,
   readMacroSeriesDetail,
+  readMacroSeriesPointsBatch,
 } from "./store.ts";
 
 export async function listMacroReports(env: PublicResearchEnv, options: { asOf?: string; allVersions?: boolean } = {}): Promise<PublicResearchList> {
@@ -106,7 +111,7 @@ export async function readCompiledMacroStage(
         try {
           const parsed = JSON.parse(await obj.text()) as { stageSpec?: MacroStageSpec; snapshotId?: string };
           if (parsed.stageSpec) boundSpec = parsed.stageSpec;
-          if (parsed.snapshotId) {
+          if (target?.reportId && parsed.snapshotId) {
             const matchedLedger = await readFrozenMacroLedger(sEnv, parsed.snapshotId);
             if (matchedLedger) ledger = matchedLedger;
           }
@@ -114,7 +119,7 @@ export async function readCompiledMacroStage(
           boundSpec = (report?.stageSpec as MacroStageSpec | undefined) ?? null;
         }
       }
-    } else if (snapRow?.snapshot_id) {
+    } else if (target?.reportId && snapRow?.snapshot_id) {
       const matchedLedger = await readFrozenMacroLedger(sEnv, snapRow.snapshot_id);
       if (matchedLedger) ledger = matchedLedger;
     }
@@ -152,6 +157,15 @@ export async function readMacroSeriesChartDetail(
   if (!env.DB) throw new Error("Macro D1 database binding is missing.");
   await ensureMacroSeriesCatalogSeeded(env.DB);
   return readMacroSeriesDetail(env.DB, seriesId, range);
+}
+
+export async function readMacroAdminSeriesPoints(
+  env: { DB?: D1Database },
+  range: MacroSeriesPointsRange = "1y",
+): Promise<MacroAdminSeriesPointsResponse> {
+  if (!env.DB) throw new Error("Macro D1 database binding is missing.");
+  await ensureMacroSeriesCatalogSeeded(env.DB);
+  return readMacroSeriesPointsBatch(env.DB, range);
 }
 
 export async function readCurrentMacroValuationPack(
@@ -194,15 +208,31 @@ export async function readMacroAdminStatus(env: { DB?: D1Database; SEC_FILINGS: 
     .filter(d => d <= todayIso)
     .sort()
     .at(-1) ?? todayIso;
+  const hydrated = latestSnapshotRec
+    ? hydrateMacroSignalsFromSnapshot({
+        asOf: latestSnapshotRec.summary.asOf <= todayIso ? latestSnapshotRec.summary.asOf : safeSeriesAsOf,
+        summary: latestSnapshotRec.summary,
+        valuationPack: latestSnapshotRec.valuationPack,
+        rows: series,
+        harness: config,
+      })
+    : null;
   const latestSnapshot = latestSnapshotRec
-    ? (latestSnapshotRec.summary.asOf <= todayIso
-      ? latestSnapshotRec.summary
-      : { ...latestSnapshotRec.summary, asOf: safeSeriesAsOf })
+    ? {
+        ...latestSnapshotRec.summary,
+        asOf: latestSnapshotRec.summary.asOf <= todayIso ? latestSnapshotRec.summary.asOf : safeSeriesAsOf,
+        yieldCurveAnalysis: hydrated?.yieldCurveAnalysis ?? latestSnapshotRec.summary.yieldCurveAnalysis ?? null,
+        signals: hydrated?.signals ?? latestSnapshotRec.summary.signals ?? [],
+      }
     : null;
   const valuationPack = latestSnapshotRec
-    ? (latestSnapshotRec.valuationPack.asOf <= todayIso
-      ? latestSnapshotRec.valuationPack
-      : { ...latestSnapshotRec.valuationPack, asOf: safeSeriesAsOf })
+    ? hydrateMacroValuationPack({
+        pack: latestSnapshotRec.valuationPack,
+        summary: latestSnapshot,
+        asOf: latestSnapshotRec.valuationPack.asOf <= todayIso
+          ? latestSnapshotRec.valuationPack.asOf
+          : safeSeriesAsOf,
+      })
     : null;
 
   return {

@@ -100,26 +100,32 @@ export async function fetchFredMacroSeries(
   const todayIso = now.toISOString().slice(0, 10);
   const codeCache = new Map<string, Promise<{ points: ProviderPoint[]; error?: string }>>();
 
-  return Promise.all(definitions.map(async (def): Promise<ProviderSeriesResult> => {
-    const { fredCode, transform } = parseFredRef(def.providerRef);
-    let pending = codeCache.get(fredCode);
-    if (!pending) {
-      pending = fetchFredSingleCode(fredCode, rawStart, fredApiKey);
-      codeCache.set(fredCode, pending);
-    }
-    const raw = await pending;
-    if (raw.error && !raw.points.length) {
-      return { seriesId: def.seriesId, points: [], error: raw.error };
-    }
-    // Exclude future projection horizons (e.g. CBO GDPPOT extending +10Y) from historical telemetry
-    const observed = raw.points.filter(p => p.date <= todayIso);
-    let points = transform === "yoy"
-      ? computeYoYFromLevels(observed, def.frequency)
-      : observed;
+  const results: ProviderSeriesResult[] = [];
+  for (let i = 0; i < definitions.length; i += 8) {
+    const batch = definitions.slice(i, i + 8);
+    const batchResults = await Promise.all(batch.map(async (def): Promise<ProviderSeriesResult> => {
+      const { fredCode, transform } = parseFredRef(def.providerRef);
+      let pending = codeCache.get(fredCode);
+      if (!pending) {
+        pending = fetchFredSingleCode(fredCode, rawStart, fredApiKey);
+        codeCache.set(fredCode, pending);
+      }
+      const raw = await pending;
+      if (raw.error && !raw.points.length) {
+        return { seriesId: def.seriesId, points: [], error: raw.error };
+      }
+      // Exclude future projection horizons (e.g. CBO GDPPOT extending +10Y) from historical telemetry
+      const observed = raw.points.filter(p => p.date <= todayIso);
+      let points = transform === "yoy"
+        ? computeYoYFromLevels(observed, def.frequency)
+        : observed;
 
-    if (def.displayScale && def.displayScale !== 1) {
-      points = points.map(p => ({ date: p.date, value: Number((p.value * def.displayScale!).toFixed(6)) }));
-    }
-    return { seriesId: def.seriesId, points: sortAndDedupePoints(points) };
-  }));
+      if (def.displayScale && def.displayScale !== 1) {
+        points = points.map(p => ({ date: p.date, value: Number((p.value * def.displayScale!).toFixed(6)) }));
+      }
+      return { seriesId: def.seriesId, points: sortAndDedupePoints(points) };
+    }));
+    results.push(...batchResults);
+  }
+  return results;
 }

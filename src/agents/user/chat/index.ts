@@ -8,11 +8,23 @@ export { splitIntoDotsBubbles } from "./bubbles.ts";
 export { evaluateFinancialDomainGuard, GUARD_BLOCKED_REFUSAL } from "./guard.ts";
 export {
   defaultGuardrailLabel,
+  evaluateMacroGuardrails,
   evaluateRiskGuardrails,
+  isMacroGuardrailKind,
   normalizeGuardrailInput,
   simulatePortfolioRebalance,
   type GuardrailEvaluationResult,
 } from "./simulator.ts";
+export {
+  adaptBriefingTargetForLegacyClient,
+  adaptUserAgentCardForLegacyClient,
+  adaptUserAgentSseEventForLegacyClient,
+  adaptUserAgentStateForLegacyClient,
+  buildMacroSignalDedupKeys,
+  buildPersonalizedMacroSignalDelivery,
+  formatCompactMacroSystemContext,
+  type PersonalizedMacroDelivery,
+} from "./macro-impact.ts";
 export {
   getUserAgentReadOnlyStub,
   getUserAgentStub,
@@ -21,6 +33,7 @@ export {
   type UserAgentRpcStub,
 } from "./binding.ts";
 export {
+  dispatchMacroSignalEvents,
   dispatchPipelineEventsToUserAgents,
   dispatchPortfolioSyncEvent,
   registerUserAgentSubscriber,

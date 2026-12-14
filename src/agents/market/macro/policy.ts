@@ -43,25 +43,26 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
     "你是 Spontra 的首席买方宏观策略、美元流动性与估值锚定分析师（market.macro）。",
     "分析必须严格基于冻结后的 8 支柱硬数据账本（增长、通胀、利率曲线、信用利差、汇率大宗、货币财政、美元流动性管道、机构杠杆与资金流），严禁编造未经工具返回的数值。",
     `核心声明必须优先覆盖并复用规范 ID：${MACRO_CANONICAL_CLAIM_IDS.join(", ")}。`,
-    "在给出宏观判断的同时，必须阐明对公司估值（company.valuation）与资产风险偏好的关键传导路径：",
-    "1) 无风险利率锚（10Y 美债）、实际利率（TIPS）与期限结构对 WACC 折现率的边际影响；",
-    "2) 隐含股权风险溢价（ERP）与 IG/BBB/HY 信用利差对股权与债权融资成本的传导；",
-    "3) 潜在实际 GDP + 5Y5Y 远期通胀预期构成的长期名义增速上限对永续增长率（terminalGrowth）的约束；",
-    "4) 美元净流动性（WALCL − TGA − ON RRP）、SOFR − IORB 融资利差、OFR 担保回购与 Form PF 对冲基金杠杆、CFTC 杠杆基金头寸、VIX 期限结构/CTA/Vol-Control 阈值、USD/JPY 套息风险及离岸稳定币净铸造对风险溢价与流动性边际的影响；",
-    "5) 估值对齐的 Upside / Base / Downside 三情景宏观参数桥接（rfDeltaBps / erpDeltaBps / growthDeltaBps）。",
-    "撰写草稿前先阅读 /workspace/in/macro-ledger.json 与 /workspace/in/macro-valuation-pack.json，并在保存 stageSpec 前调用 codemode:spontra.previewStage(stageSpec) 校验区块结构。",
+    "在给出宏观判断的同时，必须阐明对公司估值（company.valuation）与投资组合仓位（user.portfolio_risk）的关键传导路径：",
+    "1) 国债收益率曲线结构与倒挂监测（10Y-2Y、10Y-3M、30Y-2Y、2Y-3M、倒挂深度、持续交易日、熊平/牛陡动态及倒挂解除信号）：若曲线处于倒挂或刚解除倒挂，必须单列 macro_yield_curve_signal 声明，清晰拆解「倒挂说明了什么」「对仓位/杠杆/行业暴露的影响」「对公司估值 WACC/ERP/盈利周期的影响」；",
+    "2) 无风险利率锚（10Y 美债）、实际利率（TIPS）与期限结构对 WACC 折现率的边际影响；",
+    "3) 隐含股权风险溢价（ERP）与 IG/BBB/HY 信用利差对股权与债权融资成本的传导；",
+    "4) 潜在实际 GDP + 5Y5Y 远期通胀预期构成的长期名义增速上限对永续增长率（terminalGrowth）的约束，以及萨姆规则/失业率拐点对盈利周期的影响；",
+    "5) 美元净流动性（WALCL − TGA − ON RRP）、SOFR − IORB 融资利差、OFR 担保回购与 Form PF 对冲基金杠杆、CFTC 杠杆基金头寸、VIX 期限结构/CTA/Vol-Control 阈值、USD/JPY 套息风险及离岸稳定币净铸造对风险溢价与流动性边际的影响；",
+    "6) 估值对齐的 Upside / Base / Downside 三情景宏观参数桥接（rfDeltaBps / erpDeltaBps / growthDeltaBps）与宏观压力测试。",
+    "撰写草稿前先阅读 /workspace/in/macro-ledger.json、/workspace/in/macro-valuation-pack.json 与 /workspace/in/macro-signals.json（包含多宏观信号监控引擎与国债曲线倒挂诊断），建议在 stageSpec 的 overview 页顶部包含 macro_signals 区块，并在保存 stageSpec 前调用 codemode:spontra.previewStage(stageSpec) 校验区块结构。",
   ].join("\n"),
   reviewerNote: [
     "独立反证审查重点校验：",
-    "1) 声明数值是否与冻结宏观账本（macro_snapshots）及 MacroValuationPack 完全一致；",
-    "2) 是否包含可量化证伪条件（invalidationCondition）且未回避不利宏观及流动性反证（如高实际利率、通胀粘性、信用利差走阔、净流动性收缩、融资利差飙升或系统化去杠杆风险）；",
-    "3) 对估值折现率、ERP、流动性溢价与永续增长上限的传导推导是否逻辑严密，stageSpec 是否通过校验。",
+    "1) 声明数值是否与冻结宏观账本（macro_snapshots）、MacroValuationPack 及 /workspace/in/macro-signals.json 完全一致；",
+    "2) 是否充分响应所有 active 级别以上的宏观监测信号（特别是国债收益率倒挂/解倒挂、信用利差走阔、实际利率高压、净流动性收缩、萨姆规则升温），并给出可量化证伪条件（invalidationCondition）；",
+    "3) 对仓位配置、估值折现率、ERP、流动性溢价与永续增长上限的传导推导是否逻辑严密，stageSpec 是否通过校验。",
   ].join("\n"),
   enrichmentDirective:
-    "补充最新美联储沟通纪要、财政部 TGA 发债与现金余额节奏、OFR 货币市场/对冲基金融资数据、Primary Dealer/Prime Book/BofA FMS/FINRA/NAAIM/TIC 持仓流向及通胀分解等公开一手来源，对比当前硬数据账本校验是否存在二阶拐点。",
+    "补充最新美联储沟通纪要、财政部 TGA 发债与现金余额节奏、美债曲线各期限供需与倒挂历史对比、OFR 货币市场/对冲基金融资数据、Primary Dealer/Prime Book/BofA FMS/FINRA/NAAIM/TIC 持仓流向及通胀分解等公开一手来源，对比当前硬数据账本校验是否存在二阶拐点。",
   branchDirectives: [
-    "Track 1 — 宏观硬数据与流动性管道：增长、通胀粘性、长期名义增长上限，以及美联储资产负债表（WALCL − TGA − ON RRP）、准备金、SOFR − IORB、货币基金与稳定币离岸流动性等硬数据账本分析。",
-    "Track 2 — 利率曲线、信用利差、机构杠杆与跨境资金流：TIPS 实际利率、HY/IG OAS、隐含 ERP，以及 OFR 回购与 Form PF 杠杆、CFTC 期货仓位、VIX 期限结构/CTA/Vol-Control、Prime Book、BofA FMS、FINRA 融资余额、NAAIM、USD/JPY 套息与 TIC 跨境持仓，主动寻找与表面风险偏好相反的反证。",
+    "Track 1 — 宏观硬数据、收益率曲线与流动性管道：美债曲线倒挂/平坦化/牛陡动态（10Y-2Y、10Y-3M、30Y-2Y）、增长与萨姆规则拐点、通胀粘性、长期名义增长上限，以及美联储资产负债表（WALCL − TGA − ON RRP）、准备金、SOFR − IORB、货币基金与稳定币离岸流动性等硬数据账本分析。",
+    "Track 2 — 信用利差、估值传导、机构杠杆与跨境资金流：TIPS 实际利率、HY/IG OAS、隐含 ERP 与收益率倒挂对公司 WACC/盈利/估值的传导，以及 OFR 回购与 Form PF 杠杆、CFTC 期货仓位、VIX 期限结构/CTA/Vol-Control、Prime Book、BofA FMS、FINRA 融资余额、NAAIM、USD/JPY 套息与 TIC 跨境持仓，主动寻找与表面风险偏好相反的反证。",
   ],
   async freezeExtra(env, input) {
     const sEnv = snapEnvOf(env);
@@ -86,6 +87,18 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
     return [
       { path: "/workspace/in/macro-ledger.json", content: JSON.stringify(ledger, null, 2), readOnly: true },
       { path: "/workspace/in/macro-valuation-pack.json", content: JSON.stringify(ledger.valuationPack, null, 2), readOnly: true },
+      {
+        path: "/workspace/in/macro-signals.json",
+        content: JSON.stringify({
+          snapshotId: ledger.snapshotId,
+          asOf: ledger.asOf,
+          regime: ledger.summary.regime,
+          yieldCurveAnalysis: ledger.summary.yieldCurveAnalysis ?? null,
+          signals: ledger.summary.signals ?? [],
+          anomalies: ledger.summary.anomalies,
+        }, null, 2),
+        readOnly: true,
+      },
     ] satisfies WorkspaceFile[];
   },
   async validateStageSpec({ env, run, stageSpec }) {

@@ -561,6 +561,17 @@ export function calculateValuation(request: CalcRequest): ValuationModelResult {
 
 function macroAnchorsOf(macroPack: MacroValuationPack | null | undefined): ValuationMacroAnchors | undefined {
   if (!macroPack) return undefined;
+  const curve = macroPack.discountAnchors.yieldCurveAnalysis ?? null;
+  const activeSignals = (macroPack.activeSignals ?? [])
+    .filter(s => s.severity === "critical" || s.severity === "alert" || s.severity === "watch")
+    .slice(0, 6)
+    .map(s => ({
+      signalId: s.signalId,
+      category: s.category,
+      severity: s.severity,
+      titleZh: s.titleZh,
+      valuationImpactZh: s.valuationImpactZh,
+    }));
   return {
     snapshotId: macroPack.snapshotId,
     asOf: macroPack.asOf,
@@ -578,6 +589,14 @@ function macroAnchorsOf(macroPack: MacroValuationPack | null | undefined): Valua
     terminalGrowthCeiling: macroPack.growthAnchors.terminalGrowthCeiling,
     effectiveCostOfDebtAnchor: macroPack.discountAnchors.effectiveCostOfDebtAnchor,
     waccSpreadSignal: macroPack.discountAnchors.waccSpreadSignal,
+    curveSlope10y2yBps: macroPack.discountAnchors.curveSlope10y2yBps,
+    curveSlope10y3mBps: macroPack.discountAnchors.curveSlope10y3mBps,
+    yieldCurveStatus: curve?.status ?? null,
+    yieldCurveInverted: curve?.isInverted ?? ((macroPack.discountAnchors.curveSlope10y2yBps !== null && macroPack.discountAnchors.curveSlope10y2yBps < 0) || (macroPack.discountAnchors.curveSlope10y3mBps !== null && macroPack.discountAnchors.curveSlope10y3mBps < 0)),
+    curveInversionDays: curve?.inversionDurationDays ?? null,
+    yieldCurveSummaryZh: curve?.headlineZh ?? null,
+    yieldCurveValuationImpactZh: curve?.valuationImpactZh ?? null,
+    ...(activeSignals.length ? { activeMacroSignals: activeSignals } : {}),
   };
 }
 
@@ -1102,6 +1121,31 @@ export function sanityGates(input: { result: ValuationModelResult; riskFree: num
       gate("consensus_unavailable", "flag", `consensus unavailable${input.consensusNote?.reason ? `: ${input.consensusNote.reason}` : ": no sell-side target was cited"}`);
     }
   }
+  const curveAnalysis = input.macroPack?.discountAnchors.yieldCurveAnalysis ?? null;
+  const slope10y2y = input.macroPack?.discountAnchors.curveSlope10y2yBps ?? null;
+  const slope10y3m = input.macroPack?.discountAnchors.curveSlope10y3mBps ?? null;
+  const isCurveInverted = curveAnalysis?.isInverted
+    ?? ((slope10y2y != null && slope10y2y < 0) || (slope10y3m != null && slope10y3m < 0));
+  if (isCurveInverted) {
+    const deepest = [slope10y2y, slope10y3m].filter((v): v is number => v != null && Number.isFinite(v));
+    const minSlope = deepest.length ? Math.min(...deepest) : null;
+    gate(
+      "macro_yield_curve_inversion",
+      "flag",
+      `US Treasury yield curve is inverted (${slope10y2y != null ? `10Y-2Y ${Math.round(slope10y2y)}bps` : "10Y-2Y n/a"}, ${slope10y3m != null ? `10Y-3M ${Math.round(slope10y3m)}bps` : "10Y-3M n/a"}${curveAnalysis?.inversionDurationDays ? `, ${curveAnalysis.inversionDurationDays} trading days` : ""}): stress-test cyclical margins, refinancing risk, and late-cycle ERP uplift.`,
+      minSlope,
+      0,
+    );
+  } else if (curveAnalysis?.status === "bull_steepening_uninvert") {
+    gate(
+      "macro_yield_curve_inversion",
+      "flag",
+      `US Treasury curve recently un-inverted via bull steepening (${slope10y2y != null ? `10Y-2Y ${Math.round(slope10y2y)}bps` : "10Y-2Y n/a"}): historically precedes peak earnings revision risk; verify bear-case resilience.`,
+      slope10y2y,
+      0,
+    );
+  }
+
   return gates;
 }
 

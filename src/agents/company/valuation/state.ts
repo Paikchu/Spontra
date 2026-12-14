@@ -258,14 +258,23 @@ export async function registerMacroAnchorEvidence(state: ValuationState): Promis
   if (!pack) return [];
   const d = pack.discountAnchors;
   const g = pack.growthAnchors;
+  const curve = d.yieldCurveAnalysis;
+  const activeSignals = (pack.activeSignals ?? []).filter(s => s.severity === "critical" || s.severity === "alert");
   const text = [
     `Frozen MacroValuationPack ${pack.snapshotId} (${pack.asOf}, regime=${pack.regime}, confidence=${pack.regimeConfidence}):`,
     `Risk-Free 10Y=${d.riskFree10y != null ? pct(d.riskFree10y) : "n/a"}, Real 10Y=${d.realRate10y != null ? pct(d.realRate10y) : "n/a"},`,
     `10Y Breakeven=${d.breakeven10y != null ? pct(d.breakeven10y) : "n/a"}, Implied ERP=${pct(d.impliedErp)} (${d.erpSource}),`,
+    `Curve 10Y-2Y=${d.curveSlope10y2yBps ?? "n/a"}bps, 10Y-3M=${d.curveSlope10y3mBps ?? "n/a"}bps${curve ? ` (status=${curve.status}, inverted=${curve.isInverted}, days=${curve.inversionDurationDays}, dynamics=${curve.curveDynamics})` : ""},`,
     `IG OAS=${d.igOasBps ?? "n/a"}bps, BBB OAS=${d.bbbOasBps ?? "n/a"}bps, HY OAS=${d.hyOasBps ?? "n/a"}bps,`,
     `Effective Cost-of-Debt Anchor=${d.effectiveCostOfDebtAnchor != null ? pct(d.effectiveCostOfDebtAnchor) : "n/a"},`,
     `Long-run Nominal Growth=${pct(g.longRunNominalGrowth)}, Terminal Growth Ceiling=${pct(g.terminalGrowthCeiling)}, Profit Share=${g.corporateProfitShareRegime}.`,
-  ].join(" ");
+    curve && (curve.isInverted || curve.status === "bull_steepening_uninvert")
+      ? `Yield Curve Valuation Impact: ${curve.valuationImpactEn}`
+      : "",
+    activeSignals.length
+      ? `Active Macro Risk Signals: ${activeSignals.map(s => `[${s.severity}] ${s.titleEn}: ${s.valuationImpactEn}`).join(" | ")}`
+      : "",
+  ].filter(Boolean).join(" ");
   const id = await registerEvidence(
     state,
     {

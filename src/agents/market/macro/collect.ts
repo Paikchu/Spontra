@@ -7,7 +7,15 @@ import { freezePublicResearchInput, type PublicResearchRunInput } from "../share
 import { listPublicResearch } from "../shared/store.ts";
 import { MACRO_SERIES_CATALOG } from "./catalog.ts";
 import { computeMacroPointMetrics, synthesizeDerivedMacroSeries } from "./compute.ts";
-import type { MacroAnomalySignal, MacroSyncRunRecord } from "./contract.ts";
+import type {
+  MacroAnomalySignal,
+  MacroHarnessConfig,
+  MacroSignal,
+  MacroSyncRunRecord,
+  MacroValuationPack,
+  MacroYieldCurveAnalysis,
+} from "./contract.ts";
+import { selectNotableMacroSignals } from "./monitors.ts";
 import { MACRO_RESEARCH_STRATEGY } from "./policy.ts";
 import { fetchCftcMacroSeries } from "./providers/cftc.ts";
 import { fetchDefiLlamaMacroSeries } from "./providers/defillama.ts";
@@ -43,6 +51,9 @@ export type MacroSyncOutcome = {
   seriesSynced: number;
   pointsUpserted: number;
   anomalies: MacroAnomalySignal[];
+  signals: MacroSignal[];
+  notableSignals: MacroSignal[];
+  yieldCurveAnalysis: MacroYieldCurveAnalysis | null;
   scheduledReportId: string | null;
 };
 
@@ -152,12 +163,19 @@ export async function syncMacroTelemetry(
     run.completedAt = new Date().toISOString();
     await completeMacroSyncRun(db, run);
 
+    const signals = snapshot.summary.signals ?? [];
+    const notableSignals = selectNotableMacroSignals(signals);
+    const yieldCurveAnalysis = snapshot.summary.yieldCurveAnalysis ?? null;
+
     return {
       runId,
       snapshot,
       seriesSynced,
       pointsUpserted,
       anomalies: snapshot.summary.anomalies,
+      signals,
+      notableSignals,
+      yieldCurveAnalysis,
       scheduledReportId,
     };
   } catch (error) {
@@ -252,6 +270,64 @@ export async function triggerMacroResearchRun(
   return { reportId, runId, snapshotId: snapshot.snapshotId };
 }
 
+export function evaluateMacroResearchScheduleDecision(input: {
+  snapshot: Pick<MacroFrozenLedger, "summary" | "materialityDiff">;
+  harness: MacroHarnessConfig;
+  latestReportPublishedAt: string | null;
+  lastScheduledCompletedAt: string | null;
+  nowMs: number;
+}): { shouldSchedule: boolean; reason: string | null } {
+  const { snapshot, harness, latestReportPublishedAt, lastScheduledCompletedAt, nowMs } = input;
+  const parseTs = (iso: string | null): number => {
+    if (!iso) return 0;
+    const ms = Date.parse(iso);
+    return Number.isFinite(ms) ? ms : 0;
+  };
+
+  const cooldownMs = harness.researchCooldownHours * 3_600_000;
+  const lastRunTime = Math.max(parseTs(latestReportPublishedAt), parseTs(lastScheduledCompletedAt));
+  if (lastRunTime > 0 && nowMs - lastRunTime < cooldownMs) {
+    return { shouldSchedule: false, reason: null };
+  }
+
+  const triggerPillars = new Set(
+    snapshot.summary.anomalies.filter(a => a.severity === "trigger").map(a => a.pillar),
+  );
+  const isFreshActionableTransition = (t: MacroSignal["transition"]): boolean =>
+    t === "new" || t === "escalated" || t === "uninverted";
+  const criticalSignalTriggers = (snapshot.summary.signals ?? []).filter(
+    s =>
+      (s.severity === "critical" && isFreshActionableTransition(s.transition))
+      || (s.category === "yield_curve" && (s.severity === "alert" || s.severity === "critical") && isFreshActionableTransition(s.transition))
+      || ((s.severity === "alert" || s.severity === "critical") && s.transition === "uninverted"),
+  );
+  const curveInversionFlipTriggered = Boolean(
+    harness.materialityGate.invalidateOnCurveInversionFlip
+    && snapshot.materialityDiff.curveInversionFlipped,
+  );
+  const anomalyTriggered = harness.anomalyTrigger.enabled
+    && (triggerPillars.size >= harness.anomalyTrigger.minCorroboratingPillars || criticalSignalTriggers.length > 0);
+
+  const cadenceMs = harness.researchCadenceHours * 3_600_000;
+  const latestPublishedMs = parseTs(latestReportPublishedAt);
+  const cadenceElapsed = latestPublishedMs === 0 || nowMs - latestPublishedMs >= cadenceMs;
+  const shouldRunCadence = cadenceElapsed && (snapshot.materialityDiff.isMaterial || latestPublishedMs === 0);
+
+  if (!anomalyTriggered && !curveInversionFlipTriggered && !shouldRunCadence) {
+    return { shouldSchedule: false, reason: null };
+  }
+
+  const reason = harness.anomalyTrigger.enabled && criticalSignalTriggers.length > 0
+    ? `Critical macro monitor signal triggered: ${criticalSignalTriggers.map(s => s.titleEn).join("; ")}`
+    : curveInversionFlipTriggered
+      ? `Yield curve inversion state flipped (${snapshot.summary.yieldCurveAnalysis?.headlineEn ?? snapshot.summary.regime})`
+      : anomalyTriggered
+        ? `Corroborated macro anomaly across ${triggerPillars.size} pillars (${[...triggerPillars].join(", ")})`
+        : `Scheduled weekly macro & valuation anchor cadence (${snapshot.summary.regime})`;
+
+  return { shouldSchedule: true, reason };
+}
+
 async function maybeScheduleMacroRun(
   env: AnalysisEnv,
   snapshot: MacroFrozenLedger,
@@ -264,41 +340,36 @@ async function maybeScheduleMacroRun(
   const recentRuns = await listRecentMacroSyncRuns(db, 15);
   const lastScheduled = recentRuns.find(r => r.scheduledReportId && r.status === "completed");
 
-  const cooldownMs = harness.researchCooldownHours * 3_600_000;
-  const lastRunTime = Math.max(
-    latestReport?.publishedAt ? Date.parse(latestReport.publishedAt) : 0,
-    lastScheduled?.completedAt ? Date.parse(lastScheduled.completedAt) : 0,
-  );
-  if (lastRunTime > 0 && now.getTime() - lastRunTime < cooldownMs) {
+  const decision = evaluateMacroResearchScheduleDecision({
+    snapshot,
+    harness,
+    latestReportPublishedAt: latestReport?.publishedAt ?? null,
+    lastScheduledCompletedAt: lastScheduled?.completedAt ?? null,
+    nowMs: now.getTime(),
+  });
+  if (!decision.shouldSchedule || !decision.reason) {
     return null;
   }
 
-  const triggerPillars = new Set(
-    snapshot.summary.anomalies.filter(a => a.severity === "trigger").map(a => a.pillar),
-  );
-  const anomalyTriggered = harness.anomalyTrigger.enabled
-    && triggerPillars.size >= harness.anomalyTrigger.minCorroboratingPillars;
-
-  const cadenceMs = harness.researchCadenceHours * 3_600_000;
-  const cadenceElapsed = !latestReport?.publishedAt || now.getTime() - Date.parse(latestReport.publishedAt) >= cadenceMs;
-  const shouldRunCadence = cadenceElapsed && (snapshot.materialityDiff.isMaterial || !latestReport);
-
-  if (!anomalyTriggered && !shouldRunCadence) {
-    return null;
-  }
-
-  const reason = anomalyTriggered
-    ? `Corroborated macro anomaly across ${triggerPillars.size} pillars (${[...triggerPillars].join(", ")})`
-    : `Scheduled weekly macro & valuation anchor cadence (${snapshot.summary.regime})`;
-
-  const started = await triggerMacroResearchRun(env, { reason, snapshot });
+  const started = await triggerMacroResearchRun(env, { reason: decision.reason, snapshot });
   return started.reportId;
 }
 
 export async function refreshMacroTelemetryAndSchedule(
   env: AnalysisEnv,
   now = new Date(),
-): Promise<{ ok: boolean; skipped?: string; runId?: string; scheduledReportId?: string | null }> {
+): Promise<{
+  ok: boolean;
+  skipped?: string;
+  runId?: string;
+  snapshotId?: string;
+  asOf?: string;
+  signals?: MacroSignal[];
+  notableSignals?: MacroSignal[];
+  yieldCurveAnalysis?: MacroYieldCurveAnalysis | null;
+  valuationPack?: MacroValuationPack | null;
+  scheduledReportId?: string | null;
+}> {
   const db = requireDb(env);
   await ensureMacroSeriesCatalogSeeded(db, now.toISOString());
   const harness = await readMacroHarnessConfig(db);
@@ -319,6 +390,12 @@ export async function refreshMacroTelemetryAndSchedule(
   return {
     ok: true,
     runId: outcome.runId,
+    snapshotId: outcome.snapshot.snapshotId,
+    asOf: outcome.snapshot.asOf,
+    signals: outcome.signals,
+    notableSignals: outcome.notableSignals,
+    yieldCurveAnalysis: outcome.yieldCurveAnalysis,
+    valuationPack: outcome.snapshot.valuationPack,
     scheduledReportId: outcome.scheduledReportId,
   };
 }

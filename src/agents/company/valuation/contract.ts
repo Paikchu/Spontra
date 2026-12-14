@@ -464,6 +464,20 @@ export type ValuationMacroAnchors = {
   terminalGrowthCeiling: number;
   effectiveCostOfDebtAnchor: number | null;
   waccSpreadSignal: "tightening" | "neutral" | "widening";
+  curveSlope10y2yBps?: number | null;
+  curveSlope10y3mBps?: number | null;
+  yieldCurveStatus?: string | null;
+  yieldCurveInverted?: boolean;
+  curveInversionDays?: number | null;
+  yieldCurveSummaryZh?: string | null;
+  yieldCurveValuationImpactZh?: string | null;
+  activeMacroSignals?: Array<{
+    signalId: string;
+    category: string;
+    severity: string;
+    titleZh: string;
+    valuationImpactZh: string;
+  }>;
 };
 
 export type ValuationMacroStressResult = {

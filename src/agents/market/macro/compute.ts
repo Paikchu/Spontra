@@ -8,11 +8,14 @@ import {
   type MacroMaterialityDiff,
   type MacroRegime,
   type MacroSeriesRow,
+  type MacroSignal,
   type MacroSnapshotSummary,
   type MacroStressShockSpec,
   type MacroValuationPack,
+  type MacroYieldCurveAnalysis,
   type MacroYieldCurvePoint,
 } from "./contract.ts";
+import { evaluateMacroSignalMonitors, toMacroSignalSummary } from "./monitors.ts";
 import type { ProviderPoint } from "./providers/types.ts";
 
 export function clamp(value: number, min: number, max: number): number {
@@ -121,6 +124,7 @@ function lookbackDeltaDays(points: ProviderPoint[] | undefined, targetDays: numb
 
 export function synthesizeDerivedMacroSeries(pointsBySeriesId: Map<string, ProviderPoint[]>): Map<string, ProviderPoint[]> {
   const derived = new Map<string, ProviderPoint[]>();
+  const ust30y = pointsBySeriesId.get("macro_us_ust_30y") ?? [];
   const ust10y = pointsBySeriesId.get("macro_us_ust_10y") ?? [];
   const ust2y = pointsBySeriesId.get("macro_us_ust_2y") ?? [];
   const ust3m = pointsBySeriesId.get("macro_us_ust_3m") ?? [];
@@ -133,16 +137,20 @@ export function synthesizeDerivedMacroSeries(pointsBySeriesId: Map<string, Provi
 
   const slope10y2y: ProviderPoint[] = [];
   const slope10y3m: ProviderPoint[] = [];
+  const slope30y2y: ProviderPoint[] = [];
+  const slope2y3m: ProviderPoint[] = [];
   const impliedErpPts: ProviderPoint[] = [];
 
   for (const p10 of ust10y) {
     const v2 = map2y.get(p10.date);
-    if (typeof v2 === "number") {
-      slope10y2y.push({ date: p10.date, value: round((p10.value - v2) * 100, 2) });
+    const s10y2y = typeof v2 === "number" ? round((p10.value - v2) * 100, 2) : null;
+    if (s10y2y !== null) {
+      slope10y2y.push({ date: p10.date, value: s10y2y });
     }
     const v3m = map3m.get(p10.date);
-    if (typeof v3m === "number") {
-      slope10y3m.push({ date: p10.date, value: round((p10.value - v3m) * 100, 2) });
+    const s10y3m = typeof v3m === "number" ? round((p10.value - v3m) * 100, 2) : null;
+    if (s10y3m !== null) {
+      slope10y3m.push({ date: p10.date, value: s10y3m });
     }
     const hy = latestOnOrBefore(hyOas, p10.date) ?? 360;
     const tips = latestOnOrBefore(real10y, p10.date) ?? 1.8;
@@ -151,13 +159,51 @@ export function synthesizeDerivedMacroSeries(pointsBySeriesId: Map<string, Provi
       hyOasBps: hy,
       realRate10yPct: tips,
       vixLevel: vixVal,
+      curveSlope10y2yBps: s10y2y,
+      curveSlope10y3mBps: s10y3m,
     });
     impliedErpPts.push({ date: p10.date, value: erpPct });
   }
 
+  for (const p30 of ust30y) {
+    const v2 = map2y.get(p30.date);
+    if (typeof v2 === "number") {
+      slope30y2y.push({ date: p30.date, value: round((p30.value - v2) * 100, 2) });
+    }
+  }
+
+  for (const p2 of ust2y) {
+    const v3m = map3m.get(p2.date);
+    if (typeof v3m === "number") {
+      slope2y3m.push({ date: p2.date, value: round((p2.value - v3m) * 100, 2) });
+    }
+  }
+
   if (slope10y2y.length) derived.set("macro_us_curve_10y_2y", slope10y2y);
   if (slope10y3m.length) derived.set("macro_us_curve_10y_3m", slope10y3m);
+  if (slope30y2y.length) derived.set("macro_us_curve_30y_2y", slope30y2y);
+  if (slope2y3m.length) derived.set("macro_us_curve_2y_3m", slope2y3m);
   if (impliedErpPts.length) derived.set("macro_us_implied_erp", impliedErpPts);
+
+  const unrate = pointsBySeriesId.get("macro_us_unemployment_rate") ?? [];
+  if (unrate.length >= 4) {
+    const avg3: Array<{ date: string; value: number }> = [];
+    for (let i = 2; i < unrate.length; i += 1) {
+      const m = (unrate[i]!.value + unrate[i - 1]!.value + unrate[i - 2]!.value) / 3;
+      avg3.push({ date: unrate[i]!.date, value: m });
+    }
+    const sahmPts: ProviderPoint[] = [];
+    for (let i = 0; i < avg3.length; i += 1) {
+      const cur = avg3[i]!;
+      const start = Math.max(0, i - 12);
+      let minPrior = cur.value;
+      for (let j = start; j <= i; j += 1) {
+        if (avg3[j]!.value < minPrior) minPrior = avg3[j]!.value;
+      }
+      sahmPts.push({ date: cur.date, value: round(Math.max(0, cur.value - minPrior), 3) });
+    }
+    if (sahmPts.length) derived.set("macro_us_sahm_indicator", sahmPts);
+  }
 
   const fedAssets = pointsBySeriesId.get("macro_policy_fed_assets") ?? [];
   const tga = pointsBySeriesId.get("macro_liq_tga_balance") ?? [];
@@ -236,6 +282,48 @@ export function synthesizeDerivedMacroSeries(pointsBySeriesId: Map<string, Provi
     if (cuAu.length) derived.set("macro_cmd_copper_gold_ratio", cuAu);
   }
 
+  const ecbAssets = pointsBySeriesId.get("macro_liq_ecb_assets") ?? [];
+  const bojAssets = pointsBySeriesId.get("macro_liq_boj_assets") ?? [];
+  const eurusd = pointsBySeriesId.get("macro_fx_eurusd") ?? [];
+  const usdjpy = pointsBySeriesId.get("macro_fx_usdjpy") ?? [];
+  if (fedAssets.length && ecbAssets.length && bojAssets.length && eurusd.length && usdjpy.length) {
+    const g3Usd: ProviderPoint[] = [];
+    for (const pt of fedAssets) {
+      const ecbT = carryForwardLookup(ecbAssets, pt.date, 21);
+      const eurUsd = carryForwardLookup(eurusd, pt.date, 14);
+      const bojT = carryForwardLookup(bojAssets, pt.date, 50);
+      const usdJpy = carryForwardLookup(usdjpy, pt.date, 14);
+      if (ecbT !== null && eurUsd !== null && bojT !== null && usdJpy !== null && usdJpy > 0) {
+        g3Usd.push({ date: pt.date, value: round(pt.value + ecbT * eurUsd + bojT / usdJpy, 3) });
+      }
+    }
+    if (g3Usd.length) derived.set("macro_liq_g3_cb_assets_usd", g3Usd);
+  }
+
+  const jp10y = pointsBySeriesId.get("macro_rates_jp_10y") ?? [];
+  if (jp10y.length && ust10y.length) {
+    const usJp: ProviderPoint[] = [];
+    for (const pt of jp10y) {
+      const usVal = carryForwardLookup(ust10y, pt.date, 35);
+      if (usVal !== null) {
+        usJp.push({ date: pt.date, value: round((usVal - pt.value) * 100, 1) });
+      }
+    }
+    if (usJp.length) derived.set("macro_rates_us_jp_10y_spread", usJp);
+  }
+
+  const de10y = pointsBySeriesId.get("macro_rates_de_10y") ?? [];
+  if (de10y.length && ust10y.length) {
+    const usDe: ProviderPoint[] = [];
+    for (const pt of de10y) {
+      const usVal = carryForwardLookup(ust10y, pt.date, 35);
+      if (usVal !== null) {
+        usDe.push({ date: pt.date, value: round((usVal - pt.value) * 100, 1) });
+      }
+    }
+    if (usDe.length) derived.set("macro_rates_us_de_10y_spread", usDe);
+  }
+
   return derived;
 }
 
@@ -243,12 +331,22 @@ export function computeDeterministicErpPct(params: {
   hyOasBps: number;
   realRate10yPct: number;
   vixLevel: number;
+  curveSlope10y2yBps?: number | null;
+  curveSlope10y3mBps?: number | null;
 }): number {
   const baseErpPct = 4.6;
   const creditComponent = clamp(((params.hyOasBps - 380) / 100) * 0.28, -0.55, 2.2);
   const volComponent = clamp((params.vixLevel - 18) * 0.04, -0.25, 1.2);
   const realRateComponent = clamp((1.8 - params.realRate10yPct) * 0.15, -0.35, 0.35);
-  return round(clamp(baseErpPct + creditComponent + volComponent + realRateComponent, 3.6, 7.8), 3);
+
+  const observedSlopes = [params.curveSlope10y2yBps, params.curveSlope10y3mBps]
+    .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  const minInversion = observedSlopes.length ? Math.min(...observedSlopes) : 0;
+  const curveInversionComponent = minInversion < 0
+    ? clamp((-minInversion / 100) * 0.45 + 0.12, 0.12, 0.45)
+    : 0;
+
+  return round(clamp(baseErpPct + creditComponent + volComponent + realRateComponent + curveInversionComponent, 3.6, 8.0), 3);
 }
 
 function rowVal(byId: Map<string, MacroSeriesRow>, seriesId: string): number | null {
@@ -274,15 +372,34 @@ export function evaluateMacroRegimeAndAnomalies(
   rows: MacroSeriesRow[],
   pointsBySeriesId: Map<string, ProviderPoint[]>,
   harness: MacroHarnessConfig,
+  options?: {
+    previousSummary?: MacroSnapshotSummary | null;
+    asOf?: string;
+  },
 ): {
   regime: MacroRegime;
   regimeConfidence: number;
   liquidityRegime: MacroLiquidityRegime;
   liquiditySummary: NonNullable<MacroSnapshotSummary["liquiditySummary"]>;
   pillarScores: MacroSnapshotSummary["pillarScores"];
+  yieldCurveAnalysis: MacroYieldCurveAnalysis | null;
+  signals: MacroSignal[];
   anomalies: MacroAnomalySignal[];
 } {
   const byId = new Map(rows.map(r => [r.seriesId, r]));
+
+  const resolvedAsOf = options?.asOf
+    ?? rows.map(r => r.latestDate).filter((d): d is string => Boolean(d)).sort().at(-1)
+    ?? new Date().toISOString().slice(0, 10);
+
+  const { yieldCurveAnalysis, signals } = evaluateMacroSignalMonitors({
+    asOf: resolvedAsOf,
+    rows,
+    byId,
+    pointsBySeriesId,
+    harness,
+    previousSummary: options?.previousSummary ?? null,
+  });
 
   const gdp = rowVal(byId, "macro_us_real_gdp_qoq") ?? 2.0;
   const unrate = rowVal(byId, "macro_us_unemployment_rate") ?? 4.1;
@@ -291,6 +408,7 @@ export function evaluateMacroRegimeAndAnomalies(
   const ust10y = rowVal(byId, "macro_us_ust_10y") ?? 4.25;
   const real10y = rowVal(byId, "macro_us_tips_10y_real") ?? 1.9;
   const slope10y2y = rowVal(byId, "macro_us_curve_10y_2y") ?? 15;
+  const slope10y3m = rowVal(byId, "macro_us_curve_10y_3m");
   const hyOas = rowVal(byId, "macro_us_hy_oas") ?? 340;
   const nfci = rowVal(byId, "macro_us_nfci") ?? -0.35;
   const vix = rowVal(byId, "macro_us_vix_proxy") ?? 17;
@@ -328,15 +446,36 @@ export function evaluateMacroRegimeAndAnomalies(
     100,
   );
 
+  const curvePenalty = yieldCurveAnalysis?.status === "deeply_inverted"
+    ? -42
+    : yieldCurveAnalysis?.status === "inverted_broad"
+      ? -34
+      : yieldCurveAnalysis?.status === "inverted_partial" || yieldCurveAnalysis?.status === "bull_steepening_uninvert"
+        ? -24
+        : slope10y2y > 15 && (slope10y3m === null || slope10y3m > 15)
+          ? 15
+          : 0;
+
   const growthScore = clamp(Math.round((gdp - 1.8) * 28 - Math.max(0, unrate - 4.3) * 24), -100, 100);
   const inflationScore = clamp(Math.round((2.4 - corePce) * 35 + (2.35 - breakeven10y) * 25), -100, 100);
-  const ratesScore = clamp(Math.round((2.0 - real10y) * 30 + (slope10y2y > 0 ? 15 : -20)), -100, 100);
+  const ratesScore = clamp(Math.round((2.0 - real10y) * 30 + curvePenalty), -100, 100);
   const creditScore = clamp(Math.round((380 - hyOas) * 0.25 - nfci * 45 - Math.max(0, vix - 20) * 2.5), -100, 100);
   const fxScore = clamp(Math.round((104 - dxy) * 4), -100, 100);
   const policyScore = clamp(Math.round((4.5 - effr) * 18 + (real10y > 2.1 ? -15 : 10)), -100, 100);
 
   const stanceOf = (score: number): "supportive" | "neutral" | "headwind" =>
     score >= 15 ? "supportive" : score <= -15 ? "headwind" : "neutral";
+
+  const curveTagZh = yieldCurveAnalysis?.isInverted
+    ? "（倒挂预警）"
+    : yieldCurveAnalysis?.status === "bull_steepening_uninvert"
+      ? "（牛陡解倒挂）"
+      : "";
+  const curveTagEn = yieldCurveAnalysis?.isInverted
+    ? " (Inverted)"
+    : yieldCurveAnalysis?.status === "bull_steepening_uninvert"
+      ? " (Bull-Steepening Un-inversion)"
+      : "";
 
   const pillarScores: MacroSnapshotSummary["pillarScores"] = {
     growth: {
@@ -354,8 +493,8 @@ export function evaluateMacroRegimeAndAnomalies(
     rates: {
       score: ratesScore,
       stance: stanceOf(ratesScore),
-      headlineEn: `10Y UST ${ust10y.toFixed(2)}%, 10Y-2Y ${Math.round(slope10y2y)}bps`,
-      headlineZh: `10Y 美债 ${ust10y.toFixed(2)}%，10Y-2Y 利差 ${Math.round(slope10y2y)}bps`,
+      headlineEn: `10Y UST ${ust10y.toFixed(2)}%, 10Y-2Y ${Math.round(slope10y2y)}bps${slope10y3m !== null ? `, 10Y-3M ${Math.round(slope10y3m)}bps` : ""}${curveTagEn}`,
+      headlineZh: `10Y 美债 ${ust10y.toFixed(2)}%，10Y-2Y ${Math.round(slope10y2y)}bps${slope10y3m !== null ? `，10Y-3M ${Math.round(slope10y3m)}bps` : ""}${curveTagZh}`,
     },
     credit: {
       score: creditScore,
@@ -520,6 +659,60 @@ export function evaluateMacroRegimeAndAnomalies(
       });
     }
 
+    const slope10y2yActual = rowVal(byId, "macro_us_curve_10y_2y");
+    if (slope10y2yActual !== null && slope10y2yActual < harness.anomalyTrigger.curve10y2yInversionBpsThreshold) {
+      anomalies.push({
+        seriesId: "macro_us_curve_10y_2y",
+        pillar: "rates",
+        reason: `US Treasury 10Y-2Y curve inverted at ${round(slope10y2yActual, 1)} bps`,
+        severity: "trigger",
+        value: slope10y2yActual,
+        threshold: harness.anomalyTrigger.curve10y2yInversionBpsThreshold,
+        deltaAbs: byId.get("macro_us_curve_10y_2y")?.deltaAbs ?? null,
+        zScore3y: byId.get("macro_us_curve_10y_2y")?.zScore3y ?? null,
+      });
+    }
+
+    if (slope10y3m !== null && slope10y3m < harness.anomalyTrigger.curve10y3mInversionBpsThreshold) {
+      anomalies.push({
+        seriesId: "macro_us_curve_10y_3m",
+        pillar: "rates",
+        reason: `US Treasury 10Y-3M curve inverted at ${round(slope10y3m, 1)} bps`,
+        severity: "trigger",
+        value: slope10y3m,
+        threshold: harness.anomalyTrigger.curve10y3mInversionBpsThreshold,
+        deltaAbs: byId.get("macro_us_curve_10y_3m")?.deltaAbs ?? null,
+        zScore3y: byId.get("macro_us_curve_10y_3m")?.zScore3y ?? null,
+      });
+    }
+
+    if (yieldCurveAnalysis?.status === "bull_steepening_uninvert") {
+      anomalies.push({
+        seriesId: "macro_us_curve_10y_2y",
+        pillar: "rates",
+        reason: `Yield curve un-inverted via bull steepening (10Y-2Y ${round(slope10y2yActual ?? 0, 1)} bps)`,
+        severity: "trigger",
+        value: slope10y2yActual ?? 0,
+        threshold: 0,
+        deltaAbs: byId.get("macro_us_curve_10y_2y")?.deltaAbs ?? null,
+        zScore3y: byId.get("macro_us_curve_10y_2y")?.zScore3y ?? null,
+      });
+    }
+
+    const sahmVal = rowVal(byId, "macro_us_sahm_indicator");
+    if (sahmVal !== null && sahmVal >= harness.anomalyTrigger.sahmRuleThresholdPp) {
+      anomalies.push({
+        seriesId: "macro_us_sahm_indicator",
+        pillar: "growth",
+        reason: `Sahm Rule indicator reached ${sahmVal.toFixed(2)}pp (>= ${harness.anomalyTrigger.sahmRuleThresholdPp.toFixed(2)}pp)`,
+        severity: "trigger",
+        value: sahmVal,
+        threshold: harness.anomalyTrigger.sahmRuleThresholdPp,
+        deltaAbs: byId.get("macro_us_sahm_indicator")?.deltaAbs ?? null,
+        zScore3y: byId.get("macro_us_sahm_indicator")?.zScore3y ?? null,
+      });
+    }
+
     for (const row of rows) {
       if (row.zScore3y !== null && Math.abs(row.zScore3y) >= harness.anomalyTrigger.zScoreThreshold) {
         if (anomalies.some(a => a.seriesId === row.seriesId)) continue;
@@ -543,9 +736,21 @@ export function evaluateMacroRegimeAndAnomalies(
     liquidityRegime,
     liquiditySummary,
     pillarScores,
+    yieldCurveAnalysis,
+    signals,
     anomalies,
   };
 }
+
+export const YIELD_CURVE_INVERSION_RECESSION_SHOCK: MacroStressShockSpec = {
+  id: "yield_curve_inversion_recession",
+  labelEn: "Yield Curve Inversion Recession (-85bps Rf / +160bps ERP)",
+  labelZh: "收益率倒挂衰退传导 (-85bps Rf / +160bps ERP)",
+  rfDeltaBps: -85,
+  erpDeltaBps: 160,
+  hyOasDeltaBps: 260,
+  growthDeltaBps: -90,
+};
 
 export async function buildMacroValuationPack(params: {
   snapshotId: string;
@@ -555,6 +760,8 @@ export async function buildMacroValuationPack(params: {
   regimeConfidence: number;
   rows: MacroSeriesRow[];
   harness: MacroHarnessConfig;
+  yieldCurveAnalysis?: MacroYieldCurveAnalysis | null;
+  signals?: MacroSignal[];
   previousPack?: MacroValuationPack | null;
   sourceReportId?: string | null;
   sourceVersion?: string | null;
@@ -565,17 +772,23 @@ export async function buildMacroValuationPack(params: {
     v !== null && Number.isFinite(v) ? round(v / 100, 5) : null;
 
   const ust3m = rowVal(byId, "macro_us_ust_3m");
+  const ust6m = rowVal(byId, "macro_us_ust_6m");
+  const ust1y = rowVal(byId, "macro_us_ust_1y");
   const ust2y = rowVal(byId, "macro_us_ust_2y");
   const ust5y = rowVal(byId, "macro_us_ust_5y");
   const ust10y = rowVal(byId, "macro_us_ust_10y");
+  const ust20y = rowVal(byId, "macro_us_ust_20y");
   const ust30y = rowVal(byId, "macro_us_ust_30y");
 
   const yieldCurve: MacroYieldCurvePoint[] = [];
   for (const [tenor, label, yieldPct] of [
     ["3m", "3M", ust3m],
+    ["6m", "6M", ust6m],
+    ["1y", "1Y", ust1y],
     ["2y", "2Y", ust2y],
     ["5y", "5Y", ust5y],
     ["10y", "10Y", ust10y],
+    ["20y", "20Y", ust20y],
     ["30y", "30Y", ust30y],
   ] as const) {
     if (typeof yieldPct === "number" && Number.isFinite(yieldPct)) {
@@ -594,6 +807,8 @@ export async function buildMacroValuationPack(params: {
   const inflation5y5y = pctToDecimal(rowVal(byId, "macro_us_inflation_5y5y"));
   const curveSlope10y2yBps = rowVal(byId, "macro_us_curve_10y_2y");
   const curveSlope10y3mBps = rowVal(byId, "macro_us_curve_10y_3m");
+  const curveSlope30y2yBps = rowVal(byId, "macro_us_curve_30y_2y");
+  const curveSlope2y3mBps = rowVal(byId, "macro_us_curve_2y_3m");
 
   const igOasBps = rowVal(byId, "macro_us_ig_oas");
   const bbbOasBps = rowVal(byId, "macro_us_bbb_oas");
@@ -654,12 +869,19 @@ export async function buildMacroValuationPack(params: {
         ? "compressing"
         : "stable";
 
+  const isCurveInverted = Boolean(params.yieldCurveAnalysis?.isInverted);
+  const isUninverting = params.yieldCurveAnalysis?.status === "bull_steepening_uninvert";
+  const downsideElevated = params.regime === "recession_risk" || params.regime === "stagflation" || isCurveInverted || isUninverting;
+  const downsideProb = downsideElevated ? 0.3 : 0.25;
+  const upsideProb = downsideElevated ? 0.2 : (params.regime === "goldilocks" ? 0.3 : 0.25);
+  const baseProb = round(1 - upsideProb - downsideProb, 2);
+
   const scenarioBridge: MacroValuationPack["scenarioBridge"] = {
     upside: {
       id: "upside",
       labelEn: "Disinflationary Soft Landing",
       labelZh: "温和去通胀软着陆",
-      probability: params.regime === "goldilocks" ? 0.3 : 0.25,
+      probability: upsideProb,
       rfDeltaBps: -45,
       erpDeltaBps: -35,
       growthDeltaBps: 30,
@@ -671,7 +893,7 @@ export async function buildMacroValuationPack(params: {
       id: "base",
       labelEn: "Anchored Macro Baseline",
       labelZh: "宏观基准定锚情景",
-      probability: 0.5,
+      probability: baseProb,
       rfDeltaBps: 0,
       erpDeltaBps: 0,
       growthDeltaBps: 0,
@@ -681,15 +903,19 @@ export async function buildMacroValuationPack(params: {
     },
     downside: {
       id: "downside",
-      labelEn: "Credit Tightening / Stagflation",
-      labelZh: "信用收紧或二次通胀压力",
-      probability: params.regime === "recession_risk" || params.regime === "stagflation" ? 0.3 : 0.25,
-      rfDeltaBps: params.regime === "recession_risk" ? -60 : 75,
-      erpDeltaBps: 120,
-      growthDeltaBps: -60,
-      waccShiftBps: params.regime === "recession_risk" ? 60 : 195,
-      summaryEn: "Equity risk premium widens +120bps and nominal growth cools -60bps under tighter credit.",
-      summaryZh: "金融条件收紧推升股权风险溢价 +120bps，名义增长承压 -60bps，压缩高久期估值。",
+      labelEn: isCurveInverted || isUninverting ? "Curve Inversion / Growth Slowdown" : "Credit Tightening / Stagflation",
+      labelZh: isCurveInverted || isUninverting ? "收益率倒挂传导 / 信用收缩" : "信用收紧或二次通胀压力",
+      probability: downsideProb,
+      rfDeltaBps: params.regime === "recession_risk" || isCurveInverted || isUninverting ? -70 : 75,
+      erpDeltaBps: isCurveInverted || isUninverting ? 140 : 120,
+      growthDeltaBps: isCurveInverted || isUninverting ? -80 : -60,
+      waccShiftBps: params.regime === "recession_risk" || isCurveInverted || isUninverting ? 70 : 195,
+      summaryEn: isCurveInverted || isUninverting
+        ? "Yield curve inversion tightens credit creation; ERP widens +140bps and growth slows -80bps, outweighing -70bps lower risk-free rate."
+        : "Equity risk premium widens +120bps and nominal growth cools -60bps under tighter credit.",
+      summaryZh: isCurveInverted || isUninverting
+        ? "收益率曲线倒挂向信贷与盈利传导：尽管长端无风险利率回落 70bps，但股权风险溢价跳升 +140bps 且名义增长下修 -80bps，周期与高杠杆公司估值承压。"
+        : "金融条件收紧推升股权风险溢价 +120bps，名义增长承压 -60bps，压缩高久期估值。",
     },
   };
 
@@ -721,7 +947,12 @@ export async function buildMacroValuationPack(params: {
       hyOasDeltaBps: 175,
       growthDeltaBps: -50,
     },
+    YIELD_CURVE_INVERSION_RECESSION_SHOCK,
   ];
+
+  const activeSignals = (params.signals ?? [])
+    .filter(s => s.active || s.severity !== "normal")
+    .map(toMacroSignalSummary);
 
   const candidateHashInput = JSON.stringify({
     rf10y: riskFree10y !== null ? Math.round(riskFree10y * 2000) : null, // 5bps bucket
@@ -729,6 +960,8 @@ export async function buildMacroValuationPack(params: {
     hy: hyOasBps !== null ? Math.round(hyOasBps / 25) * 25 : null,
     ng: Math.round(longRunNominalGrowth * 2000),
     regime: params.regime,
+    curveStatus: params.yieldCurveAnalysis?.status ?? null,
+    curve10y2y: curveSlope10y2yBps !== null ? Math.round(curveSlope10y2yBps / 15) * 15 : null,
   });
   const candidateMaterialHash = (await sha256(candidateHashInput)).slice(0, 24);
 
@@ -746,6 +979,8 @@ export async function buildMacroValuationPack(params: {
       inflation5y5y,
       curveSlope10y2yBps,
       curveSlope10y3mBps,
+      curveSlope30y2yBps,
+      curveSlope2y3mBps,
       impliedErp,
       erpSource,
       igOasBps,
@@ -755,6 +990,7 @@ export async function buildMacroValuationPack(params: {
       effectiveCostOfDebtAnchor,
       waccSpreadSignal,
       yieldCurve,
+      yieldCurveAnalysis: params.yieldCurveAnalysis ?? null,
     },
     growthAnchors: {
       longRunRealGdp,
@@ -765,6 +1001,7 @@ export async function buildMacroValuationPack(params: {
     },
     scenarioBridge,
     stressShocks,
+    activeSignals,
     provenance: {
       claimIds: [...MACRO_CANONICAL_CLAIM_IDS],
       ledgerHash: params.ledgerHash,
@@ -800,6 +1037,8 @@ export function computeMacroMaterialityDiff(
       erpDeltaBps: null,
       hyOasDeltaBps: null,
       nominalGrowthDeltaBps: null,
+      curveSlope10y2yDeltaBps: null,
+      curveInversionFlipped: false,
       regimeFlipped: false,
       invalidateClaimIds: [...gate.invalidateClaimIds],
     };
@@ -817,6 +1056,17 @@ export function computeMacroMaterialityDiff(
   const nominalGrowthDeltaBps = Math.round(
     (next.growthAnchors.longRunNominalGrowth - previous.growthAnchors.longRunNominalGrowth) * 10_000,
   );
+  const curveSlope10y2yDeltaBps =
+    previous.discountAnchors.curveSlope10y2yBps !== null && next.discountAnchors.curveSlope10y2yBps !== null
+      ? Math.round(next.discountAnchors.curveSlope10y2yBps - previous.discountAnchors.curveSlope10y2yBps)
+      : null;
+  const prevInverted = previous.discountAnchors.yieldCurveAnalysis?.isInverted
+    ?? ((previous.discountAnchors.curveSlope10y2yBps !== null && previous.discountAnchors.curveSlope10y2yBps < 0)
+      || (previous.discountAnchors.curveSlope10y3mBps !== null && previous.discountAnchors.curveSlope10y3mBps < 0));
+  const nextInverted = next.discountAnchors.yieldCurveAnalysis?.isInverted
+    ?? ((next.discountAnchors.curveSlope10y2yBps !== null && next.discountAnchors.curveSlope10y2yBps < 0)
+      || (next.discountAnchors.curveSlope10y3mBps !== null && next.discountAnchors.curveSlope10y3mBps < 0));
+  const curveInversionFlipped = prevInverted !== nextInverted;
   const regimeFlipped = previous.regime !== next.regime;
 
   const reasons: string[] = [];
@@ -832,6 +1082,12 @@ export function computeMacroMaterialityDiff(
   if (Math.abs(nominalGrowthDeltaBps) >= gate.longRunNominalGrowthBps) {
     reasons.push(`longRunNominalGrowth moved ${nominalGrowthDeltaBps}bps (>= ${gate.longRunNominalGrowthBps}bps)`);
   }
+  if (curveSlope10y2yDeltaBps !== null && Math.abs(curveSlope10y2yDeltaBps) >= gate.curveSlopeBps) {
+    reasons.push(`curveSlope10y2y moved ${curveSlope10y2yDeltaBps}bps (>= ${gate.curveSlopeBps}bps)`);
+  }
+  if (gate.invalidateOnCurveInversionFlip && curveInversionFlipped) {
+    reasons.push(`yield curve inversion state flipped (${prevInverted ? "inverted" : "normal"} -> ${nextInverted ? "inverted" : "normal"})`);
+  }
   if (gate.invalidateOnRegimeFlip && regimeFlipped) {
     reasons.push(`macro regime shifted (${previous.regime} -> ${next.regime})`);
   }
@@ -844,6 +1100,8 @@ export function computeMacroMaterialityDiff(
     erpDeltaBps,
     hyOasDeltaBps,
     nominalGrowthDeltaBps,
+    curveSlope10y2yDeltaBps,
+    curveInversionFlipped,
     regimeFlipped,
     invalidateClaimIds: isMaterial ? [...gate.invalidateClaimIds] : [],
   };
@@ -855,6 +1113,10 @@ export function buildMacroSnapshotHighlights(rows: MacroSeriesRow[]): MacroSnaps
     "macro_us_ust_2y",
     "macro_us_tips_10y_real",
     "macro_us_curve_10y_2y",
+    "macro_us_curve_10y_3m",
+    "macro_us_curve_30y_2y",
+    "macro_us_curve_2y_3m",
+    "macro_us_sahm_indicator",
     "macro_us_core_pce_yoy",
     "macro_us_breakeven_10y",
     "macro_us_hy_oas",
@@ -870,7 +1132,7 @@ export function buildMacroSnapshotHighlights(rows: MacroSeriesRow[]): MacroSnaps
   ]);
   const selected = rows.filter(r => priorityIds.has(r.seriesId) || MACRO_PILLARS.includes(r.pillar));
   const ordered = selected.sort((a, b) => Number(priorityIds.has(b.seriesId)) - Number(priorityIds.has(a.seriesId)));
-  return ordered.slice(0, 18).map(r => ({
+  return ordered.slice(0, 20).map(r => ({
     seriesId: r.seriesId,
     pillar: r.pillar,
     titleEn: r.titleEn,

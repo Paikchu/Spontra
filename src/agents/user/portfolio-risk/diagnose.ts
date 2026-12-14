@@ -25,6 +25,7 @@ const diagnosisOutputSchema = z.object({
   concentrationFindings: z.array(z.string().min(1).max(300)).max(6).default([]),
   optionAndMarginReview: z.string().max(800).default(""),
   valuationAlignmentNotes: z.string().max(800).default(""),
+  macroRegimeAlignmentNotes: z.string().max(800).default(""),
   suggestedActions: z
     .array(
       z.object({
@@ -49,6 +50,7 @@ const SYSTEM_PROMPT = `你是 Spontra 的专业机构级仓位风控顾问（Por
 - concentrationFindings: 字符串数组，分析单票/底层聚合/板块集中度
 - optionAndMarginReview: 评估期权权利金与名义敞口、卖方保证金风险与安全边际缓冲
 - valuationAlignmentNotes: 结合 Spontra 站内已覆盖标的的合理估值区间位置（below/within/above），指出高估重仓或低估加仓机会
+- macroRegimeAlignmentNotes: 结合当前宏观体制、流动性体制、美债收益率曲线状态（如是否倒挂、10Y-2Y/10Y-3M 利差与持续天数）及活跃宏观预警信号，明确说明宏观变化对本组合仓位、现金比例、融资杠杆、行业暴露及核心持仓估值折现率的影响
 - suggestedActions: 数组，每项 { priority: "p1"|"p2"|"p3", action, rationale }`;
 
 export async function generatePortfolioAiDiagnosis(input: {
@@ -130,6 +132,7 @@ export async function generatePortfolioAiDiagnosis(input: {
     concentrationFindings: parsed.concentrationFindings,
     optionAndMarginReview: parsed.optionAndMarginReview,
     valuationAlignmentNotes: parsed.valuationAlignmentNotes,
+    macroRegimeAlignmentNotes: parsed.macroRegimeAlignmentNotes,
     suggestedActions: parsed.suggestedActions,
   };
 }

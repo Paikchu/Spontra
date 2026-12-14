@@ -1,6 +1,7 @@
 import { MACRO_SERIES_CATALOG, macroSeriesById } from "./catalog.ts";
 import type { ComputedSeriesMetrics } from "./compute.ts";
 import type {
+  MacroAdminSeriesPointsResponse,
   MacroAnomalySignal,
   MacroHarnessConfig,
   MacroPillar,
@@ -8,6 +9,7 @@ import type {
   MacroRegime,
   MacroSeriesDefinition,
   MacroSeriesDetailResponse,
+  MacroSeriesPointsRange,
   MacroSeriesRow,
   MacroSeriesTier,
   MacroSnapshotSummary,
@@ -32,6 +34,12 @@ export function defaultMacroHarnessConfig(): MacroHarnessConfig {
       netLiquidity4wChangeBnThreshold: 120,
       sofrIorbSpreadBpsThreshold: 12,
       vixTermRatioThreshold: 1.02,
+      curve10y2yInversionBpsThreshold: 0,
+      curve10y3mInversionBpsThreshold: 0,
+      curveDeepInversionBpsThreshold: -25,
+      sahmRuleThresholdPp: 0.5,
+      realRate10yThresholdPct: 2.25,
+      corePceAlertPct: 3.0,
     },
     materialityGate: {
       enabled: true,
@@ -39,12 +47,15 @@ export function defaultMacroHarnessConfig(): MacroHarnessConfig {
       impliedErpBps: 50,
       hyOasBps: 100,
       longRunNominalGrowthBps: 40,
+      curveSlopeBps: 35,
       invalidateOnRegimeFlip: true,
+      invalidateOnCurveInversionFlip: true,
       invalidateClaimIds: [
         "macro_valuation_discount_anchor",
         "macro_valuation_terminal_anchor",
         "macro_valuation_scenario_bridge",
         "macro_rates_curve",
+        "macro_yield_curve_signal",
         "macro_credit_spreads",
         "macro_growth_trend",
         "macro_inflation_trend",
@@ -105,14 +116,22 @@ export async function readMacroHarnessConfig(db: D1Database): Promise<MacroHarne
   if (!row) return defaults;
   const parsed = parseJson<Partial<MacroHarnessConfig>>(row.config_json, {});
   const isLegacyPreMigration = parsed.providers?.ofrEnabled === undefined;
+  const isLegacyPreCurveUpgrade = parsed.materialityGate?.invalidateOnCurveInversionFlip === undefined;
   const mergedAllowedDomains = isLegacyPreMigration && parsed.webResearch?.allowedDomains
     ? [...new Set([...parsed.webResearch.allowedDomains, ...defaults.webResearch.allowedDomains])]
     : (parsed.webResearch?.allowedDomains ?? defaults.webResearch.allowedDomains);
+  const mergedInvalidateClaimIds = isLegacyPreCurveUpgrade && parsed.materialityGate?.invalidateClaimIds
+    ? [...new Set([...parsed.materialityGate.invalidateClaimIds, "macro_yield_curve_signal"])]
+    : (parsed.materialityGate?.invalidateClaimIds ?? defaults.materialityGate.invalidateClaimIds);
   return {
     ...defaults,
     ...parsed,
     anomalyTrigger: { ...defaults.anomalyTrigger, ...(parsed.anomalyTrigger ?? {}) },
-    materialityGate: { ...defaults.materialityGate, ...(parsed.materialityGate ?? {}) },
+    materialityGate: {
+      ...defaults.materialityGate,
+      ...(parsed.materialityGate ?? {}),
+      invalidateClaimIds: mergedInvalidateClaimIds,
+    },
     providers: { ...defaults.providers, ...(parsed.providers ?? {}) },
     webResearch: {
       ...defaults.webResearch,
@@ -366,6 +385,111 @@ export async function readMacroSeriesDetail(
       zScore3y: series.zScore3y,
       pctRank3y: series.pctRank3y,
     },
+  };
+}
+
+/**
+ * Min-max bucket downsampling that preserves the first/last points and all local spikes/troughs
+ * (such as brief yield curve inversions or volatility spikes) within `maxPoints`.
+ */
+export function downsampleSeriesPoints(
+  points: Array<{ date: string; value: number }>,
+  maxPoints = 96,
+): Array<{ date: string; value: number }> {
+  if (points.length <= maxPoints || maxPoints < 4) return points;
+  const first = points[0]!;
+  const last = points[points.length - 1]!;
+  const interior = points.slice(1, -1);
+  const bucketCount = Math.floor((maxPoints - 2) / 2);
+  if (bucketCount < 1) return [first, last];
+
+  const middle: Array<{ date: string; value: number }> = [];
+  for (let b = 0; b < bucketCount; b += 1) {
+    const start = Math.floor((b * interior.length) / bucketCount);
+    const end = Math.floor(((b + 1) * interior.length) / bucketCount);
+    if (start >= end) continue;
+    let minIdx = start;
+    let maxIdx = start;
+    for (let i = start + 1; i < end; i += 1) {
+      if (interior[i]!.value < interior[minIdx]!.value) minIdx = i;
+      if (interior[i]!.value > interior[maxIdx]!.value) maxIdx = i;
+    }
+    if (minIdx < maxIdx) {
+      middle.push(interior[minIdx]!, interior[maxIdx]!);
+    } else if (maxIdx < minIdx) {
+      middle.push(interior[maxIdx]!, interior[minIdx]!);
+    } else {
+      middle.push(interior[minIdx]!);
+    }
+  }
+  return [first, ...middle, last];
+}
+
+export async function readMacroSeriesPointsBatch(
+  db: D1Database,
+  range: MacroSeriesPointsRange = "1y",
+  maxPointsPerSeries = 96,
+  nowMs = Date.now(),
+): Promise<MacroAdminSeriesPointsResponse> {
+  const todayIso = new Date(nowMs).toISOString().slice(0, 10);
+  const days = range === "1m" ? 35 : range === "3m" ? 95 : range === "1y" ? 370 : 1110;
+  const cutoff = new Date(nowMs - days * 86_400_000).toISOString().slice(0, 10);
+  const cutoff3y = new Date(nowMs - 1110 * 86_400_000).toISOString().slice(0, 10);
+  const lowFreqIds = MACRO_SERIES_CATALOG
+    .filter(s => s.frequency === "monthly" || s.frequency === "quarterly")
+    .map(s => s.seriesId);
+  const needsLowFreqFallback = range !== "3y" && lowFreqIds.length > 0;
+
+  type BatchPointRow = { series_id: string; date: string; value: number };
+
+  const [primaryRes, lowFreqRes] = await Promise.all([
+    db.prepare(
+      `SELECT series_id, obs_date AS date, value FROM macro_points
+       WHERE obs_date >= ? AND obs_date <= ?
+       ORDER BY series_id, obs_date ASC`,
+    ).bind(cutoff, todayIso).all<BatchPointRow>(),
+    needsLowFreqFallback
+      ? db.prepare(
+          `SELECT series_id, obs_date AS date, value FROM macro_points
+           WHERE series_id IN (${lowFreqIds.map(() => "?").join(", ")}) AND obs_date >= ? AND obs_date <= ?
+           ORDER BY series_id, obs_date ASC`,
+        ).bind(...lowFreqIds, cutoff3y, todayIso).all<BatchPointRow>()
+      : Promise.resolve({ results: [] as BatchPointRow[] }),
+  ]);
+
+  const rawBySeries = new Map<string, Array<{ date: string; value: number }>>();
+  for (const row of primaryRes.results) {
+    let list = rawBySeries.get(row.series_id);
+    if (!list) {
+      list = [];
+      rawBySeries.set(row.series_id, list);
+    }
+    list.push({ date: row.date, value: row.value });
+  }
+
+  if (needsLowFreqFallback) {
+    for (const id of lowFreqIds) rawBySeries.set(id, []);
+    for (const row of lowFreqRes.results) {
+      rawBySeries.get(row.series_id)?.push({ date: row.date, value: row.value });
+    }
+  }
+
+  const pointsBySeries: Record<string, Array<{ date: string; value: number }>> = {};
+  const effectiveRangeBySeries: Record<string, MacroSeriesPointsRange> = {};
+  for (const def of MACRO_SERIES_CATALOG) {
+    const raw = rawBySeries.get(def.seriesId) ?? [];
+    pointsBySeries[def.seriesId] = downsampleSeriesPoints(raw, maxPointsPerSeries);
+    effectiveRangeBySeries[def.seriesId] =
+      range !== "3y" && (def.frequency === "monthly" || def.frequency === "quarterly")
+        ? "3y"
+        : range;
+  }
+
+  return {
+    range,
+    generatedAt: new Date(nowMs).toISOString(),
+    effectiveRangeBySeries,
+    pointsBySeries,
   };
 }
 

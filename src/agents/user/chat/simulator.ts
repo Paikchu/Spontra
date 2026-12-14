@@ -1,12 +1,15 @@
 import {
   computeExposureBreakdown,
   computeMarginBuffer,
+  computePortfolioMacroStressTests,
   computeStressTests,
   normalizeSymbolTicker,
   type MarginBufferStatus,
+  type PortfolioMarketContext,
   type PortfolioPosition,
   type PortfolioRiskSnapshot,
 } from "../portfolio-risk/index.ts";
+import type { MacroValuationPack } from "../../market/macro/index.ts";
 import type {
   RebalanceActionInput,
   RebalanceMetricsSnapshot,
@@ -23,6 +26,15 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+export function isMacroGuardrailKind(kind: UserRiskGuardrailKind): boolean {
+  return (
+    kind === "macro_curve_10y_2y_below" ||
+    kind === "macro_curve_10y_3m_below" ||
+    kind === "macro_hy_oas_above" ||
+    kind === "macro_real_10y_above"
+  );
+}
+
 function defaultUnitForKind(kind: UserRiskGuardrailKind): UserRiskGuardrailUnit {
   switch (kind) {
     case "min_margin_excess":
@@ -30,6 +42,10 @@ function defaultUnitForKind(kind: UserRiskGuardrailKind): UserRiskGuardrailUnit 
     case "price_below":
     case "price_above":
       return "price";
+    case "macro_curve_10y_2y_below":
+    case "macro_curve_10y_3m_below":
+    case "macro_hy_oas_above":
+      return "bps";
     default:
       return "pct";
   }
@@ -52,6 +68,14 @@ export function defaultGuardrailLabel(input: UserRiskGuardrailInput): string {
       return `${ticker || "标的"} 跌破警戒价 $${input.threshold}`;
     case "price_above":
       return `${ticker || "标的"} 突破目标价 $${input.threshold}`;
+    case "macro_curve_10y_2y_below":
+      return `美债 10Y-2Y 利差跌破 ${input.threshold}bps`;
+    case "macro_curve_10y_3m_below":
+      return `美债 10Y-3M 利差跌破 ${input.threshold}bps`;
+    case "macro_hy_oas_above":
+      return `高收益信用利差 HY OAS 突破 ${input.threshold}bps`;
+    case "macro_real_10y_above":
+      return `10Y TIPS 实际利率突破 ${input.threshold}%`;
   }
 }
 
@@ -126,6 +150,7 @@ function scalePosition(pos: PortfolioPosition, factor: number): number {
 export function simulatePortfolioRebalance(
   snapshot: PortfolioRiskSnapshot,
   actions: readonly RebalanceActionInput[],
+  marketContext?: PortfolioMarketContext | null,
 ): RebalanceSimulationResult {
   const netEquity = snapshot.exposure.netEquity;
   const denom = Math.max(Math.abs(netEquity), 1);
@@ -305,7 +330,7 @@ export function simulatePortfolioRebalance(
   });
 
   const beforeStressMap = new Map(snapshot.stressTests.map((s) => [s.scenarioId, s]));
-  const stressComparison: RebalanceStressComparison[] = afterStress.map((afterItem) => {
+  const baselineComparisons: RebalanceStressComparison[] = afterStress.map((afterItem) => {
     const beforeItem = beforeStressMap.get(afterItem.scenarioId);
     const beforePnl = beforeItem?.estimatedPnl ?? 0;
     return {
@@ -318,6 +343,47 @@ export function simulatePortfolioRebalance(
       deltaPnl: round2(afterItem.estimatedPnl - beforePnl),
     };
   });
+
+  let macroComparisons: RebalanceStressComparison[] = [];
+  if (marketContext) {
+    const beforeMacro = marketContext.macroStressTests?.length
+      ? marketContext.macroStressTests
+      : computePortfolioMacroStressTests({
+          positions: snapshot.positions,
+          exposure: snapshot.exposure,
+          margin: snapshot.margin,
+          marketContext,
+        });
+    const afterMacro = computePortfolioMacroStressTests({
+      positions: remainingPositions,
+      exposure: afterExposure,
+      margin: afterMargin,
+      marketContext,
+    });
+    const beforeMacroMap = new Map(beforeMacro.map((s) => [s.scenarioId, s]));
+    macroComparisons = afterMacro.map((afterItem) => {
+      const beforeItem = beforeMacroMap.get(afterItem.scenarioId);
+      const beforePnl = beforeItem?.estimatedPnl ?? 0;
+      return {
+        scenarioId: afterItem.scenarioId,
+        label: afterItem.label,
+        beforeDrawdownPct: round2(beforeItem?.estimatedDrawdownPct ?? 0),
+        afterDrawdownPct: round2(afterItem.estimatedDrawdownPct),
+        beforePnl: round2(beforePnl),
+        afterPnl: round2(afterItem.estimatedPnl),
+        deltaPnl: round2(afterItem.estimatedPnl - beforePnl),
+      };
+    });
+  }
+
+  const prioritizeMacroStress = Boolean(
+    marketContext?.yieldCurveInverted
+    || marketContext?.yieldCurveStatus === "bull_steepening_uninvert"
+    || marketContext?.activeMacroSignals?.some((s) => s.severity === "critical" || s.severity === "alert"),
+  );
+  const stressComparison: RebalanceStressComparison[] = prioritizeMacroStress
+    ? [...macroComparisons, ...baselineComparisons]
+    : [...baselineComparisons, ...macroComparisons];
 
   const afterWeightByTicker = new Map<string, number>();
   for (const u of afterExposure.underlyingExposures) {
@@ -374,7 +440,7 @@ export function evaluateRiskGuardrails(
   const underlyingByTicker = new Map(snapshot.exposure.underlyingExposures.map((u) => [u.ticker, u]));
 
   for (const rule of guardrails) {
-    if (!rule.enabled) continue;
+    if (!rule.enabled || isMacroGuardrailKind(rule.kind)) continue;
     let observed: number | null = null;
     let breached = false;
     let detail = "";
@@ -446,6 +512,81 @@ export function evaluateRiskGuardrails(
             : `${rule.ticker ?? "标的"} 暂无最新参考价`;
         break;
       }
+      default:
+        continue;
+    }
+
+    const nextState: "ok" | "breached" = breached ? "breached" : "ok";
+    results.push({
+      ruleId: rule.ruleId,
+      previousState: rule.lastState,
+      nextState,
+      newlyBreached: rule.lastState !== "breached" && nextState === "breached",
+      observedValue: observed,
+      detail,
+    });
+  }
+
+  return results;
+}
+
+/**
+ * Deterministically evaluates enabled macro risk guardrails (Treasury curve inversion, HY OAS, real yields)
+ * against the latest frozen MacroValuationPack. Zero LLM cost.
+ */
+export function evaluateMacroGuardrails(
+  macroPack: MacroValuationPack | null,
+  guardrails: readonly UserRiskGuardrail[],
+): GuardrailEvaluationResult[] {
+  const results: GuardrailEvaluationResult[] = [];
+  if (!macroPack) return results;
+  const d = macroPack.discountAnchors;
+
+  for (const rule of guardrails) {
+    if (!rule.enabled || !isMacroGuardrailKind(rule.kind)) continue;
+    let observed: number | null = null;
+    let breached = false;
+    let detail = "";
+
+    switch (rule.kind) {
+      case "macro_curve_10y_2y_below": {
+        observed = d.curveSlope10y2yBps !== null ? round2(d.curveSlope10y2yBps) : null;
+        breached = observed !== null && observed < rule.threshold;
+        detail =
+          observed !== null
+            ? `美债 10Y-2Y 利差当前 ${observed}bps（警戒线 < ${rule.threshold}bps）`
+            : "美债 10Y-2Y 利差暂缺";
+        break;
+      }
+      case "macro_curve_10y_3m_below": {
+        observed = d.curveSlope10y3mBps !== null ? round2(d.curveSlope10y3mBps) : null;
+        breached = observed !== null && observed < rule.threshold;
+        detail =
+          observed !== null
+            ? `美债 10Y-3M 利差当前 ${observed}bps（警戒线 < ${rule.threshold}bps）`
+            : "美债 10Y-3M 利差暂缺";
+        break;
+      }
+      case "macro_hy_oas_above": {
+        observed = d.hyOasBps !== null ? round2(d.hyOasBps) : null;
+        breached = observed !== null && observed >= rule.threshold;
+        detail =
+          observed !== null
+            ? `高收益信用利差 HY OAS 当前 ${observed}bps（警戒线 ≥ ${rule.threshold}bps）`
+            : "HY OAS 数据暂缺";
+        break;
+      }
+      case "macro_real_10y_above": {
+        observed = d.realRate10y !== null ? round2(d.realRate10y * 100) : null;
+        breached = observed !== null && observed >= rule.threshold;
+        detail =
+          observed !== null
+            ? `10Y TIPS 实际利率当前 ${observed}%（警戒线 ≥ ${rule.threshold}%）`
+            : "10Y 实际利率数据暂缺";
+        break;
+      }
+      default:
+        continue;
     }
 
     const nextState: "ok" | "breached" = breached ? "breached" : "ok";

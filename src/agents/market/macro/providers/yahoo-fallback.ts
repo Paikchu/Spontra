@@ -97,26 +97,33 @@ export async function fetchYahooMacroProxies(
   const errorsBySymbol = new Map<string, string>();
   const symbolList = [...uniqueSymbols];
 
-  for (let i = 0; i < symbolList.length; i += 6) {
-    const batch = symbolList.slice(i, i + 6);
-    await Promise.all(batch.map(async (symbol) => {
+  for (let i = 0; i < symbolList.length; i += 1) {
+    const symbol = symbolList[i]!;
+    const url = yahooChartUrl(symbol, { range: "4y", interval: "1d" });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        const url = yahooChartUrl(symbol, { range: "4y", interval: "1d" });
         const chart = await readYahooChart(url, fetch, now);
-        if (!chart || !chart.points.length) {
-          errorsBySymbol.set(symbol, `Yahoo chart unavailable for ${symbol}`);
-          return;
+        if (chart && chart.points.length) {
+          chartsBySymbol.set(
+            symbol,
+            chart.points
+              .filter(p => p.date <= todayIso && Number.isFinite(p.close))
+              .map(p => ({ date: p.date, close: p.close })),
+          );
+          errorsBySymbol.delete(symbol);
+          break;
         }
-        chartsBySymbol.set(
-          symbol,
-          chart.points
-            .filter(p => p.date <= todayIso && Number.isFinite(p.close))
-            .map(p => ({ date: p.date, close: p.close })),
-        );
+        errorsBySymbol.set(symbol, `Yahoo chart unavailable for ${symbol}`);
       } catch (error) {
         errorsBySymbol.set(symbol, error instanceof Error ? error.message : String(error));
       }
-    }));
+      if (attempt === 0) {
+        await new Promise(resolve => setTimeout(resolve, 400));
+      }
+    }
+    if (i + 1 < symbolList.length) {
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
   }
 
   return parsedRefs.map(({ def, parsed }): ProviderSeriesResult => {
