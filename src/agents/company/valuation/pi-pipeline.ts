@@ -15,7 +15,6 @@ import {
 import type { HostModuleDispatch } from "../../../ai/computer/workspace.ts";
 import type { PiAgentSpec } from "../../../ai/pi/runtime.ts";
 import { unpackState } from "../../../ai/pi/state.ts";
-import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import {
   CONFIDENCES,
@@ -23,7 +22,6 @@ import {
   VALUATION_STAGE_MODULES,
   type ValuationDimension,
   type ValuationDimensionKey,
-  type ValuationEvidence,
   type ValuationSections,
   type ValuationStageLayout,
 } from "./contract.ts";
@@ -187,7 +185,7 @@ ${options.hasPriorRequest ? "- `/workspace/in/prior-request.json`: baseline calc
 ## 2. Host Modules inside \`execute\`
 - \`import * as valuation from "codemode:valuation"\`:
   - \`await valuation.calculate(request)\` -> validates schema + evidence IDs, runs DCF / multiples calculator, returns \`{ ok, result, errors }\`.
-  - Live helpers (when available): \`await valuation.readFilingPassage({ accession, query })\`, \`await valuation.readTranscript({ transcriptId, focus })\`, \`await valuation.readBusinessGuide({ businessId? })\` -> returns excerpts AND registers citable \`[e...]\` IDs automatically.
+  - Use host-registered evidence IDs only. Do not write new-evidence.json. Snapshot mode can only use frozen inputs. Live helpers (when available): \`await valuation.readFilingPassage({ accession, query })\`, \`await valuation.readTranscript({ transcriptId, focus })\`, \`await valuation.readBusinessGuide({ businessId? })\` -> returns excerpts AND registers citable \`[e...]\` IDs automatically.
 - \`import * as web from "codemode:web"\` (non-SEC public pages only; subject to search/read quotas).
 - \`import * as utils from "codemode:utils"\` (\`round\`, \`safeDiv\`, \`pctChange\`, \`cagr\`, \`parseCsv\`).
 - \`import * as spontra from "codemode:spontra"\`: \`await spontra.verify()\`.
@@ -202,7 +200,6 @@ ${options.hasPriorRequest ? "- `/workspace/in/prior-request.json`: baseline calc
    - \`coreLogicFailed\`, \`decisiveCounterEvidence\` (booleans). Cite registered \`[e...]\` IDs in brackets.
 5. Optional/conditional deliverables:
    - \`/workspace/out/going-concern.json\` (or embedded \`goingConcern\` inside \`financialResilience\`).
-   - \`/workspace/out/new-evidence.json\` (any additional passages extracted outside \`codemode:valuation\` helpers).
    - \`/workspace/out/calc.js\` + \`/workspace/out/computations.json\` (for custom bridge/sensitivity derivations; verified deterministically in read-only \`reexec\`).${
      options.isSnapshot
        ? `\n   - \`/workspace/out/near-term-forecast.json\` (REQUIRED in frozen snapshot mode): \`{ "status": "available", "forecasts": [...] }\` or \`{ "status": "unavailable", "reason": "..." }\`.`
@@ -331,38 +328,8 @@ export async function verifyValuationDeliverables(
 ): Promise<ValuationVerifyResult> {
   const next = cloneValuationState(baseState);
   const errors: string[] = [];
-
-  // 1. Optional new-evidence.json
-  const rawNewEv = await readWorkspaceTextOptional(workspace.fs, `${WORKSPACE_OUT}/new-evidence.json`);
-  if (rawNewEv !== null) {
-    try {
-      const list = JSON.parse(rawNewEv) as Array<Partial<ValuationEvidence>>;
-      if (!Array.isArray(list)) throw new Error("out/new-evidence.json must be a JSON array");
-      for (const item of list) {
-        if (!item?.title || !item?.excerpt) continue;
-        const kind = item.kind === "sec" ? "sec" : "web";
-        const contentSha256 = item.contentSha256 ?? (await sha256(item.excerpt));
-        const evidenceId =
-          item.evidenceId?.trim() ||
-          `e${(await sha256(`${item.url ?? ""}:${item.title}:${contentSha256}`)).slice(0, 10)}`;
-        next.evidence.set(evidenceId, {
-          evidenceId,
-          kind,
-          title: item.title.slice(0, 300),
-          url: item.url ?? null,
-          documentId: item.documentId ?? null,
-          passageId: item.passageId ?? null,
-          form: item.form ?? null,
-          publishedAt: item.publishedAt ?? null,
-          fetchedAt: item.fetchedAt ?? next.now,
-          excerpt: item.excerpt,
-          contentSha256,
-          path: item.path ?? null,
-        });
-      }
-    } catch (err) {
-      return persistValuationIssues(workspace, [`Invalid out/new-evidence.json: ${err instanceof Error ? err.message : String(err)}`]);
-    }
+  if (await pathExists(workspace.fs, WORKSPACE_OUT+"/new-evidence.json")) {
+    return persistValuationIssues(workspace, ["Remove new-evidence.json. Cite evidence IDs from the host readers or frozen inputs only."]);
   }
 
   // 2. Optional calc.js / calc.mjs + computations.json
@@ -728,6 +695,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
       ticker: start.input.ticker,
       ...(spec.runId ? { runId: spec.runId } : {}),
     },
+    hostState: {web: webState, evidence: start.evidence},
     reserve: reserveEligibility,
     hostModules: (workspace): HostModuleDispatch => {
       const webMod = start.frozenSources
@@ -772,6 +740,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
             };
           },
           readFilingPassage: async (args) => {
+            if (start.frozenSources) return { ok: false, error: "Use frozen evidence only" };
             const input = (args[0] ?? {}) as { accession?: string; query?: string; cursor?: string };
             const { searchFilingMarkdown, readFilingMarkdown } = await import("../../../foundation/filing-material/read.ts");
             const { listFilingMaterials, readMaterialSnapshot } = await import("../../../foundation/filing-material/index.ts");
@@ -779,7 +748,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
             if (!accession) return { ok: false, error: "No filing accession available" };
             const mats = await listFilingMaterials(env, start.input.ticker);
             const mat = mats.find((m) => m.filing.accession === accession && m.status === "ready");
-            if (!mat || mat.status !== "ready") return { ok: false, error: `Material not ready for ${accession}` };
+            if (!mat || mat.status !== "ready" || mat.filing.filedAt.slice(0,10) > start.researchAsOf.slice(0,10)) return { ok: false, error: `Material not ready for ${accession}` };
             const snapshot = await readMaterialSnapshot(env, mat.ref);
             if (input.query) {
               const found = await searchFilingMarkdown(env, snapshot, { query: input.query, limit: 4 });
@@ -824,11 +793,12 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
             return { ok: true, evidenceId: eid, text: page.text, nextCursor: page.nextCursor };
           },
           readTranscript: async (args) => {
+            if (start.frozenSources) return { ok: false, error: "Use frozen evidence only" };
             const input = (args[0] ?? {}) as { transcriptId?: string; focus?: string[] };
             const { readyTranscripts } = await import("../earnings/index.ts");
             const db = requireDb(env);
             const meta = start.input.transcripts.find((t) => t.id === input.transcriptId) ?? start.input.transcripts[0];
-            if (!meta) return { ok: false, error: "No transcript available" };
+            if (!meta || meta.filedAt.slice(0,10) > start.researchAsOf.slice(0,10)) return { ok: false, error: "No transcript available" };
             const rows = await readyTranscripts(db, start.input.ticker, "1900-01-01");
             const row = rows.find((r) => r.id === meta.id);
             if (!row) return { ok: false, error: "Transcript body unavailable" };
@@ -857,15 +827,16 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
                 path: ["earnings call", `FY${meta.fiscalYear} Q${meta.fiscalQuarter}`],
                 text: excerpt,
               },
-              "sec",
+              "web",
               meta.filedAt,
             );
             return { ok: true, evidenceId, title: meta.title, text: excerpt };
           },
           readBusinessGuide: async (args) => {
+            if (start.frozenSources) return { ok: false, error: "Use frozen evidence only" };
             const input = (args[0] ?? {}) as { businessId?: string };
             const guide = start.input.businessGuide;
-            if (!guide?.businesses?.length) return { ok: false, error: "No published business guide available" };
+            if (!guide?.businesses?.length || guide.periodEnd > start.researchAsOf.slice(0,10)) return { ok: false, error: "No published business guide available" };
             if (!input.businessId) {
               const summaryText = JSON.stringify({ overview: guide.overview, businesses: guide.businesses }, null, 2).slice(0, 6_000);
               const evidenceId = await registerEvidence(
@@ -883,7 +854,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
                 "web",
                 guide.periodEnd,
               );
-              return { ok: true, evidenceId, businesses: guide.businesses, text: summaryText };
+              return { ok: true, evidenceId, text: summaryText };
             }
             const entry =
               guide.businesses.find((b) => b.businessId === input.businessId) ??
@@ -915,7 +886,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
           },
         },
         spontra: {
-          verify: async () => verifyValuationDeliverables(workspace, start),
+          verify: async () => { const {ok, errors} = await verifyValuationDeliverables(workspace, start); return {ok, errors}; },
         },
       };
     },

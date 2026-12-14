@@ -1,7 +1,7 @@
 import type { AnalysisEnv } from "../../src/operations.ts";
 import { handleMaterialAcceptance } from "../../src/api/admin/material-acceptance.ts";
 import { readEnrichedArtifactPreview as readPreview } from "../../src/agents/company/earnings/index.ts";
-import { handleMapRead } from "../../src/interface/index.ts";
+import { handlePublicGatewayRequest } from "../../src/interface/index.ts";
 import type { PublishedArtifact } from "../../src/foundation/publishing/artifact-contract.ts";
 
 export { TaskRunner } from "../../src/ai/durable-runs/runner.ts";
@@ -16,7 +16,7 @@ function previewShell(artifact: PublishedArtifact): Response {
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
 
-export default {
+const acceptanceWorker = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/artifact-frame") return env.ASSETS?.fetch(new Request(new URL("/artifact-frame", url), request)) ?? new Response("Assets are not mounted", { status: 404 });
@@ -25,10 +25,16 @@ export default {
       const artifact = token ? await readPreview(env, token) : null;
       return artifact ? previewShell(artifact) : new Response("No valid artifact preview", { status: 404 });
     }
-    if (url.pathname.startsWith("/api/v1/")) return handleMapRead(request, env);
+    if (url.pathname.startsWith("/api/v1/")) {
+      const rewritten = new URL(url.toString());
+      rewritten.pathname = `/api/business${url.pathname}`;
+      return handlePublicGatewayRequest(new Request(rewritten, request), env);
+    }
     if (!url.pathname.startsWith("/acceptance/")) return env.ASSETS?.fetch(request) ?? new Response("Not found", { status: 404 });
     const key = request.headers.get("x-acceptance-key");
     if (env.SEC_ACCEPTANCE_KEY ? key !== env.SEC_ACCEPTANCE_KEY : !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return new Response("Not found", { status: 404 });
     return handleMaterialAcceptance(request, { ...env, ACCEPTANCE_STORAGE_MODE: "isolated" });
   },
 };
+
+export default acceptanceWorker;

@@ -20,8 +20,9 @@ import type {
   ArticleTraceDocument,
   ArticleTraceKind,
   TracePromptContext,
-} from "@/src/api/admin/types/article-trace-admin";
-import { adminApi, AdminApiError } from "./admin-api";
+} from "@/src/ai/runs/article-trace-contract";
+import { adminApi } from "./admin-api";
+import { isAdminUnauthorized } from "./admin-utils";
 import {
   buildLimitEntries,
   buildTrajectoryEvents,
@@ -52,7 +53,6 @@ type Props = {
   runOptions?: ReadonlyArray<{ runId: string; label: string }>;
   onSelectRunId?: (runId: string | null) => void;
   title?: string;
-  embedded?: boolean;
   onUnauthorized?: () => void;
 };
 
@@ -223,7 +223,6 @@ export function ArticleTracePanel({
   runOptions,
   onSelectRunId,
   title,
-  embedded = false,
   onUnauthorized,
 }: Props) {
   const [refresh, setRefresh] = useState(0);
@@ -260,7 +259,7 @@ export function ArticleTracePanel({
       })
       .catch(error => {
         if (controller.signal.aborted) return;
-        if (error instanceof AdminApiError && error.status === 401) unauthRef.current?.();
+        if (isAdminUnauthorized(error)) unauthRef.current?.();
         setState({
           key: requestKey,
           status: "error",
@@ -282,7 +281,13 @@ export function ArticleTracePanel({
   const metaParts = trace ? [
     trace.summary.model ? <code key="model" className="ra-mono">{trace.summary.model}</code> : null,
     trace.summary.effort ? <span key="effort">推理 {trace.summary.effort}</span> : null,
-    trace.summary.mode ? <span key="mode">{MODE_LABEL[trace.summary.mode] ?? trace.summary.mode}</span> : null,
+    trace.summary.mode ? (
+      <span key="mode">
+        {trace.summary.articleKind === "business-guide-overview" && trace.steps.length > 1
+          ? "完整分析"
+          : (MODE_LABEL[trace.summary.mode] ?? trace.summary.mode)}
+      </span>
+    ) : null,
     <span key="fidelity" className="at-fidelity" data-tone={trace.summary.fidelity === "full" ? "ok" : "warn"}>
       {trace.summary.fidelity === "full" ? "完整埋点" : "历史重建"}
     </span>,
@@ -300,12 +305,10 @@ export function ArticleTracePanel({
   return (
     <section
       className="at-panel"
-      data-embedded={embedded ? "true" : undefined}
       aria-label={title ? `${title} Agent 分析过程` : "Agent 分析过程"}
     >
       <header className="at-head">
         <div className="at-title-row">
-          {!embedded && <h3>Agent 调用轨迹与耗时</h3>}
           {trace && statusMeta && (
             <div className="at-status-line">
               <span className="at-status" data-tone={statusMeta.tone}>{statusMeta.label}</span>
@@ -530,7 +533,7 @@ function TraceContent({
 
           {childTraces && childTraces.length > 0 && (
             <div className="at-section-sub">
-              <h4>关联业务板块生成追踪 ({childTraces.length})</h4>
+              <h4>各业务板块耗时与 Token 拆分 ({childTraces.length})</h4>
               <div className="min-w-0 overflow-x-auto" tabIndex={0}>
                 <Table className="min-w-[42rem] tabular-nums">
                   <TableHeader>
@@ -981,7 +984,7 @@ function TrajectoryWorkbench({
                 >
                   <span className="at-gutter" aria-hidden="true">
                     {ev.turnStart
-                      ? <span className="at-gutter-turn">第 {ev.turn} 轮</span>
+                      ? <span>第 {ev.turn} 轮</span>
                       : <span className="at-gutter-dot">•</span>}
                   </span>
 

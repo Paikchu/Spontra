@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Play, Refresh as RefreshCw, Undo, Warning as AlertTriangle } from "reicon-react";
 import { Button } from "@/web/shared/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/web/shared/ui/dialog";
 import { Input } from "@/web/shared/ui/input";
 import { Switch } from "@/web/shared/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
-import { Textarea } from "@/web/shared/ui/textarea";
 import type {
   MacroAdminSeriesPointsResponse,
   MacroAdminStatusResponse,
@@ -16,8 +14,8 @@ import type {
   MacroYieldCurvePoint,
 } from "@/src/agents/market/macro/contract";
 import type { PublicReportSummary, PublicResearchList } from "@/src/agents/market/shared/contract";
-import { adminApi, AdminApiError } from "./admin-api";
-import { useOnReturn, usePageActive } from "./admin-page";
+import { adminApi } from "./admin-api";
+import { fmtDateTime, isAdminUnauthorized } from "./admin-utils";
 import {
   SeriesSparkline,
   YieldCurveTerminalChart,
@@ -27,7 +25,16 @@ import {
   frequencyLabelZh,
 } from "./macro-monitor-charts";
 import { MacroSeriesDialog } from "./macro-stage";
-import { fmtDateTime, ResearchReportDialog } from "./market-research-common";
+import { ResearchReportDialog } from "./market-research-common";
+import {
+  PUBLIC_RESEARCH_FRESHNESS_LABEL,
+  PublicResearchRunsTable,
+  WithdrawReportDialog,
+  restorePublicResearchReport,
+  stopPublicResearchRun,
+  withdrawPublicResearchReport,
+  type PublicResearchRunRow,
+} from "./public-research-shared";
 import {
   MACRO_CHART_CATEGORIES,
   MACRO_CHART_GROUPS,
@@ -36,17 +43,6 @@ import {
   type MacroChartSeriesEntry,
 } from "./tradingview-multi-chart";
 import "./macro-terminal.css";
-
-type MacroPublicRunRow = {
-  run_id: string;
-  report_id: string;
-  state: string;
-  result_version: string | null;
-  error: string | null;
-  calls_reserved: number;
-  max_calls: number;
-  updated_at: string;
-};
 
 type CategoryFilterId = "all" | MacroChartCategoryId;
 type StatusFilterId = "all" | "error_pending" | "disabled";
@@ -123,26 +119,6 @@ function SignedNumberInput({
   );
 }
 
-const RESEARCH_RUN_STATE: Record<string, { label: string; badge: string }> = {
-  queued: { label: "排队中", badge: "processing" },
-  running: { label: "运行中", badge: "processing" },
-  waiting: { label: "等待中", badge: "processing" },
-  succeeded: { label: "已完成", badge: "reviewed" },
-  completed: { label: "已完成", badge: "reviewed" },
-  published: { label: "已发布", badge: "reviewed" },
-  failed: { label: "失败", badge: "failed" },
-  review_failed: { label: "复核未通过", badge: "failed" },
-  stopped: { label: "已停止", badge: "" },
-};
-
-const MACRO_FRESHNESS_LABEL: Record<string, { label: string; badge: string }> = {
-  valid: { label: "有效", badge: "reviewed" },
-  updating: { label: "更新中", badge: "processing" },
-  review_required: { label: "待复核", badge: "caution" },
-  stale: { label: "已过期", badge: "caution" },
-  unavailable: { label: "不可用", badge: "failed" },
-};
-
 const HERO_FAVORITE_GROUPS = [
   { id: "ust_yields", label: "美债全期限 3M–30Y" },
   { id: "ust_spreads", label: "美债期限利差" },
@@ -211,6 +187,14 @@ const COMPARE_CURVE_DAYS: Record<Exclude<CurveCompareOption, "off">, number> = {
   "1y": 365,
 };
 
+function fetchMacroStatus() {
+  return Promise.all([
+    adminApi<MacroAdminStatusResponse>("macro/status"),
+    adminApi<PublicResearchRunRow[]>("public-research/runs?type=macro&limit=30").catch(() => []),
+    adminApi<PublicResearchList>("public-research/reports?type=macro&history=all").catch(() => ({ status: "unavailable" as const, reports: [] })),
+  ]);
+}
+
 function pointOnOrBefore(points: Array<{ date: string; value: number }>, targetIso: string): { date: string; value: number } | null {
   for (let i = points.length - 1; i >= 0; i -= 1) {
     if (points[i]!.date <= targetIso) return points[i]!;
@@ -227,7 +211,6 @@ export function MacroAdmin({
   onAuthenticated?: () => void;
   onMutated?: () => void;
 }) {
-  const activeRef = usePageActive();
   const pointsAbortRef = useRef<AbortController | null>(null);
   const chartRangeRef = useRef<MacroSeriesPointsRange>("1y");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -248,12 +231,12 @@ export function MacroAdmin({
     "macro_us_curve_10y_2y",
   ]);
 
-  const [researchRuns, setResearchRuns] = useState<MacroPublicRunRow[]>([]);
+  const [researchRuns, setResearchRuns] = useState<PublicResearchRunRow[]>([]);
   const [researchReports, setResearchReports] = useState<PublicReportSummary[]>([]);
   const [draftConfig, setDraftConfig] = useState<MacroHarnessConfig | null>(null);
   const [configRevision, setConfigRevision] = useState(0);
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [triggering, setTriggering] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
@@ -273,7 +256,7 @@ export function MacroAdmin({
   const [withdrawReason, setWithdrawReason] = useState("");
 
   const handleApiError = useCallback((err: unknown) => {
-    if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) {
+    if (isAdminUnauthorized(err)) {
       onUnauthorized?.();
     }
     setError(err instanceof Error ? err.message : String(err));
@@ -294,7 +277,7 @@ export function MacroAdmin({
       }
     } catch (err) {
       if (ctrl.signal.aborted) return;
-      if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) {
+      if (isAdminUnauthorized(err)) {
         onUnauthorized?.();
       }
       setPointsError(err instanceof Error ? err.message : String(err));
@@ -306,10 +289,8 @@ export function MacroAdmin({
     setLoading(true);
     setError(null);
     try {
-      const [res, runsRes, reportsRes] = await Promise.all([
-        adminApi<MacroAdminStatusResponse>("macro/status"),
-        adminApi<MacroPublicRunRow[]>("public-research/runs?type=macro&limit=30").catch(() => []),
-        adminApi<PublicResearchList>("public-research/reports?type=macro&history=all").catch(() => ({ status: "unavailable" as const, reports: [] })),
+      const [[res, runsRes, reportsRes]] = await Promise.all([
+        fetchMacroStatus(),
         loadPoints(targetRange),
       ]);
       onAuthenticated?.();
@@ -326,15 +307,29 @@ export function MacroAdmin({
   }, [handleApiError, loadPoints, onAuthenticated]);
 
   useEffect(() => {
-    if (activeRef.current) void loadStatus();
+    let cancelled = false;
+    void Promise.all([fetchMacroStatus(), loadPoints(chartRangeRef.current)])
+      .then(([[res, runsRes, reportsRes]]) => {
+        if (cancelled) return;
+        onAuthenticated?.();
+        setStatus(res);
+        setResearchRuns(runsRes);
+        setResearchReports(reportsRes.reports);
+        setDraftConfig(res.config);
+        setConfigRevision(prev => prev + 1);
+        setError(null);
+      })
+      .catch((err) => {
+        if (!cancelled) handleApiError(err);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
     return () => {
+      cancelled = true;
       pointsAbortRef.current?.abort();
     };
-  }, [activeRef, loadStatus]);
-
-  useOnReturn(() => {
-    void loadStatus();
-  });
+  }, [handleApiError, loadPoints, onAuthenticated]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -488,7 +483,7 @@ export function MacroAdmin({
     setError(null);
     setBanner(null);
     try {
-      await adminApi(`public-research/runs/${encodeURIComponent(runId)}/stop`, { method: "POST", body: "{}" });
+      await stopPublicResearchRun(runId);
       setBanner(`已停止宏观研判任务 ${runId}`);
       await loadStatus();
       onMutated?.();
@@ -504,10 +499,7 @@ export function MacroAdmin({
     setError(null);
     setBanner(null);
     try {
-      await adminApi(`public-research/reports/${encodeURIComponent(reportId)}/restore`, {
-        method: "POST",
-        body: JSON.stringify({ version }),
-      });
+      await restorePublicResearchReport(reportId, version);
       setBanner(`已恢复宏观报告 ${reportId} 至版本 ${version.slice(0, 10)}`);
       await loadStatus();
       onMutated?.();
@@ -527,10 +519,7 @@ export function MacroAdmin({
     setError(null);
     setBanner(null);
     try {
-      await adminApi(`public-research/reports/${encodeURIComponent(withdrawTarget.reportId)}/withdraw`, {
-        method: "POST",
-        body: JSON.stringify({ version: withdrawTarget.version, reason }),
-      });
+      await withdrawPublicResearchReport(withdrawTarget.reportId, withdrawTarget.version, reason);
       const label = `${withdrawTarget.reportId} (${withdrawTarget.version.slice(0, 10)})`;
       setWithdrawTarget(null);
       setWithdrawReason("");
@@ -1540,59 +1529,12 @@ export function MacroAdmin({
 
           <section className="flex flex-col gap-3" aria-label="宏观公开发研判任务">
             <h3 className="text-sm font-semibold">宏观公开发研判任务 ({researchRuns.length})</h3>
-            {researchRuns.length === 0 ? (
-              <p className="text-sm text-muted-foreground">暂无宏观研判运行记录</p>
-            ) : (
-              <div className="min-w-0 overflow-x-auto" tabIndex={0}>
-                <Table className="min-w-[46rem] tabular-nums">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead scope="col">run_id</TableHead>
-                      <TableHead scope="col">状态</TableHead>
-                      <TableHead scope="col">calls</TableHead>
-                      <TableHead scope="col">结果版本</TableHead>
-                      <TableHead scope="col">错误</TableHead>
-                      <TableHead scope="col">更新时间</TableHead>
-                      <TableHead scope="col">操作</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {researchRuns.map(run => {
-                      const st = RESEARCH_RUN_STATE[run.state] ?? { label: run.state, badge: "" };
-                      const active = run.state === "queued" || run.state === "running";
-                      return (
-                        <TableRow key={run.run_id}>
-                          <TableCell>
-                            <div className="flex flex-col">
-                              <code className="ra-mono text-xs">{run.run_id}</code>
-                              <span className="text-xs text-muted-foreground">{run.report_id}</span>
-                            </div>
-                          </TableCell>
-                          <TableCell><span className="ra-badge" data-status={st.badge}>{st.label}</span></TableCell>
-                          <TableCell>{run.calls_reserved} / {run.max_calls}</TableCell>
-                          <TableCell>{run.result_version ? <code className="ra-mono text-xs">{run.result_version.slice(0, 12)}</code> : "—"}</TableCell>
-                          <TableCell className="max-w-xs">{run.error ? <span className="ra-error break-words text-xs">{run.error}</span> : "—"}</TableCell>
-                          <TableCell className="text-xs">{run.updated_at.slice(0, 19).replace("T", " ")}</TableCell>
-                          <TableCell>
-                            {active ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={Boolean(actionBusy)}
-                                onClick={() => void handleStopResearchRun(run.run_id)}
-                              >
-                                {actionBusy === `stop:${run.run_id}` ? "停止中…" : "停止"}
-                              </Button>
-                            ) : "—"}
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
+            <PublicResearchRunsTable
+              runs={researchRuns}
+              emptyText="暂无宏观研判运行记录"
+              busyKey={actionBusy}
+              onStop={runId => void handleStopResearchRun(runId)}
+            />
           </section>
 
           <section className="flex flex-col gap-3" aria-label="宏观历史版本管理">
@@ -1614,7 +1556,7 @@ export function MacroAdmin({
                   <TableBody>
                     {researchReports.map(report => {
                       const isCurrent = currentVersionByReport.get(report.reportId) === report.version;
-                      const fresh = MACRO_FRESHNESS_LABEL[report.freshnessStatus] ?? { label: report.freshnessStatus, badge: "" };
+                      const fresh = PUBLIC_RESEARCH_FRESHNESS_LABEL[report.freshnessStatus] ?? { label: report.freshnessStatus, badge: "" };
                       return (
                         <TableRow key={`${report.reportId}:${report.version}`}>
                           <TableCell>
@@ -1632,7 +1574,7 @@ export function MacroAdmin({
                               {isCurrent && <span className="ra-badge" data-status="reviewed">当前线上</span>}
                             </div>
                           </TableCell>
-                          <TableCell className="text-xs">{report.publishedAt ? report.publishedAt.slice(0, 16).replace("T", " ") : "—"}</TableCell>
+                          <TableCell className="text-xs">{fmtDateTime(report.publishedAt)}</TableCell>
                           <TableCell>
                             <div className="flex items-center gap-2">
                               <Button
@@ -1680,34 +1622,16 @@ export function MacroAdmin({
       <MacroSeriesDialog series={inspectSeries} defaultRange={chartRange} onClose={() => setInspectSeries(null)} />
       <ResearchReportDialog target={readerTarget} onClose={() => setReaderTarget(null)} />
 
-      <Dialog open={Boolean(withdrawTarget)} onOpenChange={open => { if (!open) { setWithdrawTarget(null); setWithdrawReason(""); } }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>撤回宏观报告</DialogTitle>
-            <DialogDescription>
-              {withdrawTarget ? `${withdrawTarget.reportId} · ${withdrawTarget.version.slice(0, 12)}` : ""}
-            </DialogDescription>
-          </DialogHeader>
-          <form className="flex flex-col gap-4" onSubmit={e => void submitWithdraw(e)}>
-            <label className="flex flex-col gap-1.5 text-sm font-medium">
-              撤回原因
-              <Textarea
-                rows={3}
-                required
-                value={withdrawReason}
-                onChange={e => setWithdrawReason(e.target.value)}
-                placeholder="例如：硬数据口径修正，需重算后重新发布"
-              />
-            </label>
-            <DialogFooter>
-              <Button variant="outline" type="button" onClick={() => { setWithdrawTarget(null); setWithdrawReason(""); }}>取消</Button>
-              <Button variant="destructive" type="submit" disabled={!withdrawReason.trim() || Boolean(actionBusy)}>
-                {actionBusy.startsWith("withdraw:") ? "撤回中…" : "确认撤回"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <WithdrawReportDialog
+        target={withdrawTarget}
+        title="撤回宏观报告"
+        placeholder="例如：硬数据口径修正，需重算后重新发布"
+        reason={withdrawReason}
+        onReasonChange={setWithdrawReason}
+        busyKey={actionBusy}
+        onClose={() => { setWithdrawTarget(null); setWithdrawReason(""); }}
+        onSubmit={e => void submitWithdraw(e)}
+      />
     </div>
   );
 }

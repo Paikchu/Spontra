@@ -1,12 +1,6 @@
-import { TICKER_PATTERN } from "@/src/foundation/financials/runtime/policy";
 const PREFIX = "spontra:financial-maintenance:";
 const memory = new Map<string, string>();
-export type RequestIdStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-
-export function normalizeCompanyTicker(value: string): string {
-  const ticker = value.trim().toUpperCase();
-  return TICKER_PATTERN.test(ticker) ? ticker : "";
-}
+type RequestIdStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 /** Only an opaque operation UUID is persisted. No credential, company data or response body. */
 export function pendingRequestId(key: string, storage?: RequestIdStore, create = () => crypto.randomUUID()): string {

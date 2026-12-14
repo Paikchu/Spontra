@@ -81,6 +81,11 @@ function sampleSnapshot(): MaterialSnapshot {
         tagged: true,
       },
       {
+        factId: "f_prior", passageId: "b_mdna", ordinal: 3, row: null, col: null,
+        label: "Revenue", concept: "Revenues", dimensions: "", periodStart: "2026-04-01",
+        periodEnd: "2026-06-30", periodMonths: 3, value: 1100, shown: "$1,100M", unit: "USD_millions", tagged: true,
+      },
+      {
         factId: "f_opinc",
         passageId: "b_mdna",
         ordinal: 2,
@@ -186,7 +191,7 @@ async function seedValidDeliverables(ws: ReturnType<typeof createInMemoryWorkspa
         aspect: "wide",
         span: "quarter",
         mark: "bar",
-        sourceIds: ["f_rev"],
+        sourceIds: ["f_rev", "f_prior"],
         series: [
           {
             id: "rev",
@@ -194,8 +199,8 @@ async function seedValidDeliverables(ws: ReturnType<typeof createInMemoryWorkspa
             unit: "USD",
             currency: "USD",
             points: [
-              { end: "2026-06-30", value: 1100 },
-              { end: "2026-09-30", value: 1200 },
+              { end: "2026-06-30", value: 1_100_000_000 },
+              { end: "2026-09-30", value: 1_200_000_000 },
             ],
           },
         ],
@@ -545,4 +550,47 @@ test("chart documentHtml deduplicates figcaption, formatFigure pads decimals, an
     charts: [{ id: "margin-trend", title: "Gross and operating margin, actual vs Q4 guide", svg, points: [], compiled: compiled.chart! }],
   });
   assert.ok(!docHtml.includes("<figcaption>Gross and operating margin, actual vs Q4 guide</figcaption>"));
+});
+
+test("reported values, chart points and independent arithmetic must match frozen facts", async () => {
+  for (const variation of ["sign","scale","shown","chart","chain","formula"]) {
+    const ws = createInMemoryWorkspace();
+    await seedValidDeliverables(ws);
+    const change = async (file:string, mutate:(s:string)=>string) => {
+      const path = "/workspace/out/"+file;
+      await ws.fs.writeFile(path,mutate(await ws.fs.readFile(path,"utf8")));
+    };
+    if (variation === "sign") await change("blocks/summary.html",s=>s.replace('"1200"','"-1200"').replace("$1,200M","-$1,200M"));
+    if (variation === "scale") await change("blocks/summary.html",s=>s.replace("$1,200M","$1,200B"));
+    if (variation === "shown") await change("blocks/summary.html",s=>s.replace("$1,200M","$8,000M"));
+    if (variation === "chart") await change("charts/rev-trend.json",s=>s.replace("1200000000","9999999999"));
+    if (variation === "chain") await change("meta.json",s=>s.replace('["f_rev","f_opinc"]',"[]"));
+    if (variation === "formula") {
+      await change("calc.mjs",s=>s.replace("value: 25","value: 95"));
+      for (const path of ["blocks/summary.html","blocks/versus-prior.html","meta.json"]) await change(path,s=>s.replaceAll("25","95"));
+    }
+    const result=await verifyFilingDeliverables(ws,setupCtx());
+    assert.equal(result.ok,false,variation);
+  }
+});
+
+test("focused facts retain period, scale, identifiers and a continuation cursor", async () => {
+  const {lookupFacts}=await import("./pi-pipeline.ts");
+  const snapshot=sampleSnapshot();
+  const hit=lookupFacts([snapshot],{query:"Revenue",months:3,end:"2026-09-30"});
+  assert.equal(hit.items?.[0]?.valueBase,1200000000);
+  assert.equal(hit.items?.[0]?.ref,"f_rev");
+  assert.equal(hit.total,1);
+  assert.equal(lookupFacts([snapshot],{query:"revenue",months:9}).total,0);
+  assert.equal(lookupFacts(Array(9).fill(snapshot),{query:"Revenue"}).nextOffset,12);
+});
+
+test("do not compare growth on different bases or accept a ratio with missing operands", async () => {
+  const {mixedGrowthComparison,computationProvenanceIssues}=await import("./pi-pipeline.ts");
+  assert.equal(mixedGrowthComparison("Sales grew 10% sequentially against cost growth of 18% year over year."),true);
+  assert.equal(mixedGrowthComparison("Sales grew 10% sequentially and 18% year over year."),false);
+  const ctx=setupCtx();
+  const rec={id:"ratio",label:"Profit margin",unit:"percent",codeSnippet:"round(profit / revenue * 100, 2)",inputs:[{ref:"f_rev"}],value:25};
+  assert.match(computationProvenanceIssues(rec,ctx.sourceProvenance).join(" "),/distinct original reference/);
+  assert.deepEqual(computationProvenanceIssues({...rec,inputs:[{ref:"f_opinc"},{ref:"f_rev"}]},ctx.sourceProvenance),[]);
 });

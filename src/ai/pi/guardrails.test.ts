@@ -31,7 +31,7 @@ test("action deduplication blocks 3rd identical call and resets after write/edit
 
   // Mutating tool clears dedup epoch
   assert.deepEqual(evaluateBeforeTool(state, { name: "edit", arguments: { path: "/workspace/out/calc.js" } }), {});
-  assert.equal(state.mutatedSinceCheck, true);
+  evaluateAfterTool(state, { name: "edit", arguments: {} }, { isError: false });
   assert.deepEqual(evaluateBeforeTool(state, { name: "grep", arguments: { path: "/workspace/in", query: "revenue" } }), {});
 });
 
@@ -82,6 +82,7 @@ test("stagnation monitor detects workspace delta, warns at 6 zero-delta turns, e
 
   // New read marks progress even when /workspace/out is unchanged
   evaluateBeforeTool(state, { name: "read", arguments: { path: "/workspace/in/filing/manifest.json" } });
+  evaluateAfterTool(state,{name:"read", arguments:{}},{output:[{type:"text",text:"manifest"}]});
   assert.deepEqual(evaluateTurnProgress(state, digest0, 2), {});
   assert.equal(state.zeroDeltaTurns, 0);
 
@@ -137,4 +138,17 @@ test("recordModelRequest counts monotonically and resetGuardrailsForResume prese
   assert.equal(state.stats.stopReason, null);
   assert.equal(state.stats.blockedDuplicates, 2);
   assert.equal(recordModelRequest(state), 3);
+});
+
+test("new exec observations survive compaction and unsuccessful reads do not count", () => {
+  const state=createGuardrailState();
+  evaluateTurnProgress(state,"fixed",1);
+  for (let i=0;i<12;i++) {
+    const call={name:"exec",arguments:{command:"read("+i+")"}};
+    evaluateAfterTool(state,call,{output:[{type:"text",text:"evidence "+i}]});
+    assert.equal(evaluateTurnProgress(state,"fixed",i+2).earlyExit,undefined);
+  }
+  evaluateBeforeTool(state,{name:"read",arguments:{path:"missing"}});
+  evaluateTurnProgress(state,"fixed",14);
+  assert.equal(state.zeroDeltaTurns,1);
 });

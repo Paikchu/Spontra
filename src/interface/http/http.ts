@@ -2,7 +2,7 @@ import {
   analysisErrorBody,
   analysisErrorStatus,
   type AnalysisErrorCode,
-} from "../support/contract-support/errors.ts";
+} from "../../lib/errors.ts";
 import { sha256 as sha256Hex } from "../../lib/sha256.ts";
 
 /**
@@ -67,9 +67,12 @@ export async function dataResponse(
   return new Response(body, { status: 200, headers });
 }
 
-function matchesEtag(header: string | null, etag: string): boolean {
+export function matchesEtag(header: string | null, etag: string): boolean {
   if (!header) return false;
   if (header.trim() === "*") return true;
-  return header.split(",").map((candidate) => candidate.trim()).some((candidate) =>
-    candidate === etag || candidate === etag.replace(/^W\//, ""));
+  const normalizedTarget = etag.replace(/^W\//, "");
+  return header
+    .split(",")
+    .map((candidate) => candidate.trim())
+    .some((candidate) => candidate === etag || candidate.replace(/^W\//, "") === normalizedTarget);
 }

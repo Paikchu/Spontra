@@ -1,9 +1,8 @@
 import { allowData, dataTickers } from "../foundation/financials/runtime/policy.ts";
 import { companyPolicyEnvironment, featureTickersFor } from "../foundation/financials/data/company-policy.ts";
 import { deriveCompany, REPORT_QUARTERS_VERSION, REPORT_SELECTION_VERSION } from "../foundation/financials/data/derived.ts";
-import { ARCHIVE_PREFIX, disclosureAuditPrefix, PRUNE_GRACE_MS, pruneSupersededArchives } from "../foundation/financials/data/disclosure-audit.ts";
+import { ARCHIVE_PREFIX, disclosureAuditPrefix, PRUNE_GRACE_MS } from "../foundation/financials/data/disclosure-audit.ts";
 import type { AnalysisEnv } from "../operations.ts";
-import { logStatements } from "./log.ts";
 import type { TaskMessage } from "./messages.ts";
 import { delaySeconds } from "./router.ts";
 import { TASKS, type TaskName, type TaskScope } from "./registry.ts";
@@ -31,6 +30,12 @@ export type TaskImplementation = {
   version: string;
   run(env: AnalysisEnv, ticker: string, context: TaskContext): Promise<TaskOutcome>;
 };
+
+export async function reserveDailyBudget(db: D1Database, feature: string, cap: number, now: Date): Promise<boolean> {
+  const row = await db.prepare("INSERT INTO feature_budget (day,feature,units) VALUES (?,?,1) ON CONFLICT(day,feature) DO UPDATE SET units=units+1 WHERE units<? RETURNING units")
+    .bind(now.toISOString().slice(0, 10), feature, cap).first<{ units: number }>().catch(() => null);
+  return !!row;
+}
 
 async function isDataCompany(env: AnalysisEnv, ticker: string): Promise<boolean> {
   const policyEnv = await companyPolicyEnvironment(env);
@@ -114,14 +119,6 @@ export const TASK_IMPLEMENTATIONS: Record<TaskName, TaskImplementation> = {
       return { status: "done", detail: await publishPeers(env, now) };
     },
   },
-
-  "archive-prune-scan": {
-    version: "archive-prune-scan.v1",
-    async run(env, _ticker, { now }) {
-      const result = await pruneSupersededArchives({ DB: env.DB!, SEC_FILINGS: env.SEC_FILINGS as R2Prunable }, now);
-      return result.finished ? { status: "done", detail: result } : { status: "later", afterMs: 1000, detail: result };
-    },
-  },
 };
 
 type DueRow = { due_at: string; first_requested_at: string; cause_id: string | null };
@@ -151,31 +148,19 @@ export async function runTaskMessage(env: AnalysisEnv, message: TaskMessage, now
   // run and any continuation it would send end here, instead of polling or starting Workflows for it.
   const scope = TASKS[message.task].scope;
   if (scope !== "global" && !inScope(env, scope, message.ticker)) {
-    await db.batch([db.prepare("DELETE FROM pipeline_due WHERE ticker = ? AND task = ? AND due_at = ?").bind(message.ticker, message.task, row.due_at),
-      ...logStatements(db, { messageId: message.id, causeId: message.causeId, kind: "task", name: message.task, ticker: message.ticker, outcome: "done", detail: { skipped: `${scope} is off for this company` } })]);
+    await db.prepare("DELETE FROM pipeline_due WHERE ticker = ? AND task = ? AND due_at = ?").bind(message.ticker, message.task, row.due_at).run();
     return { outcome: "done", detail: { skipped: `${scope} is off for this company` } };
   }
   const pausedAt = (await scheduledAnalysisPauses(db)).at(message.ticker);
   if (scope === "publication" ? pausedAt !== null : beforePause(row.first_requested_at, pausedAt)) {
-    await db.batch([db.prepare("UPDATE pipeline_due SET held_at = ? WHERE ticker = ? AND task = ? AND due_at = ?").bind(now.toISOString(), message.ticker, message.task, row.due_at),
-      ...logStatements(db, { messageId: message.id, causeId: message.causeId, kind: "task", name: message.task, ticker: message.ticker, outcome: "held" })]);
+    await db.prepare("UPDATE pipeline_due SET held_at = ? WHERE ticker = ? AND task = ? AND due_at = ?").bind(now.toISOString(), message.ticker, message.task, row.due_at).run();
     return { outcome: "held" };
   }
-  const started = Date.now();
-  let outcome: TaskOutcome;
-  try {
-    outcome = await TASK_IMPLEMENTATIONS[message.task].run(env, message.ticker, { causeId: message.id, now, trigger: row.cause_id ?? null });
-  } catch (error) {
-    await db.batch(logStatements(db, { messageId: message.id, causeId: message.causeId, kind: "task", name: message.task, ticker: message.ticker,
-      outcome: "failed", detail: { error: error instanceof Error ? error.message : String(error) } }));
-    throw error;
-  }
+  const outcome = await TASK_IMPLEMENTATIONS[message.task].run(env, message.ticker, { causeId: message.id, now, trigger: row.cause_id ?? null });
   const at = new Date().toISOString();
-  const log = logStatements(db, { messageId: message.id, causeId: message.causeId, kind: "task", name: message.task, ticker: message.ticker,
-    outcome: outcome.status, detail: { ...(typeof outcome.detail === "object" && outcome.detail ? outcome.detail : { value: outcome.detail }), ms: Date.now() - started } }, at);
   if (outcome.status === "done") {
     // A trigger that arrived during the run moved due_at; its row and message stay for the next run.
-    await db.batch([db.prepare("DELETE FROM pipeline_due WHERE ticker = ? AND task = ? AND due_at = ?").bind(message.ticker, message.task, row.due_at), ...log]);
+    await db.prepare("DELETE FROM pipeline_due WHERE ticker = ? AND task = ? AND due_at = ?").bind(message.ticker, message.task, row.due_at).run();
     return { outcome: "done", detail: outcome.detail };
   }
   const dueAt = new Date(Date.now() + outcome.afterMs).toISOString();
@@ -183,9 +168,6 @@ export async function runTaskMessage(env: AnalysisEnv, message: TaskMessage, now
   // can run again on the queue's retry; moved first, the retry would find the row moved, call itself superseded, and the
   // task would never run again. A message whose row did not move (a newer trigger did) arrives superseded: harmless.
   await env.PIPELINE_TASKS!.send({ ...message, id: crypto.randomUUID(), causeId: message.id, dueAt }, { contentType: "json", delaySeconds: delaySeconds(dueAt, Date.now()) });
-  await db.batch([
-    db.prepare("UPDATE pipeline_due SET due_at = ?, first_requested_at = ? WHERE ticker = ? AND task = ? AND due_at = ?").bind(dueAt, at, message.ticker, message.task, row.due_at),
-    ...log,
-  ]);
+  await db.prepare("UPDATE pipeline_due SET due_at = ?, first_requested_at = ? WHERE ticker = ? AND task = ? AND due_at = ?").bind(dueAt, at, message.ticker, message.task, row.due_at).run();
   return { outcome: "later", detail: outcome.detail };
 }

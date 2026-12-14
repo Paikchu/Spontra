@@ -1,5 +1,5 @@
 import type { BusinessUnit, PeerTier, TagFacet } from "../tags-contract.ts";
-import type { BusinessSource, IndustryCategory } from "../classification-contract.ts";
+import type { IndustryCategory } from "../classification-contract.ts";
 import { PEER_MATCH_VERSION, pairsFromHits, readThresholds, tagEmbeddingText, tagNamespace, type MatchTag, type TagHit } from "../tags-runtime.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
 import { outboxStatement } from "../../../../pipeline/outbox.ts";
@@ -84,33 +84,4 @@ export async function matchCompany(env: AnalysisEnv, ticker: string, now = new D
   statements.push(outboxStatement(db, { type: "business.tags.published", ticker }, at));
   for (let i = 0; i < statements.length; i += 90) await db.batch(statements.slice(i, i + 90));
   return { pairs: pairs.length, hits: hits.length, tiers };
-}
-
-export type SimilarBusiness = { ticker: string; unitKey: string; unit: string; sector: string; facet: string; label: string; definition: string; score: number; sources: BusinessSource[] };
-
-/**
- * Businesses of tracked companies whose tags are nearest a description, for the analyst's own questions beyond the
- * stored pairs: within one sector and facet when both are given, else across the index, filtered here. One unit once,
- * at its best tag; the company itself is left out.
- */
-export async function similarBusinesses(env: AnalysisEnv, request: { query: string; facet?: TagFacet; sector?: IndustryCategory; exclude?: string; limit?: number }): Promise<SimilarBusiness[]> {
-  if (!matchingEnabled(env)) return [];
-  const [vector] = await embed(env, [request.query]);
-  const found = await env.TAGS_INDEX!.query(vector!, { topK: TOP_K, ...(request.sector && request.facet ? { namespace: tagNamespace(request.sector, request.facet) } : {}), returnMetadata: "none" });
-  const ids = (found.matches ?? []).map(m => m.id);
-  if (!ids.length) return [];
-  const rows = (await env.DB!.prepare(`SELECT t.tag_id, t.ticker, t.unit_key, t.sector, t.facet, t.label, t.definition, u.name unit, t.sources FROM sec_business_tags t
-    JOIN sec_business_units u ON u.unit_key = t.unit_key
-    WHERE t.tag_id IN (SELECT value FROM json_each(?)) AND t.status = 'verified'`).bind(JSON.stringify(ids))
-    .all<{ tag_id: string; ticker: string; unit_key: string; sector: string; facet: string; label: string; definition: string; unit: string; sources: string }>()).results;
-  const byId = new Map(rows.map(r => [r.tag_id, r]));
-  const out: SimilarBusiness[] = [], seen = new Set<string>();
-  for (const m of found.matches ?? []) {
-    const r = byId.get(m.id);
-    if (!r || r.ticker === request.exclude || seen.has(r.unit_key) || (request.facet && r.facet !== request.facet) || (request.sector && r.sector !== request.sector)) continue;
-    seen.add(r.unit_key);
-    out.push({ ticker: r.ticker, unitKey: r.unit_key, unit: r.unit, sector: r.sector, facet: r.facet, label: r.label, definition: r.definition, score: Math.round(m.score * 1000) / 1000, sources: JSON.parse(r.sources) });
-    if (out.length >= (request.limit ?? 8)) break;
-  }
-  return out;
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AdminMessage, AdminMessages, MarketAlert } from "@/src/api/admin/types/admin-messages";
 import type { Feature } from "@/src/foundation/policy/features-contract";
 import { adminApi } from "./admin-api";
+import { usePolling } from "./admin-utils";
 import { financialDate } from "./financial-update-history";
 import { Button } from "@/web/shared/ui/button";
 
@@ -15,19 +16,14 @@ const MARKET_ALERT_META: Record<MarketAlert["kind"], { label: string; badge: str
 };
 
 /** The inbox, read every 30 seconds while the page is visible; `read` marks entries read (all when no ids are given). */
-export function useInbox(enabled: boolean) {
+export function useInbox() {
   const [inbox, setInbox] = useState<AdminMessages | null>(null), [refresh, setRefresh] = useState(0);
   useEffect(() => {
-    if (!enabled) return;
     const c = new AbortController();
     void adminApi<AdminMessages>("business-map/messages", { signal: c.signal }).then(setInbox).catch(() => { /* The pages report the session; the count waits for the next read. */ });
     return () => c.abort();
-  }, [enabled, refresh]);
-  useEffect(() => {
-    if (!enabled) return;
-    const timer = setInterval(() => { if (!document.hidden) setRefresh(n => n + 1); }, 30_000);
-    return () => clearInterval(timer);
-  }, [enabled]);
+  }, [refresh]);
+  usePolling(() => setRefresh(n => n + 1), 30_000);
   const read = useCallback(async (ids?: string[]) => {
     setInbox(await adminApi<AdminMessages>("business-map/messages/read", { method: "POST", body: JSON.stringify(ids ? { ids } : {}) }));
   }, []);
@@ -91,7 +87,7 @@ export function AdminInbox({
         <span role="status">{inbox.unread > 0 ? `${inbox.unread} 条未读` : "没有未读消息"}</span>
         <Button variant="outline" type="button" disabled={!inbox.unread} onClick={() => void act()}>全部标为已读</Button>
       </header>}
-      {error && <p className="ra-error ra-error-banner am-inbox-status" role="alert">{error}</p>}
+      {error && <p className="ra-error ra-error-banner" role="alert">{error}</p>}
       {!inbox ? <p className="text-sm text-muted-foreground" role="status">正在加载消息…</p> : !inbox.messages.length && !alerts.length ? <p className="text-sm text-muted-foreground">暂无消息</p>
         : !inbox.messages.length ? <p className="text-sm text-muted-foreground">暂无公司流水线消息</p>
           : <ul className="flex flex-col gap-2">{inbox.messages.map(m => <li key={m.id} data-unread={!m.readAt || undefined}>

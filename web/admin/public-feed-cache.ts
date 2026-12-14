@@ -21,7 +21,7 @@ function touchEntry(url: string, data: unknown) {
   feedCache.set(url, { data, fetchedAt: Date.now() });
 }
 
-export async function fetchPublicFeed<T>(
+async function fetchPublicFeed<T>(
   url: string,
   options: { force?: boolean; signal?: AbortSignal } = {},
 ): Promise<T> {
@@ -79,16 +79,6 @@ export function prefetchPublicFeed(url: string | null | undefined): void {
   const cached = feedCache.get(url);
   if ((cached && Date.now() - cached.fetchedAt < STALE_MS) || inFlight.has(url)) return;
   void fetchPublicFeed(url).catch(() => {});
-}
-
-export function invalidatePublicFeedCache(prefix?: string): void {
-  if (!prefix) {
-    feedCache.clear();
-    return;
-  }
-  for (const key of [...feedCache.keys()]) {
-    if (key.startsWith(prefix)) feedCache.delete(key);
-  }
 }
 
 export function usePublicFeedCache<T>(

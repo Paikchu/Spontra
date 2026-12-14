@@ -55,6 +55,7 @@ export type BuildArticleTraceInput = {
   steps: TraceStep[];
   auxCalls?: TraceStep[];
   childTraces?: TraceChildSummary[];
+  totalDurationMs?: number;
 };
 
 export function classifyToolHarnessGate(
@@ -360,9 +361,11 @@ export function buildArticleTrace(input: BuildArticleTraceInput): ArticleTraceDo
 
   const wallMs = Date.parse(endedAt) - Date.parse(startedAt);
   const summedMs = steps.reduce((sum, s) => sum + Math.max(0, Math.round(s.totalDurationMs)), 0) + auxDurationMs;
-  const totalDurationMs = Number.isFinite(wallMs) && wallMs > 0
-    ? Math.round(wallMs)
-    : Math.max(summedMs, llmDurationMs + toolDurationMs + auxDurationMs);
+  const totalDurationMs = typeof input.totalDurationMs === "number" && Number.isFinite(input.totalDurationMs) && input.totalDurationMs >= 0
+    ? Math.round(input.totalDurationMs)
+    : Number.isFinite(wallMs) && wallMs > 0
+      ? Math.round(wallMs)
+      : Math.max(summedMs, llmDurationMs + toolDurationMs + auxDurationMs);
 
   const usage = sumUsage(allSteps.map(s => s.usage));
   const cacheHitRatePct = usage.inputTokens > 0
@@ -532,4 +535,155 @@ export async function readStoredArticleTrace(env: Pick<TraceStorageEnv, "SEC_FIL
   } catch {
     return null;
   }
+}
+
+export function isBusinessGuideTraceMerged(doc: ArticleTraceDocument): boolean {
+  return doc.steps.some(
+    s => s.phase === "guide-blueprint" || s.phase === "guide-compose" || s.phase === "guide-review" || s.phase === "research-fetch",
+  );
+}
+
+function remapGuideTraceBranch(
+  prefixId: string,
+  prefixLabel: string,
+  doc: ArticleTraceDocument,
+): { promptContexts: TracePromptContext[]; steps: TraceStep[]; auxCalls: TraceStep[] } {
+  const contextMap = new Map<string, string>();
+  const promptContexts: TracePromptContext[] = (doc.promptContexts ?? []).map(ctx => {
+    const nextId = `${prefixId}:${ctx.id}`;
+    contextMap.set(ctx.id, nextId);
+    const ctxLabel = ctx.label ?? ctx.id;
+    return {
+      ...ctx,
+      id: nextId,
+      label: ctxLabel.startsWith("[") ? ctxLabel : `${prefixLabel}${ctxLabel}`,
+    };
+  });
+  const mapStep = (step: TraceStep): TraceStep => {
+    const mappedCtxId = step.promptContextId && contextMap.has(step.promptContextId)
+      ? contextMap.get(step.promptContextId)
+      : step.promptContextId;
+    const mappedGuidanceCtxId = step.guidance?.promptContextId && contextMap.has(step.guidance.promptContextId)
+      ? contextMap.get(step.guidance.promptContextId)
+      : step.guidance?.promptContextId;
+    const stepLabel = step.label ?? step.phase;
+    return {
+      ...step,
+      label: stepLabel.startsWith("[") ? stepLabel : `${prefixLabel}${stepLabel}`,
+      ...(mappedCtxId !== undefined ? { promptContextId: mappedCtxId } : {}),
+      ...(step.guidance
+        ? {
+            guidance: {
+              ...step.guidance,
+              ...(mappedGuidanceCtxId !== undefined ? { promptContextId: mappedGuidanceCtxId } : {}),
+            },
+          }
+        : {}),
+    };
+  };
+  return {
+    promptContexts,
+    steps: doc.steps.map(mapStep),
+    auxCalls: doc.auxCalls.map(mapStep),
+  };
+}
+
+/** Merges segment-level `business-guide-doc` traces with the company-level `business-guide-overview` trace into one unified analysis run. */
+export function mergeBusinessGuideOverviewTrace(
+  overview: ArticleTraceDocument,
+  children: ReadonlyArray<{ label?: string | null; doc: ArticleTraceDocument }>,
+): ArticleTraceDocument {
+  if (children.length === 0 || isBusinessGuideTraceMerged(overview)) return overview;
+
+  const mergedPromptContexts: TracePromptContext[] = [];
+  const rawSteps: TraceStep[] = [];
+  const mergedAuxCalls: TraceStep[] = [];
+
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
+    const segLabel = child.label || child.doc.summary.subjectLabel || child.doc.summary.articleKey;
+    const branch = remapGuideTraceBranch(`seg:${i}`, `[${segLabel}] `, child.doc);
+    mergedPromptContexts.push(...branch.promptContexts);
+    rawSteps.push(...branch.steps);
+    mergedAuxCalls.push(...branch.auxCalls);
+  }
+
+  const overviewBranch = remapGuideTraceBranch("overview", "[公司汇总] ", overview);
+  mergedPromptContexts.push(...overviewBranch.promptContexts);
+  rawSteps.push(...overviewBranch.steps);
+  mergedAuxCalls.push(...overviewBranch.auxCalls);
+
+  const numberedSteps = rawSteps.map((s, idx) => ({ ...s, step: idx + 1 }));
+
+  const validStarts = [overview.summary.startedAt, ...children.map(c => c.doc.summary.startedAt)]
+    .filter((v): v is string => typeof v === "string" && Number.isFinite(Date.parse(v)));
+  const validEnds = [overview.summary.endedAt, ...children.map(c => c.doc.summary.endedAt)]
+    .filter((v): v is string => typeof v === "string" && Number.isFinite(Date.parse(v)));
+
+  const startedAt = validStarts.length ? validStarts.reduce((a, b) => (a < b ? a : b)) : overview.summary.startedAt;
+  const endedAt = validEnds.length ? validEnds.reduce((a, b) => (a > b ? a : b)) : overview.summary.endedAt;
+
+  const totalDurationMs = children.reduce((sum, c) => sum + Math.max(0, c.doc.summary.totalDurationMs), 0)
+    + Math.max(0, overview.summary.totalDurationMs);
+  const reviewRounds = children.reduce((sum, c) => sum + Math.max(0, c.doc.summary.reviewRounds), 0)
+    + Math.max(0, overview.summary.reviewRounds);
+  const renderRounds = children.reduce((sum, c) => sum + Math.max(0, c.doc.summary.renderRounds), 0)
+    + Math.max(0, overview.summary.renderRounds);
+  const blocks = children.reduce((sum, c) => sum + Math.max(0, c.doc.summary.blocks ?? 0), 0)
+    + Math.max(0, overview.summary.blocks ?? 0);
+
+  const childTraces: TraceChildSummary[] = overview.childTraces?.length
+    ? overview.childTraces
+    : children.map(child => {
+        const s = child.doc.summary;
+        return {
+          traceId: s.traceId,
+          articleKind: "business-guide-doc",
+          articleKey: s.articleKey,
+          label: child.label || s.subjectLabel || s.articleKey,
+          status: s.status,
+          totalDurationMs: s.totalDurationMs,
+          totalTokens: s.usage.totalTokens,
+          turns: s.turns,
+          toolCalls: s.toolCalls,
+          toolErrors: s.toolErrors,
+          hasThinking: s.hasThinking,
+        };
+      });
+
+  const promptFidelity = overview.summary.promptFidelity === "captured"
+    || children.some(c => c.doc.summary.promptFidelity === "captured")
+    ? "captured"
+    : overview.summary.promptFidelity;
+
+  const s = overview.summary;
+  return buildArticleTrace({
+    traceId: s.traceId,
+    runId: s.runId,
+    articleKind: "business-guide-overview",
+    ticker: s.ticker,
+    articleKey: s.articleKey,
+    articleVersion: s.articleVersion,
+    subjectLabel: s.subjectLabel,
+    profile: s.profile,
+    mode: s.mode,
+    status: s.status,
+    settledBy: s.settledBy,
+    model: s.model,
+    effort: s.effort,
+    startedAt,
+    endedAt,
+    totalDurationMs,
+    reviewRounds,
+    renderRounds,
+    blocks,
+    ...(s.degraded ? { degraded: s.degraded } : {}),
+    fidelity: s.fidelity,
+    ...(s.legacyNote ? { legacyNote: s.legacyNote } : {}),
+    ...(promptFidelity ? { promptFidelity } : {}),
+    ...(mergedPromptContexts.length ? { promptContexts: mergedPromptContexts } : {}),
+    steps: numberedSteps,
+    ...(mergedAuxCalls.length ? { auxCalls: mergedAuxCalls } : {}),
+    childTraces,
+  });
 }

@@ -32,24 +32,17 @@ export function normalizeSearch(input: SearchRequest): SearchRequest {
   if (!input || typeof input.query !== "string") return invalid();
   const query = input.query.trim(); // Preserve internal whitespace/case: search operators can be sensitive.
   const maxResults = input.maxResults ?? 5;
-  const depth = input.depth ?? "basic";
-  const topic = input.topic ?? "general";
-  if (!query || query.length > 400 || !Number.isInteger(maxResults) || maxResults < 1 || maxResults > 20 ||
-      !["basic", "advanced"].includes(depth) || !["general", "news"].includes(topic)) return invalid();
+  if (!query || query.length > 400 || !Number.isInteger(maxResults) || maxResults < 1 || maxResults > 20) return invalid();
   for (const date of [input.startDate, input.endDate]) {
     if (date !== undefined && (!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
       !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date)) return invalid();
   }
   if (input.startDate && input.endDate && input.startDate > input.endDate) return invalid();
-  return { query, maxResults, depth, topic, includeDomains: domains(input.includeDomains),
+  return { query, maxResults, includeDomains: domains(input.includeDomains),
     excludeDomains: domains(input.excludeDomains), startDate: input.startDate, endDate: input.endDate };
 }
 export function normalizeContent(input: ContentRequest): ContentRequest {
   if (!input || typeof input.url !== "string" || input.url.length > 4096 ||
     !["basic", "advanced"].includes(input.depth ?? "basic")) return invalid();
   return { url: publicUrl(input.url), depth: input.depth ?? "basic" };
-}
-export async function digest(value: unknown): Promise<string> {
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(value)));
-  return Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, "0")).join("");
 }

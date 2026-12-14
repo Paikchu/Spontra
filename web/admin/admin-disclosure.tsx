@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Search } from "reicon-react";
 import { Input } from "@/web/shared/ui/input";
-import type { BusinessMapDirectory, IssuerSuggestion } from "@/src/api/admin/types/business-map-admin";
-import { adminApi, AdminApiError } from "./admin-api";
+import { useCompanySearch } from "./admin-utils";
 import "./valuation-stage.css";
 
 /** Lazy-mounted disclosure section for admin panels below public stages. */
@@ -60,43 +59,7 @@ export function CompanyEmptyPicker({
   onAuthenticated?: () => void;
 }) {
   const [query, setQuery] = useState("");
-  const [result, setResult] = useState<{ query: string; rows: IssuerSuggestion[]; failed: boolean } | null>(null);
-  const callbacks = useRef({ onUnauthorized, onAuthenticated });
-
-  useEffect(() => {
-    callbacks.current = { onUnauthorized, onAuthenticated };
-  }, [onUnauthorized, onAuthenticated]);
-
-  useEffect(() => {
-    const term = query.trim();
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      const options = { signal: controller.signal };
-      const req = term
-        ? adminApi<{ issuers: IssuerSuggestion[] }>(`business-map/issuers?${new URLSearchParams({ q: term })}`, options).then(r => r.issuers)
-        : adminApi<BusinessMapDirectory>("business-map/directory?filter=on&page=1", options).then(r => r.rows);
-      void req
-        .then(rows => {
-          if (controller.signal.aborted) return;
-          setResult({ query: term, rows, failed: false });
-          callbacks.current.onAuthenticated?.();
-        })
-        .catch(err => {
-          if (controller.signal.aborted) return;
-          if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) {
-            callbacks.current.onUnauthorized?.();
-          }
-          setResult({ query: term, rows: [], failed: true });
-        });
-    }, term ? 160 : 0);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [query]);
-
-  const trimmedQuery = query.trim();
-  const current = result?.query === trimmedQuery ? result : null;
+  const current = useCompanySearch(query, { immediateEmpty: true, onAuthenticated, onUnauthorized });
 
   return (
     <section className="flex max-w-3xl flex-col gap-5" aria-label={`选择公司以查看${sectionTitle}`}>

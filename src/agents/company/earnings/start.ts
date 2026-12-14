@@ -1,7 +1,7 @@
 import { earningsReleasePeriod, latestEarningsHandoff } from "./earnings-handoff.ts";
 import { buildEventTopicBundle, buildQuarterBundle, QUARTER_ALIAS_PREFIX, readReportTopics, sameQuarterEnd, type QuarterBundleSpec, type TopicSourceInput } from "./quarter-bundle.ts";
 import { readyTranscripts } from "./transcripts/library.ts";
-import { extractMaterialExcerpt, routeIncomingSource, type TopicRouteDecision } from "./topic-router.ts";
+import { extractMaterialExcerpt, routeIncomingSource } from "./topic-router.ts";
 import type { FilingReportBundleMeta, ReportTopicKind } from "./filings-contract.ts";
 import { disclosureCutoff, freezeFilingExpectations, type FilingExpectations } from "./expectations.ts";
 import { isPilotMaterial, materialSnapshotKey } from "../../../foundation/filing-material/store.ts";
@@ -69,7 +69,12 @@ export function filingOpening(
       },
     } : {}),
     ...(flow ? { releasePeriod: flow.releasePeriod } : {}),
-    ...(expectations ? { expectations } : {}),
+    incomingSourceIds: quarterBundle?.incomingSourceIds,
+    ...(expectations ? { expectations: {
+      path: "/workspace/in/expectations.json", asOf: expectations.asOf,
+      prior: expectations.comparison?.accession, guidanceCount: expectations.guidance.length,
+      pending: expectations.memory.items.slice(0, 4).map(item => item.nextTest || item.topicKey),
+    } } : {}),
     ...(hasOp ? {
       operatorDirectives: {
         ...(operatorContext?.guidance?.trim() ? { guidance: operatorContext.guidance.trim() } : {}),
@@ -95,7 +100,7 @@ export function filingOpening(
       sources: "/workspace/in/filing/sources.json",
       outDir: "/workspace/out/",
     },
-    first: "Read /workspace/CONTRACT.md and /workspace/in/filing/manifest.json using native read/ls/grep tools (in parallel), write and execute /workspace/out/calc.js via exec (importing parseCsv/round/pctChange from codemode:utils), author HTML blocks with data-origin=\"source|computed\", validate and inspect rendered screenshots via codemode:spontra (verify() and preview()), then end your turn concisely to submit.",
+    first: "Read /workspace/CONTRACT.md and the first 40 lines of /workspace/in/filing/manifest.json in parallel. Start with targeted codemode:spontra.facts calls, write and execute /workspace/out/calc.js via exec (importing parseCsv/round/pctChange from codemode:utils), author HTML blocks with data-origin=\"source|computed\", validate and inspect rendered screenshots via codemode:spontra (verify() and preview()), then end your turn concisely to submit.",
   });
 }
 
@@ -121,7 +126,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
   const at = now.toISOString();
   const runId = options.runId ?? `filings-${ticker}-${now.getTime()}`;
   const manual = options.requestedBy === "manual" ? options.accession ?? null : null;
-  const operations = deps.operations ?? createAnalysisOperations(env, fetch, runId);
+  const operations = deps.operations ?? createAnalysisOperations(env, fetch);
   const repository = new D1SecRepository(db);
   const requestKey = (accession: string) => `filing-material:analysis-request:v1:${ticker}:${accession}`;
   let filings: SecFiling[];
@@ -246,7 +251,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
       ...(request.operatorContext ? { operatorContext: request.operatorContext } : {}),
       ...mode,
     };
-    await updateFiling(db, ticker, row.accession, { status: "running", reason: null, runId }, at);
+    await updateFiling(db, ticker, row.accession, { status: "running", reason: null, runId: sessionId }, at);
     await new D1SecRepository(db).upsertAnalysisJob({ jobId, ticker, accessionNumber: row.accession, analysisVersion: jobVersion, status: "running", currentStage: "analysis", attempt: 1, requestedBy: request.requestedBy, workflowInstanceId: sessionId, updatedAt: at });
     await sessions!.start(sessionId, "filing", spec, filingOpening(filing, material, mode.mode ?? "rewrite", expectations, copyFlow, quarterBundle, request.operatorContext), `${sessionId}:report`);
     await db.prepare("DELETE FROM sec_cache WHERE cache_key = ?").bind(requestKey(row.accession)).run();
@@ -385,7 +390,7 @@ export async function resumeFilingRun(
     resumeOperationId,
     followUpPrompt,
     operatorSources: mountedSupplements,
-    specPatch: { targetVersion: undefined, attempt: nextAttempt },
+    specPatch: { attempt: nextAttempt },
   });
 
   if (!res.ok) return res;
@@ -643,7 +648,8 @@ export async function startPendingTranscriptEvolutions(
       continue;
     }
     const sourceId = `transcript:${call.id}`;
-    const alreadyChecked = topic.sources.some(s => (s.sourceId === sourceId || s.accessionNumber === sourceId) && (s.incorporatedInVersion != null || Boolean(s.checkedAt)));
+    const contentHash = await sha256(call.content);
+    const alreadyChecked = topic.sources.some(s => (s.sourceId === sourceId || s.accessionNumber === sourceId) && s.contentHash === contentHash && (s.incorporatedInVersion != null || Boolean(s.checkedAt)));
     if (alreadyChecked && !options.force) {
       skipped.push({ transcriptId: call.id, reason: "already_incorporated" });
       continue;
@@ -686,64 +692,4 @@ export async function startPendingTranscriptEvolutions(
   }
 
   return { started, skipped };
-}
-
-/**
- * Unified ingestion entry point for non-SEC filings, transcripts, follow-up news, and web-search items:
- * classifies the incoming source into an existing or new living topic via `topic-router.ts`, then launches evolution.
- */
-export async function ingestAndRouteTopicSource(
-  env: AnalysisEnv,
-  input: {
-    ticker: string;
-    companyName?: string;
-    source: TopicSourceInput;
-    reportDate?: string | null;
-    items?: string | null;
-    knownEarningsPeriodEnd?: string | null;
-    requestedBy?: "scheduled" | "manual";
-    runId?: string;
-  },
-  deps: { sessions?: SessionStarter; fetcher?: typeof fetch } = {},
-): Promise<{
-  decision: TopicRouteDecision;
-  started: boolean;
-  run?: { sessionId: string; topicId: string; mode: "evolve" | "rewrite"; version: number };
-}> {
-  const excerpt = input.source.material
-    ? await extractMaterialExcerpt(env, await readMaterialSnapshot(env, input.source.material)).catch(() => input.source.text ?? "")
-    : (input.source.text ?? input.source.title ?? input.source.form);
-
-  const decision = await routeIncomingSource(env, {
-    ticker: input.ticker,
-    companyName: input.companyName,
-    sourceId: input.source.sourceId,
-    form: input.source.form,
-    filingDate: input.source.filingDate,
-    reportDate: input.reportDate,
-    items: input.items,
-    title: input.source.title,
-    url: input.source.url ?? input.source.edgarUrl,
-    excerpt,
-    knownEarningsPeriodEnd: input.knownEarningsPeriodEnd,
-  }, { fetcher: deps.fetcher, runId: input.runId });
-
-  if (decision.action === "ignore") {
-    return { decision, started: false };
-  }
-
-  const run = await startTopicEvolution(env, {
-    ticker: input.ticker,
-    companyName: input.companyName,
-    topicId: decision.topicId,
-    topicKind: decision.action === "attach_earnings" ? "earnings" : "event",
-    title: decision.action === "create_event" ? decision.title : undefined,
-    periodEnd: decision.action === "attach_earnings" ? decision.periodEnd : input.source.filingDate.slice(0, 10),
-    fiscalPeriod: decision.action === "attach_earnings" ? decision.fiscalPeriod : null,
-    incomingSources: [input.source],
-    requestedBy: input.requestedBy,
-    runId: input.runId,
-  }, { sessions: deps.sessions });
-
-  return { decision, started: true, run };
 }

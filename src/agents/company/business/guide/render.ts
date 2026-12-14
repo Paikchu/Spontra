@@ -8,40 +8,75 @@ import {
   type BusinessMapDocument,
   type GuideSourceCategory,
 } from "../publication/contract.ts";
+import {
+  BUSINESS_ARCHETYPES,
+  LENS_IDS,
+  LIFECYCLE_STAGES,
+  SECTION_KINDS,
+} from "./lenses.ts";
 
 const text = z.string().trim().min(1);
 const statement = z.object({ text, sourceIds: z.array(text).min(1) });
 const section = z.object({
   anchor: z.string().regex(/^[a-z][a-z0-9-]*$/),
   title: text,
-  kind: z.enum([
-    "what-changed",
-    "investment-impact",
-    "outlook",
-    "watch-list",
-    "deep-dive",
-    "comparison",
-    "revenue",
-    "explanation",
-    "payment",
-    "steps",
-  ]),
+  lensId: z.enum(LENS_IDS).optional(),
+  emphasis: z.enum(["primary", "standard", "supporting"]).optional(),
+  kind: z.enum(SECTION_KINDS),
   lead: statement,
-  peerIds: z.array(text).max(4).optional(),
+  peerIds: z.array(text).max(6).optional(),
   items: z.array(statement.extend({
     label: text,
-    tag: z.string().trim().min(1).max(24).optional(),
+    tag: z.string().trim().min(1).max(60).optional(),
+    metric: z.string().trim().min(1).max(80).optional(),
+    bucket: z.enum(["external", "internal", "gap"]).optional(),
   })),
 });
 
+const KPI_TONE_ALIASES: Record<string, "up" | "down" | "neutral"> = {
+  positive: "up",
+  bullish: "up",
+  good: "up",
+  negative: "down",
+  warning: "down",
+  cautious: "down",
+  bearish: "down",
+  risk: "down",
+  mixed: "neutral",
+  flat: "neutral",
+  info: "neutral",
+};
+
+function normalizeKpiTone(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw;
+  const v = raw.trim().toLowerCase();
+  return KPI_TONE_ALIASES[v] ?? v;
+}
+
 export const guideDraft = z.object({
-  investmentRole: text.max(30),
+  businessProfile: z.object({
+    archetypes: z.array(z.enum(BUSINESS_ARCHETYPES)).min(1).max(2),
+    lifecycle: z.enum(LIFECYCLE_STAGES),
+    profileLabel: text.max(80),
+  }).optional(),
+  investmentRole: text.max(60),
   momentumSignal: z.enum(MOMENTUM_SIGNALS),
-  momentumLabel: text.max(24),
+  momentumLabel: text.max(48),
   outlookSignal: z.enum(OUTLOOK_SIGNALS),
-  outlookLabel: text.max(30),
-  outlookHeadline: text.max(140),
+  outlookLabel: text.max(60),
+  outlookHeadline: text.max(240),
   summary: statement,
+  causalChain: z.array(z.object({
+    stage: text.max(60),
+    text: text.max(500),
+    sourceIds: z.array(text).min(1),
+  })).min(2).max(6).optional(),
+  customKpis: z.array(z.object({
+    label: text.max(64),
+    value: text.max(80),
+    tone: z.preprocess(normalizeKpiTone, z.enum(["up", "down", "neutral"])).optional(),
+    sourceIds: z.array(text).min(1),
+  })).max(4).optional(),
   sections: z.array(section).min(1),
 });
 
@@ -65,8 +100,6 @@ export type GuidePeerBenchmark = {
   yoyGrowthPct: number | null;
   companyOpMarginPct: number | null;
   companyCapexToRevPct: number | null;
-  forwardPe: number | null;
-  evToRevenue: number | null;
   tier: "direct" | "partial" | "peer";
   sector: string;
   sourceId: string;
@@ -128,7 +161,34 @@ export const guideCSS = `
 .business-guide .badge.tone-mixed,.business-guide .badge.mom-investing{color:var(--guide-shift);background:color-mix(in srgb,var(--guide-shift) 14%,transparent)}
 .business-guide .badge.tone-cautious,.business-guide .badge.mom-decelerating{color:var(--guide-down);background:color-mix(in srgb,var(--guide-down) 14%,transparent)}
 .business-guide .badge.mom-steady{color:var(--guide-accent);background:color-mix(in srgb,var(--guide-accent) 14%,transparent)}
+.business-guide .badge.profile-tag{color:var(--guide-secondary);background:color-mix(in srgb,var(--guide-secondary) 11%,transparent)}
 .business-guide .lead-thesis{font-size:1.02em;line-height:1.65;margin:.3em 0 .9em}
+.business-guide .causal-chain{margin:.85em 0 .25em;padding:.65em .8em;border-radius:12px;background:color-mix(in srgb,var(--guide-raised) 52%,transparent);border:1px solid var(--guide-rule)}
+.business-guide .causal-chain-head{font-size:.74em;font-weight:650;color:var(--guide-secondary);margin-bottom:.42em;letter-spacing:.02em}
+.business-guide .causal-chain-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.44em}
+.business-guide .causal-step{position:relative;padding-left:1.05em;font-size:.9em;line-height:1.5}
+.business-guide .causal-step::before{content:"";position:absolute;left:.18em;top:.48em;width:.42em;height:.42em;border-radius:999px;background:var(--guide-accent)}
+.business-guide .causal-step:not(:last-child)::after{content:"";position:absolute;left:.36em;top:1.05em;bottom:-.55em;width:1.5px;background:var(--guide-rule)}
+.business-guide .causal-stage{font-weight:650;font-size:.82em;color:var(--guide-accent);margin-right:.42em}
+.business-guide .causal-steps{list-style:none;margin:.8em 0 0;padding:0;counter-reset:cstep;display:flex;flex-direction:column;gap:.65em}
+.business-guide .causal-steps li{counter-increment:cstep;position:relative;padding-left:1.55em}
+.business-guide .causal-steps li::before{content:counter(cstep);position:absolute;left:0;top:.14em;width:1.18em;height:1.18em;border-radius:999px;background:color-mix(in srgb,var(--guide-accent) 16%,transparent);color:var(--guide-accent);font-size:.74em;font-weight:700;display:flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}
+.business-guide .causal-steps li:not(:last-child)::after{content:"";position:absolute;left:.56em;top:1.45em;bottom:-.65em;width:1.5px;background:var(--guide-rule)}
+.business-guide .driver-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:.55em;margin-top:.8em}
+.business-guide .driver-card{border:1px solid var(--guide-rule);border-radius:12px;padding:.68em .82em;background:color-mix(in srgb,var(--guide-raised) 44%,transparent);min-width:0}
+.business-guide .driver-card-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:.35em .6em;margin-bottom:.25em}
+.business-guide .driver-card p{margin:0}
+.business-guide .metric-pill{font-size:.76em;font-weight:650;color:var(--guide-accent);background:color-mix(in srgb,var(--guide-accent) 13%,transparent);padding:.1em .5em;border-radius:999px;font-variant-numeric:tabular-nums;max-width:100%}
+.business-guide .risk-groups{display:flex;flex-direction:column;gap:.7em;margin-top:.8em}
+.business-guide .risk-group{border:1px solid var(--guide-rule);border-left:3px solid var(--guide-accent);border-radius:10px;padding:.6em .8em;background:color-mix(in srgb,var(--guide-raised) 36%,transparent)}
+.business-guide .risk-group.risk-bucket-external{border-left-color:var(--guide-down)}
+.business-guide .risk-group.risk-bucket-internal{border-left-color:var(--guide-shift)}
+.business-guide .risk-group.risk-bucket-gap{border-left-color:var(--guide-accent)}
+.business-guide .risk-group-head{font-size:.8em;font-weight:700;margin-bottom:.3em;color:var(--guide-secondary)}
+.business-guide .risk-group.risk-bucket-external .risk-group-head{color:var(--guide-down)}
+.business-guide .risk-group.risk-bucket-internal .risk-group-head{color:var(--guide-shift)}
+.business-guide .risk-group.risk-bucket-gap .risk-group-head{color:var(--guide-accent)}
+.business-guide .risk-group .item:first-of-type{margin-top:.25em}
 .business-guide .kpi-strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75em 1em;padding:.75em 0;border-top:1px solid var(--guide-rule);border-bottom:1px solid var(--guide-rule);font-variant-numeric:tabular-nums}
 .business-guide .kpi-cell{display:flex;flex-direction:column;gap:.16em;min-width:0}
 .business-guide .kpi-label{font-size:.74em;color:var(--guide-secondary)}
@@ -243,18 +303,34 @@ export async function renderBusiness(
   if (shareParts.length) {
     kpis.push({ label: "集团权重", value: shareParts.join(" · ") });
   }
-  if (facts.margin100bpsAnnualEbitImpact != null && (facts.revenueSharePct ?? 0) >= 5) {
+  if (facts.margin100bpsAnnualEbitImpact != null && (facts.revenueSharePct ?? 0) >= 5 && (draft.customKpis?.length ?? 0) < 4) {
     kpis.push({
       label: "±100bps 利润弹性",
       value: `年化 ±${formatMoneyCn(facts.margin100bpsAnnualEbitImpact, currency)}`,
     });
   }
+  for (const ck of draft.customKpis ?? []) {
+    if (kpis.length >= 8) break;
+    const tone = ck.tone === "up" ? "kpi-up" : ck.tone === "down" ? "kpi-down" : "";
+    kpis.push({
+      label: ck.label,
+      value: cited({ text: ck.value, sourceIds: ck.sourceIds }),
+      tone,
+    });
+  }
 
   const kpiStrip = kpis.length
-    ? `<div class="kpi-strip">${kpis.slice(0, 6).map(k => `<div class="kpi-cell"><span class="kpi-label">${escape(k.label)}</span><span class="kpi-val${k.tone ? " " + k.tone : ""}">${k.value}</span></div>`).join("")}</div>`
+    ? `<div class="kpi-strip">${kpis.slice(0, 8).map(k => `<div class="kpi-cell"><span class="kpi-label">${escape(k.label)}</span><span class="kpi-val${k.tone ? " " + k.tone : ""}">${k.value}</span></div>`).join("")}</div>`
     : "";
 
-  const verdictBand = `<div class="verdict-band"><div class="badges"><span class="badge role">${escape(draft.investmentRole)}</span><span class="badge mom-${draft.momentumSignal}">${escape(draft.momentumLabel)}</span><span class="badge signal tone-${draft.outlookSignal}"><span class="badge-dot" aria-hidden="true"></span>${escape(draft.outlookLabel)}</span></div><p class="lead-thesis">${intro}</p>${kpiStrip}</div>`;
+  const profileBadge = draft.businessProfile?.profileLabel
+    ? `<span class="badge profile-tag">${escape(draft.businessProfile.profileLabel)}</span>`
+    : "";
+  const causalHtml = draft.causalChain?.length
+    ? `<div class="causal-chain"><div class="causal-chain-head">核心商业因果链</div><ol class="causal-chain-list">${draft.causalChain.map(step => `<li class="causal-step"><span class="causal-stage">${escape(step.stage)}</span>${cited({ text: step.text, sourceIds: step.sourceIds })}</li>`).join("")}</ol></div>`
+    : "";
+
+  const verdictBand = `<div class="verdict-band"><div class="badges"><span class="badge role">${escape(draft.investmentRole)}</span><span class="badge mom-${draft.momentumSignal}">${escape(draft.momentumLabel)}</span><span class="badge signal tone-${draft.outlookSignal}"><span class="badge-dot" aria-hidden="true"></span>${escape(draft.outlookLabel)}</span>${profileBadge}</div><p class="lead-thesis">${intro}</p>${kpiStrip}${causalHtml}</div>`;
 
   const anchors = new Set<string>(["sources"]);
   const sections = draft.sections.map(s => {
@@ -262,7 +338,7 @@ export async function renderBusiness(
     anchors.add(s.anchor);
     anchors.add(`heading-${s.anchor}`);
     if (s.kind === "comparison" && s.items.length < 2) throw new Error("Comparison needs two alternatives");
-    if (["steps", "payment", "deep-dive", "watch-list", "what-changed"].includes(s.kind) && !s.items.length) throw new Error("Missing guide items");
+    if (["steps", "payment", "deep-dive", "watch-list", "what-changed", "causal-steps", "driver-cards", "risk-matrix"].includes(s.kind) && !s.items.length) throw new Error("Missing guide items");
     if (s.kind === "revenue" && (!facts.history.length || facts.history.some(p => p.amount < 0))) throw new Error("No comparable revenue series");
 
     const lead = cited(s.lead);
@@ -294,8 +370,6 @@ export async function renderBusiness(
           const nums: string[] = [`营收 <strong>${formatMoneyCn(p.revenue, p.currency)}</strong>`];
           if (p.yoyGrowthPct != null) nums.push(`同比 <strong>${formatDeltaPct(p.yoyGrowthPct)}</strong>`);
           if (p.companyOpMarginPct != null) nums.push(`公司OPM <strong>${p.companyOpMarginPct.toFixed(1)}%</strong>`);
-          if (p.forwardPe != null) nums.push(`远期P/E <strong>${p.forwardPe.toFixed(1)}x</strong>`);
-          else if (p.evToRevenue != null) nums.push(`EV/Rev <strong>${p.evToRevenue.toFixed(1)}x</strong>`);
           const badge = p.tier === "direct" ? "直连同业" : p.tier === "partial" ? "相邻云/算力" : "同业对照";
           return `<div class="peer-row"><div class="peer-top"><span class="peer-name">${escape(p.ticker)} · ${escape(p.segmentName)}${cite}</span><span class="peer-period">${escape(p.periodEnd)} · <span class="tag">${badge}</span></span></div><div class="peer-nums">${nums.map(n => `<span>${n}</span>`).join("")}</div></div>`;
         }).join("");
@@ -311,13 +385,54 @@ export async function renderBusiness(
         `<li><div class="watch-title"><span>${escape(item.label)}</span></div><p>${cited(item)}</p></li>`,
       ).join("");
       body = `<ol class="watch-list">${items}</ol>`;
+    } else if (s.kind === "causal-steps") {
+      const items = s.items.map(item => {
+        const tag = item.tag ? `<span class="tag">${escape(item.tag)}</span>` : "";
+        const metric = item.metric ? `<span class="metric-pill">${escape(item.metric)}</span>` : "";
+        return `<li><div class="item-head"><strong class="route">${escape(item.label)}</strong>${tag}${metric}</div><p>${cited(item)}</p></li>`;
+      }).join("");
+      body = `<ol class="causal-steps">${items}</ol>`;
+    } else if (s.kind === "driver-cards") {
+      const cards = s.items.map(item => {
+        const tag = item.tag ? `<span class="tag">${escape(item.tag)}</span>` : "";
+        const metric = item.metric ? `<span class="metric-pill">${escape(item.metric)}</span>` : "";
+        return `<div class="driver-card"><div class="driver-card-head"><div class="item-head"><strong class="route">${escape(item.label)}</strong>${tag}</div>${metric}</div><p>${cited(item)}</p></div>`;
+      }).join("");
+      body = `<div class="driver-grid">${cards}</div>`;
+    } else if (s.kind === "risk-matrix" && s.items.some(i => i.bucket)) {
+      const buckets: Array<{ key: "external" | "internal" | "gap"; title: string }> = [
+        { key: "external", title: "外部不可控约束" },
+        { key: "internal", title: "内部可改善杠杆" },
+        { key: "gap", title: "披露盲区与待核验" },
+      ];
+      const groups: string[] = [];
+      for (const b of buckets) {
+        const matched = s.items.filter(i => i.bucket === b.key);
+        if (!matched.length) continue;
+        const rows = matched.map(item => {
+          const tag = item.tag ? `<span class="tag">${escape(item.tag)}</span>` : "";
+          const metric = item.metric ? `<span class="metric-pill">${escape(item.metric)}</span>` : "";
+          return `<div class="item"><div class="item-head"><strong class="route">${escape(item.label)}</strong>${tag}${metric}</div><p>${cited(item)}</p></div>`;
+        }).join("");
+        groups.push(`<div class="risk-group risk-bucket-${b.key}"><div class="risk-group-head">${b.title}</div>${rows}</div>`);
+      }
+      const unbucketed = s.items.filter(i => !i.bucket);
+      if (unbucketed.length) {
+        const rows = unbucketed.map(item => {
+          const tag = item.tag ? `<span class="tag">${escape(item.tag)}</span>` : "";
+          return `<div class="item"><div class="item-head"><strong class="route">${escape(item.label)}</strong>${tag}</div><p>${cited(item)}</p></div>`;
+        }).join("");
+        groups.push(`<div class="risk-group">${rows}</div>`);
+      }
+      body = `<div class="risk-groups">${groups.join("")}</div>`;
     } else if (s.items.length) {
       const items = s.items.map((item, i) => {
         const label = escape(item.label);
         const content = cited(item);
         if (s.kind === "steps") return `<div class="item"><strong>${i + 1}. ${label}</strong><p>${content}</p></div>`;
         const tag = item.tag ? `<span class="tag">${escape(item.tag)}</span>` : "";
-        return `<div class="item"><div class="item-head"><strong class="route">${label}</strong>${tag}</div><p>${content}</p></div>`;
+        const metric = item.metric ? `<span class="metric-pill">${escape(item.metric)}</span>` : "";
+        return `<div class="item"><div class="item-head"><strong class="route">${label}</strong>${tag}${metric}</div><p>${content}</p></div>`;
       }).join("");
       body = `<div class="items">${items}</div>`;
     }

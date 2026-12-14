@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { ValuationCompanyInputs } from '@/src/agents/company/valuation/contract';
-import { adminApi, AdminApiError } from './admin-api';
+import { adminApi } from './admin-api';
+import { isAdminUnauthorized } from './admin-utils';
+import './business-map-companies.css';
 
 /** Tickers as the admin types them: separated by commas or spaces, upper-cased, a share class written with a dot. */
 function parsePeerField(text: string): string[] | null {
@@ -32,7 +34,7 @@ export function ValuationInputs({
     let live = true;
     adminApi<ValuationCompanyInputs>(`business-map/companies/${encodeURIComponent(ticker)}/valuation-inputs`)
       .then(value => { if (live) { show(value); onAuthenticated?.(); } })
-      .catch(e => { if (!live) return; if (e instanceof AdminApiError && (e.status === 401 || e.status === 403)) onUnauthorized(); else setError(e instanceof Error ? e.message : '读取失败'); });
+      .catch(e => { if (!live) return; if (isAdminUnauthorized(e)) onUnauthorized(); else setError(e instanceof Error ? e.message : '读取失败'); });
     return () => { live = false; };
   }, [ticker, onUnauthorized, onAuthenticated]);
   async function save(event: FormEvent) {
@@ -45,7 +47,7 @@ export function ValuationInputs({
       show(await adminApi<ValuationCompanyInputs>(`business-map/companies/${encodeURIComponent(ticker)}/valuation-inputs`, { method: 'POST', body: JSON.stringify({ peers: parsePeerField(peers), targets: parsed, reassess }) }));
       setSaved(true);
       onMutated?.();
-    } catch (e) { if (e instanceof AdminApiError && (e.status === 401 || e.status === 403)) onUnauthorized(); else setError(e instanceof Error ? e.message : '保存失败'); }
+    } catch (e) { if (isAdminUnauthorized(e)) onUnauthorized(); else setError(e instanceof Error ? e.message : '保存失败'); }
     finally { setSaving(false); }
   }
   if (!inputs) return <section className="bm-valuation" aria-label={`${ticker} 估值输入`}><h4>估值输入</h4>{error ? <p role="alert" className="ra-error">{error}</p> : <p className="bm-empty">读取中</p>}</section>;

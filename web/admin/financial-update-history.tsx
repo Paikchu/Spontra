@@ -1,13 +1,10 @@
 import { useEffect, useRef } from "react";
 import { Check, Clock3, Refresh as LoaderCircle, Refresh as RefreshCw, Xmark as X } from "reicon-react";
 import type { FinancialMaintenanceTask } from "@/src/foundation/financials/maintenance-contract";
+import { fmtDateTime } from "./admin-utils";
 
 export function financialDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "时间未知" : new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", hour12: false,
-  }).format(date);
+  return fmtDateTime(value, { format: "ymdhm", fallback: "时间未知" });
 }
 
 const statusLabels: Record<FinancialMaintenanceTask["status"], string> = {

@@ -142,7 +142,6 @@ export type PublicResearchRunSpec = PublicResearchRunInput & {
 
 type ResearchNotes = { conclusions: string[]; gaps: string[]; sources: SourceSnapshot[] };
 type MachineReview = { approved: boolean; claimChecks: ResearchReview["claimChecks"]; issues: string[] };
-
 export type PublicResearchSessionSpec = {
   run: PublicResearchRunSpec;
   stage: PublicResearchStage;
@@ -151,7 +150,6 @@ export type PublicResearchSessionSpec = {
   review?: MachineReview;
   previousReview?: MachineReview | null;
 };
-
 const now = () => new Date().toISOString();
 const dayStamp = (s: string) => (s.includes("T") ? s : `${s.slice(0, 10)}T00:00:00.000Z`);
 const evidenceStages = ["research-demand", "research-financing", "synthesis", "repair"];
@@ -474,7 +472,7 @@ export async function executePublicResearchRun(
         notes: finalNotes,
         runId: run.runId,
         version: saved.version,
-        reviewer: `${run.runId}:independent`,
+        reviewer: `${run.runId}:self-review`,
         mode: "automatic",
         humanReviewRequired,
         completedAt,
@@ -483,14 +481,14 @@ export async function executePublicResearchRun(
     );
 
     let state = finalReview?.approved ? "awaiting_review" : "review_failed";
-    let error = finalReview?.approved ? null : finalReview?.issues.join("; ") || "Independent review incomplete";
+    let error = finalReview?.approved ? null : finalReview?.issues.join("; ") || "Self-review incomplete";
 
     if (autoPublish && finalReview?.approved) {
       try {
-        if (finalReview.issues.length) throw new Error("Independent review still has unresolved issues");
+        if (finalReview.issues.length) throw new Error("Self-review still has unresolved issues");
         await reviewPublicResearch(env, run.reportId, saved.version, {
           mode: "automatic",
-          reviewer: `${run.runId}:independent`,
+          reviewer: `${run.runId}:self-review`,
           reviewedAt: completedAt,
           authorRunId: finalDraft.authorRunId,
           claimChecks: finalReview.claimChecks,

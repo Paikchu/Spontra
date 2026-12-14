@@ -22,7 +22,7 @@ import {
   type PublicFilingPage,
   type PublicSecFiling,
 } from "../filings-contract.ts";
-import { ANALYSIS_API_SCHEMA_VERSION, splitReportVersion } from "../../../../lib/versions.ts";
+import { ANALYSIS_API_SCHEMA_VERSION } from "../../../../lib/versions.ts";
 
 /**
  * The filing read queries. This module reaches storage, so it belongs to the analysis backend and
@@ -78,10 +78,9 @@ export async function getMergedEarningsContext(
       : Promise.resolve(null),
     readPersistedTopics(repository, ticker),
   ]);
-  const resolved = page.filings.map(resolvePublishedFiling);
-  const fiscalPeriods = (await readFiscalPeriodsBatch(repository, resolved)) ?? new Map<string, SecFiscalPeriod | null>();
+  const fiscalPeriods = (await readFiscalPeriodsBatch(repository, page.filings)) ?? new Map<string, SecFiscalPeriod | null>();
   return mergeCompanyFilings({
-    filings: resolved,
+    filings: page.filings,
     fiscalPeriods,
     persistedBundles,
     events: eventsCached?.payload?.events ?? [],
@@ -175,7 +174,7 @@ async function pageReportTopics(
   const selected = remaining.slice(0, limit);
   const last = selected.at(-1);
   const nextCursor = last && remaining.length > limit ? encodePageCursor(listKey(last)) : null;
-  const hydrated = (await repository.getPublicFilingsByAccession(ticker, selected.map(item => item.filing.accessionNumber), { includeReportBody })).map(resolvePublishedFiling);
+  const hydrated = await repository.getPublicFilingsByAccession(ticker, selected.map(item => item.filing.accessionNumber), { includeReportBody });
   const byAccession = new Map(hydrated.map(filing => [filing.accessionNumber, filing]));
   const fiscalCandidates = new Map(hydrated.map(filing => [filing.accessionNumber, filing]));
   const rawByAccession = new Map(index.filings.map(filing => [filing.accessionNumber, filing]));
@@ -190,7 +189,7 @@ async function pageReportTopics(
     const filing = byAccession.get(item.filing.accessionNumber);
     if (!filing) return item;
     const bundle = item.reportBundle;
-    const fiscal = filing.analysis?.fiscalPeriod ?? fiscalPeriods?.get(filing.accessionNumber)
+    const fiscal = fiscalPeriods?.get(filing.accessionNumber)
       ?? bundle?.sources.map(source => fiscalPeriods?.get(source.accessionNumber ?? "")).find(Boolean) ?? null;
     return {
       ...item,
@@ -227,8 +226,7 @@ export async function getPublicFiling(
   repository: D1SecRepository,
   rawTicker: string,
   rawAccession: string,
-  snapshot?: { reportDate: string; reportVersion: string },
-  { showReports = true, includeLegacyAnalysis = true } = {},
+  { showReports = true } = {},
 ): Promise<PublicFilingDetail | null> {
   const ticker = normalizeTicker(rawTicker);
   const subjectOrAccession = cleanReportSubject(rawAccession);
@@ -243,13 +241,6 @@ export async function getPublicFiling(
         resolved: filing, job: null, fiscalPeriod: null,
       }) };
   }
-  if (snapshot) {
-    const filing = await repository.getReportSnapshot(ticker, subjectOrAccession, snapshot.reportDate, snapshot.reportVersion);
-    if (!filing) return null;
-    const company = companyFromFiling(filing) ?? await companyFromDirectory(repository, ticker);
-    return { apiSchemaVersion: ANALYSIS_API_SCHEMA_VERSION, ticker, company,
-      filing: await toPublicFiling(repository, filing, company?.name ?? ticker) };
-  }
   const [cachedFeed, alias, directTopicRow] = await Promise.all([
     typeof repository.getCache === "function" ? readCachedSecFeed(repository, ticker) : Promise.resolve(null),
     typeof repository.getCache === "function" && !TOPIC_SUBJECT_RE.test(subjectOrAccession)
@@ -261,9 +252,9 @@ export async function getPublicFiling(
   ]);
   let targetAccession = directTopicRow?.canonicalAccession ?? alias?.canonicalAccession ?? subjectOrAccession;
   let filing = !TOPIC_SUBJECT_RE.test(targetAccession)
-    ? ((await repository.getPublicFiling(ticker, targetAccession, { includeLegacyAnalysis }))
+    ? ((await repository.getPublicFiling(ticker, targetAccession))
         ?? (targetAccession !== subjectOrAccession && !TOPIC_SUBJECT_RE.test(subjectOrAccession)
-          ? await repository.getPublicFiling(ticker, subjectOrAccession, { includeLegacyAnalysis })
+          ? await repository.getPublicFiling(ticker, subjectOrAccession)
           : null))
     : null;
   let reportBundle: FilingReportBundleMeta | null = directTopicRow ?? null;
@@ -282,7 +273,7 @@ export async function getPublicFiling(
     const merged = await getMergedEarningsContext(repository, ticker).catch(() => null);
     const resolvedCanonical = merged?.canonicalByAccession.get(targetAccession) ?? merged?.canonicalByAccession.get(subjectOrAccession);
     if (!filing && resolvedCanonical && !TOPIC_SUBJECT_RE.test(resolvedCanonical)) {
-      filing = await repository.getPublicFiling(ticker, resolvedCanonical, { includeLegacyAnalysis });
+      filing = await repository.getPublicFiling(ticker, resolvedCanonical);
       targetAccession = resolvedCanonical;
     }
     reportBundle ??= merged?.bundleByAccession.get(targetAccession) ?? merged?.bundleByAccession.get(subjectOrAccession) ?? null;
@@ -320,7 +311,6 @@ export async function getPublicFiling(
         source: "external",
         generatedAt: reportBundle.updatedAt ?? filingDate,
       },
-      analysis: null,
     };
     return {
       apiSchemaVersion: ANALYSIS_API_SCHEMA_VERSION,
@@ -342,17 +332,6 @@ export async function getPublicFiling(
   };
 }
 
-function resolvePublishedFiling(filing: SecFilingWithSummary): SecFilingWithSummary {
-  // A report the filing path published is the whole of what a reader sees for this filing, whatever an earlier run left.
-  if (filing.summary?.generatedBy === "pi"||filing.summary?.generatedBy === "operator") filing = { ...filing, analysis: undefined };
-  if (filing.analysis?.publication) {
-    const { filing: published, summary } = filing.analysis.publication;
-    // A report first published under the earnings release stays on this filing's own row.
-    filing = { ...(published.accessionNumber === filing.accessionNumber ? published : filing), summary, analysis: filing.analysis };
-  }
-  return filing;
-}
-
 async function toPublicFiling(
   repository: D1SecRepository,
   rawFiling: SecFilingWithSummary,
@@ -360,27 +339,19 @@ async function toPublicFiling(
   prefetched?: { resolved?: SecFilingWithSummary; job?: JobSummary | null; fiscalPeriod?: SecFiscalPeriod | null; isEarningsReport?: boolean; reportBundle?: FilingReportBundleMeta | null },
 ): Promise<PublicSecFiling> {
   const jobAccession = rawFiling.accessionNumber;
-  const filing = prefetched?.resolved ?? resolvePublishedFiling(rawFiling);
+  const filing = prefetched?.resolved ?? rawFiling;
   const job = prefetched && "job" in prefetched && prefetched.job !== undefined
     ? prefetched.job
     : await readJobSummary(repository, filing.ticker, jobAccession);
-  const report = filing.analysis;
-  /**
-   * Unchanged mapping — existing readers branch on these four values. It describes the *published
-   * report*: a report that exists is complete or partial according to its own verification status,
-   * and one that does not is `processing` while a run is in flight, `not_collected` otherwise.
-   * `not_collected` covering a failed run is exactly why `analysisRun` below exists; the failure is
-   * reported there rather than by quietly redefining this field.
-   */
-  const analysisStatus: PublicAnalysisStatus = report
-    ? report.dataQuality.verificationStatus === "verified" && report.dataQuality.analysisStatus !== "partial" ? "complete" : "partial"
-    : job?.status === "queued" || job?.status === "running" ? "processing" : "not_collected";
-  const { analysisSchemaVersion, contentRevision } = splitReportVersion(report?.reportVersion ?? null);
-  const fiscalPeriod = report?.fiscalPeriod !== undefined
-    ? report.fiscalPeriod
-    : prefetched && "fiscalPeriod" in prefetched && prefetched.fiscalPeriod !== undefined
-      ? prefetched.fiscalPeriod
-      : typeof repository.getCache === "function" ? await readFiscalPeriod(repository, filing) : null;
+  const analysisStatus: PublicAnalysisStatus =
+    job?.status === "queued" || job?.status === "running"
+      ? "processing"
+      : filing.summary?.report
+        ? "complete"
+        : "not_collected";
+  const fiscalPeriod = prefetched && "fiscalPeriod" in prefetched && prefetched.fiscalPeriod !== undefined
+    ? prefetched.fiscalPeriod
+    : typeof repository.getCache === "function" ? await readFiscalPeriod(repository, filing) : null;
   return {
     fiscalPeriod,
     ...(prefetched?.isEarningsReport !== undefined ? { isEarningsReport: prefetched.isEarningsReport } : {}),
@@ -393,17 +364,14 @@ async function toPublicFiling(
     reportDate: filing.reportDate,
     description: filing.description,
     summary: filing.summary,
-    analysis: report,
     analysisStatus,
-    reportVersion: report?.reportVersion ?? null,
+    reportVersion: null,
     edgarUrl: filing.indexUrl,
     documentUrl: filing.documentUrl,
     provenance: "sec_edgar",
-    // The report carries the period it was written for. A summary-only filing — an 8-K, say — has
-    // no structured report and therefore no report period; that is a real null, not a gap.
-    periodId: report?.periodId ?? null,
-    analysisSchemaVersion,
-    contentRevision,
+    periodId: null,
+    analysisSchemaVersion: null,
+    contentRevision: null,
     analysisRun: toRunSummary(job),
   };
 }
@@ -434,7 +402,7 @@ async function readJobSummaries(repository: D1SecRepository, ticker: string, acc
 
 async function readFiscalPeriodsBatch(repository: D1SecRepository, filings: readonly SecFilingWithSummary[]): Promise<Map<string, SecFiscalPeriod | null> | null> {
   if (typeof repository.getCaches !== "function") return null;
-  const needed = filings.filter(f => f.analysis?.fiscalPeriod === undefined && /^(10-Q|10-K|20-F)(\/A)?$/.test(f.form));
+  const needed = filings.filter(f => /^(10-Q|10-K|20-F)(\/A)?$/.test(f.form));
   if (!needed.length) return new Map();
   const cached = await repository.getCaches<SecFiscalPeriod | null>(needed.map(fiscalPeriodKey));
   const out = new Map<string, SecFiscalPeriod | null>();

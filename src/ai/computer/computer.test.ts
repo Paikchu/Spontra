@@ -150,7 +150,15 @@ test("UTILS_MODULE_SOURCE exports all 7 ESM functions for codemode:utils", async
     assert.match(UTILS_MODULE_SOURCE, new RegExp(`export\\s+function\\s+${name}\\b`), `missing ESM export ${name}`);
   }
   const executableBody = `${UTILS_MODULE_SOURCE.replace(/\bexport\s+function\b/g, "function")}\nreturn { ${expected.join(", ")} };`;
-  const mod = new Function(executableBody)() as Record<(typeof expected)[number], (...args: any[]) => any>;
+  const mod = new Function(executableBody)() as {
+    parseCsvRows: (text: string) => string[][];
+    parseCsv: (text: string) => Array<Record<string, string>>;
+    round: (value: number, decimals?: number) => number;
+    safeDiv: (a: number, b: number, decimals?: number) => number | null;
+    pctChange: (curr: number, prev: number, decimals?: number) => number | null;
+    bpsDiff: (curr: number, prev: number, decimals?: number) => number | null;
+    cagr: (start: number, end: number, years: number, decimals?: number) => number | null;
+  };
   for (const name of expected) {
     assert.equal(typeof mod[name], "function", `missing runtime fn ${name}`);
   }

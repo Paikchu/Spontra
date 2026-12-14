@@ -4,11 +4,12 @@ import type { AnalysisEnv } from "../../operations.ts";
 import { filingSessions } from "../../ai/durable-runs/binding.ts";
 import { AiRunStore } from "../../ai/runs/store.ts";
 import { readBusinessTreeResponse } from "../../agents/company/business/reader.ts";
-import { getUserAgentReadOnlyStub } from "../../agents/user/chat/index.ts";
 import {
   auxCallsFromUsageRows,
   buildArticleTrace,
   emptyUsage,
+  isBusinessGuideTraceMerged,
+  mergeBusinessGuideOverviewTrace,
   normalizeUsage,
   readStoredArticleTrace,
   type AiUsageTraceRow,
@@ -75,22 +76,6 @@ export async function handleTraceAdminRequest(request: Request, env: AnalysisEnv
 
   const url = new URL(request.url);
   const cleanPath = url.pathname.replace(/\/$/, "");
-  if (cleanPath === "/admin/traces/user-agents") {
-    const rows = await env.DB.prepare(
-      "SELECT user_sub, email, display_name, has_portfolio_access, last_seen_at FROM user_agent_subscribers ORDER BY last_seen_at DESC LIMIT 50",
-    )
-      .all<{ user_sub: string; email: string; display_name: string; has_portfolio_access: number; last_seen_at: string }>()
-      .catch(() => ({ results: [] }));
-    return json({ subscribers: rows.results });
-  }
-  if (cleanPath === "/admin/traces/user-agent") {
-    const userSub = (url.searchParams.get("userSub") ?? "").trim();
-    if (!userSub) return json({ error: "缺少 userSub 参数。" }, 400);
-    const stub = await getUserAgentReadOnlyStub(env, userSub);
-    if (!stub) return json({ error: "UserAgent 绑定不可用。" }, 503);
-    const report = await stub.readTraceReport();
-    return json({ available: true, report });
-  }
   if (cleanPath !== "/admin/traces/article") {
     return json({ error: "Not found" }, 404);
   }
@@ -120,12 +105,31 @@ export async function handleTraceAdminRequest(request: Request, env: AnalysisEnv
     // Tier 1: Stored trace index in D1 + full trace JSON in R2.
     const row = await lookupStoredTrace(env.DB, kind, ticker, key, version, accession, runId);
     if (row) {
-      const stored = await readStoredArticleTrace(env, row.r2_key);
+      let stored = await readStoredArticleTrace(env, row.r2_key);
+      if (stored && kind === "business-guide-overview" && stored.childTraces?.length && !isBusinessGuideTraceMerged(stored)) {
+        const childIds = stored.childTraces.map(c => c.traceId).filter(Boolean);
+        if (childIds.length) {
+          type ChildTraceRow = { trace_id: string; subject_label: string | null; r2_key: string };
+          const childRows = (await env.DB.prepare(
+            `SELECT trace_id, subject_label, r2_key FROM agent_article_traces WHERE trace_id IN (SELECT value FROM json_each(?))`,
+          ).bind(JSON.stringify(childIds)).all<ChildTraceRow>().catch(() => ({ results: [] as ChildTraceRow[] }))).results;
+          const byId = new Map(childRows.map(r => [r.trace_id, r]));
+          const loadedChildren = (await Promise.all(childIds.map(async id => {
+            const childRow = byId.get(id);
+            const doc = childRow?.r2_key ? await readStoredArticleTrace(env, childRow.r2_key) : null;
+            return doc ? { label: childRow?.subject_label ?? doc.summary.subjectLabel ?? doc.summary.articleKey, doc } : null;
+          }))).filter((x): x is NonNullable<typeof x> => x !== null);
+          loadedChildren.sort((a, b) => Date.parse(a.doc.summary.startedAt) - Date.parse(b.doc.summary.startedAt));
+          if (loadedChildren.length) {
+            stored = mergeBusinessGuideOverviewTrace(stored, loadedChildren);
+          }
+        }
+      }
       if (stored) {
         return json(
           { available: true, trace: ensureTraceGuidance(stored) } satisfies ArticleTraceApiResponse,
           200,
-          { "cache-control": "private, max-age=3600" },
+          { "cache-control": "private, no-cache" },
         );
       }
     }

@@ -49,8 +49,6 @@ export const MACRO_CANONICAL_CLAIM_IDS = [
   "macro_valuation_scenario_bridge",
 ] as const;
 
-export type MacroCanonicalClaimId = (typeof MACRO_CANONICAL_CLAIM_IDS)[number];
-
 export const MACRO_SIGNAL_CATEGORIES = [
   "yield_curve",
   "credit_stress",
@@ -186,7 +184,6 @@ export type MacroSignalSummary = Pick<
   | "valuationChannels"
   | "portfolioStance"
 >;
-
 export type MacroYieldCurvePoint = {
   tenor: "3m" | "6m" | "1y" | "2y" | "5y" | "10y" | "20y" | "30y";
   label: string;

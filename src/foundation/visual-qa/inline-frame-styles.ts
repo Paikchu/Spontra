@@ -19,8 +19,6 @@ export const INLINE_TOKENS_CSS = `/* The map's design tokens and fonts. The page
   --muted-foreground: #a1a1a1;
   /* Secondary text. 5.3:1 on --surface-raised, 6.1:1 on --background. */
   --faint: #8b8b8b;
-  /* Chart axis and grid. 3.4:1 on --surface, 3.7:1 on --background. */
-  --grid: #666666;
   --fill: #141414;
   --card: #0d0d0d;
   --brand: #eff457;
@@ -41,19 +39,8 @@ export const INLINE_TOKENS_CSS = `/* The map's design tokens and fonts. The page
   --biz-2: #d2578c;
   --biz-3: #8a7ae8;
   --biz-4: #2ea6b8;
-  --stream-tint: #fff;
-  /* Home revenue bars: the brand hue, dimmed so seventeen cards of bars do not glare on black. */
-  --spark: #a9ae4f;
-  --shadow-overlay: 0 18px 50px #000a, 0 0 0 1px #ffffff0a;
   --sans: "Geist", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
   --mono: "Geist Mono", ui-monospace, monospace;
-  --display: "Newsreader", "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
-  --ease: cubic-bezier(.22, 1, .36, 1);
-  --rail-w: 336px;
-  --rail-collapsed-w: 60px;
-  --inset: 12px;
-  --rail-radius: 20px;
-  --rail-shadow: 0 12px 36px #000a, 0 0 0 1px #ffffff08;
   font-family: var(--sans);
   background: var(--background);
   color: var(--foreground);
@@ -70,8 +57,6 @@ export const INLINE_TOKENS_CSS = `/* The map's design tokens and fonts. The page
   --muted-foreground: #55685f;
   /* 4.63:1 on --fill, 4.93:1 on --background (was #84958d, 2.87:1 and 3.15:1 on white). */
   --faint: #606d68;
-  /* 3.66:1 on --background (was --border #dbe3dd at 1.19:1). */
-  --grid: #74827c;
   --fill: #e9efea;
   --card: #ffffff;
   --brand: #5e6510;
@@ -92,10 +77,6 @@ export const INLINE_TOKENS_CSS = `/* The map's design tokens and fonts. The page
   --biz-2: #c44b80;
   --biz-3: #6a58d0;
   --biz-4: #1a8cab;
-  --stream-tint: #fff;
-  --spark: #5e6510;
-  --shadow-overlay: 0 18px 50px #0b1f1a1f, 0 2px 8px #0b1f1a14;
-  --rail-shadow: 0 12px 32px #0b1f1a14, 0 1px 3px #0b1f1a0f;
 }`;
 
 export const INLINE_FRAME_CSS = `/*
@@ -141,15 +122,11 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
 * { box-sizing: border-box; }
 body { color: var(--foreground); font: 16px/1.75 var(--sans); -webkit-font-smoothing: antialiased; }
 
-.filing-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; max-width: var(--report-measure); margin: 0 auto 8px; padding: 0 2px; color: var(--muted-foreground); font-size: 12px; }
-.filing-tools button { width: 32px; height: 32px; padding: 0; border: 0; background: transparent; color: var(--foreground); font: inherit; font-size: 20px; cursor: pointer; }
-.filing-tools p { grid-column: 1 / -1; margin: 0; }
-
 /* Reading geometry belongs to the reader, regardless of a generated report's layout utilities. */
 article[data-artifact] { width: 100%; max-width: var(--report-measure); min-width: 0; margin-inline: auto; overflow-wrap: anywhere; }
 article[data-artifact] > *, article[data-artifact] :where(section, header, footer, aside, figure, div, dl) { min-width: 0; max-width: 100%; }
 article[data-artifact] [data-slot="table-container"] { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; }
-article[data-artifact] :is(pre, .katex-display) { max-width: 100%; overflow-x: auto; }
+article[data-artifact] pre { max-width: 100%; overflow-x: auto; }
 
 /* The report's defaults sit below the artifact's own utilities, so a class always wins over a default. */
 @layer base {

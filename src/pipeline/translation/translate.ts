@@ -18,7 +18,6 @@ import { sha256 } from "../../lib/sha256.ts";
 import { checkArtifactTranslation, extractArtifactTranslation } from "../../foundation/publishing/artifact-runtime/localization.ts";
 import { ArtifactTranslationDeferred, artifactSourceSettled, artifactTranslationProgress, publishArtifactTranslation, readArtifactSources, type ArtifactSource, type TranslationReview } from "./artifacts.ts";
 import { readArtifactVersion, type ArtifactStoreEnv } from "../../foundation/publishing/artifact/store.ts";
-import { readFilingImpact } from "../../agents/company/earnings/impact-publication.ts";
 import { z } from "zod";
 import { requireTranslationScheduled, TranslationPaused } from "./scheduling.ts";
 
@@ -65,20 +64,16 @@ export async function readSources(db: D1Database, ticker: string, artifacts?: Ar
   ];
   if (artifacts) {
     const documents = await readArtifactSources(artifacts, ticker);
-    const impacts = await Promise.all(documents.filter(({ artifact }) => artifact.stored.document.kind === "filing-report").map(async ({ artifact: { id, stored } }) => {
-      const impact = await readFilingImpact(artifacts, id, stored.document.version, stored.hash);
-      return impact && { resource: "filing-impact" as const, scope: impact.resultId, strings: collectProse("filing-impact", impact) };
-    }));
-    sources.unshift(...documents, ...impacts.filter(impact => impact !== null));
+    sources.unshift(...documents);
   }
   // The current valuation report, scoped by its version so an older version keeps the words it was translated with.
   const valuation = await quiet(() => readValuationResponse(db, ticker));
   if (valuation?.report) sources.push({ resource: "valuation", scope: valuation.report.versionId, strings: collectProse("valuation", valuation.report) });
   // Each published report the reader can open, newest first.
   for (const filing of (page as PublicFilingPage | null)?.filings ?? []) {
-    if (!filing.summary?.report && !filing.summary?.highlights?.length && !filing.reportBundle && !filing.analysis?.reader && !filing.analysis?.presentation) continue;
+    if (!filing.summary?.report && !filing.summary?.highlights?.length && !filing.reportBundle) continue;
     const detail = await quiet(() => getPublicFiling(repository, ticker, filing.accessionNumber));
-    if (detail) sources.push({ resource: "filing", scope: filing.accessionNumber, strings: collectProse("filing", { summary: detail.filing.summary, analysis: detail.filing.analysis, reportBundle: detail.filing.reportBundle }) });
+    if (detail) sources.push({ resource: "filing", scope: filing.accessionNumber, strings: collectProse("filing", { summary: detail.filing.summary, reportBundle: detail.filing.reportBundle }) });
   }
   return sources;
 }

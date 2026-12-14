@@ -10,11 +10,11 @@
     "cssVariables": true,
     "prefix": ""
   },
-  "iconLibrary": "lucide",
+  "iconLibrary": "reicon",
   "rtl": false,
   "aliases": {
     "components": "@/web/shared",
-    "utils": "@/web/shared/utils",
+    "utils": "cn",
     "ui": "@/web/shared/ui",
     "lib": "@/web/shared/ui",
     "hooks": "@/web/shared/hooks"

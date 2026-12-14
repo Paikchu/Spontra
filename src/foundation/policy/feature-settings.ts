@@ -30,25 +30,6 @@ export async function shownLayers(db: D1Database, ticker: string): Promise<Recor
   return resolveLayers(company?.enabled === 1, new Map(features.results.filter(row => row.shown !== null).map(row => [row.feature, !!row.shown])));
 }
 
-/** A test for every company at once, from one read: the switches stored for the feature over its default list. */
-export async function shownFilter(db: D1Database, feature: Feature, ticker?: string): Promise<(ticker: string) => boolean> {
-  // `display` decides where set: a failed run stops generation (messages.ts) and leaves what was written shown.
-  const [rows, companies] = await Promise.all([
-    db.prepare(`SELECT ticker, feature, coalesce(display, generate) shown FROM business_feature_settings WHERE ticker <> '*' AND coalesce(display, generate) IS NOT NULL${ticker ? " AND ticker = ?" : ""}`)
-      .bind(...(ticker ? [ticker] : [])).all<{ ticker: string; feature: Feature; shown: number }>(),
-    db.prepare(`SELECT ticker FROM financial_company_settings WHERE enabled = 1${ticker ? " AND ticker = ?" : ""}`)
-      .bind(...(ticker ? [ticker] : [])).all<{ ticker: string }>(),
-  ]);
-  const maps = new Set(companies.results.map(row => row.ticker));
-  const choices = new Map<string, Map<Feature, boolean>>();
-  for (const row of rows.results) {
-    const company = choices.get(row.ticker) ?? new Map<Feature, boolean>();
-    company.set(row.feature, !!row.shown);
-    choices.set(row.ticker, company);
-  }
-  return t => resolveLayers(maps.has(t), choices.get(t) ?? new Map())[feature];
-}
-
 /** Turns one switch on or off; both stored bits follow it, so a row never says generated-but-hidden. Only a failed run sets them apart. */
 export async function writeFeatureSetting(db: D1Database, ticker: string, feature: Feature, on: boolean, now: string): Promise<void> {
   const bit = on ? 1 : 0;

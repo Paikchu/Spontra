@@ -82,8 +82,6 @@ async function dispatchBackendAdmin(
   } else if (
     path === "/admin/ai/models" ||
     path.startsWith("/admin/ai/models/") ||
-    path === "/admin/ai/endpoints" ||
-    path.startsWith("/admin/ai/endpoints/") ||
     path === "/admin/ai/providers" ||
     path.startsWith("/admin/ai/providers/")
   ) {
@@ -95,15 +93,9 @@ async function dispatchBackendAdmin(
   } else if (path === "/admin/library" || path.startsWith("/admin/library/")) {
     const { handleLibraryAdminRequest } = await import("./api/admin/library.ts");
     response = await handleLibraryAdminRequest(request, env);
-  } else if (path === "/admin/pipeline" || path.startsWith("/admin/pipeline/")) {
-    const { handlePipelineAdminRequest } = await import("./api/admin/pipeline.ts");
-    response = await handlePipelineAdminRequest(request, env);
   } else if (path === "/admin/financials" || path.startsWith("/admin/financials/")) {
     const { handleFinancialAdminRequest } = await import("./api/admin/financials.ts");
     response = await handleFinancialAdminRequest(request, env);
-  } else if (path === "/admin/transcripts" || path.startsWith("/admin/transcripts/")) {
-    const { handleTranscriptAdminRequest } = await import("./api/admin/transcripts.ts");
-    response = await handleTranscriptAdminRequest(request, env);
   } else {
     const { handleReportAdminRequest } = await import("./api/admin/reports.ts");
     response = await handleReportAdminRequest(request, env);
@@ -132,7 +124,7 @@ const worker = {
         : withD1PrimarySession(env, request);
       const publicSiteCtx = { waitUntil: (promise: Promise<unknown>) => { ctx?.waitUntil(promise); } };
       const cache = typeof caches === "undefined" ? undefined : (caches as CacheStorage & { default: Cache }).default;
-      const response = await handlePublicSiteRequest(request, siteEnv, publicSiteCtx, undefined, cache);
+      const response = await handlePublicSiteRequest(request, siteEnv, publicSiteCtx, cache);
       return attachMutationBookmark(response, request, siteEnv.DB);
     }
 
@@ -156,20 +148,7 @@ const worker = {
       return dispatchBackendAdmin(request, env, siteCtx);
     }
 
-    // 6. Control and refresh routes.
-    if (path.startsWith("/sec-financials/refresh/")) {
-      const { handleBusinessFlowRefresh } = await import("./agents/company/earnings/index.ts");
-      return handleBusinessFlowRefresh(request, await companyPolicyEnvironment(env));
-    }
-    if (path.startsWith("/fundamentals/refresh/")) {
-      const { handleFundamentalsRefreshRequest } = await import("./foundation/financials/fundamentals-refresh.ts");
-      return handleFundamentalsRefreshRequest(request, await companyPolicyEnvironment(env));
-    }
-    if (request.method !== "POST") {
-      return new Response("Not found", { status: 404 });
-    }
-    const { handleSecAnalysisRequest } = await import("./core.ts");
-    return handleSecAnalysisRequest(request, await companyPolicyEnvironment(env));
+    return new Response("Not found", { status: 404 });
   },
 
   /**

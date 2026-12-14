@@ -1,14 +1,14 @@
-export type VetoRule = { id: string; name: string; description: string };
-export type DimensionDef = { id: string; name: string; max: number };
-export type SubItemDef = { id: string; dimension: string; name: string; max: number };
+type VetoRule = { id: string; name: string; description: string };
+type DimensionDef = { id: string; name: string; max: number };
+type SubItemDef = { id: string; dimension: string; name: string; max: number };
 export type RubricDef = {
   vetoRules: VetoRule[];
   dimensions: DimensionDef[];
   subItems: SubItemDef[];
 };
 
-export type VetoCheck = { pass: boolean; note?: string };
-export type SubItemScore = {
+type VetoCheck = { pass: boolean; note?: string };
+type SubItemScore = {
   id: string;
   name?: string;
   score: number;
@@ -17,7 +17,7 @@ export type SubItemScore = {
   rootCause?: string | null;
   evidence?: string;
 };
-export type VisualSubItemScore = SubItemScore & {
+type VisualSubItemScore = SubItemScore & {
   viewport?: string | null;
 };
 export type NegativeFeedbackItem = {
@@ -40,8 +40,8 @@ export type VisualScreenshot = {
   src: string;
   caption?: string;
 };
-export type BenchmarkRunStatus = "published" | "failed";
-export type BenchmarkRunTelemetry = {
+type BenchmarkRunStatus = "published" | "failed";
+type BenchmarkRunTelemetry = {
   turns: number;
   maxTurns: number;
   toolCalls?: number;
@@ -156,7 +156,7 @@ export type BenchmarkDataset = {
   benchmarks: BenchmarkEntry[];
 };
 
-export type TrackReviewEntry<T extends ContentReview | VisualReview> = {
+type TrackReviewEntry<T extends ContentReview | VisualReview> = {
   review: BenchmarkJudgeReview;
   data: T;
 };
@@ -173,7 +173,7 @@ export type TrackSummary<T extends ContentReview | VisualReview> = {
   entries: TrackReviewEntry<T>[];
 };
 
-export type DimensionConsensus = {
+type DimensionConsensus = {
   mean: number;
   min: number;
   max: number;
@@ -181,7 +181,7 @@ export type DimensionConsensus = {
   perJudge: Array<{ reviewId: string; judgeName: string; score: number }>;
 };
 
-export type SubItemConsensus = {
+type SubItemConsensus = {
   mean: number;
   min: number;
   max: number;
@@ -200,19 +200,21 @@ export type SubItemConsensus = {
 };
 
 let cachedDataset: BenchmarkDataset | null = null;
-let datasetPromise: Promise<BenchmarkDataset> | null = null;
+let datasetPromise: Promise<BenchmarkDataset | null> | null = null;
 
 export function getLoadedBenchmarkDataset(): BenchmarkDataset | null {
   return cachedDataset;
 }
 
-export function loadBenchmarkDataset(): Promise<BenchmarkDataset> {
+export function loadBenchmarkDataset(): Promise<BenchmarkDataset | null> {
   if (cachedDataset) return Promise.resolve(cachedDataset);
   if (!datasetPromise) {
-    datasetPromise = import("@/benchmarks/filing-analysis-benchmark.json").then(mod => {
-      cachedDataset = (mod.default ?? mod) as unknown as BenchmarkDataset;
-      return cachedDataset;
-    });
+    datasetPromise = import("./report-benchmark-assets")
+      .then(mod => mod.loadRawBenchmarkDataset())
+      .then(raw => {
+        cachedDataset = (raw as BenchmarkDataset | null) ?? null;
+        return cachedDataset;
+      });
   }
   return datasetPromise;
 }
@@ -223,7 +225,7 @@ function baseForm(form: string | null | undefined): string {
   return (form ?? "").trim().toUpperCase().replace(/\/A$/i, "");
 }
 
-export function scoreGrade(score: number, vetoTriggered: boolean): "S" | "A" | "B" | "C" {
+function scoreGrade(score: number, vetoTriggered: boolean): "S" | "A" | "B" | "C" {
   if (vetoTriggered || score < 70) return "C";
   if (score >= 90) return "S";
   if (score >= 80) return "A";
@@ -333,6 +335,20 @@ export function getVersionScreenshots(
   return [...byKey.values()];
 }
 
+function buildTrackSummary<T extends ContentReview | VisualReview>(entries: TrackReviewEntry<T>[]): TrackSummary<T> | null {
+  if (!entries.length) return null;
+  const scores = entries.map(e => e.data.totalScore);
+  const minScore = Math.min(...scores);
+  const maxScore = Math.max(...scores);
+  const meanScore = scores.reduce((sum, s) => sum + s, 0) / scores.length;
+  const vetoCount = entries.filter(e => e.data.veto.triggered).length;
+  const anyVetoTriggered = vetoCount > 0;
+  const grade = entries.length === 1
+    ? (entries[0]!.data.grade as "S" | "A" | "B" | "C")
+    : scoreGrade(meanScore, anyVetoTriggered);
+  return { count: entries.length, meanScore, minScore, maxScore, spread: maxScore - minScore, anyVetoTriggered, vetoCount, grade, entries };
+}
+
 export function summarizeTrack(
   reviews: readonly BenchmarkJudgeReview[],
   track: "content",
@@ -350,33 +366,13 @@ export function summarizeTrack(
     for (const review of reviews) {
       if (review.contentReview) entries.push({ review, data: review.contentReview });
     }
-    if (!entries.length) return null;
-    const scores = entries.map(e => e.data.totalScore);
-    const minScore = Math.min(...scores);
-    const maxScore = Math.max(...scores);
-    const meanScore = scores.reduce((sum, s) => sum + s, 0) / scores.length;
-    const vetoCount = entries.filter(e => e.data.veto.triggered).length;
-    const anyVetoTriggered = vetoCount > 0;
-    const grade = entries.length === 1
-      ? (entries[0]!.data.grade as "S" | "A" | "B" | "C")
-      : scoreGrade(meanScore, anyVetoTriggered);
-    return { count: entries.length, meanScore, minScore, maxScore, spread: maxScore - minScore, anyVetoTriggered, vetoCount, grade, entries };
+    return buildTrackSummary(entries);
   }
   const entries: TrackReviewEntry<VisualReview>[] = [];
   for (const review of reviews) {
     if (review.visualReview) entries.push({ review, data: review.visualReview });
   }
-  if (!entries.length) return null;
-  const scores = entries.map(e => e.data.totalScore);
-  const minScore = Math.min(...scores);
-  const maxScore = Math.max(...scores);
-  const meanScore = scores.reduce((sum, s) => sum + s, 0) / scores.length;
-  const vetoCount = entries.filter(e => e.data.veto.triggered).length;
-  const anyVetoTriggered = vetoCount > 0;
-  const grade = entries.length === 1
-    ? (entries[0]!.data.grade as "S" | "A" | "B" | "C")
-    : scoreGrade(meanScore, anyVetoTriggered);
-  return { count: entries.length, meanScore, minScore, maxScore, spread: maxScore - minScore, anyVetoTriggered, vetoCount, grade, entries };
+  return buildTrackSummary(entries);
 }
 
 export function computeSingleDimensionScore(
@@ -618,47 +614,4 @@ export function filterBenchmarkVersionsForArticle(
 
     return shanghaiDayKey(bmMs) === shanghaiDayKey(articleMs) || bmMs - articleMs <= MAX_GAP_MS;
   });
-}
-
-export function partitionBenchmarkVersionsForArticle(
-  versions: readonly BenchmarkVersion[],
-  article: { version?: number | null; hash?: string | null; sourceHash?: string | null } | null | undefined,
-): { matched: BenchmarkVersion[]; others: BenchmarkVersion[] } {
-  const matched: BenchmarkVersion[] = [];
-  const others: BenchmarkVersion[] = [];
-  const sorted = [...versions].sort((a, b) => b.versionNumber - a.versionNumber);
-
-  for (const v of sorted) {
-    let isMatch = false;
-    if (article) {
-      const bmHash = v.artifactHash?.trim() || null;
-      if (bmHash) {
-        isMatch = bmHash === article.hash || Boolean(article.sourceHash && bmHash === article.sourceHash);
-      } else if (v.artifactVersion != null && article.version != null) {
-        isMatch = v.artifactVersion === article.version;
-      }
-    }
-    if (isMatch) matched.push(v);
-    else others.push(v);
-  }
-
-  return { matched, others };
-}
-
-export function latestBenchmarkSummary(entry: BenchmarkEntry) {
-  const sorted = [...entry.versions].sort(compareBenchmarkVersions);
-  const latest = sorted.at(-1) ?? null;
-  if (!latest) return null;
-  const reviews = getVersionReviews(latest);
-  const content = summarizeTrack(reviews, "content");
-  const visual = summarizeTrack(reviews, "visual");
-  return {
-    versionNumber: latest.versionNumber,
-    versionId: latest.versionId,
-    contentMean: content?.meanScore ?? null,
-    contentCount: content?.count ?? 0,
-    visualMean: visual?.meanScore ?? null,
-    visualCount: visual?.count ?? 0,
-    judgeCount: reviews.length,
-  };
 }

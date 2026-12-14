@@ -1,7 +1,6 @@
 import { dataTickers } from "../foundation/financials/runtime/policy.ts";
 import { companyPolicyEnvironment, featureTickersFor } from "../foundation/financials/data/company-policy.ts";
 import type { AnalysisEnv } from "../operations.ts";
-import { logStatements } from "./log.ts";
 import type { EventMessage, TaskMessage } from "./messages.ts";
 import { SUBSCRIPTIONS, TASKS, type TaskName, type TaskScope } from "./registry.ts";
 import { revisionStatements } from "./revisions.ts";
@@ -29,7 +28,7 @@ export async function scopeTickers(env: AnalysisEnv, scope: TaskScope): Promise<
 type Target = { task: TaskName; ticker: string; causeId: string; heldSince?: string; parked?: boolean };
 type DueRow = { ticker: string; task: string; due_at: string; first_requested_at: string };
 
-async function targets(env: AnalysisEnv, event: EventMessage, scopes: (scope: TaskScope) => Promise<string[]>): Promise<Target[]> {
+async function targets(event: EventMessage, scopes: (scope: TaskScope) => Promise<string[]>): Promise<Target[]> {
   if (event.type === "task.version_changed") {
     if (!event.task) return [];
     return (await scopes(TASKS[event.task].scope)).map(ticker => ({ task: event.task!, ticker, causeId: event.id }));
@@ -72,7 +71,7 @@ export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now 
   const scopes = (scope: TaskScope) => { if (!known.has(scope)) known.set(scope, scopeTickers(env, scope)); return known.get(scope)!; };
   const pauses = await scheduledAnalysisPauses(db);
   for (const event of events) {
-    const list = await targets(env, event, scopes);
+    const list = await targets(event, scopes);
     fanout.set(event.id, list.length);
     for (const target of list) {
       const key = `${target.ticker}\u0000${target.task}`, before = wanted.get(key);
@@ -112,10 +111,6 @@ export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now 
   statements.push(...revisionStatements(db, events));
   // A feature's publication is a success in the admin's inbox.
   statements.push(...messageStatements(db, events, at));
-  for (const event of events) {
-    statements.push(...logStatements(db, { messageId: event.id, causeId: event.causeId, kind: "event", name: event.type, ticker: event.ticker,
-      outcome: `routed:${fanout.get(event.id) ?? 0}`, detail: event.task ? { task: event.task, ...event.detail } : event.detail ?? undefined }, at));
-  }
   for (let i = 0; i < statements.length; i += 50) await db.batch(statements.slice(i, i + 50));
   if (messages.length && !env.PIPELINE_TASKS) throw new Error("PIPELINE_TASKS binding is not configured");
   for (let i = 0; i < messages.length; i += 100) {

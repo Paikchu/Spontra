@@ -1,4 +1,5 @@
 import type { FeatureRunProgress } from '../../src/api/admin/types/business-map-admin.ts';
+import { fmtDurationSeconds } from './admin-utils';
 
 /**
  * Where a run in flight stands, read from the step names its Workflow records (workers/analysis: workflow-core.ts for
@@ -61,7 +62,7 @@ export const PLANS: Record<FeatureRunProgress['kind'], Plan> = {
 
 const phaseOf = (plan: Plan, stage: string) => plan.rules.find(([pattern]) => pattern.test(stage))?.[1] ?? -1;
 
-export type RunView = { phases: string[]; current: number; step: string | null; steps: number };
+type RunView = { phases: string[]; current: number; step: string | null; steps: number };
 
 /** The run's phases, the furthest one reached, and a line for the step it is on now. */
 export function runView(run: FeatureRunProgress): RunView {
@@ -76,5 +77,5 @@ export function runView(run: FeatureRunProgress): RunView {
 /** How long a run has been going, from its start to its last record. */
 export function runElapsed(run: Pick<FeatureRunProgress, 'startedAt' | 'updatedAt'>, now = Date.now()): string {
   const seconds = Math.max(0, Math.round((Math.max(now, Date.parse(run.updatedAt)) - Date.parse(run.startedAt)) / 1000));
-  return seconds < 60 ? `${seconds} 秒` : seconds < 3600 ? `${Math.floor(seconds / 60)} 分钟` : `${Math.floor(seconds / 3600)} 小时 ${Math.floor(seconds % 3600 / 60)} 分`;
+  return fmtDurationSeconds(seconds, { hourMinutes: true });
 }

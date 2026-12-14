@@ -1,4 +1,3 @@
-export { macroAgentManifest } from "./manifest.ts";
 export { MACRO_RESEARCH_STRATEGY, readMacroFrozenLedgerForDraft } from "./policy.ts";
 export {
   MACRO_CANONICAL_CLAIM_IDS,
@@ -56,15 +55,6 @@ export {
 } from "./schema.ts";
 export { MACRO_SERIES_CATALOG, macroSeriesById } from "./catalog.ts";
 export {
-  YIELD_CURVE_INVERSION_RECESSION_SHOCK,
-  buildMacroValuationPack,
-  computeDeterministicErpPct,
-  computeMacroMaterialityDiff,
-  computeMacroPointMetrics,
-  evaluateMacroRegimeAndAnomalies,
-  synthesizeDerivedMacroSeries,
-} from "./compute.ts";
-export {
   buildAndFreezeMacroLedger,
   hydrateMacroValuationPack,
   readFrozenMacroLedger,
@@ -91,7 +81,6 @@ export {
 export {
   listMacroReports,
   readCompiledMacroStage,
-  readCurrentMacroValuationPack,
   readMacroAdminSeriesPoints,
   readMacroAdminStatus,
   readMacroReport,

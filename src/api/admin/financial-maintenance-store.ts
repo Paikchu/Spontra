@@ -1,5 +1,5 @@
 import type { FinancialMaintenanceTask, FinancialMaintenanceTaskStatus } from "../../foundation/financials/maintenance-contract.ts";
-import type { D1Like } from "../../agents/company/earnings/sec/d1-support.ts";
+import type { D1Like } from "../../foundation/storage/d1-support.ts";
 
 export type MaintenanceState = {
   cik?: string; name?: string; collectionJobId?: string; generation?: number;

@@ -28,7 +28,7 @@ import { aiUsageFromMetrics, recordAiUsage } from "../runs/usage.ts";
 import { listEndpoints } from "./endpoints.ts";
 import { installPiModels, PI_PROVIDER, piModels, piThinkingLevel } from "./model.ts";
 import { listStoredProviders } from "../providers/index.ts";
-import { installProviderRequestGate } from "./request-budget.ts";
+import { installProviderRequestGate, reserveRequest, initializeRequestMeter } from "./request-budget.ts";
 import {
   computeWorkspaceOutDigest,
   DEFAULT_GUARDRAIL_CONFIG,
@@ -42,6 +42,7 @@ import {
   type GuardrailStats,
 } from "./guardrails.ts";
 import { buildPromptContext, projectPiEntriesToTraceSteps, type PiSessionTrace } from "./trace-export.ts";
+import { packState, unpackState } from "./state.ts";
 import { currentPiTracer, emitTurnSpans, PiTurnTraces, type TurnTrace } from "./tracing.ts";
 import { within } from "./within.ts";
 
@@ -67,9 +68,12 @@ export type PiAgentSpec<TResult = unknown> = {
   effort: string;
   maxTurns: number;
   wallMs: number;
+  maxTokens?: number;
   systemPrompt: string;
   workspaceFiles: WorkspaceFile[];
   enableExec?: boolean;
+  /** Private host data, persisted outside the model-writable filesystem. */
+  hostState?: { web: import("../computer/contract.ts").WorkspaceWebState; evidence?: Map<string, unknown> };
   /** Optional host module handlers scoped to the workspace for this run. */
   hostModules?(workspace: ReturnType<typeof createTaskWorkspace>): HostModuleDispatch;
   ledger: { kind: string; ticker?: string; runId?: string; userHash?: string; conversationId?: string };
@@ -102,6 +106,7 @@ export type EndedPiSession = {
   startupPending: boolean;
 };
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type PiAgentLoader = (spec: any) => Promise<PiAgentSpec<any>>;
 
 export type PiResumeRequest = {
@@ -176,7 +181,7 @@ export class PiRuntime {
   readonly harness: PiHarness;
   readonly workspace: ReturnType<typeof createTaskWorkspace>;
 
-  private readonly loadedByOp = new Map<string, PiAgentSpec<any>>();
+  private readonly loadedByOp = new Map<string, PiAgentSpec<unknown>>();
   private readonly opByConversation = new Map<string, string>();
   private readonly hostModulesByOp = new Map<string, HostModuleDispatch>();
   private readonly providerSessions = new Map<string, string>();
@@ -301,6 +306,8 @@ export class PiRuntime {
         // Column already exists on initialized tables.
       }
       sql.exec("CREATE TABLE IF NOT EXISTS pi_trace_queue (seq INTEGER PRIMARY KEY AUTOINCREMENT, turn TEXT NOT NULL)");
+      sql.exec("CREATE TABLE IF NOT EXISTS pi_host_state (operation_id TEXT, section TEXT, item TEXT, payload TEXT, PRIMARY KEY(operation_id,section,item))");
+      initializeRequestMeter(sql);
       this.tablesReady = true;
     }
     return sql;
@@ -349,6 +356,7 @@ export class PiRuntime {
             const row = this.rowByConversation(String(api.conversationId));
             if (!row) return undefined;
             const gs = this.loadGuardrailState(row);
+            if (call.name === "exec") this.persistHostState(row.operation_id);
             const verdict = evaluateAfterTool(gs, call, result);
             this.saveGuardrailState(row.operation_id, gs);
             if (verdict.tripCircuit) {
@@ -382,11 +390,10 @@ export class PiRuntime {
               return undefined;
             }
             const loaded = await this.ensureLoaded(row);
-            const turnCount = req.messages.filter((m) => m.role === "assistant").length + 1;
             const outDigest = await computeWorkspaceOutDigest(this.workspace.fs);
             const gs = this.loadGuardrailState(row);
-            const progress = evaluateTurnProgress(gs, outDigest, turnCount);
             const monotonicTurn = recordModelRequest(gs);
+            const progress = evaluateTurnProgress(gs, outDigest, monotonicTurn);
             this.saveGuardrailState(row.operation_id, gs);
             if (progress.earlyExit) {
               this.db().exec("UPDATE pi_runtime_runs SET capped = 1 WHERE operation_id = ?", row.operation_id);
@@ -401,6 +408,10 @@ export class PiRuntime {
                 await this.harness.sessions.get(row.session_id).abort(this.activeOpIdOf(row)).catch(() => undefined);
                 return undefined;
               }
+            }
+            const remaining = row.max_turns - monotonicTurn;
+            if (remaining === 8 || remaining === 4) {
+              progress.steerMessage = "Only "+remaining+" turns remain. Stop exploration, verify and finish now. State unresolved gaps explicitly.";
             }
             if (progress.steerMessage) {
               return {
@@ -514,20 +525,52 @@ export class PiRuntime {
     this.piRegistry = piModels(this.env, ids, endpoints, providers);
     installProviderRequestGate(this.piRegistry, async (providerSession) => {
       const convId = providerSession ? this.providerSessions.get(providerSession) : undefined;
-      const row = convId ? this.rowByConversation(convId) : undefined;
-      if (!row || !row.strict_budget) return null;
-      const loaded = await this.ensureLoaded(row);
-      if (!loaded?.reserve) return null;
-      return async () => {
-        if (row.capped || this.options.isStopped?.() || !(await loaded.reserve!(Date.now()))) {
-          this.db().exec("UPDATE pi_runtime_runs SET capped = 1 WHERE operation_id = ?", row.operation_id);
-          throw new Error("Strict provider request budget exhausted");
-        }
+      const active = convId ? [this.rowByConversation(convId)] :
+        this.db().exec<RunRow>("SELECT * FROM pi_runtime_runs WHERE status='running' LIMIT 2").toArray();
+      const row = active.length === 1 ? active[0] : undefined;
+      if (!row || row.status !== "running") throw new Error("Cannot attribute provider request");
+      const spec = await this.ensureLoaded(row);
+      if (!spec) throw new Error("Missing agent specification");
+      return async (estimate) => {
+        const op = row.operation_id;
+        const cap = () => {
+          this.db().exec("UPDATE pi_runtime_runs SET capped = 1 WHERE operation_id = ?", op);
+          throw new Error("Provider request budget exhausted");
+        };
+        if (row.capped || this.options.isStopped?.() || Date.now() - row.started_at > row.wall_ms) return cap();
+        if (row.strict_budget && !(await spec.reserve?.(Date.now()))) return cap();
+        const settle = reserveRequest(this.db(),op,this.activeOpIdOf(row),estimate,spec.maxTokens ?? 16_000_000);
+        if (!settle) return cap();
+        return settle;
       };
     });
   }
 
-  private async ensureLoaded(row: RunRow): Promise<PiAgentSpec<any> | null> {
+  private restoreHostState(op: string, spec: PiAgentSpec) {
+    const state = spec.hostState;
+    if (!state) return;
+    for (const row of this.db().exec<{section:string; item:string; payload:string}>(
+      "SELECT section,item,payload FROM pi_host_state WHERE operation_id=?",op).toArray()) {
+      const value = JSON.parse(row.payload);
+      if (row.section === "usage") Object.assign(state.web, value);
+      if (row.section === "page") state.web.fetched[row.item] = value;
+      if (row.section === "evidence") state.evidence?.set(row.item, value);
+    }
+  }
+
+  private persistHostState(op: string) {
+    const state = this.loadedByOp.get(op)?.hostState;
+    if (!state) return;
+    const save = (section: string, key: string, data: unknown) => this.db().exec(
+      "INSERT INTO pi_host_state VALUES (?,?,?,?) ON CONFLICT(operation_id,section,item) DO UPDATE SET payload=excluded.payload WHERE payload<>excluded.payload",
+      op, section, key, JSON.stringify(data));
+    const { used, hits, fetched } = state.web;
+    save("usage", "", {used, hits});
+    for (const [id,page] of Object.entries(fetched)) save("page", id, page);
+    for (const [id,item] of state.evidence ?? []) save("evidence", id, item);
+  }
+
+  private async ensureLoaded(row: RunRow): Promise<PiAgentSpec<unknown> | null> {
     const existing = this.loadedByOp.get(row.operation_id);
     if (existing) {
       if (existing.hostModules && !this.hostModulesByOp.has(row.operation_id)) {
@@ -538,6 +581,7 @@ export class PiRuntime {
     const loader = this.loaders[row.kind];
     if (!loader) return null;
     const loaded = await loader(JSON.parse(row.spec));
+    this.restoreHostState(row.operation_id, loaded);
     this.loadedByOp.set(row.operation_id, loaded);
     this.opByConversation.set(row.conversation_id, row.operation_id);
     if (loaded.hostModules) {
@@ -592,7 +636,7 @@ export class PiRuntime {
         loaded.strictBudget ? 1 : 0,
         JSON.stringify(spec ?? null),
         Date.now(),
-        JSON.stringify(outcome),
+        packState(outcome),
       );
       return { operationId: options.operationId, session: "", refused: "capped" };
     }
@@ -675,7 +719,7 @@ export class PiRuntime {
     }
 
     const session = this.harness.sessions.get(row.session_id);
-    if (await session.busy().catch(() => false)) {
+    if (await session.busy().catch(() => true)) {
       return {
         ok: false,
         code: "already_running",
@@ -706,11 +750,20 @@ export class PiRuntime {
       }
     }
 
+    if (row.kind === "filing") {
+      const last = row.outcome ? unpackState<PiRuntimeOutcome>(row.outcome) : null;
+      const version = (last?.state as { version?: number } | null)?.version;
+      if (typeof version === "number") nextSpec.targetVersion = version;
+      if (nextSpec.targetVersion === undefined) {
+        return { ok: false, code: "unsupported", error: "缺少原始版本，请从最新报告重新分析。" };
+      }
+    }
     await this.mountModels();
 
     this.loadedByOp.delete(row.operation_id);
     this.hostModulesByOp.delete(row.operation_id);
     const loaded = await loader(nextSpec);
+    this.restoreHostState(row.operation_id, loaded);
 
     const target = resolveModelTarget(this.env, loaded.model, { providerId: loaded.providerId });
     await session.setModel({ provider: target.piProviderId, id: loaded.model });
@@ -788,31 +841,37 @@ export class PiRuntime {
   async poll<O>(operationId: string): Promise<PiRuntimeOutcome<O> | null> {
     const row = this.rowByOp(operationId);
     if (!row) return null;
-    if (row.outcome) return JSON.parse(row.outcome) as PiRuntimeOutcome<O>;
+    if (row.outcome) return unpackState<PiRuntimeOutcome<O>>(row.outcome);
     const activeOp = this.activeOpIdOf(row);
     return within(POLL_WAIT_MS, async (signal) => {
-      const pending = await this.harness.pending({ session: row.session_id }).catch(() => []);
-      if (pending.some((p) => p.operationId === activeOp)) return null;
+      const pending = await this.harness.pending({ session: row.session_id }).catch(() => null);
+      if (!pending || pending.some((p) => p.operationId === activeOp)) return null;
       const result = await this.harness.sessions.get(row.session_id).wait(activeOp, signal).catch(() => null);
+      if (!result) return null;
       const updated = this.rowByOp(operationId);
-      if (updated?.outcome) return JSON.parse(updated.outcome) as PiRuntimeOutcome<O>;
+      if (updated?.outcome) return unpackState<PiRuntimeOutcome<O>>(updated.outcome);
       await this.finalizeRun(row, result?.status === "done" ? "done" : "unanswered", result?.reason);
       const settled = this.rowByOp(operationId);
-      return settled?.outcome ? (JSON.parse(settled.outcome) as PiRuntimeOutcome<O>) : null;
+      return settled?.outcome ? unpackState<PiRuntimeOutcome<O>>(settled.outcome) : null;
     });
   }
 
   private async readAllEntries(sessionId: string): Promise<EntryRecord[]> {
     const session = this.harness.sessions.get(sessionId);
-    const active = await session.messages().catch(() => []);
-    if (active.length) return active;
-    const page = await session.entries({ order: "ascending" }, 500).catch(() => null);
-    return page?.items ? [...page.items] : [];
+    const conv = await this.harness.conversation(session.id);
+    const entries: EntryRecord[] = [];
+    let cursor;
+    do {
+      const page = await conv.entries({ order: "ascending" }, 100, cursor, BACKGROUND_CONTEXT);
+      entries.push(...page.items);
+      cursor = page.next;
+    } while (cursor);
+    return entries;
   }
 
   private async finalizeRun(row: RunRow, status: "done" | "unanswered", reason?: string): Promise<void> {
     const latest = this.rowByOp(row.operation_id);
-    if (!latest || latest.status !== "running" || this.finishing.has(row.operation_id)) return;
+    if (!latest || this.activeOpIdOf(latest) !== this.activeOpIdOf(row) || latest.status !== "running" || this.finishing.has(row.operation_id)) return;
     this.finishing.add(row.operation_id);
     try {
       const loaded = await this.ensureLoaded(latest);
@@ -838,10 +897,16 @@ export class PiRuntime {
       const usage = await (await this.harness.pi())
         .snapshot(UsageDoc, latest.conversation_id as never, BACKGROUND_CONTEXT)
         .catch(() => null);
-      const spent = Object.values(usage?.models ?? {}).reduce(
+      const sdkSpent = Object.values(usage?.models ?? {}).reduce(
         (sum, u) => sum + Number(u.input ?? 0) + Number(u.cacheWrite ?? 0) + Number(u.output ?? 0),
         0,
       );
+
+      // The provider may have completed before UsageDoc becomes visible to the afterRun hook.
+      const billed = latest.session_id ? this.db().exec<{n:number|null}>(
+        "SELECT SUM(input-cached+output) n FROM pi_request_meter WHERE operation_id=?", latest.operation_id,
+      ).toArray()[0]?.n : null;
+      const spent = Math.max(sdkSpent,billed ?? 0);
 
       const toolsSpec: TraceToolSpec[] = this.installedTools.map((t) => ({
         name: t.name,
@@ -858,6 +923,7 @@ export class PiRuntime {
             systemPrompt: loaded.systemPrompt,
             maxTurns: loaded.maxTurns,
             wallMs: loaded.wallMs,
+            maxTokens: loaded.maxTokens ?? 16_000_000,
             strictBudget: loaded.strictBudget,
             tools: toolsSpec,
           })
@@ -924,7 +990,7 @@ export class PiRuntime {
       this.db().exec(
         "UPDATE pi_runtime_runs SET status = ?, outcome = ? WHERE operation_id = ?",
         finalized.ok ? "done" : "failed",
-        JSON.stringify(outcome),
+        packState(outcome),
         latest.operation_id,
       );
       this.options.onSettled?.(latest.operation_id);
@@ -941,11 +1007,15 @@ export class PiRuntime {
     for (const row of rows) {
       const activeOp = this.activeOpIdOf(row);
       const pending = await this.harness.pending({ session: row.session_id }).catch(() => null);
-      if (pending?.some((p) => p.operationId === activeOp)) {
+      if (!pending || pending.some((p) => p.operationId === activeOp)) {
         out.push({ operationId: row.operation_id, state: "running" });
         continue;
       }
       const res = await within(POLL_WAIT_MS, (sig) => this.harness.sessions.get(row.session_id).wait(activeOp, sig)).catch(() => null);
+      if (!res) {
+        out.push({ operationId: row.operation_id, state: "running" });
+        continue;
+      }
       await this.finalizeRun(row, res?.status === "done" ? "done" : "unanswered", res?.reason);
       out.push({ operationId: row.operation_id, state: "recovered" });
     }
@@ -995,16 +1065,19 @@ export class PiRuntime {
     return this.db()
       .exec<RunRow>("SELECT * FROM pi_runtime_runs ORDER BY started_at")
       .toArray()
-      .map((row) => ({
-        operationId: row.operation_id,
-        kind: row.kind,
-        turns: row.outcome ? (JSON.parse(row.outcome) as PiRuntimeOutcome).turns : 0,
-        spent: row.outcome ? (JSON.parse(row.outcome) as PiRuntimeOutcome).spent : 0,
-        active: row.status === "running",
-        capped: Boolean(row.capped),
-        lastRound: false,
-        trail: [] as Array<{ turn: number; observation?: string; thought?: string }>,
-      }));
+      .map((row) => {
+        const parsed = row.outcome ? unpackState<PiRuntimeOutcome>(row.outcome) : null;
+        return {
+          operationId: row.operation_id,
+          kind: row.kind,
+          turns: parsed?.turns ?? 0,
+          spent: parsed?.spent ?? 0,
+          active: row.status === "running",
+          capped: Boolean(row.capped),
+          lastRound: false,
+          trail: [] as Array<{ turn: number; observation?: string; thought?: string }>,
+        };
+      });
   }
 
   async usageReport() {
@@ -1031,7 +1104,8 @@ export class PiRuntime {
         }
       }
     }
-    return { source: "pi.usage", includesCompaction: true, status: sessions.some((s) => !s.usage) ? "partial" : "available", tokens, sessions };
+    const requests = this.db().exec("SELECT id,operation_id,attempt,at,reserved,input,cached,output,reason FROM pi_request_meter ORDER BY id").toArray();
+    return { requests, source: "pi.usage", includesCompaction: true, status: sessions.some((s) => !s.usage) ? "partial" : "available", tokens, sessions };
   }
 
   /** Synchronous SQL-only ended-session export for admin & checkpoint inspection; never opens PiHarness. */
@@ -1041,7 +1115,7 @@ export class PiRuntime {
       .exec<RunRow>("SELECT * FROM pi_runtime_runs WHERE operation_id = ? AND status != 'running'", operationId)
       .toArray()[0];
     if (!row) return null;
-    const parsed = row.outcome ? (JSON.parse(row.outcome) as PiRuntimeOutcome) : null;
+    const parsed = row.outcome ? unpackState<PiRuntimeOutcome>(row.outcome) : null;
     return {
       operationId: row.operation_id,
       kind: row.kind,
@@ -1064,7 +1138,7 @@ export class PiRuntime {
         .exec<RunRow>("SELECT * FROM pi_runtime_runs ORDER BY started_at")
         .toArray()
         .map((row) => {
-          const parsed = row.outcome ? (JSON.parse(row.outcome) as PiRuntimeOutcome) : null;
+          const parsed = row.outcome ? unpackState<PiRuntimeOutcome>(row.outcome) : null;
           return {
             operationId: row.operation_id,
             kind: row.kind,

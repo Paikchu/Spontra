@@ -1,6 +1,6 @@
 import { featureTickersFor } from "./foundation/financials/data/company-policy.ts";
 import type { Feature } from "./foundation/policy/features-contract.ts";
-import { allowData, aiIsEnabled, dataTickers, normalizeTicker, tickerList } from "./foundation/financials/runtime/policy.ts";
+import { aiIsEnabled, dataTickers, normalizeTicker, tickerList } from "./foundation/financials/runtime/policy.ts";
 import { D1SecRepository } from "./agents/company/earnings/sec/d1.ts";
 
 export type SecWorkflowBinding<T = SecWorkflowParams> = {
@@ -75,7 +75,6 @@ export function scheduledAnalysisAllowed(env: Pick<SecCronEnv, "SEC_AI_TICKERS" 
 }
 
 export function dataTickersFor(env:Pick<SecCronEnv,"SEC_DATA_TICKERS">):string[]{return [...dataTickers(env)].sort();}
-export function assertDataTicker(env:Pick<SecCronEnv,"SEC_DATA_TICKERS">,ticker:string):void{if(!allowData(dataTickers(env),ticker))throw new Error("Ticker is not data-enabled");}
 
 export function requireDb(env: Pick<SecCronEnv, "DB">): D1Database {
   if (!env.DB) throw new Error("SEC pipeline D1 binding is not configured");
@@ -93,35 +92,4 @@ export async function startCompanyMemory(env: SecCronEnv, ticker: string): Promi
   }
   const leased = await requireDb(env).prepare("SELECT MAX(lease_until) AS until FROM sec_memory_jobs WHERE ticker = ? AND status = 'running'").bind(ticker).first<{ until: string | null }>();
   return { started: null, leasedUntil: leased?.until ?? null };
-}
-
-export async function handleSecAnalysisRequest(request: Request, env: SecCronEnv, now = Date.now()): Promise<Response> {
-  if (request.method !== "POST") return new Response("Not found", { status: 404 });
-  if (!env.SEC_REFRESH_KEY || request.headers.get("x-sec-refresh-key") !== env.SEC_REFRESH_KEY) {
-    return Response.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  const match = new URL(request.url).pathname.match(/^\/(jobs|backfill)\/([^/]+)$/);
-  const mode = match?.[1] ?? "jobs";
-  let rawTicker = "";
-  try {
-    rawTicker = decodeURIComponent(match?.[2] ?? "");
-  } catch {
-    return Response.json({ error: "Invalid ticker" }, { status: 400 });
-  }
-  const ticker = normalizeTicker(rawTicker);
-  if (!ticker) return Response.json({ error: "Invalid ticker" }, { status: 400 });
-  let trackedTickers: string[];
-  try {
-    trackedTickers = trackedTickersFor(env);
-  } catch (error) {
-    return Response.json({ error: error instanceof Error ? error.message : "Unable to read the SEC watchlist" }, { status: 503 });
-  }
-  if (!tracked(ticker, trackedTickers)) return Response.json({ error: "Ticker is not tracked" }, { status: 403 });
-  try {
-    const { startFilingRuns } = await import("./agents/company/earnings/start.ts");
-    const result = await startFilingRuns(env as never, ticker, { requestedBy: "manual" });
-    return Response.json({ status: "queued", ticker, mode, ...result }, { status: 202 });
-  } catch (error) {
-    return Response.json({ error: error instanceof Error ? error.message : "Unable to queue analysis" }, { status: 503 });
-  }
 }

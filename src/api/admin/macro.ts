@@ -1,6 +1,7 @@
 import { requireDb } from "../../core.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { authenticateAdmin } from "./auth.ts";
+import { json } from "./http.ts";
 import {
   macroHarnessConfigSchema,
   macroHarnessPatchSchema,
@@ -19,14 +20,6 @@ import {
 
 const VALID_SERIES_RANGES = new Set<MacroSeriesPointsRange>(["1m", "3m", "1y", "3y"]);
 import { dispatchMacroSignalEvents } from "../../agents/user/chat/index.ts";
-
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
 async function readJsonBody(request: Request): Promise<unknown> {
   const text = await request.text();
   if (!text.trim()) return {};

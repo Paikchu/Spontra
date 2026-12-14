@@ -2,13 +2,18 @@ import type {RevenueHistoryQuarter} from "../revenue-history-contract.ts";
 import {historyForIssuer, historyKey} from "../data/history.ts";
 import { ANALYSIS_API_SCHEMA_VERSION } from "../../../lib/common.ts";
 import { FUNDAMENTAL_METRIC_CATALOG, FUNDAMENTAL_METRIC_CATALOG_VERSION } from "./fundamental-metrics.ts";
-import { FUNDAMENTALS_API_SCHEMA_VERSION, FUNDAMENTALS_STALE_AFTER_MS, type FundamentalMetricKey, type FundamentalsUnavailableReason, type PublicFundamentalsResponse } from "../fundamentals-contract.ts";
+import { FUNDAMENTALS_API_SCHEMA_VERSION, FUNDAMENTALS_DEFAULT_PERIOD_COUNT, FUNDAMENTALS_MAX_PERIOD_COUNT, FUNDAMENTALS_MIN_PERIOD_COUNT, FUNDAMENTALS_STALE_AFTER_MS, type FundamentalMetricKey, type FundamentalsUnavailableReason, type PublicFundamentalsResponse } from "../fundamentals-contract.ts";
 import { latestFundamentalsQuarter } from "./freshness.ts";
-import type { FundamentalApiQuery } from "./fundamentals-api.ts";
 import type { HistoricalObservation, SecHistorySnapshot } from "./sec-history-types.ts";
-import { historyFromRows } from "./sec-history.ts";
 import { D1CacheStore } from "../../storage/sec-cache.ts";
 import type { D1Like } from "../../storage/d1-support.ts";
+import { sha256 } from "../../../lib/sha256.ts";
+
+export type FundamentalQuery = {
+  ticker: string;
+  metricKeys?: FundamentalMetricKey[] | null;
+  periodCount?: number;
+};
 
 export const secFundamentalsKey = (ticker: string) => `sec:fundamentals:${ticker}`;
 
@@ -28,34 +33,25 @@ const ANNUAL: ReadonlySet<FundamentalMetricKey> = new Set(["share_repurchases", 
 const ANNUAL_YEARS = 4;
 const FLOW_CATEGORIES = new Set(["income_statement", "cash_flow"]);
 
-export async function getSecFundamentals(database: D1Like, query: FundamentalApiQuery): Promise<PublicFundamentalsResponse> {
+export async function getSecFundamentals(database: D1Like, rawQuery: FundamentalQuery): Promise<PublicFundamentalsResponse> {
+  const ticker = rawQuery.ticker.trim().toUpperCase();
+  const periodCount = Math.min(FUNDAMENTALS_MAX_PERIOD_COUNT, Math.max(FUNDAMENTALS_MIN_PERIOD_COUNT, rawQuery.periodCount ?? FUNDAMENTALS_DEFAULT_PERIOD_COUNT));
+  const query = { ticker, metricKeys: rawQuery.metricKeys ?? null, periodCount };
   const repository = new D1CacheStore(database);
-  const cached = await repository.getCache<SecHistorySnapshot>(secFundamentalsKey(query.ticker));
-  const issuer = await database.prepare("SELECT cik FROM sec_filings WHERE ticker = ? ORDER BY filing_date DESC LIMIT 1").bind(query.ticker).first<{cik: string}>()
+  const cached = await repository.getCache<SecHistorySnapshot>(secFundamentalsKey(ticker));
+  const issuer = await database.prepare("SELECT cik FROM sec_filings WHERE ticker = ? ORDER BY filing_date DESC LIMIT 1").bind(ticker).first<{cik: string}>()
     ?? await database.prepare(`SELECT COALESCE(
       (SELECT cik FROM financial_collection_jobs WHERE ticker=? ORDER BY generation DESC LIMIT 1),
       (SELECT v.cik FROM financial_complete_current c JOIN financial_complete_versions v ON v.version_id=c.version_id WHERE v.ticker=? LIMIT 1),
       (SELECT json_extract(payload,'$.cik') FROM sec_cache WHERE cache_key='admin:financial-issuer:'||? AND json_valid(payload)),
       (SELECT substr(cache_key,length('sec:revenue-history:v1:')+1) FROM sec_cache WHERE cache_key >= 'sec:revenue-history:v1:' AND cache_key < 'sec:revenue-history:v1;' AND json_valid(payload) AND json_extract(payload,'$.ticker')=? LIMIT 1)
-    ) cik`).bind(query.ticker,query.ticker,query.ticker,query.ticker).first<{cik:string}>();
-  const revenueHistory = issuer?.cik ? historyForIssuer((await repository.getCache(historyKey(issuer.cik)))?.payload, issuer.cik, query.ticker) : null;
+    ) cik`).bind(ticker,ticker,ticker,ticker).first<{cik:string}>();
+  const revenueHistory = issuer?.cik ? historyForIssuer((await repository.getCache(historyKey(issuer.cik)))?.payload, issuer.cik, ticker) : null;
   if (cached) return buildSecFundamentals(cached.payload, query, cached.fetchedAt, new Date(), revenueHistory?.quarters);
-  // Existing companies can display previously ingested SEC facts before the next discovery sweep.
-  const rows = await database.prepare(`
-    SELECT fact_id AS observationId, series_id AS seriesId, metric_key AS metricKey,
-      value_decimal AS value, unit, currency, basis, observation_start AS startDate,
-      observation_end AS endDate, source_accession AS sourceAccession,
-      source_filed_at AS sourceFiledAt, source_version AS sourceVersion,
-      xbrl_concept AS xbrlConcept, derivation_formula AS derivationFormula, dimensions
-    FROM sec_facts
-    WHERE filing_id IN (SELECT filing_id FROM sec_filings WHERE ticker = ?)
-      AND quality_status = 'validated_xbrl' AND source_version != 'legacy_unvalidated'
-    ORDER BY observation_end DESC, source_filed_at DESC
-  `).bind(query.ticker).all<Parameters<typeof historyFromRows>[0][number]>();
-  return buildSecFundamentals(historyFromRows(rows.results), query, null, new Date(), revenueHistory?.quarters);
+  return buildSecFundamentals({ registryVersion: "sec-canonical-series.v7", series: [] }, query, null, new Date(), revenueHistory?.quarters);
 }
 
-async function buildSecFundamentals(history: SecHistorySnapshot, query: FundamentalApiQuery, fetchedAt: string | null, now = new Date(), releaseQuarters: RevenueHistoryQuarter[] = []): Promise<PublicFundamentalsResponse> {
+async function buildSecFundamentals(history: SecHistorySnapshot, query: { ticker: string; metricKeys: FundamentalMetricKey[] | null; periodCount: number }, fetchedAt: string | null, now = new Date(), releaseQuarters: RevenueHistoryQuarter[] = []): Promise<PublicFundamentalsResponse> {
   history = withReleaseEps(history, releaseQuarters);
   const revenue = history.series.find((series) => series.seriesId === "revenue")?.quarters ?? [];
   // Revenue may be absent even when a quarter's other statements were disclosed. Keep the
@@ -116,17 +112,17 @@ async function buildSecFundamentals(history: SecHistorySnapshot, query: Fundamen
       ? "annual_only" : "no_quarterly_values";
   const issueCount = series.reduce((count, item) => count + item.points.filter((point) => point.valueDecimal === null).length, 0);
   const stale = !fetchedAt || !Number.isFinite(Date.parse(fetchedAt)) || now.getTime() - Date.parse(fetchedAt) >= FUNDAMENTALS_STALE_AFTER_MS;
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([history.registryVersion, dates, series])));
+  const dataVersion = dates.length ? await sha256(JSON.stringify([history.registryVersion, dates, series])) : null;
   return {
     apiSchemaVersion: ANALYSIS_API_SCHEMA_VERSION, schemaVersion: FUNDAMENTALS_API_SCHEMA_VERSION,
     catalogVersion: FUNDAMENTAL_METRIC_CATALOG_VERSION, source: "sec_xbrl", ticker: query.ticker,
     status: unavailableReason ? "unavailable" : dates.length ? "ready" : "pending", ...(unavailableReason ? { unavailableReason } : {}), fetchedAt, stale,
-    dataVersion: dates.length ? [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("") : null,
+    dataVersion,
     partial: issueCount > 0 || dates.length < query.periodCount, qualityStatus: dates.length ? issueCount || dates.length < query.periodCount ? "partial" : "complete" : null,
     issueCount, requestedPeriodCount: query.periodCount,
     periods: dates.map((periodEnd) => ({ periodType: "3M", periodEnd, currency: revenue.find((point) => point.endDate === periodEnd)?.currency
       ?? history.series.flatMap((item) => item.quarters).find((point) => point.endDate === periodEnd && point.currency)?.currency ?? "" })),
-    series, refresh: { recommended: stale, scheduled: false, mode: "backend_scheduled" },
+    series, refresh: { recommended: stale, mode: "backend_scheduled" },
   };
 }
 

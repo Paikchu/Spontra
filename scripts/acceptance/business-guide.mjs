@@ -32,7 +32,7 @@ if (directory.companyOutlook) {
     assert.ok(directory.companyOutlook.variantPerception.length > 0);
   }
 }
-assert.equal((await fetch(route(legacyTicker))).status, 404, "Legacy company should use the original map");
+assert.equal((await fetch(route(legacyTicker))).status, 404, "Company without a published business guide should return 404");
 await writeFile(join(output, "directory.json"), JSON.stringify(directory, null, 2));
 const browser = await chromium.launch({ channel: "chrome" });
 const checks = [];

@@ -4,7 +4,6 @@
  * has always written.
  */
 export type Locale = "en" | "zh-CN";
-export const LOCALES: readonly Locale[] = ["en", "zh-CN"];
 export const isLocale = (value: unknown): value is Locale => value === "en" || value === "zh-CN";
 
 const SYMBOL: Record<string, string> = { USD: "$", EUR: "€", GBP: "£", JPY: "¥", CNY: "¥", HKD: "HK$", TWD: "NT$" };
@@ -14,7 +13,7 @@ const ZH_CURRENCY: Record<string, string> = {
   BRL: "巴西雷亚尔", MXN: "墨西哥比索", SGD: "新加坡元", ILS: "以色列新谢克尔",
 };
 
-export const MINUS = "−";
+const MINUS = "−";
 const signOf = (value: number) => value < 0 ? MINUS : "";
 
 const ZH_TIERS: ReadonlyArray<readonly [number, string]> = [[1, ""], [1e4, "万"], [1e8, "亿"], [1e12, "万亿"]];
@@ -61,16 +60,6 @@ export function perShare(value: number, currency: string | null = "USD", locale:
   return signOf(value) + (symbol ? symbol + text : `${text} ${code}`);
 }
 
-/** A share count: "1.23M shares" / "123万股". */
-export function compactShares(value: number, locale: Locale = "en"): string {
-  const a = Math.abs(value);
-  if (locale === "zh-CN") return signOf(value) + compactNumber(a, locale) + "股";
-  if (a >= 1e9) return `${(value / 1e9).toFixed(2)}B shares`;
-  if (a >= 1e6) return `${(value / 1e6).toFixed(2)}M shares`;
-  if (a >= 1e4) return `${(value / 1e3).toFixed(1)}K shares`;
-  return `${Math.round(value).toLocaleString("en-US")} shares`;
-}
-
 /** Percentage points: "+1.5 pp" / "+1.5个百分点". `fixed: false` trims a trailing ".0"; `signed: false` drops the plus sign. */
 export function points(value: number, locale: Locale = "en", options: { signed?: boolean; fixed?: boolean } = {}): string {
   const { signed = true, fixed = true } = options;
@@ -92,91 +81,3 @@ export const fiscalYearTo = (end: string, locale: Locale = "en") => locale === "
 /** Change labels: "YoY" / "同比", "QoQ" / "环比". */
 export const yoyLabel = (locale: Locale = "en") => locale === "zh-CN" ? "同比" : "YoY";
 export const qoqLabel = (locale: Locale = "en") => locale === "zh-CN" ? "环比" : "QoQ";
-
-/**
- * A range of two formatted figures. Chinese states the shared unit once: "76.0–78.0亿美元" rather than
- * "76.0亿美元–78.0亿美元"; English keeps both ends whole: "$7.6B–$7.8B".
- */
-export function range(low: string, high: string, locale: Locale = "en"): string {
-  if (locale === "zh-CN") {
-    const tail = (s: string) => s.match(/[^\d.]*$/)![0];
-    const unit = tail(low);
-    if (unit && unit === tail(high) && /\d$/.test(low.slice(0, -unit.length))) return `${low.slice(0, -unit.length)}–${high}`;
-  }
-  return `${low}–${high}`;
-}
-
-/* ---------- Unified display forms (U23) ---------- */
-
-/**
- * A percentage with one decimal and the mathematical minus: "−3.1%", or "+8.1%" when `signed`.
- * A value that rounds to zero (and "−0") is a plain "0%" without a sign; null/undefined is "—".
- */
-export function formatPct(value: number | null | undefined, options: { signed?: boolean } = {}): string {
-  if (value == null || !Number.isFinite(value)) return "—";
-  const rounded = Number(value.toFixed(1));
-  if (rounded === 0) return "0%";
-  const sign = rounded < 0 ? MINUS : options.signed ? "+" : "";
-  return `${sign}${Math.abs(rounded).toFixed(1)}%`;
-}
-
-/** A multiple like "2.60×" / "2.60倍" with the mathematical minus for a negative value. */
-export function formatMultiple(value: number, locale: Locale = "en", digits = 2): string {
-  return signOf(value) + multiple(Math.abs(value).toFixed(digits), locale);
-}
-
-// A currency symbol, or a number followed by a magnitude/currency/unit: what marks a token as an amount or a percent,
-// so an ISO date ("2026-09-30") or a form name ("10-K", "8-K", "Non-GAAP") is never rewritten. String.raw keeps the
-// Chinese units out of the i18n literal check: these are patterns, not copy.
-const CUR_SYMBOL = "(?:US\\$|NT\\$|CA\\$|HK\\$|[$€£¥])";
-const AMOUNT_UNIT = String.raw`(?:(?:万亿|亿|万)?(?:美元|新台币|欧元|日元|英镑|加元|港元|元|股|个百分点|倍)|万亿|亿|万|%|(?:bn|mn)(?![A-Za-z])|[BMTK](?![A-Za-z]))`;
-const NUM = "\\d+(?:[,，]\\d{3})*(?:\\.\\d+)?";
-const AMOUNT = `(?:${CUR_SYMBOL}\\s*${NUM}\\s*${AMOUNT_UNIT}?|${NUM}\\s*${AMOUNT_UNIT})`;
-const ZH_UNIT_AFTER_DIGIT = String.raw`(?:万亿|亿|万|倍|股|个百分点|美元|新台币|欧元|日元|英镑|加元|港元|元)`;
-const NEGATIVE_WORD = new RegExp(String.raw`负\s*(${AMOUNT})`, "g");
-const NEGATIVE_EN = new RegExp(String.raw`\b(?:[Nn]egative|NEGATIVE)\s+(${AMOUNT})`, "g");
-const NEGATIVE_HYPHEN = new RegExp(`(?<![\\w\\-−])-\\s*(${AMOUNT})`, "g");
-const DIGIT_UNIT_GAP = new RegExp(`(\\d) +(?=${ZH_UNIT_AFTER_DIGIT})`, "g");
-
-/**
- * The deterministic display normalization (U23 Rule 5): applied at the rendering layer to model-written titles,
- * judgments, prose and headlines so a negative amount reads with the mathematical minus. It converts a leading
- * "负", English "negative" or ASCII hyphen before an amount/percent to "−" (collapsing any stray space), and removes a stray space
- * between a digit and a Chinese unit. ISO dates and form names are left untouched. No model tokens are spent.
- */
-export function normalizeDisplayText(text: string): string {
-  if (!text) return text;
-  return text
-    .replace(NEGATIVE_WORD, `${MINUS}$1`)
-    .replace(NEGATIVE_EN, `${MINUS}$1`)
-    .replace(NEGATIVE_HYPHEN, `${MINUS}$1`)
-    .replace(DIGIT_UNIT_GAP, "$1");
-}
-
-/**
- * A chart axis tick: the magnitude without the currency, which the chart states once ("单位：美元" / "Unit: USD").
- * Zero is a bare "0"; English drops a trailing ".0" ("60B"); a negative tick takes the mathematical minus.
- */
-export function axisNumber(value: number, locale: Locale = "en"): string {
-  if (!Number.isFinite(value) || value === 0) return "0";
-  const text = compactNumber(Math.abs(value), locale);
-  const body = locale === "zh-CN" ? text : text.replace(/\.0(?=[A-Z]*$)/, "");
-  return (/[1-9]/.test(body) ? signOf(value) : "") + body;
-}
-
-/** The unit line over a chart whose ticks leave the currency out: "单位：美元" / "Unit: USD". */
-export const axisUnit = (currency: string | null, locale: Locale = "en") =>
-  locale === "zh-CN" ? `单位：${currencyName(currency || "USD", locale)}` : `Unit: ${currency || "USD"}`;
-
-/** Revenue adjustment lines filings name in English, as the Chinese page calls them. */
-const ADJUSTMENT_ZH: Array<[RegExp, string]> = [
-  [/^reconciling items?$/i, "调节项"],
-  [/^(?:intersegment|inter-segment) (?:sales|revenues?|eliminations?)$|^eliminations?$/i, "分部间抵销"],
-];
-
-/** A revenue adjustment's name in the reader's language: the known reconciliation lines translate, any other name stays. */
-export function adjustmentLabel(name: string, locale: Locale = "en"): string {
-  if (locale !== "zh-CN") return name;
-  const trimmed = name.trim();
-  return ADJUSTMENT_ZH.find(([pattern]) => pattern.test(trimmed))?.[1] ?? name;
-}

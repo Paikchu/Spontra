@@ -3,17 +3,18 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Refresh as LoaderCircle, Refresh as RefreshCw, Search } from "reicon-react";
 import type { TranslationEntry, TranslationsAdmin, TranslationStarted } from "@/src/api/admin/types/translations-admin";
 import type { TranslatedResource } from "@/src/foundation/publishing/translation-runtime";
-import { adminApi, AdminApiError } from "./admin-api";
-import { usePageActive } from "./admin-page";
+import { adminApi } from "./admin-api";
+import { fmtDateTime, isAdminUnauthorized, usePolling } from "./admin-utils";
+import "./ai-runs.css";
 
 const RESOURCE: Record<TranslatedResource, string> = {
   flow: "业务地图说明", explainer: "业务解读", tree: "业务脑图",
-  events: "事件摘要", filings: "财报列表", filing: "完整财报", "filing-impact": "财报投资影响", valuation: "估值评估", artifact: "HTML 报告",
+  events: "事件摘要", filings: "财报列表", filing: "完整财报", valuation: "估值评估", artifact: "HTML 报告",
 };
 const STATUS: Record<TranslationEntry["status"], [string, string]> = { ready: ["已翻译", "reviewed"], rejected: ["未通过", "failed"], pending: ["待翻译", "processing"] };
 const PUBLICATION = { pending: "待翻译", translating: "翻译中", checking: "检查中", ready: "已发布", failed: "未通过" };
 type Filter = "all" | TranslationEntry["status"];
-const date = (value?: string | null) => value ? new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
+const date = (value?: string | null) => fmtDateTime(value, { format: "mdhm" });
 const label = (resource: TranslatedResource, scope: string) => scope ? `${RESOURCE[resource]} ${scope}` : RESOURCE[resource];
 
 /** One company's Chinese: coverage per resource and every string beside its translation. */
@@ -35,13 +36,12 @@ export function TranslationsPanel({
   useEffect(() => {
     const c = new AbortController();
     void adminApi<TranslationsAdmin>(`ai/companies/${ticker}/translations`, { signal: c.signal }).then(r => { if (!c.signal.aborted) { setData(r); setError(""); callbacks.current.onAuthenticated?.(); } })
-      .catch(e => { if (c.signal.aborted) return; if (e instanceof AdminApiError && (e.status === 401 || e.status === 403)) callbacks.current.onUnauthorized(); else setError((e as Error).message); });
+      .catch(e => { if (c.signal.aborted) return; if (isAdminUnauthorized(e)) callbacks.current.onUnauthorized(); else setError((e as Error).message); });
     return () => c.abort();
   }, [ticker, refresh]);
   const queued = queuedTicker === ticker && !data?.run;
   const activeTriggerError = triggerError?.ticker === ticker ? triggerError.message : "";
-  const shown = usePageActive();
-  useEffect(() => { const timer = setInterval(() => { if (!document.hidden && shown.current) setRefresh(n => n + 1); }, data?.run || queued ? 10000 : 300000); return () => clearInterval(timer); }, [data?.run, queued, shown]);
+  usePolling(() => setRefresh(n => n + 1), data?.run || queued ? 10000 : 300000);
   const translate = async () => {
     setSubmitting(true); setTriggerError(null);
     if (!requestId.current || requestId.current.ticker !== ticker) requestId.current = { ticker, id: crypto.randomUUID() };
@@ -50,7 +50,7 @@ export function TranslationsPanel({
       requestId.current = null;
       setQueuedTicker(ticker); setRefresh(n => n + 1);
     } catch (error) {
-      if (error instanceof AdminApiError && (error.status === 401 || error.status === 403)) callbacks.current.onUnauthorized();
+      if (isAdminUnauthorized(error)) callbacks.current.onUnauthorized();
       else setTriggerError({ ticker, message: error instanceof Error ? error.message : "翻译任务未能提交" });
     } finally { setSubmitting(false); }
   };

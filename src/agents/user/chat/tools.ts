@@ -15,8 +15,7 @@ import {
   type PortfolioDashboardResponse,
 } from "../portfolio-risk/index.ts";
 import { resolveProviders } from "../../../ai/providers/index.ts";
-import { aiUsageFromMetrics, recordAiUsage } from "../../../ai/runs/usage.ts";
-import { DeepSeekWebProvider } from "../../../ai/web-search/deepseek.ts";
+import { createDeepSeekWebProvider } from "../../../ai/web-search/deepseek.ts";
 import { SEC_DOMAIN } from "../../../foundation/sec-archive/sec-sources.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type {
@@ -41,9 +40,7 @@ import {
 
 export type UserAgentToolContext = {
   env: AnalysisEnv;
-  userId: string;
   userHash: string;
-  email: string;
   hasPortfolioAccess: boolean;
   watchlist: string[];
   operationId: string;
@@ -57,7 +54,6 @@ export type UserAgentToolContext = {
 
 export type UserAgentToolDef = {
   name: string;
-  label: string;
   description: string;
   parameters: Record<string, unknown>;
   execute(args: unknown, signal?: AbortSignal): Promise<string>;
@@ -70,7 +66,7 @@ function toolLabelFor(name: string): string {
     case "read_company_research":
       return "正在查阅站内个股估值与财报…";
     case "read_market_research":
-      return "正在读取宏观、行业与资金面研报…";
+      return "正在读取宏观与行业研报…";
     case "read_macro_monitor":
       return "正在读取实时宏观监控与国债收益率曲线…";
     case "manage_risk_guardrails":
@@ -83,8 +79,6 @@ function toolLabelFor(name: string): string {
       return "正在通过 DeepSeek 实时检索财经资讯…";
     case "web_fetch":
       return "正在读取财经网页正文…";
-    case "run_quant_sandbox":
-      return "正在 Python 沙箱执行定量测算…";
     default:
       return `正在执行 ${name}…`;
   }
@@ -106,6 +100,7 @@ function trimJsonResult(value: unknown, maxChars = 14_000): string {
 
 const getPortfolioArgs = z.object({
   forceRefresh: z.boolean().optional(),
+  positionOffset: z.number().int().min(0).default(0),
   includeOrdersAndTransactions: z.boolean().optional(),
 });
 
@@ -175,7 +170,7 @@ const attachReportArgs = z.object({
   filingKey: z.string().max(160).optional(),
   accessionNumber: z.string().max(40).nullable().optional(),
   form: z.string().max(24).nullable().optional(),
-  researchKind: z.enum(["macro", "industry", "capital_flow"]).optional(),
+  researchKind: z.enum(["macro", "industry"]).optional(),
   reportId: z.string().max(160).optional(),
   focusTab: z.string().max(40).nullable().optional(),
   seriesId: z.string().max(80).nullable().optional(),
@@ -195,11 +190,6 @@ const webFetchArgs = z.object({
   url: z.string().url(),
 });
 
-const quantSandboxArgs = z.object({
-  script: z.string().min(1).max(16_000),
-  timeoutSec: z.number().int().min(5).max(120).optional(),
-});
-
 export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef[] {
   const wrap = (
     name: string,
@@ -208,7 +198,6 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     fn: (args: unknown, signal?: AbortSignal) => Promise<string>,
   ): UserAgentToolDef => ({
     name,
-    label: toolLabelFor(name),
     description,
     parameters,
     async execute(args, signal) {
@@ -234,6 +223,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
         type: "object",
         properties: {
           forceRefresh: { type: "boolean", description: "Force refresh from SnapTrade if needed (default false)." },
+          positionOffset: { type: "integer", minimum: 0, description: "Use nextPositionOffset to read the next page of positions." },
           includeOrdersAndTransactions: { type: "boolean", description: "Include recent orders and transactions." },
         },
         additionalProperties: false,
@@ -297,7 +287,11 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
           ...evaluateRiskGuardrails(dashboard.snapshot, guardrails),
           ...evaluateMacroGuardrails(macroPack, guardrails),
         ];
-        return trimJsonResult({
+        const offset = args.positionOffset;
+        const total = dashboard.snapshot?.positions.length ?? 0;
+        const result = {
+          positionsTotal: total,
+          nextPositionOffset: offset + 12 < total ? offset + 12 : null,
           configured: dashboard.configured,
           retrievedAt: dashboard.retrievedAt,
           baseCurrency: dashboard.baseCurrency,
@@ -322,7 +316,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
                 exposure: dashboard.snapshot.exposure,
                 margin: dashboard.snapshot.margin,
                 stressTests: dashboard.snapshot.stressTests,
-                positions: dashboard.snapshot.positions.slice(0, 35).map((p) => ({
+                positions: dashboard.snapshot.positions.slice(offset, offset + 12).map((p) => ({
                   positionId: p.positionId,
                   brokerageName: p.brokerageName,
                   ticker: p.ticker,
@@ -363,7 +357,13 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
                 transactions: dashboard.transactions.slice(0, 20),
               }
             : {}),
-        });
+        };
+        const page = result.snapshot?.positions;
+        while (page && page.length > 1 && JSON.stringify(result).length > 14_000) {
+          page.pop();
+          result.nextPositionOffset = offset + page.length;
+        }
+        return JSON.stringify(result);
       },
     ),
 
@@ -402,18 +402,18 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
         ]);
 
         const valReport = valuation?.report ?? null;
-        const valLegacy = valReport as (Record<string, unknown> | null);
+        const valReport = valuation?.report ?? null;
         return trimJsonResult({
           ticker,
           valuation: valReport
             ? {
                 availability: valuation?.availability,
                 outdated: valuation?.outdated,
-                asOf: valReport.researchAsOf ?? valReport.generatedAt ?? (valLegacy?.asOf as string | null) ?? null,
-                verdict: valReport.verdict ?? null,
+                asOf: valReport.researchAsOf || valReport.generatedAt,
+                verdict: valReport.verdict,
                 weightedScore: valReport.weightedScore ?? null,
-                priceGuide: valuation?.priceGuide ?? (valLegacy?.priceGuide as unknown) ?? null,
-                summary: valReport.sections?.summary ?? (valLegacy?.summary as string | null) ?? (valLegacy?.headline as string | null) ?? null,
+                priceGuide: valuation?.priceGuide ?? null,
+                summary: valReport.sections?.summary ?? valReport.sections?.thesis ?? null,
                 thesis: valReport.sections?.thesis ?? null,
                 discountRate: valReport.model?.discountRate
                   ? {
@@ -429,7 +429,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
                       bull: { perShare: valReport.model.scenarios.bull.result.perShare, probability: valReport.model.scenarios.bull.probability },
                       range: valReport.model.range ?? null,
                     }
-                  : (valLegacy?.scenarios as unknown) ?? null,
+                  : null,
                 macroAnchors: valReport.model?.macroAnchors ?? null,
                 macroStressTests: valReport.model?.macroStressTests ?? null,
                 sanityGates: (valReport.model?.gates ?? []).filter((g) => g.status !== "pass"),
@@ -443,22 +443,20 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
                 reportDate: f.reportDate,
                 fiscalPeriod: f.fiscalPeriod ?? null,
                 analysisStatus: f.analysisStatus,
-                headline:
-                  (f.analysis as { headline?: string } | null)?.headline ??
-                  (f.summary as { headline?: string } | null)?.headline ??
-                  f.description,
-                summary:
-                  (f.analysis as { summary?: string } | null)?.summary ??
-                  (f.summary as { summary?: string; overview?: string } | null)?.summary ??
-                  (f.summary as { overview?: string } | null)?.overview ??
-                  null,
-                hasReport: f.analysisStatus === "complete",
+                headline: f.summary?.headline ?? f.description,
+                summary: f.summary?.analystView || null,
+                hasReport: f.analysisStatus === "complete" || Boolean(f.summary?.report),
               }))
             : [],
           business: business?.explainer
             ? {
-                summary: (business.explainer as Record<string, unknown>).summary ?? null,
-                headline: (business.explainer as Record<string, unknown>).headline ?? null,
+                companyName: business.explainer.companyName,
+                generatedAt: business.explainer.generatedAt,
+                businesses: business.explainer.businesses.slice(0, 8).map((b) => ({
+                  name: b.name,
+                  summary: b.summary?.text ?? null,
+                  products: b.products.slice(0, 6),
+                })),
               }
             : null,
           events: events?.events
@@ -835,7 +833,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
           filingKey: { type: "string" },
           accessionNumber: { type: ["string", "null"] },
           form: { type: ["string", "null"] },
-          researchKind: { type: "string", enum: ["macro", "industry", "capital_flow"] },
+          researchKind: { type: "string", enum: ["macro", "industry"] },
           reportId: { type: "string" },
           focusTab: { type: ["string", "null"] },
           seriesId: { type: ["string", "null"] },
@@ -913,26 +911,11 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
         const args = webSearchArgs.parse(rawArgs);
         const apiKey = deepseekApiKeyOf(ctx.env);
         if (!apiKey) return JSON.stringify({ error: "DeepSeek official API key is not configured for web search." });
-        const provider = new DeepSeekWebProvider({
-          apiKey,
-          signal,
-          record: (call) =>
-            recordAiUsage(
-              ctx.env,
-              aiUsageFromMetrics(
-                { stage: call.stage, model: "search-fetch-api", ...(call.error ? { error: call.error } : {}) },
-                {
-                  at: new Date(Date.now() - call.durationMs).toISOString(),
-                  durationMs: call.durationMs,
-                  provider: "deepseek",
-                  kind: "user-chat",
-                  searchCalls: call.searchCalls,
-                  userHash: ctx.userHash,
-                  conversationId: ctx.operationId,
-                },
-              ),
-            ),
-        });
+        const provider = createDeepSeekWebProvider(ctx.env, apiKey, {
+          kind: "user-chat",
+          userHash: ctx.userHash,
+          conversationId: ctx.operationId,
+        }, signal);
         const data = await provider.search({
           query: args.query,
           maxResults: args.maxResults ?? 6,
@@ -965,48 +948,13 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
         const args = webFetchArgs.parse(rawArgs);
         const apiKey = deepseekApiKeyOf(ctx.env);
         if (!apiKey) return JSON.stringify({ error: "DeepSeek official API key is not configured for web fetch." });
-        const provider = new DeepSeekWebProvider({
-          apiKey,
-          signal,
-          record: (call) =>
-            recordAiUsage(
-              ctx.env,
-              aiUsageFromMetrics(
-                { stage: call.stage, model: "search-fetch-api", ...(call.error ? { error: call.error } : {}) },
-                {
-                  at: new Date(Date.now() - call.durationMs).toISOString(),
-                  durationMs: call.durationMs,
-                  provider: "deepseek",
-                  kind: "user-chat",
-                  searchCalls: 0,
-                  userHash: ctx.userHash,
-                  conversationId: ctx.operationId,
-                },
-              ),
-            ),
-        });
+        const provider = createDeepSeekWebProvider(ctx.env, apiKey, {
+          kind: "user-chat",
+          userHash: ctx.userHash,
+          conversationId: ctx.operationId,
+        }, signal);
         const data = await provider.fetchContent({ url: args.url });
         return trimJsonResult({ url: data.url, text: data.text.slice(0, 12_000) });
-      },
-    ),
-
-    wrap(
-      "run_quant_sandbox",
-      "Run a Python 3.12 quantitative analysis script inside the isolated SpontraSandbox container (on-demand) for complex portfolio math, option payoff curves, VaR/Monte Carlo, or custom sensitivity models. Inputs are pre-mounted at /workspace/in/portfolio.json and /workspace/in/guardrails.json.",
-      {
-        type: "object",
-        properties: {
-          script: { type: "string", description: "Self-contained Python 3 script to execute." },
-          timeoutSec: { type: "number", minimum: 5, maximum: 120 },
-        },
-        required: ["script"],
-        additionalProperties: false,
-      },
-      async (rawArgs) => {
-        quantSandboxArgs.parse(rawArgs);
-        return JSON.stringify({
-          error: "SpontraSandbox container binding has been retired; use built-in analytical tools or simulate_position_change.",
-        });
       },
     ),
   ];

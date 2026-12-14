@@ -26,7 +26,7 @@ function resolveJudgeTarget(
   const model = modelFor(env, tool);
   const providerId = effectiveProviderFor(env, tool);
   const target = resolveModelTarget(env, model, { providerId });
-  const requested = tool ? reasoningFor(env, tool) : (callEffort ?? "medium");
+  const requested = callEffort ?? reasoningFor(env, tool);
   const clamped = target.supportedEfforts.length
     ? (clampEffortToSupported(requested, target.supportedEfforts) ?? target.defaultEffort ?? reasoningEffort(target.modelId, requested))
     : null;

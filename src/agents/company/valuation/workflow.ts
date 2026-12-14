@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { AiRunStore, quietly } from "../../../ai/runs/store.ts";
 import { runPiSession } from "../../../ai/pi/runs.ts";
 import { packState } from "../../../ai/pi/state.ts";
@@ -20,10 +19,8 @@ import {
   type RedTeamReview,
   type ValuationAttempt,
   type ValuationDimension,
-  type ValuationDimensionKey,
   type ValuationEvidence,
   type ValuationGap,
-  type ValuationModelResult,
   type ValuationPublication,
 } from "./contract.ts";
 import { buildValuationInput, type ValuationInput } from "./input.ts";
@@ -146,8 +143,10 @@ function singleAgentOpening(state: ValuationState, prior: CalcRequest | null): s
       ? `Reference close: ${state.quote.price} ${state.quote.currency} on ${state.quote.priceDate}${state.quote.usable ? "" : ` (unusable: ${state.quote.limitations.join("; ")})`}.`
       : "No reference quote.",
     `Pre-registered evidence IDs in /workspace/in/evidence.json: ${[...state.evidence.keys()].join(", ") || "none"}`,
-    state.riskFree
-      ? `Risk-free: ${pct(state.riskFree.value)} [${state.marketEvidenceIds?.riskFree ?? "n/a"}]; Beta: raw ${rawBeta!.toFixed(2)} / Blume ${blumeBeta!.toFixed(2)} [${state.marketEvidenceIds?.beta ?? "n/a"}]`
+    state.riskFree || state.beta
+      ? `Risk-free: ${state.riskFree ? pct(state.riskFree.value) : "n/a"} [${state.marketEvidenceIds?.riskFree ?? "n/a"}]; Beta: ${
+          rawBeta != null && blumeBeta != null ? `raw ${rawBeta.toFixed(2)} / Blume ${blumeBeta.toFixed(2)}` : "n/a"
+        } [${state.marketEvidenceIds?.beta ?? "n/a"}]`
       : "Market benchmark evidence summarized in /workspace/in/market.json.",
     `Key facts:\n${input.facts.slice(0, 18).map(factLine).join("\n")}`,
     rpoTimingText(input),

@@ -7,7 +7,7 @@ import type { AnalysisEnv } from "../../operations.ts";
 
 import { cleanSecAccession } from "../../agents/company/earnings/sec/sec.ts";
 import { financialPublicationMetadata, readCompletePublicationForTicker } from "../../foundation/financials/data/publication.ts";
-import { getFinancialStatements, getFilingDisclosureAuditPage, listFilingDisclosureAudits } from "../../foundation/financials/data/disclosure-audit.ts";
+import { getFinancialStatements, listFilingDisclosureAudits } from "../../foundation/financials/data/disclosure-audit.ts";
 import { authenticateAdmin } from "./auth.ts";
 import { FinancialMaintenanceStore, taskView } from "./financial-maintenance-store.ts";
 import { emit } from "../../pipeline/outbox.ts";
@@ -116,14 +116,13 @@ export async function handleFinancialAdminRequest(request: Request, env: Analysi
   const path = new URL(request.url).pathname, store = new FinancialMaintenanceStore(env.DB);
   try {
     if (path === "/admin/financials/companies") return request.method === "GET" ? json(await listFinancialCompanies(env)) : json({ error: "Method not allowed" }, 405);
-    const taskMatch = /^\/admin\/financials\/tasks\/([^/]+)(?:\/(cancel))?$/.exec(path);
-    if (taskMatch) {
-      if (!UUID.test(taskMatch[1]!)) return json({ error: "任务标识无效。" }, 400);
-      if (request.method !== (taskMatch[2] ? "POST" : "GET")) return json({ error: "Method not allowed" }, 405);
-      const row = await store.get(taskMatch[1]!);
+    const taskCancelMatch = /^\/admin\/financials\/tasks\/([^/]+)\/cancel$/.exec(path);
+    if (taskCancelMatch) {
+      if (!UUID.test(taskCancelMatch[1]!)) return json({ error: "任务标识无效。" }, 400);
+      if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+      const row = await store.get(taskCancelMatch[1]!);
       if (!row) return json({ error: "任务不存在。" }, 404);
-      if (taskMatch[2] && ["analysis_dispatch","analysis_wait"].includes(row.stage) && ["running","queued"].includes(row.status)) return json({ error: "分析工作流正在提交或已提交，当前只能停止等待，不能取消已提交的分析。", task: taskView(row) }, 409);
-      if (!taskMatch[2]) return json({ task: taskView(row) });
+      if (["analysis_dispatch","analysis_wait"].includes(row.stage) && ["running","queued"].includes(row.status)) return json({ error: "分析工作流正在提交或已提交，当前只能停止等待，不能取消已提交的分析。", task: taskView(row) }, 409);
       const cancelled = (await store.cancel(row.task_id, new Date(now)))!;
       // The maintenance task applies a cancellation at its next step; wake it now.
       await emit(env, [{ type: "maintenance.requested", ticker: row.ticker }]);
@@ -135,19 +134,6 @@ export async function handleFinancialAdminRequest(request: Request, env: Analysi
       const ticker=normalizeTicker(statementsMatch[1]!);if(!ticker)return json({error:"公司代码无效。"},400);
       const result=await getFinancialStatements({DB:env.DB,SEC_FILINGS:env.SEC_FILINGS},ticker,statementsMatch[2]!);
       return result?json(result):json({error:"原始披露档案不存在。"},404);
-    }
-    const documentMatch = /^\/admin\/financials\/companies\/([^/]+)\/documents\/([a-f0-9]{64})$/.exec(path);
-    if (documentMatch) {
-      if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-      const ticker = normalizeTicker(documentMatch[1]!);
-      if (!ticker) return json({ error: "公司代码无效。" }, 400);
-      const query = new URL(request.url).searchParams;
-      try {
-        const page = await getFilingDisclosureAuditPage({ DB: env.DB, SEC_FILINGS: env.SEC_FILINGS }, ticker, documentMatch[2]!, {
-          offset: query.has("offset") ? Number(query.get("offset")) : 0, limit: query.has("limit") ? Number(query.get("limit")) : 100,
-          concept: query.get("concept") ?? undefined, periodEnd: query.get("periodEnd") ?? undefined });
-        return page ? json(page) : json({ error: "原始披露档案不存在。" }, 404);
-      } catch (error) { if (String(error).includes("INVALID_AUDIT_QUERY")) return json({ error: "筛选条件无效。" }, 400); throw error; }
     }
     const match = /^\/admin\/financials\/companies\/([^/]+)(?:\/(actions))?$/.exec(path);
     if (!match) return json({ error: "Not found" }, 404);

@@ -68,10 +68,15 @@ export function createTaskWorkspace(options: {
               read: callHost("web", "read"),
             },
             "codemode:spontra": {
+              facts: callHost("spontra", "facts"),
               verify: callHost("spontra", "verify"),
+              previewStage: callHost("spontra", "previewStage"),
               preview: callHost("spontra", "preview"),
             },
             "codemode:valuation": {
+              readFilingPassage: callHost("valuation", "readFilingPassage"),
+              readTranscript: callHost("valuation", "readTranscript"),
+              readBusinessGuide: callHost("valuation", "readBusinessGuide"),
               calculate: callHost("valuation", "calculate"),
             },
           },

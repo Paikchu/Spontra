@@ -15,13 +15,11 @@ export {
 } from "./types.ts";
 export { runStaticArtifactAudit } from "./static-check.ts";
 export {
-  buildInlinePreviewDocument,
   buildMeasureScript,
   computeInlineBlockClips,
   probeInlineArtifact,
   probeRenderedArtifact,
   qaErrorMessage,
-  type InlinePreviewDoc,
   type ProbePass,
   type ProbeResult,
 } from "./browser-probe.ts";

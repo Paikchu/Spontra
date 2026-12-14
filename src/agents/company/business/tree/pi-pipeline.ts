@@ -304,6 +304,9 @@ export async function verifyTreeDeliverables(
         errors.push(`Node "${node.id}": revenue cites unknown sourceId`);
       }
     }
+    if (node.flowNodeId && !spec.business.children.some(child => child.flowNodeId === node.flowNodeId && child.name === node.name)) {
+      errors.push("Unknown disclosed segment or changed name: "+node.flowNodeId);
+    }
     if (!node.flowNodeId) {
       if (!node.anchor) {
         errors.push(`Node "${node.id}" (${node.name}) requires a verbatim anchor`);
@@ -385,6 +388,7 @@ export async function treePiLoader(spec: TreeSpec, env: AnalysisEnv): Promise<Pi
 
   return {
     kind: "tree",
+    hostState: { web: webState },
     phase: `tree-b${spec.index + 1}`,
     label: `${spec.ticker} · ${spec.business.name} Tree`,
     providerId: effectiveProviderFor(env, "tree"),
@@ -413,7 +417,7 @@ export async function treePiLoader(spec: TreeSpec, env: AnalysisEnv): Promise<Pi
         webState,
       ),
       spontra: {
-        verify: async () => verifyTreeDeliverables(workspace, spec),
+        verify: async () => { const {ok,errors} = await verifyTreeDeliverables(workspace,spec); return {ok,errors}; },
       },
     }),
     validateBeforeFinish: async (workspace) => {

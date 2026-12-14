@@ -151,6 +151,7 @@ export type FilingSpec = {
   expectations?: FilingExpectations;
   operatorCompletion?: FilingOperatorAuthor;
   shadow?: boolean;
+  isolatedEvaluation?: boolean;
   shadowModel?: string;
   shadowEffort?: AiEffort;
   publicResearch?: FrozenCompanyResearch;

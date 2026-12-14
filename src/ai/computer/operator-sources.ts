@@ -68,7 +68,14 @@ export async function appendOperatorSources(
     if (typeof entry.content === "string") {
       await writeWorkspaceFile(fs, entry.path, entry.content);
     }
-    const { content: _drop, ...meta } = entry;
+    const meta: OperatorSourceRecord = {
+      ref: entry.ref,
+      kind: entry.kind,
+      title: entry.title,
+      url: entry.url ?? null,
+      path: entry.path,
+      addedAt: entry.addedAt,
+    };
     byRef.set(meta.ref, meta);
   }
   const merged = [...byRef.values()];

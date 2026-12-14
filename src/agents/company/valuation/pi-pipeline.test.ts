@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createInMemoryWorkspace, mountWorkspaceFiles } from "../../../ai/computer/index.ts";
+import type { PiRuns } from "../../../ai/pi/runs.ts";
+import type { PiRuntimeOutcome } from "../../../ai/pi/runtime.ts";
+import { packState, unpackState } from "../../../ai/pi/state.ts";
+import type { WorkflowStepLike } from "../../../lib/workflow-core.ts";
+import type { AnalysisEnv } from "../../../operations.ts";
 import { VALUATION_DIMENSIONS } from "./contract.ts";
 import { verifyValuationDeliverables } from "./pi-pipeline.ts";
 import type { ValuationState } from "./state.ts";
+import { researchValuation } from "./workflow.ts";
 
 function sampleValuationState(): ValuationState {
   const secId = "e1111111111";
@@ -218,4 +224,82 @@ test("verifyValuationDeliverables rejects unknown evidence citations", async () 
   const bad = await verifyValuationDeliverables(ws, base);
   assert.equal(bad.ok, false);
   assert.ok(bad.errors.some((e) => e.includes("e9999999999")));
+});
+
+test("verifyValuationDeliverables ignores untrusted model workspace evidence on cold start", async () => {
+  const ws = createInMemoryWorkspace();
+  const full = sampleValuationState();
+  const persistedEvidence = [...full.evidence.values()];
+  await seedValidValuationOut(ws, "e1111111111");
+  await mountWorkspaceFiles(ws.fs, [
+    { path: "/workspace/review/registered-evidence.json", content: JSON.stringify(persistedEvidence) },
+  ]);
+
+  // Simulate cold DO reload where baseState.evidence only has pre-registered non-SEC items.
+  const coldBase: ValuationState = { ...full, evidence: new Map() };
+  const res = await verifyValuationDeliverables(ws, coldBase);
+  assert.equal(res.ok, false);
+  await ws.fs.writeFile("/workspace/out/new-evidence.json", JSON.stringify([{...persistedEvidence[0],publishedAt:"2030-10-30"}]));
+  assert.equal((await verifyValuationDeliverables(ws,full)).ok,false);
+});
+
+test("researchValuation preserves Map fields (evidence, dimensions) across PiRuntime outcome persistence", async () => {
+  const ws = createInMemoryWorkspace();
+  const base = sampleValuationState();
+  await seedValidValuationOut(ws, "e1111111111");
+  const verified = await verifyValuationDeliverables(ws, base);
+  assert.equal(verified.ok, true, verified.errors.join("; "));
+  assert.ok(verified.state);
+
+  // Mirror PiRuntime SQLite persistence (packState on write, unpackState on poll).
+  const storedOutcome = packState({
+    output: verified.state,
+    reason: "finished" as const,
+    turns: 4,
+    asked: null,
+    capped: false,
+    turnTraces: [],
+    spent: 10_000,
+    state: verified.state,
+  });
+
+  const pi: PiRuns = {
+    start: async (_kind, _spec, _opening, options) => ({ operationId: options.operationId, session: "sess-1" }),
+    poll: async <O>() => unpackState<PiRuntimeOutcome<O>>(storedOutcome),
+  };
+
+  // Mirror durable-runs engine JSON journaling on step.do / step.waitFor.
+  const step: WorkflowStepLike = {
+    do: async (_name, callback) => JSON.parse(JSON.stringify(await callback())),
+    waitFor: async (_name, check) => {
+      const value = await check();
+      assert.notEqual(value, null);
+      return JSON.parse(JSON.stringify(value));
+    },
+  };
+
+  const env = { PI: pi } as unknown as AnalysisEnv;
+  const researched = await researchValuation({
+    input: base.input,
+    market: {
+      quote: base.quote,
+      riskFree: base.riskFree,
+      beta: base.beta,
+      macroPack: base.macroPack,
+      equityRiskPremium: base.equityRiskPremium,
+      peerMultiples: base.peerMultiples,
+      multipleHistory: base.multipleHistory,
+    },
+    now: base.now,
+    step,
+    env,
+    mode: { kind: "live", generation: 1 },
+    runId: "valuation-ACME-test",
+  });
+
+  assert.ok(researched);
+  assert.equal(researched.publication.dimensions.length, VALUATION_DIMENSIONS.length);
+  assert.equal(researched.publication.dimensions.find((d) => d.key === "businessQuality")?.score, 7.5);
+  assert.ok(researched.evidence.some((e) => e.evidenceId === "e1111111111"));
+  assert.ok(researched.registeredEvidence.some((e) => e.evidenceId === "e1111111111"));
 });

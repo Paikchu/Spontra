@@ -5,13 +5,11 @@
   "build": { "command": "npm run prepare:assets" },
   "compatibility_date": "2026-08-26",
   "compatibility_flags": ["nodejs_compat"],
-  "rules": [{ "type": "Text", "globs": ["../../src/**/*.css", "**/axe.min.js", "**/pdfjs-source.txt"], "fallthrough": true }],
+  "rules": [{ "type": "Text", "globs": ["../../src/**/*.css", "**/pdfjs-source.txt"], "fallthrough": true }],
   "limits": { "cpu_ms": 300000 },
   "vars": {
     "SEC_USER_AGENT": "Spontra SEC acceptance max.zhangyuchen@gmail.com",
     "SEC_AI_ENABLED": "true",
-    "SEC_AI_TICKERS": "CRWV,ORCL",
-    "SEC_DATA_TICKERS": "CRWV,ORCL",
     "SEC_ANALYSIS_MODEL": "deepseek-flash",
     "SEC_REASONING_MODEL": "deepseek-flash",
     "SPONTRA_PUBLIC_ORIGIN": "http://127.0.0.1:8799"

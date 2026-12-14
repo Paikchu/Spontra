@@ -1,15 +1,9 @@
 import { diagnoseLivePortfolio, readPortfolioDashboard } from "../../agents/user/portfolio-risk/index.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { authenticateAdmin } from "./auth.ts";
+import { json } from "./http.ts";
 
-const NO_STORE_HEADERS = {
-  "cache-control": "private, no-store",
-  "x-content-type-options": "nosniff",
-};
-
-function privateJson(value: unknown, status = 200): Response {
-  return Response.json(value, { status, headers: NO_STORE_HEADERS });
-}
+const privateJson = (value: unknown, status = 200) => json(value, status, { "x-content-type-options": "nosniff" });
 
 /** Read-only SnapTrade Personal portfolio dashboard + AI diagnosis endpoint for Web Admin. */
 export async function handlePortfolioAdminRequest(

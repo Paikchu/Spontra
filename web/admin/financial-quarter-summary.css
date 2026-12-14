@@ -2,7 +2,6 @@
 .fqs-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
 .fqs-controls > label { display: flex; flex-direction: column; gap: 6px; flex: 1 1 200px; min-width: 0; max-width: 340px; }
 .fqs-controls label > span { font-size: 11px; color: var(--ink-muted); }
-.fqs-controls select { width: 100%; min-width: 0; height: 38px; padding: 0 30px 0 10px; border: 1px solid var(--line-strong); border-radius: var(--sp-radius-sm); background: var(--surface); color: var(--ink-soft); font: inherit; font-size: 12px; text-overflow: ellipsis; }
 .fqs-controls .fqs-unit-control { flex: 0 1 148px; margin-left: auto; }
 .fqs-filters { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-top: 20px; padding-bottom: 14px; }
 .fqs-groups { display: flex; gap: 16px; }
@@ -10,7 +9,7 @@
 .fqs-groups button[aria-pressed="true"] { background: transparent; color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px var(--brand); }
 .fqs-search { display: flex; align-items: center; gap: 8px; height: 36px; width: 220px; max-width: 100%; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--sp-radius-sm); color: var(--ink-muted); background: var(--surface); }
 .fqs-search input { width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; outline: none; color: var(--ink); font-size: 12px; }
-.fqs-summary select:focus-visible, .fqs-summary button:focus-visible, .fqs-search:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
+.fqs-summary button:focus-visible, .fqs-search:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
 .fqs-search input:focus-visible { outline: none; }
 .fqs-table-meta { margin: 0 0 9px; text-align: right; color: var(--ink-muted); font-size: 12px; }
 .fqs-empty { margin: 0; padding: 26px 16px; color: var(--ink-muted); font-size: 12px; text-align: center; line-height: 1.8; }
@@ -19,7 +18,6 @@
   .fqs-controls { gap: 10px; }
   .fqs-controls > label { flex: 1 1 140px; max-width: none; }
   .fqs-controls .fqs-unit-control { flex: 1 1 100%; margin-left: 0; }
-  .fqs-controls .fqs-unit-control select { max-width: 170px; }
   .fqs-filters { margin-top: 16px; }
   .fqs-search { width: 100%; }
 }

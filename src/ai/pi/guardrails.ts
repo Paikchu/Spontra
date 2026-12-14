@@ -149,21 +149,8 @@ export function evaluateBeforeTool(
   call: { name: string; arguments: unknown },
   config: GuardrailConfig = DEFAULT_GUARDRAIL_CONFIG,
 ): { block?: string } {
-  if (MUTATING_TOOLS.has(call.name)) {
-    state.mutatedSinceCheck = true;
-    state.recentCalls = [];
-    return {};
-  }
-
+  if (MUTATING_TOOLS.has(call.name)) return {};
   const fp = canonicalToolFingerprint(call.name, call.arguments);
-
-  if (READ_TOOLS.has(call.name) && !state.readPaths.includes(fp)) {
-    state.readPaths.push(fp);
-    if (state.readPaths.length > MAX_TRACKED_READS) {
-      state.readPaths = state.readPaths.slice(-MAX_TRACKED_READS);
-    }
-    state.newInfoSinceCheck = true;
-  }
 
   const priorCount = state.recentCalls.filter((entry) => entry.fp === fp).length;
   if (priorCount >= config.maxIdenticalCalls) {
@@ -189,6 +176,18 @@ export function evaluateAfterTool(
 ): { appendWarning?: string; tripCircuit?: boolean } {
   if (!isToolResultFailure(call.name, result)) {
     state.consecutiveErrors = 0;
+    if (MUTATING_TOOLS.has(call.name)) {
+      state.recentCalls = [];
+    } else if (READ_TOOLS.has(call.name) || call.name === "exec") {
+      const text = result.output?.map(p => p.text ?? "").join("").trim();
+      if (text) {
+        const digest = fnv1aHex(text);
+        if (!state.readPaths.includes(digest)) {
+          state.readPaths = [...state.readPaths.slice(1 - MAX_TRACKED_READS),digest];
+          state.newInfoSinceCheck = true;
+        }
+      }
+    }
     return {};
   }
 

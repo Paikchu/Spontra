@@ -17,6 +17,7 @@ import type { ReportAdminRunItem, ReportAdminRunsResponse } from "@/src/api/admi
 import { ArtifactDocumentFrame } from "@/web/preview/ArtifactFrame";
 import { adminApi, AdminApiError } from "./admin-api";
 import { AdminPageLoading } from "./admin-loading";
+import { syncUrlSearchParams, usePopState } from "./admin-utils";
 import { ArticleTracePanel } from "./article-trace";
 import { FilingRunControlDialog } from "./filing-run-control-dialog";
 import { ModelVendorIcon, resolveModelVendor } from "./model-vendor";
@@ -87,27 +88,15 @@ function readStreamRouteFromUrl(): StreamRouteState {
 }
 
 function syncStreamRouteUrl(next: StreamRouteState, push = true) {
-  try {
-    const url = new URL(window.location.href);
-    const setOrDel = (key: string, val: string | null) => {
-      if (val) url.searchParams.set(key, val);
-      else url.searchParams.delete(key);
-    };
-    setOrDel("filing", next.filingId);
-    setOrDel("av", next.av != null && next.ah ? String(next.av) : null);
-    setOrDel("ah", next.av != null && next.ah ? next.ah : null);
-    setOrDel("bv", next.filingId ? next.bv : null);
-    setOrDel("panel", next.filingId ? next.panel : null);
-    url.searchParams.delete("bm");
-    setOrDel("benchmark", next.autoBenchmark && !next.filingId ? "1" : null);
-    const target = `${url.pathname}${url.search}${url.hash}`;
-    if (target !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
-      if (push) window.history.pushState(null, "", target);
-      else window.history.replaceState(null, "", target);
-    }
-  } catch {
-    /* ignore history errors */
-  }
+  syncUrlSearchParams({
+    filing: next.filingId,
+    av: next.av != null && next.ah ? String(next.av) : null,
+    ah: next.av != null && next.ah ? next.ah : null,
+    bv: next.filingId ? next.bv : null,
+    panel: next.filingId ? next.panel : null,
+    bm: null,
+    benchmark: next.autoBenchmark && !next.filingId ? "1" : null,
+  }, push);
 }
 
 type Feed = { status?: string; filings?: { filings: PublicFilingDigest[] } };
@@ -342,11 +331,7 @@ export function AppStream({
   const [actionStatus, setActionStatus] = useState<{ accession: string; text: string } | null>(null);
   const [freshSubmitting, setFreshSubmitting] = useState(false);
 
-  useEffect(() => {
-    const onPopState = () => setRouteState(readStreamRouteFromUrl());
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, []);
+  usePopState(() => setRouteState(readStreamRouteFromUrl()));
 
   const allEntries = useMemo(
     () => stories(filings?.data?.filings?.filings ?? [], events?.data?.events?.events ?? [], ticker),
@@ -357,7 +342,7 @@ export function AppStream({
     [allEntries, mode],
   );
 
-  const shouldLoadBenchmark = Boolean(routeState.filingId || routeState.autoBenchmark);
+  const shouldLoadBenchmark = import.meta.env.DEV && Boolean(routeState.filingId || routeState.autoBenchmark);
   useEffect(() => {
     if (!shouldLoadBenchmark || benchmarkDataset) return;
     let mounted = true;
@@ -901,7 +886,6 @@ export function AppStream({
         traceContent={
           detail ? (
             <ArticleTracePanel
-              embedded
               kind="filing-report"
               ticker={ticker}
               articleKey={traceArticleKey}
@@ -1122,17 +1106,4 @@ export function AppStream({
       />
     )}
   </div>;
-}
-
-export function AppEvents({ ticker, onOpenStream }: { ticker: string; onOpenStream?: () => void }) {
-  return (
-    <section className="flex flex-col items-start gap-3" data-ticker={ticker} aria-label="事件流">
-      <p className={muted}>暂无外部事件</p>
-      {onOpenStream && (
-        <Button type="button" size="sm" variant="outline" onClick={onOpenStream}>
-          前往动态
-        </Button>
-      )}
-    </section>
-  );
 }

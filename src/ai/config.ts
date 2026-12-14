@@ -213,12 +213,11 @@ type Row = { tool: string; provider_id?: string | null; model: string | null; ef
  */
 export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Database }>(env: T): Promise<T> {
   if (!env.DB) return env;
-  const [endpoints, providers, rowsNext] = await Promise.all([
+  const [endpoints, providers, rows] = await Promise.all([
     listEndpoints(env.DB),
     listStoredProviders(env.DB),
     env.DB.prepare("SELECT tool, provider_id, model, effort FROM ai_tool_settings").bind().all<Row>().catch(() => null),
   ]);
-  const rows = rowsNext ?? await env.DB.prepare("SELECT tool, model, effort FROM ai_tool_settings").bind().all<Row>().catch(() => null);
   const withProviders = {
     ...env,
     AI_ENDPOINTS: JSON.stringify(endpoints),

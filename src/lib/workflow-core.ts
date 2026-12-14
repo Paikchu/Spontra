@@ -2,7 +2,6 @@ import type { StepContext } from "../ai/durable-runs/engine.ts";
 import { SEC_ANALYSIS_SCHEMA_VERSION } from "../agents/company/earnings/sec/analysis.ts";
 import type { SecFiling } from "../agents/company/earnings/sec/sec.ts";
 import { SEC_SUMMARY_VERSION } from "../agents/company/earnings/sec/sec.ts";
-import type { SecWorkflowParams } from "../core.ts";
 
 /**
  * Job lookup version. Event filings additionally key on the summary version, while periodic filings keep the
@@ -22,29 +21,10 @@ export type WorkflowStepLike = {
   waitFor?<T>(name: string, check: () => Promise<T | null>, recheck: number): Promise<T>;
 };
 
-export type WorkflowJobUpdate = {
-  jobId: string;
-  ticker: string;
-  accessionNumber: string;
-  analysisVersion: string;
-  status: "queued" | "running" | "complete" | "failed";
-  currentStage: string;
-  attempt: number;
-  errorCode?: string;
-  errorDetail?: string;
-  requestedBy: SecWorkflowParams["requestedBy"];
-  workflowInstanceId: string;
-  updatedAt: string;
-  completedAt?: string;
-};
-
 export type AnalysisOperations = {
   loadFiling?(ticker: string, accessionNumber: string): Promise<SecFiling | null>;
   discover(ticker: string): Promise<{ feed: unknown; filings: SecFiling[] }>;
   publishFeed(feed: unknown): Promise<void>;
-  updateJob(job: WorkflowJobUpdate): Promise<void>;
-  /** Moves a running job's `current_stage` to the step it is entering. */
-  markJobStage?(jobId: string, stage: string): Promise<void>;
 };
 
 /** The company's latest periodic report and its most recent current reports. */

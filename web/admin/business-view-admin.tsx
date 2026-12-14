@@ -22,7 +22,6 @@ const TranslationsPanel = lazy(() => import("./translations").then(m => ({ defau
 const AppStream = lazy(() => import("./stream-stage").then(m => ({ default: m.AppStream })));
 const AppStatements = lazy(() => import("./statements-stage").then(m => ({ default: m.AppStatements })));
 const AppBusiness = lazy(() => import("./business-stage").then(m => ({ default: m.AppBusiness })));
-const AppEvents = lazy(() => import("./stream-stage").then(m => ({ default: m.AppEvents })));
 const FinancialMaintenance = lazy(() => import("./financial-maintenance").then(m => ({ default: m.FinancialMaintenance })));
 const CompanyReports = lazy(() => import("./company-reports").then(m => ({ default: m.CompanyReports })));
 const BusinessSegments = lazy(() => import("./business-segments").then(m => ({ default: m.BusinessSegments })));
@@ -37,7 +36,7 @@ export type Section =
   | "valuation"
   | "stream"
   | "business"
-  | "events"
+  | "business-map"
   | "company"
   | "l1"
   | "directory"
@@ -50,8 +49,8 @@ const PAGES: Record<Section, Page> = {
   portfolio: { path: "/admin/portfolio", title: "持仓风控", global: true },
   valuation: { path: "/admin/valuation", title: "估值" },
   stream: { path: "/admin/stream", title: "动态" },
-  business: { path: "/admin/business", title: "业务地图" },
-  events: { path: "/admin/events", title: "事件流" },
+  business: { path: "/admin/business", title: "公司业务" },
+  "business-map": { path: "/admin/business-segments", title: "业务地图" },
   company: { path: "/admin/company", title: "公司设置" },
   l1: { path: "/admin/l1", title: "原始文件" },
   directory: { path: "/admin/directory", title: "数据与生成", global: true },
@@ -62,8 +61,7 @@ export const THEME_KEY = "businessview-admin-theme";
 const SIDEBAR_KEY = "businessview-admin-sidebar";
 const RECENT_TICKERS_KEY = "businessview-admin-recent-tickers";
 const legacy: Record<string, Section> = {
-  "/admin/capital-flow": "macro",
-  "/admin/business-map": "company",
+  "/admin/business-map": "business-map",
   "/admin/whitelist": "directory",
   "/admin/companies": "company",
   "/admin/library": "l1",
@@ -72,6 +70,7 @@ const legacy: Record<string, Section> = {
   "/admin/findings": "valuation",
   "/admin/financials": "stream",
   "/admin/benchmark": "stream",
+  "/admin/events": "stream",
 };
 
 function loadRecentTickers(): string[] {
@@ -99,7 +98,7 @@ function fromLocation() {
   const ticker = addressTicker(search);
   const match = (Object.keys(PAGES) as Section[]).find(key => PAGES[key].path === path);
   const section: Section = match ?? (path === "/admin/ai"
-    ? new URLSearchParams(search).get("kind") === "valuation" ? "valuation" : "business"
+    ? new URLSearchParams(search).get("kind") === "valuation" ? "valuation" : "business-map"
     : legacy[path] ?? (ticker ? "valuation" : "macro"));
   let normalizedSearch = search;
   if (path === "/admin/financials") {
@@ -123,7 +122,7 @@ export function BusinessViewAdmin() {
     try { return localStorage.getItem(SIDEBAR_KEY) !== "collapsed"; } catch { return true; }
   });
   const { section, ticker, search } = address, page = PAGES[section];
-  const { inbox, read } = useInbox(true);
+  const { inbox, read } = useInbox();
   const macroStageFeed = usePublicFeedCache<MacroStageResponse>("/api/business/v1/macro/stage?lang=zh-CN", stageRefresh);
   const liveMacroStage = macroStageFeed?.data ?? null;
   useEffect(() => {
@@ -204,8 +203,8 @@ export function BusinessViewAdmin() {
       >
         <AdminDisclosure label="财报发布管理"><CompanyReports ticker={ticker} {...auth} onMutated={bumpStage}/></AdminDisclosure>
       </AppStream>
-      : section === "business" ? <AppBusiness ticker={ticker} refreshKey={stageRefresh} onUnauthorized={onUnauthorized}><BusinessSegments {...auth} onMutated={bumpStage} companyTicker={ticker}/></AppBusiness>
-      : section === "events" ? <AppEvents ticker={ticker} onOpenStream={() => go("stream")}/>
+      : section === "business" ? <AppBusiness ticker={ticker} refreshKey={stageRefresh} onUnauthorized={onUnauthorized}/>
+      : section === "business-map" ? <BusinessSegments {...auth} onMutated={bumpStage} companyTicker={ticker}/>
       : section === "company" ? <BusinessMapCompanies {...auth} companyTicker={ticker}/>
       : section === "l1" ? <FilingMaterials {...auth} title={page.title} ticker={ticker} accession={params.get("accession") ?? ""} source={params.get("source") ?? undefined}/>
       : section === "directory" ? <BusinessMapCompanies {...auth} onOpenCompany={symbol => go("company", symbol)}/>
@@ -253,7 +252,7 @@ export function BusinessViewAdmin() {
     />
     <SidebarInset className="min-w-0 bg-background" aria-label={page.title}>
       <div className="ra-shell-body min-w-0 px-4 pb-6 md:px-7 xl:px-9">
-        <AdminPageHeader className="ra-shell-header" title={page.title} ticker={page.global ? undefined : ticker}>
+        {section !== "directory" && <AdminPageHeader className="ra-shell-header" title={page.title} ticker={page.global ? undefined : ticker}>
           {section === "models" && (
             <Tabs
               className="ml-auto shrink-0"
@@ -266,7 +265,7 @@ export function BusinessViewAdmin() {
               </TabsList>
             </Tabs>
           )}
-        </AdminPageHeader>
+        </AdminPageHeader>}
         {error && <p role="alert" className="mb-4 text-sm">{error}</p>}
         <div
           key={`${section}:${page.global ? "" : ticker}:${section === "l1" ? search : section === "stream" ? params.get("tab") ?? "" : ""}`}

@@ -1,4 +1,3 @@
-import { parseJson } from "../../storage/d1-support.ts";
 import { hashString, type HistoricalObservation, type SecCanonicalSeriesId, type SecHistorySnapshot } from "./sec-history-types.ts";
 
 const COMPANY_FACTS_REGISTRY_VERSION = "sec-canonical-series.v7";
@@ -342,42 +341,4 @@ function newestFirst(left: HistoricalObservation, right: HistoricalObservation):
 
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" ? value as Record<string, unknown> : null;
-}
-
-export function historyFromRows(rows: Array<{
-  observationId: string; seriesId: HistoricalObservation["seriesId"]; metricKey: string; value: string; unit: string; currency: string;
-  basis: "gaap" | "derived"; startDate: string | null; endDate: string; sourceAccession: string; sourceFiledAt: string; sourceVersion: string;
-  xbrlConcept: string; derivationFormula: string; dimensions: string;
-}>): SecHistorySnapshot {
-  const observations: HistoricalObservation[] = inReportingCurrency(rows).flatMap((row) => {
-    const dimensions = parseJson<{ periodScope?: "quarter" | "annual" }>(row.dimensions);
-    const periodScope = dimensions?.periodScope;
-    if (periodScope !== "quarter" && periodScope !== "annual") return [];
-    return [{
-      observationId: row.observationId,
-      seriesId: row.seriesId,
-      metricKey: row.metricKey,
-      value: row.value,
-      unit: row.unit,
-      currency: row.currency || undefined,
-      basis: row.basis,
-      periodScope,
-      startDate: row.startDate ?? undefined,
-      endDate: row.endDate,
-      sourceAccession: row.sourceAccession,
-      sourceFiledAt: row.sourceFiledAt,
-      sourceVersion: row.sourceVersion,
-      qualityStatus: "validated_xbrl",
-      xbrlConcept: row.xbrlConcept || undefined,
-      derivationFormula: row.derivationFormula || undefined,
-    }];
-  });
-  return {
-    registryVersion: observations[0]?.sourceVersion ?? "sec-canonical-series.v1",
-    series: [...new Set(observations.map((item) => item.seriesId))].map((seriesId) => ({
-      seriesId,
-      quarters: observations.filter((item) => item.seriesId === seriesId && item.periodScope === "quarter").slice(0, 8),
-      annual: observations.filter((item) => item.seriesId === seriesId && item.periodScope === "annual").slice(0, 5),
-    })),
-  };
 }

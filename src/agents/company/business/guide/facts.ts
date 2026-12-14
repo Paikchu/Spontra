@@ -3,6 +3,7 @@ import type { AnalysisEnv } from "../../../../operations.ts";
 import type { PublicBusinessFlow, FlowAmount, BusinessFlowQuarter } from "../../../../foundation/financials/business-flow-contract.ts";
 import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
 import { readMapDerived, type MapDerived } from "../../../../foundation/financials/data/derived.ts";
+import { getSecFundamentals } from "../../../../foundation/financials/fundamentals/sec-fundamentals.ts";
 import type { PublicCapitalStructure } from "../../../../foundation/financials/capital-structure-contract.ts";
 import { listFilingMaterials, readMaterialSnapshot } from "../../../../foundation/filing-material/index.ts";
 import { findFilingTables, readFilingMarkdown, readFilingTable, searchFilingMarkdown } from "../../../../foundation/filing-material/read.ts";
@@ -13,7 +14,7 @@ import { readyTranscripts } from "../../earnings/index.ts";
 import { freezeCompanyResearch } from "../../../market/shared/index.ts";
 import type { PublicResearchEnv } from "../../../market/shared/store.ts";
 import { readValuationResponse } from "../../valuation/index.ts";
-import { readBusinessTreeResponse } from "../tree/workflow.ts";
+import { isGeographicSegmentPartition, readBusinessTreeResponse } from "../tree/workflow.ts";
 import { readBusinessExplainerResponse } from "../explainer/workflow.ts";
 import type { BusinessTree, TreeBranch } from "../tree-contract.ts";
 import type { BusinessExplainer, BusinessExplanation } from "../explainer-contract.ts";
@@ -22,14 +23,16 @@ import { readPeersResponse } from "../peers/read.ts";
 import type { GuideSourceCategory } from "../publication/contract.ts";
 import type { GuideBusiness, GuidePeerBenchmark, GuideSource, RevenuePoint } from "./render.ts";
 
+export type ReadyTranscriptRecord = Awaited<ReturnType<typeof readyTranscripts>>[number];
+
+export type GuideFilingArchive = {
+  ticker: string;
+  snapshots: readonly MaterialSnapshot[];
+  transcripts: readonly ReadyTranscriptRecord[];
+  fallbackFilingUrlByAccession: ReadonlyMap<string, string>;
+};
+
 export type ValuationSnapshot = {
-  marketCap: number | null;
-  enterpriseValue: number | null;
-  evToRevenue: number | null;
-  evToEbitda: number | null;
-  peRatio: number | null;
-  forwardPeRatio: number | null;
-  pegRatio: number | null;
   dilutedEps: number | null;
   ordinaryShares: number | null;
   depreciationAndAmortization: number | null;
@@ -57,6 +60,9 @@ export type CompanyFinancialSummary = {
   ttmFcf: number | null;
   daToCapexPct: number | null;
   capexToCfoPct: number | null;
+  cfoToOperatingIncomePct: number | null;
+  sbcToRevenuePct: number | null;
+  capexToDaRatio: number | null;
   netCash: number | null;
   rpoSeries: Array<{ periodEnd: string; total: number; within24mSharePct: number | null }>;
   netPpeSeries: Array<{ periodEnd: string; amount: number }>;
@@ -181,13 +187,6 @@ function buildValuationSnapshot(fundamentals?: Record<string, number>): Valuatio
   if (!fundamentals || !Object.keys(fundamentals).length) return null;
   const pick = (k: string) => Number.isFinite(fundamentals[k]) ? fundamentals[k]! : null;
   return {
-    marketCap: pick("market_cap"),
-    enterpriseValue: pick("enterprise_value"),
-    evToRevenue: pick("ev_to_revenue"),
-    evToEbitda: pick("ev_to_ebitda"),
-    peRatio: pick("pe_ratio"),
-    forwardPeRatio: pick("forward_pe_ratio"),
-    pegRatio: pick("peg_ratio"),
     dilutedEps: pick("diluted_eps"),
     ordinaryShares: pick("ordinary_shares"),
     depreciationAndAmortization: pick("depreciation_and_amortization"),
@@ -242,6 +241,18 @@ function buildCompanyFinancials(
   const da = valuation?.depreciationAndAmortization ?? null;
   const daToCapexPct = da !== null && capex !== null && capex > 0 ? round1((da / capex) * 100) : null;
   const capexToCfoPct = capex !== null && cfo !== null && cfo > 0 ? round1((capex / cfo) * 100) : null;
+  const cfoToOperatingIncomePct = ttmCfo !== null && ttmOperatingIncome !== null && ttmOperatingIncome > 0
+    ? round1((ttmCfo / ttmOperatingIncome) * 100)
+    : cfo !== null && totalOperatingIncome !== null && totalOperatingIncome > 0
+      ? round1((cfo / totalOperatingIncome) * 100)
+      : null;
+  const fundTotalRev = fundamentals?.total_revenue;
+  const sbcToRevenuePct = valuation?.stockBasedCompensation != null && Number.isFinite(fundTotalRev) && fundTotalRev! > 0
+    ? round1((valuation.stockBasedCompensation / fundTotalRev!) * 100)
+    : valuation?.stockBasedCompensation != null && ttmRevenue !== null && ttmRevenue > 0
+      ? round1((valuation.stockBasedCompensation / ttmRevenue) * 100)
+      : null;
+  const capexToDaRatio = capex !== null && da !== null && da > 0 ? Math.round((capex / da) * 100) / 100 : null;
 
   let netCash: number | null = null;
   if (capQuarter?.balanceSheet) {
@@ -303,6 +314,9 @@ function buildCompanyFinancials(
     ttmFcf,
     daToCapexPct,
     capexToCfoPct,
+    cfoToOperatingIncomePct,
+    sbcToRevenuePct,
+    capexToDaRatio,
     netCash,
     rpoSeries,
     netPpeSeries,
@@ -366,6 +380,26 @@ export function extractSegmentOperatingFacts(
   return { byPeriod, passageIds };
 }
 
+/** Selects the operating-segment quarter matching `tree.periodEnd`, tolerating newer geographic-only quarters. */
+export function selectGuideQuarter(
+  quarters: readonly BusinessFlowQuarter[],
+  tree: BusinessTree,
+  explainer: BusinessExplainer,
+): BusinessFlowQuarter | null {
+  if (!quarters.length) return null;
+  const matched = [...quarters].reverse().find(q => q.periodEnd === tree.periodEnd && q.segments.length > 0);
+  if (!matched) return null;
+  const hasNewerOperatingQuarter = quarters.some(
+    q => q.periodEnd > matched.periodEnd && q.segments.length > 0 && !isGeographicSegmentPartition(q.segments),
+  );
+  if (hasNewerOperatingQuarter) return null;
+  const branchIds = new Set(tree.branches.map(b => b.flowNodeId));
+  const explainerIds = new Set(explainer.businesses.map(b => b.nodeId));
+  const alignsTree = branchIds.size === 0 || matched.segments.some(s => branchIds.has(s.id));
+  const alignsExplainer = explainerIds.size === 0 || matched.segments.some(s => explainerIds.has(s.id));
+  return alignsTree && alignsExplainer ? matched : null;
+}
+
 export function collectGuideFacts(
   flow: PublicBusinessFlow,
   tree: BusinessTree,
@@ -373,8 +407,8 @@ export function collectGuideFacts(
   supplemental?: GuideSupplemental,
 ): GuideFacts | null {
   const quarters = mergeQuarters(flow.quarters, supplemental?.derivedFlow?.quarters ?? []);
-  const quarter = quarters.at(-1);
-  if (!quarter || tree.periodEnd !== quarter.periodEnd || !quarter.segments.length) return null;
+  const quarter = selectGuideQuarter(quarters, tree, explainer);
+  if (!quarter) return null;
 
   const totalRevenue = amount(quarter.figures.revenue, quarter);
   const totalOperatingIncome = amount(quarter.figures.operating, quarter);
@@ -632,17 +666,19 @@ async function readSegmentMaterialEvidence(
 }
 
 async function readFundamentalsMap(db: D1Database, ticker: string, periodEndLimit: string): Promise<Record<string, number>> {
-  const rows = await db.prepare(`SELECT metric_key AS metricKey, value_decimal AS valueDecimal, period_end AS periodEnd
-    FROM fundamental_observations WHERE ticker = ? AND period_end <= ? ORDER BY period_end DESC`)
-    .bind(ticker, periodEndLimit)
-    .all<{ metricKey: string; valueDecimal: string; periodEnd: string }>()
-    .then(r => r.results)
-    .catch(() => []);
+  const response = await getSecFundamentals(db, { ticker, periodCount: 12 }).catch(() => null);
   const out: Record<string, number> = {};
-  for (const row of rows) {
-    if (row.metricKey in out) continue;
-    const val = Number(row.valueDecimal);
-    if (Number.isFinite(val)) out[row.metricKey] = val;
+  if (!response?.series?.length) return out;
+  for (const series of response.series) {
+    const eligible = series.points
+      .filter(p => p.periodEnd <= periodEndLimit && p.valueDecimal != null && !p.missing)
+      .sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
+    for (const point of eligible) {
+      const value = Number(point.valueDecimal);
+      if (!Number.isFinite(value)) continue;
+      out[series.metricKey] = value;
+      break;
+    }
   }
   return out;
 }
@@ -697,8 +733,6 @@ async function loadPeerBenchmarks(
     const capTotalRev = data?.funds.total_revenue ?? totalRev;
     const capex = data?.funds.capital_expenditure != null ? Math.abs(data.funds.capital_expenditure) : null;
     const companyCapexToRevPct = capTotalRev && capTotalRev > 0 && capex !== null ? round1((capex / capTotalRev) * 100) : null;
-    const forwardPe = data?.funds.forward_pe_ratio != null ? round1(data.funds.forward_pe_ratio) : null;
-    const evToRevenue = data?.funds.ev_to_revenue != null ? round1(data.funds.ev_to_revenue) : null;
     const src = latest.sources.find(s => isHttpsUrl(s.url));
     if (!src) return [];
 
@@ -748,8 +782,6 @@ async function loadPeerBenchmarks(
         yoyGrowthPct,
         companyOpMarginPct,
         companyCapexToRevPct,
-        forwardPe,
-        evToRevenue,
         tier,
         sector,
         sourceId,
@@ -781,8 +813,133 @@ async function loadPeerBenchmarks(
   return { benchmarksBySegment, evidence };
 }
 
-/** Loads all internal D1/R2 company facts and evidence for business-guide generation without touching EDGAR. */
-export async function loadGuideFacts(env: AnalysisEnv, ticker: string, now: Date): Promise<GuideFacts | null> {
+/** On-demand SEC filing table/markdown and transcript lookup driven by the agent's dynamic blueprint. */
+export async function extractDynamicLensEvidence(
+  env: AnalysisEnv,
+  archive: GuideFilingArchive,
+  segmentName: string,
+  segmentId: string,
+  existingIds: ReadonlySet<string>,
+  querySpec: { filingQueries: readonly string[]; transcriptTerms: readonly string[] },
+): Promise<{
+  evidence: Array<GuideSource & { passage: string }>;
+  notes: string[];
+  stats: { tablesAdded: number; passagesAdded: number; transcriptsAdded: number };
+}> {
+  const out: Array<GuideSource & { passage: string }> = [];
+  const notes: string[] = [];
+  const seen = new Set(existingIds);
+  let tablesAdded = 0;
+  let passagesAdded = 0;
+  let transcriptsAdded = 0;
+
+  const queries = querySpec.filingQueries
+    .map(q => q.trim())
+    .filter(q => q.length >= 2)
+    .slice(0, 8);
+
+  for (const snapshot of archive.snapshots.slice(0, 2)) {
+    const filingDate = snapshot.filing.filedAt.slice(0, 10);
+    const filingLabel = `${snapshot.filing.form} (${snapshot.filing.reportDate || filingDate})`;
+
+    for (const q of queries) {
+      if (tablesAdded >= 3) break;
+      const candidateTables = [
+        ...findFilingTables(snapshot, { name: q, limit: 1 }).tables,
+        ...findFilingTables(snapshot, { description: q, limit: 1 }).tables,
+      ];
+      for (const table of candidateTables) {
+        if (tablesAdded >= 3) break;
+        if (!isHttpsUrl(table.sourceUrl)) continue;
+        const id = `secmat-dyn-tbl-${snapshot.ref.accession}-${table.tableId}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 120);
+        if (seen.has(id) || out.some(e => e.id === id)) continue;
+        seen.add(id);
+        const read = readFilingTable(snapshot, table.tableId, { rows: 60 });
+        if (!read?.csv?.trim()) continue;
+        const passage = `${table.title}\nUnit: ${table.table.unit ?? "reported"}\n${read.csv}`.slice(0, 3_500);
+        out.push({
+          id,
+          title: `${filingLabel} · ${table.title}`.slice(0, 160),
+          url: table.sourceUrl,
+          date: filingDate,
+          locator: `${segmentName} · 动态检索 (${q}) · ${table.title}`.slice(0, 120),
+          category: "sec",
+          passage,
+        });
+        tablesAdded++;
+      }
+    }
+
+    for (const q of queries) {
+      if (passagesAdded >= 3) break;
+      const found = await searchFilingMarkdown(env, snapshot, { query: q, limit: 2 }).catch(() => ({ matches: [] }));
+      for (const match of found.matches) {
+        if (passagesAdded >= 3) break;
+        const page = await readFilingMarkdown(env, snapshot, { anchor: match.anchor, maxChars: 3_800 }).catch(() => null);
+        if (!page?.text.trim()) continue;
+        const block = snapshot.blocks.find(b => b.id === match.anchor);
+        const url = isHttpsUrl(block?.sourceUrl) ? block!.sourceUrl : isHttpsUrl(snapshot.filing.documentUrl) ? snapshot.filing.documentUrl : null;
+        if (!url) continue;
+        const id = `secmat-dyn-md-${snapshot.ref.accession}-${match.anchor}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 120);
+        if (seen.has(id) || out.some(e => e.id === id)) continue;
+        seen.add(id);
+        out.push({
+          id,
+          title: `${filingLabel} · ${match.title}`.slice(0, 160),
+          url,
+          date: filingDate,
+          locator: `${segmentName} · 动态检索 (${q}) · ${match.title}`.slice(0, 120),
+          category: "sec",
+          passage: page.text.slice(0, 3_500),
+        });
+        passagesAdded++;
+      }
+    }
+  }
+
+  const terms = [...new Set(querySpec.transcriptTerms.map(t => t.trim().toLowerCase()).filter(t => t.length >= 2))].slice(0, 12);
+  if (terms.length > 0) {
+    for (const tr of archive.transcripts.slice(0, 2)) {
+      if (transcriptsAdded >= 2) break;
+      const snippet = excerpt(tr.content, terms, 3_500);
+      if (!snippet.trim()) continue;
+      const url = isHttpsUrl(tr.sourceUrl)
+        ? tr.sourceUrl
+        : archive.fallbackFilingUrlByAccession.get(tr.accession) ?? null;
+      const trTitle = `${tr.title} (FY${tr.fiscalYear}Q${tr.fiscalQuarter})`;
+      if (url) {
+        const id = `tr-dyn-${tr.id}-${segmentId}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 120);
+        if (seen.has(id) || out.some(e => e.id === id)) continue;
+        seen.add(id);
+        out.push({
+          id,
+          title: trTitle.slice(0, 160),
+          url,
+          date: tr.filedAt.slice(0, 10) || tr.periodEnd,
+          locator: `${segmentName} · FY${tr.fiscalYear}Q${tr.fiscalQuarter} 电话会专题摘录`,
+          category: "transcript",
+          passage: snippet,
+        });
+        transcriptsAdded++;
+      } else {
+        notes.push(`电话会专题摘录 (${trTitle}): ${snippet.slice(0, 1_500)}`);
+      }
+    }
+  }
+
+  return {
+    evidence: out,
+    notes,
+    stats: { tablesAdded, passagesAdded, transcriptsAdded },
+  };
+}
+
+/** Loads all internal D1/R2 company facts and evidence plus reusable filing archive handles without touching EDGAR. */
+export async function loadGuideFactsWithArchive(
+  env: AnalysisEnv,
+  ticker: string,
+  now: Date,
+): Promise<{ facts: GuideFacts; archive: GuideFilingArchive } | null> {
   const db = env.DB;
   if (!db) return null;
 
@@ -828,10 +985,11 @@ export async function loadGuideFacts(env: AnalysisEnv, ticker: string, now: Date
   )).filter((s): s is MaterialSnapshot => !!s);
 
   const mergedQuarters = mergeQuarters(flow.quarters, derived?.reports?.quarters ?? []);
-  const latestQuarter = mergedQuarters.at(-1);
+  const latestQuarter = selectGuideQuarter(mergedQuarters, tree, explainer);
   if (!latestQuarter) return null;
 
-  const fundamentals = await readFundamentalsMap(db, ticker, latestQuarter.periodEnd);
+  const newestPeriodEnd = mergedQuarters.at(-1)?.periodEnd ?? latestQuarter.periodEnd;
+  const fundamentals = await readFundamentalsMap(db, ticker, newestPeriodEnd);
 
   const fallbackFilingUrlByAccession = new Map<string, string>();
   for (const m of readyMaterials) {
@@ -874,7 +1032,7 @@ export async function loadGuideFacts(env: AnalysisEnv, ticker: string, now: Date
 
   const companyTranscriptExcerpt = transcripts[0]
     ? `[FY${transcripts[0].fiscalYear}Q${transcripts[0].fiscalQuarter} 业绩电话会 · ${transcripts[0].periodEnd}]\n` +
-      excerpt(transcripts[0].content, ["outlook", "guidance", "expect", "capex", "margin", "growth", "demand", "ai", "backlog", "guidance"], 4_500)
+      excerpt(transcripts[0].content, ["outlook", "guidance", "expect", "margin", "growth", "demand", "pricing", "competition", "customer", "capital"], 4_500)
     : null;
 
   const curatedPeers: string[] = (() => {
@@ -903,7 +1061,7 @@ export async function loadGuideFacts(env: AnalysisEnv, ticker: string, now: Date
   const { benchmarksBySegment, evidence: peerEvidence } = await loadPeerBenchmarks(
     db,
     ticker,
-    latestQuarter.periodEnd,
+    newestPeriodEnd,
     curatedPeers,
     directPairs,
   );
@@ -919,7 +1077,7 @@ export async function loadGuideFacts(env: AnalysisEnv, ticker: string, now: Date
     const segNotes: string[] = [];
 
     for (const tr of transcripts.slice(0, 2)) {
-      const snippet = excerpt(tr.content, [...segTerms, "outlook", "guidance", "growth", "margin", "capex", "demand"], 4_000);
+      const snippet = excerpt(tr.content, [...segTerms, "outlook", "guidance", "growth", "margin", "demand", "pricing", "competition"], 4_000);
       if (!snippet.trim()) continue;
       const url = isHttpsUrl(tr.sourceUrl)
         ? tr.sourceUrl
@@ -978,7 +1136,7 @@ export async function loadGuideFacts(env: AnalysisEnv, ticker: string, now: Date
     };
   }
 
-  return collectGuideFacts(flow, tree, explainer, {
+  const facts = collectGuideFacts(flow, tree, explainer, {
     derivedFlow: derived?.reports ?? null,
     capital: derived?.capital ?? null,
     fundamentals,
@@ -988,4 +1146,19 @@ export async function loadGuideFacts(env: AnalysisEnv, ticker: string, now: Date
     companyContextNotes,
     bySegment,
   });
+  if (!facts) return null;
+  return {
+    facts,
+    archive: {
+      ticker,
+      snapshots,
+      transcripts,
+      fallbackFilingUrlByAccession,
+    },
+  };
+}
+
+/** Loads all internal D1/R2 company facts and evidence for business-guide generation without touching EDGAR. */
+export async function loadGuideFacts(env: AnalysisEnv, ticker: string, now: Date): Promise<GuideFacts | null> {
+  return (await loadGuideFactsWithArchive(env, ticker, now))?.facts ?? null;
 }
