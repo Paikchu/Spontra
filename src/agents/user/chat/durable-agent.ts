@@ -32,17 +32,8 @@ import {
 import { aiUsageFromMetrics, recordAiUsage } from "../../../ai/runs/usage.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
-import { readValuationResponse } from "../../company/valuation/reader.ts";
-import {
-  hydrateMacroSignalsFromSnapshot,
-  hydrateMacroValuationPack,
-  readLatestMacroSnapshotRecord,
-} from "../../market/macro/index.ts";
-import {
-  normalizeSymbolTicker,
-  readPortfolioDashboard,
-  type PortfolioDashboardResponse,
-} from "../portfolio-risk/index.ts";
+import type { MacroValuationPack } from "../../market/macro/index.ts";
+import type { PortfolioDashboardResponse } from "../portfolio-risk/index.ts";
 import { splitIntoDotsBubbles, stripTrailingPartialBubbleMarker } from "./bubbles.ts";
 import {
   USER_AGENT_STATE_SCHEMA_VERSION,
@@ -79,7 +70,7 @@ import {
   normalizeGuardrailInput,
   simulatePortfolioRebalance,
 } from "./simulator.ts";
-import { buildUserAgentTools, type UserAgentToolDef } from "./tools.ts";
+import type { UserAgentToolDef } from "./tools.ts";
 
 export type UserAgentCallerContext = {
   userId: string;
@@ -230,7 +221,7 @@ export class UserAgent extends Agent<Env> {
   private readonly piHarness = new PiHarness({
     harness: async ({ storage, context, onWake }) => {
       await this.mountModels();
-      this.installExtension();
+      await this.installExtension();
       return Harness.open(
         storage,
         {
@@ -609,7 +600,7 @@ export class UserAgent extends Agent<Env> {
     const guardrails = this.listGuardrails().filter((g) => g.enabled);
     const nowDate = new Date().toISOString().slice(0, 10);
     const macroSnap = this.analysisEnv.DB
-      ? await readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null)
+      ? await (await import("../../market/macro/index.ts")).readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null)
       : null;
     const macroContextBlock = formatCompactMacroSystemContext(macroSnap?.summary, macroSnap?.valuationPack);
 
@@ -652,7 +643,8 @@ ${macroContextBlock}
 ${guardrailBlock}`;
   }
 
-  private createActiveTools(): UserAgentToolDef[] {
+  private async createActiveTools(): Promise<UserAgentToolDef[]> {
+    const { buildUserAgentTools } = await import("./tools.ts");
     const readUserHash = () => {
       const meta = this.readMeta();
       return this.cachedUserHash ?? (meta?.user_sub ?? "anonymous").slice(0, 16);
@@ -712,6 +704,7 @@ ${guardrailBlock}`;
       getCachedPortfolio: async () => {
         if (!this.readMeta()?.has_portfolio_access) return null;
         if (this.activeRun?.portfolioPromise) return this.activeRun.portfolioPromise;
+        const { readPortfolioDashboard } = await import("../portfolio-risk/index.ts");
         const promise = readPortfolioDashboard(this.analysisEnv, {
           waitUntil: (p) => this.ctx.waitUntil(p),
         })
@@ -723,11 +716,11 @@ ${guardrailBlock}`;
     });
   }
 
-  private installExtension(): void {
+  private async installExtension(): Promise<void> {
     if (this.extensionInstalled) return;
     this.extensionInstalled = true;
 
-    const piTools: ToolRegistration[] = this.createActiveTools().map((toolDef) => ({
+    const piTools: ToolRegistration[] = (await this.createActiveTools()).map((toolDef) => ({
       name: toolDef.name,
       description: toolDef.description,
       parameters: toolDef.parameters as never,
@@ -873,6 +866,7 @@ ${guardrailBlock}`;
 
     // If user has portfolio access and a cached portfolio exists, seed an initial concise top briefing immediately.
     if (caller.hasPortfolioAccess) {
+      const { readPortfolioDashboard } = await import("../portfolio-risk/index.ts");
       const dashboard = await readPortfolioDashboard(this.analysisEnv, {
         waitUntil: (p) => this.ctx.waitUntil(p),
       })
@@ -1060,7 +1054,7 @@ ${guardrailBlock}`;
   }
 
   private evaluateAndNotifyMacroGuardrails(
-    macroPack: NonNullable<Awaited<ReturnType<typeof readLatestMacroSnapshotRecord>>>["valuationPack"] | null,
+    macroPack: MacroValuationPack | null,
     nowIso: string,
   ): { triggered: boolean; briefingId?: string; threadItemId?: string } {
     if (!macroPack) return { triggered: false };
@@ -1120,6 +1114,11 @@ ${guardrailBlock}`;
 
   private async syncActiveMacroSignalsIfNeeded(caller: UserAgentCallerContext): Promise<void> {
     if (!this.analysisEnv.DB) return;
+    const {
+      hydrateMacroSignalsFromSnapshot,
+      hydrateMacroValuationPack,
+      readLatestMacroSnapshotRecord,
+    } = await import("../../market/macro/index.ts");
     const macroSnap = await readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null);
     if (!macroSnap) return;
     const nowIso = new Date().toISOString();
@@ -1248,7 +1247,7 @@ ${guardrailBlock}`;
     const rule = normalizeGuardrailInput(input, nowIso, input.ruleId);
     if (isMacroGuardrailKind(rule.kind)) {
       const macroSnap = this.analysisEnv.DB
-        ? await readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null)
+        ? await (await import("../../market/macro/index.ts")).readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null)
         : null;
       const ev = evaluateMacroGuardrails(macroSnap?.valuationPack ?? null, [rule])[0];
       if (ev) {
@@ -1257,6 +1256,7 @@ ${guardrailBlock}`;
         if (ev.nextState === "breached") rule.lastTriggeredAt = nowIso;
       }
     } else if (caller.hasPortfolioAccess) {
+      const { readPortfolioDashboard } = await import("../portfolio-risk/index.ts");
       const dashboard = await readPortfolioDashboard(this.analysisEnv, {
         waitUntil: (p) => this.ctx.waitUntil(p),
       })
@@ -1290,6 +1290,7 @@ ${guardrailBlock}`;
     if (!caller.hasPortfolioAccess) {
       throw new Error("当前账号未接入只读持仓通道，无法运行调仓推演。");
     }
+    const { readPortfolioDashboard } = await import("../portfolio-risk/index.ts");
     const { dashboard } = await readPortfolioDashboard(this.analysisEnv, {
       waitUntil: (p) => this.ctx.waitUntil(p),
     });
@@ -1318,6 +1319,7 @@ ${guardrailBlock}`;
         event.payloadHash,
         nowIso,
       );
+      const { readPortfolioDashboard } = await import("../portfolio-risk/index.ts");
       const dashboard = await readPortfolioDashboard(this.analysisEnv, {
         waitUntil: (p) => this.ctx.waitUntil(p),
       })
@@ -1468,6 +1470,10 @@ ${breachSummary}
 
     if (event.kind === "macro_signal") {
       const { signal } = event;
+      const {
+        hydrateMacroValuationPack,
+        readLatestMacroSnapshotRecord,
+      } = await import("../../market/macro/index.ts");
       const dedup = buildMacroSignalDedupKeys(signal, event.asOf);
       let resolvedPack = event.valuationPack
         ? hydrateMacroValuationPack({ pack: event.valuationPack, asOf: event.asOf })
@@ -1512,6 +1518,10 @@ ${breachSummary}
       }
       this.markCooldown(dedup.cooldownKey, "macro_signal", nowIso);
 
+      const [{ normalizeSymbolTicker, readPortfolioDashboard }, { readValuationResponse }] = await Promise.all([
+        import("../portfolio-risk/index.ts"),
+        import("../../company/valuation/reader.ts"),
+      ]);
       const dashboard = caller.hasPortfolioAccess
         ? await readPortfolioDashboard(this.analysisEnv, {
             waitUntil: (p) => this.ctx.waitUntil(p),
@@ -1620,6 +1630,7 @@ ${breachSummary}
     // Check if the ticker is actively held so we add a position-aware note when relevant.
     let heldPositionWeightPct: number | null = null;
     if (ticker && caller.hasPortfolioAccess) {
+      const { readPortfolioDashboard } = await import("../portfolio-risk/index.ts");
       const dashboard = await readPortfolioDashboard(this.analysisEnv, {
         waitUntil: (p) => this.ctx.waitUntil(p),
       })
@@ -1658,6 +1669,7 @@ ${breachSummary}
     ];
 
     if (event.kind === "market_report_published" && event.researchKind === "macro" && this.analysisEnv.DB) {
+      const { hydrateMacroSignalsFromSnapshot, readLatestMacroSnapshotRecord } = await import("../../market/macro/index.ts");
       const macroSnap = await readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null);
       const hydrated = macroSnap
         ? hydrateMacroSignalsFromSnapshot({

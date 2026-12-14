@@ -1,9 +1,12 @@
-import { handleProfileRequest, handlePublicGatewayRequest as handlePublicSiteRequest, isPublicSitePath } from "./interface/index.ts";
 import { PROFILE_HOST } from "./lib/site.ts";
-import { companyPolicyEnvironment } from "./foundation/financials/data/company-policy.ts";
-import { handleAdminGatewayRequest, serveAdminSpa } from "./api/admin/gateway.ts";
 import { d1SessionBookmark, withD1PrimarySession, withD1ReadSession } from "./lib/d1-session.ts";
 import type { AnalysisEnv } from "./operations.ts";
+
+function isPublicSitePath(pathname: string): boolean {
+  return pathname.startsWith("/api/business/v1/")
+    || pathname === "/spontra-ios" || pathname.startsWith("/spontra-ios/")
+    || pathname === "/article-preview" || pathname.startsWith("/article-preview/");
+}
 
 /**
  * Liveness only: is this Worker running. It deliberately reports no dependency state, so a probe
@@ -56,6 +59,7 @@ async function dispatchBackendAdmin(
     return handleTraceAdminRequest(request, env);
   }
   // The admin's whitelist and AI switch override the deployment's company lists for everything below.
+  const { companyPolicyEnvironment } = await import("./foundation/financials/data/company-policy.ts");
   env = await companyPolicyEnvironment(env);
   let response: Response;
   if (path.startsWith("/admin/material-acceptance/")) {
@@ -113,23 +117,28 @@ const worker = {
     const url = new URL(request.url);
     const path = url.pathname;
     const siteCtx = ctx ? { waitUntil: (promise: Promise<unknown>) => { ctx.waitUntil(promise); } } : undefined;
-    if (url.hostname === PROFILE_HOST) return handleProfileRequest(request, env, siteCtx);
+    if (url.hostname === PROFILE_HOST) {
+      const { handleProfileRequest } = await import("./interface/index.ts");
+      return handleProfileRequest(request, env, siteCtx);
+    }
     if (path === "/health") return healthResponse();
     if (path === "/ready") return readyResponse(env);
 
     // 1. Public headless iOS read API (`/api/business/v1/*`), signed report preview, and static assets.
     if (isPublicSitePath(path)) {
+      const { handlePublicGatewayRequest } = await import("./interface/index.ts");
       const siteEnv = request.method === "GET" || request.method === "HEAD"
         ? withD1ReadSession(env, request)
         : withD1PrimarySession(env, request);
       const publicSiteCtx = { waitUntil: (promise: Promise<unknown>) => { ctx?.waitUntil(promise); } };
       const cache = typeof caches === "undefined" ? undefined : (caches as CacheStorage & { default: Cache }).default;
-      const response = await handlePublicSiteRequest(request, siteEnv, publicSiteCtx, cache);
+      const response = await handlePublicGatewayRequest(request, siteEnv, publicSiteCtx, cache);
       return attachMutationBookmark(response, request, siteEnv.DB);
     }
 
     // 2. Browser Admin API (`/api/admin/*`, requires Cloudflare Access in production).
     if (path.startsWith("/api/admin/")) {
+      const { handleAdminGatewayRequest } = await import("./api/admin/gateway.ts");
       return handleAdminGatewayRequest(request, env, (req, gatewayEnv) => dispatchBackendAdmin(req, gatewayEnv, siteCtx));
     }
 
@@ -140,6 +149,7 @@ const worker = {
 
     // 4. Browser Admin SPA pages (`/admin*`, or `/` on dedicated admin hostnames).
     if (isHtmlNavigation(request) && (path === "/admin" || path.startsWith("/admin/") || (path === "/" && /^(?:admin\.|spontra-admin)/.test(url.hostname)))) {
+      const { serveAdminSpa } = await import("./api/admin/gateway.ts");
       return serveAdminSpa(request, env);
     }
 
@@ -157,8 +167,8 @@ const worker = {
    * Cloudflare's error notification watches. The admin's scheduled-analysis switch is applied inside discovery.
    */
   async scheduled(_controller: ScheduledController, env: AnalysisEnv) {
-    env = await companyPolicyEnvironment(env);
     const [
+      { companyPolicyEnvironment },
       { pipelineEntry },
       { runSecDiscovery },
       { refreshValuationQuotes },
@@ -166,6 +176,7 @@ const worker = {
       { refreshPortfolioCacheIfDue },
       { flushOutbox },
     ] = await Promise.all([
+      import("./foundation/financials/data/company-policy.ts"),
       import("./pipeline/consumer.ts"),
       import("./pipeline/discovery.ts"),
       import("./agents/company/valuation/index.ts"),
@@ -173,6 +184,7 @@ const worker = {
       import("./agents/user/portfolio-risk/index.ts"),
       import("./pipeline/outbox.ts"),
     ]);
+    env = await companyPolicyEnvironment(env);
     await pipelineEntry(env);
     try {
       console.log(JSON.stringify({ event: "sec-discovery", ...await runSecDiscovery(env) }));
@@ -220,7 +232,10 @@ const worker = {
 
   /** The events, tasks and dead-letter queues of the event-driven pipeline. */
   async queue(batch: MessageBatch<unknown>, env: AnalysisEnv) {
-    const { handlePipelineQueue } = await import("./pipeline/consumer.ts");
+    const [{ handlePipelineQueue }, { companyPolicyEnvironment }] = await Promise.all([
+      import("./pipeline/consumer.ts"),
+      import("./foundation/financials/data/company-policy.ts"),
+    ]);
     await handlePipelineQueue(batch, await companyPolicyEnvironment(env));
   },
 } satisfies ExportedHandler<AnalysisEnv>;

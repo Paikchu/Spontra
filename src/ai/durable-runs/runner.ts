@@ -1,24 +1,11 @@
-import { createPublicResearchPiLoader, publicResearchStageSchema } from "../../agents/market/shared/index.ts";
-import { MACRO_RESEARCH_STRATEGY } from "../../agents/market/macro/index.ts";
-import { INDUSTRY_RESEARCH_STRATEGY } from "../../agents/market/industry/index.ts";
 import { Agent } from "agents";
 import type { AnalysisEnv } from "../../operations.ts";
 import { withRuns, type RunKind } from "./binding.ts";
 import { invoke, type Journal, type RunState, type RunStatus, type StepRecord } from "./engine.ts";
-import { RUN_TASKS } from "./tasks.ts";
-import { companyPolicyEnvironment } from "../../foundation/financials/data/company-policy.ts";
 import { PiRuntime, type PiAgentLoader, type PiResumeRequest, type PiResumeResult } from "../pi/runtime.ts";
 import { piModelIds } from "../pi/model.ts";
 import type { PiRuns } from "../pi/runs.ts";
-import { filingPiLoader } from "../../agents/company/earnings/index.ts";
 import { BUSY_RECHECK_MS, isBusy, lostWake } from "./wakes.ts";
-import { valuationPiLoader } from "../../agents/company/valuation/index.ts";
-import { treePiLoader } from "../../agents/company/business/index.ts";
-
-const publicResearchLoader = createPublicResearchPiLoader({
-  macro: MACRO_RESEARCH_STRATEGY,
-  industry: INDUSTRY_RESEARCH_STRATEGY,
-});
 
 type RunRow = { kind: RunKind; id: string; params: string; created_at: number; status: RunStatus; error: string | null; output: string | null };
 /** What a connected client (the admin, a chat) sees of the run, kept current with every wake. */
@@ -75,12 +62,32 @@ export class TaskRunner extends Agent<Env, RunView> {
   }
 
   private loaders(): Record<string, PiAgentLoader> {
-    const env = () => companyPolicyEnvironment(this.taskEnv());
+    const env = async () => {
+      const { companyPolicyEnvironment } = await import("../../foundation/financials/data/company-policy.ts");
+      return companyPolicyEnvironment(this.taskEnv());
+    };
     return {
-      "public-research": async spec => publicResearchLoader(spec, await env()),
-      filing: async spec => filingPiLoader(spec, await env()),
-      valuation: async spec => valuationPiLoader(spec, await env()),
-      tree: async spec => treePiLoader(spec, await env()),
+      "public-research": async spec => {
+        const [{ createPublicResearchPiLoader }, { MACRO_RESEARCH_STRATEGY }, { INDUSTRY_RESEARCH_STRATEGY }, resolvedEnv] = await Promise.all([
+          import("../../agents/market/shared/index.ts"),
+          import("../../agents/market/macro/index.ts"),
+          import("../../agents/market/industry/index.ts"),
+          env(),
+        ]);
+        return createPublicResearchPiLoader({ macro: MACRO_RESEARCH_STRATEGY, industry: INDUSTRY_RESEARCH_STRATEGY })(spec, resolvedEnv);
+      },
+      filing: async spec => {
+        const [{ filingPiLoader }, resolvedEnv] = await Promise.all([import("../../agents/company/earnings/index.ts"), env()]);
+        return filingPiLoader(spec, resolvedEnv);
+      },
+      valuation: async spec => {
+        const [{ valuationPiLoader }, resolvedEnv] = await Promise.all([import("../../agents/company/valuation/index.ts"), env()]);
+        return valuationPiLoader(spec, resolvedEnv);
+      },
+      tree: async spec => {
+        const [{ treePiLoader }, resolvedEnv] = await Promise.all([import("../../agents/company/business/index.ts"), env()]);
+        return treePiLoader(spec, resolvedEnv);
+      },
     };
   }
 
@@ -135,6 +142,7 @@ export class TaskRunner extends Agent<Env, RunView> {
   }
   /** Legacy stopped-run export: only SQL reads; deliberately independent of report()/status() recovery. */
   async readPublicResearchSession(runId: string, stageName: string) {
+    const { publicResearchStageSchema } = await import("../../agents/market/shared/index.ts");
     const stage = publicResearchStageSchema.parse(stageName), row = this.storedRun();
     if (!/^public-[a-f0-9]{40}$/.test(runId) || row?.kind !== "PUBLIC_RESEARCH_WORKFLOW" || row.id !== runId) throw new Error("Research run identity mismatch");
     if (row.status !== "terminated") throw new Error("Legacy storage export requires a terminated research runner");
@@ -244,6 +252,7 @@ export class TaskRunner extends Agent<Env, RunView> {
     try {
       await this.wake(Date.now() + WATCHDOG_MS);
       this.setStatus("running");
+      const { RUN_TASKS } = await import("./tasks.ts");
       const task = RUN_TASKS[row.kind];
       const env = this.taskEnv();
       const params = JSON.parse(row.params) as never;
