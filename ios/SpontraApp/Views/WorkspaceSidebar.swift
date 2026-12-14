@@ -445,7 +445,7 @@ struct WorkspaceSidebar: View {
             }
         }
         .accessibilityLabel(
-            weight.map { "\(company.ticker) \(company.displayName)，仓位占比 \(PositionWeightIndicator.format($0))" }
+            weight.map { "\(company.ticker) \(company.displayName)，\(PositionWeightIndicator.accessibilityDescription($0))" }
                 ?? "\(company.ticker) \(company.displayName)"
         )
         .accessibilityAction(named: item.isWatched ? "移出自选" : "加入自选") {
@@ -603,23 +603,38 @@ struct PositionWeightIndicator: View {
     static let concentrationThreshold: Double = 20
 
     static func format(_ value: Double) -> String {
-        value >= 10 || value == 0 ? String(format: "%.0f%%", value) : String(format: "%.1f%%", value)
+        let magnitude = abs(value)
+        if magnitude < 0.05 { return "0%" }
+        let number = magnitude >= 10 ? String(format: "%.0f%%", magnitude) : String(format: "%.1f%%", magnitude)
+        return value < 0 ? "−\(number)" : number
+    }
+
+    static func accessibilityDescription(_ value: Double) -> String {
+        value < -0.05 ? "空头仓位占比 \(format(value))" : "仓位占比 \(format(value))"
+    }
+
+    private var isShort: Bool {
+        weightPct < -0.05
     }
 
     private var tint: Color {
-        weightPct >= Self.concentrationThreshold
+        if isShort {
+            return DesignTokens.Colors.financialDown
+        }
+        return abs(weightPct) >= Self.concentrationThreshold
             ? DesignTokens.Colors.financialShift
             : DesignTokens.Colors.techCyan
     }
 
     var body: some View {
         let ringSize: CGFloat = isCompact ? 14 : 19
-        let fraction = min(max(weightPct / 100, 0), 1)
+        let fraction = min(max(abs(weightPct) / 100, 0), 1)
+        let arc = max(fraction, 0.02)
 
         HStack(spacing: 5) {
             Text(Self.format(weightPct))
                 .font(.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .foregroundStyle(isShort ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary)
                 .contentTransition(.numericText(value: weightPct))
                 .fixedSize()
 
@@ -627,18 +642,15 @@ struct PositionWeightIndicator: View {
                 Circle()
                     .stroke(DesignTokens.Colors.hairline, lineWidth: 3)
                 Circle()
-                    .trim(from: 0, to: max(fraction, 0.02))
+                    .trim(from: isShort ? 1 - arc : 0, to: isShort ? 1 : arc)
                     .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
             .frame(width: ringSize, height: ringSize)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4.5)
-        .background(tint.opacity(0.10), in: Capsule())
         .animation(.smooth(duration: 0.35), value: weightPct)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("仓位占比 \(Self.format(weightPct))")
+        .accessibilityLabel(Self.accessibilityDescription(weightPct))
     }
 }
 

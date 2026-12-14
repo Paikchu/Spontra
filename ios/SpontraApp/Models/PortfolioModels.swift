@@ -393,6 +393,54 @@ enum PortfolioPreviewFixtures {
                         ),
                         researchLink: nil
                     ),
+                    PortfolioPositionDTO(
+                        positionId: "acct-margin-1:ORCL:1",
+                        accountId: "acct-margin-1",
+                        accountName: "IBKR Margin 主账户",
+                        ticker: "ORCL",
+                        displaySymbol: "ORCL 270115C180",
+                        description: nil,
+                        assetType: "option",
+                        quantity: 5,
+                        marketValue: 6200,
+                        estimatedBaseMarketValue: 6200,
+                        unrealizedPnl: 1250,
+                        weightPct: 3.1,
+                        currency: "USD",
+                        sector: "Enterprise Software",
+                        cashEquivalent: false,
+                        optionDetails: PortfolioOptionDetailsDTO(
+                            underlyingTicker: "ORCL",
+                            optionType: "call",
+                            strikePrice: 180,
+                            expirationDate: "2027-01-15"
+                        ),
+                        researchLink: nil
+                    ),
+                    PortfolioPositionDTO(
+                        positionId: "acct-margin-1:MSFT:1",
+                        accountId: "acct-margin-1",
+                        accountName: "IBKR Margin 主账户",
+                        ticker: "MSFT",
+                        displaySymbol: "MSFT 270115C460",
+                        description: nil,
+                        assetType: "option",
+                        quantity: -2,
+                        marketValue: -3200,
+                        estimatedBaseMarketValue: -3200,
+                        unrealizedPnl: 640,
+                        weightPct: -1.6,
+                        currency: "USD",
+                        sector: "Cloud & Productivity",
+                        cashEquivalent: false,
+                        optionDetails: PortfolioOptionDetailsDTO(
+                            underlyingTicker: "MSFT",
+                            optionType: "call",
+                            strikePrice: 460,
+                            expirationDate: "2027-01-15"
+                        ),
+                        researchLink: nil
+                    ),
                 ],
                 exposure: PortfolioExposureDTO(
                     netEquity: 200340,

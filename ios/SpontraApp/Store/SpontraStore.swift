@@ -228,12 +228,30 @@ final class SpontraStore {
         companies.first(where: { $0.ticker == selectedTicker })
     }
 
-    /// 过滤掉 ETF、期权、现金、债券、数字资产等非个股持仓，仅保留个股代码（按多账户合并后总市值降序）。
+    /// 解析持仓对应的标的代码；期权优先使用 underlyingTicker。
+    static func resolvedPositionTicker(_ pos: PortfolioPositionDTO) -> String {
+        if pos.assetType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "option",
+           let underlying = pos.optionDetails?.underlyingTicker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+           !underlying.isEmpty {
+            return underlying
+        }
+        return pos.ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    }
+
+    /// 返回带方向的持仓占比（买入为正，卖出/空头为负）。
+    static func signedWeightPct(for pos: PortfolioPositionDTO) -> Double {
+        let magnitude = abs(pos.weightPct)
+        let isShort = pos.quantity < 0 || pos.estimatedBaseMarketValue < 0 || pos.weightPct < 0
+        return isShort ? -magnitude : magnitude
+    }
+
+    /// 过滤掉 ETF、现金、债券、数字资产等非个股持仓，保留个股正股与个股期权（按多账户合并后总市值降序）。
     static func isIndividualStockPosition(_ pos: PortfolioPositionDTO) -> Bool {
-        let ticker = pos.ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let ticker = resolvedPositionTicker(pos)
         guard !ticker.isEmpty else { return false }
         guard !pos.cashEquivalent else { return false }
-        guard pos.assetType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "equity" else {
+        let normalizedAssetType = pos.assetType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard normalizedAssetType == "equity" || normalizedAssetType == "option" else {
             return false
         }
         guard abs(pos.quantity) > 1e-9 || abs(pos.estimatedBaseMarketValue) > 1e-6 else {
@@ -254,7 +272,7 @@ final class SpontraStore {
         let positions = displayPortfolioDashboard?.snapshot?.positions ?? []
         var totalsByTicker: [String: Double] = [:]
         for pos in positions where Self.isIndividualStockPosition(pos) {
-            let ticker = pos.ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let ticker = Self.resolvedPositionTicker(pos)
             totalsByTicker[ticker, default: 0] += abs(pos.estimatedBaseMarketValue)
         }
         return totalsByTicker
@@ -265,13 +283,13 @@ final class SpontraStore {
             .map(\.key)
     }
 
-    /// 个股仓位占比（按 ticker 合并多账户正股仓位权重，单位 %），供侧边栏仓位占比提示控件使用。
+    /// 个股仓位占比（按 ticker 合并多账户正股与个股期权净权重，买入为正、卖出为负，单位 %）。
     var portfolioWeightByTicker: [String: Double] {
         let positions = displayPortfolioDashboard?.snapshot?.positions ?? []
         var weights: [String: Double] = [:]
         for pos in positions where Self.isIndividualStockPosition(pos) {
-            let ticker = pos.ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-            weights[ticker, default: 0] += abs(pos.weightPct)
+            let ticker = Self.resolvedPositionTicker(pos)
+            weights[ticker, default: 0] += Self.signedWeightPct(for: pos)
         }
         return weights
     }
