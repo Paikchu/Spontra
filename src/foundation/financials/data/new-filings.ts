@@ -49,7 +49,7 @@ export async function readNewFiling(db: D1Database, reader: SecReader, model: No
   issuer: { cik: string; ticker: string; published: BusinessFlowQuarter[]; history: RevenueHistoryQuarter[] }, reserve: () => Promise<boolean>): Promise<NoteOutcome> {
   if (!reader.material) throw new Error('FILING_MATERIAL_READER_REQUIRED');
   const material = await reader.material({ ...filing, cik: issuer.cik });
-  const text = material.blocks.flatMap(block => block.storage === 'inline' && block.range ? [block.text] : []).join('\n\n');
+  const text = material.blocks.flatMap(block => block.kind !== 'code' && block.range ? [block.readingText ?? block.text ?? ''] : []).join('\n\n');
   const context = { tables: materialTables(material), text, published: issuer.published, history: issuer.history,
     source: { accession: filing.accession, url: filing.url, filedAt: filing.filedAt, form: filing.form, material: material.ref } };
   const kind = periodic(filing.form) ? "form NOT LIKE '8-K%' AND form NOT LIKE '6-K%'" : "(form LIKE '8-K%' OR form LIKE '6-K%')";

@@ -69,6 +69,8 @@ export function createTaskWorkspace(options: {
             },
             "codemode:spontra": {
               facts: callHost("spontra", "facts"),
+              original: callHost("spontra", "original"),
+              attachment: callHost("spontra", "attachment"),
               verify: callHost("spontra", "verify"),
               previewStage: callHost("spontra", "previewStage"),
               preview: callHost("spontra", "preview"),

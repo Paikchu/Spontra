@@ -1,3 +1,4 @@
+import { getMaterialMarkdown } from "../../foundation/filing-material/markdown.ts";
 import { preparePilotMaterial } from "./material-pilot.ts";
 import type { MaterialState } from "../../foundation/filing-material/contract.ts";
 import { TICKER_PATTERN } from "../../foundation/financials/runtime/policy.ts";
@@ -172,7 +173,7 @@ export async function handleLibraryAdminRequest(request: Request, env: AnalysisE
       const view = url.searchParams.get("view");
       if (markdown && view === "file") {
         if (url.searchParams.get("version") !== state.ref.version) return json({ error: "材料版本已更新，请刷新。" }, 409);
-        const file = await env.SEC_FILINGS.get(state.markdownKey);
+        const file = await getMaterialMarkdown(env, await readMaterialSnapshot(env, state.ref));
         if (!file) return json({ error: "未找到归档 Markdown。" }, 404);
         return new Response(file.body ?? await file.text(), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store" } });
       }

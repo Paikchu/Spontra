@@ -1,23 +1,19 @@
 import { arithmeticUnit } from "../../lib/computed-units.ts";
 import type { WorkspaceFile } from "../../ai/computer/contract.ts";
 import type { DataProvenanceSourceEntry } from "../publishing/artifact-contract.ts";
-import type { MaterialIndexedBlock, MaterialSnapshot, MaterialTable } from "./contract.ts";
+import { MATERIAL_LAYOUT_VERSION, type MaterialIndexedBlock, type MaterialSnapshot, type MaterialTable } from "./contract.ts";
 import type { FilingFactRow } from "./filing-content-contract.ts";
 import { periodText } from "./filing-facts.ts";
-
-export type MaterialExportInput = MaterialSnapshot | { snapshot: MaterialSnapshot; markdownText?: string };
+import { buildSourceSlices } from "./slices.ts";
 
 export type ExportedMaterialWorkspace = {
   files: WorkspaceFile[];
   sourceProvenance: Record<string, DataProvenanceSourceEntry>;
   validSourceRefs: string[];
+  slicePaths: Map<string, string>;
 };
 
 const DEFAULT_PREFIX = "/workspace/in/filing";
-
-function normalizeInput(input: MaterialExportInput): { snapshot: MaterialSnapshot; markdownText?: string } {
-  return "snapshot" in input ? input : { snapshot: input };
-}
 
 function slugify(raw: string, fallback: string): string {
   const cleaned = raw
@@ -63,8 +59,7 @@ function buildIndexes(snapshot: MaterialSnapshot) {
  * Builds deterministic `DataProvenanceSourceEntry` records for every extracted SEC fact
  * in a `MaterialSnapshot`, anchored back to its SEC EDGAR document/section URL.
  */
-export function buildSourceProvenance(input: MaterialExportInput): Record<string, DataProvenanceSourceEntry> {
-  const { snapshot } = normalizeInput(input);
+export function buildSourceProvenance(snapshot: MaterialSnapshot): Record<string, DataProvenanceSourceEntry> {
   const { blockById, tableById } = buildIndexes(snapshot);
   const seen = new Set<string>();
   const filingLabel = `${snapshot.filing.form} (${snapshot.filing.filedAt || snapshot.filing.reportDate})`;
@@ -133,23 +128,11 @@ export function buildSourceProvenance(input: MaterialExportInput): Record<string
   return out;
 }
 
-function blockTextForExport(block: MaterialIndexedBlock, markdownText?: string): string {
-  if (block.storage === "inline") return block.text;
-  if (markdownText && block.range) {
-    return markdownText.slice(block.range.offset, block.range.offset + block.range.length);
-  }
-  return "";
-}
-
-/**
- * Exports an immutable `/workspace/in/filing/` file tree from an L1 `MaterialSnapshot`
- * (plus optional full markdown body) for read-only consumption inside the agent sandbox.
- */
+/** Mount source slices and the companion numeric indexes. No Markdown body is required. */
 export function exportMaterialWorkspaceFiles(
-  input: MaterialExportInput,
+  snapshot: MaterialSnapshot,
   options?: { prefix?: string },
 ): ExportedMaterialWorkspace {
-  const { snapshot, markdownText } = normalizeInput(input);
   const prefix = (options?.prefix ?? DEFAULT_PREFIX).replace(/\/+$/, "");
   const { blockById, tableById } = buildIndexes(snapshot);
   const sourceProvenance = buildSourceProvenance(snapshot);
@@ -157,7 +140,15 @@ export function exportMaterialWorkspaceFiles(
 
   const files: WorkspaceFile[] = [];
 
-  // 1. facts.jsonl
+  const slicePaths = new Map<string, string>();
+  const slices = buildSourceSlices(snapshot).map(({ content, ...info }, index) => {
+    const path = `${prefix}/slices/${String(index + 1).padStart(4, "0")}-${info.kind}.txt`;
+    files.push({ path, content, readOnly: true });
+    for (const ref of info.refs) if (!slicePaths.has(ref)) slicePaths.set(ref, path);
+    return { ...info, path };
+  });
+
+  // Numeric indexes reference the owning slice, never a copy of a nearby paragraph.
   const seen = new Set<string>();
   const factLines = snapshot.facts.map((fact, idx) => {
     const ref = uniqueFactRef(fact, idx, seen);
@@ -169,6 +160,7 @@ export function exportMaterialWorkspaceFiles(
       ref,
       factId: fact.factId,
       passageId: fact.passageId,
+      slice: slicePaths.get(fact.passageId) ?? null,
       tableId: table?.tableId ?? null,
       row: fact.row,
       col: fact.col,
@@ -203,9 +195,11 @@ export function exportMaterialWorkspaceFiles(
     readOnly: true,
   });
 
-  // 2. tables/*.csv & *.meta.json
-  const tableIndex: Array<{ tableId: string; title: string; csvPath: string; metaPath: string; sourceUrl: string }> = [];
+  // Retain structured tables for arithmetic and trace each one to the physical grid.
+  const tableIndex: Array<{ tableId: string; title: string; csvPath: string; metaPath: string; slice: string; sourceUrl: string }> = [];
   snapshot.tables.forEach((table, idx) => {
+    const slice = slicePaths.get(table.tableId);
+    if (!slice) throw new Error("MISSING_TABLE_SLICE:" + table.tableId);
     const slug = `${String(idx + 1).padStart(3, "0")}-${slugify(table.title || table.tableId, `table-${idx + 1}`)}`;
     const csvPath = `${prefix}/tables/${slug}.csv`;
     const metaPath = `${prefix}/tables/${slug}.meta.json`;
@@ -215,6 +209,7 @@ export function exportMaterialWorkspaceFiles(
       content: JSON.stringify(
         {
           tableId: table.tableId,
+          slice,
           documentId: table.documentId,
           title: table.title,
           description: table.description,
@@ -238,48 +233,12 @@ export function exportMaterialWorkspaceFiles(
       title: table.title,
       csvPath,
       metaPath,
+      slice,
       sourceUrl: table.sourceUrl,
     });
   });
 
-  // 3. sections/*.md (group text blocks by documentId / top-level title, tagging each block id for provenance citations)
-  const sectionGroups = new Map<string, { title: string; parts: string[] }>();
-  for (const block of snapshot.blocks) {
-    const text = blockTextForExport(block, markdownText).trim();
-    if (!text) continue;
-    const heading = block.path[0] || block.title || block.documentId || "section";
-    const key = `${block.documentId}:${heading}`;
-    let group = sectionGroups.get(key);
-    if (!group) {
-      group = { title: heading, parts: [`# ${heading}`] };
-      sectionGroups.set(key, group);
-    }
-    const subheading = block.path.slice(1).join(" > ") || (block.title && block.title !== heading ? block.title : "");
-    if (subheading) group.parts.push(`\n## ${subheading}`);
-    group.parts.push(`\n[source: ${block.id}]\n${text}`);
-  }
-
-  const sectionIndex: Array<{ title: string; path: string }> = [];
-  let secIdx = 0;
-  for (const group of sectionGroups.values()) {
-    secIdx += 1;
-    const slug = `${String(secIdx).padStart(3, "0")}-${slugify(group.title, `section-${secIdx}`)}`;
-    const secPath = `${prefix}/sections/${slug}.md`;
-    files.push({
-      path: secPath,
-      content: group.parts.join("\n") + "\n",
-      readOnly: true,
-    });
-    sectionIndex.push({ title: group.title, path: secPath });
-  }
-
-  if (!sectionGroups.size && markdownText?.trim()) {
-    const fallbackPath = `${prefix}/sections/001-filing.md`;
-    files.push({ path: fallbackPath, content: markdownText, readOnly: true });
-    sectionIndex.push({ title: snapshot.filing.primaryDocument || "filing", path: fallbackPath });
-  }
-
-  // 4. manifest.json
+  // The manifest only describes files mounted in this version of the workspace.
   files.unshift({
     path: `${prefix}/manifest.json`,
     content: JSON.stringify(
@@ -291,13 +250,15 @@ export function exportMaterialWorkspaceFiles(
         counts: {
           facts: snapshot.facts.length,
           tables: snapshot.tables.length,
-          sections: sectionIndex.length,
-          documents: snapshot.documents.length,
+          slices: slices.length,
+          documents: snapshot.documents.filter(d => d.type !== "SUBMISSION").length,
           attachments: snapshot.attachments?.length ?? 0,
         },
-        toc: snapshot.toc,
+        reading: MATERIAL_LAYOUT_VERSION,
+        documents: snapshot.documents.filter(d => d.type !== "SUBMISSION").map(({ id, filename, type, url, sha256 }) =>
+          ({ id, filename, type, url, sha256 })),
+        slices,
         tables: tableIndex,
-        sections: sectionIndex,
         ...(snapshot.attachments?.length ? { attachments: snapshot.attachments } : {}),
       },
       null,
@@ -306,5 +267,5 @@ export function exportMaterialWorkspaceFiles(
     readOnly: true,
   });
 
-  return { files, sourceProvenance, validSourceRefs };
+  return { files, sourceProvenance, validSourceRefs, slicePaths };
 }

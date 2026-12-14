@@ -2,7 +2,7 @@ import { z } from "zod";
 import { effectiveProviderFor, modelFor, reasoningFor } from "../../../ai/config.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../operations.ts";
 import type { MaterialSnapshot } from "../../../foundation/filing-material/contract.ts";
-import { readFilingMarkdown } from "../../../foundation/filing-material/read.ts";
+import { withSourceReadings } from "../../../foundation/filing-material/original.ts";
 import type { ReportTopicKind } from "./filings-contract.ts";
 import {
   QUARTER_ALIAS_PREFIX,
@@ -156,17 +156,16 @@ export async function extractMaterialExcerpt(
   snapshot: MaterialSnapshot,
   maxChars = 6_000,
 ): Promise<string> {
-  const inlineText = snapshot.blocks
-    .filter(b => b.storage === "inline" && b.text)
-    .map(b => `${b.title ? `## ${b.title}\n` : ""}${b.text ?? ""}`)
-    .join("\n\n")
-    .trim();
-  if (inlineText && inlineText.length >= Math.min(maxChars, 1_500)) {
-    return inlineText.slice(0, maxChars);
+  const source = await withSourceReadings(env, snapshot);
+  let excerpt = "";
+  for (const block of source.blocks) {
+    if (block.kind === "code") continue;
+    const text = block.readingText ?? block.text;
+    if (!text) continue;
+    excerpt += (excerpt ? "\n\n" : "") + text;
+    if (excerpt.length >= maxChars) break;
   }
-  const page = await readFilingMarkdown(env, snapshot, { maxChars }).catch(() => null);
-  const text = (page?.text || inlineText || "").trim();
-  return text.slice(0, maxChars);
+  return excerpt.slice(0, maxChars);
 }
 
 /**

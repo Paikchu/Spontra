@@ -594,3 +594,101 @@ test("do not compare growth on different bases or accept a ratio with missing op
   assert.match(computationProvenanceIssues(rec,ctx.sourceProvenance).join(" "),/distinct original reference/);
   assert.deepEqual(computationProvenanceIssues({...rec,inputs:[{ref:"f_opinc"},{ref:"f_rev"}]},ctx.sourceProvenance),[]);
 });
+
+test("Pi mounts current and comparison source slices without fetching Markdown, and resolves each original by ref", async () => {
+  const { filingPiLoader } = await import("./pi-pipeline.ts");
+  const { materialSnapshotKey } = await import("../../../foundation/filing-material/store.ts");
+  const { sha256 } = await import("../../../lib/sha256.ts");
+  const current = sampleSnapshot();
+  const prior = sampleSnapshot();
+  prior.ref.accession = prior.filing.accession = "0000001-26-000000";
+  prior.ref.version = "older";
+  prior.blocks[0]!.id = "b_previous";
+  prior.facts = [{ ...prior.facts[0]!, passageId: "b_previous", factId: "f_previous", tagged: false }];
+  const spec = sampleSpec();
+  spec.shadow = true;
+  spec.isolatedEvaluation = true;
+  spec.targetVersion = null;
+  spec.incomingSources = [{ sourceId: "prior", form: "10-Q", filingDate: "2026-07-01", material: prior.ref, disclosureKind: "periodic-report" }];
+  const fixture = new Map<string, string>();
+  for (const snapshot of [current, prior]) {
+    const source = snapshot.documents[0]!;
+    const passage = snapshot.blocks[0]!;
+    const raw = snapshot === current ? "This quarter." : "Previous quarter.";
+    source.rawKey = "raw/" + snapshot.ref.accession;
+    source.sha256 = await sha256(raw);
+    source.bytes = raw.length;
+    passage.text = raw;
+    passage.locator.end = raw.length;
+    snapshot.blocks.push({
+      ...passage, id: "tech-" + snapshot.ref.accession, kind: "code", storage: "markdown", text: null,
+      range: { anchorOffset: 0, offset: 1, chars: 100_000, length: 100_000, sha256: "not-loaded" },
+    });
+    fixture.set(materialSnapshotKey(snapshot.ref), JSON.stringify(snapshot));
+    fixture.set(source.rawKey, raw);
+  }
+  const reads: string[] = [];
+  const env = {
+    SEC_FILINGS: {
+      get: async (key: string) => {
+        reads.push(key);
+        const body = fixture.get(key);
+        if (!body) throw new Error("Unexpected file " + key);
+        return { text: async () => body, arrayBuffer: async () => new TextEncoder().encode(body).buffer };
+      },
+    },
+  } as unknown as Parameters<typeof filingPiLoader>[1];
+  const loader = await filingPiLoader(spec, env);
+  assert.deepEqual(reads, [materialSnapshotKey(current.ref), materialSnapshotKey(prior.ref)]);
+  const files = new Map(loader.workspaceFiles.map(file => [file.path, file.content]));
+  assert.equal([...files.keys()].some(key => key.includes("/sections/")), false);
+  const host = loader.hostModules!(createInMemoryWorkspace() as unknown as Parameters<NonNullable<typeof loader.hostModules>>[0]).spontra!;
+  const facts = await host.facts!([{ query: "revenue", tagged: false }], {} as never) as {
+    items: Array<{ ref: string; slice: string; tagged: boolean; shown: string }>;
+  };
+  assert.deepEqual(facts.items.map(f => f.ref), ["f_previous"]);
+  assert.equal(facts.items[0]!.tagged, false);
+  assert.equal(facts.items[0]!.shown, "$1,200M");
+  assert.ok(facts.items[0]!.slice.startsWith("/workspace/in/prior/" + prior.ref.accession + "/slices/"));
+  assert.match(String(files.get(facts.items[0]!.slice)), /\[source: b_previous\]\s*Previous quarter\./);
+  const raw = await host.original!([{ ref: "b_previous", accession: prior.ref.accession }], {} as never) as { text: string };
+  assert.equal(raw.text, "Previous quarter.");
+  assert.equal(reads.at(-1), prior.documents[0]!.rawKey);
+  assert.equal(reads.includes(current.markdown.key), false);
+});
+
+test("filing host resolves only listed attachments, and preserves the precise cached chunk as evidence", async () => {
+  const { filingPiLoader } = await import("./pi-pipeline.ts");
+  const { materialSnapshotKey } = await import("../../../foundation/filing-material/store.ts");
+  const { readCachedAttachmentSource } = await import("../../../foundation/filing-material/attachment.ts");
+  const snapshot = sampleSnapshot();
+  const spec = { ...sampleSpec(), shadow: true, isolatedEvaluation: true, targetVersion: null };
+  const body = "<html><p>Facility size</p><table><tr><td>Principal</td><td colspan='2'>$1,205</td></tr></table></html>";
+  const encode = (text: string) => new TextEncoder().encode(text);
+  snapshot.documents.push({ ...snapshot.documents[0]!, id: "sub", type: "SUBMISSION", rawKey: "sub.txt", bytes: body.length });
+  snapshot.attachments = [{ id: "ex10", filename: "credit.htm", type: "EX-10", tier: "lazy-exhibit",
+    contentType: "text/html", url: "https://example.test/credit.htm", start: 0, end: body.length, container: null, description: "", bytes: body.length }];
+  const files = new Map([[materialSnapshotKey(snapshot.ref), encode(JSON.stringify(snapshot))], ["sub.txt", encode(body)]]);
+  const env = { SEC_FILINGS: {
+    async get(key: string) {
+      const value = files.get(key);
+      return value ? { text: async () => new TextDecoder().decode(value), arrayBuffer: async () => value.slice().buffer } : null;
+    },
+    async put(key: string, content: string | Uint8Array) {
+      files.set(key, typeof content === "string" ? encode(content) : new Uint8Array(content));
+    },
+  } } as unknown as Parameters<typeof filingPiLoader>[1];
+  const loaded = await filingPiLoader(spec, env);
+  const host = loaded.hostModules!(createInMemoryWorkspace() as unknown as Parameters<NonNullable<typeof loaded.hostModules>>[0]).spontra!;
+  const read = async (attachmentId: string) => host.attachment!([{ accession: spec.material.accession, attachmentId }], {} as never);
+  await assert.rejects(read("unlisted"), /UNKNOWN_FILING_ATTACHMENT/);
+  assert.equal(loaded.hostState!.evidence!.size, 0);
+  const result = await read("ex10") as { sources: Array<{ ref: string; text: string }> };
+  const first = result.sources[0]!;
+  assert.match(first.text, /Facility size/);
+  assert.match(first.text, /\[B:C\] \$1,205/);
+  const receipt = loaded.hostState!.evidence!.get(first.ref) as { cacheKey: string; sourceId: string };
+  assert.equal((await readCachedAttachmentSource(env, receipt.cacheKey, receipt.sourceId))?.text, first.text);
+  await read("ex10");
+  assert.equal(loaded.hostState!.evidence!.size, 1);
+});

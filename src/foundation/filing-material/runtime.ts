@@ -1,22 +1,18 @@
 import type { FilingTable, FilingFactRow } from "./filing-content-contract.ts";
 import type { MaterialBlock, MaterialDocumentCoverage, MaterialFiling, MaterialIndexedBlock, MaterialSource, MaterialTable, ParsedMaterialDocument } from "./contract.ts";
-import { decodeEntities, descendants, extractFilingDisclosures, nodeText, parseMarkup, type Element } from "../financials/runtime/disclosure-extraction.ts";
-import { tableGrid, type TableGrid } from "../financials/runtime/table-grid.ts";
+import { decodeEntities, descendants, extractFilingDisclosures, hiddenInDocument, isSuperscript, nodeText, parseMarkup, type Element } from "../financials/runtime/disclosure-extraction.ts";
+import { sourceTableText, tableGrid, type TableGrid } from "../financials/runtime/table-grid.ts";
 import { headingPeriod } from "./filing-facts.ts";
 import { contentHash } from "../../lib/content-hash.ts";
 import { omit } from "../../lib/omit.ts";
 
-export const MATERIAL_PARSER_VERSION = "material-parser.v8";
+export const MATERIAL_PARSER_VERSION = "material-parser.v10";
 const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
 const numeric = (text: string): number | null => {
   const raw = text.replace(/[$€£¥,%\s]/g, "");
   const value = /^\([\d,.]+\)$/.test(raw) ? `-${raw.slice(1, -1)}` : raw.replace(/^[−–]/, "-");
   return /^-?\d+(?:\.\d+)?$/.test(value) && Number.isFinite(Number(value)) ? Number(value) : null;
 };
-const hidden = (node: Element) => /^(?:script|style|head|noscript)$/.test(node.local)
-  || /^ix:/i.test(node.name) && /^(?:header|hidden)$/.test(node.local)
-  || /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(node.attributes.style ?? "")
-  || Object.hasOwn(node.attributes, "hidden");
 const blockId = (source: MaterialSource, kind: string, start: number) => `b${contentHash(`${source.id}|${kind}|${start}`)}`;
 const filenamePart = (value: string) => value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").replace(/\s+/g, "_").replace(/^\.+|\.+$/g, "");
 const csvCell = (value: string) => /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
@@ -90,28 +86,43 @@ export function parseMaterialText(filing: MaterialFiling, source: MaterialSource
   return { blocks: [block], tables: [], facts: [], coverage };
 }
 
-type TextLeaf = { text: string; start: number; end: number; owner: Element };
+type TextLeaf = { text: string; original: string; start: number; end: number; owner: Element };
 type SourceInventory = { text: TextLeaf[]; tables: Element[]; images: Element[] };
 const TEXT_BLOCKS = new Set(["p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "td", "th", "pre", "caption", "blockquote"]);
 
 function inventoryOf(html: string, root: Element): SourceInventory {
   const inventory: SourceInventory = { text: [], tables: [], images: [] };
-  const visit = (node: Element, owner: Element) => {
-    if (hidden(node)) return;
+  const visit = (node: Element, owner: Element, superscript = false) => {
+    if (hiddenInDocument(node)) return;
+    const raised = superscript || isSuperscript(node);
     const own = TEXT_BLOCKS.has(node.local) ? node : owner;
     if (node.local === "table") inventory.tables.push(node);
     if (node.local === "img" || node.local === "image") inventory.images.push(node);
     let position = node.openingEnd;
     for (const child of node.children) {
-      if (typeof child !== "string") { visit(child, own); position = child.end; continue; }
+      if (typeof child !== "string") { visit(child, own, raised); position = child.end; continue; }
       const start = html.indexOf(child, position);
-      const text = normalize(decodeEntities(child));
-      if (text) inventory.text.push({ text, start: start < 0 ? position : start, end: (start < 0 ? position : start) + child.length, owner: own });
+      const decoded = decodeEntities(child), text = normalize(decoded);
+      // Keep a raised footnote number separate from the preceding year or amount.
+      const original = raised && /^\d+$/.test(text) ? "[" + text + "]" : decoded;
+      if (text) inventory.text.push({ text, original, start: start < 0 ? position : start, end: (start < 0 ? position : start) + child.length, owner: own });
       position = (start < 0 ? position : start) + child.length;
     }
   };
   visit(root, root);
   return inventory;
+}
+
+// Inline XBRL or style changes can split a word or a currency amount.
+// Preserve actual whitespace (including separators between adjacent tags).
+function paragraphText(html: string, leaves: TextLeaf[]) {
+  return normalize(leaves.map((leaf, index) => {
+    const previous = leaves[index - 1];
+    if (!previous) return leaf.original;
+    const gap = html.slice(previous.end, leaf.start);
+    const space = /<br\b/i.test(gap) || /\s/.test(decodeEntities(gap.replace(/<[^>]*>/g, "")));
+    return (space ? " " : "") + leaf.original;
+  }).join(""));
 }
 
 const isNumericCell = (text: string) => numeric(text) !== null && !/^(?:19|20)\d{2}$/.test(text.trim());
@@ -141,7 +152,11 @@ function tableFromGrid(grid: TableGrid, context: string, readingEdition: boolean
   grid.rows.forEach((row, r) => row.cells.forEach(cell => {
     for (let rr = r; rr < Math.min(grid.rows.length, r + cell.rowSpan); rr++) for (let c = cell.column; c < Math.min(grid.columns, cell.column + cell.colSpan); c++) { expanded[rr]![c] = cell.text; owners[rr]![c] = cell.node.start; }
   }));
-  const firstNumeric = grid.rows.findIndex(row => row.cells.some(cell => cell.column > 0 && isNumericCell(cell.text)));
+  // A zero balance printed as "$ —" is a data row. Including it in the header
+  // would split the currency symbol and the amount into two logical columns.
+  const firstNumeric = grid.rows.findIndex(row => row.cells.some(cell => cell.column > 0 && isNumericCell(cell.text))
+    || row.cells.some(cell => cell.column > 0 && /^[$€£¥]$/.test(cell.text))
+      && row.cells.some(cell => cell.column > 0 && /^[—–-]$/.test(cell.text)));
   const firstText = Math.max(0, grid.rows.findIndex(row => row.cells.some(cell => cell.text)));
   let headers = firstText;
   while (headers < grid.rows.length && grid.rows[headers]!.cells.some(cell => cell.text) && grid.rows[headers]!.cells.every(cell => !cell.text || cell.header)) headers++;
@@ -283,7 +298,7 @@ export function parseMaterialHtml(filing: MaterialFiling, source: MaterialSource
   for (let i = 0; i < pieces.length; i++) {
     const piece = pieces[i]!;
     if (piece.kind === "text") {
-      const text = piece.leaves.map(leaf => leaf.text).join(" ");
+      const text = paragraphText(html, piece.leaves);
       if (heading(text, piece.leaves[0]!.owner) && !titleQualifier(text)) title = text;
       blocks.push(materialBlock(source, { kind: "paragraph", title, text, start: piece.start, end: piece.leaves.at(-1)!.end }));
       tableContext.push(text);
@@ -304,10 +319,10 @@ export function parseMaterialHtml(filing: MaterialFiling, source: MaterialSource
       let collectingNotes = false;
       for (const next of pieces.slice(i + 1)) {
         if (next.kind !== "text") break;
-        const note = next.leaves.map(leaf => leaf.text).join(" ");
+        const note = paragraphText(html, next.leaves);
         if (/^[\s_*=.-]+$/.test(note)) continue;
         if (heading(note, next.leaves[0]!.owner)) break;
-        if (/^(?:\(?\d{1,2}\)?[.)]?\s|note\b|\*|†|注)/i.test(note)) collectingNotes = true;
+        if (/^(?:\(?\d{1,2}\)?[.)]?\s|\([a-z]\)\s|\[\d+\]|note\b|\*|†|注)/i.test(note)) collectingNotes = true;
         if (collectingNotes) converted.table.notes.push(note); else break;
       }
       const asset = createMaterialTable(filing, source, name, converted.table, piece.start);
@@ -317,7 +332,8 @@ export function parseMaterialHtml(filing: MaterialFiling, source: MaterialSource
       const complex = grid.rows.some(row => row.cells.some(cell => cell.rowSpan > 1 || cell.colSpan > 1));
       const body = complex ? [...asset.table.unit ? [`Unit: ${asset.table.unit}`] : [], html.slice(piece.node.start, piece.node.end), ...asset.table.notes].join("\n\n") : tableMarkdown(asset.table);
       const text = [...new Set(originalHeader), body].join("\n\n");
-      blocks.push({ ...materialBlock(source, { kind: "table", title: name, text, start: piece.start, end: piece.node.end }), id: asset.tableId, tableId: asset.tableId });
+      blocks.push({ ...materialBlock(source, { kind: "table", title: name, text, start: piece.start, end: piece.node.end }),
+        readingText: sourceTableText(grid), id: asset.tableId, tableId: asset.tableId });
       tableLocations.set(asset.tableId, { node: piece.node, grid, headers: converted.headers, columnMap: converted.columnMap });
     }
   }
@@ -351,14 +367,37 @@ export function parseMaterialHtml(filing: MaterialFiling, source: MaterialSource
       label: tableRow ? [...tableRow.path, tableRow.label].filter(Boolean).join(" > ") : fact.concept.name.split(":").at(-1)!.replace(/([a-z])([A-Z])/g, "$1 $2"),
       concept: fact.concept.name, dimensions: (fact.context?.dimensions ?? []).map(d => `${d.axis.name}=${d.member?.name ?? d.value}`).join(";"),
       periodStart, periodEnd, periodMonths: p?.kind === "instant" ? 0 : periodStart && periodEnd ? Math.max(1, Math.round((Date.parse(periodEnd) - Date.parse(periodStart)) / (30.4375 * 86400000))) : null,
-      value: Number(fact.numericValue), shown: fact.rawValue, unit: denominator ? `${numerator}/${denominator}` : numerator === "pure" ? "ratio" : numerator || "number", tagged: true });
+      value: Number(fact.numericValue), shown: fact.rawValue, unit: denominator ? `${numerator}/${denominator}` : numerator === "pure" ? "ratio" : numerator || "number", tagged: true,
+      sourceLocator: { start: at, end: fact.source.locator.end } });
   }
   for (const asset of tables) {
+    // A spanning value under different logical headings has no unique inferred
+    // period. Keep the original cell visible and only trust explicit XBRL tags.
+    const layout = tableLocations.get(asset.tableId)!;
+    const ambiguous = new Set<string>();
+    layout.grid.rows.forEach((row, ri) => {
+      if (ri < layout.headers) return;
+      for (const cell of row.cells) {
+        if (!cell.text || (cell.colSpan === 1 && cell.rowSpan === 1)) continue;
+        const columns = new Set<number>();
+        for (let physical = cell.column; physical < cell.column + cell.colSpan; physical++) {
+          const column = layout.columnMap.get(physical);
+          if (column !== undefined && column > 0) columns.add(column - 1);
+        }
+        if (columns.size < 2 && cell.rowSpan === 1) continue;
+        for (let r = ri; r < Math.min(layout.grid.rows.length, ri + cell.rowSpan); r++) {
+          for (const c of columns) ambiguous.add(`${r - layout.headers}:${c}`);
+        }
+      }
+    });
     const byColumn = new Map<number, FilingFactRow[]>();
     for (const fact of facts) if (fact.passageId === asset.tableId && fact.col !== null && fact.periodEnd) byColumn.set(fact.col, [...byColumn.get(fact.col) ?? [], fact]);
     const fromTagged = new Map<number, FilingFactRow>();
     for (const [column, found] of byColumn) if (new Set(found.map(f => `${f.periodStart}|${f.periodEnd}|${f.periodMonths}|${f.unit}`)).size === 1) fromTagged.set(column, found[0]!);
-    const scale = /billions/i.test(asset.table.unit ?? "") ? 1e9 : /millions/i.test(asset.table.unit ?? "") ? 1e6 : /thousands/i.test(asset.table.unit ?? "") ? 1e3 : null;
+    const scaleOf = (text: string) => ({ billions: 1e9, millions: 1e6, thousands: 1e3 })[text.toLowerCase()] ?? null;
+    const units = asset.table.unit ?? "";
+    const scale = scaleOf(units.match(/\b(billions|millions|thousands)\b/i)?.[1] ?? "");
+    const shareScale = scaleOf(units.match(/\bshares?\s+in\s+(billions|millions|thousands)\b/i)?.[1] ?? "");
     const stated = [asset.table.unit ?? "", ...asset.table.rows.flatMap(row => row.cells.map(cell => cell.text))].join(" ");
     const currencies = [
       /\b(?:RMB|CNY)\b/.test(stated) ? "CNY" : null, /\bEUR\b|€/.test(stated) ? "EUR" : null,
@@ -367,7 +406,7 @@ export function parseMaterialHtml(filing: MaterialFiling, source: MaterialSource
     ].filter(value => value !== null);
     const currency = currencies.length === 1 ? currencies[0]! : null;
     asset.table.rows.forEach((row, r) => row.cells.forEach((cell, c) => {
-      if (cell.value === null || taggedCells.has(`${asset.tableId}|${r}|${c}`)) return;
+      if (cell.value === null || taggedCells.has(`${asset.tableId}|${r}|${c}`) || ambiguous.has(`${r}:${c}`)) return;
       const label = [...row.path, row.label].filter(Boolean).join(" > ");
       const column = asset.table.columns[c] ?? "";
       const tagged = fromTagged.get(c), named = headingPeriod(column.replace(/\s*>\s*/g, " "));
@@ -377,12 +416,12 @@ export function parseMaterialHtml(filing: MaterialFiling, source: MaterialSource
         && /\b(?:used|outstanding|issued|repurchased|vested|weighted|number)\b/i.test(label)
         && !/\b(?:expenses?|costs?|value|price|proceeds|payments?|cash)\b/i.test(row.label);
       const count = /\bemployees\b/i.test(label) || /\bnumber of\b/i.test(label) && !shares;
-      const perShare = !shares && /per (?:basic |diluted |common )?share/i.test(label);
+      const perShare = !shares && /\b(?:EPS|per (?:basic |diluted |common )?share)\b/i.test(label);
       if (!end && !/\bQ[1-4]\s+(?:19|20)\d{2}\b/.test(column)) return;
       if (!percent && !shares && !count && !perShare && (scale === null || currency === null)) return;
       if (perShare && currency === null) return;
       const unit = percent ? "percent" : shares ? "shares" : count ? "number" : perShare ? `${currency}/shares` : currency!;
-      const multiplier = percent || perShare || count ? 1 : scale ?? 1;
+      const multiplier = percent || perShare || count ? 1 : shares ? shareScale ?? scale ?? 1 : scale ?? 1;
       const outstanding = shares && /\boutstanding\b/i.test(label) && !/\b(?:weighted|average)\b/i.test(label);
       const periodMonths = /\bTTM\b|trailing twelve months/i.test(label) ? 12 : count || outstanding || /end of (?:the )?period/i.test(label) || /balance sheets?/i.test(asset.title) ? 0 : tagged?.periodMonths ?? named.months ?? (/\bQ[1-4]\s+(?:19|20)\d{2}\b/.test(column) ? 3 : null);
       const beginning = /beginning of (?:the )?period/i.test(label);

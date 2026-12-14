@@ -1,3 +1,4 @@
+import { getMaterialMarkdown } from "../../../foundation/filing-material/markdown.ts";
 import { z } from "zod";
 import type { MaterialIndexedBlock, MaterialRef, MaterialSnapshot, MaterialSource } from "../../../foundation/filing-material/contract.ts";
 import type { FilingTable } from "../../../foundation/filing-material/filing-content-contract.ts";
@@ -281,7 +282,7 @@ function instanceResidual(text: string, snapshot: MaterialSnapshot, source: Mate
 async function readSnapshotBlockText(env: Pick<AnalysisEnv, "SEC_FILINGS">, snapshot: MaterialSnapshot, block: MaterialIndexedBlock): Promise<string> {
   if (block.storage === "inline") return block.text;
   if (!block.range || block.range.offset + block.range.length > snapshot.markdown.bytes) throw new Error(`SEMANTIC_BLOCK_INCOMPLETE:${block.id}`);
-  const object = await env.SEC_FILINGS.get(snapshot.markdown.key, { range: { offset: block.range.offset, length: block.range.length } });
+  const object = await getMaterialMarkdown(env, snapshot, { offset: block.range.offset, length: block.range.length });
   if (!object) throw new Error(`SEMANTIC_BLOCK_MISSING:${block.id}`);
   const bytes = new Uint8Array(await object.arrayBuffer());
   if (bytes.byteLength !== block.range.length || await materialDigest(bytes) !== block.range.sha256) throw new Error(`SEMANTIC_BLOCK_CHANGED:${block.id}`);

@@ -6,7 +6,7 @@ import { blockText } from "../../../foundation/publishing/artifact/document.ts";
 import { readArtifactVersion } from "../../../foundation/publishing/artifact/store.ts";
 import { listFilingMaterials, readMaterialSnapshot } from "../../../foundation/filing-material/store.ts";
 import { releasePeriodEnd } from "../../../foundation/financials/runtime/earnings-release.ts";
-import { readFilingMarkdown, searchFilingMarkdown, sourceText } from "../../../foundation/filing-material/read.ts";
+import { withSourceReadings } from "../../../foundation/filing-material/original.ts";
 import { loadReportContinuity } from "./sec/continuity.ts";
 import type { SecFiling } from "./sec/sec.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
@@ -95,67 +95,38 @@ async function priorModel(env: AnalysisEnv, filing: SecFiling, cutoff: string) {
 /** Date of the earnings period in the release itself. Its cover date is the disclosure event. */
 export function earningsPeriod(snapshot: MaterialSnapshot) {
     const earningsDocs = new Set(snapshot.documents.filter(d => /^EX-99/i.test(d.type) || d.filename === snapshot.filing.primaryDocument).map(d => d.id));
-    const text = snapshot.blocks.filter(b => earningsDocs.has(b.documentId) && b.kind === "paragraph" && b.text).map(b => b.text).join("\n");
+    const text = snapshot.blocks.filter(b => earningsDocs.has(b.documentId) && b.kind === "paragraph").map(b => b.readingText ?? b.text ?? "").join("\n");
     return releasePeriodEnd(text, snapshot.filing.filedAt);
 }
 
-/** Markdown-aware period detector: falls back to reading stored Markdown blocks when large exhibits store text out-of-line. */
+/** Large text in an older frozen filing can be recovered from the original document. */
 export async function resolveEarningsPeriod(env: AnalysisEnv, snapshot: MaterialSnapshot): Promise<string | null> {
     const direct = earningsPeriod(snapshot);
-    if (direct) return direct;
-    const earningsDocs = new Set(snapshot.documents.filter(d => /^EX-99/i.test(d.type) || d.filename === snapshot.filing.primaryDocument).map(d => d.id));
-    const chunks: string[] = [];
-    for (const block of snapshot.blocks.filter(b => earningsDocs.has(b.documentId) && b.kind === "paragraph").slice(0, 6)) {
-        if (block.storage === "inline" && block.text) chunks.push(block.text);
-        else if (block.range) {
-            const page = await readFilingMarkdown(env, snapshot, { anchor: block.id, maxChars: 6000 }).catch(() => null);
-            if (page?.text) chunks.push(page.text);
-        }
-    }
-    return chunks.length ? (releasePeriodEnd(chunks.join("\n"), snapshot.filing.filedAt) ?? null) : null;
+    if (direct || !snapshot.blocks.some(b => b.kind === "paragraph" && b.text === null && !b.readingText)) return direct ?? null;
+    return earningsPeriod(await withSourceReadings(env, snapshot)) ?? null;
 }
 
 const GUIDANCE_HEADING = /business outlook|financial outlook|guidance|we expect.*(?:revenue|income)|full.year outlook/i;
 const GUIDANCE_QUERIES = ["business outlook", "financial outlook", "guidance", "full-year outlook", "we expect"];
 
-async function collectGuidanceBlocks(env: AnalysisEnv, snap: MaterialSnapshot, requireCurrentDoc: boolean): Promise<Array<{ material: MaterialRef; anchor: string; url: string; text: string }>> {
-    const allowedDoc = (docId: string) => {
-        if (!requireCurrentDoc) return true;
-        return /^(?:EX-99|8-K|6-K)/i.test(snap.documents.find(d => d.id === docId)?.type ?? "");
-    };
-    const seen = new Set<string>();
-    const candidateIds: string[] = [];
-    for (const b of snap.blocks) {
-        if (!allowedDoc(b.documentId)) continue;
-        if (GUIDANCE_HEADING.test(b.title + " " + (b.text ?? "")) && !seen.has(b.id)) {
-            seen.add(b.id);
-            candidateIds.push(b.id);
-        }
-    }
+async function collectGuidanceBlocks(env: AnalysisEnv, snap: MaterialSnapshot, requireCurrentDoc: boolean) {
+    const material = await withSourceReadings(env, snap);
+    const eligible = new Set(material.documents.filter(d => /^(?:EX-99|8-K|6-K)/i.test(d.type)).map(d => d.id));
+    const candidates = material.blocks
+        .filter(b => b.kind !== "code" && (!requireCurrentDoc || eligible.has(b.documentId)))
+        .map(b => {
+            const text = b.readingText ?? b.text ?? "";
+            return { block: b, text, search: (b.title + " " + text).toLowerCase() };
+        });
+    const selected = new Set(candidates.filter(c => GUIDANCE_HEADING.test(c.search)));
     for (const query of GUIDANCE_QUERIES) {
-        if (candidateIds.length >= 14) break;
-        const found = await searchFilingMarkdown(env, snap, { query, limit: 6 }).catch(() => ({ matches: [] }));
-        for (const match of found.matches) {
-            const block = snap.blocks.find(b => b.id === match.anchor);
-            if (!block || !allowedDoc(block.documentId) || seen.has(match.anchor)) continue;
-            seen.add(match.anchor);
-            candidateIds.push(match.anchor);
-        }
+        if (selected.size >= 14) break;
+        const terms = query.split(" ");
+        for (const candidate of candidates.filter(c => terms.every(term => c.search.includes(term))).slice(0, 6)) selected.add(candidate);
     }
-    const out: Array<{ material: MaterialRef; anchor: string; url: string; text: string }> = [];
-    for (const blockId of candidateIds.slice(0, 14)) {
-        const direct = await sourceText(env, snap, blockId).catch(() => null);
-        if (direct) {
-            out.push({ material: snap.ref, anchor: blockId, url: direct.url, text: direct.text.slice(0, 1600) });
-            continue;
-        }
-        const page = await readFilingMarkdown(env, snap, { anchor: blockId, maxChars: 1600 }).catch(() => null);
-        const block = snap.blocks.find(b => b.id === blockId);
-        if (page?.text) {
-            out.push({ material: snap.ref, anchor: blockId, url: block?.sourceUrl ?? snap.filing.documentUrl, text: page.text.slice(0, 1600) });
-        }
-    }
-    return out;
+    return [...selected].slice(0, 14).map(({ block, text }) => ({
+        material: snap.ref, anchor: block.id, url: block.sourceUrl, text: text.slice(0, 1600),
+    }));
 }
 
 export async function freezeFilingExpectations(env: AnalysisEnv, filing: SecFiling, current: MaterialSnapshot) {

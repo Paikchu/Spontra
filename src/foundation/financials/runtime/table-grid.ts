@@ -3,6 +3,27 @@ import { descendants, nodeText, type Element } from './disclosure-extraction.ts'
 export interface GridCell { column: number; rowSpan: number; colSpan: number; header: boolean; text: string; node: Element }
 export interface TableGrid { rows: { cells: GridCell[] }[]; columns: number; issues: string[] }
 
+function columnLabel(index: number): string {
+  let label = "";
+  for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) {
+    label = String.fromCharCode(65 + ((n - 1) % 26)) + label;
+  }
+  return label;
+}
+
+/** One entry per non-empty physical cell. Spans are coordinates, not copies of the amount. */
+export function sourceTableText(grid: TableGrid): string {
+  return grid.rows.map((row, index) => {
+    const cells = row.cells.filter(cell => cell.text).map(cell => {
+      const first = columnLabel(cell.column);
+      const last = cell.colSpan > 1 ? ":" + columnLabel(cell.column + cell.colSpan - 1) : "";
+      const height = cell.rowSpan > 1 ? " rowspan=" + cell.rowSpan : "";
+      return "[" + first + last + height + "] " + cell.text;
+    });
+    return cells.length ? "R" + (index + 1) + " " + cells.join("   ") : "";
+  }).filter(Boolean).join("\n");
+}
+
 const ancestor = (n: Element, tag: string): Element | null => { for (let p = n.parent; p; p = p.parent) if (p.local === tag) return p; return null; };
 
 /**

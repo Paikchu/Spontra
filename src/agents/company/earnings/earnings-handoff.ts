@@ -32,14 +32,14 @@ function isEarningsReleaseCandidate(filing: SecFiling, material: MaterialSnapsho
       ? /(?:^|[^\d.])2\.02(?:$|[^\d.])/.test(items)
       : material.blocks.some(
           (b) =>
-            b.filename === material.filing.primaryDocument && /^\s*item\s+2\.02\b/i.test(b.title + " " + (b.text ?? "")),
+            b.filename === material.filing.primaryDocument && /^\s*item\s+2\.02\b/i.test(b.title + " " + (b.readingText ?? b.text ?? "")),
         );
   }
   if (/^6-K(?:\/A)?$/.test(filing.form)) {
     return material.blocks.some((b) => {
       const docType = material.documents.find((d) => d.id === b.documentId)?.type ?? "";
       return (/^EX-99/i.test(docType) || b.filename === material.filing.primaryDocument)
-        && SIX_K_EARNINGS_SIGNAL.test(b.title + " " + (b.text ?? ""));
+        && SIX_K_EARNINGS_SIGNAL.test(b.title + " " + (b.readingText ?? b.text ?? ""));
     });
   }
   return false;
@@ -59,7 +59,7 @@ export async function resolveEarningsReleasePeriod(env: AnalysisEnv, filing: Sec
   const sync = earningsReleasePeriod(filing, material);
   if (sync) return sync;
   if (!isEarningsReleaseCandidate(filing, material)) {
-    // Check if an EX-99 block stored in Markdown carries an earnings release period.
+    // Check older EX-99 disclosures with out-of-line text.
     const hasEx99 = material.documents.some((d) => /^EX-99/i.test(d.type));
     if (!hasEx99 && !/^6-K(?:\/A)?$/.test(filing.form)) return null;
   }

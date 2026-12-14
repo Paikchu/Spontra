@@ -123,7 +123,7 @@ ${strategy.reviewerNote}
 - \`/workspace/in/sources.json\`: pre-registered \`SourceSnapshot\` records.
 - \`/workspace/in/frozen-context.json\`: frozen upstream public research claims & observations.
 - \`/workspace/in/seed-sources.json\`: curated primary source URLs.
-${run.frozenFilings.length ? "- `/workspace/in/filings/{i}/`: prepared frozen SEC filing materials (`manifest.json`, `sections/*.md`, `tables/*.csv`).\n" : ""}${
+${run.frozenFilings.length ? "- `/workspace/in/filings/{i}/`: prepared frozen SEC filing materials (`manifest.json`, `slices/*.txt`, `tables/*.csv`).\n" : ""}${
     spec.draft ? "- `/workspace/in/draft.json` & `/workspace/in/notes.json`: enrichment baseline draft and prior evidence notes.\n" : ""
   }${spec.previousReview ? "- `/workspace/in/previous-review.json`: prior review issues to resolve.\n" : ""}
 ## 2. Host Modules inside \`execute\`
@@ -443,9 +443,10 @@ export function createPublicResearchPiLoader(strategies: MarketResearchStrategie
     spec: PublicResearchSessionSpec,
     env: AnalysisEnv,
   ): Promise<PiAgentSpec<PublicResearchPiState>> {
-    const [{ effectiveProviderFor }, { readMaterialSnapshot }] = await Promise.all([
+    const [{ effectiveProviderFor }, { readMaterialSnapshot }, { withSourceReadings }] = await Promise.all([
       import("../../../ai/config.ts"),
       import("../../../foundation/filing-material/index.ts"),
+      import("../../../foundation/filing-material/original.ts"),
     ]);
 
     const { run } = spec;
@@ -473,7 +474,7 @@ export function createPublicResearchPiLoader(strategies: MarketResearchStrategie
     for (const [idx, ref] of run.frozenFilings.entries()) {
       const snapshot = await readMaterialSnapshot(env, ref).catch(() => null);
       if (!snapshot) continue;
-      const exported = exportMaterialWorkspaceFiles(snapshot, { prefix: `/workspace/in/filings/${idx + 1}` });
+      const exported = exportMaterialWorkspaceFiles(await withSourceReadings(env, snapshot), { prefix: `/workspace/in/filings/${idx + 1}` });
       extraFiles.push(...exported.files);
       filingSourceRefs.push(...exported.validSourceRefs);
     }

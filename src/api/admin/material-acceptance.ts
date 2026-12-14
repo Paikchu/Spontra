@@ -1,3 +1,4 @@
+import { getMaterialMarkdown } from "../../foundation/filing-material/markdown.ts";
 import { z } from "zod";
 import { getAgentByName } from "agents";
 import { edgarListings } from "../../foundation/sec-archive";
@@ -359,7 +360,7 @@ export async function handleMaterialAcceptance(request: Request, env: Env): Prom
       }
       if (url.searchParams.get("kind") !== "markdown") throw new Error("Unknown acceptance file kind");
       const snapshot = await readMaterialSnapshot(env, entry.material);
-      const object = await env.SEC_FILINGS.get(snapshot.markdown.key);
+      const object = await getMaterialMarkdown(env, snapshot);
       if (!object) throw new Error("Prepared Markdown object is missing");
       if (!("body" in object) || !(object.body instanceof ReadableStream)) throw new Error("Prepared Markdown streaming body is unavailable");
       return new Response(object.body, { headers: {

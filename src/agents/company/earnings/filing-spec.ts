@@ -71,7 +71,7 @@ export type PeriodicState = {
   texts: Record<string, string>;
   openedAttachments?: Record<
     string,
-    { accession: string; attachmentId: string; filename: string; type: string; cacheKey: string; sourceUrl: string }
+    { accession: string; attachmentId: string; filename: string; type: string; cacheKey: string; sourceUrl: string; sourceId?: string }
   >;
   materials: MaterialRef[];
   markdownRead: boolean;
