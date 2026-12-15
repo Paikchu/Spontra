@@ -370,6 +370,25 @@ enum PortfolioPreviewFixtures {
                         researchLink: nil
                     ),
                     PortfolioPositionDTO(
+                        positionId: "acct-margin-1:DRAM:1",
+                        accountId: "acct-margin-1",
+                        accountName: "IBKR Margin 主账户",
+                        ticker: "DRAM",
+                        displaySymbol: "DRAM",
+                        description: "Roundhill Memory ETF",
+                        assetType: "etf",
+                        quantity: 260,
+                        marketValue: 12800,
+                        estimatedBaseMarketValue: 12800,
+                        unrealizedPnl: 1920,
+                        weightPct: 6.4,
+                        currency: "USD",
+                        sector: "指数与 ETF",
+                        cashEquivalent: false,
+                        optionDetails: nil,
+                        researchLink: nil
+                    ),
+                    PortfolioPositionDTO(
                         positionId: "acct-margin-1:NVDA:2",
                         accountId: "acct-margin-1",
                         accountName: "IBKR Margin 主账户",

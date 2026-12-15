@@ -376,7 +376,7 @@ struct WorkspaceSidebar: View {
         let title = if hasWatched && hasHeldOnly {
             "自选与持仓"
         } else if !hasWatched && hasHeldOnly {
-            "持仓公司"
+            "持仓标的"
         } else {
             "自选公司"
         }
@@ -772,7 +772,7 @@ struct TickerWatchlistManagerSheet: View {
     }
 
     private var filteredCompanies: [HomeCompanyDTO] {
-        store.companies.filter { $0.matches(query) }
+        store.allSearchableCompanies.filter { $0.matches(query) }
     }
 
     var body: some View {
@@ -802,7 +802,11 @@ struct TickerWatchlistManagerSheet: View {
                                                 .font(.footnote)
                                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                                         }
-                                        Text("\(company.formattedFiscalLabel) · 营收 \(FinanceFormat.compactMoney(company.revenue?.value, currency: company.revenue?.currency ?? "USD"))")
+                                        Text(
+                                            company.latestPeriod == nil && company.revenue == nil
+                                                ? "ETF / 持仓标的 · 实时行情"
+                                                : "\(company.formattedFiscalLabel) · 营收 \(FinanceFormat.compactMoney(company.revenue?.value, currency: company.revenue?.currency ?? "USD"))"
+                                        )
                                             .font(.caption2.monospacedDigit())
                                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                                     }

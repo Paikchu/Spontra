@@ -22,6 +22,8 @@ struct SidebarCompanyItem: Identifiable, Hashable {
     let company: HomeCompanyDTO
     let isWatched: Bool
     let isHeld: Bool
+    var isETF: Bool = false
+    var isCoveredResearch: Bool = true
 
     var id: String { company.ticker }
 }
@@ -225,7 +227,28 @@ final class SpontraStore {
     }
 
     var selectedCompany: HomeCompanyDTO? {
-        companies.first(where: { $0.ticker == selectedTicker })
+        let normalized = selectedTicker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !normalized.isEmpty else { return nil }
+        return companies.first(where: { $0.ticker.uppercased() == normalized })
+            ?? sidebarCompanies.first(where: { $0.company.ticker.uppercased() == normalized })?.company
+    }
+
+    func isCoveredCompany(_ ticker: String) -> Bool {
+        let normalized = ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !normalized.isEmpty else { return false }
+        return companies.contains { $0.ticker.uppercased() == normalized }
+    }
+
+    func positionsForTicker(_ ticker: String) -> [PortfolioPositionDTO] {
+        let normalized = ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !normalized.isEmpty else { return [] }
+        let positions = displayPortfolioDashboard?.snapshot?.positions ?? []
+        return positions
+            .filter {
+                Self.resolvedPositionTicker($0) == normalized
+                    && (abs($0.quantity) > 1e-9 || abs($0.estimatedBaseMarketValue) > 1e-6)
+            }
+            .sorted { abs($0.estimatedBaseMarketValue) > abs($1.estimatedBaseMarketValue) }
     }
 
     /// 解析持仓对应的标的代码；期权优先使用 underlyingTicker。
@@ -245,33 +268,48 @@ final class SpontraStore {
         return isShort ? -magnitude : magnitude
     }
 
-    /// 过滤掉 ETF、现金、债券、数字资产等非个股持仓，保留个股正股与个股期权（按多账户合并后总市值降序）。
-    static func isIndividualStockPosition(_ pos: PortfolioPositionDTO) -> Bool {
+    static func isETFPosition(_ pos: PortfolioPositionDTO) -> Bool {
+        if pos.assetType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "etf" {
+            return true
+        }
+        let descriptor = [pos.sector, pos.description].compactMap { $0 }.joined(separator: " ")
+        guard !descriptor.isEmpty else { return false }
+        return descriptor.range(
+            of: #"(^|[\s(/\-,])(etf|etn|etp|exchange[\s-]+traded[\s-]+fund)($|[\s)/\-,])|指数与\s*etf"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
+    }
+
+    /// 过滤掉现金、货币基金、债券、数字资产等，保留个股正股、ETF 及对应期权（按多账户合并后总市值降序）。
+    static func isSidebarHeldPosition(_ pos: PortfolioPositionDTO) -> Bool {
         let ticker = resolvedPositionTicker(pos)
         guard !ticker.isEmpty else { return false }
         guard !pos.cashEquivalent else { return false }
-        let normalizedAssetType = pos.assetType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard normalizedAssetType == "equity" || normalizedAssetType == "option" else {
-            return false
-        }
         guard abs(pos.quantity) > 1e-9 || abs(pos.estimatedBaseMarketValue) > 1e-6 else {
             return false
         }
         let descriptor = [pos.sector, pos.description].compactMap { $0 }.joined(separator: " ")
         if !descriptor.isEmpty,
            descriptor.range(
-               of: #"(^|[\s(/\-,])(etf|etn|etp|index\s+fund|mutual\s+fund|money\s+market|treasury\s+bill)($|[\s)/\-,])|指数与\s*etf"#,
+               of: #"(^|[\s(/\-,])(money\s+market|treasury\s+bill|cash\s+equivalent)($|[\s)/\-,])|货币基金|现金等价"#,
                options: [.regularExpression, .caseInsensitive]
            ) != nil {
             return false
         }
-        return true
+        let normalizedAssetType = pos.assetType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalizedAssetType == "equity" || normalizedAssetType == "etf" || normalizedAssetType == "option" {
+            return true
+        }
+        if normalizedAssetType == "other" {
+            return isETFPosition(pos) || HomeCompanyDTO.fallbackDisplayName(for: ticker) != nil
+        }
+        return false
     }
 
     var portfolioEquityTickers: [String] {
         let positions = displayPortfolioDashboard?.snapshot?.positions ?? []
         var totalsByTicker: [String: Double] = [:]
-        for pos in positions where Self.isIndividualStockPosition(pos) {
+        for pos in positions where Self.isSidebarHeldPosition(pos) {
             let ticker = Self.resolvedPositionTicker(pos)
             totalsByTicker[ticker, default: 0] += abs(pos.estimatedBaseMarketValue)
         }
@@ -283,22 +321,85 @@ final class SpontraStore {
             .map(\.key)
     }
 
-    /// 个股仓位占比（按 ticker 合并多账户正股与个股期权净权重，买入为正、卖出为负，单位 %）。
+    /// 标的仓位占比（按 ticker 合并多账户正股、ETF 与期权净权重，买入为正、卖出为负，单位 %）。
     var portfolioWeightByTicker: [String: Double] {
         let positions = displayPortfolioDashboard?.snapshot?.positions ?? []
         var weights: [String: Double] = [:]
-        for pos in positions where Self.isIndividualStockPosition(pos) {
+        for pos in positions where Self.isSidebarHeldPosition(pos) {
             let ticker = Self.resolvedPositionTicker(pos)
             weights[ticker, default: 0] += Self.signedWeightPct(for: pos)
         }
         return weights
     }
 
-    /// 侧边栏公司列表：默认合并自选公司与用户持仓中的个股（去重，自选优先，持仓按市值降序）。
+    /// 侧边栏标的列表：默认合并自选标的与用户持仓（个股、ETF、期权），去重，自选优先，持仓按市值降序。
     var sidebarCompanies: [SidebarCompanyItem] {
         let companyMap = Dictionary(
             uniqueKeysWithValues: companies.map { ($0.ticker.uppercased(), $0) }
         )
+        let positions = displayPortfolioDashboard?.snapshot?.positions ?? []
+        let heldLegsByTicker = Dictionary(grouping: positions.filter { Self.isSidebarHeldPosition($0) }) {
+            Self.resolvedPositionTicker($0)
+        }
+
+        func synthesizedItem(for ticker: String, isWatched: Bool, isHeld: Bool) -> SidebarCompanyItem? {
+            let legs = heldLegsByTicker[ticker] ?? []
+            if let covered = companyMap[ticker] {
+                return SidebarCompanyItem(
+                    company: covered,
+                    isWatched: isWatched,
+                    isHeld: isHeld,
+                    isETF: legs.contains(where: Self.isETFPosition),
+                    isCoveredResearch: true
+                )
+            }
+            if !legs.isEmpty {
+                let nonOptionDesc = legs
+                    .first(where: { $0.assetType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "option" })?
+                    .description?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let anyDesc = legs
+                    .compactMap { $0.description?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .first(where: { !$0.isEmpty })
+                let bestName = (nonOptionDesc?.isEmpty == false ? nonOptionDesc! : nil)
+                    ?? anyDesc
+                    ?? ticker
+                let dto = HomeCompanyDTO(
+                    ticker: ticker,
+                    name: bestName,
+                    nameZh: nil,
+                    aliases: nil,
+                    latestPeriod: nil,
+                    revenue: nil
+                )
+                return SidebarCompanyItem(
+                    company: dto,
+                    isWatched: isWatched,
+                    isHeld: isHeld,
+                    isETF: legs.contains(where: Self.isETFPosition),
+                    isCoveredResearch: false
+                )
+            }
+            if let fallbackName = HomeCompanyDTO.fallbackDisplayName(for: ticker) {
+                let dto = HomeCompanyDTO(
+                    ticker: ticker,
+                    name: fallbackName,
+                    nameZh: fallbackName,
+                    aliases: nil,
+                    latestPeriod: nil,
+                    revenue: nil
+                )
+                return SidebarCompanyItem(
+                    company: dto,
+                    isWatched: isWatched,
+                    isHeld: isHeld,
+                    isETF: fallbackName.localizedCaseInsensitiveContains("ETF") || fallbackName.contains("纳指"),
+                    isCoveredResearch: false
+                )
+            }
+            return nil
+        }
+
         let watchedOrder = watchlistTickers.map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         }
@@ -309,15 +410,21 @@ final class SpontraStore {
         var result: [SidebarCompanyItem] = []
 
         for ticker in watchedOrder {
-            guard !seen.contains(ticker), let company = companyMap[ticker] else { continue }
+            guard !seen.contains(ticker),
+                  let item = synthesizedItem(for: ticker, isWatched: true, isHeld: heldSet.contains(ticker)) else {
+                continue
+            }
             seen.insert(ticker)
-            result.append(SidebarCompanyItem(company: company, isWatched: true, isHeld: heldSet.contains(ticker)))
+            result.append(item)
         }
 
         for ticker in heldOrder {
-            guard !seen.contains(ticker), let company = companyMap[ticker] else { continue }
+            guard !seen.contains(ticker),
+                  let item = synthesizedItem(for: ticker, isWatched: false, isHeld: true) else {
+                continue
+            }
             seen.insert(ticker)
-            result.append(SidebarCompanyItem(company: company, isWatched: false, isHeld: true))
+            result.append(item)
         }
 
         guard !sidebarCompanyOrder.isEmpty else {
@@ -336,6 +443,14 @@ final class SpontraStore {
             }
         let unorderedPart = result.filter { rankByTicker[$0.company.ticker.uppercased()] == nil }
         return orderedPart + unorderedPart
+    }
+
+    var allSearchableCompanies: [HomeCompanyDTO] {
+        let coveredSet = Set(companies.map { $0.ticker.uppercased() })
+        let extras = sidebarCompanies
+            .map(\.company)
+            .filter { !coveredSet.contains($0.ticker.uppercased()) }
+        return companies + extras
     }
 
     func moveSidebarCompanies(from source: IndexSet, to destination: Int) {
@@ -486,7 +601,11 @@ final class SpontraStore {
         }
         if destination == .company, !selectedTicker.isEmpty {
             Task {
-                await loadCompanyBundle(ticker: selectedTicker, force: false)
+                if isCoveredCompany(selectedTicker) {
+                    await loadCompanyBundle(ticker: selectedTicker, force: false)
+                } else {
+                    await loadMarketDaily(ticker: selectedTicker, force: false)
+                }
             }
         } else if destination == .macro {
             Task {
@@ -511,7 +630,11 @@ final class SpontraStore {
             isMenuOpen = false
         }
         Task {
-            await loadCompanyBundle(ticker: ticker, force: false)
+            if isCoveredCompany(ticker) {
+                await loadCompanyBundle(ticker: ticker, force: false)
+            } else {
+                await loadMarketDaily(ticker: ticker, force: false)
+            }
         }
     }
 
@@ -549,7 +672,9 @@ final class SpontraStore {
         if let cachedHome = diskCache.load(HomeDigestResponse.self, forKey: homeCacheKey) {
             companies = sortedCompanies(cachedHome.value.companies)
             if activeDestination == .company,
-               selectedTicker.isEmpty || !companies.contains(where: { $0.ticker == selectedTicker }),
+               selectedTicker.isEmpty
+               || (!isCoveredCompany(selectedTicker)
+                   && !sidebarCompanies.contains(where: { $0.company.ticker.caseInsensitiveCompare(selectedTicker) == .orderedSame })),
                let fallback = sidebarCompanies.first?.company.ticker ?? companies.first?.ticker {
                 selectedTicker = fallback
             }
@@ -655,7 +780,9 @@ final class SpontraStore {
                     companies = sortedCompanies(home.companies)
                     diskCache.saveRaw(data, forKey: homeCacheKey, etag: etag)
                     if activeDestination == .company,
-                       selectedTicker.isEmpty || !companies.contains(where: { $0.ticker == selectedTicker }),
+                       selectedTicker.isEmpty
+                       || (!isCoveredCompany(selectedTicker)
+                           && !sidebarCompanies.contains(where: { $0.company.ticker.caseInsensitiveCompare(selectedTicker) == .orderedSame })),
                        let fallback = sidebarCompanies.first?.company.ticker ?? companies.first?.ticker {
                         selectedTicker = fallback
                         TickerIconCache.shared.prefetch(tickers: [fallback])
@@ -671,7 +798,11 @@ final class SpontraStore {
         _ = await researchTask
 
         if activeDestination == .company, !selectedTicker.isEmpty {
-            await loadCompanyBundle(ticker: selectedTicker, force: false)
+            if isCoveredCompany(selectedTicker) {
+                await loadCompanyBundle(ticker: selectedTicker, force: false)
+            } else {
+                await loadMarketDaily(ticker: selectedTicker, force: false)
+            }
         } else if activeDestination == .macro {
             await loadMacroStage(force: false)
         } else if activeDestination == .portfolio {

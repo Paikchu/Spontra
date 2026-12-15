@@ -17,7 +17,11 @@ struct HomeCompanyDTO: Decodable, Identifiable, Hashable, Sendable {
 
     var displayName: String {
         if let zh = nameZh, !zh.isEmpty { return zh }
-        return Self.chineseFallbackNames[ticker] ?? name
+        return Self.chineseFallbackNames[ticker.uppercased()] ?? name
+    }
+
+    static func fallbackDisplayName(for ticker: String) -> String? {
+        chineseFallbackNames[ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()]
     }
 
     var formattedFiscalLabel: String {
@@ -49,7 +53,23 @@ struct HomeCompanyDTO: Decodable, Identifiable, Hashable, Sendable {
         "CRWV": "CoreWeave",
         "NBIS": "Nebius",
         "IREN": "IREN",
-        "SPCX": "SpaceX"
+        "SPCX": "SpaceX",
+        "QQQ": "纳指 100 ETF",
+        "DRAM": "存储芯片 ETF",
+        "SPY": "标普 500 ETF",
+        "VOO": "标普 500 ETF",
+        "IVV": "标普 500 ETF",
+        "VTI": "全美股 ETF",
+        "SOXX": "半导体 ETF",
+        "SMH": "半导体 ETF",
+        "XLK": "科技 ETF",
+        "GLD": "黄金 ETF",
+        "IAU": "黄金 ETF",
+        "SLV": "白银 ETF",
+        "TLT": "20年美债 ETF",
+        "IBIT": "比特币 ETF",
+        "TQQQ": "三倍纳指 ETF",
+        "SQQQ": "三倍做空纳指"
     ]
 }
 
