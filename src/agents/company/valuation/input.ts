@@ -2,6 +2,7 @@ import { buildPeriodExtract, readPeriodExtract } from "../earnings/index.ts";
 import type { FindingRef } from "../../../lib/findings-contract.ts";
 import type { DiagnosticMetric, FactorDistribution, ManagementTargetSet, PeerSelectionBasis, PeriodType, PostmortemEntry, ValuationFact, ValuationPublication } from "./contract.ts";
 import type { BalanceSheet, RpoDisclosure } from "../../../foundation/financials/capital-structure-contract.ts";
+import { isReleaseQuarter } from "../../../foundation/financials/fundamentals/release.ts";
 import type { PeerCompany, PeersPublication } from "../business/peers-contract.ts";
 import type { BusinessMapDirectory } from "../business/publication/contract.ts";
 import { readBusinessMapDirectory } from "../business/reader.ts";
@@ -77,6 +78,8 @@ export type ValuationInput = {
   transcripts: ValuationTranscript[];
   /** Why a figure the models need is missing, by fact id. */
   missing: string[];
+  /** Only unresolved prerequisites for valuing a provisional earnings release. */
+  releaseMissing?: string[];
   fingerprint: string;
   /** The newest RPO disclosure, for recognition windows and the assumed uniform timing reference. */
   rpo: RpoDisclosure | null;
@@ -111,7 +114,20 @@ const num = (value: string | number | null | undefined): number | null => { if (
  */
 export async function readValuationData(env: AnalysisEnv, ticker: string): Promise<{ data: FindingData; snapshot: SecHistorySnapshot | null } | null> {
   const db = requireDb(env);
-  const extract = await readPeriodExtract(db, ticker) ?? await buildPeriodExtract(env, ticker);
+  // A new filing may replace the release for the same quarter before the extract task runs.
+  // Never value the previous period or accession while its replacement is being prepared.
+  const cached = await readPeriodExtract(db, ticker);
+  const current = cached && await db.prepare(`SELECT json_extract(q.value, '$.periodEnd') AS periodEnd,
+      json_extract(q.value, '$.sources[0].id') AS accession
+    FROM financial_complete_current c JOIN financial_complete_versions v ON v.version_id = c.version_id,
+      json_each(v.payload_json, '$.quarters') q
+    WHERE c.cik = COALESCE((SELECT cik FROM financial_collection_jobs WHERE ticker = ? ORDER BY generation DESC LIMIT 1),
+      (SELECT cik FROM financial_complete_versions WHERE ticker = ? ORDER BY generation DESC LIMIT 1))
+    ORDER BY periodEnd DESC LIMIT 1`).bind(ticker, ticker).first<{ periodEnd: string; accession: string }>();
+  const newest = cached && [...cached.data.quarters].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd))[0];
+  const matches = current && newest && current.periodEnd === cached.periodEnd
+    && current.periodEnd === newest.periodEnd && current.accession === newest.sources[0]?.id;
+  const extract = matches ? cached : await buildPeriodExtract(env, ticker);
   if (!extract?.data.quarters.length) return null;
   const history = await new D1CacheStore(db).getCache<SecHistorySnapshot>(secFundamentalsKey(ticker)).then(r => r?.payload ?? null).catch(() => null);
   return { data: extract.data, snapshot: history };
@@ -171,9 +187,11 @@ function shareFacts(snapshot: SecHistorySnapshot | null, periodEnd: string): Val
 const sheetAt = (data: FindingData, periodEnd: string) => data.capital?.quarters.find(q => Math.abs(Date.parse(q.periodEnd) - Date.parse(periodEnd)) <= 20 * DAY)?.balanceSheet ?? null;
 
 /** Every fact the specs name that the stored data can resolve at the newest quarter, with what is missing. */
-function buildFacts(data: FindingData, snapshot: SecHistorySnapshot | null, periodEnd: string, currency: string, disclosedLeases: readonly ValuationFact[] = []): { facts: ValuationFact[]; missing: string[] } {
+export function buildFacts(data: FindingData, snapshot: SecHistorySnapshot | null, periodEnd: string, currency: string, disclosedLeases: readonly ValuationFact[] = []): Pick<ValuationInput, "facts" | "missing" | "releaseMissing"> {
   const facts: ValuationFact[] = [];
   const missing: string[] = [];
+  const quarter = data.quarters.find(q => q.periodEnd === periodEnd);
+  const provisional = quarter && isReleaseQuarter(quarter);
   for (const spec of FACT_SPECS) {
     const resolved = resolveRef(data, spec.ref, periodEnd, spec.span);
     if (!resolved) { if (spec.required) missing.push(spec.id); continue; }
@@ -201,7 +219,21 @@ function buildFacts(data: FindingData, snapshot: SecHistorySnapshot | null, peri
   const bridgeFact = (id: string, label: string, amount: number, formula: string) => facts.push({ id, label, value: amount, unit: currency, currency, periodType: "instant", periodStart: null, periodEnd, basis: "derived", formula, sourceRefs: [...new Set(bridgeSources)], rationale: "Operating rent remains an expense; operating lease liabilities are excluded." });
   if (claims != null) bridgeFact("net_debt", NET_DEBT_LABEL[0], claims, NET_DEBT_FORMULA);
   if (financeLeases != null && value("debt") != null && value("equity") != null && value("cash") != null && value("finance_lease_debt_overlap") !== 1) bridgeFact("invested_capital", "Invested capital excluding operating leases", value("debt")! + financeLeases + value("equity")! - value("cash")! - (value("investments") ?? 0), "debt + finance_leases + equity − cash − investments");
-  const shares = shareFacts(snapshot, periodEnd);
+  // The tagged series may still end a quarter earlier. A release's quarterly average is a valid
+  // substitute for a missing quarterly average, never for an instant or a full-year share count.
+  const shares = shareFacts(snapshot, periodEnd).filter(f => !provisional || (f.periodEnd === periodEnd
+    && (f.periodType === "instant" || (f.periodType === "quarter" && f.periodStart === quarter.periodStart))));
+  const release = data.release;
+  if (provisional && release && release.periodEnd === periodEnd && release.periodStart === quarter.periodStart
+    && release.currency === currency && quarter.sources[0]?.id === release.accession
+    && !shares.some(s => s.id === "shares_diluted_weighted")) {
+    const diluted = release.facts.diluted_shares;
+    if (diluted && diluted.periodEnd === periodEnd && diluted.unit === "shares" && diluted.currency === currency && Number.isFinite(diluted.value) && diluted.value > 0) {
+      shares.push({ id: "shares_diluted_weighted", label: "Diluted weighted-average shares, newest quarter", value: diluted.value,
+        unit: "shares", currency: null, periodType: "quarter", periodStart: release.periodStart, periodEnd, basis: "reported",
+        formula: null, sourceRefs: [release.accession, release.url], rationale: "Quarterly weighted-average diluted shares from the earnings release." });
+    }
+  }
   facts.push(...shares);
   if (!shares.some(s => s.id === "shares_diluted_weighted")) missing.push("shares_diluted_weighted");
   // Derived ratios the models start from, each with its formula in fact ids.
@@ -211,6 +243,12 @@ function buildFacts(data: FindingData, snapshot: SecHistorySnapshot | null, peri
   derived("operating_margin_ttm", "Operating margin, trailing twelve months", revenue && operating != null ? operating / revenue : null, "operating_income_ttm / revenue_ttm");
   derived("effective_tax_rate_ttm", "Effective tax rate, trailing twelve months", pretax && pretax > 0 && tax != null ? Math.min(Math.max(tax / pretax, 0), 0.6) : null, "income_tax_ttm / pretax_income_ttm");
   derived("fcf_ttm", "Free cash flow (CFO − capex), trailing twelve months", by("cfo_ttm") != null && by("capex_ttm") != null ? by("cfo_ttm")! - Math.abs(by("capex_ttm")!) : null, "cfo_ttm − capex_ttm", currency);
+  if (provisional && (quarter.incomeModel === "standard" || quarter.incomeModel === "direct_operating")) {
+    const releaseMissing = FACT_SPECS.filter(spec => spec.required && !facts.some(f => f.id === spec.id && f.currency === currency
+      && f.periodEnd === periodEnd && Number.isFinite(f.value))).map(spec => spec.id);
+    if (!shares.some(s => s.id === "shares_diluted_weighted" || s.id === "shares_outstanding")) releaseMissing.push("shares_diluted_weighted");
+    if (releaseMissing.length) return { facts, missing, releaseMissing };
+  }
   return { facts, missing };
 }
 
@@ -390,7 +428,7 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
   if (!newest) return null;
   const currency = newest.currency;
   const leases = await readFilingLeaseFacts({ DB: db, SEC_FILINGS: env.SEC_FILINGS }, { ticker, periodEnd: newest.periodEnd, currency, researchAsOf, preferredAccession: sheetAt(data, newest.periodEnd)?.source.accession });
-  const { facts, missing } = buildFacts(data, snapshot, newest.periodEnd, currency, leases.facts);
+  const { facts, missing, releaseMissing } = buildFacts(data, snapshot, newest.periodEnd, currency, leases.facts);
   missing.push(...leases.unresolved);
   const distributions = buildDistributions(snapshot, data);
   const diagnostics = buildDiagnostics(facts, snapshot, data, newest.periodEnd);
@@ -441,6 +479,7 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
   const macroPack = await readLatestMacroValuationPack(db).catch(() => null);
   const fingerprint = await sha256(JSON.stringify({
     version: VALUATION_INPUT_VERSION, ticker, periodEnd: newest.periodEnd, currency,
+    ...(releaseMissing ? { releaseMissing } : {}),
     facts: facts.map(f => [f.id, f.value, f.periodEnd]), quarters: data.quarters.map(q => q.periodEnd).sort(),
     documents: documents.map(d => d.documentId).sort(), transcripts: transcripts.map(t => [t.id, t.characters]).sort(),
     ...(filingReports.length ? { filingReports } : {}),
@@ -451,7 +490,7 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
   }));
   return {
     ticker, cik, companyName: await companyName(db, ticker) ?? ticker, currency, financialPeriodEnd: newest.periodEnd, incomeModel: newest.incomeModel ?? "unknown",
-    facts, distributions, diagnostics, documents, filingReports, transcripts, missing, fingerprint,
+    facts, distributions, diagnostics, documents, filingReports, transcripts, missing, fingerprint, releaseMissing,
     rpo, lifecycle: lifecycleOf({ facts, diagnostics }), peers: peers.peers, peerBasis: peers.basis, peerNotes: peers.notes, management, managementNotes, trailingQuarters: buildTrailingQuarters(data, new Map([[newest.periodEnd, leases.facts]])),
     businessGuide, memoryItems, earningsStream, priorPublication, postmortem,
   };

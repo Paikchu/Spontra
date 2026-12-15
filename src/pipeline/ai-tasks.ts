@@ -42,12 +42,11 @@ const storedFingerprint = (env: AnalysisEnv, key: string) => async () =>
 
 
 /**
- * The layers' tasks, lowest first. A layer writes once the layers below have
- * settled for the company, so a company switched on through several layers generates each layer once rather than
- * once per lower publication.
+ * Wait for related publications to settle before generating a new analysis. Company Facts may lag a filing by days.
+ * Its refresh runs independently and fundamentals.updated schedules a new extract and valuation when figures change.
  */
 const LAYER_TASKS = {
-  map: ["collect", "archive", "history", "map-derive", "fundamentals", "events", "presentation", "extract"],
+  map: ["collect", "archive", "history", "map-derive", "events", "presentation", "extract"],
   filings: ["business-classification", "business-tags", "filing-analysis", "memory"],
 } as const;
 /** A run waiting in a lower layer longer than this is stuck, not settling, and no longer holds the layers above. */
@@ -101,7 +100,6 @@ export const AI_TASKS = {
     version: VALUATION_VERSION,
     async run(env, ticker, context): Promise<TaskOutcome> {
       if (env.VALUATION_ENABLED === "false") return { status: "done", detail: { skipped: "valuation disabled" } };
-      // Valuation reads every layer below it: it writes once they have all settled.
       const below = await unsettledValuationBelow(env, ticker, context.now);
       if (below.length) return settling(below);
       const store = new ValuationStore(env.DB!);

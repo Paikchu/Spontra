@@ -5,6 +5,7 @@ import type { PublicCapitalStructure } from '../capital-structure-contract.ts';
 import { checkCompleteQuarter } from '../runtime/completeness.ts';
 import { readReportHistory } from '../runtime/report-history.ts';
 import { cacheKeyPrefixRange, D1CacheStore } from '../../storage/sec-cache.ts';
+import { isReleaseQuarter, readReleaseSnapshot, type ReleaseSnapshot } from '../fundamentals/release.ts';
 import { assembleCapital } from './capital-history.ts';
 import { readStoredAudits, type DisclosureArchiveEnv, type StoredAudit } from './disclosure-audit.ts';
 import { extractDisclosedQuarters, readReportedFacts, SEC_FLOW_PARSER_VERSION, type DocumentSource } from './parser.ts';
@@ -48,6 +49,7 @@ export type MapDerived = {
   builtAt: string;
   reports: PublicBusinessFlow | null;
   capital: PublicCapitalStructure | null;
+  release?: ReleaseSnapshot;
   /** Filings still waiting to be parsed; the reports fill in as they are. */
   pendingFilings: number;
 };
@@ -239,14 +241,23 @@ export async function deriveCompany(env: DisclosureArchiveEnv, ticker: string, b
   }
 
   const capitalInputs = audits.filter(r => r.capital).map(r => `${r.documentId}:${r.contentSha256}:${r.capital!.version}`);
-  const inputs = JSON.stringify([REPORT_QUARTERS_VERSION, REPORT_SELECTION_VERSION, flowKey(flow), used, pending, capitalInputs]);
+  const capital = assembleCapital(audits, flow);
   const previous = await repository.getCache<MapDerived>(snapshotKey(ticker));
+  // An unavailable optional exhibit must not stall the core publication or discard a verified copy for the same filing.
+  const release = isReleaseQuarter(latest) ? await readReleaseSnapshot(env, ticker, latest, capital).catch(() => {
+    console.warn("Earnings exhibit unavailable", { ticker, periodEnd: latest.periodEnd, accession: latest.sources[0]?.id });
+    const cached = previous?.payload.release;
+    return previous?.payload.flowKey === flowKey(flow) && cached?.accession === latest.sources[0]?.id ? cached : undefined;
+  }) : undefined;
+  // Preserve the existing fingerprint for all unaffected issuers.
+  const inputs = JSON.stringify([REPORT_QUARTERS_VERSION, REPORT_SELECTION_VERSION, flowKey(flow), used, pending, capitalInputs,
+    ...(release ? [release] : [])]);
   const gap = { ...(unarchived.length ? { unarchived } : {}), ...(oversized.length ? { oversized } : {}) };
   if (previous?.payload.inputs === inputs) return { spent, built: false, pending, ...gap };
   const snapshot: MapDerived = {
     ticker, flowKey: flowKey(flow), inputs, builtAt: new Date().toISOString(),
     reports: readReportHistory({ ...flow, quarters: [...byPeriod.values()] }, ticker) ?? flow,
-    capital: assembleCapital(audits, flow),
+    capital, ...(release ? { release } : {}),
     pendingFilings: pending,
   };
   await env.DB.batch([

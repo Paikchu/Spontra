@@ -1,3 +1,4 @@
+import type { ReleaseMetric, ReleaseSnapshot } from "../foundation/financials/data/release-facts.ts";
 import { z } from "zod";
 import { type BusinessFlowQuarter, type FlowMetric } from "../foundation/financials/business-flow-contract.ts";
 import { FUNDAMENTAL_METRIC_CATALOG, FUNDAMENTAL_METRIC_LABEL_ZH } from "../foundation/financials/fundamental-metric-catalog.ts";
@@ -49,7 +50,7 @@ const UNAVAILABLE_REASONS: readonly FundamentalsUnavailableReason[] = ["annual_o
  */
 export function readFindingFundamentals(value: unknown, ticker: string): FindingFundamentals | null {
   const body = value as { ticker?: unknown; source?: unknown; status?: unknown; unavailableReason?: unknown } | null;
-  if (!body || body.ticker !== ticker || body.source !== "sec_xbrl") return null;
+  if (!body || body.ticker !== ticker || (body.source !== "sec_xbrl" && body.source !== "sec_filings")) return null;
   const unavailable = body.status === "unavailable" && UNAVAILABLE_REASONS.includes(body.unavailableReason as FundamentalsUnavailableReason) ? body.unavailableReason as FundamentalsUnavailableReason : null;
   if (body.status !== "ready" && !unavailable) return null;
   const parsed = fundamentalsSchema.safeParse(knownSeries(value));
@@ -69,6 +70,7 @@ export type FindingData = {
   history: RevenueHistory | null;
   capital: PublicCapitalStructure | null;
   fundamentals: FindingFundamentals | null;
+  release?: ReleaseSnapshot;
   /** The peers projection, for `{ peer }` references; absent when not loaded. */
   peers?: PeersPublication | null;
   /** Library passages the publication quotes or reads cells from, as served now; absent when not loaded. */
@@ -208,6 +210,23 @@ function balanceMetric(b: BalanceSheet, metric: CapitalMetric): number | null {
   if (liability) return sum(b.liabilities.filter(l => l.group === liability));
   return null;
 }
+const RELEASE_CAPITAL: Partial<Record<CapitalMetric, ReleaseMetric>> = {
+  cash: "cash", debt: "debt", investments: "investments", totalAssets: "total_assets", totalLiabilities: "total_liabilities",
+  currentAssets: "current_assets", currentLiabilities: "current_liabilities", equity: "equity",
+  operatingCashFlow: "operating_cash_flow", capex: "capex", freeCashFlow: "free_cash_flow",
+};
+
+/** Only fill a missing statement, never replace a reconciled one or cross the publication boundary. */
+function releasePoint(data: FindingData, metric: CapitalMetric, end: string): Point | null {
+  const release = data.release, key = RELEASE_CAPITAL[metric];
+  if (!release || !key || !near(release.periodEnd, end)) return null;
+  const q = flowQuarter(data, end), fact = release.facts[key];
+  if (!q || q.periodEnd !== release.periodEnd || q.sources[0]?.id !== release.accession ||
+    !fact || fact.periodEnd !== q.periodEnd || fact.currency !== q.currency || fact.unit !== q.currency || !Number.isFinite(fact.value)) return null;
+  return { value: fact.value, periodStart: BALANCE.includes(metric) ? null : release.periodStart, periodEnd: q.periodEnd,
+    currency: q.currency, accessions: [release.accession, ...(!BALANCE.includes(metric) && fact.derivationFormula ? release.priorAccessions ?? [] : [])] };
+}
+
 function capitalAt(data: FindingData, metric: CapitalMetric, periodEnd: string, span: FindingSpan): Point | null {
   const quarters = data.capital?.quarters ?? [];
   if (metric === "rpo" || metric === "rpoNext12MonthsShare") {
@@ -218,21 +237,24 @@ function capitalAt(data: FindingData, metric: CapitalMetric, periodEnd: string, 
   }
   if (BALANCE.includes(metric)) {
     const b = quarters.find(q => near(q.periodEnd, periodEnd))?.balanceSheet;
-    if (!b) return null;
+    if (!b) return releasePoint(data, metric, periodEnd);
     const value = balanceMetric(b, metric);
     return value == null ? null : { value, periodStart: null, periodEnd: b.asOf, currency: b.currency, accessions: [b.source.accession] };
   }
-  return cashFlowSpan(data, periodEnd, span, c => cashMetric(c, metric));
+  return cashFlowSpan(data, periodEnd, span, c => cashMetric(c, metric), metric);
 }
 /** A cash-flow figure over a span: the twelve-month statement as filed for a fiscal year, otherwise the quarterly statements summed. */
-function cashFlowSpan(data: FindingData, periodEnd: string, span: FindingSpan, pick: (c: CashFlowStatement) => number | null): Point | null {
+function cashFlowSpan(data: FindingData, periodEnd: string, span: FindingSpan, pick: (c: CashFlowStatement) => number | null, metric?: CapitalMetric): Point | null {
   const quarters = data.capital?.quarters ?? [];
   const point = (c: CashFlowStatement | null | undefined): Point | null => { const v = c ? pick(c) : null; return c && v != null ? { value: v, periodStart: c.periodStart, periodEnd: c.periodEnd, currency: c.currency, accessions: c.sources.map(s => s.accession) } : null; };
   if (span === "fiscal_year") {
     const ytd = quarters.find(q => near(q.periodEnd, periodEnd))?.yearToDate;
     if (ytd && monthIndex(ytd.periodEnd) - monthIndex(ytd.periodStart) >= 11) return point(ytd);
   }
-  return overSpan(span, periodEnd, end => point(quarters.find(q => near(q.periodEnd, end))?.cashFlow));
+  return overSpan(span, periodEnd, end => {
+    const statement = quarters.find(q => near(q.periodEnd, end))?.cashFlow;
+    return statement || !metric ? point(statement) : releasePoint(data, metric, end);
+  });
 }
 /** The sum of one economic group of the operating section, when the section's lines reconcile. */
 export const operatingGroup = (c: CashFlowStatement, group: "netIncome" | "nonCash" | "workingCapital" | "other") => c.operating.lines ? sum(c.operating.lines.filter(l => l.group === group)) : null;

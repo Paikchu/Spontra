@@ -28,9 +28,9 @@ async function readCompanyData(env: AnalysisEnv, ticker: string): Promise<Findin
   if (!flow?.quarters.length) return null;
   const snapshot = await readMapDerived(db, flow);
   const quarters = [...new Map([...(snapshot?.reports?.quarters ?? []), ...flow.quarters].map(q => [q.periodEnd, q])).values()];
-  const fundamentals = await getSecFundamentals(db, { ticker, periodCount: 12 })
+  const fundamentals = await getSecFundamentals(db, { ticker, periodCount: 12, release: snapshot?.release })
     .then(r => readFindingFundamentals(r, ticker));
-  return { quarters, history: publication?.history ?? null, capital: snapshot?.capital ?? null, fundamentals };
+  return { quarters, history: publication?.history ?? null, capital: snapshot?.capital ?? null, fundamentals, release: snapshot?.release };
 }
 
 /** The categories a company's verified or confirmed business links name, each once, sorted. */

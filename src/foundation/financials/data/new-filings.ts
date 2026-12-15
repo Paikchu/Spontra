@@ -10,11 +10,19 @@ export type NewFiling = { accession: string; form: string; filedAt: string; repo
 const DAY = 86_400_000;
 const periodic = (form: string) => /^(?:10-[QK]|20-F|40-F)(?:\/A)?$/.test(form);
 const release = (q: BusinessFlowQuarter) => /^Earnings release/i.test(q.sources[0]?.title ?? '');
+const replacesRelease = (filing: NewFiling, quarter: BusinessFlowQuarter) => {
+  const source = quarter.sources[0];
+  const published = source?.publishedAt ?? quarter.reportedAt;
+  if (!source?.id || !published || !/^10-[QK](?:\/A)?$/.test(filing.form)) return false;
+  const from8K = /^(?:Earnings release \(Form |SEC (?:filing )?)8-K\b/i.test(source.title) || /^SEC 8-K\b/i.test(quarter.basisLabel);
+  return from8K && !!filing.accession && filing.accession !== source.id
+    && filing.reportDate === quarter.periodEnd && filing.filedAt >= published.slice(0, 10);
+};
 
 /**
  * The filings that may report a quarter after the newest published one, oldest first, or null before discovery has listed them. A filing counts once: one with a
  * read note under this version is passed over. Before the newest quarter has ended 70 days, only a quarterly report
- * replacing an earnings release can add to it; nothing filed before the newest quarter's own source is new.
+ * replacing an earnings release can add to it. A 10-Q or 10-K for the announced period can arrive the same day.
  */
 export async function newFilings(db: D1Database, ticker: string, cik: string, newest: BusinessFlowQuarter): Promise<NewFiling[] | null> {
   // Discovery's own listing, not the reports index (sec_filings): a data-only issuer has no reports index, and the
@@ -29,7 +37,8 @@ export async function newFilings(db: D1Database, ticker: string, cik: string, ne
   const sourceFiled = newest.sources[0]?.publishedAt ?? newest.reportedAt ?? newest.periodEnd;
   const quarterOver = new Date(Date.parse(newest.periodEnd) + 70 * DAY).toISOString().slice(0, 10);
   return [...new Map(filings.filter(f => !read.has(f.accession)).map(f => [f.accession, f])).values()]
-    .filter(f => f.filedAt > sourceFiled && (f.filedAt >= quarterOver || (release(newest) && periodic(f.form))))
+    .filter(f => replacesRelease(f, newest)
+      || (f.filedAt > sourceFiled && (f.filedAt >= quarterOver || (release(newest) && periodic(f.form)))))
     .sort((a, b) => a.filedAt.localeCompare(b.filedAt) || a.accession.localeCompare(b.accession))
     .map(f => ({ accession: f.accession, form: f.form, filedAt: f.filedAt, reportDate: periodic(f.form) ? f.reportDate : null, url: f.url }));
 }
@@ -50,7 +59,13 @@ export async function readNewFiling(db: D1Database, reader: SecReader, model: No
   if (!reader.material) throw new Error('FILING_MATERIAL_READER_REQUIRED');
   const material = await reader.material({ ...filing, cik: issuer.cik });
   const text = material.blocks.flatMap(block => block.kind !== 'code' && block.range ? [block.readingText ?? block.text ?? ''] : []).join('\n\n');
-  const context = { tables: materialTables(material), text, published: issuer.published, history: issuer.history,
+  // The note reader searches for a quarter after its baseline. For a formal filing use the preceding quarter,
+  // so the announcement cannot hide the report date or serve as its own historical comparison.
+  const newest = issuer.published[0];
+  const replacing = newest && replacesRelease(filing, newest);
+  const context = { tables: materialTables(material), text,
+    published: replacing ? issuer.published.slice(1) : issuer.published,
+    history: replacing ? issuer.history.filter(q => q.periodEnd < newest.periodEnd) : issuer.history,
     source: { accession: filing.accession, url: filing.url, filedAt: filing.filedAt, form: filing.form, material: material.ref } };
   const kind = periodic(filing.form) ? "form NOT LIKE '8-K%' AND form NOT LIKE '6-K%'" : "(form LIKE '8-K%' OR form LIKE '6-K%')";
   const last = await db.prepare(`SELECT note_json, labels_json FROM filing_read_notes WHERE cik = ? AND version = ? AND status = 'read' AND ${kind} ORDER BY updated_at DESC LIMIT 1`)
@@ -59,6 +74,12 @@ export async function readNewFiling(db: D1Database, reader: SecReader, model: No
   try { previous = last ? { note: JSON.parse(last.note_json), labels: JSON.parse(last.labels_json) } : null; } catch { previous = null; }
   const outcome = await readWithNote(context, model, { ticker: issuer.ticker, previous, reportDate: filing.reportDate, reserve });
   if (outcome.budget) return outcome;
+  if (replacing && outcome.quarter) {
+    if (outcome.quarter.periodEnd !== filing.reportDate) {
+      outcome.issues.push(`Expected the announced quarter ending ${filing.reportDate}, read ${outcome.quarter.periodEnd}`);
+      outcome.quarter = null;
+    } else outcome.replaces = true;
+  }
   // A filing that prints no published amount anywhere (a 6-K notice) or whose note dates no newer quarter reports none.
   const status = outcome.quarter ? 'read' : outcome.nothing || (outcome.note && !outcome.note.period) ? 'no-quarter' : 'unresolved';
   const issues = outcome.nothing ? ['no table of the filing prints an already published amount'] : outcome.issues;

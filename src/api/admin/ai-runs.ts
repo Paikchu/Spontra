@@ -265,6 +265,14 @@ async function readValuationTriggerStatus(
   } else if (checkFingerprint && !input) {
     nextAutoOutcome = "missing_input";
     nextAutoReason = "暂缺少完整的财务基期或 SEC 事实抽取，等待下层数据就绪。";
+  } else if (checkFingerprint && input?.releaseMissing?.length) {
+    const labels: Record<string, string> = {
+      revenue_ttm: "近四季营收", operating_income_ttm: "近四季营业利润", net_income_ttm: "近四季净利润",
+      cfo_ttm: "近四季经营现金流", capex_ttm: "近四季资本开支", cash: "期末现金", debt: "期末借款",
+      shares_diluted_weighted: "当季股数",
+    };
+    nextAutoOutcome = "missing_input";
+    nextAutoReason = `${input.financialPeriodEnd} 业绩公告还缺${input.releaseMissing.map(field => labels[field] ?? field).join("、")}。数据补齐后会重新评估，已有估值继续保留。`;
   } else if (!checkFingerprint && !publishedMeta?.version_id && !dueRow?.due_at) {
     nextAutoOutcome = "missing_input";
     nextAutoReason = "暂无已发布的估值基线；可点击「检查实时输入指纹」确认上游输入是否就绪。";

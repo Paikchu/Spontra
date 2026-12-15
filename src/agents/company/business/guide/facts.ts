@@ -665,13 +665,13 @@ async function readSegmentMaterialEvidence(
   return out;
 }
 
-async function readFundamentalsMap(db: D1Database, ticker: string, periodEndLimit: string): Promise<Record<string, number>> {
-  const response = await getSecFundamentals(db, { ticker, periodCount: 12 }).catch(() => null);
+async function readFundamentalsMap(db: D1Database, ticker: string, periodEndLimit: string, release?: MapDerived["release"]): Promise<Record<string, number>> {
+  const response = await getSecFundamentals(db, { ticker, periodCount: 12, release }).catch(() => null);
   const out: Record<string, number> = {};
   if (!response?.series?.length) return out;
   for (const series of response.series) {
     const eligible = series.points
-      .filter(p => p.periodEnd <= periodEndLimit && p.valueDecimal != null && !p.missing)
+      .filter(p => p.periodEnd <= periodEndLimit && (!release || p.periodEnd === periodEndLimit) && p.valueDecimal != null && !p.missing)
       .sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
     for (const point of eligible) {
       const value = Number(point.valueDecimal);
@@ -989,7 +989,7 @@ export async function loadGuideFactsWithArchive(
   if (!latestQuarter) return null;
 
   const newestPeriodEnd = mergedQuarters.at(-1)?.periodEnd ?? latestQuarter.periodEnd;
-  const fundamentals = await readFundamentalsMap(db, ticker, newestPeriodEnd);
+  const fundamentals = await readFundamentalsMap(db, ticker, newestPeriodEnd, derived?.release);
 
   const fallbackFilingUrlByAccession = new Map<string, string>();
   for (const m of readyMaterials) {

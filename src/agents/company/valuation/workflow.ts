@@ -633,6 +633,18 @@ export async function executeValuationWorkflow(
       );
       return { status: "superseded" as const };
     }
+    const missing = input.releaseMissing;
+    if (missing?.length) {
+      await step.do("valuation-release-gaps", async () => {
+        const at = new Date().toISOString();
+        await store.noteAttempt(params.ticker, {
+          runId: runId ?? "", status: "empty", stage: "input", updatedAt: at, reportStatus: "insufficient", errorCode: null,
+          gaps: missing.map(field => ({ code: "missing_inputs", field, period: input.financialPeriodEnd,
+            message: `${field} is unavailable for the earnings release ending ${input.financialPeriodEnd}.`, evidenceIds: [] })),
+        }, at, generation, params.fingerprint);
+      });
+      return { status: "empty" as const, reportStatus: "insufficient" as const, reason: "Incomplete earnings release", missing };
+    }
 
     const market = await step.do("valuation-quote", async () => {
       const at = new Date(now);
