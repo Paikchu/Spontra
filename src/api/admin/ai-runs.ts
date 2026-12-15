@@ -19,17 +19,18 @@ import { hasConfiguredLlmProvider } from "../../ai/providers/index.ts";
 import { researchSearchConfigured } from "../../ai/web-search/research-search.ts";
 import { json } from "./http.ts";
 import { z } from "zod";
-import type { TranslationStarted } from "./types/translations-admin.ts";
+import type { TranslationPreference, TranslationStarted } from "./types/translations-admin.ts";
 import { failedInputKey } from "../../pipeline/workflow-task.ts";
 import { readSources } from "../../pipeline/translation/translate.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import { scopeTickers } from "../../pipeline/router.ts";
-import { contentPublishedStatement } from "../../foundation/publishing/publication/publish.ts";
-import { flushOutbox } from "../../pipeline/outbox.ts";
+import { flushOutbox, outboxStatement } from "../../pipeline/outbox.ts";
+import { manualTranslationCause } from "../../pipeline/translation/scheduling.ts";
 import { scheduledAnalysisPauses } from "../../pipeline/scheduled-analysis.ts";
 
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const translationRequest = z.object({ requestId: z.string().regex(UUID), automatic: z.boolean().nullable().optional() });
+const translationRequest = z.strictObject({ requestId: z.string().regex(UUID) });
+const translationPreference = z.strictObject({ automatic: z.boolean().nullable() });
 /** A run with no news for this long is checked against the Workflow engine. */
 const SETTLE_AFTER_MS = 60_000, MISSING_AFTER_MS = 10 * 60_000;
 
@@ -137,36 +138,36 @@ async function start(env: AnalysisEnv, db: D1Database, kind: AiRunKind, ticker: 
   return json({ runId, reused: false } satisfies AiRunStarted, 202);
 }
 
-/** Re-announces existing publications to their shared post-publication processing; no content is generated. */
-async function startTranslation(request: Request, env: AnalysisEnv, db: D1Database, ticker: string, now: number): Promise<Response> {
-  const parsed = translationRequest.safeParse(await request.json());
+/** Saves the preference only: no provider, queue, artifact, or failure state is consulted. */
+async function saveTranslationPreference(request: Request, db: D1Database, ticker: string, now: number): Promise<Response> {
+  const parsed = translationPreference.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return json({ error: "操作参数无效。" }, 400);
   const { automatic } = parsed.data;
+  const write = automatic === null
+    ? db.prepare("DELETE FROM scheduled_translation_company WHERE ticker = ?").bind(ticker)
+    : db.prepare(`INSERT INTO scheduled_translation_company (ticker, enabled, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(ticker) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at
+        WHERE scheduled_translation_company.enabled <> excluded.enabled`).bind(ticker, automatic ? 1 : 0, new Date(now).toISOString());
+  await write.run();
   const pauses = await scheduledAnalysisPauses(db);
-  const scheduled = automatic === undefined ? pauses.at(ticker, "translate") === null : (automatic ?? (pauses.at(ticker) === null));
-  if (!scheduled && automatic === undefined) return json({ error: "该公司的自动翻译已暂停。" }, 409);
+  return json({ automatic: pauses.translations.get(ticker) ?? null, scheduled: pauses.at(ticker, "translate") === null } satisfies TranslationPreference);
+}
+
+/** Requests translation for published content without re-announcing any source publication. */
+async function startTranslation(request: Request, env: AnalysisEnv, db: D1Database, ticker: string, now: number): Promise<Response> {
+  const parsed = translationRequest.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return json({ error: "操作参数无效。" }, 400);
   const { requestId } = parsed.data, at = new Date(now).toISOString(), key = `translate:request:v1:${requestId}`;
   const firstRequest = "EXISTS (SELECT 1 FROM sec_cache WHERE cache_key=? AND json_extract(payload, '$.ticker')=? AND json_extract(payload, '$.resetPending')=1)";
   const statements = [
     db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO NOTHING")
-      .bind(key, JSON.stringify({ ticker, resetPending: true }), at),
+      .bind(key, JSON.stringify({ ticker, resetPending: true, manual: true }), at),
   ];
-  if (automatic !== undefined) {
-    statements.push(automatic === null
-      ? db.prepare(`DELETE FROM scheduled_translation_company WHERE ticker = ? AND ${firstRequest}`).bind(ticker, key, ticker)
-      : db.prepare(`INSERT INTO scheduled_translation_company (ticker, enabled, updated_at) SELECT ?, ?, ? WHERE ${firstRequest}
-          ON CONFLICT(ticker) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at`)
-        .bind(ticker, automatic ? 1 : 0, at, key, ticker));
-  }
   const finish = db.prepare(`UPDATE sec_cache SET payload = json_remove(payload, '$.resetPending') WHERE cache_key = ? AND ${firstRequest}`)
     .bind(key, key, ticker);
-  if (!scheduled) {
-    await db.batch([...statements, finish]);
-    return json({ scheduled, automatic });
-  }
   if (env.TRANSLATION_ENABLED === "false") return json({ error: "中文翻译已关闭。" }, 503);
   if (!hasConfiguredLlmProvider(env, modelFor(env, "translate")) || !env.TRANSLATE_WORKFLOW) return json({ error: "翻译工作流尚未配置。" }, 503);
-  if (!env.PIPELINE_EVENTS) return json({ error: "发布通知队列未配置。" }, 503);
+  if (!env.PIPELINE_EVENTS || !env.PIPELINE_TASKS) return json({ error: "发布通知队列未配置。" }, 503);
   const sources = await readSources(db, ticker, env);
   const hashes = await Promise.all([...new Set(sources.flatMap(source => source.strings))].map(sha256));
   // The receipt and every reset commit together; repeats of the request never reset a later failure or a ready translation.
@@ -184,7 +185,7 @@ async function startTranslation(request: Request, env: AnalysisEnv, db: D1Databa
       AND source_sha256 IN (SELECT value FROM json_each(?)) AND ${firstRequest}`)
       .bind(JSON.stringify(hashes.slice(i, i + 500)), key, ticker));
   }
-  statements.push(contentPublishedStatement(db, ticker, at, { sql: firstRequest, binds: [key, ticker] }, requestId));
+  statements.push(outboxStatement(db, { type: "translation.requested", ticker, causeId: manualTranslationCause(requestId) }, at, { sql: firstRequest, binds: [key, ticker] }));
   statements.push(finish);
   const written = await db.batch(statements);
   const receipt = (await db.prepare("SELECT json_extract(payload, '$.ticker') ticker FROM sec_cache WHERE cache_key = ?")
@@ -315,11 +316,14 @@ export async function handleAiRunsAdminRequest(request: Request, env: AnalysisEn
     // Version ids are timestamps; the admin proxy percent-encodes their colons.
     const path = decodeURIComponent(new URL(request.url).pathname);
     // The company's Chinese: coverage per resource and every string with its translation.
-    const translations = /^\/admin\/ai\/companies\/([A-Z][A-Z0-9.-]{0,11})\/translations$/.exec(path);
-    if (translations && (request.method === "GET" || request.method === "POST")) {
+    const translations = /^\/admin\/ai\/companies\/([A-Z][A-Z0-9.-]{0,11})\/translations(?:\/(preference|runs))?$/.exec(path);
+    if (translations) {
       if (!(await scopeTickers(env, "publication")).includes(translations[1]!)) return json({ error: "该公司没有已发布内容。" }, 404);
-      if (request.method === "POST") return startTranslation(request, env, db, translations[1]!, now);
-      return json(await translationsAdmin(env, translations[1]!));
+      const [, ticker, action] = translations;
+      if (action === "preference" && request.method === "POST") return saveTranslationPreference(request, db, ticker!, now);
+      if ((action === "runs" || !action) && request.method === "POST") return startTranslation(request, env, db, ticker!, now);
+      if (!action && request.method === "GET") return json(await translationsAdmin(env, ticker!));
+      return json({ error: "Not found" }, 404);
     }
     const match = /^\/admin\/ai\/companies\/([A-Z][A-Z0-9.-]{0,11})\/(explainer|tree|valuation)(?:\/(runs|versions\/([0-9T:.Z-]{10,40})))?$/.exec(path);
     if (!match) return json({ error: "Not found" }, 404);

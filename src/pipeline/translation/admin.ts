@@ -61,7 +61,7 @@ export async function translationsAdmin(env: AnalysisEnv, ticker: string, locale
   const order = { rejected: 0, pending: 1, ready: 2 } as const;
   entries.sort((a, b) => order[a.status] - order[b.status]);
   return {
-    ticker, locale, version: TRANSLATION_VERSION, scheduled, automatic: pauses.translations.get(ticker) ?? null, enabled: scheduled && env.TRANSLATION_ENABLED !== "false" && hasConfiguredLlmProvider(env, modelFor(env, "translate")),
+    ticker, locale, version: TRANSLATION_VERSION, scheduled, automatic: pauses.translations.get(ticker) ?? null, enabled: !!env.TRANSLATE_WORKFLOW && !!env.PIPELINE_EVENTS && !!env.PIPELINE_TASKS && env.TRANSLATION_ENABLED !== "false" && hasConfiguredLlmProvider(env, modelFor(env, "translate")),
     run: started?.payload ?? null,
     resources: resources.filter(r => r.total > 0 || r.publishedAt),
     entries: entries.slice(0, MAX_ENTRIES), truncated: entries.length > MAX_ENTRIES,

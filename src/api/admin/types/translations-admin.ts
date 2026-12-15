@@ -42,3 +42,5 @@ export type TranslationsAdmin = {
 };
 
 export type TranslationStarted = { requestId: string; status: "queued"; reused: boolean };
+
+export type TranslationPreference = Pick<TranslationsAdmin, "automatic" | "scheduled">;

@@ -1,7 +1,7 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Refresh as LoaderCircle, Refresh as RefreshCw, Search } from "reicon-react";
-import type { TranslationEntry, TranslationsAdmin, TranslationStarted } from "@/src/api/admin/types/translations-admin";
+import type { TranslationEntry, TranslationsAdmin, TranslationPreference, TranslationStarted } from "@/src/api/admin/types/translations-admin";
 import type { TranslatedResource } from "@/src/foundation/publishing/translation-runtime";
 import { adminApi } from "./admin-api";
 import { fmtDateTime, isAdminUnauthorized, usePolling } from "./admin-utils";
@@ -30,6 +30,8 @@ export function TranslationsPanel({
   const [data, setData] = useState<TranslationsAdmin | null>(null), [error, setError] = useState(""), [refresh, setRefresh] = useState(0);
   const [filter, setFilter] = useState<Filter>("all"), [resource, setResource] = useState(""), [search, setSearch] = useState("");
   const [submitting, setSubmitting] = useState(false), [queuedTicker, setQueuedTicker] = useState<string | null>(null), [triggerError, setTriggerError] = useState<{ ticker: string; message: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const submittingRef = useRef(false);
   const requestId = useRef<{ ticker: string; id: string } | null>(null);
   const callbacks = useRef({ onUnauthorized, onAuthenticated });
   useEffect(() => { callbacks.current = { onUnauthorized, onAuthenticated }; }, [onUnauthorized, onAuthenticated]);
@@ -40,19 +42,38 @@ export function TranslationsPanel({
     return () => c.abort();
   }, [ticker, refresh]);
   const queued = queuedTicker === ticker && !data?.run;
+  useEffect(() => {
+    if (queuedTicker !== ticker) return;
+    if (data?.ticker === ticker && data.run) { setQueuedTicker(null); return; }
+    const timeout = window.setTimeout(() => setQueuedTicker(null), 180_000);
+    return () => window.clearTimeout(timeout);
+  }, [queuedTicker, ticker, data?.ticker, !!data?.run]);
   const activeTriggerError = triggerError?.ticker === ticker ? triggerError.message : "";
   usePolling(() => setRefresh(n => n + 1), data?.run || queued ? 10000 : 300000);
-  const translate = async (automatic?: boolean | null) => {
-    setSubmitting(true); setTriggerError(null);
-    if (automatic !== undefined || !requestId.current || requestId.current.ticker !== ticker) requestId.current = { ticker, id: crypto.randomUUID() };
+  const savePreference = async (automatic: boolean | null) => {
+    setSaving(true); setTriggerError(null);
     try {
-      const result = await adminApi<TranslationStarted | { scheduled: false }>(`ai/companies/${ticker}/translations`, { method: "POST", body: JSON.stringify({ requestId: requestId.current.id, automatic }) });
+      const result = await adminApi<TranslationPreference>(`ai/companies/${ticker}/translations/preference`, { method: "POST", body: JSON.stringify({ automatic }) });
+      setData(current => current?.ticker === ticker ? { ...current, ...result } : current);
+      setRefresh(n => n + 1);
+    } catch (error) {
+      if (isAdminUnauthorized(error)) callbacks.current.onUnauthorized();
+      else setTriggerError({ ticker, message: error instanceof Error ? error.message : "未能保存自动翻译设置" });
+    } finally { setSaving(false); }
+  };
+  const translate = async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true); setTriggerError(null);
+    if (!requestId.current || requestId.current.ticker !== ticker) requestId.current = { ticker, id: crypto.randomUUID() };
+    try {
+      await adminApi<TranslationStarted>(`ai/companies/${ticker}/translations/runs`, { method: "POST", body: JSON.stringify({ requestId: requestId.current.id }) });
       requestId.current = null;
-      setQueuedTicker("status" in result ? ticker : null); setRefresh(n => n + 1);
+      setQueuedTicker(ticker); setRefresh(n => n + 1);
     } catch (error) {
       if (isAdminUnauthorized(error)) callbacks.current.onUnauthorized();
       else setTriggerError({ ticker, message: error instanceof Error ? error.message : "翻译任务未能提交" });
-    } finally { setSubmitting(false); }
+    } finally { submittingRef.current = false; setSubmitting(false); }
   };
   const entries = useMemo(() => (data?.entries ?? []).filter(e => (filter === "all" || e.status === filter) && (!resource || `${e.resource}:${e.scope}` === resource)
     && (!search || e.source.toLowerCase().includes(search.toLowerCase()) || (e.text ?? "").includes(search))), [data, filter, resource, search]);
@@ -66,17 +87,17 @@ export function TranslationsPanel({
   return <div className="ai-pad">
     <header className="ai-head">
       <div>
-        <p className="tabular-nums">已翻译 {translated} / {total} · 未通过 {rejected}{data.run ? ` · 翻译中 ${date(data.run.startedAt)}` : ""} · {!data.scheduled ? "已暂停" : data.enabled ? "自动开启" : "手动"}</p>
+        <p className="tabular-nums">已翻译 {translated} / {total} · 未通过 {rejected}{data.run ? ` · 翻译中 ${date(data.run.startedAt)}` : ""} · {!data.scheduled ? "自动翻译暂停" : "自动翻译开启"}</p>
       </div>
       <div className="ai-trigger">
-        <label>自动翻译 <select className="fm-button" disabled={submitting || data.ticker !== ticker}
+        <label>自动翻译 <select className="fm-button" disabled={saving || data.ticker !== ticker}
           value={data.automatic == null ? "inherit" : data.automatic ? "on" : "off"}
-          onChange={e => void translate(e.target.value === "inherit" ? null : e.target.value === "on")}>
+          onChange={e => void savePreference(e.target.value === "inherit" ? null : e.target.value === "on")}>
           <option value="inherit">跟随定时分析</option>
           <option value="on">独立开启</option>
           <option value="off">独立暂停</option>
         </select></label>
-        <button type="button" className="fm-button" disabled={submitting || !!data.run || !data.enabled} onClick={() => void translate()}>{submitting ? "提交中" : "翻译已发布内容"}</button>
+        <button type="button" className="fm-button" disabled={saving || submitting || queued || data.ticker !== ticker || !!data.run || !data.enabled} onClick={() => void translate()}>{submitting ? "提交中" : "翻译已发布内容"}</button>
         <button className="fm-button" onClick={() => setRefresh(n => n + 1)}><RefreshCw size={18} strokeWidth={1.5} />刷新</button>
       </div>
     </header>

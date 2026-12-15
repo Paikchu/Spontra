@@ -1,3 +1,4 @@
+import { manualTranslationRequest, hasManualTranslationReceipt } from "./translation/scheduling.ts";
 import { allowData, dataTickers } from "../foundation/financials/runtime/policy.ts";
 import { companyPolicyEnvironment, featureTickersFor } from "../foundation/financials/data/company-policy.ts";
 import { deriveCompany, REPORT_QUARTERS_VERSION, REPORT_SELECTION_VERSION } from "../foundation/financials/data/derived.ts";
@@ -151,7 +152,9 @@ export async function runTaskMessage(env: AnalysisEnv, message: TaskMessage, now
     await db.prepare("DELETE FROM pipeline_due WHERE ticker = ? AND task = ? AND due_at = ?").bind(message.ticker, message.task, row.due_at).run();
     return { outcome: "done", detail: { skipped: `${scope} is off for this company` } };
   }
-  const pausedAt = (await scheduledAnalysisPauses(db)).at(message.ticker, message.task);
+  const manualRequest = message.task === "translate" ? manualTranslationRequest(row.cause_id) : undefined;
+  const manualTranslation = manualRequest !== undefined && await hasManualTranslationReceipt(db, message.ticker, manualRequest);
+  const pausedAt = manualTranslation ? null : (await scheduledAnalysisPauses(db)).at(message.ticker, message.task);
   if (scope === "publication" ? pausedAt !== null : beforePause(row.first_requested_at, pausedAt)) {
     await db.prepare("UPDATE pipeline_due SET held_at = ? WHERE ticker = ? AND task = ? AND due_at = ?").bind(now.toISOString(), message.ticker, message.task, row.due_at).run();
     return { outcome: "held" };

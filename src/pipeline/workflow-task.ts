@@ -60,7 +60,7 @@ export async function failedInputOutcome(env: AnalysisEnv, task: string, ticker:
  */
 export async function driveWorkflow(env: AnalysisEnv, key: string, binding: WorkflowBindingLike | undefined,
   start: () => Promise<{ id: string; params: unknown; fingerprint?: string } | TaskOutcome | null>,
-  options: { pollMs?: number; deadLetter?: DeadLetterTarget; trigger?: string | null } = {}): Promise<TaskOutcome> {
+  options: { pollMs?: number; deadLetter?: DeadLetterTarget; trigger?: string | null; once?: boolean } = {}): Promise<TaskOutcome> {
   const pollMs = options.pollMs ?? 5 * 60_000;
   if (!binding) return { status: "done", detail: { skipped: "workflow not configured" } };
   const repository = new D1SecRepository(env.DB!);
@@ -112,7 +112,7 @@ export async function driveWorkflow(env: AnalysisEnv, key: string, binding: Work
       const previous = fingerprint ? (await repository.getCache<FailedInput>(failedInputKey(task, ticker)))?.payload : undefined;
       const attempts = previous?.fingerprint === fingerprint ? (previous?.attempts ?? 1) + 1 : 1;
       const final = state.status === "terminated" || (errorName(state.error) === "NonRetryableError" && !ACCOUNT_FAILURE.test(errorText(state.error)));
-      const wait = !final && fingerprint ? FAILED_INPUT_RETRY_WAITS_MS[attempts - 1] : undefined;
+      const wait = !(options.once && started.trigger === options.trigger) && !final && fingerprint ? FAILED_INPUT_RETRY_WAITS_MS[attempts - 1] : undefined;
       // The admin is told of every failure; the feature is switched off only once no retry is left, and switching it on
       // again is then the retry. Switched off at the first failure, the retries would be refused as out of scope.
       await recordFeatureFailure(env.DB, ticker, TASK_FEATURE[task], failure, at, wait === undefined);

@@ -5,6 +5,7 @@ import type { EventMessage, TaskMessage } from "./messages.ts";
 import { SUBSCRIPTIONS, TASKS, type TaskName, type TaskScope } from "./registry.ts";
 import { revisionStatements } from "./revisions.ts";
 import { messageStatements } from "../api/admin/messages.ts";
+import { manualTranslationRequest, hasManualTranslationReceipt } from "./translation/scheduling.ts";
 import { beforePause, scheduledAnalysisPauses } from "./scheduled-analysis.ts";
 
 /** The companies a task covers, for a version change that re-runs it everywhere. */
@@ -26,7 +27,7 @@ export async function scopeTickers(env: AnalysisEnv, scope: TaskScope): Promise<
  * `parked`: publication processing, or a new task version's re-run, held until scheduled analysis is on again.
  */
 type Target = { task: TaskName; ticker: string; causeId: string; heldSince?: string; parked?: boolean };
-type DueRow = { ticker: string; task: string; due_at: string; first_requested_at: string };
+type DueRow = { ticker: string; task: string; due_at: string; first_requested_at: string; cause_id: string | null };
 
 async function targets(event: EventMessage, scopes: (scope: TaskScope) => Promise<string[]>): Promise<Target[]> {
   if (event.detail?.mode === "accession-only") return [];
@@ -40,7 +41,8 @@ async function targets(event: EventMessage, scopes: (scope: TaskScope) => Promis
     const scope = TASKS[subscription.task].scope;
     // A company task runs only for companies in its scope: the SEC report only where layer 2 is on.
     if (scope !== "global" && scope !== "publication" && !(await scopes(scope)).includes(event.ticker)) continue;
-    list.push({ task: subscription.task, ticker: scope === "global" ? "*" : event.ticker, causeId: event.id });
+    if (event.type === "translation.requested" && !manualTranslationRequest(event.causeId)) continue;
+    list.push({ task: subscription.task, ticker: scope === "global" ? "*" : event.ticker, causeId: event.type === "translation.requested" ? event.causeId! : event.id });
   }
   return list;
 }
@@ -76,7 +78,10 @@ export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now 
     fanout.set(event.id, list.length);
     for (const target of list) {
       const key = `${target.ticker}\u0000${target.task}`, before = wanted.get(key);
-      const pausedAt = pauses.at(target.ticker, target.task);
+      const requestId = target.task === "translate" ? manualTranslationRequest(target.causeId) : undefined;
+      if (requestId && !await hasManualTranslationReceipt(db, target.ticker, requestId)) continue;
+      if (!requestId && target.task === "translate" && manualTranslationRequest(before?.causeId)) continue;
+      const pausedAt = requestId ? null : pauses.at(target.ticker, target.task);
       const parked = pausedAt !== null && (TASKS[target.task].scope === "publication" || event.type === "task.version_changed");
       // A run something else in the batch asked for stays that run: it happens on the deployed code either way.
       if (parked && before && !before.parked) continue;
@@ -88,9 +93,18 @@ export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now 
   const messages: TaskMessage[] = [];
   if (wanted.size) {
     const keys = [...wanted.keys()];
-    const existing = new Map((await db.prepare("SELECT ticker, task, due_at, first_requested_at FROM pipeline_due WHERE ticker || char(0) || task IN (SELECT value FROM json_each(?))")
+    const existing = new Map((await db.prepare("SELECT ticker, task, due_at, first_requested_at, cause_id FROM pipeline_due WHERE ticker || char(0) || task IN (SELECT value FROM json_each(?))")
       .bind(JSON.stringify(keys)).all<DueRow>()).results.map(row => [`${row.ticker}\u0000${row.task}`, row]));
     for (const [key, target] of wanted) {
+      const prior = existing.get(key);
+      if (target.task === "translate" && manualTranslationRequest(prior?.cause_id)) {
+        if (!manualTranslationRequest(target.causeId)) continue;
+        if (prior?.cause_id === target.causeId) {
+          // The first send may have failed after D1 committed. Re-emit the same due job, never move its due date.
+          messages.push({ v: 1, kind: "task", id: crypto.randomUUID(), causeId: target.causeId, task: target.task, ticker: target.ticker, dueAt: prior.due_at });
+          continue;
+        }
+      }
       if (target.parked) {
         // Existing publication work is held too; generation requests retain their own scheduling window.
         const conflict = TASKS[target.task].scope === "publication"
