@@ -57,7 +57,6 @@ export type PortfolioPosition = {
   estimatedBaseMarketValue: number;
   unrealizedPnl: number | null;
   unrealizedPnlPct: number | null;
-  /** Current units × price move in local currency, excluding trading and flows. */
   dayPnl?: number | null;
   dayChangePct?: number | null;
   weightPct: number;
@@ -88,17 +87,15 @@ export type ExposureBreakdown = {
   shortExposure: number;
   cashTotal: number;
   cashWeightPct: number;
-  /** Reserved for verified account performance, never inferred from current holdings. */
   dayPnl?: number | null;
   dayChangePct?: number | null;
-  /** Coverage counts returned non-cash positions only, not accounts or NAV. */
+  /** SnapTrade balance changes are estimates, never broker-reported daily P&L. */
   dayEstimate?: {
-    basis: "current_positions_constant_fx";
+    basis: "snaptrade_net_value";
     pnlBase: number | null;
-    coveredPositions: number;
-    totalPositions: number;
-    coveredOptions: number;
-    totalOptions: number;
+    changePct: number | null;
+    coveredAccounts: number;
+    totalAccounts: number;
   };
   optionPremiumValue: number;
   optionNotional: number;
@@ -264,7 +261,10 @@ export type PortfolioCacheMetadata = {
   lastSyncError: string | null;
 };
 
+export type BalanceMark = { accountId: string; currency: string; amount: number; asOf: string };
+
 export type PortfolioCachedPayload = {
+  closeMarks?: BalanceMark[];
   schemaVersion: typeof PORTFOLIO_CACHE_SCHEMA_VERSION;
   retrievedAt: string;
   baseCurrency: string;

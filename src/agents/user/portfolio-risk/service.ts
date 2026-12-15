@@ -3,6 +3,7 @@ import {
   resolveSnapTradePersonalConfig,
   type SnapTradePersonalSdk,
 } from "../../../foundation/brokerage/index.ts";
+import { snapTradeDay } from "./snaptrade-day.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import {
@@ -15,12 +16,11 @@ import {
   type PortfolioMarketContext,
   type PortfolioPartialFailure,
 } from "./contract.ts";
-import { computePortfolioMacroStressTests, extractSymbolFromInstrument, normalizePersonalPortfolio, optionQuoteKey } from "./engine.ts";
+import { computePortfolioMacroStressTests, normalizePersonalPortfolio } from "./engine.ts";
 import {
   loadPortfolioTickerEnrichments,
   readPortfolioMarketContext,
   resolveFxRatesToBase,
-  resolvePortfolioDailyQuotes,
 } from "./enrichment.ts";
 import {
   listPortfolioDiagnosisHistory,
@@ -81,10 +81,9 @@ const LIVE_FX_NOTE = "跨币种组合汇总按 Yahoo 参考汇率折算为 USD �
 function extractSymbolsAndCurrencies(
   fetched: Awaited<ReturnType<typeof fetchPersonalPortfolio>>,
   baseCurrency: string,
-): { currencies: string[]; tickers: string[]; contracts: string[] } {
+): { currencies: string[]; tickers: string[] } {
   const currencies = new Set<string>([baseCurrency]);
   const tickers = new Set<string>();
-  const contracts = new Set<string>();
   for (const bundle of fetched.accounts) {
     if (bundle.balances?.net_value?.currency) currencies.add(bundle.balances.net_value.currency);
     for (const c of bundle.balances?.cash ?? []) {
@@ -99,13 +98,24 @@ function extractSymbolsAndCurrencies(
       if (typeof inst.currency === "string" && inst.currency) {
         currencies.add(inst.currency);
       }
-      const ticker = extractSymbolFromInstrument(pos.instrument);
-      if (ticker) tickers.add(ticker);
-      const contract = optionQuoteKey(pos.instrument);
-      if (contract) contracts.add(contract);
+      const underlying = inst.underlying && typeof inst.underlying === "object"
+        ? (inst.underlying as Record<string, unknown>)
+        : null;
+      if (underlying) {
+        const sym = typeof underlying.raw_symbol === "string"
+          ? underlying.raw_symbol
+          : typeof underlying.symbol === "string"
+            ? underlying.symbol
+            : null;
+        if (sym) tickers.add(sym);
+      } else if (typeof inst.raw_symbol === "string" && inst.raw_symbol) {
+        tickers.add(inst.raw_symbol);
+      } else if (typeof inst.symbol === "string" && inst.symbol) {
+        tickers.add(inst.symbol);
+      }
     }
   }
-  return { currencies: [...currencies], tickers: [...tickers], contracts: [...contracts] };
+  return { currencies: [...currencies], tickers: [...tickers] };
 }
 
 export function assertPortfolioOwnerAccess(
@@ -147,27 +157,26 @@ function formatFailuresSummary(failures: PortfolioPartialFailure[]): string {
 async function fetchAndBuildCachedPayload(
   env: PortfolioRuntimeEnv,
   config: NonNullable<ReturnType<typeof resolveSnapTradePersonalConfig>>,
-  options: { sdk?: SnapTradePersonalSdk; fetcher?: typeof fetch; now?: Date },
+  options: { sdk?: SnapTradePersonalSdk; fetcher?: typeof fetch; now?: Date; previous?: PortfolioCachedPayload },
 ): Promise<{ payload: PortfolioCachedPayload; payloadHash: string }> {
   const fetched = await fetchPersonalPortfolio(config, { sdk: options.sdk, now: options.now });
-  const { currencies, tickers, contracts } = extractSymbolsAndCurrencies(fetched, BASE_CURRENCY);
-  const fallbackCurrencies = new Set<string>();
-  const [fxRatesToBase, enrichments, dailyQuotes] = await Promise.all([
-    resolveFxRatesToBase(currencies, BASE_CURRENCY, options.fetcher, fallbackCurrencies),
+  const { currencies, tickers } = extractSymbolsAndCurrencies(fetched, BASE_CURRENCY);
+  const [fxRatesToBase, enrichments] = await Promise.all([
+    resolveFxRatesToBase(currencies, BASE_CURRENCY, options.fetcher),
     loadPortfolioTickerEnrichments(env.DB, tickers),
-    resolvePortfolioDailyQuotes([...tickers, ...contracts], options.fetcher, options.now),
   ]);
 
   const normalized = normalizePersonalPortfolio({
     fetched,
     baseCurrency: BASE_CURRENCY,
     fxRatesToBase,
-    fallbackCurrencies,
     enrichments,
-    dailyQuotes,
   });
 
+  const { closeMarks, dayEstimate } = snapTradeDay(fetched, BASE_CURRENCY, options.previous?.closeMarks);
+  if (normalized.snapshot) normalized.snapshot.exposure.dayEstimate = dayEstimate;
   const payload: PortfolioCachedPayload = {
+    closeMarks,
     schemaVersion: PORTFOLIO_CACHE_SCHEMA_VERSION,
     retrievedAt: fetched.retrievedAt,
     baseCurrency: BASE_CURRENCY,
@@ -208,6 +217,7 @@ async function syncPortfolioCache(
 
   try {
     const { payload, payloadHash } = await fetchAndBuildCachedPayload(env, config, {
+      previous: options.existing?.payload,
       sdk: options.sdk,
       fetcher: options.fetcher,
       now,
@@ -276,6 +286,17 @@ async function syncPortfolioCache(
   }
 }
 
+function dashboardSnapshot(snapshot: PortfolioCachedPayload["snapshot"], stale: boolean) {
+  if (!snapshot) return null;
+  if (snapshot.exposure.dayEstimate?.basis === "snaptrade_net_value" && !stale) return snapshot;
+  // Never serve Yahoo-based values from a pre-migration cache or a stale daily estimate.
+  return {
+    ...snapshot,
+    positions: snapshot.positions.map(p => ({ ...p, dayPnl: null, dayChangePct: null })),
+    exposure: { ...snapshot.exposure, dayPnl: null, dayChangePct: null, dayEstimate: undefined },
+  };
+}
+
 function assembleDashboard(input: {
   configured: boolean;
   payload?: PortfolioCachedPayload;
@@ -327,10 +348,7 @@ function assembleDashboard(input: {
     partialFailures: input.payload.partialFailures,
     connections: input.payload.connections,
     accounts: input.payload.accounts,
-    // A stale v1 cache may still contain the old partial-P&L / NAV ratio.
-    snapshot: input.payload.snapshot && !input.payload.snapshot.exposure.dayEstimate
-      ? { ...input.payload.snapshot, exposure: { ...input.payload.snapshot.exposure, dayPnl: null, dayChangePct: null } }
-      : input.payload.snapshot,
+    snapshot: dashboardSnapshot(input.payload.snapshot, input.cache.stale),
     recentOrders: input.payload.recentOrders,
     transactions: input.payload.transactions,
     transactionsTotalCount: input.payload.transactionsTotalCount,
