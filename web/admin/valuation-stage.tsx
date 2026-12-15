@@ -411,7 +411,9 @@ function TriggerRequirementsPanel({
   onCheckFingerprint?: () => void;
   checkingFingerprint?: boolean;
 }) {
-  const outcome = TRIGGER_OUTCOME_META[status.nextAutoOutcome];
+  const outcome = status.nextAutoOutcome === "ready_to_run" && !status.pendingDueAt
+    ? { label: "输入已变化，尚未排队", tone:"neutral" }
+    : TRIGGER_OUTCOME_META[status.nextAutoOutcome];
   const shortFp = (fp: string | null) => fp ? fp.slice(0, 10) : "—";
   const gates = [
     {
@@ -483,8 +485,8 @@ function TriggerRequirementsPanel({
         {gates.map(gate => (
           <div key={gate.label}>
             <div className="flex items-center justify-between gap-2 text-xs font-medium text-foreground">
-              <span>{gate.label}</span>
-              <span className={numFont}>{gate.ok ? "满足" : "未满足"}</span>
+              <span className="min-w-0">{gate.label}</span>
+              <span className={`${numFont} shrink-0 whitespace-nowrap`}>{gate.ok ? "满足" : "未满足"}</span>
             </div>
             <p className="mt-1 text-xs text-muted-foreground">{gate.detail}</p>
           </div>
