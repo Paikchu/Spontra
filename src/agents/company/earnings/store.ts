@@ -13,7 +13,7 @@ export async function registerFilings(db: D1Database, filings: Array<Omit<Filing
 export async function dueFilings(db: D1Database, ticker: string, accession: string | null): Promise<FilingRow[]> {
   const rows = accession
     ? await db.prepare("SELECT * FROM filing_analyses WHERE ticker = ? AND accession_number = ?").bind(ticker, accession).all<Row>()
-    : await db.prepare("SELECT * FROM filing_analyses WHERE ticker = ? AND status IN ('registered', 'waiting') ORDER BY filed_at, accession_number").bind(ticker).all<Row>();
+    : await db.prepare("SELECT * FROM filing_analyses WHERE ticker = ? AND status IN ('registered', 'waiting')         AND NOT EXISTS (SELECT 1 FROM sec_analysis_jobs j WHERE j.ticker=filing_analyses.ticker AND j.accession_number=filing_analyses.accession_number           AND j.status='queued' AND j.current_stage='manual-material' AND j.updated_at>=?)         ORDER BY filed_at, accession_number").bind(ticker,new Date(Date.now()-2*60*60_000).toISOString()).all<Row>();
   return rows.results.map(r => ({ ticker: r.ticker, accession: r.accession_number, form: r.form, filedAt: r.filed_at, profile: r.profile, status: r.status }));
 }
 

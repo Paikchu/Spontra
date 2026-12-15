@@ -26,7 +26,7 @@ const REMEMBERED = 200;
  * `current`: the current reports and 40-Fs the `archive` task stores (pipeline/filing-forms.ts), whether or not collection reads them too.
  */
 export type CollectableFiling = { accession: string; form: string; filedAt: string; reportDate: string | null; url: string };
-export type DiscoveryState = { cik: string; accessions: string[]; checkedAt: string; collectable?: string[]; collected?: CollectableFiling[]; fiscalYearEnd?: string | null; name?: string | null; annualForm?: string | null; current?: DiscoveredFiling[] };
+export type DiscoveryState = { cik: string; accessions: string[]; baselinePending?: boolean; checkedAt: string; collectable?: string[]; collected?: CollectableFiling[]; fiscalYearEnd?: string | null; name?: string | null; annualForm?: string | null; current?: DiscoveredFiling[] };
 export type DiscoveredFiling = { accession: string; form: string; items: string; filingDate: string; reportDate: string; document: string };
 const COLLECTED = (f: { form: string; items: string }) => collectedForm(f.form, f.items);
 const CURRENT = (f: { form: string }) => archivedForm(f.form);
@@ -91,13 +91,12 @@ export async function runSecDiscovery(env: AnalysisEnv, now = new Date(), fetche
       const filings = recentFilings(submissions);
       if (!filings.length) throw new Error("EMPTY_SUBMISSIONS");
       const previous = (await repository.getCache<DiscoveryState>(discoveryStateKey(ticker)))?.payload;
-      if (!previous && !announcing) { result.checked++; continue; }
       const at = now.toISOString();
       const known = new Set(previous?.accessions ?? []);
       // The bounded memory (REMEMBERED) is for the diff; the lists below are read from the whole recent block, as
       // the SEC report reads its own window of filings, so a run of other forms never pushes a filing out of them.
       const remembered = filings.slice(0, REMEMBERED);
-      const fresh = previous && announcing ? remembered.filter(f => !known.has(f.accession) && ANNOUNCED(f.form)) : [];
+      const fresh = previous && !previous.baselinePending && announcing ? remembered.filter(f => !known.has(f.accession) && ANNOUNCED(f.form)) : [];
       for (const filing of fresh) {
         const root = secArchiveRoot(Number(cik), filing.accession);
         await requestFilingMaterial(env, { ticker, accession: filing.accession, cik,
@@ -112,7 +111,7 @@ export async function runSecDiscovery(env: AnalysisEnv, now = new Date(), fetche
         url: secArchiveDocumentUrl(secArchiveRoot(Number(cik), f.accession), f.primaryDocument) }));
       await db.batch([
         db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at")
-          .bind(discoveryStateKey(ticker), JSON.stringify({ cik, accessions: announcing || !previous ? remembered.map(f => f.accession) : previous.accessions, checkedAt: at, collectable: collectable.map(f => f.accession), collected,
+          .bind(discoveryStateKey(ticker), JSON.stringify({ cik, accessions: announcing ? remembered.map(f => f.accession) : previous?.accessions ?? [], baselinePending: !announcing && (!previous || previous.baselinePending === true), checkedAt: at, collectable: collectable.map(f => f.accession), collected,
             fiscalYearEnd: typeof submissions?.fiscalYearEnd === "string" && /^\d{4}$/.test(submissions.fiscalYearEnd) ? submissions.fiscalYearEnd : null,
             name: typeof submissions?.name === "string" && submissions.name.trim() ? submissions.name.trim() : null, annualForm: annualForm(submissions),
             // The report's own window of filings (its discovery reads the newest 40 business filings) and, apart from
@@ -120,12 +119,12 @@ export async function runSecDiscovery(env: AnalysisEnv, now = new Date(), fetche
             current: [...filings.filter(f => reportedForm(f.form)).slice(0, 40), ...filings.filter(f => isProspectusSupplement(f.form)).slice(0, 40)].map(f => ({ accession: f.accession, form: f.form, items: f.items, filingDate: f.filingDate, reportDate: f.reportDate, document: f.primaryDocument })) } satisfies DiscoveryState), at),
         // Oldest first, so subscribers that read the newest state see the filings in the order they were made.
         ...fresh.reverse().map(f => outboxStatement(db, { type: "filing.discovered", ticker, cik, detail: { form: f.form, items: f.items, accession: f.accession } }, at)),
-        ...(bootstrap ? [outboxStatement(db, { type: "company.added", ticker, cik }, at), outboxStatement(db, { type: "collection.requested", ticker, cik }, at)] : []),
+        ...(bootstrap && announcing ? [outboxStatement(db, { type: "company.added", ticker, cik }, at), outboxStatement(db, { type: "collection.requested", ticker, cik }, at)] : []),
         // A baseline announces no filing, so the current reports it lists are asked to be archived here; so are those of
         // a state saved before `current` existed, whose archive task ran on its version change with nothing to list.
-        ...(announcing && (!previous || !previous.current) && filings.some(CURRENT) ? [outboxStatement(db, { type: "archive.requested", ticker, cik }, at)] : []),
+        ...(announcing && (!previous || previous.baselinePending || !previous.current) && filings.some(CURRENT) ? [outboxStatement(db, { type: "archive.requested", ticker, cik }, at)] : []),
       ]);
-      if (bootstrap) result.bootstrapped.push(ticker);
+      if (bootstrap && announcing) result.bootstrapped.push(ticker);
       if (!previous) result.baseline.push(ticker);
       result.discovered.push(...fresh.map(f => `${ticker}:${f.form}:${f.accession}`));
       result.checked++;

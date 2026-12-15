@@ -15,7 +15,7 @@ const MAX_CSV_PUTS_PER_STEP = 200;
 const CSV_PUT_CONCURRENCY = 16;
 export const ASSEMBLE_STEP_FILENAME = "L1 原文切片、表格与索引";
 
-export type PrepareMaterialOptions = { fetcher?: typeof fetch; causeId?: string; maxDocuments?: number; recoveryRequestId?: string; recoverySources?: Record<string, string> };
+export type PrepareMaterialOptions = { fetcher?: typeof fetch; causeId?: string; maxDocuments?: number; recoveryRequestId?: string; recoverySources?: Record<string, string>; accessionOnly?: boolean };
 
 function submissionHeader(source: MaterialSource, bytes: Uint8Array, end: number): ParsedMaterialDocument {
   const text = new TextDecoder().decode(bytes.subarray(0, end)).trim();
@@ -226,14 +226,14 @@ function organizeDeterministic(
 
 export async function prepareFilingMaterial(env: AnalysisEnv, filing: MaterialFiling, options: PrepareMaterialOptions = {}): Promise<MaterialState> {
   if (env.DB && env.AI_TOOL_SETTINGS === undefined) env = await aiToolEnvironment(env);
-  const existing = await getFilingMaterial(env, filing.ticker, filing.accession);
+  const existing = await getFilingMaterial(env, filing.ticker, filing.accession, options.accessionOnly);
   if (existing?.status === "ready") return existing;
   if (!options.recoveryRequestId) {
     const request = await env.DB!.prepare("SELECT payload FROM sec_cache WHERE cache_key=?").bind(materialRecoveryKey(filing.ticker, filing.accession)).first<{payload:string}>();
     if (request) { const id = JSON.parse(request.payload).requestId; if (typeof id === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) options = { ...options, recoveryRequestId: id }; }
   }
   const owner = crypto.randomUUID();
-  if (!await claimMaterialLease(env, filing, owner)) return existing ?? requestFilingMaterial(env, filing);
+  if (!await claimMaterialLease(env, filing, owner)) return existing ?? (options.accessionOnly ? { status: "preparing", filing, progress: "awaiting active material preparation" } : requestFilingMaterial(env, filing));
   try { return await prepareOwnedMaterial(env, filing, owner, options); }
   finally { await releaseMaterialLease(env, filing, owner); }
 }
@@ -250,7 +250,7 @@ async function listExistingKeys(env: Pick<AnalysisEnv, "SEC_FILINGS">, prefix: s
 }
 
 async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, owner: string, options: PrepareMaterialOptions): Promise<MaterialState> {
-  const existing = await getFilingMaterial(env, filing.ticker, filing.accession);
+  const existing = await getFilingMaterial(env, filing.ticker, filing.accession, options.accessionOnly);
   if (existing?.status === "ready") return existing;
   const files: MaterialExtractFile[] = [];
   const fileMap = new Map<string, MaterialExtractFile>();
@@ -275,7 +275,7 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
       ...(files.length ? { files: withAssemble(assembleStatus) } : {}),
       updatedAt: new Date().toISOString(),
     };
-    if (!await ownsMaterialLease(env, filing, owner)) return await getFilingMaterial(env, filing.ticker, filing.accession) ?? state;
+    if (!await ownsMaterialLease(env, filing, owner)) return await getFilingMaterial(env, filing.ticker, filing.accession, options.accessionOnly) ?? state;
     await writeMaterialState(env, state); return state;
   };
   try {
@@ -485,11 +485,11 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
       snapshot.createdAt = JSON.parse(await prior.text()).createdAt;
     }
     const state: MaterialState = { status: "ready", ref, filing, snapshotKey, markdownKey, preparedAt: snapshot.createdAt, preparationVersion: MATERIAL_PREPARATION_VERSION };
-    if (await publishMaterialState(env, state, owner, options.causeId)) return state;
-    return await getFilingMaterial(env, filing.ticker, filing.accession) ?? progress("awaiting active material preparation", "extracting");
+    if (await publishMaterialState(env, state, owner, options.causeId, options.accessionOnly)) return state;
+    return await getFilingMaterial(env, filing.ticker, filing.accession, options.accessionOnly) ?? progress("awaiting active material preparation", "extracting");
   } catch (error) {
     const state: MaterialState = { status: "blocked", filing, issues: [error instanceof Error ? error.message : String(error)], ...(files.length ? { files: withAssemble("failed") } : {}) };
     if (await ownsMaterialLease(env, filing, owner)) { await writeMaterialState(env, state); return state; }
-    return await getFilingMaterial(env, filing.ticker, filing.accession) ?? { status: "preparing", filing, progress: "awaiting active material preparation" };
+    return await getFilingMaterial(env, filing.ticker, filing.accession, options.accessionOnly) ?? { status: "preparing", filing, progress: "awaiting active material preparation" };
   }
 }

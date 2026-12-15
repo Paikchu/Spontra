@@ -184,14 +184,21 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
   async function switchScheduledAnalysis(symbol:string|null,on:boolean) {
     const key=`scheduled-analysis:${symbol??'*'}`;
     if(!data||pending.current.has(key)||pending.current.has('scheduled-analysis:*')||symbol===null&&[...pending.current].some(k=>k.startsWith('scheduled-analysis:')))return;
-    const before=data;
-    const affected=new Map(before.companies.filter(c=>symbol?c.ticker===symbol:c.scheduledAnalysis===before.scheduledAnalysis).map(c=>[c.ticker,c.scheduledAnalysis]));
     pending.current.add(key);switched.current++;setError('');
-    // A company without a switch of its own follows the project's; the next read says which those are.
-    setData(d=>d&&(symbol?{...d,companies:d.companies.map(c=>c.ticker!==symbol?c:{...c,scheduledAnalysis:on})}:{...d,scheduledAnalysis:on,companies:d.companies.map(c=>c.scheduledAnalysis===d.scheduledAnalysis?{...c,scheduledAnalysis:on}:c)}));
-    try {await adminApi('business-map/scheduled-analysis',{method:'POST',body:JSON.stringify(symbol?{on,ticker:symbol}:{on})});}
-    catch(err){
-      setData(d=>d&&{...d,...(!symbol?{scheduledAnalysis:before.scheduledAnalysis}:{}),companies:d.companies.map(c=>affected.has(c.ticker)?{...c,scheduledAnalysis:affected.get(c.ticker)!}:c)});
+    try {
+      let resumeToken: string | undefined;
+      if (on) {
+        const preview = await adminApi<{ token:string; held:Array<{ticker:string;task:string;heldAt:string}> }>(
+          `business-map/scheduled-analysis/preview${symbol ? `?ticker=${encodeURIComponent(symbol)}` : ''}`);
+        const tasks = preview.held.map(task=>`${task.ticker} · ${task.task} · ${new Date(task.heldAt).toLocaleString()}`);
+        const resume = tasks.length ? `将恢复以下 ${tasks.length} 项已暂停任务：\n${tasks.join('\n')}\n\n` : '目前没有已暂停的旧任务。\n\n';
+        if (!window.confirm(`${resume}开启后，后续扫描也可能为暂停期间发现的文件排队。确认开启${symbol ?? '全局'}自动分析？`)) return;
+        resumeToken = preview.token;
+      }
+      await adminApi('business-map/scheduled-analysis',{method:'POST',body:JSON.stringify({on,...(symbol?{ticker:symbol}:{}),resumeToken})});
+      const next = await adminApi<BusinessMapCompanies>('business-map/companies');
+      setData(next);
+    } catch(err){
       if(isAdminUnauthorized(err))callbacks.current.onUnauthorized();else setError((err as Error).message);
     }
     finally {pending.current.delete(key);setRefresh(n=>n+1);}

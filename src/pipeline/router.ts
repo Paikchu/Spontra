@@ -29,6 +29,7 @@ type Target = { task: TaskName; ticker: string; causeId: string; heldSince?: str
 type DueRow = { ticker: string; task: string; due_at: string; first_requested_at: string };
 
 async function targets(event: EventMessage, scopes: (scope: TaskScope) => Promise<string[]>): Promise<Target[]> {
+  if (event.detail?.mode === "accession-only") return [];
   if (event.type === "task.version_changed") {
     if (!event.task) return [];
     return (await scopes(TASKS[event.task].scope)).map(ticker => ({ task: event.task!, ticker, causeId: event.id }));

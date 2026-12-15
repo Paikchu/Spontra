@@ -162,6 +162,7 @@ export type FilingSpec = {
   jobId: string;
   jobVersion: string;
   requestedBy: "scheduled" | "manual";
+  accessionOnly?: boolean;
   material: MaterialRef;
 } & FilingMode;
 

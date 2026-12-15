@@ -109,6 +109,7 @@ export type StartOptions = {
   requestedBy: "scheduled" | "manual";
   accession?: string;
   runId?: string;
+  accessionOnly?: boolean;
   operatorContext?: FilingOperatorContext;
 } & FilingMode;
 type SessionStarter = {
@@ -247,6 +248,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
       jobId,
       jobVersion,
       requestedBy: request.requestedBy,
+      accessionOnly: request.accessionOnly,
       material: material.ref,
       runtimeMode: "pi",
       ...(request.operatorContext ? { operatorContext: request.operatorContext } : {}),
@@ -265,7 +267,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
       continue;
     }
     const pending = (await repository.getCache<{ filing: SecFiling; options: StartOptions }>(requestKey(row.accession)))?.payload;
-    const material = await getFilingMaterial(env, ticker, row.accession);
+    const material = await getFilingMaterial(env, ticker, row.accession, options.accessionOnly);
     let filing = byAccession.get(row.accession) ?? pending?.filing;
     if (!filing && material) {
       const meta = material.filing;
@@ -275,7 +277,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
     }
     if (!filing) { await updateFiling(db, ticker, row.accession, { status: "waiting", reason: "not in the company's filing list yet", runId }, at); result.waiting.push(row.accession); continue; }
     if (material?.status !== "ready") {
-      if (!material) await requestFilingMaterial(env, filingMaterialMeta(filing));
+      if (!material && !options.accessionOnly) await requestFilingMaterial(env, filingMaterialMeta(filing));
       await updateFiling(db, ticker, row.accession, { status: "waiting", reason: material?.status === "blocked" ? material.issues.join("; ") : "waiting for complete filing material", runId }, at);
       result.waiting.push(row.accession); continue;
     }

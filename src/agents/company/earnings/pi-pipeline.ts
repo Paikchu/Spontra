@@ -1593,9 +1593,9 @@ async function publishFilingDoc(opts: {
   const repository = new D1SecRepository(db);
   try {
     await db.batch([
-      ...publishStatements(env, "filing-report", spec.ticker, subject, saved.version, saved.hash, [], now, publicationBases),
+      ...publishStatements(env, "filing-report", spec.ticker, subject, saved.version, saved.hash, [], now, publicationBases,spec.accessionOnly),
       ...bundleStmts,
-      ...(repository.summaryStatements({ ticker: spec.ticker, accessionNumber: accession, form: spec.filing.form }, summary, memory) as unknown as D1PreparedStatement[]),
+      ...(repository.summaryStatements({ ticker: spec.ticker, accessionNumber: accession, form: spec.filing.form }, summary, memory,spec.accessionOnly) as unknown as D1PreparedStatement[]),
       ...dependencies,
     ]);
     const { flushOutbox } = await import("../../../pipeline/outbox.ts");

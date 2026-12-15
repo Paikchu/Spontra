@@ -6,7 +6,7 @@ import { FEATURES, LAYER_REQUIRES, LAYERS, type Feature, type Layer } from '../.
 import { isFeature, layersAbove } from '../../foundation/policy/features-runtime.ts';
 import { companyPolicyEnvironment, featureCompaniesFor, featureEnabled } from '../../foundation/financials/data/company-policy.ts';
 import { writeFeatureSetting } from '../../foundation/policy/feature-settings.ts';
-import { scheduledAnalysisPauses, setScheduledAnalysis } from '../../pipeline/scheduled-analysis.ts';
+import { scheduledAnalysisPauses, setScheduledAnalysis, previewScheduledAnalysisResume } from '../../pipeline/scheduled-analysis.ts';
 import { AiRunStore } from '../../ai/runs/store.ts';
 import { readCompanyUsage } from './company-usage.ts';
 import { companyLayerStatuses } from './company-status.ts';
@@ -201,12 +201,21 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
       return json({ticker, status: publication.status, reasons: publication.reasons, profit, capital: derived?.capital ?? null} satisfies BusinessMapCharts);
     }
     // The feature switches, applied by company-policy.ts. Per company, one
+    if (path === '/admin/business-map/scheduled-analysis/preview' && request.method === 'GET') {
+      const raw = new URL(request.url).searchParams.get('ticker');
+      const ticker = raw === null ? undefined : normalizeTicker(raw);
+      if (ticker === null || ticker === '') return json({error:'操作参数无效。'},400);
+      const preview = await previewScheduledAnalysisResume(db,ticker);
+      return json({ token:preview.token, held:preview.held.map(({ticker,task,heldAt})=>({ticker,task,heldAt})) });
+    }
     if (path === '/admin/business-map/scheduled-analysis' && request.method === 'POST') {
       // The project's switch, or one company's own when `ticker` is given.
-      const body = await request.json() as {on?:unknown;ticker?:unknown};
+      const body = await request.json() as {on?:unknown;ticker?:unknown;resumeToken?:unknown};
       const ticker = body.ticker === undefined ? undefined : typeof body.ticker === 'string' ? normalizeTicker(body.ticker) : null;
       if (typeof body.on !== 'boolean' || ticker === null || ticker === '') return json({error:'操作参数无效。'},400);
-      await setScheduledAnalysis(env,body.on,ticker);
+      const preview = body.on ? await previewScheduledAnalysisResume(db,ticker) : undefined;
+      if (preview?.held.length && body.resumeToken !== preview.token) return json({error:'暂停任务已变化，请重新确认恢复范围。'},409);
+      await setScheduledAnalysis(env,body.on,ticker,new Date(),preview?.held);
       return json({on:body.on,...(ticker?{ticker}:{})},200);
     }
     // switch: on generates the feature and shows it, off stops generating and hides what was written (it stays stored).

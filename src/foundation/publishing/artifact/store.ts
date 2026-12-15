@@ -98,7 +98,7 @@ export const isArtifactPublicationConflict = (error: unknown) =>
   error instanceof Error && error.message.includes("NOT NULL constraint failed: analysis_artifacts.kind");
 
 /** Marks a saved version published; the caller commits any statements of its own (events, pointers) in the same batch. */
-export function publishStatements(env: ArtifactStoreEnv, kind: ArtifactKind, ticker: string, subject: string, version: number, hash: string, degraded: string[], at: string, bases: readonly ArtifactHead[]): D1PreparedStatement[] {
+export function publishStatements(env: ArtifactStoreEnv, kind: ArtifactKind, ticker: string, subject: string, version: number, hash: string, degraded: string[], at: string, bases: readonly ArtifactHead[], accessionOnly = false): D1PreparedStatement[] {
   const db = env.DB!;
   const id = artifactId(kind, ticker, subject);
   return [
@@ -120,7 +120,7 @@ export function publishStatements(env: ArtifactStoreEnv, kind: ArtifactKind, tic
     db.prepare(`INSERT INTO analysis_artifact_checks(artifact_id,version,stage,round,result,created_at)
       SELECT artifact_id,version,'publication',0,json_object('hash',hash),? FROM analysis_artifact_versions
       WHERE artifact_id=? AND version=? AND hash=?`).bind(at, id, version, hash),
-    contentPublishedStatement(db, ticker, at),
+    contentPublishedStatement(db,ticker,at,undefined,undefined,accessionOnly),
   ];
 }
 

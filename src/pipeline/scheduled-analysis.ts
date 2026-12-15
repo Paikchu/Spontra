@@ -46,16 +46,38 @@ export const beforePause = (at: string, pausedAt: string | null): boolean => pau
  * reads its row to see whether it is current, and stay marked until the messages are out, so a failed send is repeated
  * in full by the next attempt.
  */
-async function releaseHeld(env: AnalysisEnv, at: string, released: (ticker: string) => boolean): Promise<void> {
+type HeldTask = { ticker: string; task: string; cause_id: string | null; heldAt: string };
+type ReleaseFilter = (row: HeldTask) => boolean;
+const readHeld = async (db: D1Database, released: ReleaseFilter): Promise<HeldTask[]> =>
+  (await db.prepare("SELECT ticker, task, cause_id, held_at AS heldAt FROM pipeline_due WHERE held_at IS NOT NULL ORDER BY ticker, task")
+    .all<HeldTask>()).results.filter(released);
+
+const releaseFilter = (pauses: ScheduledAnalysisPauses, ticker?: string): ReleaseFilter => row =>
+  (ticker === undefined ? pauses.companies.get(row.ticker) !== false : row.ticker === ticker) &&
+  !(row.task === "translate" && pauses.translations.get(row.ticker) === false);
+
+export async function previewScheduledAnalysisResume(db: D1Database, ticker?: string) {
+  const pauses = await scheduledAnalysisPauses(db);
+  const held = await readHeld(db, releaseFilter(pauses, ticker));
+  const payload = JSON.stringify(held);
+  const hash = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(payload));
+  const token = Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+  return { token, held };
+}
+
+async function releaseHeld(env: AnalysisEnv, at: string, released: ReleaseFilter): Promise<void> {
   const db = env.DB!;
-  const held = (await db.prepare("SELECT ticker, task, cause_id FROM pipeline_due WHERE held_at IS NOT NULL").all<{ ticker: string; task: string; cause_id: string | null }>()).results.filter(row => released(row.ticker));
+  const held = await readHeld(db, released);
   if (!held.length) return;
   if (!env.PIPELINE_TASKS) throw new Error("PIPELINE_TASKS binding is not configured");
-  const tickers = JSON.stringify([...new Set(held.map(row => row.ticker))]);
-  await db.prepare("UPDATE pipeline_due SET due_at = ?, first_requested_at = ? WHERE held_at IS NOT NULL AND ticker IN (SELECT value FROM json_each(?))").bind(at, at, tickers).run();
+  for (let i=0;i<held.length;i+=100) await db.batch(held.slice(i,i+100).map(row=>db.prepare(
+    "UPDATE pipeline_due SET due_at = ?, first_requested_at = ? WHERE held_at = ? AND ticker = ? AND task = ?")
+    .bind(at, at, row.heldAt,row.ticker,row.task)));
   const messages = held.map(row => { const id = crypto.randomUUID(); return { v: 1, kind: "task", id, causeId: row.cause_id ?? id, task: row.task as TaskName, ticker: row.ticker, dueAt: at } satisfies TaskMessage; });
   for (let i = 0; i < messages.length; i += 100) await env.PIPELINE_TASKS.sendBatch(messages.slice(i, i + 100).map(body => ({ body, contentType: "json" as const })));
-  await db.prepare("UPDATE pipeline_due SET held_at = NULL WHERE held_at IS NOT NULL AND due_at = ? AND ticker IN (SELECT value FROM json_each(?))").bind(at, tickers).run();
+  for (let i=0;i<held.length;i+=100) await db.batch(held.slice(i,i+100).map(row=>db.prepare(
+    "UPDATE pipeline_due SET held_at = NULL WHERE held_at = ? AND due_at = ? AND ticker = ? AND task = ?")
+    .bind(row.heldAt,at,row.ticker,row.task)));
 }
 
 /**
@@ -64,7 +86,7 @@ async function releaseHeld(env: AnalysisEnv, at: string, released: (ticker: stri
  * what the project says follows the project again. Either is written only when it changes, so the time it went off
  * stays the moment that divides held runs from requests made since.
  */
-export async function setScheduledAnalysis(env: AnalysisEnv, on: boolean, ticker?: string, now = new Date()): Promise<void> {
+export async function setScheduledAnalysis(env: AnalysisEnv, on: boolean, ticker?: string, now = new Date(), approved?: readonly HeldTask[]): Promise<void> {
   const db = env.DB!;
   const at = now.toISOString();
   const pauses = await scheduledAnalysisPauses(db);
@@ -77,7 +99,9 @@ export async function setScheduledAnalysis(env: AnalysisEnv, on: boolean, ticker
         ON CONFLICT (ticker) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at WHERE scheduled_analysis_company.enabled <> excluded.enabled`).bind(ticker, on ? 1 : 0, at);
   if (!on) { await store.run(); return; }
   // The project's switch releases every company that has not switched itself off, and the tasks of no company.
-  const released = (held: string) => ticker === undefined ? pauses.companies.get(held) !== false : held === ticker;
+  const inScope = releaseFilter(pauses,ticker);
+  const allowed = approved && new Set(approved.map(row=>JSON.stringify(row)));
+  const released: ReleaseFilter = row=>inScope(row) && (!allowed || allowed.has(JSON.stringify(row)));
   // Released before the switch moves, so a refused send leaves it off; released again for a run held in between.
   await releaseHeld(env, at, released);
   await store.run();
