@@ -52,6 +52,7 @@ export type NormalizedPersonalPortfolioResult = {
 };
 
 const EQUITY_LIKE_KINDS = new Set(["stock", "preferred_stock", "adr", "mutualfund", "cef"]);
+const ETF_DESCRIPTION_PATTERN = /(^|[\s(/\-,])(etf|etp|etn|exchange[\s-]+traded[\s-]+fund)($|[\s)/\-,])/i;
 
 export function normalizeSymbolTicker(rawSymbol: string | null | undefined): string {
   if (!rawSymbol) return "";
@@ -90,6 +91,10 @@ function mapAssetType(instrument: Instrument): PortfolioAssetType {
   if (kind === "crypto") return "crypto";
   if (kind === "cash") return "cash";
   if (kind === "bond") return "bond";
+  const description = strProp(instrument, "description");
+  if (description && ETF_DESCRIPTION_PATTERN.test(description)) {
+    return "etf";
+  }
   if (EQUITY_LIKE_KINDS.has(kind)) return "equity";
   return "other";
 }
