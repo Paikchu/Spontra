@@ -73,12 +73,17 @@ test("Admin sees and runs only the requested cold 8-K while automatic analysis a
   assert.equal(row.automaticAnalysisPaused,true);
 
   const runRoute=`/ORCL/${accession}/analyze-only`;
-  const key=crypto.randomUUID();
-  const results=await Promise.all([call(runRoute,key),call(runRoute,key),call(runRoute,crypto.randomUUID())]);
-  assert.equal(results[0]?.status,202,await results[0]?.clone().text());
-  assert.equal(results[1]?.status,202);
-  assert.equal(results[2]?.status,409);
+  // Either request may reach the atomic insert first. Every retry of the winner
+  // must see the same receipt, and both calls with the other key must conflict.
+  const keys=[crypto.randomUUID(),crypto.randomUUID()];
+  const results=await Promise.all([...keys,...keys].map(key=>call(runRoute,key)));
   assert.equal(events.length,1);
+  const winner=events[0]!.detail?.requestId;
+  assert.ok(keys.some(key=>key===winner));
+  for (const [i,response] of results.entries()) {
+    assert.equal(response.status,keys[i%2]===winner?202:409,await response.clone().text());
+  }
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM sec_analysis_jobs").get()?.n,1);
   await routeEvents(runtime, events.splice(0));
   assert.equal(queued.length,1);
   assert.equal(sql.prepare("SELECT COUNT(*) n FROM sec_filings").get()?.n,0);
