@@ -46,7 +46,7 @@ export type BusinessMapCompany = FinancialMaintenanceCompany & {
     run: "running" | "queued" | null;
     /** The feature's runs executing now, with the step each has reached. */
     progress: FeatureRunProgress[];
-    retry?: { task: string; at: string; attempts: number; reason: string };
+    retries?: { task: string; at: string; attempts: number; reason: string }[];
     /** The failed run that switched the feature off (messages.ts); null once it is switched on again. */
     failure: { at: string; detail: string | null } | null }>;
 };

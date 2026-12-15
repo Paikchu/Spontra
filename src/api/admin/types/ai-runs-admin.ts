@@ -60,6 +60,7 @@ export type ValuationTriggerStatus = {
   currentPeriodEnd: string | null;
   publishedPeriodEnd: string | null;
   currentFingerprint: string | null;
+  financialCheck?: { missing: string[]; supplemental: string[]; leases: string[] };
   publishedFingerprint: string | null;
   fingerprintChanged: boolean;
   unsettledTasks: string[];

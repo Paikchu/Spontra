@@ -1,4 +1,5 @@
 import { COMPANY_LAYER_STATUS_LABELS, type BusinessMapCompany, type BusinessMapCompanies, type CompanyLayerStatus, type CompanyLayerStatusCode } from './types/business-map-admin.ts';
+import type { ValuationInput } from "../../agents/company/valuation/input.ts";
 import type { Layer } from '../../foundation/policy/features-contract.ts';
 
 type CompanyState = Pick<BusinessMapCompany, 'latestPeriodEnd' | 'dataEnabled' | 'task' | 'collection' | 'publication' | 'features'>;
@@ -11,6 +12,28 @@ export type CompanyHealth = {
   attemptStatus: string | null;
   attemptResult: string | null;
 };
+
+export const financialFieldLabels: Record<string, string> = {
+  revenue_ttm: "近四季营收", operating_income_ttm: "近四季营业利润", net_income_ttm: "近四季净利润",
+  cfo_ttm: "近四季经营现金流", capex_ttm: "近四季资本开支", cash: "期末现金", debt: "期末借款",
+  shares_diluted_weighted: "当季稀释股数",
+};
+
+/** A historical value or a fact in another currency cannot fill a current-period input. */
+export function checkFinancialInputs(input: Pick<ValuationInput, 'missing'|'releaseMissing'|'facts'|'financialPeriodEnd'|'currency'>) {
+  const missing: string[] = [], supplemental: string[] = [];
+  for (const [id,label] of Object.entries(financialFieldLabels)) {
+    const fact = input.facts.find(f => f.id === id);
+    if (input.missing.includes(id) || input.releaseMissing?.includes(id) || !fact || !Number.isFinite(fact.value)
+      || fact.periodEnd !== input.financialPeriodEnd || !fact.sourceRefs.length
+      || (id === 'shares_diluted_weighted' ? fact.unit !== 'shares' || fact.periodType !== 'quarter' || fact.value <= 0 : fact.currency !== input.currency)) {
+      missing.push(label);
+    } else if (fact.sourceRefs.some(ref => ref.startsWith("424B4:table-"))) supplemental.push(label);
+  }
+  const leases = [...new Set(input.missing.map(field => field.split(":")[0]).flatMap(id =>
+    id === "finance_leases" ? ["融资租赁"] : id === "operating_leases" ? ["经营租赁"] : []))];
+  return { missing, supplemental, leases };
+}
 
 const status = (code: CompanyLayerStatusCode, detail?: string): CompanyLayerStatus =>
   ({ code, label: COMPANY_LAYER_STATUS_LABELS[code], ...(detail ? { detail } : {}) });
@@ -54,8 +77,8 @@ function featureStatus(feature: BusinessMapCompany['features'][keyof BusinessMap
   if (!feature.on) return status('disabled');
   if (feature.run === 'running') return status('running');
   if (!automatic) return status('paused');
-  if (feature.run === 'queued' && feature.retry) {
-    const retry = feature.retry;
+  const retry = feature.retries?.[0];
+  if (feature.run === 'queued' && retry) {
     return { ...status('retrying', `${retry.reason} 已失败 ${retry.attempts} 次。`), retryAt: retry.at };
   }
   if (feature.run === 'queued') return status('queued');
@@ -72,12 +95,7 @@ export function companyLayerStatuses(company: CompanyState, settings: Generation
     } else if (behind(health.valuationPeriod, company.latestPeriodEnd)) {
       valuation = status("outdated", `最新财季为 ${company.latestPeriodEnd}。保留截至 ${health.valuationPeriod} 的估值。`);
     } else if (health.valuationMissing) {
-      const labels: Record<string, string> = {
-        revenue_ttm: "近四季营收", operating_income_ttm: "近四季营业利润", net_income_ttm: "近四季净利润",
-        cfo_ttm: "近四季经营现金流", capex_ttm: "近四季资本开支", cash: "期末现金", debt: "期末借款",
-        shares_diluted_weighted: "当季稀释股数",
-      };
-      const fields = health.valuationMissing.split(",").map(id => labels[id]).filter(Boolean);
+      const fields = health.valuationMissing.split(",").map(id => financialFieldLabels[id]).filter(Boolean);
       if (fields.length) valuation = status("partial", `已发布估值的输入缺少${fields.join("、")}。补齐数据后需重新评估。`);
     }
   }

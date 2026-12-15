@@ -43,13 +43,14 @@ async function clearFailures(db: D1Database, ticker: string, feature: Feature): 
  * also brings how far it got: the report job's stage, or the steps a model Workflow has entered. How the last run ended
  * is the inbox's (messages.ts).
  */
-type FeatureWork = {state:'running'|'queued';at:string;progress:FeatureRunProgress[];retry?:BusinessMapCompany['features'][Feature]['retry']};
+type FeatureWork = {state:'running'|'queued';at:string;progress:FeatureRunProgress[];retries?:BusinessMapCompany['features'][Feature]['retries']};
 
 function retryReason(task: string, reason: string) {
-  if (reason.includes("FILING_MATERIAL_PENDING")) return "所需的申报原文尚未就绪。";
-  if (reason.includes("nothing it could anchor")) return "业务脑图未找到可核验的归属证据。";
-  if (reason.includes("public contract") || reason.includes("structure validation")) return "业务脑图未通过发布校验。";
-  return ({tree:"业务脑图",explainer:"业务解读",valuation:"估值评估",memory:"财报记忆","filing-analysis":"财报分析"} as Record<string,string>)[task] + "上次未完成。";
+  const label = ({tree:"业务脑图",explainer:"业务解读",valuation:"估值评估",memory:"财报记忆","filing-analysis":"财报分析"} as Record<string,string>)[task] ?? "任务";
+  if (reason.includes("FILING_MATERIAL_PENDING")) return label + "上次运行时，申报原文尚未就绪。";
+  if (reason.includes("nothing it could anchor")) return label + "上次未找到可核验的归属证据。";
+  if (reason.includes("public contract") || reason.includes("structure validation")) return label + "上次未通过发布校验。";
+  return label + "上次未完成。";
 }
 
 async function featureRuns(db: D1Database, now = Date.now()): Promise<Map<string,FeatureWork>> {
@@ -92,10 +93,10 @@ async function featureRuns(db: D1Database, now = Date.now()): Promise<Map<string
     note(feature, row.ticker, 'queued', row.due_at);
     const work = found.get(feature + ":" + row.ticker)!;
     const latest = runs.get(row.task + ":" + row.ticker);
-    if (work.retry || !row.retryAt || !row.attempts || !row.failure || !row.instance
+    if (!row.retryAt || !Number.isFinite(Date.parse(row.retryAt)) || !row.attempts || !row.failure || !row.instance
       || !latest || latest.runId !== row.instance || latest.status !== 'failed'
       || Math.abs(Date.parse(row.due_at) - Date.parse(row.retryAt)) > 60_000) continue;
-    work.retry = { task:row.task, at:row.due_at, attempts:row.attempts, reason:retryReason(row.task, row.failure) };
+    (work.retries ??= []).push({ task:row.task, at:row.due_at, attempts:row.attempts, reason:retryReason(row.task, row.failure) });
   }
   return found;
 }
@@ -204,7 +205,7 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
         const features=Object.fromEntries(FEATURES.map(feature=>{
           const key=`${feature}:${company.ticker}`, on=lists[feature].includes(company.ticker), last=outcomes.get(key);
           // A failure switched the feature off; switched on again, it is being retried and no longer the state.
-          return [feature,{on,publishedAt:published[feature].get(company.ticker)??null,run:runs.get(key)?.state??null,progress:runs.get(key)?.progress??[],retry:runs.get(key)?.retry,failure:!on&&last?.outcome==='failed'?{at:last.updatedAt,detail:last.detail}:null}];
+          return [feature,{on,publishedAt:published[feature].get(company.ticker)??null,run:runs.get(key)?.state??null,progress:runs.get(key)?.progress??[],retries:runs.get(key)?.retries,failure:!on&&last?.outcome==='failed'?{at:last.updatedAt,detail:last.detail}:null}];
         })) as BusinessMapCompany['features'];
         const current: Omit<BusinessMapCompany, 'layerStatuses'> = {...company,scheduledAnalysis:pauses.at(company.ticker)===null,presentation,features,task:row.task_id?taskView(row):null,history:row.historyTotal!==null?{completed:row.historyCompleted??0,total:row.historyTotal}:null,
           collection:row.collectionStatus?{status:row.collectionStatus,reasons,updatedAt:row.collectionUpdatedAt!,completed:row.collectionCompleted??0,total:row.collectionTotal??0}

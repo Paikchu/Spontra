@@ -377,11 +377,12 @@ function layerTag(layer: Layer, company?: BusinessMapCompany): {tone: JobTone; l
   const feat = layer !== "map" ? company?.features[layer] : undefined;
   const status = company?.layerStatuses?.[layer];
   if (feat?.failure || status?.code === "failed") return { tone:"failed", label:"失败", detail: status?.detail };
-  if (status?.code === "running" || feat?.run === "running") return { tone:"run", label:"运行中" };
+  const retries = feat?.retries?.map(r => `${r.reason}已失败 ${r.attempts} 次。预计 ${retryDate.format(new Date(r.at))}（北京时间）重试。`).join("\n");
+  if (status?.code === "running" || feat?.run === "running") return { tone:"run", label:"运行中", detail:retries };
   if (status?.code === "retrying") {
     const when = status.retryAt && Number.isFinite(Date.parse(status.retryAt))
       ? "预计 " + retryDate.format(new Date(status.retryAt)) + "（北京时间）重试。" : "";
-    return { tone:"queued", label:status.label, detail:[status.detail,when].filter(Boolean).join(" ") };
+    return { tone:"queued", label:status.label, detail:retries || [status.detail,when].filter(Boolean).join(" ") };
   }
   if (status?.code === "queued" || feat?.run === "queued") return { tone:"queued", label:"排队中" };
   if (status && ["partial","outdated","pending"].includes(status.code)) {

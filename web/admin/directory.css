@@ -13,6 +13,7 @@
 .dir [data-tone=queued] { --tone:var(--caution); }
 .dir [data-tone=attention] { --tone:#ad5815; }
 .dark .dir [data-tone=attention] { --tone:#ffac70; }
+.dir-job-detail,.dir-status-detail { white-space:pre-line; }
 .dir-status-detail { max-width: min(21rem, 78vw); line-height:1.5; }
 .dir-panel .dir-job .dir-job-detail { flex:1 0 100%; font-size:13px; line-height:1.6; color:var(--foreground); overflow-wrap:anywhere; }
 .dir [data-tone=run] { --tone:var(--primary); }

@@ -112,8 +112,8 @@ const TRIGGER_OUTCOME_META: Record<ValuationTriggerOutcome, { label: string; ton
   incomplete: { label: "上次评估未完成", tone: "warn" },
   ready_to_run: { label: "待触发重估", tone: "warn" },
   up_to_date: { label: "暂无重估任务", tone: "neutral" },
-  waiting_lower_layers: { label: "等待下层稳态", tone: "neutral" },
-  held_back_method_change: { label: "方法升级节流等待中", tone: "neutral" },
+  waiting_lower_layers: { label: "等待财报任务", tone: "neutral" },
+  held_back_method_change: { label: "已保留原估值", tone: "neutral" },
   paused: { label: "自动调度已暂停", tone: "warn" },
   disabled: { label: "未启用自动估值", tone: "down" },
   missing_input: { label: "缺少财务基期输入", tone: "down" },
@@ -431,7 +431,7 @@ function TriggerRequirementsPanel({
       detail: status.unsettledTasks.length > 0 ? `等待中：${status.unsettledTasks.join("、")}` : "目前没有需要等待的财务数据或财报任务",
     },
     {
-      label: "3. 方法变更节流",
+      label: "3. 方法更新时是否重估",
       ok: !status.heldBackReason,
       detail: status.heldBackReason
         ? `被拦截：当前未勾选「方法更新时自动重估」`
@@ -451,7 +451,7 @@ function TriggerRequirementsPanel({
     <section className="flex flex-col gap-3" aria-label="估值重估触发要求">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-sm font-semibold text-foreground">重估门禁</h3>
+          <h3 className="text-sm font-semibold text-foreground">自动估值条件</h3>
           <span className="val-badge" data-tone={outcome.tone}>{outcome.label}</span>
           {onCheckFingerprint && (
             <Button
@@ -461,7 +461,7 @@ function TriggerRequirementsPanel({
               disabled={checkingFingerprint}
               onClick={onCheckFingerprint}
             >
-              {checkingFingerprint ? "检查中…" : "检查实时输入指纹"}
+              {checkingFingerprint ? "检查中…" : "核对最新财务数据"}
             </Button>
           )}
         </div>
@@ -470,6 +470,15 @@ function TriggerRequirementsPanel({
           <span>防抖 {fmtDuration(status.debounceSeconds)} · 最长等待 {fmtDuration(status.maxWaitSeconds)}</span>
         </div>
       </div>
+      <p className="text-sm leading-relaxed text-muted-foreground">{status.nextAutoReason}</p>
+      {status.financialCheck && <div role="status" className="space-y-1 rounded-lg bg-muted/50 p-3 text-sm leading-relaxed">
+        <p>{status.currentPeriodEnd} · {status.financialCheck.missing.length
+          ? "核心数据还缺" + status.financialCheck.missing.join("、") + "。"
+          : "估值所需的核心财务数据已齐备。"}</p>
+        {!!status.financialCheck.supplemental.length && <p>用招股书和季报核对并补齐了{status.financialCheck.supplemental.join("、")}。</p>}
+        {!!status.financialCheck.leases.length && <p>{status.financialCheck.leases.join("、")}仍需单独核验。</p>}
+        <p className="text-xs text-muted-foreground">本次核对只读取数据，不会重跑估值或改动已发布的报告。</p>
+      </div>}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {gates.map(gate => (
           <div key={gate.label}>
@@ -551,7 +560,7 @@ function LazyTriggerDisclosure({
       })
       .catch(err => {
         if (isAdminUnauthorized(err)) callbacks.current.onUnauthorized?.();
-        setState(prev => ({ ...prev, key: scopeKey, checking: false, error: err instanceof Error ? err.message : "检查指纹失败" }));
+        setState(prev => ({ ...prev, key: scopeKey, checking: false, error: err instanceof Error ? err.message : "核对财务数据失败" }));
       });
   };
 
@@ -562,7 +571,7 @@ function LazyTriggerDisclosure({
       open={open}
       onToggle={e => setOpen(e.currentTarget.open)}
     >
-      <summary className="cursor-pointer font-medium text-foreground">重估门禁与触发状态</summary>
+      <summary className="cursor-pointer font-medium text-foreground">自动估值条件与最新财务数据</summary>
       <div className="mt-3">
         {!open ? null
           : activeState?.error ? <p className="text-xs text-destructive" role="alert">{activeState.error}</p>
@@ -572,7 +581,7 @@ function LazyTriggerDisclosure({
               onCheckFingerprint={checkLiveFingerprint}
               checkingFingerprint={activeState.checking}
             />
-          ) : <p className={muted} role="status">读取触发门禁状态…</p>}
+          ) : <p className={muted} role="status">读取估值状态…</p>}
       </div>
     </details>
   );

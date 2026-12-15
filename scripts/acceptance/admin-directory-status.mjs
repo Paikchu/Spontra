@@ -22,6 +22,10 @@ const companies = rows.map(row => ({ ...row, dataEnabled: true, scheduledAnalysi
 }));
 companies[1].layerStatuses.map = { code: "partial", label: "待核验", detail: "季度报告未通过金额核验，保留业绩公告数据。" };
 companies[1].layerStatuses.tree = { code: "retrying", label: "等待重试", detail: "业务脑图未通过发布校验。已失败 2 次。", retryAt: "2026-12-16T15:27:05Z" };
+companies[1].features.tree.retries = [
+  {task:"explainer", at:"2026-12-16T15:25:57Z", attempts:3, reason:"业务解读上次运行时，申报原文尚未就绪。"},
+  {task:"tree", at:"2026-12-16T15:27:05Z", attempts:2, reason:"业务脑图上次未通过发布校验。"},
+];
 companies[1].layerStatuses.valuation = { code: "outdated", label: "待更新", detail: "保留上一季估值。" };
 const writes = [];
 const server = createServer(async (req, res) => {
@@ -90,7 +94,8 @@ try {
   await page.keyboard.press("Escape");
   await idle.locator("button.dir-name").click();
   await panel.getByText("保留上一季估值。", { exact:true }).waitFor();
-  assert.match(await panel.innerText(), /已失败 2 次.*23:27/);
+  assert.match(await panel.innerText(), /业务解读上次运行时.*23:25/);
+  assert.match(await panel.innerText(), /业务脑图上次.*已失败 2 次.*23:27/);
   assert.equal(await panel.getByRole("button", { name:/重试/ }).count(), 0);
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));

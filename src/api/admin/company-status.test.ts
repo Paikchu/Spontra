@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { companyLayerStatuses, type CompanyHealth } from "./company-status.ts";
+import { checkFinancialInputs, companyLayerStatuses, type CompanyHealth } from "./company-status.ts";
 
 const settings = { automaticCollection: true, generation: { filings: true, tree: true, valuation: true } };
 const feature = () => ({ on: true, publishedAt: "2026-12-09", run: null, progress: [], failure: null });
@@ -36,14 +36,25 @@ test("a failed formal replacement, an incomplete assessment and an earlier parti
 
 test("a scheduled retry identifies the failed branch and never overrides a new active run", () => {
   const c = base();
-  c.features.tree.retry = { task:"tree", attempts:2, at:"2026-12-17T09:30:00Z", reason:"业务脑图未通过发布校验。" };
+  c.features.tree.retries = [{ task:"tree", attempts:2, at:"2026-12-17T09:30:00Z", reason:"业务脑图未通过发布校验。" }];
   c.features.tree.run = "queued";
   const retry = companyLayerStatuses(c, settings, health).tree;
   assert.equal(retry.code, "retrying");
   assert.match(retry.detail!, /已失败 2 次/);
-  assert.equal(retry.retryAt,c.features.tree.retry.at);
+  assert.equal(retry.retryAt,c.features.tree.retries[0]!.at);
   c.features.tree.run = "running";
   assert.equal(companyLayerStatuses(c, settings, health).tree.code, "running");
   c.features.tree.run = null;
   assert.equal(companyLayerStatuses(c, settings, health).tree.code, "ready");
+});
+
+test("a live financial check distinguishes missing, prior period, unaudited and supplementary inputs", () => {
+  const cash = { id:"cash",label:"Cash",unit:"USD",currency:"USD",periodEnd:"2026-09-30",periodStart:null,
+    periodType:"instant" as const,basis:"reported" as const,formula:null,rationale:null,sourceRefs:["test"],value:1 };
+  const actual = checkFinancialInputs({currency:"USD",financialPeriodEnd:cash.periodEnd, missing:["finance_leases","finance_leases: unknown"],
+    facts:[cash,{...cash,id:"debt",periodEnd:"2026-06-30"}, {...cash,id:"capex_ttm",currency:"CAD"},
+      {...cash,id:"net_income_ttm",sourceRefs:[]}, {...cash,id:"revenue_ttm",periodType:"ttm",sourceRefs:["424B4:table-0"]}]});
+  assert.deepEqual(actual.supplemental,["近四季营收"]);
+  assert.deepEqual(actual.leases,["融资租赁"]);
+  assert.deepEqual(actual.missing,["近四季营业利润","近四季净利润","近四季经营现金流","近四季资本开支","期末借款","当季稀释股数"]);
 });

@@ -14,7 +14,7 @@ import { businessTreeFingerprint, readBusinessTreeResponse } from "../../agents/
 import { securities } from "../../lib/catalog/issuer-directory.ts";
 import type { AiWorkflowBinding, AnalysisEnv } from "../../operations.ts";
 import { authenticateAdmin } from "./auth.ts";
-import { valuationIssue } from "./company-status.ts";
+import { checkFinancialInputs, financialFieldLabels, valuationIssue } from "./company-status.ts";
 import { modelFor } from "../../ai/config.ts";
 import { hasConfiguredLlmProvider } from "../../ai/providers/index.ts";
 import { researchSearchConfigured } from "../../ai/web-search/research-search.ts";
@@ -269,37 +269,32 @@ async function readValuationTriggerStatus(
     nextAutoReason = "该公司的定时自动分析处于暂停状态，仅支持后台手动运行。";
   } else if (unsettledTasks.length > 0) {
     nextAutoOutcome = "waiting_lower_layers";
-    nextAutoReason = `等待下层任务稳定后再评估：${unsettledTasks.join("、")}。`;
+    nextAutoReason = `正在等待这些财报任务完成：${unsettledTasks.join("、")}。`;
   } else if (checkFingerprint && !input) {
     nextAutoOutcome = "missing_input";
     nextAutoReason = "暂缺少完整的财务基期或 SEC 事实抽取，等待下层数据就绪。";
   } else if (checkFingerprint && input?.releaseMissing?.length) {
-    const labels: Record<string, string> = {
-      revenue_ttm: "近四季营收", operating_income_ttm: "近四季营业利润", net_income_ttm: "近四季净利润",
-      cfo_ttm: "近四季经营现金流", capex_ttm: "近四季资本开支", cash: "期末现金", debt: "期末借款",
-      shares_diluted_weighted: "当季股数",
-    };
     nextAutoOutcome = "missing_input";
-    nextAutoReason = `${input.financialPeriodEnd} 业绩公告还缺${input.releaseMissing.map(field => labels[field] ?? field).join("、")}。数据补齐后会重新评估，已有估值继续保留。`;
-  } else if (lastIssue && !dueRow?.due_at && (held || !fingerprintChanged)) {
+    nextAutoReason = `${input.financialPeriodEnd} 业绩公告还缺${input.releaseMissing.map(field => financialFieldLabels[field] ?? field).join("、")}。数据补齐后会重新评估，已有估值继续保留。`;
+  } else if (lastIssue && !dueRow?.due_at) {
     nextAutoOutcome = "incomplete";
-    nextAutoReason = lastIssue.detail + "当前没有排队的重估任务。";
+    nextAutoReason = lastIssue.detail + (fingerprintChanged && !held ? "输入已变化，当前没有排队的重估任务。等待下一次相关数据更新。" : "当前没有排队的重估任务。");
   } else if (!checkFingerprint && !publishedMeta?.version_id && !dueRow?.due_at) {
     nextAutoOutcome = "missing_input";
-    nextAutoReason = "暂无已发布的估值基线；可点击「检查实时输入指纹」确认上游输入是否就绪。";
+    nextAutoReason = "暂无已发布的估值。可点击「核对最新财务数据」确认数据是否就绪。";
   } else if (held) {
     nextAutoOutcome = "held_back_method_change";
     nextAutoReason = "仅估值方法或计算器版本升级而财报期未变，且未勾选「方法更新时自动重估」，保留当前已发布报告。";
   } else if (fingerprintChanged) {
     nextAutoOutcome = "ready_to_run";
     nextAutoReason = dueRow?.due_at
-      ? `上游输入指纹已变化，已排入防抖队列（预计不早于 ${dueRow.due_at.slice(11, 19)} UTC 触发）。`
-      : "上游输入指纹已变化，下次事件或 10 分钟调度扫过时将自动启动重估。";
+      ? `已有重估检查排队（预计不早于 ${dueRow.due_at.slice(11, 19)} UTC 触发）。`
+      : "输入已变化，目前没有排队的任务。下一次相关数据更新时会检查是否需要重估。";
   } else {
     nextAutoOutcome = "up_to_date";
     nextAutoReason = checkFingerprint
       ? "本次输入与上次评估一致，暂无新的重估触发条件。"
-      : "当前暂无排队的重估触发；如需实时比对上游输入指纹，可点击「检查实时输入指纹」。";
+      : "当前没有排队的重估任务。可点击「核对最新财务数据」了解当前数据是否齐备。";
   }
 
   return {
@@ -315,6 +310,7 @@ async function readValuationTriggerStatus(
     publishedPeriodEnd: publishedSummary?.financialPeriodEnd ?? null,
     currentFingerprint,
     publishedFingerprint,
+    financialCheck: input ? checkFinancialInputs(input) : undefined,
     fingerprintChanged,
     unsettledTasks,
     heldBackReason: held?.reason ?? null,
