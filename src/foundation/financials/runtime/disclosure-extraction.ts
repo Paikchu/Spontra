@@ -160,20 +160,28 @@ export function decodeEntities(value: string): string {
 }
 
 /** Quote-aware markup tokenization, no browser DOM or external entities. */
-export function parseMarkup(html: string): { nodes: Element[]; root: Element; issues: DisclosureIssue[] } {
+export function parseMarkup(html: string, textOffsets?: WeakMap<Element, number[]>): { nodes: Element[]; root: Element; issues: DisclosureIssue[] } {
   const root: Element = { name: "", local: "", namespaceUri: null, attributes: {}, rawAttributes: {}, namespaces: {}, children: [], parent: null, start: 0, openingEnd: 0, end: html.length, closed: true };
   const stack = [root];
   const nodes: Element[] = [];
   const issues: DisclosureIssue[] = [];
+  const appendText = (parent: Element, start: number, end: number) => {
+    if (textOffsets) {
+      const positions = textOffsets.get(parent) ?? [];
+      positions.push(start);
+      textOffsets.set(parent, positions);
+    }
+    parent.children.push(html.slice(start, end));
+  };
   const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<![^>]*>|<\/?[A-Za-z_][\w:.-]*(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?\s*\/?\s*>/g;
   let previous = 0;
   let match: RegExpExecArray | null;
   while ((match = tokens.exec(html))) {
     const position = match.index!;
-    if (position > previous) stack.at(-1)!.children.push(html.slice(previous, position));
+    if (position > previous) appendText(stack.at(-1)!, previous, position);
     const token = match[0];
     previous = position + token.length;
-    if (token.startsWith("<![CDATA[")) { stack.at(-1)!.children.push(token.slice(9, -3)); continue; }
+    if (token.startsWith("<![CDATA[")) { appendText(stack.at(-1)!, position + 9, previous - 3); continue; }
     if (/^<[!?]/.test(token)) continue;
     const closing = token.startsWith("</");
     const name = token.match(/^<\/?([^\s/>]+)/)![1];
@@ -211,7 +219,7 @@ export function parseMarkup(html: string): { nodes: Element[]; root: Element; is
       endPattern.lastIndex = previous;
       const endMatch = endPattern.exec(html);
       const end = endMatch ? endMatch.index + endMatch[0].length : html.length;
-      node.children.push(html.slice(previous, endMatch?.index ?? html.length));
+      appendText(node, previous, endMatch?.index ?? html.length);
       node.end = end;
       node.closed = !!endMatch;
       tokens.lastIndex = end;
@@ -219,7 +227,7 @@ export function parseMarkup(html: string): { nodes: Element[]; root: Element; is
     }
     if (!node.closed) stack.push(node);
   }
-  if (previous < html.length) stack.at(-1)!.children.push(html.slice(previous));
+  if (previous < html.length) appendText(stack.at(-1)!, previous, html.length);
   for (const node of stack.slice(1)) node.end = html.length;
   if (/<!(?:DOCTYPE|ENTITY)\b/i.test(html)) issues.push(issue("external_entities_not_resolved", "DTD and entity declarations are not evaluated."));
   return { nodes, root, issues };

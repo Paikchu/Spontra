@@ -116,6 +116,7 @@ async function readCachedRevisionState(
 
 function companyCacheKey(url: URL, liveConfig: string, liveRev?: string): Request {
   const key = new URL(url.href);
+  if (url.pathname.endsWith("/filings")) key.searchParams.set("feed-date", "disclosure-v1");
   key.searchParams.set("cfg", liveConfig);
   if (liveRev && !key.searchParams.has("rev")) key.searchParams.set("rev", liveRev);
   key.searchParams.sort();

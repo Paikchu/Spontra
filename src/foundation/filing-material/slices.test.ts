@@ -227,3 +227,13 @@ test("only a declared numeric transformation can map SEC words and formatted tho
   assert.deepEqual(snapshot.facts.map(f => [f.shown, f.value]), [["No", 0], ["none", 0], ["three", 3], ["3,500,", 3.5e9]]);
   assert.match(buildSourceSlices(snapshot)[0]!.content, /unknown/);
 });
+
+test("markup locators retain the visible page number after comments and processing instructions", async () => {
+  const html = "<html><body><p><!-- Field: Sequence; Type: LowerRoman; Name: PageNo -->i<!-- Field: /Sequence --></p>"
+    + "<p><?same Z?>Z</p><p><![CDATA[A]]></p></body></html>";
+  const { snapshot } = await fixture(html);
+  assert.deepEqual(snapshot.blocks.map(b => [b.text, b.locator.start, b.locator.end]),
+    [["i", html.indexOf("i<!--"), html.indexOf("i<!--") + 1],
+     ["Z", html.indexOf("Z</p>"), html.indexOf("Z</p>") + 1],
+     ["A", html.indexOf("A]]>"), html.indexOf("A]]>") + 1]]);
+});

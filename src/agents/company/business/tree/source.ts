@@ -40,11 +40,13 @@ export function treeLibrary(env: AnalysisEnv, ticker: string, flowFilings: TreeF
     throw new Error(`FILING_MATERIAL_PENDING: ${accession}`);
   };
   const annual = async () => {
-    const found = (await listFilingMaterials(env, ticker)).filter(m => /^(?:10-K|20-F)(?:\/A)?$/.test(m.filing.form))
-      .sort((a, b) => b.filing.filedAt.localeCompare(a.filing.filedAt))[0];
+    // A later amendment often covers only executive compensation. It cannot replace
+    // the full annual report as the source of the business description.
+    const found = (await listFilingMaterials(env, ticker)).filter(m => /^(?:10-K|20-F|40-F)$/.test(m.filing.form))
+      .sort((a, b) => b.filing.reportDate.localeCompare(a.filing.reportDate) || b.filing.filedAt.localeCompare(a.filing.filedAt))[0];
     if (found) return load(found);
     const discovered = await createAnalysisOperations(env, fetch).discover(ticker);
-    const filing = discovered.filings.find(f => /^(?:10-K|20-F)$/.test(f.form));
+    const filing = discovered.filings.find(f => /^(?:10-K|20-F|40-F)$/.test(f.form));
     if (!filing) return null;
     await requestFilingMaterial(env, filingMaterialMeta(filing));
     throw new Error(`FILING_MATERIAL_PENDING: ${filing.accessionNumber}`);

@@ -90,7 +90,7 @@ type TextLeaf = { text: string; original: string; start: number; end: number; ow
 type SourceInventory = { text: TextLeaf[]; tables: Element[]; images: Element[] };
 const TEXT_BLOCKS = new Set(["p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "td", "th", "pre", "caption", "blockquote"]);
 
-function inventoryOf(html: string, root: Element): SourceInventory {
+function inventoryOf(root: Element, textOffsets: WeakMap<Element, number[]>): SourceInventory {
   const inventory: SourceInventory = { text: [], tables: [], images: [] };
   const visit = (node: Element, owner: Element, superscript = false) => {
     if (hiddenInDocument(node)) return;
@@ -98,15 +98,17 @@ function inventoryOf(html: string, root: Element): SourceInventory {
     const own = TEXT_BLOCKS.has(node.local) ? node : owner;
     if (node.local === "table") inventory.tables.push(node);
     if (node.local === "img" || node.local === "image") inventory.images.push(node);
-    let position = node.openingEnd;
+    // A repeated word or page number can also occur inside an omitted HTML comment.
+    // Use the original tokenizer offsets so coverage checks point to visible text.
+    const positions = textOffsets.get(node);
+    let index = 0;
     for (const child of node.children) {
-      if (typeof child !== "string") { visit(child, own, raised); position = child.end; continue; }
-      const start = html.indexOf(child, position);
+      if (typeof child !== "string") { visit(child, own, raised); continue; }
+      const start = positions![index++]!;
       const decoded = decodeEntities(child), text = normalize(decoded);
       // Keep a raised footnote number separate from the preceding year or amount.
       const original = raised && /^\d+$/.test(text) ? "[" + text + "]" : decoded;
-      if (text) inventory.text.push({ text, original, start: start < 0 ? position : start, end: (start < 0 ? position : start) + child.length, owner: own });
-      position = (start < 0 ? position : start) + child.length;
+      if (text) inventory.text.push({ text, original, start, end: start + child.length, owner: own });
     }
   };
   visit(root, root);
@@ -274,7 +276,8 @@ export function createMaterialTable(filing: MaterialFiling, source: MaterialSour
 }
 
 export function parseMaterialHtml(filing: MaterialFiling, source: MaterialSource, html: string, options: { readingEdition?: boolean } = {}): ParsedMaterialDocument {
-  const parsed = parseMarkup(html), inventory = inventoryOf(html, parsed.root), coverage = documentCoverage(source);
+  const textOffsets = new WeakMap<Element, number[]>();
+  const parsed = parseMarkup(html, textOffsets), inventory = inventoryOf(parsed.root, textOffsets), coverage = documentCoverage(source);
   const blocks: MaterialBlock[] = [], tables: MaterialTable[] = [];
   const selected = inventory.tables.filter(table => !descendants(table).some(n => n.local === "table") && tableGrid(table).rows.some(row => row.cells.some(cell => cell.text)));
   const grids = new Map(selected.map(table => [table, tableGrid(table)]));

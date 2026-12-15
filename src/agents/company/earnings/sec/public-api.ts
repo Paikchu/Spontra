@@ -5,7 +5,7 @@ import { cleanSecAccession, type SecFilingWithSummary } from "./sec.ts";
 import { decodePageCursor, encodePageCursor } from "./config.ts";
 import { D1SecRepository } from "./d1.ts";
 import { readCachedSecFeed } from "./feed.ts";
-import { compareFilingListKeys, mergeCompanyFilings, type MergedFilingEntry, type MergeFilingsResult } from "../quarter-merge.ts";
+import { compareFilingListKeys, earningsDisclosureDay, mergeCompanyFilings, type MergedFilingEntry, type MergeFilingsResult } from "../quarter-merge.ts";
 import { LEGACY_QUARTER_BUNDLE_PREFIX, normalizeStoredTopicMeta, QUARTER_ALIAS_PREFIX, REPORT_TOPIC_PREFIX } from "../quarter-bundle.ts";
 import type { EventsPublication } from "../sec-events/events-contract.ts";
 import { eventsCacheKey } from "../sec-events/read.ts";
@@ -167,7 +167,7 @@ async function pageReportTopics(
     repository.getCache<EventsPublication>(eventsCacheKey(ticker)).catch(() => null),
     readPersistedTopics(repository, ticker),
   ]);
-  const merged = mergeCompanyFilings({ ...index, persistedBundles, fiscalPeriods: new Map(), events: events?.payload.events ?? [] });
+  const merged = mergeCompanyFilings({ ...index, persistedBundles, fiscalPeriods: new Map(), events: events?.payload.events ?? [], displayDisclosureDate: true });
   const cursorKey = cursor && { ...cursor, isEarningsReport: cursor.isEarningsReport
     ?? (merged.filings.find(({ filing }) => filing.accessionNumber === cursor.accessionNumber)?.isEarningsReport ?? false) };
   const remaining = cursorKey ? merged.filings.filter(item => compareFilingListKeys(listKey(item), cursorKey) > 0) : merged.filings;
@@ -282,7 +282,8 @@ export async function getPublicFiling(
   if (!filing && !reportBundle) return null;
   if (!filing && reportBundle) {
     const latestSource = reportBundle.sources[0];
-    const filingDate = reportBundle.updatedAt?.slice(0, 10) ?? latestSource?.filingDate ?? reportBundle.periodEnd;
+    const filingDate = reportBundle.topicKind === "earnings" ? earningsDisclosureDay(reportBundle) ?? ""
+      : reportBundle.updatedAt?.slice(0, 10) ?? latestSource?.filingDate ?? reportBundle.periodEnd;
     const syntheticFiling: SecFilingWithSummary = {
       ticker,
       cik: company?.cik ?? "",

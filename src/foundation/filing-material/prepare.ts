@@ -146,8 +146,19 @@ async function extractionReceipt(
       if (receipt) { const document: ParsedMaterialDocument = JSON.parse(await receipt.text()); if (completeExtraction(document)) return { key: recoveredKey, document, successPointer }; }
     }
   }
-  const original = !knownKeys || knownKeys.has(originalKey) ? await env.SEC_FILINGS.get(originalKey) : null;
-  const document: ParsedMaterialDocument | null = original ? JSON.parse(await original.text()) : null;
+  const repairedKey = `${originalKey}.text-offsets-v1`;
+  const readReceipt = async (key: string): Promise<ParsedMaterialDocument | null> => {
+    const object = !knownKeys || knownKeys.has(key) ? await env.SEC_FILINGS.get(key) : null;
+    return object ? JSON.parse(await object.text()) : null;
+  };
+  // Existing successful receipts stay pinned. A queued HTML coverage failure gets one
+  // deterministic parse with exact text offsets, under its own immutable receipt.
+  const document = await readReceipt(originalKey);
+  if (document && /^(?:text\/html|application\/xhtml\+xml)/i.test(source.contentType)
+    && document.coverage.issues.length && document.coverage.issues.every(issue => /^INDEPENDENT_HTML_TEXT:\d+:\d+$/.test(issue))) {
+    const repaired = await readReceipt(repairedKey);
+    if (!recoveryRequestId || (repaired && completeExtraction(repaired))) return { key: repairedKey, document: repaired, successPointer };
+  }
   if (!recoveryRequestId || (document && completeExtraction(document))) return { key: originalKey, document, successPointer };
   const key = `${originalKey}.recovery-${recoveryRequestId}`;
   const recovered = !knownKeys || knownKeys.has(key) ? await env.SEC_FILINGS.get(key) : null;
