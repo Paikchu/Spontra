@@ -314,7 +314,7 @@ struct CompanyStreamStageView: View {
                     Text(item.metaLine)
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
             }
@@ -444,7 +444,7 @@ struct EarningsReportFullScreenView: View {
                     item: item,
                     initialDetail: initialDetail,
                     topPadding: 14,
-                    showMetaLine: false,
+                    showMetaLine: true,
                     showSources: false
                 )
             }

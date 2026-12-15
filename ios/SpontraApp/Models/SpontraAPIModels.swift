@@ -796,6 +796,8 @@ struct FilingHighlightDTO: Decodable, Hashable, Sendable {
 struct FilingDigestBulletDTO: Decodable, Hashable, Sendable {}
 
 struct PublicFilingDigestDTO: Decodable, Sendable {
+    /// Calendar day supplied by the earnings feed. It stays fixed across later report editions.
+    let earningsDate: String?
     let accessionNumber: String
     let form: String
     let filingDate: String
@@ -817,6 +819,17 @@ struct PublicFilingDigestDTO: Decodable, Sendable {
 }
 
 extension PublicFilingDigestDTO {
+    var earningsDay: String {
+        // A date in the filing is a calendar day, so no time zone conversion is appropriate.
+        for candidate in [earningsDate, date, filingDate] {
+            if let day = candidate.trimmedNonEmpty.map(FinanceFormat.isoDay),
+               day.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}/) != nil {
+                return day
+            }
+        }
+        return ""
+    }
+
     /// Predicts synchronously before detail fetch whether this filing opens a full-length report.
     /// Matches 100% of periodic 10-Q/10-K with reports and 100% of HTML 8-K/6-K artifacts
     /// with zero false positives on short bulleted 8-K summaries.

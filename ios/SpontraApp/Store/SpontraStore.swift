@@ -641,7 +641,7 @@ final class SpontraStore {
     // MARK: 本地磁盘缓存读写
 
     private func valuationCacheKey(_ ticker: String) -> String { "company_\(ticker)_valuation" }
-    private func filingsCacheKey(_ ticker: String) -> String { "company_\(ticker)_filings_v2" }
+    private func filingsCacheKey(_ ticker: String) -> String { "company_\(ticker)_filings_v3" }
     private func eventsCacheKey(_ ticker: String) -> String { "company_\(ticker)_events_v2" }
     private func marketDailyCacheKey(_ ticker: String) -> String { "company_\(ticker)_market_daily" }
     private func researchDetailCacheKey(_ id: String) -> String { "research_detail_\(id)" }
@@ -1849,11 +1849,11 @@ final class SpontraStore {
         for f in earningsFilings.prefix(40) {
             seenAccessions.insert(f.accessionNumber)
             let periodEnd = f.periodEnd ?? f.reportDate ?? f.filingDate
-            let dateStr = f.date ?? f.filingDate
-            let md = FinanceFormat.shortMonthDay(dateStr)
+            let dateStr = f.earningsDay
+            let dateLabel = dateStr.isEmpty ? "" : "财报日 \(FinanceFormat.dotDate(dateStr))"
             let quarter = f.periodLabel.trimmedNonEmpty ?? inferQuarterHeading(from: periodEnd)
             let title = f.reportTitle.trimmedNonEmpty ?? "\(companyName) \(quarter) 财报研读"
-            let metaLine = [md, "财报研读", quarter].filter { !$0.isEmpty }.joined(separator: " · ")
+            let metaLine = [dateLabel, quarter].filter { !$0.isEmpty }.joined(separator: " · ")
             let detailBody = buildFilingDetailBody(f)
 
             entries.append(CompanyStreamItem(
@@ -1868,7 +1868,7 @@ final class SpontraStore {
                 sortDate: dateStr,
                 quarterHeading: quarter,
                 detailBody: detailBody,
-                sourceLabel: "财报研读 · 披露日 \(dateStr)",
+                sourceLabel: dateLabel,
                 edgarUrl: nil,
                 expectsLongReport: true,
                 overallSignal: f.overallSignal,
