@@ -27,7 +27,7 @@ try {
     origin: "computed", ref: "calc", label: "Margin", value: 25, unit: "percent", verified: true,
     codeSnippet: "operatingIncomeDividedByReportedNetRevenue".repeat(8),
     inputs: [
-      { ref: "f", label: "Sales (us-gaap:Axis=" + "Member".repeat(60) + ")", shown: "$100", url: secArchiveRoot(1, "0000000001-26-000001") },
+      { ref: "f", period: "3 months to 2026-09-30", label: "Sales (us-gaap:Axis=" + "Member".repeat(60) + ")", shown: "$100", url: secArchiveRoot(1, "0000000001-26-000001") },
       { ...source, shown: "$25" },
     ],
   };
@@ -53,7 +53,9 @@ try {
     await trigger.press("Enter");
     assert.match(await frame.locator(".sp-prov-kind").textContent(), /算式已复算|Arithmetic checked/);
     assert.deepEqual(await frame.locator(".sp-prov-inline-link").allTextContents(), ["SEC ↗", dark ? "Call ↗" : "电话会 ↗"]);
-    await frame.locator("summary").click();
+    assert.equal(await frame.locator(".sp-prov-meta-val").first().textContent(), "25%");
+    assert.equal(await frame.locator(".sp-prov-input-row .sp-prov-meta-key").first().textContent(), "3 months to 2026-09-30");
+    await frame.locator(".sp-prov-input-row summary").click();
     assert.ok(await frame.locator(".sp-prov-popover, .sp-prov-input-row, .sp-prov-code").evaluateAll(elements =>
       elements.every(el => el.scrollWidth <= el.clientWidth + 1)));
     await frame.locator(".sp-prov-close").click();

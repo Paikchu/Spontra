@@ -132,7 +132,16 @@ function provenanceBadges(root: Element, provenance: Record<string, DataProvenan
         pop.appendChild(link);
       }
     } else {
-      addRow(pop, zh ? "计算结果" : "Result", `${entry.value} ${entry.unit}`);
+      const shown = trigger.textContent?.trim();
+      const exact = `${entry.value} ${entry.unit}`;
+      addRow(pop, zh ? "计算结果" : "Result", shown || exact);
+      if (shown && shown !== exact) {
+        const detail = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = zh ? "未舍入的结果" : "Unrounded result";
+        detail.append(summary, exact);
+        pop.appendChild(detail);
+      }
       const codeLabel = document.createElement("div");
       codeLabel.className = "sp-prov-sublabel";
       codeLabel.textContent = zh ? "计算公式" : "Formula";
@@ -165,6 +174,12 @@ function provenanceBadges(root: Element, provenance: Record<string, DataProvenan
           }
           const input = document.createElement("div");
           input.appendChild(name);
+          if (inp.period) {
+            const period = document.createElement("div");
+            period.className = "sp-prov-meta-key";
+            period.textContent = inp.period;
+            input.appendChild(period);
+          }
           if (dimensions) {
             const details = document.createElement("details");
             const summary = document.createElement("summary");
