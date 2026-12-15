@@ -59,10 +59,11 @@ function statement(title: string): Statement | null {
 }
 
 /** No inheritance from a preceding table. A bare “in millions” does not identify a currency. */
-function dollarScale(title: string): number | null {
+function dollarScale(title: string, hasVerifiedDollars: boolean): number | null {
   if (/\b(?:CAD|AUD|HKD|SGD|CNY|RMB|EUR|GBP|JPY|Canadian|Australian)\b|[A-Z]\$|[€¥£]/i.test(title.replace(/\bUS\$/gi, "$"))) return null;
   const scale = title.match(/(?:US\s*\$|\$|USD|U\.?S\.? dollars?)\s*(?:in\s+)?(thousands|millions|billions)\b/i)
-    ?? title.match(/\bin (thousands|millions|billions) of (?:USD|U\.?S\.? dollars?)\b/i);
+    ?? title.match(/\bin (thousands|millions|billions) of (?:USD|U\.?S\.? dollars?)\b/i)
+    ?? (hasVerifiedDollars ? title.match(/\(in (thousands|millions|billions)\b/i) : null);
   return scale ? ({ thousands: 1e3, millions: 1e6, billions: 1e9 } as Record<string, number>)[scale[1].toLowerCase()] : null;
 }
 
@@ -86,7 +87,7 @@ function fiscalCode(text: string): string | null {
   return reversed ? reversed[1] + "Q" + reversed[2] : null;
 }
 
-function releaseTables(html: string) {
+function releaseTables(html: string, verifiedCurrency?: string) {
   let end = 0;
   return parseMarkup(html).nodes.filter(n => n.local === "table").flatMap((table, index) => {
     const prefix = html.slice(end, table.start);
@@ -102,7 +103,8 @@ function releaseTables(html: string) {
     const header = rows.slice(0, first).flat();
     const before = clean(nodeText(parseMarkup(prefix).root, { blocks: true, documentTextMode: true })).slice(-250);
     const title = clean(before + " " + header.filter(c => c.column === 0).map(c => c.text).join(" "));
-    const kind = statement(title), scale = dollarScale(title);
+    const dollarCells = verifiedCurrency === "USD" && rows.slice(first).some(row => row.some(c => /^\$\s*(?:[\d(]|$)/.test(c.text)));
+    const kind = statement(title), scale = dollarScale(title, dollarCells);
     if (!kind || !scale) return [];
     const columns = new Map<number, string>();
     for (const cell of header) for (let i = cell.column; i < cell.column + cell.colSpan; i++) {
@@ -119,7 +121,7 @@ function metric(kind: Statement, label: string, section: string): Key | null {
     if (/^net (?:income|loss)$/.test(label)) return "net_income";
     if (/^weighted average (?:diluted )?(?:common )?shares(?: outstanding)?(?: diluted)?$/.test(label) &&
         /\bdiluted\b/.test(label)) return "diluted_shares";
-    if (label === "diluted" && /^weighted average (?:common )?shares(?: outstanding)?$/.test(section)) return "diluted_shares";
+    if (label === "diluted" && /^weighted average (?:common )?shares(?: outstanding| used in per share calculations)?$/.test(section)) return "diluted_shares";
   } else if (kind === "balance") {
     if (/^cash and cash equivalents$/.test(label)) return "cash";
     if (label === "short term investments" || (label === "marketable securities" && section === "current assets")) return "investments";
@@ -161,13 +163,37 @@ function firstHalfMatches(end: string, prior: PreviousReleaseQuarter) {
   return prior.currency === "USD" && end === at(1, 0) && prior.periodEnd === at(-2, 0) && prior.periodStart === at(-5, 1);
 }
 
+/** A dash by itself is ambiguous. On a balance sheet we can verify it only
+ * if every other current liability is numeric and they exhaust the subtotal. */
+function balancedDebtDash(table: ReturnType<typeof releaseTables>[number], r: number, header: string): boolean {
+  const {rows, columns, scale} = table;
+  const start = rows.slice(0, r).findLastIndex(row => row.length === 1 && /^current liabilities:?$/i.test(row[0].text));
+  if (start < 0) return false;
+  let sum = 0, count = 0;
+  for (let i = start + 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (i === r || !row.length) continue;
+    if (row.length < 2 || row[0].column !== 0) return false;
+    const amounts = row.flatMap((cell, j) => {
+      if (!j || columns.get(cell.column) !== header || columns.get(cell.column + cell.colSpan - 1) !== header) return [];
+      const value = amount(row, j, scale);
+      return value === null ? [] : [value];
+    });
+    if (amounts.length !== 1) return false;
+    if (/^total current liabilities$/i.test(row[0].text)) return i > r && count > 0 && sum === amounts[0];
+    sum += amounts[0];
+    count++;
+  }
+  return false;
+}
+
 /**
  * Read only the release's dated, labelled statements. Never treat the press release date, a year-to-date total,
  * a percentage, an adjusted measure or a financing-adjusted cash outlay as the quarter's reported amount.
  */
-export function extractReleaseFacts(html: string, periodEnd: string, previous?: PreviousReleaseQuarter): Partial<Record<ReleaseMetric, ReleaseFact>> {
+export function extractReleaseFacts(html: string, periodEnd: string, previous?: PreviousReleaseQuarter, verifiedCurrency?: string): Partial<Record<ReleaseMetric, ReleaseFact>> {
   if (!/^20\d\d-\d\d-\d\d$/.test(periodEnd) || !Number.isFinite(Date.parse(periodEnd)) || new Date(periodEnd).toISOString().slice(0, 10) !== periodEnd) return {};
-  const tables = releaseTables(html);
+  const tables = releaseTables(html, verifiedCurrency);
   const codes = new Set<string>();
   for (const t of tables) {
     const code = fiscalCode(t.title);
@@ -198,7 +224,8 @@ export function extractReleaseFacts(html: string, periodEnd: string, previous?: 
         const duration = fiscal ? 3 : dated?.duration;
         const cumulative = t.kind === "cashFlow" && duration === 6;
         if (!cumulative && duration !== (t.kind === "balance" ? 0 : 3)) continue;
-        const value = amount(row, i, t.scale);
+        const value = key === "short_term_debt" && /^[—–]$/.test(cell.text.trim()) && cell.node.closed && balancedDebtDash(t, r, header)
+          ? 0 : amount(row, i, t.scale);
         if (value === null || (key === "diluted_shares" && (value <= 0 || cell.text.includes("$") || row[i - 1]?.text === "$"))) continue;
         if (key === "operating_cash_flow" && /net cash used/.test(name) && value > 0) continue;
         const start = row[i - 1]?.text === "(" ? row[i - 1].node.start : cell.node.start;
@@ -235,6 +262,11 @@ export function extractReleaseFacts(html: string, periodEnd: string, previous?: 
   if (q.total_assets && q.balancing && q.total_assets.value !== q.balancing.value) conflicts.add("total_assets");
   if (q.total_assets && q.total_liabilities && q.equity && q.total_assets.value !== q.total_liabilities.value + q.equity.value) {
     conflicts.add("total_assets").add("total_liabilities").add("equity");
+  }
+  if (!q.free_cash_flow && q.operating_cash_flow && q.capex && q.operating_cash_flow.table === q.capex.table &&
+      !q.operating_cash_flow.derivationFormula && !q.capex.derivationFormula) {
+    q.free_cash_flow = { ...q.operating_cash_flow, additionalSource: q.capex, value: q.operating_cash_flow.value - q.capex.value,
+      derivationFormula: "operating_cash_flow - capex" };
   }
   if (!q.operating_cash_flow || !q.capex || conflicts.has("operating_cash_flow") || conflicts.has("capex") ||
       q.free_cash_flow?.value !== q.operating_cash_flow.value - q.capex.value) delete q.free_cash_flow;

@@ -11,7 +11,7 @@ import { scopeTickers } from "./router.ts";
 import { scheduledAnalysisPauses } from "./scheduled-analysis.ts";
 import { requestFilingMaterial } from "../foundation/filing-material/index.ts";
 
-import { discoveryStateKey, type DiscoveryState, type CollectableFiling } from "./discovery-state.ts";
+import { discoveryStateKey, type DiscoveryState } from "./discovery-state.ts";
 export { discoveryStateKey, type DiscoveryState, type DiscoveredFiling, type CollectableFiling } from "./discovery-state.ts";
 
 export const DISCOVERY_HEARTBEAT_KEY = "pipeline:discovery-heartbeat";

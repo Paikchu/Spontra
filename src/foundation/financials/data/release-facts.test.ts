@@ -140,3 +140,29 @@ test("period and unit ambiguity leaves the affected fields empty", () => {
   const hidden = '<div style="display:none">' + income + "</div>";
   assert.deepEqual(extractReleaseFacts(hidden, periodEnd), {});
 });
+
+test("a verified issuer currency and a dollar cell can identify a unit-only heading, with no assumption about a debt dash", () => {
+  const text = `<h2>Consolidated Balance Sheets (in millions)</h2>
+    <table><tr><th></th><th>November 30, 2026</th></tr>
+    <tr><td>Current liabilities:</td></tr>
+    <tr><td>Accounts payable</td><td>$60</td></tr>
+    <tr><td>Short-term debt</td><td>—</td></tr>
+    <tr><td>Other current liabilities</td><td>35</td></tr>
+    <tr><td>Total current liabilities</td><td>95</td></tr>
+    <tr><td>Long-term debt</td><td>140</td></tr></table>`;
+  const read = (h: string, currency?: string) => extractReleaseFacts(h, periodEnd, undefined, currency);
+  assert.deepEqual(read(text), {});
+  assert.deepEqual(read(text, "CAD"), {});
+  assert.deepEqual(read(text.replace("$60", "60"), "USD"), {});
+  assert.equal(read(text,"USD").debt?.value, 140e6);
+  assert.equal(read(text.replace(">95<",">96<"),"USD").debt, undefined);
+  assert.equal(read(text.replace("—",""),"USD").debt, undefined);
+});
+
+test("free cash flow can be derived from two printed quarter flows, not a full year", () => {
+  const text = cashFlow.replace("Six Months", "Fiscal Quarter");
+  const f = extractReleaseFacts(text, periodEnd);
+  assert.equal(f.free_cash_flow?.value, (29510-59324)*1e6);
+  assert.equal(f.free_cash_flow?.derivationFormula, "operating_cash_flow - capex");
+  assert.equal(extractReleaseFacts(text.replace("Fiscal Quarter","Fiscal Year"),periodEnd).free_cash_flow, undefined);
+});

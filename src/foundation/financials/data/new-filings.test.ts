@@ -5,6 +5,7 @@ import { secArchiveDocumentUrl, secArchiveRoot } from '../../sec-archive/sec-sou
 import type { BusinessFlowQuarter, FlowAmount } from '../business-flow-contract.ts';
 import { newFilings, readNewFiling, type NewFiling } from './new-filings.ts';
 import type { SecReader } from './provider.ts';
+import { extractDisclosedQuarters } from './parser.ts';
 import { READ_NOTE_VERSION } from './read-note.ts';
 
 const ticker = 'TEST', cik = '0000000011', filedAt = '2026-12-14', periodEnd = '2026-11-30';
@@ -110,4 +111,84 @@ test('A formal filing is verified against the preceding quarter and must match t
   assert.equal(accepted.quarter?.periodEnd, periodEnd);
   assert.equal(accepted.quarter?.figures.net?.value, '30');
   assert.equal(accepted.quarter?.sources[0]?.id, filing('10-Q', 9).accession);
+});
+
+test("a normal collection rechecks dated quarter and FY columns from the saved positions without a model call", async t => {
+  const sql = new DatabaseSync(":memory:");
+  t.after(() => sql.close());
+  const db = database(sql, [release]);
+  const previous = precedingQuarter();
+  const quote = "the fourth quarter and fiscal year ended November 30, 2026";
+  const rows = Object.entries(currentFigures).map(([label, v]) => ({ label, path: [],
+    cells: [v, priorFigures[label as keyof typeof priorFigures], ...(label === "revenue" ? [80,350,200] : [1,2,3])].map(value => ({ text: String(value) })) }));
+  const table = { columns: ["Fiscal Quarter Ended > November 30, 2026","Fiscal Quarter Ended > August 31, 2026",
+    "Fiscal Quarter Ended > November 30, 2025","Fiscal Year Ended > November 30, 2026","Fiscal Year Ended > November 30, 2025"], rows };
+  const note = { period: { end: periodEnd, quote }, tables: [{table:0,current:0,unit:"units"}],
+    items: [...rows.map(({label},i) => ({slot:"figure:"+label,table:0,row:i+1})),{slot:"segment:total",table:0,row:1}] };
+  const retry = () => sql.prepare("INSERT OR REPLACE INTO filing_read_notes(accession,form,ticker,cik,version,status,route,rejected_json,issues_json) VALUES (?,?,?,?,?,'unresolved','full',?,?)")
+    .run(release.accession, release.form, ticker, cik, READ_NOTE_VERSION, JSON.stringify([{note,route:"full",problems:["unpaired columns"]}]), '["not reconciled"]');
+  const dates = ["2026-11-30","2026-08-31","2026-05-31","2026-02-28","2025-11-30","2025-08-31","2025-05-31","2025-02-28","2024-11-30"];
+  const history = [120,100,70,60,80,50,40,30].map((value,i) => ({
+    periodStart: new Date(Date.parse(dates[i+1]) + 86_400_000).toISOString().slice(0,10),periodEnd:dates[i],currency:"USD",
+    revenue:String(value),scale:1,segments:[],source:{accession:release.accession}
+  })) as unknown as Parameters<typeof readNewFiling>[4]["history"];
+  const reader = { material: async () => ({blocks:[{kind:"paragraph",range:{},text:quote}],tables:[{sourceUrl:release.url,table}]}) } as unknown as SecReader;
+  const read = () => readNewFiling(db,reader,async()=>assert.fail("no extra model calls"),release,{cik,ticker,published:[previous],history},async()=>assert.fail("no budget required"));
+  retry();
+  assert.equal((await newFilings(db,ticker,cik,previous))?.length,1);
+  const accepted = await read();
+  assert.equal(accepted.route,"rechecked");
+  assert.equal(accepted.quarter?.periodEnd,periodEnd);
+  assert.equal(accepted.quarter?.figures.revenue?.value,"120");
+  assert.deepEqual(await newFilings(db,ticker,cik,previous),[]);
+  for (const wrong of ["Fiscal Year Ended > November 30, 2026", "Fiscal Quarter Ended > November 30, 2025"]) {
+    retry();
+    table.columns[0]=wrong;
+    assert.equal((await read()).quarter,null);
+    assert.deepEqual(await newFilings(db,ticker,cik,previous),[]);
+  }
+});
+
+test("the archived tagged 10-Q replaces its release only after issuer, period and totals agree, without a paid read", async t => {
+  const sql = new DatabaseSync(":memory:");
+  t.after(() => sql.close());
+  const formal = filing("10-Q", 12), db = database(sql, [formal]);
+  const tagged = (identifier: string, net: number, start: string, end: string) => {
+    const figures = { Revenues:120, CostOfRevenue:60, GrossProfit:60, OperatingExpenses:20, OperatingIncomeLoss:40,
+      NonoperatingIncomeExpense:-2, IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest:38,
+      IncomeTaxExpenseBenefit:8, NetIncomeLoss:net };
+    return `<xbrli:context id="q"><xbrli:entity><xbrli:identifier>${identifier}</xbrli:identifier></xbrli:entity>
+      <xbrli:period><xbrli:startDate>${start}</xbrli:startDate><xbrli:endDate>${end}</xbrli:endDate></xbrli:period></xbrli:context>
+      <xbrli:unit id="USD"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
+      ${Object.entries(figures).map(([key,v]) => `<ix:nonFraction name="us-gaap:${key}" contextRef="q" unitRef="USD" decimals="0">${v}</ix:nonFraction>`).join("")}`;
+  };
+  const base = filing("10-Q", 6, "2026-08-31", "2026-09-11");
+  const prior = extractDisclosedQuarters(tagged(cik,30,"2026-06-01","2026-08-31"),
+    { ...base, cik, industry:"standard" }).quarters[0]!;
+  const published = [{ ...prior, ...newest, id: periodEnd, periodStart: "2026-09-01" }, prior];
+  const tryFiling = async (identifier: string, net: number, end = periodEnd) => {
+    sql.prepare("INSERT OR REPLACE INTO filing_read_notes(accession,form,ticker,cik,version,status,route,rejected_json,issues_json) VALUES (?,?,?,?,?,'unresolved','full','[]','[]')")
+      .run(formal.accession, formal.form, ticker, cik, READ_NOTE_VERSION);
+    const html = tagged(identifier, net, "2026-09-01", end);
+    let audits = 0;
+    const reader = {
+      material: async () => ({ ref:{ accession:formal.accession,ticker }, filing:{ reportDate:periodEnd },
+        blocks:[],tables:[],documents:[{ url:formal.url,type:"10-Q",bytes:html.length }] }),
+      archived: async (url: string) => { assert.equal(url, formal.url); return html; },
+      archive: async () => { audits++; },
+    } as unknown as SecReader;
+    const result = await readNewFiling(db, reader, async () => assert.fail("no model call"), formal, { ticker, cik, published, history:[] },
+      async () => assert.fail("no budget required"));
+    assert.equal(audits, result.quarter ? 1 : 0);
+    assert.deepEqual(await newFilings(db,ticker,cik,published[0]!),[]);
+    return result;
+  };
+  assert.equal((await tryFiling("12",30)).quarter,null);
+  assert.equal((await tryFiling(cik,30,"2026-11-29")).quarter,null);
+  assert.equal((await tryFiling(cik,31)).quarter,null);
+  const verified = await tryFiling(cik,30);
+  assert.equal(verified.route,"xbrl");
+  assert.equal(verified.replaces,true);
+  assert.equal(verified.quarter?.sources[0]?.id,formal.accession);
+  assert.equal(verified.quarter?.figures.net?.value,"30");
 });

@@ -39,6 +39,19 @@ export function printed(text: string): number | null {
 const label = (row: string[]) => (row[0] && printed(row[0]) === null ? row[0] : '');
 /** The amounts of a row in printed order; the k-th is the row's value in the table's k-th period column. */
 const amounts = (row: string[]) => row.slice(label(row) ? 1 : 0).map(printed).filter((n): n is number => n !== null);
+
+/** A note indexes printed amounts, while the table header indexes physical
+ * cells. Only trust a date when both rows share the same column layout. */
+function datedAmountHeader(header: string[], row: string[], column: number) {
+  if (header.length !== row.length || !label(row)) return null;
+  const cells = row.flatMap((cell, i) => i > 0 && printed(cell) !== null ? [i] : []);
+  const title = header[cells[column]!] ?? "";
+  const dates = quotedDates(title);
+  if (dates.length !== 1 || /adjusted|non[- ]?gaap|%|change/i.test(title)) return null;
+  const quarterly = /\b(?:three months|(?:fiscal )?quarters?|1[34] weeks) ended\b/i.test(title);
+  const cumulative = /\b(?:(?:six|nine|twelve) months|(?:fiscal )?years?|(?:26|39|52|53) weeks) ended\b/i.test(title);
+  return quarterly === cumulative ? null : { end: dates[0], quarterly };
+}
 export const labelKey = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\(\d{1,2}\)\s*$/, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
 export function materialTables(material: MaterialSnapshot): FilingTable[] {
@@ -213,6 +226,11 @@ function applyNote(note: ReadNote, context: NoteContext): { quarter: BusinessFlo
     const current = printedAmounts[revenuePlace.current], wide = SCALE[revenuePlace.unit] * 2, earlier = chain(base.periodEnd), sums = sumsOf(earlier);
     const unused = printedAmounts.map((u, k) => ({ u, k })).filter(({ k }) => k !== revenuePlace.current && !anchors.some(a => a.column === k));
     if (current !== undefined) {
+      const header = tables.get(revenueAt.table)!.rows[0]!;
+      const selected = datedAmountHeader(header, revenueRow, revenuePlace.current);
+      if (selected && (!selected.quarterly || selected.end !== end)) {
+        issues.push(`figure:revenue: column ${revenuePlace.current} does not name the three months ending ${end}`);
+      }
       const shorter = unused.some(({ u }) => sums.some(sum => Math.abs(current - sum - u) <= wide));
       const larger = unused.filter(({ u }) => Math.abs(u) >= Math.abs(current) * 1.5);
       const unmatched = earlier.length === 3 && larger.length && !larger.some(({ u }) => sums.some(sum => Math.abs(u - current - sum) <= wide));
@@ -224,7 +242,13 @@ function applyNote(note: ReadNote, context: NoteContext): { quarter: BusinessFlo
           return now === undefined || Math.abs(now) <= Math.abs(current);
         });
       });
-      if (shorter || unmatched || unpaired)
+      // A comparative layout can have three quarter columns but only two year
+      // columns. Date + independent YTD tie-out beats a positional offset.
+      const tiedByDate = selected?.quarterly && selected.end === end && larger.some(({ u, k }) => {
+        const ytd = datedAmountHeader(header, revenueRow, k);
+        return ytd && !ytd.quarterly && ytd.end === end && sums.some(sum => Math.abs(u - current - sum) <= wide);
+      });
+      if (shorter || unmatched || (unpaired && !tiedByDate))
         issues.push(`figure:revenue: T${revenueAt.table} R${revenueAt.row} column ${revenuePlace.current} is not a three-month amount; "current" must be the three-month column`);
       // The revenue row's year-to-date column ties net income to the published quarters as well: the net income row
       // prints the current amount plus theirs there (Alphabet's "available to common stockholders" row does not).
@@ -365,11 +389,30 @@ export function readNoteFrom(raw: unknown): ReadNote | null {
 }
 
 export type NoteModel = (stage: string, system: string, payload: unknown) => Promise<Record<string, unknown>>;
-export type NoteRoute = 'reuse' | 'period' | 'full';
+export type NoteRoute = 'reuse' | 'period' | 'full' | 'xbrl' | 'rechecked';
 /** One note the check turned down, with its problems: what the model was told to correct. */
 export type RejectedNote = { route: NoteRoute; problems: string[]; note: unknown };
 /** `nothing`: no table of the filing prints an already published amount, so it reports no quarter to read (a 6-K notice). */
 export type NoteOutcome = { quarter: BusinessFlowQuarter | null; note: ReadNote | null; route: NoteRoute; attempts: number; issues: string[]; replaces: boolean; rejected: RejectedNote[]; budget?: true; nothing?: true };
+
+/** Reuse only positions from a previously rejected note of this exact filing.
+ * Re-read every amount and independently reconcile to its verified revenue history. */
+export function recheckPositions(context: NoteContext, rejected: RejectedNote[]): NoteOutcome | null {
+  for (const entry of rejected) {
+    let note: ReadNote | null;
+    try { note = readNoteFrom(entry.note); } catch { continue; }
+    if (!note?.period || !context.published[0] || note.period.end <= context.published[0].periodEnd) continue;
+    const expected = context.history.find(q => q.periodEnd === note.period?.end && q.source.accession === context.source.accession);
+    if (!expected) continue;
+    const checked = applyNoteKeeping(note, context);
+    const q = checked.quarter;
+    if (q && q.currency === expected.currency && q.periodStart === expected.periodStart
+      && Number(q.figures.revenue?.value) * q.scale === Number(expected.revenue) * expected.scale) {
+      return { ...checked, route: "rechecked", attempts: 0, rejected };
+    }
+  }
+  return null;
+}
 
 /**
  * A filing read the cheapest way that reconciles: the previous note placed by its labels (no model call); that note

@@ -43,7 +43,7 @@ export async function readReleaseSnapshot(env: DisclosureArchiveEnv, ticker: str
     periodStart: prior.periodStart, periodEnd: prior.periodEnd, currency: prior.currency,
     operating_cash_flow: Number(prior.operating.total),
     capex: capex?.length ? -capex.reduce((sum, line) => sum + Number(line.value), 0) : undefined,
-  } : undefined);
+  } : undefined, q.currency);
   if (!Object.keys(facts).length || Object.values(facts).some(f => f.currency !== q.currency || f.periodEnd !== q.periodEnd)) return;
   for (const [key, metric] of [["revenue","revenue"],["operating_income","operating"],["net_income","net"]] as const) {
     const amount = q.figures[metric]?.value;
