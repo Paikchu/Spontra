@@ -37,17 +37,20 @@ export function TranslationsPanel({
   useEffect(() => { callbacks.current = { onUnauthorized, onAuthenticated }; }, [onUnauthorized, onAuthenticated]);
   useEffect(() => {
     const c = new AbortController();
-    void adminApi<TranslationsAdmin>(`ai/companies/${ticker}/translations`, { signal: c.signal }).then(r => { if (!c.signal.aborted) { setData(r); setError(""); callbacks.current.onAuthenticated?.(); } })
+    void adminApi<TranslationsAdmin>(`ai/companies/${ticker}/translations`, { signal: c.signal }).then(r => { if (!c.signal.aborted) {
+        setData(r);
+        if (r.run && r.ticker === ticker) setQueuedTicker(current => current === ticker ? null : current);
+        setError(""); callbacks.current.onAuthenticated?.();
+      } })
       .catch(e => { if (c.signal.aborted) return; if (isAdminUnauthorized(e)) callbacks.current.onUnauthorized(); else setError((e as Error).message); });
     return () => c.abort();
   }, [ticker, refresh]);
   const queued = queuedTicker === ticker && !data?.run;
   useEffect(() => {
     if (queuedTicker !== ticker) return;
-    if (data?.ticker === ticker && data.run) { setQueuedTicker(null); return; }
     const timeout = window.setTimeout(() => setQueuedTicker(null), 180_000);
     return () => window.clearTimeout(timeout);
-  }, [queuedTicker, ticker, data?.ticker, !!data?.run]);
+  }, [queuedTicker, ticker]);
   const activeTriggerError = triggerError?.ticker === ticker ? triggerError.message : "";
   usePolling(() => setRefresh(n => n + 1), data?.run || queued ? 10000 : 300000);
   const savePreference = async (automatic: boolean | null) => {

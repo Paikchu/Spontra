@@ -20,6 +20,9 @@ const companies = rows.map(row => ({ ...row, dataEnabled: true, scheduledAnalysi
   layerStatuses: Object.fromEntries(Object.entries(statuses).map(([layer, [code,label]]) =>
     [layer, row.ticker === "AVGO" ? { code, label } : { code:"ready",label:"已完成" }])),
 }));
+companies[1].layerStatuses.map = { code: "partial", label: "待核验", detail: "季度报告未通过金额核验，保留业绩公告数据。" };
+companies[1].layerStatuses.tree = { code: "retrying", label: "等待重试", detail: "业务脑图未通过发布校验。已失败 2 次。", retryAt: "2026-12-16T15:27:05Z" };
+companies[1].layerStatuses.valuation = { code: "outdated", label: "待更新", detail: "保留上一季估值。" };
 const writes = [];
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
@@ -47,6 +50,8 @@ let browser;
 try {
   browser = await chromium.launch({ channel: "chrome", headless: true });
   const page = await browser.newPage({ colorScheme: "dark", viewport: { width: 1512, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
   const origin = `http://127.0.0.1:${server.address().port}`;
   await page.goto(origin + "/admin/directory");
   const row = page.locator(".dir-row").filter({ hasText: "AVGO" });
@@ -74,6 +79,24 @@ try {
   await panel.getByRole("button", { name: "重新开启并重试" }).waitFor();
   assert.equal(await panel.locator(".dir-job").count(), 3);
   await panel.getByRole("button", { name: "返回总览" }).click();
+  const attention = page.getByRole("button", { name: "需关注 2" });
+  await attention.click();
+  assert.equal(await page.locator(".dir-row").count(), 1);
+  await idle.locator('[data-layer="map"]').getByRole("img", { name: "NVDA 财务报表：待核验" }).focus();
+  await page.getByRole("tooltip").filter({ hasText: "保留业绩公告数据" }).waitFor();
+  await page.keyboard.press("Escape");
+  await idle.locator('[data-layer="tree"]').getByRole("img", { name: "NVDA 公司业务：等待重试" }).focus();
+  await page.getByRole("tooltip").filter({ hasText: /23:27.*北京时间/ }).waitFor();
+  await page.keyboard.press("Escape");
+  await idle.locator("button.dir-name").click();
+  await panel.getByText("保留上一季估值。", { exact:true }).waitFor();
+  assert.match(await panel.innerText(), /已失败 2 次.*23:27/);
+  assert.equal(await panel.getByRole("button", { name:/重试/ }).count(), 0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await panel.getByRole("button", { name: "返回总览" }).click();
+  await attention.click();
+  await page.setViewportSize({ width: 1512, height: 900 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   assert.equal(await running.locator("svg").evaluate(el => getComputedStyle(el).animationName), "none");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -84,6 +107,8 @@ try {
     await page.setViewportSize({ width: viewport, height: 844 });
     assert.ok(await page.locator(".dir-list").evaluate(el => el.scrollWidth <= el.clientWidth), `List overflow at ${viewport}px`);
   }
+  assert.equal(writes.length, 1);
+  assert.deepEqual(errors, []);
   console.log("PASS: directory status cells, fixed row height, accessible hover/focus, filters, toggles, split detail, responsive and reduced motion.");
 } finally {
   await browser?.close();

@@ -234,10 +234,10 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
   return <section className={companyTicker?'bm-admin':'bm-admin dir'} aria-label="公司">
     {!companyTicker&&<>
       <AdminPageHeader title="数据与生成" className="dir-header">
-        <div className="dir-summary">{directory&&directory.pages>1&&items.some(x=>x.jobs.length>0)&&<small>本页</small>}{(['failed','queued','run'] as const).map(tone=>{
+        <div className="dir-summary">{directory&&directory.pages>1&&items.some(x=>x.jobs.length>0)&&<small>本页</small>}{(['failed','attention','queued','run'] as const).map(tone=>{
           const n=items.flatMap(item=>item.jobs).filter(j=>j.tone===tone).length;
-          const Icon=tone==='failed'?CircleAlert:tone==='queued'?Clock3:LoaderCircle;
-          return (n||filter===tone)?<button key={tone} data-tone={tone} aria-pressed={filter===tone} title={directory&&directory.pages>1?'仅统计和筛选本页任务':'筛选任务'} onClick={()=>{setFilter(filter===tone?'':tone);select(null)}}><Icon size={15}/>{tone==='failed'?'失败':tone==='queued'?'排队中':'运行中'} {n}{filter===tone&&<X size={13}/>}</button>:null;
+          const Icon=JOB_ICON[tone];
+          return (n||filter===tone)?<button key={tone} data-tone={tone} aria-pressed={filter===tone} title={directory&&directory.pages>1?'仅统计和筛选本页任务':'筛选任务'} onClick={()=>{setFilter(filter===tone?'':tone);select(null)}}><Icon size={15}/>{JOB_LABEL[tone]} {n}{filter===tone&&<X size={13}/>}</button>:null;
         })}</div>
         <div className="dir-global" title={globalPausedLabel}><button className="ra-icon-button" onClick={()=>setRefresh(n=>n+1)} disabled={!!busy} aria-label="刷新"><RefreshCw size={17}/></button>
         <GlobalControls data={data} pausedCount={globalPaused} onFeature={(f,on)=>void switchFeature(null,f,on)} onScheduled={on=>void switchScheduledAnalysis(null,on)}/></div>
@@ -294,10 +294,10 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
           const open=<Button variant="ghost" size="sm" onClick={()=>onOpenCompany?.(t)}>查看公司详情</Button>;
           const schedule=company&&layers.map?<Switch checked={company.scheduledAnalysis} disabled={!!busy} aria-label={t+' 定时分析'} onCheckedChange={on=>void switchScheduledAnalysis(t,on)}/>:null;
           const control=(l:Layer,compact=false)=><LayerSwitchControl compact={compact} ticker={t} layer={l} layers={layers} company={company} disabled={!!busy} onMap={on=>void mutate(t,on)} onFeature={(f,on)=>void switchFeature(t,f,on)}/>;
-          const tasks=current?.row===row?jobs.map(({layer,label,tone})=>{
+          const tasks=current?.row===row?jobs.map(({layer,label,tone,detail})=>{
             const retry=tone==='failed'&&layer!=='map'&&!layers[layer]&&layers.map&&company?.features[layer].failure;
-            const Icon=tone==='failed'?CircleAlert:tone==='queued'?Clock3:LoaderCircle;
-            return <div className="dir-job" key={layer} data-tone={tone} title={retry?retry.detail??undefined:undefined}><Icon size={14}/><span>{LAYER_LABEL[layer]}</span>{label}{retry&&(!current||current.row===row)&&<button disabled={!!busy} onClick={()=>{if(window.confirm('重新开启 '+t+' 的'+LAYER_LABEL[layer]+' 并重试？'))void switchFeature(t,layer,true)}}><RotateCw size={13}/>{current?'重新开启并重试':'重试'}</button>}</div>
+            const Icon=JOB_ICON[tone];
+            return <div className="dir-job" key={layer} data-tone={tone} title={retry?retry.detail??undefined:undefined}><Icon size={14}/><span>{LAYER_LABEL[layer]}</span>{label}{detail&&<small className="dir-job-detail">{detail}</small>}{retry&&(!current||current.row===row)&&<button disabled={!!busy} onClick={()=>{if(window.confirm('重新开启 '+t+' 的'+LAYER_LABEL[layer]+' 并重试？'))void switchFeature(t,layer,true)}}><RotateCw size={13}/>{current?'重新开启并重试':'重试'}</button>}</div>
           }):null;
           const identity=<><CompanyLogo symbol={t}/><b>{t}</b><small title={name}>{name}{!!row.classes.length&&' · '+row.classes.join(', ')}</small></>;
           const pick=()=>select(t);
@@ -329,7 +329,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
             </aside>}
           </div>;
         })}
-        <div className="dir-foot">{filter?'本页 '+visible.length: '共 '+directory?.total.toLocaleString()} 家公司{!current&&<span>点击标记修改设置　✓ 已开启　− 已关闭</span>}</div>
+        <div className="dir-foot">{filter?'本页 '+visible.length: '共 '+directory?.total.toLocaleString()} 家公司{!current&&<span>✓ 已开启　− 已关闭　点击公司查看数据状态</span>}</div>
       </div>
     </div>}
     {!companyTicker&&filter&&!visible.length&&<Button variant="ghost" onClick={()=>setFilter('')}>本页暂无匹配任务，清除筛选</Button>}
@@ -368,24 +368,37 @@ function GlobalControls({data,pausedCount,onFeature,onScheduled}:{data:BusinessM
   </PopoverContent></Popover>;
 }
 
-function layerTag(layer:Layer,company?:BusinessMapCompany):{tone:'failed'|'run'|'queued';label:string}|null {
-  const feat=layer!=='map'?company?.features[layer]:undefined;
-  const status=company?.layerStatuses?.[layer];
-  if(feat?.failure||status?.code==='failed')return {tone:'failed',label:'失败'};
-  if(status?.code==='running'||feat?.run==='running')return {tone:'run',label:'运行中'};
-  if(status?.code==='queued'||feat?.run==='queued')return {tone:'queued',label:'排队中'};
+const JOB_LABEL = {failed:'失败', attention:'需关注', queued:'排队中', run:'运行中'} as const;
+type JobTone = keyof typeof JOB_LABEL;
+const JOB_ICON = {failed:CircleAlert, attention:AlertTriangle, queued:Clock3, run:LoaderCircle} as const;
+const retryDate = new Intl.DateTimeFormat("zh-CN", {month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit", hourCycle:"h23", timeZone:"Asia/Shanghai"});
+
+function layerTag(layer: Layer, company?: BusinessMapCompany): {tone: JobTone; label: string; detail?: string} | null {
+  const feat = layer !== "map" ? company?.features[layer] : undefined;
+  const status = company?.layerStatuses?.[layer];
+  if (feat?.failure || status?.code === "failed") return { tone:"failed", label:"失败", detail: status?.detail };
+  if (status?.code === "running" || feat?.run === "running") return { tone:"run", label:"运行中" };
+  if (status?.code === "retrying") {
+    const when = status.retryAt && Number.isFinite(Date.parse(status.retryAt))
+      ? "预计 " + retryDate.format(new Date(status.retryAt)) + "（北京时间）重试。" : "";
+    return { tone:"queued", label:status.label, detail:[status.detail,when].filter(Boolean).join(" ") };
+  }
+  if (status?.code === "queued" || feat?.run === "queued") return { tone:"queued", label:"排队中" };
+  if (status && ["partial","outdated","pending"].includes(status.code)) {
+    return { tone:"attention", label:status.label, detail:status.detail };
+  }
   return null;
 }
 
 function LayerStatusIcon({ticker,layer,tag,failure}:{ticker:string;layer:Layer;tag?:NonNullable<ReturnType<typeof layerTag>>;failure?:string|null}) {
   if (!tag) return null;
   const label=`${ticker} ${LAYER_LABEL[layer]}：${tag.label}`;
-  const Icon=tag.tone==='failed'?CircleAlert:tag.tone==='queued'?Clock3:LoaderCircle;
+  const Icon=JOB_ICON[tag.tone];
   return <Tooltip>
     <TooltipTrigger asChild><span className="dir-state-icon" tabIndex={0} role="img" aria-label={label} data-tone={tag.tone}>
       <Icon size={15} aria-hidden="true"/>
     </span></TooltipTrigger>
-    <TooltipContent>{label}{tag.tone==='failed'&&failure?`：${failure}`:null}</TooltipContent>
+    <TooltipContent>{label}{tag.detail&&<div className="dir-status-detail">{tag.detail}</div>}{tag.tone==='failed'&&failure?`：${failure}`:null}</TooltipContent>
   </Tooltip>;
 }
 
@@ -396,12 +409,13 @@ function LayerSwitchControl({compact,id,ticker,layer,layers,company,disabled,onM
   const feat=layer!=='map'?company?.features[layer]:undefined;
   const status=company?.layerStatuses?.[layer];
   const failed=!!feat?.failure||status?.code==='failed';
+  const observed = layerTag(layer,company);
   const tip=blocked
     ? `请先开启${LAYER_LABEL[below!]}`
     : feat?.failure
       ? `失败${feat.failure.detail?`：${feat.failure.detail}`:''}（重新开启即可重试）`
       : status
-        ? `${LAYER_LABEL[layer]}：${status.label}`
+        ? [LAYER_LABEL[layer] + " · " + status.label, observed?.detail].filter(Boolean).join("  ")
         : `${LAYER_LABEL[layer]}：${checked?'已开启':'未开启'}`;
   return <Tooltip>
     <TooltipTrigger asChild>

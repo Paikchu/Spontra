@@ -14,6 +14,7 @@ import { businessTreeFingerprint, readBusinessTreeResponse } from "../../agents/
 import { securities } from "../../lib/catalog/issuer-directory.ts";
 import type { AiWorkflowBinding, AnalysisEnv } from "../../operations.ts";
 import { authenticateAdmin } from "./auth.ts";
+import { valuationIssue } from "./company-status.ts";
 import { modelFor } from "../../ai/config.ts";
 import { hasConfiguredLlmProvider } from "../../ai/providers/index.ts";
 import { researchSearchConfigured } from "../../ai/web-search/research-search.ts";
@@ -197,6 +198,9 @@ async function startTranslation(request: Request, env: AnalysisEnv, db: D1Databa
 
 type PublishedValuationMetaRow = {
   version_id: string | null;
+  valuationStatus: string | null;
+  attemptStatus: string | null;
+  attemptResult: string | null;
   last_fingerprint: string | null;
   methodVersion: string | null;
   calculatorVersion: string | null;
@@ -227,6 +231,9 @@ async function readValuationTriggerStatus(
     db.prepare("SELECT due_at FROM pipeline_due WHERE ticker = ? AND task = 'valuation'").bind(ticker).first<{ due_at: string }>().catch(() => null),
     readValuationCompanyInputs(db, ticker).catch(() => ({ ticker, peers: null, targets: null, reassess: false, updatedAt: null, fiscalYearEndMonth: null })),
     db.prepare(`SELECT c.version_id, c.last_fingerprint,
+        v.report_status AS valuationStatus,
+        json_extract(c.latest_attempt_json,'$.status') AS attemptStatus,
+        json_extract(c.latest_attempt_json,'$.reportStatus') AS attemptResult,
         v.method_version AS methodVersion, v.calculator_version AS calculatorVersion,
         json_extract(v.payload_json, '$.financialPeriodEnd') AS financialPeriodEnd
       FROM valuation_current c
@@ -238,6 +245,7 @@ async function readValuationTriggerStatus(
     checkFingerprint ? buildValuationInput(env, ticker, now.toISOString()).catch(() => null) : Promise.resolve(null),
   ]);
   const scheduledPaused = pauses ? pauses.at(ticker) !== null : false;
+  const lastIssue = publishedMeta && valuationIssue({ ...publishedMeta, valuationPeriod: publishedMeta.financialPeriodEnd });
   const publishedFingerprint = publishedMeta?.last_fingerprint ?? null;
   const publishedSummary = publishedMeta?.version_id && publishedMeta.methodVersion && publishedMeta.calculatorVersion && publishedMeta.financialPeriodEnd
     ? { methodVersion: publishedMeta.methodVersion, calculatorVersion: publishedMeta.calculatorVersion, financialPeriodEnd: publishedMeta.financialPeriodEnd }
@@ -273,6 +281,9 @@ async function readValuationTriggerStatus(
     };
     nextAutoOutcome = "missing_input";
     nextAutoReason = `${input.financialPeriodEnd} 业绩公告还缺${input.releaseMissing.map(field => labels[field] ?? field).join("、")}。数据补齐后会重新评估，已有估值继续保留。`;
+  } else if (lastIssue && !dueRow?.due_at && (held || !fingerprintChanged)) {
+    nextAutoOutcome = "incomplete";
+    nextAutoReason = lastIssue.detail + "当前没有排队的重估任务。";
   } else if (!checkFingerprint && !publishedMeta?.version_id && !dueRow?.due_at) {
     nextAutoOutcome = "missing_input";
     nextAutoReason = "暂无已发布的估值基线；可点击「检查实时输入指纹」确认上游输入是否就绪。";
@@ -287,7 +298,7 @@ async function readValuationTriggerStatus(
   } else {
     nextAutoOutcome = "up_to_date";
     nextAutoReason = checkFingerprint
-      ? "当前发布版本的输入指纹与方法版本均已最新，无需重估（股价变动仅实时重算估值区间对比）。"
+      ? "本次输入与上次评估一致，暂无新的重估触发条件。"
       : "当前暂无排队的重估触发；如需实时比对上游输入指纹，可点击「检查实时输入指纹」。";
   }
 

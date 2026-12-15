@@ -39,6 +39,7 @@ export type AiKindState = {
 export type AiUsageDay = { day: string; calls: number; inputTokens: number; cachedTokens: number; outputTokens: number; searchCalls: number };
 
 export type ValuationTriggerOutcome =
+  | "incomplete"
   | "ready_to_run"
   | "up_to_date"
   | "waiting_lower_layers"

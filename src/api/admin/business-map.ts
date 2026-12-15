@@ -9,7 +9,7 @@ import { writeFeatureSetting } from '../../foundation/policy/feature-settings.ts
 import { scheduledAnalysisPauses, setScheduledAnalysis, previewScheduledAnalysisResume } from '../../pipeline/scheduled-analysis.ts';
 import { AiRunStore } from '../../ai/runs/store.ts';
 import { readCompanyUsage } from './company-usage.ts';
-import { companyLayerStatuses } from './company-status.ts';
+import { companyLayerStatuses, type CompanyHealth } from './company-status.ts';
 import { FEATURE_TASKS, KIND_FEATURE, latestOutcomes, listMessages, markRead, TASK_FEATURE } from './messages.ts';
 import { failedInputKey } from '../../pipeline/workflow-task.ts';
 import type { AnalysisEnv } from '../../operations.ts';
@@ -43,9 +43,18 @@ async function clearFailures(db: D1Database, ticker: string, feature: Feature): 
  * also brings how far it got: the report job's stage, or the steps a model Workflow has entered. How the last run ended
  * is the inbox's (messages.ts).
  */
-async function featureRuns(db: D1Database, now = Date.now()): Promise<Map<string,{state:'running'|'queued';at:string;progress:FeatureRunProgress[]}>> {
+type FeatureWork = {state:'running'|'queued';at:string;progress:FeatureRunProgress[];retry?:BusinessMapCompany['features'][Feature]['retry']};
+
+function retryReason(task: string, reason: string) {
+  if (reason.includes("FILING_MATERIAL_PENDING")) return "所需的申报原文尚未就绪。";
+  if (reason.includes("nothing it could anchor")) return "业务脑图未找到可核验的归属证据。";
+  if (reason.includes("public contract") || reason.includes("structure validation")) return "业务脑图未通过发布校验。";
+  return ({tree:"业务脑图",explainer:"业务解读",valuation:"估值评估",memory:"财报记忆","filing-analysis":"财报分析"} as Record<string,string>)[task] + "上次未完成。";
+}
+
+async function featureRuns(db: D1Database, now = Date.now()): Promise<Map<string,FeatureWork>> {
   const rank = { running:2, queued:1 } as const;
-  const found = new Map<string,{state:'running'|'queued';at:string;progress:FeatureRunProgress[]}>();
+  const found = new Map<string,FeatureWork>();
   const note = (feature: Feature, ticker: string, state: 'running'|'queued', at: string, progress?: FeatureRunProgress) => {
     const key=`${feature}:${ticker}`, seen=found.get(key) ?? {state, at, progress:[]};
     if (rank[state] > rank[seen.state] || (rank[state] === rank[seen.state] && at > seen.at)) { seen.state = state; seen.at = at; }
@@ -56,7 +65,11 @@ async function featureRuns(db: D1Database, now = Date.now()): Promise<Map<string
   const [jobs, runs, due] = await Promise.all([
     db.prepare("SELECT ticker, status, current_stage stage, created_at startedAt, updated_at at FROM sec_analysis_jobs WHERE status IN ('queued','running') AND updated_at >= ?").bind(new Date(now-2*3600_000).toISOString()).all<{ticker:string;status:string;stage:string;startedAt:string;at:string}>().catch(()=>({results:[]})),
     store.latestRuns().catch(()=>new Map<string,{runId:string;status:string;stage:string|null;startedAt:string;updatedAt:string}>()),
-    db.prepare("SELECT ticker, task, due_at FROM pipeline_due WHERE due_at > ?").bind(new Date(now).toISOString()).all<{ticker:string;task:string;due_at:string}>().catch(()=>({results:[]})),
+    db.prepare(`SELECT d.ticker, d.task, d.due_at, json_extract(f.payload,'$.instanceId') AS instance,
+      json_extract(f.payload,'$.attempts') AS attempts, json_extract(f.payload,'$.failure') AS failure, json_extract(f.payload,'$.retryAt') AS retryAt
+      FROM pipeline_due d LEFT JOIN sec_cache f ON f.cache_key='pipeline:workflow-failed:'||d.task||':'||d.ticker AND json_valid(f.payload)
+      WHERE d.held_at IS NULL AND d.due_at > ? ORDER BY d.due_at`)
+      .bind(new Date(now).toISOString()).all<{ticker:string;task:string;due_at:string;instance:string|null;attempts:number|null;failure:string|null;retryAt:string|null}>(),
   ]);
   for (const job of jobs.results) {
     const running = job.status === 'running';
@@ -73,7 +86,17 @@ async function featureRuns(db: D1Database, now = Date.now()): Promise<Map<string
     }
     else if (run.status === 'queued') note(feature, ticker, 'queued', run.updatedAt);
   }));
-  for (const row of due.results) { const feature = TASK_FEATURE[row.task]; if (feature && row.ticker !== '*') note(feature, row.ticker, 'queued', row.due_at); }
+  for (const row of due.results) {
+    const feature = TASK_FEATURE[row.task];
+    if (!feature || row.ticker === '*') continue;
+    note(feature, row.ticker, 'queued', row.due_at);
+    const work = found.get(feature + ":" + row.ticker)!;
+    const latest = runs.get(row.task + ":" + row.ticker);
+    if (work.retry || !row.retryAt || !row.attempts || !row.failure || !row.instance
+      || !latest || latest.runId !== row.instance || latest.status !== 'failed'
+      || Math.abs(Date.parse(row.due_at) - Date.parse(row.retryAt)) > 60_000) continue;
+    work.retry = { task:row.task, at:row.due_at, attempts:row.attempts, reason:retryReason(row.task, row.failure) };
+  }
   return found;
 }
 /** The newest publication of each feature per company, from where the feature stores it. */
@@ -133,6 +156,16 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
         SELECT json_extract(value,'$.ticker') ticker,json_extract(value,'$.cik') cik FROM json_each(?)
       ) SELECT c.ticker companyTicker,m.*,j.status collectionStatus,j.reasons_json collectionReasons,j.updated_at collectionUpdatedAt,json_extract(j.cursor_json,'$.index') collectionCompleted,json_array_length(j.cursor_json,'$.documents') collectionTotal,
         json_extract(h.payload,'$.index') historyCompleted,json_array_length(h.payload,'$.documents') historyTotal,v.payload_json snapshot,d.payload discovery,d.fetched_at discoveryAt,
+        (SELECT n.form FROM filing_read_notes n JOIN sec_filings sf ON sf.ticker=c.ticker AND sf.accession_number=n.accession
+          WHERE n.cik=c.cik AND n.ticker=c.ticker AND n.form IN ('10-Q','10-K','20-F','40-F') AND n.status='unresolved'
+            AND sf.report_date=json_extract(v.payload_json,'$.quarters[0].periodEnd')
+            AND json_extract(v.payload_json,'$.quarters[0].sources[0].title') LIKE 'Earnings release%'
+          ORDER BY sf.filing_date DESC LIMIT 1) unverifiedForm,
+        json_extract(vv.payload_json,'$.financialPeriodEnd') valuationPeriod, vv.report_status valuationStatus,
+        (SELECT group_concat(DISTINCT json_extract(g.value,'$.field')) FROM json_each(vv.payload_json,'$.gaps') g
+          WHERE json_extract(g.value,'$.code')='missing_inputs' AND json_extract(g.value,'$.field') IN
+          ('revenue_ttm','operating_income_ttm','net_income_ttm','cfo_ttm','capex_ttm','cash','debt','shares_diluted_weighted')) valuationMissing,
+        json_extract(vc.latest_attempt_json,'$.status') attemptStatus, json_extract(vc.latest_attempt_json,'$.reportStatus') attemptResult,
         f.status profileStatus,f.accession profileAccession,f.attempts profileAttempts,f.issues_json profileIssues,f.updated_at profileUpdatedAt
       FROM companies c
       LEFT JOIN financial_maintenance_tasks m ON m.task_id=(SELECT task_id FROM financial_maintenance_tasks WHERE ticker=c.ticker ORDER BY created_at DESC,task_id DESC LIMIT 1)
@@ -141,8 +174,10 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
       LEFT JOIN financial_complete_versions v ON v.version_id=p.version_id
       LEFT JOIN sec_cache h ON h.cache_key='sec:revenue-history-cursor:v1:'||c.cik
       LEFT JOIN sec_cache d ON d.cache_key='sec:financial-discovery-failure:v1:'||c.ticker
+      LEFT JOIN valuation_current vc ON vc.ticker=c.ticker
+      LEFT JOIN valuation_versions vv ON vv.version_id=vc.version_id
       LEFT JOIN financial_presentation_profiles f ON f.cik=c.cik`)
-        .bind(JSON.stringify(list.companies.map(({ticker,cik})=>({ticker,cik})))).all<MaintenanceRow & {
+        .bind(JSON.stringify(list.companies.map(({ticker,cik})=>({ticker,cik})))).all<MaintenanceRow & CompanyHealth & {
           companyTicker:string;collectionStatus:string|null;collectionReasons:string|null;collectionUpdatedAt:string|null;collectionCompleted:number|null;collectionTotal:number|null;
           historyCompleted:number|null;historyTotal:number|null;snapshot:string|null;discovery:string|null;discoveryAt:string|null;
           profileStatus:'verified'|'unresolved'|null;profileAccession:string|null;profileAttempts:number|null;profileIssues:string|null;profileUpdatedAt:string|null;
@@ -169,15 +204,15 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
         const features=Object.fromEntries(FEATURES.map(feature=>{
           const key=`${feature}:${company.ticker}`, on=lists[feature].includes(company.ticker), last=outcomes.get(key);
           // A failure switched the feature off; switched on again, it is being retried and no longer the state.
-          return [feature,{on,publishedAt:published[feature].get(company.ticker)??null,run:runs.get(key)?.state??null,progress:runs.get(key)?.progress??[],failure:!on&&last?.outcome==='failed'?{at:last.updatedAt,detail:last.detail}:null}];
+          return [feature,{on,publishedAt:published[feature].get(company.ticker)??null,run:runs.get(key)?.state??null,progress:runs.get(key)?.progress??[],retry:runs.get(key)?.retry,failure:!on&&last?.outcome==='failed'?{at:last.updatedAt,detail:last.detail}:null}];
         })) as BusinessMapCompany['features'];
         const current: Omit<BusinessMapCompany, 'layerStatuses'> = {...company,scheduledAnalysis:pauses.at(company.ticker)===null,presentation,features,task:row.task_id?taskView(row):null,history:row.historyTotal!==null?{completed:row.historyCompleted??0,total:row.historyTotal}:null,
           collection:row.collectionStatus?{status:row.collectionStatus,reasons,updatedAt:row.collectionUpdatedAt!,completed:row.collectionCompleted??0,total:row.collectionTotal??0}
             :row.discovery?{status:'unavailable',reasons:[JSON.parse(row.discovery).reason],updatedAt:row.discoveryAt!,completed:0,total:0}:null,
           publication:{status:flow?'ready':invalid||row.collectionStatus==='unavailable'?'unavailable':'preparing',
-            outdated:!!flow&&!!row.collectionStatus&&row.collectionStatus!=='succeeded',
+            outdated:!!flow&&((!!row.collectionStatus&&row.collectionStatus!=='succeeded') || (!!company.latestPeriodEnd && Date.parse(company.latestPeriodEnd) - Date.parse(newest!.periodEnd) > 20 * 86_400_000)),
             reasons:invalid?['INVALID_PAYLOAD']:reasons.length?reasons:flow?[]:['MISSING_TWO_QUARTERS'],periods:flow?.quarters.map(q=>q.periodEnd)??[],revenueCoverage:flow?.quarters.map(q=>({period:q.periodEnd,status:q.segmentDisclosure==='single_reportable_segment'?'single_segment' as const:q.segments.some(s=>s.id==='reported-company-total')?'unverified' as const:'verified' as const,segments:q.segments.length,adjustments:q.revenueAdjustments?.length??0}))??[]}};
-        return {...current, layerStatuses:companyLayerStatuses(current, {automaticCollection:list.environment.dataCollectionEnabled,generation})};
+        return {...current, layerStatuses:companyLayerStatuses(current, {automaticCollection:list.environment.dataCollectionEnabled,generation},row)};
       });
       return json({companies,automaticCollection:list.environment.dataCollectionEnabled,scheduledAnalysis:pauses.global===null,generation} satisfies BusinessMapCompanies);
     }

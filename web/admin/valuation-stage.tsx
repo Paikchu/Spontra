@@ -109,8 +109,9 @@ const EVENT_LABELS: Record<string, string> = {
   "feature.settings": "开关/估值输入变更",
 };
 const TRIGGER_OUTCOME_META: Record<ValuationTriggerOutcome, { label: string; tone: "up" | "down" | "warn" | "neutral" }> = {
+  incomplete: { label: "上次评估未完成", tone: "warn" },
   ready_to_run: { label: "待触发重估", tone: "warn" },
-  up_to_date: { label: "已最新无需重估", tone: "up" },
+  up_to_date: { label: "暂无重估任务", tone: "neutral" },
   waiting_lower_layers: { label: "等待下层稳态", tone: "neutral" },
   held_back_method_change: { label: "方法升级节流等待中", tone: "neutral" },
   paused: { label: "自动调度已暂停", tone: "warn" },
@@ -425,9 +426,9 @@ function TriggerRequirementsPanel({
             : "已开启自动订阅调度",
     },
     {
-      label: "2. 下层稳态等待",
+      label: "2. 财务数据与财报",
       ok: status.unsettledTasks.length === 0,
-      detail: status.unsettledTasks.length > 0 ? `等待中：${status.unsettledTasks.join("、")}` : "财报、文件分析与业务地图已稳定",
+      detail: status.unsettledTasks.length > 0 ? `等待中：${status.unsettledTasks.join("、")}` : "目前没有需要等待的财务数据或财报任务",
     },
     {
       label: "3. 方法变更节流",
@@ -442,8 +443,8 @@ function TriggerRequirementsPanel({
       label: "4. 输入指纹比对",
       ok: status.fingerprintChanged,
       detail: status.currentFingerprint
-        ? `当前 ${shortFp(status.currentFingerprint)} · 已发布 ${shortFp(status.publishedFingerprint)}${status.fingerprintChanged ? "（已变更）" : "（一致）"}`
-        : `已发布 ${shortFp(status.publishedFingerprint)} · ${status.fingerprintChanged ? "已排队待重估" : "按需检查实时输入"}`,
+        ? `当前 ${shortFp(status.currentFingerprint)} · 上次评估 ${shortFp(status.publishedFingerprint)}${status.fingerprintChanged ? "（已变更）" : "（一致）"}`
+        : `上次评估 ${shortFp(status.publishedFingerprint)} · ${status.fingerprintChanged ? "已排队待重估" : "按需检查实时输入"}`,
     },
   ];
   return (
