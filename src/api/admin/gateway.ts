@@ -1,6 +1,5 @@
 import { accessConfig, verifyAccess } from "../../foundation/auth/cloudflare-access.ts";
 import { createAdminSession } from "./auth.ts";
-import { serveCompanyLogo } from "./company-logo.ts";
 import { json } from "./http.ts";
 import { FEATURES } from "../../foundation/policy/features-contract.ts";
 import type { AnalysisEnv } from "../../operations.ts";
@@ -50,12 +49,6 @@ export async function handleAdminGatewayRequest(
   if (verdict !== "ok") {
     const { error, status } = accessDenied[verdict];
     response = Response.json({ error }, { status });
-  } else if (url.pathname.startsWith("/api/admin/company-logo/")) {
-    if (request.method !== "GET") return applyAdminSecurityHeaders(new Response(null, { status: 405, headers: { allow: "GET" } }));
-    const cache = typeof caches === "undefined" ? undefined : (caches as CacheStorage & { default?: Cache }).default;
-    const logo = await serveCompanyLogo(url.pathname.slice("/api/admin/company-logo/".length), url, fetcher, cache);
-    // Keep the server cache behind Access; a browser may reuse only its own successful logo response.
-    return applyAdminSecurityHeaders(logo, { "cache-control": logo.status === 200 ? "private, max-age=86400" : logo.headers.get("cache-control") ?? "no-store" });
   } else if (!["GET", "POST"].includes(request.method)) {
     response = new Response("Method not allowed", { status: 405, headers: { allow: "GET, POST" } });
   } else {

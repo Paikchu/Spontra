@@ -15,13 +15,6 @@ const rows = [["AVGO", "Broadcom Inc."], ["TSLA", "Tesla Inc."], ["NEW", "New li
 }));
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
-  if (path.startsWith("/api/admin/company-logo/")) {
-    const ticker = path.split("/").at(-1);
-    imageReads.push(ticker);
-    if (ticker === "NONE") res.writeHead(404).end();
-    else res.writeHead(200, { "content-type": "image/png" }).end(logo);
-    return;
-  }
   if (path.startsWith("/api/")) {
     const fixture = path.endsWith("/directory") ? { rows, page: 1, pages: 1, total: rows.length }
       : { companies: [], generation: {}, automaticCollection: true, scheduledAnalysis: false };
@@ -39,28 +32,29 @@ let browser;
 try {
   browser = await chromium.launch({ channel: "chrome", headless: true });
   const page = await browser.newPage({ colorScheme: "dark" });
-  const foreignImages = [];
-  await page.route("https://images.financialmodelingprep.com/**", async route => {
-    foreignImages.push(route.request().url());
-    await route.abort();
+  await page.route("https://images.financialmodelingprep.com/symbol/**", async route => {
+    const ticker = new URL(route.request().url()).pathname.split("/").at(-1).replace(/\.png$/, "");
+    imageReads.push(ticker);
+    if (ticker === "NONE") return route.fulfill({status:404,body:""});
+    if (process.env.SPONTRA_TEST_LIVE_LOGOS === "1" && ["TSLA","AVGO"].includes(ticker)) return route.continue();
+    return route.fulfill({status:200,contentType:"image/png",body:logo});
   });
   const origin = `http://127.0.0.1:${server.address().port}`;
   await page.goto(origin + "/admin/directory");
   for (const ticker of ["AVGO", "TSLA", "NEW"]) {
     await page.waitForFunction(value => {
-      const logo = document.querySelector(`.dir-name .company-logo img[src$="/${value}"]`);
+      const logo = document.querySelector(`.dir-name .company-logo img[src$="/${value}.png"]`);
       return logo?.naturalWidth > 0 && !logo.parentElement.dataset.failed;
     }, ticker);
   }
   await page.waitForFunction(() => {
-    const image = document.querySelector('img[src$="/NONE"]');
+    const image = document.querySelector('img[src$="/NONE.png"]');
     return image?.complete && image.style.display === "none" && image.parentElement.dataset.failed === "true";
   });
   assert.ok(imageReads.includes("AVGO") && imageReads.includes("TSLA") && imageReads.includes("NEW"));
   await page.goto(origin + "/admin/company?ticker=AVGO");
-  await page.waitForFunction(() => document.querySelector('.company-logo img[src$="/AVGO"]')?.naturalWidth > 0);
-  assert.deepEqual(foreignImages, []);
-  console.log("PASS: API-driven logos for AVGO, TSLA and a new listing, plus initials fallback; no direct upstream requests.");
+  await page.waitForFunction(() => document.querySelector('.company-logo img[src$="/AVGO.png"]')?.naturalWidth > 0);
+  console.log("PASS: Automatic browser logos for AVGO, TSLA and a new listing, plus initials fallback under Admin CSP.");
 
 } finally {
   await browser?.close();
