@@ -778,3 +778,38 @@ test("percentage presentation follows issuer scale while guidance can be normali
   assert.equal(bindText("Tax rate {{tax}}, weekly growth {{weekly}}",sources,computed,"summary"),"Tax rate 17.4%, weekly growth 8.33%");
   assert.throws(()=>bindText("Growth was five percent",sources,computed,"summary"),/literal/);
 });
+
+test("revenue concentration uses its printed denominator, not the segment attached to the customer",async()=>{
+  const {indexRevenueScopes,numericClaimIssues}=await import("./numeric-claims.ts");
+  const snapshot=sampleSnapshot();
+  const fact=snapshot.facts[0]!;
+  fact.concept="us-gaap:ConcentrationRiskPercentage1";
+  fact.dimensions="SegmentAxis=SoftwareMember";
+  snapshot.blocks[0]!.text="Two customers represented 25% and 30% of total revenue, primarily attributable to Software.";
+  const src=setupCtx().sourceProvenance;
+  assert.equal(indexRevenueScopes(snapshot,src).length,1);
+  assert.equal(numericClaimIssues("Our customer was {{f_rev}} of Software revenue",src,{}).length,1);
+  assert.equal(numericClaimIssues("Our customer was {{f_rev}} of total revenue",src,{}).length,0);
+  snapshot.blocks[0]!.text="Our five largest customers represented 30% of our Canadian revenue in the quarter.";
+  indexRevenueScopes(snapshot,src);
+  assert.equal(numericClaimIssues("They were {{f_rev}} of quarterly revenue",src,{}).length,1);
+  assert.equal(numericClaimIssues("They were {{f_rev}} of Canadian revenue",src,{}).length,0);
+});
+
+test("reported cash reconciliations and directional changes override unsupported prose",async()=>{
+  const {reportedCashFlowIssues,numericClaimIssues}=await import("./numeric-claims.ts");
+  const {computeMetrics}=await import("./numeric-engine.ts");
+  const sources=setupCtx().sourceProvenance;
+  const current=sources.f_rev!, prior=sources.f_prior!;
+  sources.flow={...current,ref:"flow",label:"Free cash flow",unit:"USD",valueBase:880_000_000};
+  const metrics=computeMetrics([{id:"result",label:"Free cash flow",op:"subtract",refs:["f_rev","f_opinc"]}],sources);
+  assert.match(reportedCashFlowIssues(sources,metrics).join(" "),/issuer's free cash flow/);
+  sources.flow.valueBase=900_000_000;
+  assert.deepEqual(reportedCashFlowIssues(sources,metrics),[]);
+  const cash=(value:number,period:string)=>({...metrics.result!,label:"Net cash",value,inputs:[{ref:"example",period}]});
+  const statement="The company moved from net debt {{a}} to net cash {{b}}.";
+  const net={a:cash(50,prior.period!),b:cash(100,current.period!)};
+  assert.equal(numericClaimIssues(statement,sources,net).length,1);
+  net.a.value=-50;
+  assert.deepEqual(numericClaimIssues(statement,sources,net),[]);
+});

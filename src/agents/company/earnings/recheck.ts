@@ -12,6 +12,7 @@ import type { AnalysisEnv } from "../../../operations.ts";
 import { evaluate, namesIn, replayComputed } from "./facts.ts";
 import type { FilingWork, PeriodicState } from "./filing-spec.ts";
 import { displayUnit, formatAmount, indexProseAmounts } from "./bound-figures.ts";
+import { indexReconciliationRows } from "./reconciliation-rows.ts";
 import { replayStoredMetric } from "./numeric-engine.ts";
 
 export type RecheckItem = { block: string; kind: "figure" | "quote"; ref: string; shown: string; status: "holds" | "differs" | "unreadable"; reason?: string };
@@ -38,6 +39,7 @@ function replayNumbers(snapshots: MaterialSnapshot[], periodic: PeriodicState) {
     passages.push([ref, text]);
   }
   indexProseAmounts(sources, passages);
+  for (const material of snapshots) indexReconciliationRows(material, sources);
   type Value = { value: number; unit: string; period?: string | null; origin: "source" | "computed" };
   const cache = new Map<string, Value>();
   return (ref: string): Value => {

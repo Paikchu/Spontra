@@ -1,3 +1,4 @@
+import { numericClaimIssues } from "./numeric-claims.ts";
 import { z } from "zod";
 import { arithmeticUnit, arithmeticValueInUnit } from "../../../lib/computed-units.ts";
 import { parseHtml, serializeHtml, type HtmlNode } from "../../../foundation/publishing/artifact-runtime/html.ts";
@@ -6,7 +7,7 @@ import type { WorkspaceComputationRecord } from "../../../ai/computer/contract.t
 import type { MaterialSnapshot } from "../../../foundation/filing-material/contract.ts";
 import type { FilingSpec } from "./filing-spec.ts";
 
-type Sources = Record<string, DataProvenanceSourceEntry & {concept?:string | null; dimensions?:string}>;
+type Sources = Record<string, DataProvenanceSourceEntry & { concept?: string | null; dimensions?: string }>;
 type Computations = Record<string, WorkspaceComputationRecord>;
 
 // Selected by the session, never by the agent's workspace. A missing plan must not
@@ -45,12 +46,25 @@ export function indexProseAmounts(sources: Sources, passages: Iterable<[string, 
         .slice(Math.max(0, start - 82), start + m[0].length + 78)
         .replace(/\s+/g, " ")
         .trim();
-      const unit = m[2] ? (m[2] === "€" ? "EUR" : m[2] === "£" ? "GBP" : "USD") :
-        /^b/i.test(m[7]!) ? "bps" : /week/i.test(m[7]!) ? "weeks" : /^day/i.test(m[7]!) ? "days" : /^GW$/i.test(m[7]!) ? "GW" : "percent";
+      const unit = m[2]
+        ? m[2] === "€"
+          ? "EUR"
+          : m[2] === "£"
+            ? "GBP"
+            : "USD"
+        : /^b/i.test(m[7]!)
+          ? "bps"
+          : /week/i.test(m[7]!)
+            ? "weeks"
+            : /^day/i.test(m[7]!)
+              ? "days"
+              : /^GW$/i.test(m[7]!)
+                ? "GW"
+                : "percent";
       const value = m[2] ? Number(m[3]!.replaceAll(",", "") + (m[4] ?? "")) * scales[m[5]!.toLowerCase()]! : Number(m[6]);
       if (!Number.isFinite(value)) continue;
-      const before=text.slice(Math.max(0,start-45),start);
-      const after=text.slice(start+m[0].length);
+      const before = text.slice(Math.max(0, start - 45), start);
+      const after = text.slice(start + m[0].length);
       // Parenthesized amounts in prose may be either accounting negatives or
       // explanatory restatements. Never guess their sign.
       if (/\(\s*$/.test(before) && /^\s*\)/.test(after)) continue;
@@ -156,9 +170,13 @@ export function displayUnit(source: Sources[string]) {
   // Inline XBRL often encodes a printed tax rate as a pure decimal fraction.
   // Require agreement with the printed scale before changing its presentation.
   if (source.unit === "ratio" && typeof source.valueBase === "number" && source.shown) {
-    const printed = source.shown.trim().replace(/%$/,"").trim();
-    if (/^-?\d+(?:\.\d+)?$/.test(printed) && Math.abs(Number(printed) - source.valueBase * 100) < 1e-7
-        && (source.shown.includes("%") || /rate|margin|percentage|percent/i.test(source.label))) return "percent";
+    const printed = source.shown.trim().replace(/%$/, "").trim();
+    if (
+      /^-?\d+(?:\.\d+)?$/.test(printed) &&
+      Math.abs(Number(printed) - source.valueBase * 100) < 1e-7 &&
+      (source.shown.includes("%") || /rate|margin|percentage|percent/i.test(source.label))
+    )
+      return "percent";
   }
   return source.unit!;
 }
@@ -177,14 +195,21 @@ function figure(ref: string, sources: Sources, computed: Computations) {
     throw Error("No numeric fact for " + ref + ". Use a facts.jsonl ref or amounts.jsonl ref, never a whole passage.");
   }
   const unit = displayUnit(src);
-  return {value:src.valueBase / arithmeticUnit(unit).scale, unit, origin:"source",period:src.period};
+  return { value: src.valueBase / arithmeticUnit(unit).scale, unit, origin: "source", period: src.period };
 }
 
 const token = /\{\{([a-zA-Z0-9_.:-]+)\}\}/g;
 function rejectReformatting(text: string, field: string) {
-  const masked=text.normalize("NFKC").replace(token,"@");
-  if (/(?:^|[\s(])[-−+]\s*@|@\s*(?:x\b|×|bps\b|basis points?\b|per ?cent\b|million\b|billion\b|trillion\b|thousand\b|[KMBT]\b|dollars?\b|USD\b)|\d@|@\d/i.test(masked)) {
-    throw Error(field+": the host supplies each signed value with its own scale and unit. Remove manual signs, multipliers or units.");
+  const masked = text.normalize("NFKC").replace(token, "@");
+  if (
+    /(?:^|[\s(])[-−+]\s*@|@\s*(?:x\b|×|bps\b|basis points?\b|per ?cent\b|million\b|billion\b|trillion\b|thousand\b|[KMBT]\b|dollars?\b|USD\b)|\d@|@\d/i.test(
+      masked,
+    )
+  ) {
+    throw Error(
+      field +
+        ": the host supplies each signed value with its own scale and unit. Remove manual signs, multipliers or units.",
+    );
   }
 }
 function checkProse(text: string, field: string) {
@@ -198,12 +223,19 @@ function checkProse(text: string, field: string) {
       " ",
     )
     .replace(/(?<![\w$£€.,])(?:19|20)\d\d(?:-\d\d-\d\d)?\b(?!\s*(?:%|bps|million|billion|shares|dollars))/gi, " ");
-  if (/\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|twenty|thirty|forty|fifty|hundred)\s+(?:per ?cent|bps|basis points|million|billion|trillion|dollars|weeks?)\b/i.test(rest) || /[\p{N}$€£%]|\{\{|\}\}/u.test(rest))
+  if (
+    /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|twenty|thirty|forty|fifty|hundred)\s+(?:per ?cent|bps|basis points|million|billion|trillion|dollars|weeks?)\b/i.test(
+      rest,
+    ) ||
+    /[\p{N}$€£%]|\{\{|\}\}/u.test(rest)
+  )
     throw Error(field + ": replace literal figures with {{ref}} or omit unsupported precision: " + text.slice(0, 175));
 }
 
 export function bindText(text: string, sources: Sources, computed: Computations, field: string) {
-  rejectReformatting(text,field);
+  const issues = numericClaimIssues(text, sources, computed);
+  if (issues.length) throw Error(field + ": " + issues.join(" "));
+  rejectReformatting(text, field);
   checkProse(text, field);
   return text.replace(token, (_, ref: string) => {
     const f = figure(ref, sources, computed);
@@ -214,14 +246,28 @@ export function bindText(text: string, sources: Sources, computed: Computations,
 export function bindBlock(html: string, sources: Sources, computed: Computations, field: string) {
   const parsed = parseHtml(html);
   if (parsed.errors.length) throw Error(field + ": " + parsed.errors.join(", "));
-  const reading = (nodes: HtmlNode[]): string => nodes.map(n=>n.type==="text" ? n.text : reading(n.children) + (/^(?:p|h[234]|table|th|td|li|div|dd|dt|br)$/.test(n.tag) ? "\n" : "")).join("");
-  rejectReformatting(reading(parsed.nodes),field);
+  const reading = (nodes: HtmlNode[]): string =>
+    nodes
+      .map((n) =>
+        n.type === "text"
+          ? n.text
+          : reading(n.children) + (/^(?:p|h[234]|table|th|td|li|div|dd|dt|br)$/.test(n.tag) ? "\n" : ""),
+      )
+      .join("");
+  const plain = reading(parsed.nodes);
+  const issues = numericClaimIssues(plain, sources, computed);
+  if (issues.length) throw Error(field + ": " + issues.join(" "));
+  rejectReformatting(plain, field);
   const walk = (nodes: HtmlNode[]): HtmlNode[] =>
     nodes.flatMap((node): HtmlNode[] => {
       if (node.type === "element") {
-        if (node.tag === "a" && node.children.length === 1 && node.children[0]?.type === "text"
-            && /^(?:source|filing|link|here|source filing|ref|evidence)$/i.test(node.children[0].text.trim()))
-          throw Error(field+": link meaningful words already in the sentence instead of generic source or filing anchors");
+        if (
+          node.tag === "a" &&
+          node.children.length === 1 &&
+          node.children[0]?.type === "text" &&
+          /^(?:source|filing|link|here|source filing|ref|evidence)$/i.test(node.children[0].text.trim())
+        )
+          throw Error(field + ": link meaningful words already in the sentence instead of generic source or filing anchors");
         if (node.tag === "data") throw Error(field + ": use {{ref}} instead of authoring <data>.");
         for (const [key, s] of node.attrs) {
           if (key === "title" || key === "data-content") checkProse(s, field);
@@ -284,10 +330,11 @@ export function bindChart(raw: unknown, sources: Sources, computed: Computations
   const sourceIds = new Set<string>();
   const ids = new Set<string>();
   const series = chart.series.map((s) => {
-    if(ids.has(s.id)) throw Error("Duplicate chart series "+s.id);
+    if (ids.has(s.id)) throw Error("Duplicate chart series " + s.id);
     ids.add(s.id);
-    if (s.unit==="points") throw Error("Use percent for chart rates. Percentage-point changes require a separate definition.");
-    let seriesKey:string|undefined;
+    if (s.unit === "points")
+      throw Error("Use percent for chart rates. Percentage-point changes require a separate definition.");
+    let seriesKey: string | undefined;
     const unit = s.unit === "per_share" ? (s.currency ?? "USD") + "/shares" : s.unit;
     const dates = new Set<string>();
     const points = s.points.map(({ ref }) => {
@@ -295,12 +342,14 @@ export function bindChart(raw: unknown, sources: Sources, computed: Computations
       const end = f.period?.match(/\d{4}-\d{2}-\d{2}$/)?.[0];
       if (!end || dates.has(end)) throw Error("Chart " + s.id + " needs distinct dates. Check " + ref);
       const months = /^(\d+) months/.exec(f.period!)?.[1];
-      if(!months && !f.period!.startsWith("at ")) throw Error("Chart requires known duration for "+ref);
-      const item=sources[ref];
-      const key=JSON.stringify([months??"at", item ? item.concept || item.label : "computed", item?.dimensions ?? ""]);
-      if(seriesKey!==undefined && key!==seriesKey) throw Error("Chart "+s.id+" must use one consistent concept, scope and duration");
-      seriesKey=key;
-      if (f.unit==="number" && (s.unit==="ratio" || s.unit==="percent")) throw Error("Chart cannot convert an untyped count into a rate");
+      if (!months && !f.period!.startsWith("at ")) throw Error("Chart requires known duration for " + ref);
+      const item = sources[ref];
+      const key = JSON.stringify([months ?? "at", item ? item.concept || item.label : "computed", item?.dimensions ?? ""]);
+      if (seriesKey !== undefined && key !== seriesKey)
+        throw Error("Chart " + s.id + " must use one consistent concept, scope and duration");
+      seriesKey = key;
+      if (f.unit === "number" && (s.unit === "ratio" || s.unit === "percent"))
+        throw Error("Chart cannot convert an untyped count into a rate");
       if (months && Number(months) !== (chart.span === "quarter" ? 3 : 12))
         throw Error("Chart duration mismatch for " + ref);
       if (s.unit === "USD" && s.currency && s.currency !== "USD") throw Error("Inconsistent chart currency");
