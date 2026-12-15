@@ -1,5 +1,5 @@
 import "./frame.css";
-import { ARTIFACT_ATTRIBUTES, ARTIFACT_ELEMENTS, type ArtifactFrameMessage, type DataProvenanceEntry } from "@/src/foundation/publishing/artifact-contract";
+import { ARTIFACT_ATTRIBUTES, ARTIFACT_ELEMENTS, provenanceSourceKind, type ArtifactFrameMessage, type DataProvenanceEntry } from "@/src/foundation/publishing/artifact-contract";
 
 /**
  * The artifact frame. The page loads it with sandbox="allow-scripts" and no
@@ -14,27 +14,41 @@ const SVG = new Set(["svg", "g", "path", "rect", "line", "polyline", "polygon", 
 let renderSeq = 0;
 let clickWired = false;
 let resizeObserver: ResizeObserver | null = null;
+let chartObserver: ResizeObserver | null = null;
 let closeProvenancePopover: (() => void) | null = null;
+
+function sourceLabels(ref: string, url: string | null | undefined, zh: boolean) {
+  let host = "";
+  try {
+    const target = new URL(url ?? "");
+    if (target.protocol === "https:") host = target.hostname;
+  } catch { /* No external source, e.g. another calculation. */ }
+  const kind = provenanceSourceKind(ref, url);
+  const transcript = kind === "transcript";
+  const sec = kind === "sec";
+  const label = transcript ? (zh ? "电话会记录" : "Call transcript")
+    : sec ? (zh ? "SEC 原文" : "SEC filing") : (zh ? "数据来源" : "Source");
+  return { host, label, short: transcript ? (zh ? "电话会" : "Call") : sec ? "SEC" : (zh ? "来源" : "Source") };
+}
 
 function provenanceBadges(root: Element, provenance: Record<string, DataProvenanceEntry> | undefined, lang: string) {
   closeProvenancePopover?.();
   if (!provenance) return;
   const zh = lang.toLowerCase().startsWith("zh");
-  const sourceOrder = new Map<string, number>();
-  let nextIndex = 1;
   let activeTrigger: HTMLElement | null = null;
   let activePopover: HTMLElement | null = null;
 
-  const dismiss = () => {
+  const dismiss = (restoreFocus = false) => {
     activePopover?.remove();
     activePopover = null;
     activeTrigger?.setAttribute("aria-expanded", "false");
+    if (restoreFocus) activeTrigger?.focus({ preventScroll: true });
     activeTrigger = null;
     document.removeEventListener("keydown", onKeyDown);
     document.removeEventListener("click", onDocClick);
   };
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape") dismiss();
+    if (e.key === "Escape") dismiss(true);
   };
   const onDocClick = (e: MouseEvent) => {
     const target = e.target as Node | null;
@@ -67,6 +81,7 @@ function provenanceBadges(root: Element, provenance: Record<string, DataProvenan
     const pop = document.createElement("div");
     pop.className = "sp-prov-popover";
     pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", entry.label);
     pop.setAttribute("data-provenance-popover", "");
 
     const head = document.createElement("div");
@@ -74,9 +89,10 @@ function provenanceBadges(root: Element, provenance: Record<string, DataProvenan
     const badge = document.createElement("span");
     badge.className = "sp-prov-kind";
     badge.setAttribute("data-origin", entry.origin);
-    badge.textContent = entry.origin === "source"
-      ? (zh ? "SEC 原文引用" : "SEC Source")
-      : (zh ? (entry.verified ? "沙盒计算 · 已验证" : "沙盒计算") : (entry.verified ? "Sandbox Computed · Verified" : "Sandbox Computed"));
+    const source = entry.origin === "source" ? sourceLabels(entry.ref, entry.url, zh) : null;
+    badge.textContent = source?.label ?? (entry.origin === "computed" && entry.verified
+      ? (zh ? "算式已复算" : "Arithmetic checked")
+      : (zh ? "计算值" : "Calculated value"));
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "sp-prov-close";
@@ -84,7 +100,7 @@ function provenanceBadges(root: Element, provenance: Record<string, DataProvenan
     closeBtn.setAttribute("aria-label", zh ? "关闭数据来源" : "Close data provenance");
     closeBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      dismiss();
+      dismiss(true);
     });
     head.append(badge, closeBtn);
     pop.appendChild(head);
@@ -95,18 +111,19 @@ function provenanceBadges(root: Element, provenance: Record<string, DataProvenan
     pop.appendChild(title);
 
     if (entry.origin === "source") {
-      if (entry.filingLabel) addRow(pop, zh ? "公告文件" : "Filing", entry.filingLabel);
+      if (entry.filingLabel) addRow(pop, zh ? "文件" : "Document", entry.filingLabel);
       if (entry.statement) addRow(pop, zh ? "所属报表/章节" : "Section", entry.statement);
       if (entry.period) addRow(pop, zh ? "报告期间" : "Period", entry.period);
       if (entry.shown) addRow(pop, zh ? "原文数值" : "Reported", `${entry.shown}${entry.unit ? ` (${entry.unit})` : ""}`);
       if (entry.locator) addRow(pop, zh ? "定位锚点" : "Locator", entry.locator);
-      if (/^https:\/\//.test(entry.url)) {
+      if (source?.host) {
+        addRow(pop, zh ? "来源网站" : "Publisher", source.host);
         const link = document.createElement("a");
         link.className = "sp-prov-link";
         link.href = entry.url;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
-        link.textContent = zh ? "查看 SEC 原文 ↗" : "Open SEC Filing ↗";
+        link.textContent = zh ? `查看 ${source.label} ↗` : `Open ${source.label} ↗`;
         link.addEventListener("click", (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -118,7 +135,7 @@ function provenanceBadges(root: Element, provenance: Record<string, DataProvenan
       addRow(pop, zh ? "计算结果" : "Result", `${entry.value} ${entry.unit}`);
       const codeLabel = document.createElement("div");
       codeLabel.className = "sp-prov-sublabel";
-      codeLabel.textContent = zh ? "执行代码片段" : "Executed Formula / Script";
+      codeLabel.textContent = zh ? "计算公式" : "Formula";
       const pre = document.createElement("pre");
       pre.className = "sp-prov-code";
       const code = document.createElement("code");
@@ -129,7 +146,7 @@ function provenanceBadges(root: Element, provenance: Record<string, DataProvenan
       if (entry.inputs.length) {
         const inLabel = document.createElement("div");
         inLabel.className = "sp-prov-sublabel";
-        inLabel.textContent = zh ? "引用原始输入" : "Source Inputs";
+        inLabel.textContent = zh ? "计算依据" : "Inputs";
         pop.appendChild(inLabel);
         const list = document.createElement("div");
         list.className = "sp-prov-inputs";
@@ -137,13 +154,32 @@ function provenanceBadges(root: Element, provenance: Record<string, DataProvenan
           const row = document.createElement("div");
           row.className = "sp-prov-input-row";
           const name = document.createElement("span");
-          name.textContent = `${inp.label || inp.ref}${inp.shown ? `: ${inp.shown}` : ""}`;
-          row.appendChild(name);
-          if (inp.url && /^https:\/\//.test(inp.url)) {
+          const label = inp.label || inp.ref;
+          // Keep the raw XBRL dimensions available without letting machine identifiers bury the value.
+          const dimensions = label.match(/\s*[(（]([^()（）]*:[^()（）]*=[^()（）]*)[)）]$/);
+          name.textContent = dimensions ? label.slice(0, dimensions.index) : label;
+          if (inp.shown) {
+            const amount = document.createElement("strong");
+            amount.textContent = inp.shown;
+            name.append(" ", amount);
+          }
+          const input = document.createElement("div");
+          input.appendChild(name);
+          if (dimensions) {
+            const details = document.createElement("details");
+            const summary = document.createElement("summary");
+            summary.textContent = zh ? "XBRL 维度" : "XBRL dimensions";
+            details.append(summary, dimensions[1]!);
+            input.appendChild(details);
+          }
+          row.appendChild(input);
+          const origin = sourceLabels(inp.ref, inp.url, zh);
+          if (inp.url && origin.host) {
             const a = document.createElement("a");
             a.className = "sp-prov-inline-link";
             a.href = inp.url;
-            a.textContent = "SEC ↗";
+            a.textContent = `${origin.short} ↗`;
+            a.title = origin.host;
             a.addEventListener("click", (e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -168,18 +204,17 @@ function provenanceBadges(root: Element, provenance: Record<string, DataProvenan
     const vh = window.innerHeight || document.documentElement.clientHeight || 640;
     const left = Math.min(Math.max(8, rect.left), Math.max(8, vw - popRect.width - 8));
     const preferTop = rect.bottom + 8 + popRect.height > vh - 8 && rect.top - popRect.height - 8 >= 8;
-    const top = Math.max(8, preferTop ? rect.top - popRect.height - 8 : rect.bottom + 8);
+    const top = Math.max(8, Math.min(vh - popRect.height - 8, preferTop ? rect.top - popRect.height - 8 : rect.bottom + 8));
     pop.style.left = `${left}px`;
     pop.style.top = `${top}px`;
 
-    setTimeout(() => {
-      document.addEventListener("keydown", onKeyDown);
-      document.addEventListener("click", onDocClick);
-    }, 0);
+    closeBtn.focus({ preventScroll: true });
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("click", onDocClick);
   };
 
   for (const dataEl of [...root.querySelectorAll("data[data-ref]")]) {
-    if (dataEl.nextElementSibling?.hasAttribute("data-provenance-trigger")) continue;
+    if (dataEl.querySelector("[data-provenance-trigger]")) continue;
     const ref = dataEl.getAttribute("data-ref")?.trim() ?? "";
     const entry = ref ? provenance[ref] : undefined;
     if (!entry) continue;
@@ -192,26 +227,21 @@ function provenanceBadges(root: Element, provenance: Record<string, DataProvenan
     btn.setAttribute("data-origin", entry.origin);
     btn.setAttribute("data-ref", ref);
     btn.setAttribute("aria-expanded", "false");
-    if (entry.origin === "source") {
-      let num = sourceOrder.get(ref);
-      if (num === undefined) {
-        num = nextIndex++;
-        sourceOrder.set(ref, num);
-      }
-      btn.textContent = String(num);
-      btn.title = zh ? `查看 SEC 原文来源 [${num}]` : `Inspect SEC source [${num}]`;
-      btn.setAttribute("aria-label", btn.title);
-    } else {
-      btn.textContent = "ƒ";
-      btn.title = zh ? "查看沙盒计算代码与原始输入" : "Inspect sandbox computation and inputs";
-      btn.setAttribute("aria-label", btn.title);
-    }
+    btn.setAttribute("aria-haspopup", "dialog");
+    const detail = entry.origin === "source" ? sourceLabels(ref, entry.url, zh).label : (zh ? "公式与计算依据" : "Formula and inputs");
+    btn.title = zh ? `查看 ${detail}` : `Inspect ${detail}`;
+    btn.setAttribute("aria-label", `${dataEl.textContent} · ${btn.title}`);
+    btn.append(...dataEl.childNodes);
+    // An inline figure inside a disclosure must not toggle the disclosure as well.
+    btn.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+    });
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
       openPopover(btn, entry);
     });
-    dataEl.after(btn);
+    dataEl.appendChild(btn);
   }
 }
 
@@ -333,6 +363,105 @@ function carousels(root: Element) {
   }
 }
 
+/** Let a long chart title and colour key wrap independently of the frozen plot. */
+function chartHeader(svg: SVGSVGElement, pane: HTMLElement) {
+  const header = document.createElement("div");
+  header.className = "sp-chart-header";
+  const caption = svg.closest("figure")?.querySelector("figcaption");
+  const box = svg.viewBox.baseVal;
+  let top = box.y;
+  for (const label of svg.querySelectorAll<SVGTextElement>("text.title, text.sub, text.legend")) {
+    const item = document.createElement("span");
+    item.textContent = label.textContent;
+    if (label.classList.contains("legend")) {
+      const swatch = label.previousElementSibling;
+      const color = swatch?.getAttribute("fill");
+      if (!swatch?.classList.contains("swatch") || !color || !CSS.supports("color", color)) return;
+      item.className = "sp-chart-legend";
+      item.style.setProperty("--swatch", color);
+    } else {
+      item.className = label.classList.contains("title") ? "sp-chart-title" : "sp-chart-sub";
+    }
+    top = Math.max(top, Number(label.getAttribute("y")) + 4);
+    header.append(item);
+  }
+  if (!header.children.length || !Number.isFinite(top) || top >= box.y + box.height) return;
+  if (caption?.textContent?.trim() === header.querySelector(".sp-chart-title")?.textContent?.trim()) caption?.remove();
+  svg.querySelectorAll("text.title, text.sub, text.legend, rect.swatch").forEach(el => el.remove());
+  const h = box.height + box.y - top;
+  svg.setAttribute("viewBox", `${box.x} ${top} ${box.width} ${h}`);
+  svg.setAttribute("height", String(h));
+  pane.before(header);
+}
+
+/** Scale typography independently of the frozen plot. Never move data marks or change values. */
+function fitPlot(svg: SVGSVGElement, available: number) {
+  const { width, height, y } = svg.viewBox.baseVal;
+  if (!width || !height || !available) return;
+  const labels = [...svg.querySelectorAll<SVGTextElement>("text")];
+  const fit = (target: number) => {
+    svg.style.width = `${target}px`;
+    for (const label of labels) {
+      label.style.fontSize = `${12 * Math.max(1, width / target)}px`;
+      label.style.translate = "";
+    }
+    const placed: DOMRect[] = [];
+    const boxes = labels.map(label => DOMRect.fromRect(label.getBBox()));
+    let fits = true;
+    for (const [i, area] of boxes.entries()) {
+      const label = labels[i]!;
+      const before = { x: area.x, y: area.y };
+      area.x = Math.max(0, Math.min(width - area.width, area.x));
+      area.y = Math.max(y, Math.min(y + height - area.height, area.y));
+      const overlaps = (p: DOMRect) => Math.min(p.right, area.right) > Math.max(p.left, area.left)
+        && Math.min(p.bottom, area.bottom) > Math.max(p.top, area.top) + 1;
+      // Paired bars with similar values can put two labels on top of each other.
+      const conflict = placed.find(overlaps);
+      if (conflict && label.classList.contains("val")) {
+        const next = conflict.top - area.height - 2;
+        if (next >= y && area.y - next <= area.height * 2) area.y = next;
+      }
+      if (area.right > width + 1 || placed.some(overlaps)) fits = false;
+      placed.push(area);
+      label.style.translate = `${area.x - before.x}px ${area.y - before.y}px`;
+    }
+    return fits;
+  };
+  // Dense charts keep their normal geometry in a keyboard-scrollable viewport.
+  if (!fit(available) && available < width) fit(width);
+  const pane = svg.parentElement!;
+  if (pane.scrollWidth > pane.clientWidth + 1) pane.tabIndex = 0;
+  else pane.removeAttribute("tabindex");
+}
+
+function charts(root: Element) {
+  chartObserver?.disconnect();
+  const sizes = new WeakMap<Element, number>();
+  const observer = new ResizeObserver(entries => {
+    for (const { target, contentRect } of entries) {
+      if (sizes.get(target) === contentRect.width) continue;
+      sizes.set(target, contentRect.width);
+      const svg = target.querySelector<SVGSVGElement>("svg.lens-svg");
+      if (svg) fitPlot(svg, contentRect.width);
+    }
+  });
+  chartObserver = observer;
+  const plots = [...root.querySelectorAll<SVGSVGElement>("figure[data-chart] > svg.lens-svg")];
+  for (const svg of plots) {
+    const pane = document.createElement("div");
+    pane.className = "sp-plot";
+    pane.dataset.slot = "scroll-area";
+    svg.replaceWith(pane);
+    pane.appendChild(svg);
+    chartHeader(svg, pane);
+    observer.observe(pane);
+  }
+  void document.fonts.ready.then(() => {
+    if (observer !== chartObserver) return;
+    for (const svg of plots) fitPlot(svg, svg.parentElement!.clientWidth);
+  });
+}
+
 function tables(root: Element) {
   // Every table sits in a container that scrolls sideways on a narrow column.
   for (const table of [...root.querySelectorAll("table")]) {
@@ -388,7 +517,7 @@ function render(m: Extract<ArtifactFrameMessage, { type: "artifact:render" }>) {
   removeRepeatedTitle(holder, m.hostTitle);
   document.body.replaceChildren(...holder.childNodes);
   const root = document.body;
-  tabs(root); disclosures(root); tooltips(root); provenanceBadges(root, m.provenance, m.lang); carousels(root); tables(root); progress(root);
+  tabs(root); disclosures(root); tooltips(root); provenanceBadges(root, m.provenance, m.lang); carousels(root); tables(root); progress(root); charts(root);
   if (!clickWired) {
     clickWired = true;
     root.addEventListener("click", e => {

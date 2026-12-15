@@ -1,3 +1,4 @@
+import { isSecUrl } from "../sec-archive/sec-sources.ts";
 import type { CompiledChart } from "./lens-frame-contract.ts";
 import type { Locale } from "../../lib/locale.ts";
 
@@ -165,6 +166,12 @@ export type ArtifactResearchContext = {
   uses: Array<{ reportId: string; version: string; claimId: string; decision: "adopted" | "rejected" | "not_applicable"; reason: string; companySources: string[]; financialVariable: string }>;
   gaps: Array<{ kind: "macro" | "industry" | "capital-flow"; industryId: string | null; reason: string }>;
 };
+
+/** A numeric excerpt inherits its owning source. Translated labels are display text only. */
+export function provenanceSourceKind(ref: string, url?: string | null): "transcript" | "sec" | "other" {
+  if (/^(?:n_)?transcript:/.test(ref)) return "transcript";
+  return url && isSecUrl(url) ? "sec" : "other";
+}
 
 /** Dual-track data provenance record for every `<data>` figure in a report. */
 export type DataProvenanceSourceEntry = {

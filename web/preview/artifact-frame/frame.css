@@ -78,7 +78,7 @@ article[data-artifact] [data-slot="table-container"] td:has(data),
 article[data-artifact] [data-slot="table-container"] td data { white-space: nowrap; }
 /* On a narrow column a table keeps readable columns and scrolls sideways, its first column held in place. */
 @container (max-width: 560px) {
-  article[data-artifact] [data-slot="table-container"] table { min-width: 34rem; }
+  article[data-artifact] [data-slot="table-container"] :is(td, th) { padding-inline: 6px; }
   article[data-artifact] [data-slot="table-container"] th:first-child, article[data-artifact] [data-slot="table-container"] td:first-child { position: sticky; left: 0; z-index: 1; background: var(--background); max-width: 11.5rem; }
 }
 article[data-artifact] figure { margin: 12px 0; }
@@ -154,36 +154,45 @@ th[data-sort][aria-sort="descending"]::after { content: " ↓"; }
 [data-artifact-popup] { position: fixed; z-index: 10; max-width: min(320px, calc(100vw - 24px)); padding: 8px 10px; border-radius: 8px; background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); font-size: 13px; line-height: 1.5; pointer-events: none; }
 [data-slot="progress"] > [data-artifact-progress] { position: absolute; inset: 0 auto 0 0; background: var(--foreground); border-radius: inherit; }
 
-/* Dual-track data provenance badges and popover */
+/* Narrow charts keep every point. Only a dense plot scrolls inside its own pane. */
+article[data-artifact] .sp-chart-header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-bottom: 8px; color: var(--muted-foreground); font-size: 12px; line-height: 1.45; }
+.sp-chart-header .sp-chart-title { color: var(--foreground); font-size: 15px; font-weight: 600; }
+.sp-chart-header :is(.sp-chart-title, .sp-chart-sub) { width: 100%; }
+.sp-chart-legend::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; background: var(--swatch); }
+article[data-artifact] .sp-plot { max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+article[data-artifact] .sp-plot > svg.lens-svg { max-width: none; }
+article[data-artifact] .sp-plot:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+/* The figure itself opens its source or formula. Keep its typography and position. */
 article[data-artifact] button.sp-prov-badge {
-  display: inline-flex; align-items: center; justify-content: center;
-  vertical-align: super; margin-left: 2px; padding: 0 4px; min-width: 15px; height: 15px;
-  border-radius: 999px; border: 1px solid var(--border); background: var(--fill);
-  color: var(--muted-foreground); font: 600 10px/1 var(--sans); font-variant-numeric: tabular-nums;
-  cursor: pointer; text-align: center;
+  display: inline-block; vertical-align: baseline; max-width: 100%; min-width: 24px; min-height: 24px;
+  padding: 0; margin: 0; border: none; background: transparent; color: inherit; font: inherit;
+  font-variant-numeric: tabular-nums; letter-spacing: inherit; cursor: pointer; overflow-wrap: anywhere;
+  text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent) 1px;
+  text-underline-offset: .21em; border-radius: 3px;
 }
-article[data-artifact] button.sp-prov-badge[data-origin="computed"] {
-  background: var(--brand-soft); color: var(--brand); border-color: var(--brand);
+article[data-artifact] button.sp-prov-badge:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: var(--fill); text-decoration-color: currentColor; text-decoration-style: solid;
 }
-article[data-artifact] button.sp-prov-badge:hover {
-  color: var(--foreground); border-color: var(--foreground);
-}
+article[data-artifact] button.sp-prov-badge:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 [data-provenance-popover].sp-prov-popover {
   position: fixed; z-index: 20; width: min(360px, calc(100vw - 16px)); max-height: min(72vh, 440px); overflow-y: auto;
-  padding: 12px 14px; border-radius: var(--radius); background: var(--popover); color: var(--popover-foreground);
+  overflow-wrap: anywhere; padding: 10px 14px 14px; border-radius: var(--radius); background: var(--popover); color: var(--popover-foreground);
   border: 1px solid var(--border); font-size: 12.5px; line-height: 1.45;
 }
 .sp-prov-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .sp-prov-kind { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--fill); color: var(--muted-foreground); }
-.sp-prov-kind[data-origin="computed"] { background: var(--gain-soft); color: var(--up); }
-.sp-prov-close { width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); font-size: 16px; line-height: 1; cursor: pointer; text-align: center; }
+.sp-prov-close { width: 32px; height: 32px; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); font-size: 16px; line-height: 1; cursor: pointer; text-align: center; }
 .sp-prov-title { font-weight: 600; font-size: 13.5px; color: var(--foreground); margin-bottom: 8px; }
 .sp-prov-meta-row { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border-top: 1px solid var(--hairline); }
 .sp-prov-meta-key { color: var(--muted-foreground); flex-shrink: 0; }
 .sp-prov-meta-val { color: var(--foreground); text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.sp-prov-link { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; padding: 5px 9px; border-radius: 7px; background: var(--fill); border: 1px solid var(--border); color: var(--foreground); font-size: 12px; font-weight: 500; text-decoration: none; }
+.sp-prov-link { display: inline-flex; min-height: 32px; align-items: center; gap: 4px; margin-top: 8px; padding: 5px 9px; border-radius: 7px; background: var(--fill); border: 1px solid var(--border); color: var(--foreground); font-size: 12px; font-weight: 500; text-decoration: none; }
 .sp-prov-sublabel { margin: 8px 0 4px; font-size: 11px; font-weight: 600; color: var(--muted-foreground); text-transform: uppercase; letter-spacing: 0.03em; }
-.sp-prov-code { margin: 0; padding: 8px 10px; border-radius: 7px; background: var(--fill); border: 1px solid var(--hairline); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; overflow-x: auto; color: var(--foreground); }
+.sp-prov-code { margin: 0; padding: 8px 10px; border-radius: 7px; background: var(--fill); border: 1px solid var(--hairline); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--foreground); }
 .sp-prov-inputs { display: flex; flex-direction: column; gap: 4px; }
-.sp-prov-input-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px; border-radius: 6px; background: var(--fill); font-size: 11.5px; }
-.sp-prov-inline-link { color: var(--brand); font-weight: 500; text-decoration: none; flex-shrink: 0; }
+.sp-prov-input-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 6px; background: var(--fill); font-size: 12px; }
+.sp-prov-input-row > div { min-width: 0; }
+.sp-prov-input-row details { font-size: 11px; color: var(--muted-foreground); }
+.sp-prov-input-row summary { cursor: pointer; line-height: 24px; }
+.sp-prov-inline-link { display: inline-flex; align-items: center; min-height: 32px; color: var(--brand); font-weight: 500; text-decoration: none; flex-shrink: 0; }

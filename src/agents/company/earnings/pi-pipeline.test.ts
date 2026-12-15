@@ -692,3 +692,62 @@ test("filing host resolves only listed attachments, and preserves the precise ca
   await read("ex10");
   assert.equal(loaded.hostState!.evidence!.size, 1);
 });
+
+test("bound reports render one trusted result across prose, metadata and chart, ignoring authored JavaScript", async () => {
+  const ws = createInMemoryWorkspace();
+  const ctx = setupCtx();
+  ctx.spec.shadow = true;
+  ctx.spec.isolatedEvaluation = true;
+  const built = buildFilingWorkspaceFiles({spec:ctx.spec,profile:ctx.profile,snapshot:sampleSnapshot()});
+  assert.match(built.contractMarkdown, /metrics.json/);
+  assert.doesNotMatch(built.contractMarkdown, /data-origin="source"/);
+  assert.match(String(built.files.find(f=>f.path.endsWith("amounts.jsonl"))?.content),/1200000000/);
+  assert.match(String(built.files.find(f=>f.path.endsWith("changes.jsonl"))?.content),/9.091/);
+  await seedValidDeliverables(ws);
+  const write = (path: string, raw: unknown) => ws.fs.writeFile("/workspace/out/"+path, typeof raw === "string" ? raw : JSON.stringify(raw));
+  const meta = JSON.parse(await ws.fs.readFile("/workspace/out/meta.json","utf8") as string);
+  const chain=meta.investmentChains[0];
+  chain.priorAssumption="Lower prior margin";
+  chain.newEvidence="Margin reached {{calc_op_margin}}";
+  chain.revisedAssumption="Margin is improving";
+  meta.reportCard.highlights[0].text=chain.newEvidence;
+  await write("meta.json",meta);
+  await write("metrics.json",[{op:"margin",id:"calc_op_margin",label:"Operating margin",refs:["f_opinc","f_rev"]}]);
+  await write("calc.js","throw Error('user script must not be run')");
+  const chart = {id:"rev-trend",title:"Revenue",mark:"bar",span:"quarter",series:[{id:"rev",label:"Sales",unit:"USD",points:[{ref:"f_prior"},{ref:"f_rev"}]}]};
+  await write("charts/rev-trend.json",chart);
+  const summary = "<h2>Margin expansion lifts operating leverage</h2><p>Revenue reached {{f_rev}} and margin was {{calc_op_margin}}.</p>";
+  await write("blocks/summary.html",summary);
+  await write("blocks/highlights.html",'<h2>Income improved</h2><p>Operating income was {{f_opinc}}.</p><figure data-chart="rev-trend"></figure>');
+  await write("blocks/versus-prior.html","<h2>Operating leverage</h2><p>Margins reached {{calc_op_margin}}.</p>");
+  const res = await verifyFilingDeliverables(ws,ctx);
+  assert.equal(res.ok,true,res.errors.join("; "));
+  assert.match(res.assembled!.doc!.blocks[0]!.html,/\$1.2B/);
+  assert.match(res.assembled!.doc!.blocks[0]!.html,/25%/);
+  assert.equal(res.assembled?.periodic?.reportCard?.highlights[0]?.text,"Margin reached 25%");
+  assert.deepEqual(res.assembled?.doc?.charts[0]?.compiled?.series[0]?.values,[1.1e9,1.2e9]);
+  for (const forged of ["$77M","25&#37;","{{b_mdna}}","<data value=\"77\">77</data>","9.5 billion","４７％"]) {
+    await write("blocks/summary.html",summary.replace("{{f_rev}}",forged));
+    assert.equal((await verifyFilingDeliverables(ws,ctx)).ok,false,forged);
+  }
+  await write("blocks/summary.html",summary);
+  await write("charts/rev-trend.json",{...chart,series:[{...chart.series[0],points:[{ref:"f_rev",value:1}]}]});
+  assert.equal((await verifyFilingDeliverables(ws,ctx)).ok,false);
+  await write("charts/rev-trend.json",chart);
+  meta.reportCard.highlights[0].text="Growth was 25%";
+  await write("meta.json",meta);
+  assert.equal((await verifyFilingDeliverables(ws,ctx)).ok,false);
+});
+
+test("bound passages use signed magnitudes from exact text and ambiguous points cannot be dated", async () => {
+  const {indexProseAmounts, bindChart, bindText} = await import("./bound-figures.ts");
+  const sources = setupCtx().sourceProvenance;
+  const text="Costs fell 12.5%, from $2.45 billion. The negative balance is -$13 million. Guidance rose 25 basis points.";
+  const lines=indexProseAmounts(sources,[["b_mdna",text]]);
+  const ids=lines.map(line=>JSON.parse(line).ref);
+  assert.deepEqual(ids.map(ref=>sources[ref]!.valueBase),[0.125,2450000000,-13000000,0.0025]);
+  assert.equal(bindText(ids.map(id=>"{{"+id+"}}").join(" "),sources,{},"detail"),"12.5% $2.45B -$13M 25 bps");
+  const chart={id:"p",title:"Revenue",span:"quarter",mark:"bar",series:[{id:"r",label:"Revenue",unit:"USD",points:[{ref:ids[1]}]}]};
+  assert.throws(()=>bindChart(chart,sources,{}),/distinct dates/);
+  assert.throws(()=>bindText("Revenue was {{constructor}}",sources,{},"title"),/numeric fact/);
+});
