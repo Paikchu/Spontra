@@ -8,7 +8,7 @@ import {
   type PortfolioMarketContext,
   type PortfolioPosition,
   type PortfolioRiskSnapshot,
-} from "../portfolio-risk/index.ts";
+} from "../portfolio-risk/reader.ts";
 import type { MacroValuationPack } from "../../market/macro/index.ts";
 import type {
   RebalanceActionInput,
