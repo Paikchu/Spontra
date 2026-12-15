@@ -15,7 +15,7 @@ import {
   type PortfolioMarketContext,
   type PortfolioPartialFailure,
 } from "./contract.ts";
-import { computePortfolioMacroStressTests, normalizePersonalPortfolio } from "./engine.ts";
+import { computePortfolioMacroStressTests, extractSymbolFromInstrument, normalizePersonalPortfolio, optionQuoteKey } from "./engine.ts";
 import {
   loadPortfolioTickerEnrichments,
   readPortfolioMarketContext,
@@ -81,9 +81,10 @@ const LIVE_FX_NOTE = "跨币种组合汇总按 Yahoo 参考汇率折算为 USD �
 function extractSymbolsAndCurrencies(
   fetched: Awaited<ReturnType<typeof fetchPersonalPortfolio>>,
   baseCurrency: string,
-): { currencies: string[]; tickers: string[] } {
+): { currencies: string[]; tickers: string[]; contracts: string[] } {
   const currencies = new Set<string>([baseCurrency]);
   const tickers = new Set<string>();
+  const contracts = new Set<string>();
   for (const bundle of fetched.accounts) {
     if (bundle.balances?.net_value?.currency) currencies.add(bundle.balances.net_value.currency);
     for (const c of bundle.balances?.cash ?? []) {
@@ -98,24 +99,13 @@ function extractSymbolsAndCurrencies(
       if (typeof inst.currency === "string" && inst.currency) {
         currencies.add(inst.currency);
       }
-      const underlying = inst.underlying && typeof inst.underlying === "object"
-        ? (inst.underlying as Record<string, unknown>)
-        : null;
-      if (underlying) {
-        const sym = typeof underlying.raw_symbol === "string"
-          ? underlying.raw_symbol
-          : typeof underlying.symbol === "string"
-            ? underlying.symbol
-            : null;
-        if (sym) tickers.add(sym);
-      } else if (typeof inst.raw_symbol === "string" && inst.raw_symbol) {
-        tickers.add(inst.raw_symbol);
-      } else if (typeof inst.symbol === "string" && inst.symbol) {
-        tickers.add(inst.symbol);
-      }
+      const ticker = extractSymbolFromInstrument(pos.instrument);
+      if (ticker) tickers.add(ticker);
+      const contract = optionQuoteKey(pos.instrument);
+      if (contract) contracts.add(contract);
     }
   }
-  return { currencies: [...currencies], tickers: [...tickers] };
+  return { currencies: [...currencies], tickers: [...tickers], contracts: [...contracts] };
 }
 
 export function assertPortfolioOwnerAccess(
@@ -160,17 +150,19 @@ async function fetchAndBuildCachedPayload(
   options: { sdk?: SnapTradePersonalSdk; fetcher?: typeof fetch; now?: Date },
 ): Promise<{ payload: PortfolioCachedPayload; payloadHash: string }> {
   const fetched = await fetchPersonalPortfolio(config, { sdk: options.sdk, now: options.now });
-  const { currencies, tickers } = extractSymbolsAndCurrencies(fetched, BASE_CURRENCY);
+  const { currencies, tickers, contracts } = extractSymbolsAndCurrencies(fetched, BASE_CURRENCY);
+  const fallbackCurrencies = new Set<string>();
   const [fxRatesToBase, enrichments, dailyQuotes] = await Promise.all([
-    resolveFxRatesToBase(currencies, BASE_CURRENCY, options.fetcher),
+    resolveFxRatesToBase(currencies, BASE_CURRENCY, options.fetcher, fallbackCurrencies),
     loadPortfolioTickerEnrichments(env.DB, tickers),
-    resolvePortfolioDailyQuotes(tickers, options.fetcher, options.now),
+    resolvePortfolioDailyQuotes([...tickers, ...contracts], options.fetcher, options.now),
   ]);
 
   const normalized = normalizePersonalPortfolio({
     fetched,
     baseCurrency: BASE_CURRENCY,
     fxRatesToBase,
+    fallbackCurrencies,
     enrichments,
     dailyQuotes,
   });
@@ -335,7 +327,10 @@ function assembleDashboard(input: {
     partialFailures: input.payload.partialFailures,
     connections: input.payload.connections,
     accounts: input.payload.accounts,
-    snapshot: input.payload.snapshot,
+    // A stale v1 cache may still contain the old partial-P&L / NAV ratio.
+    snapshot: input.payload.snapshot && !input.payload.snapshot.exposure.dayEstimate
+      ? { ...input.payload.snapshot, exposure: { ...input.payload.snapshot.exposure, dayPnl: null, dayChangePct: null } }
+      : input.payload.snapshot,
     recentOrders: input.payload.recentOrders,
     transactions: input.payload.transactions,
     transactionsTotalCount: input.payload.transactionsTotalCount,
@@ -352,6 +347,7 @@ export async function computePortfolioDashboardEtag(
 ): Promise<string> {
   const validator = {
     schemaVersion: dashboard.schemaVersion,
+    dayEstimate: dashboard.snapshot?.exposure.dayEstimate ?? null,
     configured: dashboard.configured,
     payloadHash: payloadHash ?? null,
     retrievedAt: dashboard.configured ? dashboard.retrievedAt : null,

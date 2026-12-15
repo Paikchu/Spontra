@@ -38,6 +38,7 @@ export type NormalizePersonalPortfolioInput = {
   baseCurrency: string;
   fxRatesToBase: Record<string, number>;
   enrichments?: Record<string, TickerEnrichment>;
+  fallbackCurrencies?: ReadonlySet<string>;
   dailyQuotes?: Record<string, DailyQuoteSnapshot>;
   staleAfterHours?: number;
 };
@@ -135,7 +136,7 @@ function extractOptionUnderlyingTicker(instrument: Instrument | null | undefined
   return normalizeSymbolTicker(rawInstSymbol.split(/\s+/)[0]);
 }
 
-function extractSymbolFromInstrument(instrument: Instrument | null | undefined): string {
+export function extractSymbolFromInstrument(instrument: Instrument | null | undefined): string {
   if (!instrument) return "";
   if (instrument.kind === "cash") return strProp(instrument, "code") ?? "";
   if (instrument.kind === "option" || instrument.kind === "future_option") {
@@ -146,6 +147,18 @@ function extractSymbolFromInstrument(instrument: Instrument | null | undefined):
     return normalizeSymbolTicker(strProp(underlying, "raw_symbol") ?? strProp(underlying, "symbol"));
   }
   return normalizeSymbolTicker(strProp(instrument, "raw_symbol") ?? strProp(instrument, "symbol"));
+}
+
+export const OCC_QUOTE_PATTERN = /^[A-Z][A-Z0-9]{0,5}\d{6}[CP]\d{8}$/;
+
+// Keep the full OCC key separate from the normalized underlying and from risk proxies.
+export function optionQuoteKey(instrument: Instrument): string | null {
+  if (instrument.kind !== "option") return null;
+  for (const field of ["raw_symbol", "symbol"]) {
+    const symbol = strProp(instrument, field)?.trim().toUpperCase().replace(/\s+/g, "");
+    if (symbol && OCC_QUOTE_PATTERN.test(symbol)) return symbol;
+  }
+  return null;
 }
 
 function extractCurrencyFromInstrument(instrument: Instrument | PricedInInstrumentNullable | null | undefined): string | null {
@@ -449,15 +462,25 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
 
       let posDayPnl: number | null = null;
       let posDayChangePct: number | null = null;
-      if (!raw.cash_equivalent && (assetType === "equity" || assetType === "etf" || assetType === "crypto")) {
-        const quote = input.dailyQuotes?.[ticker];
-        if (quote && quote.previousClose > 0 && (!quote.currency || quote.currency.toUpperCase() === posCurrency)) {
-          const r = quote.changePct / 100;
-          if (1 + r > 0.01) {
-            posDayPnl = roundMoney(marketValueNative * (r / (1 + r)));
-            posDayChangePct = roundPct(quote.changePct);
-          }
-        }
+      const key = isOption ? optionQuoteKey(raw.instrument) : ticker;
+      const quote = key ? input.dailyQuotes?.[key] : undefined;
+      const contractSize = raw.instrument.kind === "option" ? parseDecimal(raw.instrument.multiplier) : 1;
+      const supported = isOption || assetType === "equity" || assetType === "etf" || assetType === "crypto";
+      const fx = posCurrency === baseCurrency ? 1 : input.fxRatesToBase[posCurrency];
+      const knownCurrency = raw.currency || extractCurrencyFromInstrument(raw.instrument);
+      const spot = input.dailyQuotes?.[ticker];
+      // Thin contracts can skip sessions. Require the same two dates as the underlying.
+      const aligned = !isOption || (quote?.date && quote.previousDate &&
+        quote.previousDate < quote.date && quote.date === spot?.date && quote.previousDate === spot?.previousDate);
+      if (supported && !raw.cash_equivalent && knownCurrency && aligned && !input.fallbackCurrencies?.has(posCurrency) &&
+          !isTimestampStale(bundle.positionsAsOf, retrievedAtMs, staleAfterHours) &&
+          contractSize && contractSize > 0 && fx && Number.isFinite(fx) && fx > 0 &&
+          quote && quote.currency?.toUpperCase() === posCurrency &&
+          Number.isFinite(quote.livePrice) && quote.livePrice > 0 &&
+          Number.isFinite(quote.previousClose) && quote.previousClose > 0) {
+        const move = quote.livePrice - quote.previousClose;
+        posDayPnl = roundMoney(units * contractSize * move);
+        posDayChangePct = roundPct(100 * move / quote.previousClose);
       }
 
       if (!raw.cash_equivalent) {
@@ -648,7 +671,10 @@ export function computeExposureBreakdown(input: {
   let optionNotional = 0;
   let weightedBetaNumerator = 0;
   let dayPnlBaseSum = 0;
-  let hasDayPnl = false;
+  let totalPositions = 0;
+  let coveredPositions = 0;
+  let totalOptions = 0;
+  let coveredOptions = 0;
 
   const sectorTotals: Record<string, number> = {};
   const assetTotals: Record<string, number> = {};
@@ -661,9 +687,12 @@ export function computeExposureBreakdown(input: {
       continue;
     }
 
-    if (typeof pos.dayPnl === "number" && Number.isFinite(pos.dayPnl)) {
+    totalPositions++;
+    if (pos.assetType === "option") totalOptions++;
+    if (typeof pos.dayPnl === "number" && Number.isFinite(pos.dayPnl * pos.fxRateToBase) && pos.fxRateToBase > 0) {
       dayPnlBaseSum += pos.dayPnl * pos.fxRateToBase;
-      hasDayPnl = true;
+      coveredPositions++;
+      if (pos.assetType === "option") coveredOptions++;
     }
 
     if (pos.estimatedBaseMarketValue >= 0) {
@@ -748,12 +777,8 @@ export function computeExposureBreakdown(input: {
   const currencyTotalSum = Object.values(currencyTotals).reduce((s, v) => s + v, 0);
   const weightedBeta = input.netEquity > 0 ? roundMoney(weightedBetaNumerator / input.netEquity) : 0;
 
-  const dayPnl = hasDayPnl ? roundMoney(dayPnlBaseSum) : null;
-  const priorCloseEquity = input.netEquity - dayPnlBaseSum;
-  const dayChangePct = hasDayPnl && priorCloseEquity > 0.01
-    ? roundPct((dayPnlBaseSum / priorCloseEquity) * 100)
-    : null;
-
+  // Even complete marks cannot reconstruct opening NAV, closed trades, fees,
+  // cash flows or FX translation from a current snapshot and paged activities.
   return {
     netEquity: roundMoney(input.netEquity),
     grossExposure,
@@ -762,8 +787,13 @@ export function computeExposureBreakdown(input: {
     shortExposure: roundMoney(shortExposure),
     cashTotal: roundMoney(input.cashTotal),
     cashWeightPct: roundPct((input.cashTotal / denom) * 100),
-    dayPnl,
-    dayChangePct,
+    dayPnl: null,
+    dayChangePct: null,
+    dayEstimate: {
+      basis: "current_positions_constant_fx",
+      pnlBase: coveredPositions ? roundMoney(dayPnlBaseSum) : null,
+      coveredPositions, totalPositions, coveredOptions, totalOptions,
+    },
     optionPremiumValue: roundMoney(optionPremiumValue),
     optionNotional: roundMoney(optionNotional),
     top1WeightPct,

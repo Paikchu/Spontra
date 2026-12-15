@@ -272,7 +272,7 @@ test("normalizePersonalPortfolio falls back to non-null strings when order id, t
   assert.equal(result.transactions[0]!.transactionId, "acct-nulls::0");
 });
 
-test("normalizePersonalPortfolio computes daily P&L and portfolio daily change pct from dailyQuotes", () => {
+function dailyFixture() {
   const fetched: SnapTradeFetchedPortfolio = {
     retrievedAt: "2026-12-10T16:00:00.000Z",
     connections: [
@@ -310,7 +310,6 @@ test("normalizePersonalPortfolio computes daily P&L and portfolio daily change p
             currency: "USD",
           },
           {
-            // $4,000 today after -20% drop => yesterday was $5,000 => -$1,000 dayPnl
             instrument: { kind: "etf", id: "e-1", symbol: "QQQ", raw_symbol: "QQQ", currency: "USD" },
             units: "10",
             price: "400",
@@ -324,6 +323,11 @@ test("normalizePersonalPortfolio computes daily P&L and portfolio daily change p
     ],
   };
 
+  return fetched;
+}
+
+test("complete prices give a current-position estimate only", () => {
+  const fetched = dailyFixture();
   // Without dailyQuotes, dayPnl/dayChangePct remain null
   const withoutQuotes = normalizePersonalPortfolio({
     fetched,
@@ -335,7 +339,7 @@ test("normalizePersonalPortfolio computes daily P&L and portfolio daily change p
 
   // With mixed positive + negative moves (+10% on $11k and -5% on $4k):
   // NVDA dayPnl = +1000; QQQ dayPnl = 4000 * (-0.05 / 0.95) = -210.53; net = +789.47
-  // Prior close equity = 20000 - 789.47 = 19210.53 => +789.47 / 19210.53 = +4.11%
+  assert.equal(withoutQuotes.snapshot?.exposure.dayEstimate?.pnlBase, null);
   const withQuotes = normalizePersonalPortfolio({
     fetched,
     baseCurrency: "USD",
@@ -350,8 +354,12 @@ test("normalizePersonalPortfolio computes daily P&L and portfolio daily change p
   assert.equal(snap.positions[0]!.dayChangePct, 10);
   assert.equal(snap.positions[1]!.dayPnl, -210.53);
   assert.equal(snap.positions[1]!.dayChangePct, -5);
-  assert.equal(snap.exposure.dayPnl, 789.47);
-  assert.equal(snap.exposure.dayChangePct, 4.11);
+  assert.equal(snap.exposure.dayPnl, null);
+  assert.equal(snap.exposure.dayChangePct, null);
+  assert.deepEqual(snap.exposure.dayEstimate, {
+    basis: "current_positions_constant_fx", pnlBase: 789.47,
+    coveredPositions: 2, totalPositions: 2, coveredOptions: 0, totalOptions: 0,
+  });
 });
 
 test("option positions support compact OCC symbols and signed buy/sell weights", () => {
@@ -479,6 +487,7 @@ test("option positions support compact OCC symbols and signed buy/sell weights",
   assert.ok(nvda.weightPct < 0);
 });
 
+
 test("normalizes QQQ and DRAM ETFs across etf/other/stock instrument kinds with signed weights and daily P&L", () => {
   const fetched: SnapTradeFetchedPortfolio = {
     retrievedAt: "2026-12-10T16:00:00.000Z",
@@ -586,4 +595,67 @@ test("normalizes QQQ and DRAM ETFs across etf/other/stock instrument kinds with 
 
   assert.equal(dramLegs[1]!.assetType, "etf");
   assert.equal(dramLegs[1]!.weightPct, -10);
+});
+
+const spot = {
+  date: "2026-12-10", previousDate: "2026-12-09", currency: "USD",
+  livePrice: 110, previousClose: 100, change: 10, changePct: 10,
+};
+
+test("signed OCC contracts need their own aligned quote and explicit multiplier", () => {
+  const fetched = dailyFixture();
+  const account = fetched.accounts[0]!;
+  const key = "NVDA270115P00100000";
+  const contract = { ...spot, livePrice: 3, previousClose: 2, change: 1, changePct: 50 };
+  const run = (quote?: typeof contract, multiplier = "50", units = "-2") => {
+    account.positions[1] = {
+      instrument: { kind: "option", symbol: "NVDA  270115P00100000", multiplier, option_type: "PUT" },
+      currency: "USD", units, price: "3",
+    } as never;
+    return normalizePersonalPortfolio({
+      fetched, baseCurrency: "USD", fxRatesToBase: {},
+      dailyQuotes: { NVDA: spot, ...(quote ? { [key]: quote } : {}) },
+    }).snapshot!.exposure;
+  };
+  assert.deepEqual(run().dayEstimate, {
+    basis: "current_positions_constant_fx", pnlBase: 1000,
+    totalPositions: 2, coveredPositions: 1, totalOptions: 1, coveredOptions: 0,
+  });
+  assert.equal(run().dayChangePct, null);
+  assert.equal(run(contract).dayEstimate?.pnlBase, 900);
+  assert.equal(run(contract).dayEstimate?.coveredOptions, 1);
+  assert.equal(run(contract, "50", "2").dayEstimate?.pnlBase, 1100);
+  assert.equal(run(contract, "0").dayEstimate?.coveredOptions, 0);
+  assert.equal(run({ ...contract, previousDate: "2026-12-08" }).dayEstimate?.coveredOptions, 0);
+});
+
+test("constant FX requires matching currencies and a usable rate, zero is covered", () => {
+  const fetched = dailyFixture();
+  fetched.accounts[0]!.positions[0]!.currency = "CAD";
+  const run = (rate: number, currency = "CAD", fallback = false, livePrice = 110) =>
+    normalizePersonalPortfolio({
+      fetched, baseCurrency: "USD", fxRatesToBase: { CAD: rate },
+      fallbackCurrencies: new Set(fallback ? ["CAD"] : []),
+      dailyQuotes: { NVDA: { ...spot, currency, livePrice } },
+    }).snapshot!.exposure.dayEstimate;
+  assert.equal(run(0.7)?.pnlBase, 700);
+  assert.equal(run(0.7, "USD")?.pnlBase, null);
+  assert.equal(run(0.7, "CAD", true)?.pnlBase, null);
+  assert.equal(run(NaN)?.pnlBase, null);
+  assert.equal(run(0.7, "CAD", false, 100)?.pnlBase, 0);
+  assert.equal(run(0.7, "CAD", false, Infinity)?.coveredPositions, 0);
+});
+
+test("paged trades and transfers cannot turn current units into account returns", () => {
+  const fetched = dailyFixture();
+  fetched.accounts[0]!.transactions = {
+    data: ["BUY", "SELL", "DEPOSIT", "WITHDRAWAL"].map(type => ({ type, date: spot.date })),
+    pagination: { total: 20, offset: 0, limit: 4 },
+  } as never;
+  const { snapshot } = normalizePersonalPortfolio({
+    fetched, baseCurrency: "USD", fxRatesToBase: {}, dailyQuotes: { NVDA: spot, QQQ: spot },
+  });
+  assert.equal(snapshot!.exposure.dayEstimate?.coveredPositions, 2);
+  assert.equal(snapshot!.exposure.dayPnl, null);
+  assert.equal(snapshot!.exposure.dayChangePct, null);
 });

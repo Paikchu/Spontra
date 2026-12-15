@@ -57,6 +57,7 @@ export type PortfolioPosition = {
   estimatedBaseMarketValue: number;
   unrealizedPnl: number | null;
   unrealizedPnlPct: number | null;
+  /** Current units × price move in local currency, excluding trading and flows. */
   dayPnl?: number | null;
   dayChangePct?: number | null;
   weightPct: number;
@@ -87,8 +88,18 @@ export type ExposureBreakdown = {
   shortExposure: number;
   cashTotal: number;
   cashWeightPct: number;
+  /** Reserved for verified account performance, never inferred from current holdings. */
   dayPnl?: number | null;
   dayChangePct?: number | null;
+  /** Coverage counts returned non-cash positions only, not accounts or NAV. */
+  dayEstimate?: {
+    basis: "current_positions_constant_fx";
+    pnlBase: number | null;
+    coveredPositions: number;
+    totalPositions: number;
+    coveredOptions: number;
+    totalOptions: number;
+  };
   optionPremiumValue: number;
   optionNotional: number;
   top1WeightPct: number;
