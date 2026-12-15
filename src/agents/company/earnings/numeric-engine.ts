@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { WorkspaceComputationInput, WorkspaceComputationRecord } from "../../../ai/computer/contract.ts";
 import type { DataProvenanceSourceEntry } from "../../../foundation/publishing/artifact-contract.ts";
 import { arithmeticNames, arithmeticUnit, calculateTyped, type ArithmeticInput } from "../../../lib/computed-units.ts";
+import type { Computed } from "./facts.ts";
 
 export const NUMERIC_ENGINE_GUIDE = `Use an ordered JSON array of {id,label,op,refs:[...]} with unique IDs. Each ref is an exact numeric fact ID or an earlier metric ID. Never supply a value, JavaScript, or a copied amount.
 - growth(current,prior) → percent, change(current,prior) → difference, bps(currentRate,priorRate) → basis-point difference, margin(part,total) → percent, ratio(part,total) → multiple, fcf(operatingCashFlow,cashCapex) → cash flow after capex, add/mean(two or more), subtract(left,right). marginEx(profit,revenue,netExclusion) removes the same NET amount once from both. Never also add back a reversal included in that net amount.
@@ -21,7 +22,13 @@ const definitionSchema = z
   .strict();
 
 type Definition = z.infer<typeof definitionSchema>;
-type Metric = WorkspaceComputationRecord & { period: string };
+export type NumericPlan = {
+  version: "bound-metric.v1";
+  definition: Definition;
+  period: string;
+  basis: { ref: string; kind: ArithmeticInput["kind"]; unit: string; period: string | null; concept: string | null; dimensions: string }[];
+};
+type Metric = WorkspaceComputationRecord & { period: string; numericPlan: NumericPlan };
 type Source = DataProvenanceSourceEntry & { concept?: string | null; dimensions?: string };
 type Operand = {
   input: WorkspaceComputationInput & { valueBase: number; unit: string };
@@ -103,21 +110,44 @@ function checkAdjustments(def: Definition, leaves: Set<Source>) {
   }
 }
 
-function checkGrowthBasis(args: Operand[]) {
-  if (!args.every((arg) => arg.kind === "fact")) return;
-  const [now, prior] = args.map((arg) => [...arg.leaves][0]!);
-  if (!now.concept?.trim() || !prior.concept?.trim()) return;
-  const axes = (s: Source) =>
+const axes = (s: Source) =>
     (s.dimensions ?? "")
       .split(";")
       .map((x) => x.trim())
       .filter(Boolean)
       .sort()
       .join(";");
+const direct = (arg: Operand) => arg.kind === "fact" ? [...arg.leaves][0] : undefined;
+
+function checkGrowthBasis(args: Operand[]) {
+  const [now, prior] = args.map(direct);
+  if (!now?.concept?.trim() || !prior?.concept?.trim()) return;
   if (now.concept !== prior.concept || axes(now) !== axes(prior)) {
     throw new Error(
       "Growth requires the same tagged concept and dimensions. Check the original rows and segment or use a separately explained bridge.",
     );
+  }
+}
+
+function checkMarginBasis(args: Operand[]) {
+  const bases = new Set<string>();
+  for (const arg of args.slice(0, 2)) {
+    for (const source of arg.leaves) {
+      if (source.concept || source.dimensions !== undefined) bases.add(axes(source));
+    }
+  }
+  if (bases.size > 1) {
+    throw new Error("A margin requires matching segment dimensions. For a segment's share of total use an explicit formula with periodMode \"bridge\".");
+  }
+}
+
+function checkCashConcepts(args: Operand[]) {
+  const [ocf, capex] = args.map(arg => direct(arg)?.concept?.split(":").at(-1));
+  if (ocf && !/^(?:NetCashProvidedByUsedInOperatingActivities(?:ContinuingOperations)?|CashFlowsFromUsedInOperatingActivities)$/i.test(ocf)) {
+    throw new Error("FCF needs operating cash flow. Check the first fact's tagged concept: " + ocf);
+  }
+  if (capex && !/^(?:PaymentsToAcquireProductiveAssets|(?:PaymentsToAcquire|PaymentsForAdditionsTo|PurchaseOf)PropertyPlantAndEquipment(?:AndIntangibleAssets)?)$/i.test(capex)) {
+    throw new Error("FCF needs cash capital expenditures. Check the second fact's tagged concept: " + capex);
   }
 }
 
@@ -140,6 +170,13 @@ function customExpression(def: Definition) {
     usedLiteral = true;
   }
   return { expression, unit: def.unit };
+}
+
+// In a filing, an untyped "number" is a count. It must cancel against
+// another count before being expressed as a percentage or other rate.
+function metricUnit(unit: string) {
+  const parsed = arithmeticUnit(unit);
+  return parsed.baseUnit === "ratio" && !parsed.ratioEvidence ? "entity" : unit;
 }
 
 function operation(def: Definition, args: Operand[]) {
@@ -176,14 +213,17 @@ function operation(def: Definition, args: Operand[]) {
     case "change":
       return { expression: "current - prior", unit };
     case "margin":
+      checkMarginBasis(args);
       if (second.valueBase <= 0) throw new Error("Margin needs a positive denominator.");
       return { expression: "part / total", unit: "percent" };
     case "marginEx":
+      checkMarginBasis(args);
       if (second.valueBase <= args[2]!.input.valueBase) throw new Error("Adjusted revenue must be positive.");
       return { expression: "(profit - excluded) / (revenue - excluded)", unit: "percent", order: [0, 2, 1] };
     case "ratio":
       return { expression: "numerator / denominator", unit: "ratio" };
     case "fcf": {
+      checkCashConcepts(args);
       const label = second.label ?? "";
       if (!/^[A-Z]{3}$/.test(unit) || /unpaid|non[- ]?cash|accru(?:ed|al)|included in liabilities|payable/i.test(label)) {
         throw new Error(
@@ -223,9 +263,9 @@ function compute(def: Definition, args: Operand[]): { record: Metric; operand: O
   names.forEach((name, i) => {
     if (name in Object.prototype) throw new Error(`Reserved variable ${name}`);
     const { input, kind } = terms[i]!;
-    values[name] = { value: input.valueBase, unit: arithmeticUnit(input.unit).baseUnit, kind };
+    values[name] = { value: input.valueBase, unit: arithmeticUnit(metricUnit(input.unit)).baseUnit, kind };
   });
-  const result = calculateTyped(plan.expression, values, plan.unit);
+  const result = calculateTyped(plan.expression, values, metricUnit(plan.unit));
   const { value, baseValue } = result.provenance.output;
   const scale = arithmeticUnit(plan.unit).scale;
   const codeSnippet =
@@ -237,6 +277,18 @@ function compute(def: Definition, args: Operand[]): { record: Metric; operand: O
     unit: plan.unit,
     value,
     period,
+    numericPlan: {
+      version: "bound-metric.v1",
+      definition: def,
+      period,
+      basis: terms.map((term) => {
+        const fact = direct(term);
+        return {
+          ref: term.input.ref, kind: term.kind, unit: term.input.unit, period: term.input.period ?? null,
+          concept: fact?.concept ?? null, dimensions: fact ? axes(fact) : "",
+        };
+      }),
+    },
     inputs: terms.map(({ input }, i) => ({ ...input, label: `${names[i]} = ${input.label}` })),
   };
   return {
@@ -286,4 +338,56 @@ export function computeMetrics(definitions: unknown, sources: Record<string, Sou
   }
   if (errors.length) throw new Error(errors.join("\n"));
   return output;
+}
+
+/** The expression names are display aliases. The ordered plan carries their authoritative input IDs. */
+export function toStoredMetric(record: WorkspaceComputationRecord): Computed {
+  const plan = (record as Partial<Metric>).numericPlan;
+  if (plan?.version !== "bound-metric.v1" || plan.definition.id !== record.id) {
+    throw new Error("Missing host computation plan for " + record.id);
+  }
+  const inputs = Object.fromEntries(record.inputs.map(input => {
+    if (typeof input.valueBase !== "number" || !Number.isFinite(input.valueBase)) {
+      throw new Error("Missing numeric operand for " + input.ref);
+    }
+    return [input.ref, input.valueBase];
+  }));
+  return {
+    id: record.id, label: record.label, value: record.value, unit: record.unit,
+    formula: record.codeSnippet, codeSnippet: record.codeSnippet, inputs,
+    inputRefs: record.inputs.map(input => input.ref), numericPlan: plan,
+  };
+}
+
+/** Replay just this result's dependency graph so a missing source cannot hide unrelated valid figures. */
+export function replayStoredMetric(id: string, stored: Record<string, Computed>, sources: Record<string, Source>): Metric {
+  const ordered = new Map<string, Definition>();
+  const active = new Set<string>();
+  function visit(ref: string) {
+    if (ordered.has(ref)) return;
+    if (active.has(ref) || active.size >= 256) throw new Error("Cyclic or excessive metric dependency at " + ref);
+    const plan = Object.hasOwn(stored, ref) ? stored[ref]?.numericPlan : undefined;
+    if (plan?.version !== "bound-metric.v1" || plan.definition?.id !== ref) throw new Error("Missing trusted plan for " + ref);
+    const definition = definitionSchema.parse(plan.definition);
+    active.add(ref);
+    for (const dependency of definition.refs) if (Object.hasOwn(stored, dependency)) visit(dependency);
+    active.delete(ref);
+    ordered.set(ref, definition);
+  }
+  visit(id);
+  const rebuilt = computeMetrics([...ordered.values()], sources);
+  for (const [ref, metric] of Object.entries(rebuilt)) {
+    const saved = stored[ref]!;
+    const replay = toStoredMetric(metric);
+    if (saved.id !== ref || saved.label !== replay.label || saved.value !== replay.value || saved.unit !== replay.unit ||
+        saved.formula !== replay.formula || saved.codeSnippet !== replay.codeSnippet ||
+        saved.numericPlan?.period !== metric.period ||
+        JSON.stringify(saved.numericPlan.basis) !== JSON.stringify(metric.numericPlan.basis) ||
+        JSON.stringify(saved.inputRefs) !== JSON.stringify(replay.inputRefs) ||
+        Object.keys(saved.inputs).length !== metric.inputs.length ||
+        metric.inputs.some(input => saved.inputs[input.ref] !== input.valueBase)) {
+      throw new Error("Stored metric differs from pinned replay: " + ref);
+    }
+  }
+  return rebuilt[id]!;
 }

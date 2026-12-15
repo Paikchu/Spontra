@@ -1,3 +1,4 @@
+import type { NumericPlan } from "./numeric-engine.ts";
 import { factText, periodText } from "../../../foundation/filing-material/filing-facts.ts";
 import type { FilingFactRow } from "../../../foundation/filing-material/filing-content-contract.ts";
 import { arithmeticNames, calculateTyped, type ArithmeticInput, type ComputationProvenance } from "../../../lib/computed-units.ts";
@@ -21,7 +22,7 @@ export const factSourceText = (f: StoredFact) => `${f.label}: ${f.value} ${f.uni
 
 // --- Arithmetic --------------------------------------------------------------------------------------------------------
 
-export type Computed = { id: string; label: string; formula: string; inputs: Record<string, number>; inputRefs?: string[]; value: number; unit: string; codeSnippet?: string; scriptPath?: string; provenance?: ComputationProvenance };
+export type Computed = { id: string; label: string; formula: string; inputs: Record<string, number>; inputRefs?: string[]; value: number; unit: string; codeSnippet?: string; scriptPath?: string; provenance?: ComputationProvenance; numericPlan?: NumericPlan };
 const sameNumber = (a: number, b: number) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= Number.EPSILON * 32 * Math.max(1, Math.abs(a), Math.abs(b));
 
 /** Replay source units and every dependency. A legacy match receives only a receipt, never revised stored numbers. */

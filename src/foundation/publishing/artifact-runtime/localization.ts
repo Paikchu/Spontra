@@ -1,6 +1,6 @@
 import type { ArtifactDocument } from "../artifact-contract.ts";
 import { nodeText, parseHtml, serializeHtml, type HtmlNode } from "./html.ts";
-import { chartTranslationUnits, diagramTranslationUnits, localizeArtifactChart, localizeArtifactDiagram, localizeFinancialLabel } from "./chart-localization.ts";
+import { chartTranslationUnits, diagramTranslationUnits, localizeArtifactChart, localizeArtifactDiagram, localizeBoundFigure, localizeFinancialLabel } from "./chart-localization.ts";
 
 /** A complete phrase, with its inline markup and figures represented by immutable tokens. */
 export type ArtifactTranslationUnit = { id: string; text: string; context: string; values: Readonly<Record<string, string>> };
@@ -11,9 +11,19 @@ export type ArtifactTranslationPlan = {
 };
 
 const TOKEN = /\{[ocx]\d+\}/g;
-const NUMBER = /(?:\b(?:[369]|12)M\s+20\d{2}\b|\b(?:10-[KQ]|8-K|20-F|6-K)\b|(?:[$€£]\([\d,.]+\)|\([$€£][\d,.]+)(?:\s?(?:million|billion|mn|bn|[mb]))?\)?|(?:[$€£¥]\s*)?(?:[+−]|(?<![A-Za-z0-9])[-])?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)(?:\s?(?:trillion|billion|million|thousand|bn|mn|[BMKbm]|%|bps|pp|x|×)(?![A-Za-z]))?)/g;
+const SCALE = String.raw`(?:trillion|billion|million|thousand|bn|mn|[TBMKtbmk])(?![A-Za-z])`;
+const SYMBOL = String.raw`(?:HK\$|NT\$|[$€£¥])`;
+const SIGN = String.raw`(?:[+−]|(?<![A-Za-z0-9])[-])`;
+const DIGITS = String.raw`(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)`;
+// Keep accounting parentheses, scale and sign together in the same literal.
+const NUMBER = new RegExp([
+  String.raw`\b(?:10-[KQ]|8-K|20-F|6-K)\b`,
+  String.raw`${SYMBOL}\(${DIGITS}\)(?:\s?${SCALE})?`,
+  String.raw`\(${SYMBOL}${DIGITS}(?:\s?${SCALE})?\)`,
+  String.raw`(?:${SIGN}?${SYMBOL}\s*|${SYMBOL}\s*${SIGN}|${SIGN})?${DIGITS}(?:\s?(?:${SCALE}|(?:%|bps|pp|x|×)(?![A-Za-z])))?`,
+].join("|"), "g");
 const INLINE = new Set(["span", "strong", "em", "small", "sub", "sup", "a", "cite", "data", "kbd", "mark", "abbr", "br"]);
-const PROTECTED = new Set(["kbd"]);
+const PROTECTED = new Set(["kbd", "data"]);
 const TEXT_ATTRIBUTES = new Set(["title", "data-content"]);
 const SEGMENT_CHARS = 3500;
 const ORIGINAL_TERMS = new Set("gaap non-gaap rpo eps ebitda fcf arr ttm usd eur gbp cny hkd twd ai api cpu gpu cdn ceo cfo sec fy q".split(" "));
@@ -91,7 +101,7 @@ function legitimateProseNumerals(source: string, target: string): boolean {
     }
     return "";
   });
-  return valid && !/\d/.test(rest);
+  return valid && !/\p{N}/u.test(rest);
 }
 
 /** A model translates text only. It cannot invent markup, remove a figure or alter a protected inline element. */
@@ -99,7 +109,8 @@ export function checkArtifactTranslation(source: string, target: string): string
   const errors: string[] = [];
   if (tokenSet(source) !== tokenSet(target)) errors.push("artifact placeholders changed; copy every {oN}, {cN} and {xN} exactly once");
   if (inlineStructure(source) !== inlineStructure(target) || inlineStructure(target) === null) errors.push("artifact inline structure changed; keep each placeholder in its original parent element");
-  if (!/\d/.test(prose(source)) && /\d/.test(prose(target)) && !legitimateProseNumerals(source, prose(target))) errors.push("artifact numbers must remain protected placeholders; do not add numeric literals");
+  const translatedProse = prose(target).normalize("NFKC");
+  if (!/\d/.test(prose(source)) && /\p{N}/u.test(translatedProse) && !legitimateProseNumerals(source, translatedProse)) errors.push("artifact numbers must remain protected placeholders; do not add numeric literals");
   if (/\{x\d+\}\s*(?:万亿|亿|万)/.test(target) && !/\{x\d+\}\s*(?:万亿|亿|万)/.test(source)) errors.push("artifact amounts are formatted by the renderer; do not append another scale to a protected value");
   if (/<\/?[A-Za-z][^>]*>/.test(target)) errors.push("HTML is not a translation; return text with the original placeholders only");
   return errors;
@@ -137,7 +148,7 @@ function encodeRich(nodes: HtmlNode[], sourceIds: readonly string[]): RichText {
   // Match identities and periods before numbers: fragments of a hash are never amounts.
   const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const identities = sourceIds.filter(Boolean).sort((a, b) => b.length - a.length).map(escape);
-  const immutable = new RegExp([...(identities.length ? identities : []), String.raw`https?:\/\/[^\s<>]+`, String.raw`\b[0-9a-f]{16,}\b`, String.raw`\b\d{10}-\d{2}-\d{6}\b`, String.raw`\b\d{4}-\d{2}-\d{2}\b`, String.raw`(?<![$€£¥\w])(?:3|6|9|12)M(?:\s+20\d{2}\b|(?=\s+(?:capex|revenue|income|cash|earnings|EBITDA|FCF)\b))`].join("|"), "g");
+  const immutable = new RegExp([...(identities.length ? identities : []), String.raw`https?:\/\/[^\s<>]+`, String.raw`\b[0-9a-f]{16,}\b`, String.raw`\b\d{10}-\d{2}-\d{6}\b`, String.raw`\b\d{4}-\d{2}-\d{2}\b`, String.raw`(?<![$€£¥\w])(?:3|6|9|12)M(?:\s+20\d{2}\b|(?=\s+(?:[Cc]ap[Ee]x|[Rr]evenue|[Ii]ncome|[Cc]ash|[Ee]arnings|[Ff]ree [Cc]ash [Ff]low|[Oo]perating [Cc]ash [Ff]low|EBITDA|FCF|OCF)\b))`].join("|"), "g");
   const protectedOrNumber = new RegExp(`(?:${immutable.source})|(?:${NUMBER.source})`, "g");
   const elements = new Map<number, ElementNode>(), literals = new Map<number, Literal>();
   const literal = (value: Literal) => { const id = literals.size; literals.set(id, value); return `{x${id}}`; };
@@ -149,17 +160,17 @@ function encodeRich(nodes: HtmlNode[], sourceIds: readonly string[]): RichText {
         const period = /^(3|6|9|12)M(?:\s+(20\d{2}))?$/.exec(value);
         return literal({ type: "text", value, formatted: period ? `${period[2] ? `${period[2]}年` : ""}前${period[1]}个月` : null });
       }
-      const scaled = /(?:trillion|billion|million|thousand|bn|mn|[BMK])$/i.test(value);
+      const scaled = /(?:trillion|billion|million|thousand|bn|mn|[TBMK])$/i.test(value);
       const hasCurrency = /[$€£]/.test(value);
       const before = text.slice(0, offset), after = text.slice(offset + value.length);
       let formatted: string | null = null;
       if (scaled) {
         const inheritedCurrency = !hasCurrency
-          ? /(HK\$|NT\$|[$€£])\s*[\d,.]+(?:\s*(?:trillion|billion|million|thousand|bn|mn|[BMK]))?\s*(?:[-–—~]|\bto)\s*$/i.exec(before)?.[1]
+          ? /(HK\$|NT\$|[$€£])\s*[\d,.]+(?:\s*(?:trillion|billion|million|thousand|bn|mn|[TBMK]))?\s*(?:[-–—~]|\bto)\s*$/i.exec(before)?.[1]
           : undefined;
         formatted = localizeFinancialLabel(inheritedCurrency ? `${inheritedCurrency}${value}` : value);
       } else {
-        const rightRange = /^\s*(?:[-–—~]|to\b)\s*(HK\$|NT\$|[$€£])?\d[\d,]*(?:\.\d+)?\s*(trillion|billion|million|thousand|bn|mn|[BMK])(?![A-Za-z])/i.exec(after);
+        const rightRange = /^\s*(?:[-–—~]|to\b)\s*(HK\$|NT\$|[$€£])?\d[\d,]*(?:\.\d+)?\s*(trillion|billion|million|thousand|bn|mn|[TBMK])(?![A-Za-z])/i.exec(after);
         const yearToken = /^(?:19|20)\d{2}$/.test(value);
         const identifierPrefix = /\b(?:FY|Q\d|Item|Rule|Note|Form|Section|Part|Series)\s*$/i.test(before);
         if (rightRange && (hasCurrency || (!rightRange[1] && !yearToken && !identifierPrefix))) {
@@ -178,7 +189,57 @@ function encodeRich(nodes: HtmlNode[], sourceIds: readonly string[]): RichText {
   return { text: encode(nodes), elements, literals };
 }
 
+/** A number is one atomic placeholder. The translator never writes inside a data element. */
+function localizedNode(original: HtmlNode): HtmlNode {
+  const node = structuredClone(original);
+  if (node.type !== "element" || node.tag !== "data") return node;
+  const attrs = Object.fromEntries(node.attrs);
+  const shown = nodeText(node.children).trim();
+  const formatted = attrs["data-unit"] && attrs.value !== undefined
+    ? localizeBoundFigure(attrs.value, attrs["data-unit"], shown)
+    : localizeFinancialLabel(shown);
+  if (formatted !== null) node.children = [{ type: "text", text: formatted }];
+  return node;
+}
+
+function checkBoundFigures(rich: RichText, text: string) {
+  const order = (s: string) => tokens(s).filter(token => {
+    if (token[1] !== "x") return false;
+    const literal = rich.literals.get(Number(token.slice(2, -1)));
+    return literal?.type === "node" && literal.value.type === "element" && literal.value.tag === "data";
+  });
+  const figures = order(rich.text);
+  if (!figures.length) return;
+  if (figures.join(" ") !== order(text).join(" ")) throw new Error("Keep data figures in their original order");
+  const visible = (s: string) => s.normalize("NFKC").replace(/\{[oc]\d+\}/g, "");
+  const source = visible(rich.text), target = visible(text);
+  const invented = /[零〇一二三四五六七八九十百千两壹贰叁肆伍陆柒捌玖拾佰仟]+(?:万亿|万|亿|兆)?(?:美元|人民币|欧元|港元|英镑|股|个基点|个百分点|%)/u;
+  if (invented.test(target) && !invented.test(source)) throw new Error("Do not add amounts outside protected figures");
+  for (const token of figures) {
+    const context = (s: string) => {
+      const at = s.indexOf(token);
+      const before = s.slice(0, at).trimEnd();
+      const after = s.slice(at + token.length).trimStart();
+      const prefix = /[+−$€£¥￥负正]$|(?:USD|EUR|GBP|人民币|美元|负数|百分之)\s*$/i.exec(before)?.[0]
+        ?? (before.endsWith("-") && !/\}\s*-$/.test(before) ? "-" : "");
+      const suffix = /^(?:[%‰$€£¥￥×]|万|亿|百万|千元|美元|欧元|英镑|人民币|元|倍|个?百分点|个?基点|[KMBT]\b|(?:bps|pp|USD|EUR|GBP|dollars?|million|billion|thousand|trillion)\b)/i.exec(after)?.[0] ?? "";
+      const accounting = before.endsWith("(") && after.startsWith(")");
+      return { prefix, suffix, accounting };
+    };
+    const old = context(source), next = context(target);
+    const legacy = rich.literals.get(Number(token.slice(2, -1)));
+    const looseUnit = legacy?.type === "node" && legacy.value.type === "element" && !legacy.value.attrs.some(([key]) => key === "data-unit");
+    const translatedUnit = looseUnit && ((next.suffix === "个百分点" && /(?:pp|points?)\b/i.test(source))
+      || (next.suffix === "个基点" && /bps\b/i.test(source)));
+    if ((next.prefix && old.prefix !== next.prefix) || (next.suffix && old.suffix !== next.suffix && !translatedUnit)
+      || (next.accounting && !old.accounting && !looseUnit)) {
+      throw new Error(`Do not add signs, currencies, units or scales to ${token}`);
+    }
+  }
+}
+
 function decodeRich(rich: RichText, text: string, localized: boolean): HtmlNode[] {
+  if (localized) checkBoundFigures(rich, text);
   const roots: HtmlNode[] = [];
   const stack: Array<{ id: number; node: ElementNode }> = [];
   const originalParents = new Map<number, number | null>();
@@ -200,7 +261,7 @@ function decodeRich(rich: RichText, text: string, localized: boolean): HtmlNode[
       if (!value) throw new Error(`Unknown artifact literal ${token}`);
       if (literalParents.get(id) !== (stack.at(-1)?.id ?? null)) throw new Error(`Artifact figure or literal moved outside its inline element at ${token}`);
       if (value.type === "text") append({ type: "text", text: localized ? value.formatted ?? value.value : value.value });
-      else append(structuredClone(value.value));
+      else append(localized ? localizedNode(value.value) : structuredClone(value.value));
     } else if (token[1] === "o") {
       const original = rich.elements.get(id);
       if (!original || originalParents.get(id) !== (stack.at(-1)?.id ?? null)) throw new Error(`Artifact inline structure changed at ${token}`);
@@ -229,7 +290,7 @@ function build(sourceDoc: ArtifactDocument, translations?: ReadonlyMap<string, s
       for (const token of tokens(text)) {
         if (token[1] !== "x") continue;
         const literal = rich.literals.get(Number(token.slice(2, -1)))!;
-        values[token] = literal.type === "text" ? literal.value : nodeText([literal.value]);
+        values[token] = literal.type === "text" ? literal.value : nodeText([literal.value]).trim();
       }
       units.push({ id: unitId, text, context, values });
       if (!translations) return part;

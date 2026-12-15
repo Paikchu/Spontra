@@ -81,6 +81,8 @@ export type PeriodicState = {
   tablesRead: string[];
   charted?: string[];
   chartRefs?: Record<string, string[]>;
+  numericVersion?: "bound-metric.v1";
+  chartPointRefs?: Record<string, Record<string, string[]>>;
   semanticAuditReceipt?: { digest: string | null; key: string | null; verdict: "pass" | "fail" | "unavailable"; complete: boolean };
 };
 

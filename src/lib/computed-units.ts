@@ -56,6 +56,8 @@ export function arithmeticUnit(unit: string): { dimension: Dimension; scale: num
   if (["ratio", "pure", "number", "decimal", "fraction", "ratedecimal", "x", "multiple", "multiples", "turns", "turn"].includes(name)) dimension = {};
   else if (["percent", "%", "ratepercent", "percentagepoints"].includes(name)) { dimension = {}; factor = 0.01; }
   else if (["bp", "bps", "basispoint", "basispoints"].includes(name)) { dimension = {}; factor = 0.0001; }
+  else if (["weeks", "week"].includes(name)) dimension = { weeks: 1 };
+  else if (["gw", "entity", "segment"].includes(name)) dimension = { [name === "gw" ? "GW" : name]: 1 };
   else if (["days", "day", "years", "year"].includes(name)) dimension = { [name.startsWith("day") ? "days" : "years"]: 1 };
   else {
     const shares = /^shares?(k|thousands?|m|mm|mn|millions?|b|bn|billions?)?$/.exec(name);

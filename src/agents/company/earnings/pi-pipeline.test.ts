@@ -751,3 +751,30 @@ test("bound passages use signed magnitudes from exact text and ambiguous points 
   assert.throws(()=>bindChart(chart,sources,{}),/distinct dates/);
   assert.throws(()=>bindText("Revenue was {{constructor}}",sources,{},"title"),/numeric fact/);
 });
+
+test("host-bound display rejects counterfeit signs, series mixing and hand-scaled rates",async()=>{
+  const {bindBlock,bindChart,bindText,indexProseAmounts}=await import("./bound-figures.ts");
+  const sources=setupCtx().sourceProvenance;
+  for(const label of ["-{{f_rev}}","{{f_rev}} billion","{{f_rev}}×","＋{{f_rev}}"]) {
+    assert.throws(()=>bindText(label,sources,{},"meta"));
+  }
+  assert.throws(()=>bindBlock("<p>Loss <span>−</span>{{f_rev}}</p>",sources,{},"summary"));
+  const rows=indexProseAmounts(sources,[["b_mdna","10%-20% amid ( $9 million ) over a 14-week quarter vs a 13-week one."]]);
+  assert.deepEqual(rows.map(r=>JSON.parse(r).valueBase),[0.1,0.2,14,13]);
+  const chart = {id:"test",title:"Income",span:"quarter",mark:"bar",series:[{id:"income",label:"Income",unit:"USD",points:[{ref:"f_opinc"},{ref:"f_prior"}]}]};
+  assert.throws(()=>bindChart(chart,sources,{}),/one consistent/);
+  chart.series[0]!.unit="points";
+  assert.throws(()=>bindChart(chart,sources,{}),/percent/);
+});
+
+test("percentage presentation follows issuer scale while guidance can be normalized by different fiscal weeks",async()=>{
+  const {indexProseAmounts,bindText}=await import("./bound-figures.ts");
+  const {computeMetrics}=await import("./numeric-engine.ts");
+  const sources=setupCtx().sourceProvenance;
+  sources.tax={origin:"source",ref:"tax",unit:"ratio",valueBase:0.174,shown:"17.4",label:"Effective Income Tax Rate",url:"https://example.test"};
+  const rows=indexProseAmounts(sources,[["b_mdna","A 13-week quarter, then a 14-week quarter. The new outlook is $1.4 billion."]]);
+  const [priorWeeks,nextWeeks,guidance]=rows.map(s=>JSON.parse(s).ref);
+  const computed=computeMetrics([{id:"weekly",op:"formula",label:"Weekly revenue outlook",periodMode:"bridge",refs:[guidance,nextWeeks,"f_rev",priorWeeks],expression:"(next / nextWeeks) / (current / currentWeeks) - 1",unit:"percent"}],sources);
+  assert.equal(bindText("Tax rate {{tax}}, weekly growth {{weekly}}",sources,computed,"summary"),"Tax rate 17.4%, weekly growth 8.33%");
+  assert.throws(()=>bindText("Growth was five percent",sources,computed,"summary"),/literal/);
+});

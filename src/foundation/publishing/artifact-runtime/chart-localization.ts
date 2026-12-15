@@ -1,6 +1,7 @@
 import type { ArtifactChart, ArtifactDiagram } from "../artifact-contract.ts";
 import type { CompiledAxis, CompiledChart, CompiledSeries } from "../lens-frame-contract.ts";
-import { compactMoney, compactNumber, currencyName } from "../../../lib/locale.ts";
+import { currencyName } from "../../../lib/locale.ts";
+import { arithmeticUnit } from "../../../lib/computed-units.ts";
 import { chartHeight } from "../lens/compile.ts";
 import { formatFigure, periodLabel, tickLabel } from "../lens/format.ts";
 import { renderChartSvg } from "../lens/render.ts";
@@ -13,9 +14,49 @@ const english = (text: string) => /[A-Za-z]{2}/.test(text);
 const decode = (text: string) => nodeText(parseHtml(text).nodes);
 const escape = (text: string) => text.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]!);
 
+const amountFormat = new Intl.NumberFormat("zh-CN", { useGrouping: false, maximumFractionDigits: 4 });
+const rateFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
+const smallFormat = new Intl.NumberFormat("zh-CN", { maximumSignificantDigits: 3 });
+function chineseAmount(value: number) {
+  if (!Number.isFinite(value)) throw new Error("Non-finite amount in report translation");
+  const abs = Math.abs(value);
+  const [scale, suffix] = abs >= 1e12 ? [1e12, "万亿"] : abs >= 1e8 ? [1e8, "亿"] : abs >= 1e4 ? [1e4, "万"] : [1, ""];
+  return (value < 0 ? "−" : "") + (abs < 0.01 ? smallFormat : amountFormat).format(abs / scale) + suffix;
+}
+
+/** The bound value is expressed in its declared unit, e.g. 1200 USDm or 25 percent. */
+export function localizeBoundFigure(raw: string, unit: string, shown: string): string {
+  let kind: ReturnType<typeof arithmeticUnit>;
+  try { kind = arithmeticUnit(unit); }
+  catch { return shown; } // An older producer may have emitted a proprietary unit.
+  const value = Number(raw);
+  if (!raw.trim() || !Number.isFinite(value)) throw new Error("Missing or non-finite figure in report translation");
+  const signed = (value < 0 ? "−" : shown.trimStart().startsWith("+") ? "+" : "");
+  const abs = Math.abs(value);
+  const display = signed + (abs < 0.01 ? smallFormat : rateFormat).format(abs);
+  const name = unit.toLowerCase().replace(/[\s_()]/g, "");
+  if (kind.baseUnit === "ratio") {
+    if (name === "percentagepoints") return display + "个百分点";
+    if (kind.scale === 0.01) return display + "%";
+    if (kind.scale === 0.0001) return display + "个基点";
+    if (/^(?:ratio|multiple|multiples|turn|turns|x)$/.test(name)) return display + "倍";
+    return signed + chineseAmount(abs);
+  }
+  if (kind.baseUnit === "GW") return display + "吉瓦";
+  if (kind.baseUnit === "entity") return display + "家";
+  if (kind.baseUnit === "segment") return display + "个分部";
+  if (kind.baseUnit === "weeks") return display + "周";
+  if (kind.baseUnit === "days") return display + "天";
+  if (kind.baseUnit === "years") return display + "年";
+  const amount = signed + chineseAmount(abs * kind.scale);
+  if (kind.baseUnit === "shares") return amount + "股";
+  const currency = kind.baseUnit.split("/")[0]!;
+  return amount + currencyName(currency, "zh-CN") + (kind.baseUnit.endsWith("/shares") ? "/股" : "");
+}
+
 /** Numeric labels in older SVGs have no frozen chart object. Only unambiguous display forms are reformatted. */
 export function localizeFinancialLabel(source: string): string | null {
-  const text = source.trim();
+  const text = source.trim().replace(/^(HK\$|NT\$|[$€£])([+−-])/, "$2$1");
   // Filing periods are durations, never monetary M (million) suffixes.
   const period = /^(3|6|9|12)M\s+(20\d{2})$/.exec(text);
   if (period) return `${period[2]}年前${period[1]}个月`;
@@ -32,15 +73,15 @@ export function localizeFinancialLabel(source: string): string | null {
       const decimals = Math.min(20, money[3]!.split(".")[1]?.length ?? 0);
       return (money[1] === "+" ? "+" : value < 0 ? "−" : "") + Math.abs(value).toLocaleString("zh-CN", { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) + currencyName(currency, "zh-CN");
     }
-    return (money[1] === "+" ? "+" : "") + compactMoney(value, currency, "zh-CN");
+    return (money[1] === "+" ? "+" : "") + chineseAmount(value) + currencyName(currency, "zh-CN");
   }
   const code = /^([+−-]?)([\d,]+(?:\.\d+)?)([KMBT])? ([A-Z]{3})$/.exec(text);
-  if (code) {
+  if (code && currencyName(code[4]!, "zh-CN") !== code[4]) {
     const value = Number(code[2]!.replace(/,/g, "")) * (scale[code[3] ?? ""] ?? 1) * (code[1] === "−" || code[1] === "-" ? -1 : 1);
-    return (code[1] === "+" ? "+" : "") + compactMoney(value, code[4]!, "zh-CN");
+    return (code[1] === "+" ? "+" : "") + chineseAmount(value) + currencyName(code[4]!, "zh-CN");
   }
   const quantity = /^([+−-]?)([\d,]+(?:\.\d+)?)\s*(trillion|billion|million|thousand|bn|mn|[KMBT])$/i.exec(text);
-  if (quantity) return (quantity[1] === "-" ? "−" : quantity[1]) + compactNumber(Number(quantity[2]!.replace(/,/g, "")) * scale[quantity[3]!.toUpperCase()]!, "zh-CN");
+  if (quantity) return (quantity[1] === "-" ? "−" : quantity[1]) + chineseAmount(Number(quantity[2]!.replace(/,/g, "")) * scale[quantity[3]!.toUpperCase()]!);
   if (/^[+−-]?[\d,.]+\s+(?:pp|pts?|percentage points?)$/i.test(text)) return text.replace(/\s+(?:pp|pts?|percentage points?)$/i, "个百分点");
   if (/^[+−-]?[\d,.]+\s+bps$/i.test(text)) return text.replace(/\s+bps$/i, "个基点");
   if (/^[+−-]?[\d,.]+[×x]$/.test(text)) return text.replace(/[×x]$/, "倍");
