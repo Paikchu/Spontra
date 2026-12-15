@@ -1,4 +1,4 @@
-import { indexRevenueScopes, reportedCashFlowIssues } from "./numeric-claims.ts";
+import { auditEvidence, requireAuditSource, indexRevenueScopes, reportedCashFlowIssues } from "./numeric-claims.ts";
 import { indexReconciliationRows } from "./reconciliation-rows.ts";
 import { z } from "zod";
 import { bindBlock, bindChart, bindText, changeOverview, formatAmount, indexProseAmounts, usesBoundFigures } from "./bound-figures.ts";
@@ -551,6 +551,7 @@ export type FilingVerifyContext = {
   sourceProvenance: Record<string, DataProvenanceSourceEntry>;
   validSourceSet: ReadonlySet<string>;
   exhibits?: ReadonlyMap<string, ExhibitEvidence>;
+  auditorWithdrawals?: ReadonlySet<string>;
 };
 
 export type VerifiedFilingDeliverables = {
@@ -664,6 +665,7 @@ export async function verifyFilingDeliverables(
           const list = computations && Object.hasOwn(boundMetrics, ref) ? computations : sources;
           if (!list.includes(ref)) list.push(ref);
         }
+        requireAuditSource(value,ctx.auditorWithdrawals ?? new Set(),sources);
         return bindText(value, sourceProvenance, boundMetrics, "meta.json");
       };
       if (metaParsed.title) metaParsed.title = prose(metaParsed.title);
@@ -884,6 +886,10 @@ export async function verifyFilingDeliverables(
     }
     const parsedNodes = parseHtml(checked.html).nodes;
     totalAnchorLinks += countAnchorNodes(parsedNodes);
+    if (bound) {
+      try { requireAuditSource(checked.text,ctx.auditorWithdrawals ?? new Set(),[...checked.sources]); }
+      catch(e) { checkErrors.push(id + ": " + (e instanceof Error ? e.message : String(e))); }
+    }
     if (mixedGrowthComparison(checked.text)) {
       checkErrors.push("Block "+id+" compares sequential growth against annual growth. Use matching time periods for both sides.");
     }
@@ -1107,6 +1113,7 @@ export function buildFilingWorkspaceFiles(deps: {
   sourceProvenance: Record<string, DataProvenanceSourceEntry>;
   validSourceRefs: string[];
   contractMarkdown: string;
+  auditorWithdrawals: Set<string>;
   slicePaths: Map<string, string>;
 } {
   const { spec, profile, snapshot } = deps;
@@ -1185,6 +1192,7 @@ export function buildFilingWorkspaceFiles(deps: {
 
   const requiredBlocks = profile.id === "periodic" ? PERIODIC_BLOCKS : ["summary"];
   const bound = usesBoundFigures(spec);
+  let auditorWithdrawals=new Set<string>();
   if (bound) {
     for (const material of [snapshot, ...priors]) {
       for (const fact of material.facts) {
@@ -1196,6 +1204,7 @@ export function buildFilingWorkspaceFiles(deps: {
       .filter(b => b.kind === "paragraph")
       .map(b => [b.id,b.readingText ?? b.text ?? ""] as [string,string]));
     for (const ext of deps.externalSources ?? []) if (ext.text) passages.push([ext.sourceId,ext.text]);
+    auditorWithdrawals=auditEvidence(passages);
     const amounts = indexProseAmounts(sourceProvenance, passages);
     const scopes:string[]=[];
     for (const material of [snapshot,...priors]) {
@@ -1227,7 +1236,7 @@ export function buildFilingWorkspaceFiles(deps: {
   });
 
   files.push({ path: "/workspace/CONTRACT.md", content: contractMarkdown, readOnly: true });
-  return { files, sourceProvenance, validSourceRefs: [...validSourceSet], contractMarkdown, slicePaths };
+  return { files, sourceProvenance, validSourceRefs: [...validSourceSet], contractMarkdown, auditorWithdrawals, slicePaths };
 }
 
 /**
@@ -1309,6 +1318,7 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv): Promis
     profile,
     materialRef: snapshot.ref,
     priorRefs: priorSnapshots.map((s) => s.ref),
+    auditorWithdrawals: built.auditorWithdrawals,
     sourceProvenance: built.sourceProvenance,
     validSourceSet: new Set(built.validSourceRefs),
   };

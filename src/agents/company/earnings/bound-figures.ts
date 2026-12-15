@@ -232,12 +232,19 @@ function checkProse(text: string, field: string) {
     throw Error(field + ": replace literal figures with {{ref}} or omit unsupported precision: " + text.slice(0, 175));
 }
 
+function normalizeDurations(text: string, sources: Sources, computed: Computations) {
+  return text.replace(/(\{\{([a-zA-Z0-9_.:-]+)\}\})[ \t]+(weeks?|days?|years?)\b/gi, (full, token, ref, word) => {
+    const unit = figure(ref, sources, computed).unit;
+    return arithmeticUnit(unit).baseUnit === word.toLowerCase().replace(/s$/, "")+"s" ? token : full;
+  });
+}
+
 export function bindText(text: string, sources: Sources, computed: Computations, field: string) {
   const issues = numericClaimIssues(text, sources, computed);
   if (issues.length) throw Error(field + ": " + issues.join(" "));
   rejectReformatting(text, field);
   checkProse(text, field);
-  return text.replace(token, (_, ref: string) => {
+  return normalizeDurations(text,sources,computed).replace(token, (_, ref: string) => {
     const f = figure(ref, sources, computed);
     return formatAmount(f.value, f.unit);
   });
@@ -276,6 +283,7 @@ export function bindBlock(html: string, sources: Sources, computed: Computations
         }
         return [{ ...node, children: walk(node.children) }];
       }
+      node.text = normalizeDurations(node.text,sources,computed);
       checkProse(node.text, field);
       const out: HtmlNode[] = [];
       let start = 0;

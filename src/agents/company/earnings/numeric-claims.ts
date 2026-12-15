@@ -122,3 +122,29 @@ export function reportedCashFlowIssues(sources: Record<string, Source>, computed
   }
   return issues;
 }
+
+// An issuer's warning not to rely on an auditor's prior report does not
+// establish that the auditor itself withdrew its opinion.
+const auditor = /\b(?:audit(?:or|ing)?(?:'s|’s)?|independent (?:registered )?(?:public )?accounting firm)\b/i;
+const withdrawn = /\b(?:withdrawn|withdrawal|withdrew|withdraws?)\b/i;
+const opinion = /\b(?:opinion|audit report|report on internal control)\b/i;
+
+export function auditEvidence(passages: Iterable<[string, string]>) {
+  const supported = new Set<string>();
+  for (const [ref,text] of passages) {
+    for (const sentence of text.split(/(?<=[.!?])\s+/)) {
+      if (auditor.test(sentence) && opinion.test(sentence) && withdrawn.test(sentence)
+          && !/\b(?:not|never|could|may|might|should|if|whether)\b/i.test(sentence)) supported.add(ref);
+    }
+  }
+  return supported;
+}
+
+export function requireAuditSource(text: string, supported: ReadonlySet<string>, cited: readonly string[]) {
+  const claims = text.split(/(?<=[.!?])\s+|\n/).some(sentence =>
+    auditor.test(sentence) && opinion.test(sentence) && withdrawn.test(sentence) &&
+    !/\b(?:no|not|never|could|may|might|whether)\s+(?:have\s+|be\s+|an?\s+)?withdraw/i.test(sentence));
+  if (claims && !cited.some(ref=>supported.has(ref))) {
+    throw Error("Auditor withdrawal requires an explicit cited original passage. Distinguish an issuer's non-reliance disclosure and preserve the speaker, scope and period.");
+  }
+}

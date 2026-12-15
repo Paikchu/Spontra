@@ -813,3 +813,16 @@ test("reported cash reconciliations and directional changes override unsupported
   net.a.value=-50;
   assert.deepEqual(numericClaimIssues(statement,sources,net),[]);
 });
+
+test("issuer non-reliance cannot substitute for evidence of auditor withdrawal, and duration units appear once",async()=>{
+  const {auditEvidence, requireAuditSource}=await import("./numeric-claims.ts");
+  const {bindBlock,bindText}=await import("./bound-figures.ts");
+  const refs=auditEvidence([["a","The report on internal control should no longer be relied upon."],["b","The independent auditor withdrew its opinion on internal control."]]);
+  assert.throws(()=>requireAuditSource("A withdrawn auditor opinion",refs,["a"]),/explicit/);
+  assert.doesNotThrow(()=>requireAuditSource("The auditor withdrew its opinion",refs,["b"]));
+  assert.doesNotThrow(()=>requireAuditSource("The issuer said the opinion should no longer be relied upon.",refs,[]));
+  const sources=setupCtx().sourceProvenance;
+  sources.weekCount={origin:"source",ref:"weekCount",label:"Quarter length",valueBase:14,unit:"weeks",url:"https://example.test"};
+  assert.equal(bindText("A quarter of {{weekCount}} weeks",sources,{},"summary"), "A quarter of 14 weeks");
+  assert.match(bindBlock("<p>A quarter of {{weekCount}} weeks.</p>",sources,{},"summary"),/14 weeks<\/data>\.<\/p>/);
+});

@@ -63,3 +63,57 @@ test("missing, inconsistent, duplicated or cross-document headers and unsigned d
     assert.deepEqual(sources, {});
   }
 });
+
+const fiscal = `R2 [C:P] Fiscal 2028
+R3 [C:D] Q1   [F:G] Q2   [I:J] Q3   [L:M] Q4   [O:P] TOTAL
+R5 [A] GAAP Operating Cash Flow   [C] $   [D] 140   [F] $   [G] 80   [O] $   [P] 220
+R7 [A] Capital Expenditures   [D] (50   [E] )   [G] (210   [H] )   [P] (260   [Q] )
+R9 [A] Free Cash Flow   [C] $   [D] 90   [F] $   [G] (130   [H] )   [O] $   [P] (40   [Q] )`;
+function release(body = fiscal) {
+  const snapshot = example("($ in millions)", body);
+  const heading = { ...snapshot.blocks[0]!, kind: "paragraph" as const };
+  snapshot.blocks = [
+    { ...heading, id: "cash" },
+    { ...heading, id: "title", readingText: "FREE CASH FLOW (1)" },
+    heading,
+    snapshot.blocks[1]!,
+  ];
+  snapshot.blocks[0]!.kind = "table";
+  const base = { passageId: "cash", col: 0, periodEnd: "2027-11-30", periodMonths: 6, unit: "USD" };
+  snapshot.facts = [
+    { ...base, label: "Net cash provided by operating activities", value: 220e6 },
+    { ...base, label: "Capital expenditures", value: -260e6 },
+  ] as MaterialSnapshot["facts"];
+  return snapshot;
+}
+
+test("fiscal headings index only reported quarters and match two YTD statement facts for a dated quarter", () => {
+  const sources: Record<string, DataProvenanceSourceEntry> = {};
+  assert.equal(indexReconciliationRows(release(), sources).length, 6);
+  assert.equal(sources.r_body_5_G.valueBase, 80e6);
+  assert.equal(sources.r_body_7_G.valueBase, -210e6);
+  assert.equal(sources.r_body_9_G.valueBase, -130e6);
+  assert.equal(sources.r_body_9_G.shown, "(130)");
+  assert.equal(sources.r_body_9_G.period, "3 months to 2027-11-30");
+  assert.equal(sources.r_body_9_D.period, "FY2028 Q1");
+  assert.ok(!sources.r_body_9_P);
+  const ambiguous = release();
+  ambiguous.facts[1]!.col = 1;
+  const out: Record<string, DataProvenanceSourceEntry> = {};
+  indexReconciliationRows(ambiguous, out);
+  assert.equal(out.r_body_9_G.period, "FY2028 Q2");
+});
+
+test("fiscal reconciliation requires complete headings, adjacent USD scale, matched signs, totals and columns", () => {
+  const missing = release();
+  missing.blocks[2]!.readingText = "(in millions)";
+  for (const s of [
+    missing,
+    release(fiscal.replace("Q3", "Q2")),
+    release(fiscal.replace("[H] )", "[I] )")),
+    release(fiscal.replace("(130", "(131")),
+    release(fiscal.replace("220", "221").replace("(40", "(39")),
+  ]) {
+    assert.deepEqual(indexReconciliationRows(s, {}), []);
+  }
+});
