@@ -12,24 +12,30 @@ const inventorySchema = z.object({ source, facts: z.array(z.object({
 })) });
 const CONCEPTS = { operating: ["OperatingLeaseLiability", "OperatingLeaseLiabilityCurrent", "OperatingLeaseLiabilityNoncurrent"], finance: ["FinanceLeaseLiability", "FinanceLeaseLiabilityCurrent", "FinanceLeaseLiabilityNoncurrent"] } as const;
 const local = (name: string) => name.split(":").at(-1)!;
-export type FilingLeaseFacts = { facts: ValuationFact[]; unresolved: string[] };
+export type FiledFlows = {
+  source: z.infer<typeof source>;
+  rows: { concept: string; start: string; end: string; value: number; id: string }[];
+};
+type FilingFacts = { facts: ValuationFact[]; unresolved: string[]; flows?: FiledFlows };
+type Request = { ticker: string; periodEnd: string; currency: string; researchAsOf: string; preferredAccession?: string; flowAccession?: string };
 
 /** A date-only filing date does not prove intraday availability; an already archived copy does. */
-function availableAt(filedAt: string, researchAsOf: string, archivedAt?: string): boolean {
+export function availableAt(filedAt: string, researchAsOf: string, archivedAt?: string): boolean {
   const day = filedAt.slice(0, 10), cutoffDay = researchAsOf.slice(0, 10);
   return day < cutoffDay || (day === cutoffDay && (filedAt.includes("T") ? Date.parse(filedAt) <= Date.parse(researchAsOf) : !!archivedAt && Date.parse(archivedAt) <= Date.parse(researchAsOf)));
 }
 
-/** Consolidated instant facts from one filing, never an annual payment schedule or a mixture of filing versions. */
-function filingLeaseFacts(value: unknown, query: { ticker: string; periodEnd: string; currency: string; researchAsOf: string; archivedAt?: string }): FilingLeaseFacts {
+/** One filing at a time. Only instant facts can enter the lease calculation. */
+function filingFacts(value: unknown, query: Request & { archivedAt: string }): FilingFacts {
   const parsed = inventorySchema.safeParse(value);
   if (!parsed.success) return { facts: [], unresolved: [] };
   const inventory = parsed.data, src = inventory.source;
   const cik = edgarArchiveCik(src.documentUrl);
   if (src.ticker !== query.ticker || cik == null || !availableAt(src.filedAt, query.researchAsOf, query.archivedAt)) return { facts: [], unresolved: [] };
-  const rows = inventory.facts.filter(f => f.kind === "numeric" && f.status === "parsed" && /^https?:\/\/(?:www\.)?fasb\.org\/us-gaap\//.test(f.concept.namespaceUri ?? "") && f.numericValue != null && f.context?.period.kind === "instant" && f.context.period.end === query.periodEnd && !f.context.dimensions.length
+  const consolidated = inventory.facts.filter(f => f.kind === "numeric" && f.status === "parsed" && /^https?:\/\/(?:www\.)?fasb\.org\/us-gaap\//.test(f.concept.namespaceUri ?? "") && f.numericValue != null && f.context && !f.context.dimensions.length
     && Number(f.context.entity?.identifier) === cik && f.unit?.denominator.length === 0 && f.unit.numerator.length === 1 && local(f.unit.numerator[0]!.name) === query.currency && f.unit.numerator[0]!.namespaceUri === "http://www.xbrl.org/2003/iso4217"
     && f.source.accessionNumber === src.accessionNumber && f.source.ticker === query.ticker && f.source.documentUrl === src.documentUrl && availableAt(f.source.filedAt, query.researchAsOf, query.archivedAt));
+  const rows = consolidated.filter(f => f.context?.period.kind === "instant" && f.context.period.end === query.periodEnd);
   const facts: ValuationFact[] = [], unresolved: string[] = [];
   for (const kind of ["operating", "finance"] as const) {
     const names = CONCEPTS[kind];
@@ -47,11 +53,21 @@ function filingLeaseFacts(value: unknown, query: { ticker: string; periodEnd: st
   }
   const op = facts.find(f => f.id === "operating_leases"), finance = facts.find(f => f.id === "finance_leases");
   if (op && finance) facts.push({ ...op, id: "leases", label: "Total operating and finance lease liabilities", value: op.value + finance.value, basis: "derived", formula: "operating_leases + finance_leases", sourceRefs: [...new Set([...op.sourceRefs, ...finance.sourceRefs])] });
+  // Reuse the same checked issuer, unit and filing identity for a recent IPO's comparative columns.
+  if (query.flowAccession === src.accessionNumber && src.form === "10-Q" && src.reportDate === query.periodEnd
+    && Date.parse(query.archivedAt) <= Date.parse(query.researchAsOf)) {
+    const duration = consolidated.flatMap(f => {
+      const p = f.context?.period;
+      if (p?.kind !== "duration" || !p.start || !p.end || !f.numericValue?.trim() || !Number.isSafeInteger(Number(f.numericValue))) return [];
+      return [{ concept: local(f.concept.name), start:p.start, end:p.end, value:Number(f.numericValue), id:f.id }];
+    });
+    return { facts, unresolved, flows: { source: src, rows: duration } };
+  }
   return { facts, unresolved };
 }
 
 /** Read the filing inventory already archived in R2; no SEC fetch and no writes or model calls. */
-export async function readFilingLeaseFacts(env: DisclosureArchiveEnv, query: { ticker: string; periodEnd: string; currency: string; researchAsOf: string; preferredAccession?: string }): Promise<FilingLeaseFacts> {
+export async function readFilingFacts(env: DisclosureArchiveEnv, query: Request): Promise<FilingFacts> {
   const audits = (await readStoredAudits(env.DB, query.ticker, query.periodEnd)).filter(a => /^(10-[QK]|20-F|40-F)(\/A)?$/.test(a.source.form) && a.periodEnds.includes(query.periodEnd) && availableAt(a.source.filedAt, query.researchAsOf, a.archivedAt));
   audits.sort((a, b) => Number(b.source.accessionNumber === query.preferredAccession) - Number(a.source.accessionNumber === query.preferredAccession) || b.source.filedAt.localeCompare(a.source.filedAt));
   for (const audit of audits.slice(0, 4)) {
@@ -59,8 +75,8 @@ export async function readFilingLeaseFacts(env: DisclosureArchiveEnv, query: { t
     if (!object) continue;
     let inventory: unknown;
     try { inventory = JSON.parse(await object.text()); } catch { continue; }
-    const result = filingLeaseFacts(inventory, { ...query, archivedAt: audit.archivedAt });
-    if (result.facts.length || result.unresolved.length) return result;
+    const result = filingFacts(inventory, { ...query, archivedAt: audit.archivedAt });
+    if (result.facts.length || result.unresolved.length || result.flows) return result;
   }
   return { facts: [], unresolved: [] };
 }
