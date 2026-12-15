@@ -39,7 +39,7 @@ import { CompanyUsage } from './company-usage';
 import { CompanyReports } from './company-reports';
 import './business-map-companies.css';
 
-const logos = import.meta.glob<string>('./logos/*.png',{eager:true,import:'default'});
+import { bundledCompanyLogo } from "@/web/shared/company-logo-assets";
 const stages: Record<string,string> = {identify:'识别公司',waiting_issuer:'等待同公司任务',collect:'采集及核验最新财报',history:'补充季度历史',audit:'检查披露完整性',complete:'任务结束'};
 /** The financial map's preparation in order (financial-maintenance-runner.ts); waiting for the issuer comes before all of it. */
 const TASK_PHASES = ['identify','collect','history','audit'] as const;
@@ -290,7 +290,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
         {visible.map(({row,company,layers,jobs})=>{
           const t=row.ticker;
           const name=company?.name||row.name;
-          const logo=logos['./logos/'+t+'.png'];
+          const logo=bundledCompanyLogo(t);
           const preparing=!!company?.task&&active.has(company.task.status);
           const prepare=<Button variant="outline" size="sm" disabled={!!busy||preparing} onClick={()=>void mutate(t)}>{preparing?'准备中':'重新准备财务数据'}</Button>;
           const open=<Button variant="ghost" size="sm" onClick={()=>onOpenCompany?.(t)}>查看公司详情</Button>;

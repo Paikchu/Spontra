@@ -1,35 +1,29 @@
-import { useEffect, useState } from "react";
-import { cachedCompanyLogo, loadCompanyLogo } from "@/web/shared/company-logo-cache";
+import { useState } from "react";
+import { bundledCompanyLogo } from "@/web/shared/company-logo-assets";
 
 export function CompanyLogo({ symbol }: { symbol: string }) {
-  const [image, setImage] = useState<{ symbol: string; src: string } | null>(null);
-  const src = image?.symbol === symbol ? image.src : cachedCompanyLogo(symbol);
-  useEffect(() => {
-    let active = true;
-    void loadCompanyLogo(symbol).then((src) => {
-      if (active) setImage({ symbol, src });
-    }).catch(() => { /* Keep the ticker fallback when the image is unavailable. */ });
-    return () => { active = false; };
-  }, [symbol]);
+  const [loaded, setLoaded] = useState<string | null>(null);
+  const bundled = bundledCompanyLogo(symbol);
+  // A native image works under Admin's img-src without allowing third-party fetch or blob URLs.
+  const src = bundled ?? `https://images.financialmodelingprep.com/symbol/${encodeURIComponent(symbol.toUpperCase())}.png`;
   const fallback = symbol.replace(/[^A-Z0-9]/gi, "").slice(0, 2).toUpperCase() || "·";
 
   return (
-    <span className="company-logo" aria-hidden="true" data-failed={!src || undefined}>
+    <span className="company-logo" aria-hidden="true" data-failed={loaded !== src || undefined}>
       <span className="company-logo-fallback">{fallback}</span>
-      {src && (
-        // The logo host is ticker-driven, so a native image keeps the resilient onError fallback.
-        <img
-          alt=""
-          decoding="async"
-          loading="lazy"
-          onError={(event) => {
-            event.currentTarget.style.display = "none";
-            event.currentTarget.parentElement?.setAttribute("data-failed", "true");
-          }}
-          referrerPolicy="no-referrer"
-          src={src}
-        />
-      )}
+      <img
+        key={src}
+        alt=""
+        decoding="async"
+        loading="lazy"
+        onLoad={() => setLoaded(src)}
+        onError={(event) => {
+          event.currentTarget.style.display = "none";
+          setLoaded(null);
+        }}
+        referrerPolicy="no-referrer"
+        src={src}
+      />
     </span>
   );
 }
