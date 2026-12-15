@@ -286,7 +286,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     </div>}
     {!companyTicker&&!!visible.length&&<div className="dir-layout" data-split={!!current}>
       <div className="dir-list" aria-describedby="bm-switch-guide">
-        <div className="dir-grid dir-head"><span>公司</span><span>任务动态</span>{LAYERS.map(l=><span className="dir-cell" key={l} title={LAYER_HINT[l]}>{LAYER_LABEL[l]}</span>)}<span className="dir-cell">定时分析</span></div>
+        <div className="dir-grid dir-head"><span>公司</span>{LAYERS.map(l=><span className="dir-cell" key={l} title={LAYER_HINT[l]}>{LAYER_LABEL[l]}</span>)}<span className="dir-cell">定时分析</span></div>
         {visible.map(({row,company,layers,jobs})=>{
           const t=row.ticker;
           const name=company?.name||row.name;
@@ -296,18 +296,25 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
           const open=<Button variant="ghost" size="sm" onClick={()=>onOpenCompany?.(t)}>查看公司详情</Button>;
           const schedule=company&&layers.map?<Switch checked={company.scheduledAnalysis} disabled={!!busy} aria-label={t+' 定时分析'} onCheckedChange={on=>void switchScheduledAnalysis(t,on)}/>:null;
           const control=(l:Layer,compact=false)=><LayerSwitchControl compact={compact} ticker={t} layer={l} layers={layers} company={company} disabled={!!busy} onMap={on=>void mutate(t,on)} onFeature={(f,on)=>void switchFeature(t,f,on)}/>;
-          const tasks=jobs.map(({layer,label,tone})=>{
+          const tasks=current?.row===row?jobs.map(({layer,label,tone})=>{
             const retry=tone==='failed'&&layer!=='map'&&!layers[layer]&&layers.map&&company?.features[layer].failure;
             const Icon=tone==='failed'?CircleAlert:tone==='queued'?Clock3:LoaderCircle;
             return <div className="dir-job" key={layer} data-tone={tone} title={retry?retry.detail??undefined:undefined}><Icon size={14}/><span>{LAYER_LABEL[layer]}</span>{label}{retry&&(!current||current.row===row)&&<button disabled={!!busy} onClick={()=>{if(window.confirm('重新开启 '+t+' 的'+LAYER_LABEL[layer]+' 并重试？'))void switchFeature(t,layer,true)}}><RotateCw size={13}/>{current?'重新开启并重试':'重试'}</button>}</div>
-          });
+          }):null;
           const identity=<>{logo?<img src={logo} alt=""/>:<CompanyLogo symbol={t}/>}<b>{t}</b><small title={name}>{name}{!!row.classes.length&&' · '+row.classes.join(', ')}</small></>;
           const pick=()=>select(t);
           return <div key={t} className="dir-entry">
             <div className="dir-grid dir-row" data-active={current?.row===row}>
               <button className="dir-name" onClick={pick}>{identity}</button>
-              <div className="dir-tasks">{tasks}</div>
-              {!current&&<>{LAYERS.map(l=><div key={l} className="dir-cell">{control(l,true)}</div>)}<div className="dir-cell">{schedule}</div>
+              <div className="dir-compact-states" role="group" aria-label={t+' 任务状态'}>
+                {LAYERS.map(layer=><LayerStatusIcon key={layer} ticker={t} layer={layer} tag={jobs.find(job=>job.layer===layer)} failure={layer==='map'?undefined:company?.features[layer].failure?.detail}/>)}
+              </div>
+              {!current&&<>{LAYERS.map(layer=><div key={layer} className="dir-cell dir-feature-cell" data-layer={layer}>
+                <span className="dir-status-slot">
+                  <LayerStatusIcon ticker={t} layer={layer} tag={jobs.find(job=>job.layer===layer)} failure={layer==='map'?undefined:company?.features[layer].failure?.detail}/>
+                </span>
+                {control(layer,true)}
+              </div>)}<div className="dir-cell">{schedule}</div>
               <Popover><PopoverTrigger asChild><button className="dir-more" aria-label={t+' 更多操作'}><Ellipsis size={18}/></button></PopoverTrigger><PopoverContent align="end" className="flex w-auto flex-col gap-2">{open}{company&&layers.map&&prepare}</PopoverContent></Popover></>}
               <button className="dir-next" onClick={pick} aria-label={'设置 '+t}><ChevronRight size={16}/></button>
             </div>
@@ -370,6 +377,18 @@ function layerTag(layer:Layer,company?:BusinessMapCompany):{tone:'failed'|'run'|
   if(status?.code==='running'||feat?.run==='running')return {tone:'run',label:'运行中'};
   if(status?.code==='queued'||feat?.run==='queued')return {tone:'queued',label:'排队中'};
   return null;
+}
+
+function LayerStatusIcon({ticker,layer,tag,failure}:{ticker:string;layer:Layer;tag?:NonNullable<ReturnType<typeof layerTag>>;failure?:string|null}) {
+  if (!tag) return null;
+  const label=`${ticker} ${LAYER_LABEL[layer]}：${tag.label}`;
+  const Icon=tag.tone==='failed'?CircleAlert:tag.tone==='queued'?Clock3:LoaderCircle;
+  return <Tooltip>
+    <TooltipTrigger asChild><span className="dir-state-icon" tabIndex={0} role="img" aria-label={label} data-tone={tag.tone}>
+      <Icon size={15} aria-hidden="true"/>
+    </span></TooltipTrigger>
+    <TooltipContent>{label}{tag.tone==='failed'&&failure?`：${failure}`:null}</TooltipContent>
+  </Tooltip>;
 }
 
 function LayerSwitchControl({compact,id,ticker,layer,layers,company,disabled,onMap,onFeature}:{compact?:boolean;id?:string;ticker:string;layer:Layer;layers:Record<Layer,boolean>;company?:BusinessMapCompany;disabled:boolean;onMap:(on:boolean)=>void;onFeature:(feature:Feature,on:boolean)=>void}) {
