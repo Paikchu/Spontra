@@ -39,7 +39,6 @@ import { CompanyUsage } from './company-usage';
 import { CompanyReports } from './company-reports';
 import './business-map-companies.css';
 
-import { bundledCompanyLogo } from "@/web/shared/company-logo-assets";
 const stages: Record<string,string> = {identify:'识别公司',waiting_issuer:'等待同公司任务',collect:'采集及核验最新财报',history:'补充季度历史',audit:'检查披露完整性',complete:'任务结束'};
 /** The financial map's preparation in order (financial-maintenance-runner.ts); waiting for the issuer comes before all of it. */
 const TASK_PHASES = ['identify','collect','history','audit'] as const;
@@ -290,7 +289,6 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
         {visible.map(({row,company,layers,jobs})=>{
           const t=row.ticker;
           const name=company?.name||row.name;
-          const logo=bundledCompanyLogo(t);
           const preparing=!!company?.task&&active.has(company.task.status);
           const prepare=<Button variant="outline" size="sm" disabled={!!busy||preparing} onClick={()=>void mutate(t)}>{preparing?'准备中':'重新准备财务数据'}</Button>;
           const open=<Button variant="ghost" size="sm" onClick={()=>onOpenCompany?.(t)}>查看公司详情</Button>;
@@ -301,7 +299,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
             const Icon=tone==='failed'?CircleAlert:tone==='queued'?Clock3:LoaderCircle;
             return <div className="dir-job" key={layer} data-tone={tone} title={retry?retry.detail??undefined:undefined}><Icon size={14}/><span>{LAYER_LABEL[layer]}</span>{label}{retry&&(!current||current.row===row)&&<button disabled={!!busy} onClick={()=>{if(window.confirm('重新开启 '+t+' 的'+LAYER_LABEL[layer]+' 并重试？'))void switchFeature(t,layer,true)}}><RotateCw size={13}/>{current?'重新开启并重试':'重试'}</button>}</div>
           }):null;
-          const identity=<>{logo?<img src={logo} alt=""/>:<CompanyLogo symbol={t}/>}<b>{t}</b><small title={name}>{name}{!!row.classes.length&&' · '+row.classes.join(', ')}</small></>;
+          const identity=<><CompanyLogo symbol={t}/><b>{t}</b><small title={name}>{name}{!!row.classes.length&&' · '+row.classes.join(', ')}</small></>;
           const pick=()=>select(t);
           return <div key={t} className="dir-entry">
             <div className="dir-grid dir-row" data-active={current?.row===row}>

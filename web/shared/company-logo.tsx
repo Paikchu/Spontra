@@ -1,11 +1,8 @@
 import { useState } from "react";
-import { bundledCompanyLogo } from "@/web/shared/company-logo-assets";
 
 export function CompanyLogo({ symbol }: { symbol: string }) {
   const [loaded, setLoaded] = useState<string | null>(null);
-  const bundled = bundledCompanyLogo(symbol);
-  // A native image works under Admin's img-src without allowing third-party fetch or blob URLs.
-  const src = bundled ?? `https://images.financialmodelingprep.com/symbol/${encodeURIComponent(symbol.toUpperCase())}.png`;
+  const src = `/api/admin/company-logo/${encodeURIComponent(symbol.toUpperCase())}`;
   const fallback = symbol.replace(/[^A-Z0-9]/gi, "").slice(0, 2).toUpperCase() || "·";
 
   return (

@@ -36,7 +36,7 @@
 .dir-row:hover,.dir-more:hover,.dir-panel-title button:hover { background:var(--rule); }
 .dir-name { text-align:left; min-width:0; min-height:44px; font-size:14px; }
 .dir-name b { font-weight:600; min-width:54px; }
-.dir-name img { width:29px; height:29px; border-radius:8px; box-shadow:0 0 0 1px var(--rule); }
+.dir-name > .company-logo { width:29px; height:29px; flex:0 0 29px; border-radius:8px; }
 .dir-name small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .dir-name:hover b,.dir-row[data-active=true] b { color:var(--primary); }
 .dir .dir-job { gap:5px; color:var(--tone); font-size:12.5px; padding-block:3px; flex-wrap:wrap; }
@@ -67,8 +67,8 @@
 .dir .dir-panel-title { gap:2px; margin-bottom:18px; }
 .dir-panel-title button { padding:0 7px; }
 .dir-panel-title .dir-name,.dir [data-split=true] .dir-row .dir-name { display:grid; grid-template-columns:auto minmax(0,1fr); gap:0 10px; margin-right:auto; }
-.dir-panel-title img,[data-split=true] .dir-name :is(img,.company-logo) { grid-row:span 2; }
-.dir-panel-title img { width:42px; height:42px; }
+.dir-panel-title .company-logo,[data-split=true] .dir-name > .company-logo { grid-row:span 2; }
+.dir-panel-title .dir-name > .company-logo { width:42px; height:42px; }
 .dir-panel-title b { font-size:19px; }
 .dir-panel .dir-job { padding:14px; margin-bottom:14px; border-radius:9px; font-size:14px; }
 .dir-panel .dir-job button { margin-left:auto; min-height:34px; }
@@ -77,7 +77,7 @@
 .dir-panel .dir-foot { padding:12px 0 0; }
 @container (max-width:980px) {
  .dir .dir-row .dir-name { display:grid; grid-template-columns:auto minmax(0,1fr); gap:0 9px; font-size:13px; }
- .dir-name :is(img,.company-logo) { grid-row:span 2; }
+ .dir-name > .company-logo { grid-row:span 2; }
  .dir-name small,.dir-head { font-size:12px; }
  .dir-row { height:56px; }
 }
