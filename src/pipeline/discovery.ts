@@ -1,7 +1,7 @@
 import { isOfferingForm, isProspectusSupplement, isProxyForm } from "../agents/company/earnings/sec-events/events-runtime.ts";
 import { issuerDirectory, refreshListings } from "../lib/catalog/issuer-directory.ts";
 import { secArchiveDocumentUrl, secArchiveRoot } from "../foundation/sec-archive/sec-sources.ts";
-import { edgarListings } from "../foundation/sec-archive";
+import { edgarListings } from "../foundation/sec-archive/index.ts";
 import { archivedForm, collectedForm, reportedForm } from "./filing-forms.ts";
 import type { AnalysisEnv } from "../operations.ts";
 import { D1SecRepository } from "../agents/company/earnings/sec/d1.ts";
@@ -9,30 +9,21 @@ import { knownCik } from "./identity.ts";
 import { outboxStatement } from "./outbox.ts";
 import { scopeTickers } from "./router.ts";
 import { scheduledAnalysisPauses } from "./scheduled-analysis.ts";
-import { requestFilingMaterial } from "../foundation/filing-material";
+import { requestFilingMaterial } from "../foundation/filing-material/index.ts";
+
+import { discoveryStateKey, type DiscoveryState, type CollectableFiling } from "./discovery-state.ts";
+export { discoveryStateKey, type DiscoveryState, type DiscoveredFiling, type CollectableFiling } from "./discovery-state.ts";
 
 export const DISCOVERY_HEARTBEAT_KEY = "pipeline:discovery-heartbeat";
-export const DISCOVERY_STATE_PREFIX = "sec:discovery:v1:";
-export const discoveryStateKey = (ticker: string) => `${DISCOVERY_STATE_PREFIX}${ticker}`;
 /** Forms something downstream reads: periodic reports, current reports and insider transactions with amendments, offerings and proxies. */
 const ANNOUNCED = (form: string) => /^(?:10-[QK]|20-F|40-F|6-K|8-K|4)(?:\/A)?$/.test(form) || isOfferingForm(form) || isProxyForm(form);
 const REMEMBERED = 200;
 
-/**
- * `collectable`: accessions of the filings collection reads (periodic reports, 6-Ks, earnings 8-Ks), newest first; `collected`
- * the same filings with what reading one needs, so collection depends on no other writer's index (a data-only issuer has none).
- * `fiscalYearEnd` (`MMDD`) and `name` are the issuer's as its submissions state them; EDGAR leaves the year end out for some foreign issuers.
- * `annualForm`: the form of its latest annual report ("10-K", "20-F", "40-F"), so a foreign issuer reads as one before any filing is collected.
- * `current`: the current reports and 40-Fs the `archive` task stores (pipeline/filing-forms.ts), whether or not collection reads them too.
- */
-export type CollectableFiling = { accession: string; form: string; filedAt: string; reportDate: string | null; url: string };
-export type DiscoveryState = { cik: string; accessions: string[]; baselinePending?: boolean; checkedAt: string; collectable?: string[]; collected?: CollectableFiling[]; fiscalYearEnd?: string | null; name?: string | null; annualForm?: string | null; current?: DiscoveredFiling[] };
-export type DiscoveredFiling = { accession: string; form: string; items: string; filingDate: string; reportDate: string; document: string };
 const COLLECTED = (f: { form: string; items: string }) => collectedForm(f.form, f.items);
 const CURRENT = (f: { form: string }) => archivedForm(f.form);
 
 
-type Filing = { accession: string; form: string; items: string; filingDate: string; reportDate: string; primaryDocument: string };
+type Filing = { accession: string; form: string; items: string; filingDate: string; reportDate: string; primaryDocument: string; acceptedAt?: string };
 
 function recentFilings(payload: unknown): Filing[] {
   const recent = (payload as { filings?: { recent?: Record<string, unknown[]> } } | null)?.filings?.recent;
@@ -40,7 +31,7 @@ function recentFilings(payload: unknown): Filing[] {
   const column = (name: string, i: number) => String((recent[name] as unknown[] | undefined)?.[i] ?? "");
   return recent.accessionNumber.map((_, i) => ({
     accession: column("accessionNumber", i), form: column("form", i), items: column("items", i), filingDate: column("filingDate", i),
-    reportDate: column("reportDate", i), primaryDocument: column("primaryDocument", i),
+    reportDate: column("reportDate", i), primaryDocument: column("primaryDocument", i), acceptedAt: column("acceptanceDateTime", i) || undefined,
   })).filter(f => /^\d{10}-\d{2}-\d{6}$/.test(f.accession));
 }
 
@@ -116,7 +107,7 @@ export async function runSecDiscovery(env: AnalysisEnv, now = new Date(), fetche
             name: typeof submissions?.name === "string" && submissions.name.trim() ? submissions.name.trim() : null, annualForm: annualForm(submissions),
             // The report's own window of filings (its discovery reads the newest 40 business filings) and, apart from
             // them, the prospectus supplements, so a run of supplements never pushes a report out of the list.
-            current: [...filings.filter(f => reportedForm(f.form)).slice(0, 40), ...filings.filter(f => isProspectusSupplement(f.form)).slice(0, 40)].map(f => ({ accession: f.accession, form: f.form, items: f.items, filingDate: f.filingDate, reportDate: f.reportDate, document: f.primaryDocument })) } satisfies DiscoveryState), at),
+            current: [...filings.filter(f => reportedForm(f.form)).slice(0, 40), ...filings.filter(f => isProspectusSupplement(f.form)).slice(0, 40)].map(f => ({ accession: f.accession, form: f.form, items: f.items, filingDate: f.filingDate, reportDate: f.reportDate, document: f.primaryDocument, acceptedAt: f.acceptedAt })) } satisfies DiscoveryState), at),
         // Oldest first, so subscribers that read the newest state see the filings in the order they were made.
         ...fresh.reverse().map(f => outboxStatement(db, { type: "filing.discovered", ticker, cik, detail: { form: f.form, items: f.items, accession: f.accession } }, at)),
         ...(bootstrap && announcing ? [outboxStatement(db, { type: "company.added", ticker, cik }, at), outboxStatement(db, { type: "collection.requested", ticker, cik }, at)] : []),

@@ -5,9 +5,17 @@ import { isPilotMaterial } from "../foundation/filing-material/store.ts";
 import { secArchiveDocumentUrl, secArchiveRoot } from "../foundation/sec-archive/sec-sources.ts";
 import { jobAnalysisVersionFor } from "../lib/workflow-core.ts";
 import type { AnalysisEnv } from "../operations.ts";
-import { discoveryStateKey, type DiscoveryState } from "./discovery.ts";
+import { discoveryStateKey, type DiscoveryState } from "./discovery-state.ts";
 import { reportedForm } from "./filing-forms.ts";
-import type { ManualFilingMessage } from "./messages.ts";
+import { readManualFilingMessage, type EventMessage, type ManualFilingMessage } from "./messages.ts";
+import { flushOutbox, outboxStatement } from "./outbox.ts";
+
+export function manualFilingFromEvent(event: EventMessage): ManualFilingMessage | null {
+  return event.type === "filing.manual.requested" ? readManualFilingMessage({
+    v:1,kind:"manual-filing",ticker:event.ticker,accession:event.detail?.accession,
+    form:event.detail?.form,requestId:event.detail?.requestId,
+  }) : null;
+}
 
 export const manualWorkflowId = (m: ManualFilingMessage) => `filing-${m.ticker}-${m.accession}-${m.requestId}`;
 const jobIdentity = (m: ManualFilingMessage) => `${m.ticker}:${m.accession}:${jobAnalysisVersionFor(m.form)}:${manualWorkflowId(m)}`;
@@ -24,32 +32,32 @@ export async function resolveManualFiling(db: D1Database, ticker: string, access
   const root = secArchiveRoot(Number(state.cik), accession);
   return { ticker, accessionNumber: accession, cik: state.cik, cikNumber: Number(state.cik),
     companyName: state.name ?? ticker, form: entry.form, description: entry.form, items: entry.items,
-    filingDate: entry.filingDate, reportDate: entry.reportDate, primaryDocument: entry.document,
+    filingDate: entry.filingDate, reportDate: entry.reportDate, acceptedAt: entry.acceptedAt, primaryDocument: entry.document,
     documentUrl: secArchiveDocumentUrl(root, entry.document), indexUrl: secArchiveDocumentUrl(root, `${accession}-index.htm`) };
 }
 
 export async function enqueueManualFiling(env: AnalysisEnv, m: ManualFilingMessage, now: number) {
   const db = env.DB!;
-  if (!env.PIPELINE_TASKS) return { status: "unavailable" } as const;
+  if (!env.PIPELINE_TASKS || !env.PIPELINE_EVENTS) return { status: "unavailable" } as const;
   const jobId = jobIdentity(m), workflowId = manualWorkflowId(m), at = new Date(now).toISOString();
   // A single SQL write arbitrates concurrent clicks, including clicks with different request IDs.
-  const insert = await db.prepare(`INSERT INTO sec_analysis_jobs
+  const [insert] = await db.batch([db.prepare(`INSERT INTO sec_analysis_jobs
     (job_id,ticker,accession_number,analysis_version,status,current_stage,requested_by,workflow_instance_id,updated_at)
     SELECT ?,?,?,?,'queued','manual-material','manual',?,?
     WHERE NOT EXISTS (SELECT 1 FROM sec_analysis_jobs WHERE ticker=? AND accession_number=?
       AND status IN ('queued','running') AND updated_at>=?)
     ON CONFLICT(job_id) DO NOTHING`)
     .bind(jobId,m.ticker,m.accession,jobAnalysisVersionFor(m.form),workflowId,at,m.ticker,m.accession,
-      new Date(now-SEC_ANALYSIS_JOB_LEASE_MS).toISOString()).run();
-  if (!insert.meta.changes) {
+      new Date(now-SEC_ANALYSIS_JOB_LEASE_MS).toISOString()),
+    outboxStatement(db,{ type:"filing.manual.requested",ticker:m.ticker,
+      detail:{accession:m.accession,form:m.form,requestId:m.requestId} },at,{sql:"changes() > 0",binds:[]}),
+  ]);
+  if (!insert?.meta.changes) {
     const existing = await db.prepare("SELECT status,current_stage AS stage FROM sec_analysis_jobs WHERE job_id=?").bind(jobId).first<{status:string;stage:string}>();
     return existing ? { ...existing, jobId: workflowId } : { status: "active" } as const;
   }
-  try { await env.PIPELINE_TASKS.send(m); }
-  catch {
-    await failManualFiling(env, m, "MANUAL_DISPATCH_FAILED");
-    return { status: "unavailable" } as const;
-  }
+  // The receipt and event are already durable; a transient queue outage is recovered by pipelineEntry.
+  await flushOutbox(env).catch(()=>0);
   return { status: "queued", stage: "manual-material", jobId: workflowId } as const;
 }
 

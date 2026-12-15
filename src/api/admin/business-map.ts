@@ -25,7 +25,7 @@ import { emit } from '../../pipeline/outbox.ts';
 import { readCompletePublicationForTicker } from '../../foundation/financials/data/publication.ts';
 import { readMapDerived } from '../../foundation/financials/data/derived.ts';
 import { discoverDataIssuer } from '../../foundation/financials/data/provider.ts';
-import { edgarListings } from '../../foundation/sec-archive';
+import { edgarListings } from '../../foundation/sec-archive/index.ts';
 import { D1SecRepository } from '../../agents/company/earnings/sec/d1.ts';
 import { issuerDirectory, primaryTicker, searchIssuers, securities, type IssuerEntry } from '../../lib/catalog/issuer-directory.ts';
 import { json } from "./http.ts";

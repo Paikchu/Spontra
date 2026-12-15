@@ -6,6 +6,7 @@ import { SUBSCRIPTIONS, TASKS, type TaskName, type TaskScope } from "./registry.
 import { revisionStatements } from "./revisions.ts";
 import { messageStatements } from "../api/admin/messages.ts";
 import { manualTranslationRequest, hasManualTranslationReceipt } from "./translation/scheduling.ts";
+import { manualFilingFromEvent } from "./manual-filing.ts";
 import { beforePause, scheduledAnalysisPauses } from "./scheduled-analysis.ts";
 
 /** The companies a task covers, for a version change that re-runs it everywhere. */
@@ -68,6 +69,7 @@ export const delaySeconds = (dueAt: string, now: number) => Math.min(86_400, Mat
  */
 export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now = Date.now()): Promise<{ events: number; runs: number }> {
   const db = env.DB!;
+  const manualFilings = new Map(events.flatMap(event=>{const m=manualFilingFromEvent(event);return m?[[m.requestId,m] as const]:[];}));
   const wanted = new Map<string, Target>();
   const fanout = new Map<string, number>();
   const known = new Map<TaskScope, Promise<string[]>>();
@@ -127,9 +129,13 @@ export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now 
   // A feature's publication is a success in the admin's inbox.
   statements.push(...messageStatements(db, events, at));
   for (let i = 0; i < statements.length; i += 50) await db.batch(statements.slice(i, i + 50));
-  if (messages.length && !env.PIPELINE_TASKS) throw new Error("PIPELINE_TASKS binding is not configured");
+  if ((messages.length || manualFilings.size) && !env.PIPELINE_TASKS) throw new Error("PIPELINE_TASKS binding is not configured");
   for (let i = 0; i < messages.length; i += 100) {
     await env.PIPELINE_TASKS!.sendBatch(messages.slice(i, i + 100).map(body => ({ body, contentType: "json" as const, delaySeconds: delaySeconds(body.dueAt, now) })));
   }
-  return { events: events.length, runs: messages.length };
+  const manual = [...manualFilings.values()];
+  for (let i = 0; i < manual.length; i += 100) {
+    await env.PIPELINE_TASKS!.sendBatch(manual.slice(i,i+100).map(body=>({body,contentType:"json" as const})));
+  }
+  return { events: events.length, runs: messages.length+manual.length };
 }

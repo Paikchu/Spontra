@@ -16,7 +16,7 @@ export const EVENT_TYPES = [
   "transcript.stored", "explainer.published", "tree.published", "events.published",
   "business.classification.requested", "business.classification.published",
   "business.guide.published", "business.tags.requested", "business.tags.published",
-  "content.published", "translation.requested", "translations.published",
+  "filing.manual.requested", "content.published", "translation.requested", "translations.published",
   "valuation.published",
   "macro.published",
   "presentation.unresolved",
@@ -35,7 +35,7 @@ export const TASK_NAMES = [
 export type TaskName = typeof TASK_NAMES[number];
 
 /** What a filing event says about the filing, for subscribers that only want some forms. */
-export type EventDetail = { mode?: "shadow-pilot" | "accession-only"; form?: string; items?: string; accession?: string;
+export type EventDetail = { mode?: "shadow-pilot" | "accession-only"; requestId?: string; form?: string; items?: string; accession?: string;
   /** The layer a `feature.settings` event is about. */ feature?: Layer;
   /** Transcript metadata carried by `transcript.stored` events. */
   transcriptId?: string; periodEnd?: string; fiscalYear?: number; fiscalQuarter?: number; provider?: string };
