@@ -7,6 +7,7 @@ import type { PeerCompany, PeersPublication } from "../business/peers-contract.t
 import type { BusinessMapDirectory } from "../business/publication/contract.ts";
 import { readBusinessMapDirectory } from "../business/reader.ts";
 import { readFindingFundamentals, resolveRef, type FindingData } from "../../../lib/findings-runtime.ts";
+import { statementFallback } from "./statement-fallback.ts";
 import { readFilingLeaseFacts } from "./filing-lease-facts.ts";
 import { selectPeers } from "./runtime/peers.ts";
 import { coreEquityEarnings, distributionOf, type Lifecycle } from "./runtime/calculator.ts";
@@ -206,6 +207,9 @@ export function buildFacts(data: FindingData, snapshot: SecHistorySnapshot | nul
     if (index >= 0) facts[index] = fact; else facts.push(fact);
   }
   for (const disclosed of disclosedLeases) {
+    if (disclosed.periodEnd !== periodEnd || disclosed.currency !== currency) continue;
+    const gap = missing.indexOf(disclosed.id);
+    if (gap !== -1) missing.splice(gap, 1);
     const index = facts.findIndex(f => f.id === disclosed.id);
     if (index >= 0) facts[index] = disclosed; else facts.push(disclosed);
   }
@@ -428,14 +432,22 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
   if (!newest) return null;
   const currency = newest.currency;
   const leases = await readFilingLeaseFacts({ DB: db, SEC_FILINGS: env.SEC_FILINGS }, { ticker, periodEnd: newest.periodEnd, currency, researchAsOf, preferredAccession: sheetAt(data, newest.periodEnd)?.source.accession });
+  const [states, cik] = await Promise.all([listFilingMaterials(env, ticker), knownCik(db, ticker).catch(() => null)]);
+  const readyMaterials = states.filter(s => s.status === "ready");
+  const sheet = sheetAt(data, newest.periodEnd);
+  const needLeases = !leases.unresolved.length && !leases.facts.length;
+  if (cik && (!sheet || needLeases)) {
+    const fallback = await statementFallback(env, readyMaterials, { ticker, periodEnd: newest.periodEnd, currency, researchAsOf, cik })
+      .catch(() => { console.warn("Unable to read supplementary filing balances", { ticker, period: newest.periodEnd }); return []; });
+    leases.facts.push(...fallback.filter(f => f.id === "debt" ? !sheet : needLeases));
+  }
   const { facts, missing, releaseMissing } = buildFacts(data, snapshot, newest.periodEnd, currency, leases.facts);
   missing.push(...leases.unresolved);
   const distributions = buildDistributions(snapshot, data);
   const diagnostics = buildDiagnostics(facts, snapshot, data, newest.periodEnd);
-  const [materials, calls, cik, peerPublication, inputs, calendar, filingReports, businessGuide, memoryItems, mergedEarnings, priorVersions] = await Promise.all([
-    listFilingMaterials(env, ticker).then(states => states.filter(state => state.status === "ready" && DOCUMENT_FORMS.includes(state.filing.form)).map(state => state.filing)),
+  const materials = readyMaterials.filter(s => DOCUMENT_FORMS.includes(s.filing.form)).map(s => s.filing);
+  const [calls, peerPublication, inputs, calendar, filingReports, businessGuide, memoryItems, mergedEarnings, priorVersions] = await Promise.all([
     readyTranscripts(db, ticker, new Date(Date.parse(newest.periodEnd) - 400 * DAY).toISOString().slice(0, 10)).catch(() => []),
-    knownCik(db, ticker).catch(() => null),
     readPeersResponse(db).then(r => r.peers).catch(() => null),
     readValuationCompanyInputs(db, ticker).catch(() => null),
     readFiscalFocus(db, ticker).then(map => map.issuers.get(ticker)?.fiscalYearEndMonth ?? null).catch(() => null),
@@ -484,7 +496,7 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
     documents: documents.map(d => d.documentId).sort(), transcripts: transcripts.map(t => [t.id, t.characters]).sort(),
     ...(filingReports.length ? { filingReports } : {}),
     management: management ? [management.asOf, management.targets.map(t => [t.metric, t.segment ?? "", t.fiscalYear, t.value])] : null,
-    // The layers below it: a new findings set, business breakdown, business guide, memory or filing analysis is new input.
+    // Only material actually read by the valuation can supersede it.
     below: await belowFingerprints(db, ticker, businessGuide, memoryItems),
     ...(macroPack?.materialAnchorHash ? { macroAnchorHash: macroPack.materialAnchorHash } : {}),
   }));
@@ -496,16 +508,14 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
   };
 }
 
-/** What the layers below valuation last published for the company: business breakdown, filing analyses, business guide version, and active analytical memory hash. */
+/** What the layers below valuation last published for the company: filing analyses, business guide version, and active analytical memory hash. */
 async function belowFingerprints(
   db: D1Database,
   ticker: string,
   businessGuide: BusinessMapDirectory | null,
   memoryItems: readonly ValuationMemoryItem[],
-): Promise<[string | null, string | null, string | null, string | null]> {
-  const repository = new D1CacheStore(db);
-  const read = (key: string, field: "fingerprint" | "generatedAt") => repository.getCache<Record<string, unknown>>(key).then(r => typeof r?.payload?.[field] === "string" ? r.payload[field] as string : null).catch(() => null);
-  const [tree, topicsMap] = await Promise.all([read(`business-tree:v1:${ticker}`, "fingerprint"), readReportTopics(db, ticker).catch(() => new Map())]);
+): Promise<[string | null, string | null, string | null]> {
+  const topicsMap = await readReportTopics(db, ticker).catch(() => new Map());
   const topics = [...new Map([...topicsMap.values()].map(t => [t.topicId, t])).values()].sort((a, b) => a.topicId.localeCompare(b.topicId));
   const items = topics.length
     ? await sha256(JSON.stringify(topics.map(t => [t.topicId, t.version, t.updatedAt ?? "", t.sources.length])))
@@ -513,5 +523,5 @@ async function belowFingerprints(
   const memoryHash = memoryItems.length
     ? await sha256(JSON.stringify([...memoryItems].map(m => [m.topicKey, m.memoryType, m.statement, m.updatedAt]).sort((a, b) => a[0]!.localeCompare(b[0]!) || a[3]!.localeCompare(b[3]!) || a[2]!.localeCompare(b[2]!))))
     : null;
-  return [tree, items, businessGuide?.publicationVersion ?? null, memoryHash];
+  return [items, businessGuide?.publicationVersion ?? null, memoryHash];
 }

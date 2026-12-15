@@ -227,6 +227,25 @@ function releasePoint(data: FindingData, metric: CapitalMetric, end: string): Po
     currency: q.currency, accessions: [release.accession, ...(!BALANCE.includes(metric) && fact.derivationFormula ? release.priorAccessions ?? [] : [])] };
 }
 
+// A full statement may be absent or its investing rows may not reconcile.
+// Company Facts can still supply an independently tagged quarterly amount.
+// In particular, long_term_debt alone does not establish total borrowing.
+function supplementalCapital(data: FindingData, metric: CapitalMetric, end: string): Point | null {
+  const key = ({
+    operatingCashFlow: "operating_cash_flow", capex: "capital_expenditure", freeCashFlow: "free_cash_flow",
+    cash: "cash_and_cash_equivalents", totalAssets: "total_assets", totalLiabilities: "total_liabilities", equity: "stockholders_equity",
+  } as Partial<Record<CapitalMetric, FundamentalMetricKey>>)[metric];
+  const q = flowQuarter(data, end);
+  const point = key && fundamentalAt(data, key, end, "quarter")?.point;
+  if (point && point.currency && point.accessions.length && (!q || (point.periodEnd === q.periodEnd && point.currency === q.currency))) {
+    if (point.accessions[0] !== data.release?.accession) {
+      return { ...point, value: metric === "capex" ? Math.abs(point.value) : point.value,
+        periodStart: BALANCE.includes(metric) ? null : q?.periodStart ?? null };
+    }
+  }
+  return releasePoint(data, metric, end);
+}
+
 function capitalAt(data: FindingData, metric: CapitalMetric, periodEnd: string, span: FindingSpan): Point | null {
   const quarters = data.capital?.quarters ?? [];
   if (metric === "rpo" || metric === "rpoNext12MonthsShare") {
@@ -237,7 +256,7 @@ function capitalAt(data: FindingData, metric: CapitalMetric, periodEnd: string, 
   }
   if (BALANCE.includes(metric)) {
     const b = quarters.find(q => near(q.periodEnd, periodEnd))?.balanceSheet;
-    if (!b) return releasePoint(data, metric, periodEnd);
+    if (!b) return supplementalCapital(data, metric, periodEnd);
     const value = balanceMetric(b, metric);
     return value == null ? null : { value, periodStart: null, periodEnd: b.asOf, currency: b.currency, accessions: [b.source.accession] };
   }
@@ -253,7 +272,7 @@ function cashFlowSpan(data: FindingData, periodEnd: string, span: FindingSpan, p
   }
   return overSpan(span, periodEnd, end => {
     const statement = quarters.find(q => near(q.periodEnd, end))?.cashFlow;
-    return statement || !metric ? point(statement) : releasePoint(data, metric, end);
+    return point(statement) ?? (metric ? supplementalCapital(data, metric, end) : null);
   });
 }
 /** The sum of one economic group of the operating section, when the section's lines reconcile. */

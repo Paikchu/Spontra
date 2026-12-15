@@ -161,7 +161,6 @@ export async function runTaskMessage(env: AnalysisEnv, message: TaskMessage, now
     return { outcome: "held" };
   }
   const outcome = await TASK_IMPLEMENTATIONS[message.task].run(env, message.ticker, { causeId: message.id, now, trigger: row.cause_id ?? null });
-  const at = new Date().toISOString();
   if (outcome.status === "done") {
     // A trigger that arrived during the run moved due_at; its row and message stay for the next run.
     await db.prepare("DELETE FROM pipeline_due WHERE ticker = ? AND task = ? AND due_at = ?").bind(message.ticker, message.task, row.due_at).run();
@@ -172,6 +171,8 @@ export async function runTaskMessage(env: AnalysisEnv, message: TaskMessage, now
   // can run again on the queue's retry; moved first, the retry would find the row moved, call itself superseded, and the
   // task would never run again. A message whose row did not move (a newer trigger did) arrives superseded: harmless.
   await env.PIPELINE_TASKS!.send({ ...message, id: crypto.randomUUID(), causeId: message.id, dueAt }, { contentType: "json", delaySeconds: delaySeconds(dueAt, Date.now()) });
-  await db.prepare("UPDATE pipeline_due SET due_at = ?, first_requested_at = ? WHERE ticker = ? AND task = ? AND due_at = ?").bind(dueAt, at, message.ticker, message.task, row.due_at).run();
+  // A continuation remains part of the original request. Resetting its age
+  // on every poll would defeat the six-hour dependency limit.
+  await db.prepare("UPDATE pipeline_due SET due_at = ? WHERE ticker = ? AND task = ? AND due_at = ?").bind(dueAt, message.ticker, message.task, row.due_at).run();
   return { outcome: "later", detail: outcome.detail };
 }

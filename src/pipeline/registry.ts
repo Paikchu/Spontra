@@ -155,7 +155,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   "fundamentals.updated": [{ task: "extract" }, { task: "peers" }, { task: "valuation" }],
   "business.guide.published": [{ task: "valuation" }],
   "explainer.published": [{ task: "business-guide" }],
-  "tree.published": [{ task: "business-guide" }, { task: "valuation" }],
+  "tree.published": [{ task: "business-guide" }],
   "macro.published": [{ task: "valuation" }],
   "presentation.unresolved": [{ task: "presentation" }],
   // A feature switch changed in the admin: the feature's first task checks whether there is something to write; the map's

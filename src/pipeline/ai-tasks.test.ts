@@ -9,12 +9,12 @@ test("Company Facts catch-up leaves business and valuation tasks runnable while 
   const sql = new DatabaseSync(":memory:");
   t.after(() => sql.close());
   sql.exec(`
-    CREATE TABLE pipeline_due(ticker TEXT, task TEXT, due_at TEXT, first_requested_at TEXT);
+    CREATE TABLE pipeline_due(ticker TEXT, task TEXT, due_at TEXT, first_requested_at TEXT, held_at TEXT);
     CREATE TABLE sec_cache(cache_key TEXT PRIMARY KEY, payload TEXT, fetched_at TEXT);
   `);
   const now = new Date();
   const schedule = (task: string, minutes: number) => {
-    sql.prepare("INSERT INTO pipeline_due VALUES (?,?,?,?)")
+    sql.prepare("INSERT INTO pipeline_due VALUES (?,?,?,?,NULL)")
       .run("ORCL", task, new Date(now.getTime() + minutes * 60_000).toISOString(), now.toISOString());
   };
   const DB = {
@@ -35,11 +35,18 @@ test("Company Facts catch-up leaves business and valuation tasks runnable while 
     const result = await AI_TASKS[task].run(env, "ORCL", context);
     assert.deepEqual(result.detail, { instanceId: task, workflow: "running" });
   }
+  schedule("tree", 1440);
+  schedule("explainer", 60);
+  schedule("business-guide", 5);
+  assert.deepEqual(await unsettledValuationBelow(env, "ORCL", now), []);
   schedule("map-derive", 1);
   for (const task of ["explainer", "tree", "valuation"] as const) {
     const result = await AI_TASKS[task].run(env, "ORCL", context);
     assert.deepEqual(result.detail, { waiting: "lower layers", tasks: ["map-derive"] });
   }
+  sql.prepare("UPDATE pipeline_due SET held_at=?").run(now.toISOString());
+  assert.deepEqual(await unsettledValuationBelow(env, "ORCL", now), []);
+  assert.ok(!SUBSCRIPTIONS["tree.published"]?.some(s => s.task === "valuation"));
   const refresh = SUBSCRIPTIONS["fundamentals.updated"] ?? [];
   assert.ok(refresh.some(s => s.task === "extract"));
   assert.ok(refresh.some(s => s.task === "valuation"));

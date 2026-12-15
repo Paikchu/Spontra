@@ -327,7 +327,14 @@ async function assemblePublication(
     decisiveCounterEvidence: Boolean(state.composed?.decisiveCounterEvidence || state.redTeam?.decisiveCounterEvidence),
     coreLogicFailed: Boolean(state.composed?.coreLogicFailed),
   });
-  if (!state.composed) {
+  if (!state.composed && state.verificationGaps) {
+    gaps.push({
+      code: "review_incomplete",
+      field: state.verificationGaps.join(", ") || "valuation_outputs",
+      message: "The valuation did not pass final validation. Check the listed deliverables before relying on a price assessment.",
+      evidenceIds: [],
+    });
+  } else if (!state.composed) {
     gaps.push({
       code: "research_budget_exhausted",
       message: "The assessment is incomplete; the available evidence does not yet establish a current price assessment.",

@@ -303,3 +303,21 @@ test("researchValuation preserves Map fields (evidence, dimensions) across PiRun
   assert.ok(researched.evidence.some((e) => e.evidenceId === "e1111111111"));
   assert.ok(researched.registeredEvidence.some((e) => e.evidenceId === "e1111111111"));
 });
+
+test("model receives the actual calculation schema and can fix independent review files in one pass", async () => {
+  const { buildValuationWorkspaceFiles } = await import("./pi-pipeline.ts");
+  const base = sampleValuationState();
+  const mounted = buildValuationWorkspaceFiles({state: base});
+  const schema = mounted.find(f => f.path.endsWith("/schemas/model-request.json"));
+  assert.equal(schema?.readOnly, true);
+  assert.ok(JSON.parse(String(schema?.content)).required.includes("scenarioProbabilities"));
+  const ws = createInMemoryWorkspace();
+  await seedValidValuationOut(ws, "e1111111111");
+  await ws.fs.writeFile("/workspace/out/redteam.json", JSON.stringify({ weakestAssumptions: Array(4).fill({factor: "pricing", why: "Pricing could be too optimistic.", evidenceIds: ["e1111111111"]}), counterEvidenceIds: [] }));
+  await ws.fs.writeFile("/workspace/out/going-concern.json", JSON.stringify({ status: "unknown", rationale: "Pending additional evidence", evidence: ["e1111111111"] }));
+  const result = await verifyValuationDeliverables(ws, base);
+  assert.equal(result.ok, false);
+  for (const field of ["redteam.json.weakestAssumptions", "redteam.json.decisiveCounterEvidence", "going-concern.json.evidence.0"]) {
+    assert.ok(result.errors.some(e => e.includes(field)), result.errors.join(" | "));
+  }
+});

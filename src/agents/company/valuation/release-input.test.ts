@@ -164,3 +164,44 @@ test("a cached extract cannot outlive the published period or a same-quarter rep
   cache();
   assert.equal(await readValuationData(env, "ORCL"), null);
 });
+
+test("independent SEC cash flow points fill individual holes and reject stale or mixed-currency fallback", async () => {
+  const data = dataForRelease();
+  delete data.release.facts.cash;
+  delete data.release.facts.capex;
+  data.capital!.quarters[0].cashFlow!.investing.lines = null;
+  const points = [{ periodEnd, valueDecimal: "9", sourceAccession: "official" },
+    { periodEnd: dates[1][1], valueDecimal: "4", sourceAccession: "prior" }];
+  data.fundamentals = { series: [
+    { metricKey: "cash_and_cash_equivalents", currency, unitFamily: "currency", available: true, category: "balance_sheet", label: "Cash", points: [points[0]] },
+    { metricKey: "capital_expenditure", currency, unitFamily: "currency", available: true, category: "cash_flow", label: "CapEx", points },
+  ] };
+  const base = () => buildFacts(data, null, periodEnd, currency);
+  assert.equal(base().facts.find(f => f.id === "cash")?.value, 9);
+  assert.equal(base().facts.find(f => f.id === "capex_ttm")?.value, 9 + 4 + 3 + 3);
+  assert.equal(base().releaseMissing, undefined);
+  data.fundamentals.series[0].currency = "EUR";
+  points[1].periodEnd = "2026-07-31";
+  assert.deepEqual(base().releaseMissing, ["capex_ttm", "cash"]);
+});
+
+test("tagged financing uses only consolidated balances in the selected filing and respects the as-of cutoff", async () => {
+  const { financingFromFiling } = await import("./statement-fallback.ts");
+  const query = { ticker: "TEST", periodEnd, currency, cik: "1341439", researchAsOf: "2026-12-15T00:00:00Z" };
+  const material = {
+    createdAt: "2026-12-14T12:00:00Z", ref: { ticker: query.ticker, accession },
+    filing: { ...query, form: "10-Q", accession, reportDate: periodEnd, filedAt: "2026-12-14", documentUrl: url },
+    facts: [["DebtCurrent", 0], ["LongTermDebtNoncurrent", 120], ["FinanceLeaseLiabilityCurrent", 4], ["FinanceLeaseLiabilityNoncurrent", 9]]
+      .map(([name, value]) => ({ concept: "us-gaap:" + name, value, unit: currency, periodMonths: 0, periodStart: null, periodEnd,
+        factId: String(name), sourceLocator: {start: 0, end: 1}, tagged: true, dimensions: "" })),
+  } as unknown as import("../../../foundation/filing-material/contract.ts").MaterialSnapshot;
+  const read = () => financingFromFiling(material, query);
+  assert.deepEqual(read().map(f => [f.id, f.value]), [["debt", 120], ["finance_leases", 13]]);
+  material.facts[0].dimensions = "segment=Europe";
+  assert.ok(!read().some(f => f.id === "debt"));
+  material.facts[0].dimensions = "";
+  material.facts.push({ ...material.facts[1], value: 121 });
+  assert.ok(!read().some(f => f.id === "debt"));
+  assert.deepEqual(financingFromFiling(material, { ...query, researchAsOf: "2026-12-13T15:00:00Z" }), []);
+  assert.deepEqual(financingFromFiling(material, { ...query, ticker: "OTHER" }), []);
+});

@@ -18,7 +18,7 @@ export type TreeLibrary = {
   documents(): Promise<Array<{ url: string; title: string; publishedAt: string | null }>>;
   /** Verbatim passages of one SEC document most about `terms`. */
   read(url: string, terms: string[], maxChars: number): Promise<string | null>;
-  /** The annual report's own section on one disclosed business, verbatim. */
+  /** The issuer's own section on one disclosed business, verbatim. */
   businessSection(names: string[], maxChars: number): Promise<{ url: string; title: string; text: string } | null>;
 };
 type Schema = { type: "object"; properties: Record<string, unknown>; required: string[]; additionalProperties: false };
@@ -95,7 +95,7 @@ type TreeRunInput = {
 
 /**
  * Every source one business's research has seen, numbered in the order its durable steps returned them, so a replay
- * numbers them alike. Each business has its own, under its own prefix, so businesses research in parallel.
+ * numbers them alike. Source identifiers are local to one business.
  */
 class Library {
   readonly list: Material[];
@@ -132,19 +132,22 @@ export async function runBusinessTree(input: TreeRunInput): Promise<BusinessTree
   const scope = { scope: `spontra:business-tree:${input.ticker}`, maxAgeMs: 7 * 24 * 60 * 60_000 };
   const filings = await stage("filings", () => input.filingLibrary ? libraryFilings(input) : collectFilings(input));
   const single = businesses.length === 1;
-  // Businesses research at once: each has its own sources and step names, so the order steps finish in changes nothing.
-  const results = await Promise.all(businesses.map(async (business, index) => {
+  // Sessions of one durable run share /workspace/in and /workspace/out. A new
+  // session clears both directories, so finish reading each branch before mounting the next.
+  const results = [];
+  for (const [index, business] of businesses.entries()) {
     const others = businesses.filter(b => b !== business).map(b => businessHint(b.flowNodeId, b.name));
     const result = await researchBranch({ ...input, stage, scope, business, index, others, single, hits: filings, operationId: `${input.runId ?? input.fingerprint.slice(0, 16)}:tree-b${index + 1}` });
-    return { ...result, business };
-  }));
+    results.push({ ...result, business });
+  }
   const research: NonNullable<BusinessTree["research"]> = results.map(r => ({ flowNodeId: r.business.flowNodeId, steps: r.steps }));
   const kept = results.filter(r => r.branch.children.some(hasContent));
   if (!kept.length) throw new Error("Business tree found nothing it could anchor in the material.");
   // One id per cited source across businesses, numbered in business order.
   const ids = new Map<string, string>(), sources: TreeSource[] = [];
-  const rename = new Map<string, string>();
-  for (const r of kept) {
+  const branches = kept.map(r => {
+    // Each branch can use "own-section" and "web-1" for completely different documents.
+    const rename = new Map<string, string>();
     const cited = new Set([...r.branch.summary?.sourceIds ?? [], ...r.branch.children.flatMap(citedIds)]);
     for (const m of r.library.list.filter(m => cited.has(m.id))) {
       let id = ids.get(m.url);
@@ -152,8 +155,8 @@ export async function runBusinessTree(input: TreeRunInput): Promise<BusinessTree
       else if (m.own) sources.find(x => x.id === id)!.own = true;
       rename.set(m.id, id);
     }
-  }
-  const branches = kept.map(r => renameSources(r.branch, rename));
+    return renameSources(r.branch, rename);
+  });
   return {
     schemaVersion: "business-tree.v1", ticker: input.ticker, companyName: input.companyName, generatedAt: input.now, model: input.modelVersion,
     fingerprint: input.fingerprint, periodEnd: input.periodEnd, branches, sources, research,
@@ -183,7 +186,7 @@ export type TreeSpec = {
   business: TreeBusiness; index: number; others: string[]; single: boolean;
   /** The filings the flow was read from, and the sources the research starts from. */
   filings: TreeFiling[]; hits: TreeHit[];
-  /** The annual report's own section on this business, read before the session. */
+  /** The issuer's own description of this business, read before the session. */
   section: { url: string; title: string; text: string } | null;
   runId?: string;
 };
@@ -197,8 +200,34 @@ export function openTree(spec: TreeSpec): TreeState {
   // The statement's own children are the first level; the model hangs what it finds under them.
   st.drafts = spec.business.children.map(child => ({ id: `${prefix}-n${++st.counter}`, parentId: null, name: businessHint(child.flowNodeId, child.name), gloss: null, kind: "line", flowNodeId: child.flowNodeId, summary: null, anchor: null, revenue: [] }));
   const material = spec.section ? library.register({ url: spec.section.url, title: spec.section.title, snippet: "", publishedAt: null, own: true }) : null;
-  if (spec.section && material) { material.text = spec.section.text; material.read = true; }
+  if (spec.section && material) {
+    material.text = spec.section.text;
+    material.read = true;
+  }
   return st;
+}
+
+/** Recover only explicit list items that the issuer names under the segment.
+ * Each item still goes through branch review and the ordinary public anchor check. */
+export function filedListDrafts(spec: TreeSpec, sourceId: string): Draft[] {
+  if (spec.business.children.length || !spec.section || !isSecUrl(spec.section.url)) return [];
+  const lines = spec.section.text.split("\n").map(s => s.trim()).filter(Boolean);
+  const lead = lines[0];
+  if (!lead || !namedIn(spec.business.name, lead) ||
+    !/\b(?:comprises|includes|consists of)(?: the following(?: offerings| products| businesses)?)?:$/i.test(lead)) return [];
+  const items: Draft[] = [];
+  for (let i = 1; i + 1 < lines.length && /^[•▪●]$/.test(lines[i]!); i += 2) {
+    const opening = /^([^,;]{2,80}),\s+(?:including|comprising|which (?:includes|provides|comprises))\b/i.exec(lines[i + 1]!);
+    if (!opening) continue;
+    const name = opening[1]!.trim();
+    const text = lead + " … " + lines[i + 1]!.slice(0, 170).replace(/\s+\S*$/, "");
+    if (!name || text.length > TREE_LIMITS.anchor || !namedIn(name, text) || !quotedIn(text, spec.section.text)) continue;
+    if (items.some(item => compactName(item.name) === compactName(name))) continue;
+    items.push({ id: "b" + (spec.index + 1) + "-listed-" + (i + 1) / 2, parentId: null, name, gloss: null, kind: "line",
+      flowNodeId: null, summary: null, anchor: { text, sourceIds: [sourceId] }, revenue: [] });
+    if (items.length === TREE_LIMITS.children) break;
+  }
+  return items;
 }
 
 async function researchBranch(ctx: BranchStatic & { run: SessionRunner; operationId: string; hits: TreeHit[]; runId?: string }): Promise<{ branch: TreeBranch; steps: TreeStep[]; library: Library }> {
@@ -211,8 +240,8 @@ async function researchBranch(ctx: BranchStatic & { run: SessionRunner; operatio
     business, index, others: ctx.others, single: ctx.single, filings: ctx.filings ?? [], hits: ctx.hits, section, ...(ctx.runId ? { runId: ctx.runId } : {}) };
   const start = openTree(spec);
   const report = start.list.find(m => m.own && m.read && spec.section && m.text === spec.section.text);
-  const annualReport = report ? `[${report.id}] ${report.title}\n${report.text}` : null;
-  const before: TreeStep[] = report && annualReport ? [{ thought: "The harness read the annual report's section on this business.", action: "read", input: JSON.stringify({ source: report.id, focus: label }), observation: annualReport.slice(0, 800) }] : [];
+  const annualReport = report ? `[own-section] ${report.title}\n${report.text}` : null;
+  const before: TreeStep[] = report && annualReport ? [{ thought: "", action: "read", input: JSON.stringify({ source: "own-section", focus: label }), observation: annualReport.slice(0, 800) }] : [];
   const opening = JSON.stringify({
     company: ctx.companyName, ticker: ctx.ticker, period: ctx.periodEnd,
     business: { name: label, filingName: business.name }, otherBusinesses: ctx.others,
@@ -229,7 +258,11 @@ async function researchBranch(ctx: BranchStatic & { run: SessionRunner; operatio
   }));
   const last = traceSteps.at(-1);
   if (outcome.reason === "failed" && last?.action === "invalid") throw new Error(`Business tree for ${label}: model replies kept failing; last: ${last.observation.slice(0, 300)}`);
-  const st = outcome.state;
+  const st = outcome.state?.drafts ? outcome.state : start;
+  if (!st.drafts.length) {
+    const own = st.list.find(m => m.own && m.url === spec.section?.url);
+    if (own) st.drafts = filedListDrafts(spec, own.id);
+  }
   const steps = [...before, ...traceSteps];
   const library = new Library(prefix, st.list);
   return { ...await branchWork({ ...ctx, library }, st).conclude(steps), library };
