@@ -128,7 +128,7 @@ export function assertPortfolioOwnerAccess(
   }
   const configuredOwner = (env.PORTFOLIO_OWNER_EMAIL || "").trim().toLowerCase();
   if (!configuredOwner) {
-    return { allowed: true };
+    return { allowed: false, reason: "Portfolio owner is not configured" };
   }
   if (configuredOwner !== normalizedCaller) {
     return { allowed: false, reason: "Portfolio is restricted to the configured owner account" };
@@ -437,6 +437,41 @@ export async function readPortfolioDashboard(
   }
 
   if (options.forceRefresh) {
+    const syncAlreadyInProgress = Boolean(
+      cachedRecord?.syncInProgressUntil && Date.parse(cachedRecord.syncInProgressUntil) > nowMs,
+    );
+    const claimed = cachedRecord
+      ? !syncAlreadyInProgress &&
+        (await tryClaimPortfolioSyncLease(
+          env.DB,
+          nowIso,
+          new Date(nowMs + PORTFOLIO_SYNC_LEASE_MS).toISOString(),
+          OWNER_PORTFOLIO_KEY,
+        ))
+      : true;
+    if (cachedRecord && !claimed) {
+      const syncedAtMs = Date.parse(cachedRecord.syncedAt);
+      const ageSeconds = Number.isFinite(syncedAtMs) ? Math.max(0, Math.floor((nowMs - syncedAtMs) / 1000)) : null;
+      const dashboard = assembleDashboard({
+        configured: true,
+        payload: cachedRecord.payload,
+        retrievedAt: cachedRecord.payload.retrievedAt,
+        diagnosis,
+        diagnosisHistory,
+        marketContext,
+        cache: {
+          source: "stale-cache",
+          syncedAt: cachedRecord.syncedAt,
+          expiresAt: cachedRecord.expiresAt,
+          stale: true,
+          refreshing: true,
+          ageSeconds,
+          lastSyncError: cachedRecord.lastSyncError,
+        },
+      });
+      const etag = await computePortfolioDashboardEtag(dashboard, cachedRecord.payloadHash);
+      return { dashboard, etag };
+    }
     const outcome = await syncPortfolioCache(env, config, {
       existing: cachedRecord,
       now,

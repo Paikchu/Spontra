@@ -232,7 +232,7 @@ export async function triggerMacroResearchRun(
   const snapshot = opts?.snapshot ?? (await buildAndFreezeMacroLedger(snapEnv));
   const harness = await readMacroHarnessConfig(db);
   const now = new Date().toISOString();
-  const reportId = `macro_us_${now.slice(0, 10).replaceAll("-", "")}_${snapshot.snapshotId.slice(-6)}`;
+  const reportId = "macro_us_regime";
 
   const runInput: PublicResearchRunInput = {
     reportId,
@@ -256,6 +256,7 @@ export async function triggerMacroResearchRun(
     sourceUrls: [],
     allowedDomains: harness.webResearch.allowedDomains,
     filings: [],
+    snapshotId: snapshot.snapshotId,
     dependencies: [],
   };
 

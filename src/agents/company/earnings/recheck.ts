@@ -1,6 +1,6 @@
 import { checkBlock, figureInText, quoteInText } from "../../../foundation/publishing/artifact-runtime/html.ts";
 import { readPublishedDocument, readWorkState, recordCheck } from "../../../foundation/publishing/artifact/store.ts";
-import { readMaterialSnapshot } from "../../../foundation/filing-material/index.ts";
+import { listFilingMaterials, readMaterialSnapshot } from "../../../foundation/filing-material/index.ts";
 import { sourceText } from "../../../foundation/filing-material/read.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { evaluate, namesIn, replayComputed } from "./facts.ts";
@@ -9,14 +9,20 @@ import type { FilingWork } from "./filing-spec.ts";
 export type RecheckItem = { block: string; kind: "figure" | "quote"; ref: string; shown: string; status: "holds" | "differs" | "unreadable"; reason?: string };
 export type RecheckResult = { version: number; checked: number; holds: number; differs: number; unreadable: number; items: RecheckItem[] };
 
-export async function recheckFiling(env: AnalysisEnv, ticker: string, accession: string): Promise<RecheckResult | null> {
-  const document = await readPublishedDocument(env, "filing-report", ticker, accession);
+export async function recheckFiling(env: AnalysisEnv, ticker: string, subject: string): Promise<RecheckResult | null> {
+  const document = await readPublishedDocument(env, "filing-report", ticker, subject);
   if (!document) return null;
-  const work = await readWorkState<FilingWork>(env, "filing-report", ticker, accession);
+  const work = await readWorkState<FilingWork>(env, "filing-report", ticker, subject);
   const known = new Map(document.sources.map(s => [s.id, s]));
   const texts = new Map<string, { text: string; exact?: number } | null>();
-  const refs = [work?.material, ...(work?.periodic?.materials ?? [])].filter((ref): ref is NonNullable<typeof ref> => !!ref);
-  const snapshots = await Promise.all([...new Map(refs.map(ref => [`${ref.accession}:${ref.version}`, ref])).values()].map(ref => readMaterialSnapshot(env, ref)));
+  let refs = [work?.material, ...(work?.periodic?.materials ?? [])].filter((ref): ref is NonNullable<typeof ref> => !!ref);
+  if (!refs.length && /^earnings:\d{4}-\d{2}-\d{2}$/.test(subject)) {
+    const periodEnd = subject.slice("earnings:".length);
+    const mats = await listFilingMaterials(env, ticker).catch(() => []);
+    refs = mats.flatMap((m) =>
+      m.status === "ready" && (m.filing.reportDate || "").slice(0, 10) === periodEnd ? [m.ref] : []);
+  }
+  const snapshots = await Promise.all([...new Map(refs.map(ref => [`${ref.accession}:${ref.version}`, ref])).values()].map(ref => readMaterialSnapshot(env, ref).catch(() => null))).then(xs => xs.filter((x): x is NonNullable<typeof x> => Boolean(x)));
   const facts = new Map(snapshots.flatMap(material => material.facts.map(f => [f.factId, f.value] as const)));
   const typedFacts = new Map(snapshots.flatMap(material => material.facts.map(f => [f.factId, { value: f.value, unit: f.unit, kind: "fact" as const, material: material.ref }] as const)));
   const recompute = (id: string, seen = new Set<string>()): number | undefined => {
@@ -42,6 +48,8 @@ export async function recheckFiling(env: AnalysisEnv, ticker: string, accession:
       found = value === undefined ? null : { text: `${computed.label}: ${value} ${computed.unit}`, exact: value };
     } else if (prov?.origin === "computed") {
       found = { text: `${prov.label}: ${prov.value} ${prov.unit}`, exact: prov.value };
+    } else if (prov?.origin === "source" && typeof prov.valueBase === "number") {
+      found = { text: `${prov.label}: ${prov.shown ?? prov.valueBase} ${prov.unit ?? ""}`.trim(), exact: prov.valueBase };
     } else {
       let source: Awaited<ReturnType<typeof sourceText>> = null;
       for (const material of snapshots) { source = await sourceText(env, material, id); if (source) break; }
@@ -70,6 +78,6 @@ export async function recheckFiling(env: AnalysisEnv, ticker: string, accession:
   }
   const count = (status: RecheckItem["status"]) => items.filter(i => i.status === status).length;
   const result: RecheckResult = { version: document.version, checked: items.length, holds: count("holds"), differs: count("differs"), unreadable: count("unreadable"), items };
-  await recordCheck(env, "filing-report", ticker, accession, document.version, "recheck", 0, { ...result, items: items.filter(i => i.status !== "holds") });
+  await recordCheck(env, "filing-report", ticker, subject, document.version, "recheck", 0, { ...result, items: items.filter(i => i.status !== "holds") });
   return result;
 }

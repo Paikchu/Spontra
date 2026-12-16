@@ -151,19 +151,8 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
   const byAccession = new Map(filings.map(f => [f.accessionNumber, f]));
   const result = { started: [] as string[], waiting: [] as string[] };
   const sessions = deps.sessions ?? filingSessions(env);
-  // Serialize evolution runs that target the same living topic so concurrent filings never fork versions.
-  const activeTopics = new Set<string>();
-  const runningRows = (await db.prepare("SELECT accession_number FROM filing_analyses WHERE ticker = ? AND status = 'running'")
-    .bind(ticker).all<{ accession_number: string }>().catch(() => ({ results: [] as Array<{ accession_number: string }> }))).results;
-  if (runningRows.length) {
-    const topicsByKey = await readReportTopics(db, ticker).catch(() => new Map());
-    for (const r of runningRows) {
-      const hit = topicsByKey.get(r.accession_number);
-      if (hit) activeTopics.add(hit.topicId);
-      const aliasRow = await repository.getCache<{ topicId?: string }>(`${QUARTER_ALIAS_PREFIX}${ticker}:${r.accession_number}`).catch(() => null);
-      if (aliasRow?.payload?.topicId) activeTopics.add(aliasRow.payload.topicId);
-    }
-  }
+  // Serialize evolution runs that target the same living topic across both filing_analyses and sec_analysis_jobs.
+  const activeTopics = await activeTopicIdsForTicker(db, ticker, repository);
   const start = async (row: FilingRow, profile: FilingProfile, filing: SecFiling, material: MaterialSnapshot, request: StartOptions) => {
     const sessionId = request.requestedBy === "manual" && request.runId ? request.runId : `${runId}-${row.accession}`;
     const jobVersion = jobAnalysisVersionFor(row.form);
@@ -423,6 +412,44 @@ export async function resumeFilingRun(
   };
 }
 
+async function activeTopicIdsForTicker(
+  db: D1Database,
+  ticker: string,
+  repository: D1SecRepository = new D1SecRepository(db),
+): Promise<Set<string>> {
+  const activeTopics = new Set<string>();
+  const runningCut = new Date(Date.now() - 4 * 60 * 60_000).toISOString();
+  const [runningAnalyses, runningJobs, topicsByKey] = await Promise.all([
+    db.prepare("SELECT accession_number FROM filing_analyses WHERE ticker = ? AND status = 'running'")
+      .bind(ticker).all<{ accession_number: string }>().catch(() => ({ results: [] as Array<{ accession_number: string }> })),
+    db.prepare("SELECT accession_number, workflow_instance_id FROM sec_analysis_jobs WHERE ticker = ? AND status IN ('queued','running') AND updated_at >= ?")
+      .bind(ticker, runningCut).all<{ accession_number: string; workflow_instance_id: string | null }>()
+      .catch(() => ({ results: [] as Array<{ accession_number: string; workflow_instance_id: string | null }> })),
+    readReportTopics(db, ticker).catch(() => new Map()),
+  ]);
+  const activeAccessions = new Set<string>([
+    ...runningAnalyses.results.map(r => r.accession_number),
+    ...runningJobs.results.map(r => r.accession_number),
+  ]);
+  for (const acc of activeAccessions) {
+    const hit = topicsByKey.get(acc);
+    if (hit) activeTopics.add(hit.topicId);
+    const aliasRow = await repository.getCache<{ topicId?: string }>(`${QUARTER_ALIAS_PREFIX}${ticker}:${acc}`).catch(() => null);
+    if (aliasRow?.payload?.topicId) activeTopics.add(aliasRow.payload.topicId);
+  }
+  const safeTicker = ticker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const job of runningJobs.results) {
+    const wf = job.workflow_instance_id ?? "";
+    for (const topic of topicsByKey.values()) {
+      const safeTopic = topic.topicId.replace(/[^A-Za-z0-9._-]/g, "-");
+      if (new RegExp(`^topic-${safeTicker}-${safeTopic.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-`).test(wf)) {
+        activeTopics.add(topic.topicId);
+      }
+    }
+  }
+  return activeTopics;
+}
+
 /**
  * General entry point for evolving a living Artifact on any incoming information stream
  * (non-US disclosures, transcripts, follow-up news, Web Search findings, or ongoing events).
@@ -448,6 +475,10 @@ export async function startTopicEvolution(
   const at = now.toISOString();
   const ticker = input.ticker.trim().toUpperCase();
   const requestedBy = input.requestedBy ?? "scheduled";
+  const activeTopics = await activeTopicIdsForTicker(db, ticker);
+  if (activeTopics.has(input.topicId)) {
+    throw new Error(`Topic ${input.topicId} for ${ticker} already has an active analysis run`);
+  }
   const bundle = await buildEventTopicBundle(env, {
     ticker,
     topicId: input.topicId,

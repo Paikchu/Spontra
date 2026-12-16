@@ -105,16 +105,26 @@ export const AI_TASKS = {
       const below = await unsettledValuationBelow(env, ticker, context.now);
       if (below.length) return settling(below);
       const store = new ValuationStore(env.DB!);
-      const input = await buildValuationInput(env, ticker, context.now.toISOString());
-      if (input) {
-        const current = await store.current(ticker);
-        const published = current?.version_id ? await store.version(ticker, current.version_id) : null;
-        const reassess = (await readValuationCompanyInputs(env.DB!, ticker)).reassess;
-        const held = methodChangeHeldBack(reassess, published, { methodVersion: VALUATION_VERSION, financialPeriodEnd: input.financialPeriodEnd }, ticker);
-        if (held) return { status: "done", detail: { skipped: "method change held back", ...held } };
-      }
+      let computedFp: string | null | undefined;
       return runWhenChanged(env, "valuation", "valuation", ticker, context, env.VALUATION_WORKFLOW,
-        async () => input ? runFingerprint(input.fingerprint) : null, () => store.publishedFingerprint(ticker));
+        async () => {
+          const input = await buildValuationInput(env, ticker, context.now.toISOString());
+          if (!input) {
+            computedFp = null;
+            return null;
+          }
+          const current = await store.current(ticker);
+          const published = current?.version_id ? await store.version(ticker, current.version_id) : null;
+          const reassess = (await readValuationCompanyInputs(env.DB!, ticker)).reassess;
+          const held = methodChangeHeldBack(reassess, published, { methodVersion: VALUATION_VERSION, financialPeriodEnd: input.financialPeriodEnd }, ticker);
+          if (held) {
+            computedFp = null;
+            return null;
+          }
+          computedFp = await runFingerprint(input.fingerprint);
+          return computedFp;
+        },
+        () => store.publishedFingerprint(ticker));
     },
   },
 

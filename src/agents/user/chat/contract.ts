@@ -300,6 +300,7 @@ export type GuardVerdict = {
   providerId?: string;
   model?: string;
   bypassed?: boolean;
+  transient?: boolean;
 };
 
 export type UserAgentSseEvent =

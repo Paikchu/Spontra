@@ -1,6 +1,6 @@
 import type { AiRun, AiRunKind, AiRunStatus, AiRunTrigger, AiVersion, AiVersionSummary } from "../../api/admin/types/ai-runs-admin.ts";
 import { sha256 } from "../../lib/sha256.ts";
-import { KIND_FEATURE, recordFeatureFailure } from "../../api/admin/messages.ts";
+import { KIND_FEATURE, recordFeatureFailure } from "../../foundation/admin-messages.ts";
 
 /**
  * Run records and published versions of the findings, explainer and business-tree workflows, kept in

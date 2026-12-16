@@ -56,7 +56,7 @@ export const deepseekAdapter: LlmProviderAdapter = {
       baseUrl: config.baseUrl,
       ...(options?.headers ? { headers: options.headers } : {}),
       reasoning: config.supportedEfforts.length > 0,
-      contextWindow: CONTEXT_WINDOW,
+      contextWindow: template.contextWindow && template.contextWindow > 0 ? template.contextWindow : CONTEXT_WINDOW,
       maxTokens: SEC_MODEL_OUTPUT_TOKENS,
       thinkingLevelMap: map,
       compat: { ...template.compat, supportsReasoningEffort: config.supportedEfforts.length > 0 },

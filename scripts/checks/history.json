@@ -76,7 +76,15 @@
     "0072_agent_article_traces.sql": "c8269fb520aba5d2583c29bd6bbc0a105382bf9e0682f4626caeba6119e4937d",
     "0073_perf_read_indexes.sql": "dd359786b650cd77f354a5e0f05e0e23acb9320116983bcc60e260fd02a2f707",
     "0074_ai_providers.sql": "0ce652f069ab8e43178bec29167b0150e2932adf5dece1ab3c02ba8e49efed93",
-    "0075_custom_ai_providers.sql": "bd777045dea883534cdcb06319d4634fb70a7df97f9d93afb5b7c35aaa50030f"
+    "0075_custom_ai_providers.sql": "bd777045dea883534cdcb06319d4634fb70a7df97f9d93afb5b7c35aaa50030f",
+    "0076_ai_models_runtime_sync.sql": "53c30c82271ed7bfd1c32e016b1fbeb6d47b544676816eccdd545bae6ee0844f",
+    "0077_portfolio_snaptrade.sql": "8adab1b85ecd04d6fc217dcc2fa5a0b60d7efd7bf76ae9b5d2b1997d64793437",
+    "0078_ai_provider_routing.sql": "495c535ded266832cded2ffd1f37a5af156eda9c926f87fce351764efdf72580",
+    "0079_portfolio_cache.sql": "3d711bd521b8915f40a595932133d37a45433d90e729a259bf53d8d69955e9e5",
+    "0080_retire_capital_flow.sql": "9ee95fa48d9ee9872b9f19738d9648e4baf791014b0fe3fbd4baf21b36f291c9",
+    "0081_user_agent_subscribers.sql": "f6df371662d6f65db2e11f78af7a37e17e25944c830ab5465d24301d8612880f",
+    "0082_drop_retired_tables.sql": "7253d88d33abf87574e1b96d1db9dbcce31b37b9ae8abce64e5cb795325becd5",
+    "0083_drop_second_pass_retired_tables.sql": "0236be4d423b61f34c464f7c1351be12349d915bb5be4c5dbb1e8f8041fc2d9d"
   },
   "durableObjects": [
     {
@@ -95,6 +103,24 @@
       "tag": "stage-v2",
       "deleted_classes": [
         "StageAgent"
+      ]
+    },
+    {
+      "tag": "sandbox-v1",
+      "new_sqlite_classes": [
+        "SpontraSandbox"
+      ]
+    },
+    {
+      "tag": "sandbox-v2",
+      "deleted_classes": [
+        "SpontraSandbox"
+      ]
+    },
+    {
+      "tag": "user-agent-v1",
+      "new_sqlite_classes": [
+        "UserAgent"
       ]
     }
   ],

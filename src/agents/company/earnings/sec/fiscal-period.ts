@@ -2,12 +2,12 @@ import type { SecFiscalPeriod, SecFiling } from '../report-contract.ts';
 import type { D1SecRepository } from './d1.ts';
 
 export const fiscalPeriodKey = (filing: Pick<SecFiling, 'ticker' | 'accessionNumber'>) => `sec:fiscal-period:v1:${filing.ticker}:${filing.accessionNumber}`;
-const periodic = (form: string) => /^(10-Q|10-K|20-F)(\/A)?$/.test(form);
+const periodic = (form: string) => /^(10-Q|10-K|20-F|40-F)(\/A)?$/.test(form);
 
 /** A DEI focus the form can carry: an annual report the fiscal year, a quarterly report one of its first three quarters. */
 function focusFits(form: string, period: string): boolean {
   if (!/^(FY|Q[1-4]|H[12]|M9)$/.test(period)) return false;
-  if (/^(10-K|20-F)/.test(form)) return period === 'FY';
+  if (/^(10-K|20-F|40-F)/.test(form)) return period === 'FY';
   return !/^10-Q/.test(form) || /^Q[1-3]$/.test(period);
 }
 

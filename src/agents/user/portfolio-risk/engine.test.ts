@@ -353,3 +353,85 @@ test("normalizePersonalPortfolio computes daily P&L and portfolio daily change p
   assert.equal(snap.exposure.dayPnl, 789.47);
   assert.equal(snap.exposure.dayChangePct, 4.11);
 });
+
+test("normalizePersonalPortfolio handles multi-currency cash, cash_equivalent fallback equity, netEquity<=0 guard, and cash_only leverageRatio", () => {
+  const fetched: SnapTradeFetchedPortfolio = {
+    retrievedAt: "2026-12-10T16:00:00.000Z",
+    connections: [{ id: "c1", brokerage: { slug: "BRK", name: "BRK", display_name: "BRK" }, type: "read", disabled: false }],
+    partialFailures: [],
+    accounts: [
+      {
+        account: { kind: "investment", id: "acct-cash", connection_id: "c1", display_name: "Cash", masked_account_number: "****2222", is_paper: false } as never,
+        balances: {
+          account_id: "acct-cash",
+          cash_or_margin: "cash",
+          net_value: null as never,
+          cash: [
+            { currency: "USD", amount: "1000" },
+            { currency: "CAD", amount: "1000" },
+          ],
+          buying_power: null,
+          margin: null,
+          data_freshness: { as_of: "2026-12-10T15:59:00.000Z" },
+        },
+        positionsAsOf: "2026-12-10T15:59:00.000Z",
+        recentOrdersAsOf: "2026-12-10T15:59:00.000Z",
+        positions: [
+          {
+            instrument: { kind: "stock", id: "s-a", symbol: "ALPHA", raw_symbol: "ALPHA", currency: "USD" },
+            units: "50",
+            price: "100",
+            cost_basis: "90",
+            currency: "USD",
+          },
+          {
+            instrument: { kind: "mutualfund", id: "m-1", symbol: "MMF1", raw_symbol: "MMF1", currency: "USD" },
+            units: "3000",
+            price: "1",
+            cost_basis: "1",
+            currency: "USD",
+            cash_equivalent: true,
+          },
+        ],
+        recentOrders: [],
+        transactions: null,
+      },
+    ],
+  };
+
+  // fxRatesToBase: CAD=0.7 => USD cash 1000 + CAD cash 700 = 1700 cashTotal
+  // equity position 5000 + cash_equivalent 3000 + cashTotal 1700 => netEquity = 9700
+  const normal = normalizePersonalPortfolio({
+    fetched,
+    baseCurrency: "USD",
+    fxRatesToBase: { USD: 1, CAD: 0.7 },
+  });
+  const snap = normal.snapshot!;
+  assert.equal(snap.exposure.cashTotal, 1700);
+  assert.equal(snap.exposure.netEquity, 9700);
+  // cash_only leverageRatio excludes cash_equivalent: 5000 / 9700 = 0.52
+  assert.equal(snap.margin?.basis, "cash_only");
+  assert.equal(snap.margin?.leverageRatio, 0.52);
+
+  // Guard netEquity <= 0 with positive cashTotal via underwater margin debt
+  const underwater: SnapTradeFetchedPortfolio = {
+    ...fetched,
+    accounts: [
+      {
+        ...fetched.accounts[0]!,
+        balances: {
+          ...fetched.accounts[0]!.balances!,
+          cash_or_margin: "margin",
+          net_value: { amount: "-500", currency: "USD" },
+          margin: { loan_balances: [{ currency: "USD", amount: "12000" }] },
+        },
+      },
+    ],
+  };
+  const guarded = normalizePersonalPortfolio({
+    fetched: underwater,
+    baseCurrency: "USD",
+    fxRatesToBase: { USD: 1, CAD: 0.7 },
+  });
+  assert.ok((guarded.snapshot?.exposure.cashWeightPct ?? -1) > 0 && (guarded.snapshot?.exposure.cashWeightPct ?? 999) <= 100);
+});

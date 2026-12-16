@@ -15,6 +15,7 @@ import {
 import type { HostModuleDispatch } from "../../../ai/computer/workspace.ts";
 import type { PiAgentSpec } from "../../../ai/pi/runtime.ts";
 import { exportMaterialWorkspaceFiles } from "../../../foundation/filing-material/export.ts";
+import { isSecUrl } from "../../../foundation/sec-archive/sec-sources.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { PublicResearchDraft, ResearchReview, SourceSnapshot } from "./contract.ts";
@@ -25,6 +26,7 @@ import { publicResearchDraftSchema } from "./schema.ts";
 
 const REVIEW_ISSUES_PATH = `${WORKSPACE_REVIEW}/issues.json`;
 const PI_VERSION = "public-research.pi.v1";
+const dayStamp = (s: string) => (s.includes("T") ? s : `${s.slice(0, 10)}T00:00:00.000Z`);
 
 export type PublicResearchPiState = {
   sources: SourceSnapshot[];
@@ -82,7 +84,7 @@ export const PURE_PI_PUBLIC_RESEARCH_SYSTEM = `You are a single autonomous publi
 
 Available tools:
 - Workspace file tools: read, write, edit, ls, find, grep.
-- execute: runs an async ESM function inside the Dynamic Worker runtime with:
+- exec: runs an async ESM function inside the Dynamic Worker runtime with:
   - codemode:web (search, read for approved domains only; enforces asOf cutoff and search/read quotas)
   - codemode:utils (round, safeDiv, pctChange, bpsDiff, cagr, parseCsv)
   - codemode:spontra (verify() to validate /workspace/out/* deliverables, previewStage(stageSpec) when applicable)
@@ -91,7 +93,7 @@ Rules:
 1. Read /workspace/CONTRACT.md and /workspace/in/* first. Distinguish observed facts, assumptions, and scenarios; never invent numbers.
 2. Fetch new sources via web.read and copy exact excerpts, with every observed value present in its cited excerpt. Source availability (publishedAt & periodEnd) MUST not exceed asOf; URLs in out/sources.json MUST belong to allowedDomains.
 3. Always write /workspace/out/draft.json, /workspace/out/review.json (checking every claim in draft.json once), and /workspace/out/sources.json when adding new excerpts.
-4. For macro runs with stageSpec, run codemode:spontra.previewStage(stageSpec) until ok=true, then run codemode:spontra.verify() before ending your turn.`;
+4. For macro runs with stageSpec, run codemode:spontra.previewStage(stageSpec) until ok=true, then run codemode:spontra.verify() inside exec before ending your turn.`;
 
 function withinDomain(uri: string, domains: readonly string[]): boolean {
   try {
@@ -126,7 +128,7 @@ ${strategy.reviewerNote}
 ${run.frozenFilings.length ? "- `/workspace/in/filings/{i}/`: prepared frozen SEC filing materials (`manifest.json`, `sections/*.md`, `tables/*.csv`).\n" : ""}${
     spec.draft ? "- `/workspace/in/draft.json` & `/workspace/in/notes.json`: enrichment baseline draft and prior evidence notes.\n" : ""
   }${spec.previousReview ? "- `/workspace/in/previous-review.json`: prior review issues to resolve.\n" : ""}
-## 2. Host Modules inside \`execute\`
+## 2. Host Modules inside \`exec\`
 - \`import * as web from "codemode:web"\` -> \`await web.search(query)\`, \`await web.read(hitId)\` (enforces \`allowedDomains\`, \`asOf\`, and session quotas).
 - \`import * as utils from "codemode:utils"\` -> financial & CSV helpers.
 - \`import * as spontra from "codemode:spontra"\`:
@@ -140,7 +142,7 @@ ${run.frozenFilings.length ? "- `/workspace/in/filings/{i}/`: prepared frozen SE
 - Optional \`/workspace/out/notes.json\` (\`{ "conclusions": [...], "gaps": [...] }\`) and optional \`/workspace/out/calc.js\` + \`/workspace/out/computations.json\`.
 
 ## 4. Verification
-Run \`spontra.verify()\` inside \`execute\` before stopping. Failures are saved to \`${REVIEW_ISSUES_PATH}\`.
+Run \`spontra.verify()\` inside \`exec\` before stopping. Failures are saved to \`${REVIEW_ISSUES_PATH}\`.
 `;
 }
 
@@ -228,7 +230,8 @@ export async function verifyPublicResearchDeliverables(
     initialSources: readonly SourceSnapshot[];
     webState?: WorkspaceWebState;
     filingSourceRefs?: readonly string[];
-    validateStageSpec?: (stageSpec: unknown, allSources: SourceSnapshot[]) => Promise<{ ok: boolean; errors?: string[] }>;
+    filingSourcesById?: ReadonlyMap<string, SourceSnapshot>;
+    validateStageSpec?: (stageSpec: unknown, allSources: SourceSnapshot[], claimIds?: ReadonlySet<string>) => Promise<{ ok: boolean; errors?: string[] }>;
     nowIso?: string;
   },
 ): Promise<PublicResearchVerifyResult> {
@@ -266,7 +269,20 @@ export async function verifyPublicResearchDeliverables(
       const contentHash = await sha256(entry.excerpt);
       const page = Object.values(options.webState?.fetched ?? {}).find(p => p.url === entry.url &&
         entry.excerpt.split(/\n\n+/).filter(Boolean).every(part => p.text.includes(part)));
-      if (options.webState && !page && !sources.some(s => s.uri === entry.url && s.excerpt === entry.excerpt && s.id === entry.id)) {
+      const mountedFilingMatch =
+        entry.id && options.filingSourcesById?.has(entry.id)
+          ? options.filingSourcesById.get(entry.id)
+          : undefined;
+      const inMountedFiling = Boolean(
+        mountedFilingMatch &&
+          (mountedFilingMatch.uri === entry.url || isSecUrl(entry.url)),
+      );
+      if (
+        options.webState &&
+        !page &&
+        !inMountedFiling &&
+        !sources.some(s => s.uri === entry.url && s.excerpt === entry.excerpt && s.id === entry.id)
+      ) {
         sourceErrors.push("Use web.read and quote exact archived text for "+entry.url);
         continue;
       }
@@ -364,6 +380,20 @@ export async function verifyPublicResearchDeliverables(
         return persistResearchIssues(workspace, ["Enrichment must retain original claim and observation IDs."]);
       }
     }
+    for (const observation of parsedBody.observations) {
+      if (observation.sourceId && !sources.some(s => s.id === observation.sourceId)) {
+        const mounted = options.filingSourcesById?.get(observation.sourceId);
+        if (mounted) sources.push(mounted);
+      }
+    }
+    for (const claim of parsedBody.claims) {
+      for (const sid of claim.sourceIds) {
+        if (!sources.some(s => s.id === sid)) {
+          const mounted = options.filingSourcesById?.get(sid);
+          if (mounted) sources.push(mounted);
+        }
+      }
+    }
     for (const observation of draft.observations) {
       if (observation.status !== "observed" || observation.value === null) continue;
       const source = sources.find(s => s.id === observation.sourceId);
@@ -389,7 +419,8 @@ export async function verifyPublicResearchDeliverables(
       }
     }
     if (options.validateStageSpec && draft.stageSpec !== undefined) {
-      const stageCheck = await options.validateStageSpec(draft.stageSpec, sources);
+      const claimIdSet = new Set(draft.claims.map((c) => c.id));
+      const stageCheck = await options.validateStageSpec(draft.stageSpec, sources, claimIdSet);
       if (!stageCheck.ok) {
         return persistResearchIssues(workspace, stageCheck.errors ?? ["Invalid draft.stageSpec"]);
       }
@@ -442,6 +473,7 @@ export function createPublicResearchPiLoader(strategies: MarketResearchStrategie
   return async function publicResearchPiLoader(
     spec: PublicResearchSessionSpec,
     env: AnalysisEnv,
+    loaderOptions?: { skipWorkspaceFiles?: boolean },
   ): Promise<PiAgentSpec<PublicResearchPiState>> {
     const [{ effectiveProviderFor }, { readMaterialSnapshot }] = await Promise.all([
       import("../../../ai/config.ts"),
@@ -467,18 +499,43 @@ export function createPublicResearchPiLoader(strategies: MarketResearchStrategie
 
     const extraFiles: WorkspaceFile[] = [];
     const filingSourceRefs: string[] = [];
-    if (strategy.workspaceFiles) {
+    const filingSourcesById = new Map<string, SourceSnapshot>();
+    if (strategy.workspaceFiles && !loaderOptions?.skipWorkspaceFiles) {
       extraFiles.push(...(await strategy.workspaceFiles({ env, run })));
     }
     for (const [idx, ref] of run.frozenFilings.entries()) {
       const snapshot = await readMaterialSnapshot(env, ref).catch(() => null);
       if (!snapshot) continue;
       const exported = exportMaterialWorkspaceFiles(snapshot, { prefix: `/workspace/in/filings/${idx + 1}` });
-      extraFiles.push(...exported.files);
+      if (!loaderOptions?.skipWorkspaceFiles) extraFiles.push(...exported.files);
       filingSourceRefs.push(...exported.validSourceRefs);
+      const filedIso = dayStamp(snapshot.filing.filedAt || run.asOf);
+      const periodEnd = (snapshot.filing.reportDate || snapshot.filing.filedAt || run.asOf).slice(0, 10);
+      for (const [srcId, entry] of Object.entries(exported.sourceProvenance)) {
+        if (filingSourcesById.has(srcId)) continue;
+        const excerptText = `${entry.label}${entry.shown ? `: ${entry.shown}` : ""}${entry.period ? ` (${entry.period})` : ""}`.slice(0, 600);
+        filingSourcesById.set(srcId, {
+          id: srcId,
+          canonicalId: entry.url,
+          uri: entry.url,
+          title: entry.filingLabel ?? `${snapshot.filing.form} (${snapshot.filing.filedAt})`,
+          locator: entry.locator ?? srcId,
+          excerpt: excerptText.length >= 20 ? excerptText : `${entry.label} [${srcId}] from SEC filing`,
+          contentHash: await sha256(excerptText),
+          revision: ref.version,
+          publishedAt: filedIso,
+          availableAt: filedIso,
+          collectedAt: run.startedAt,
+          observationPeriod: { start: periodEnd, end: periodEnd },
+          usage: "public",
+          authorization: "Public SEC filing disclosure anchored to EDGAR.",
+        });
+      }
     }
 
-    const workspaceFiles = buildPublicResearchWorkspaceFiles({ spec, strategy, sources, extraFiles });
+    const workspaceFiles = loaderOptions?.skipWorkspaceFiles
+      ? []
+      : buildPublicResearchWorkspaceFiles({ spec, strategy, sources, extraFiles });
     const budget = strategy.webBudget?.(run) ?? { searches: 5, webReads: 10 };
     const webState: WorkspaceWebState = emptyWorkspaceWebState();
     for (const seed of run.sourceUrls) {
@@ -506,8 +563,9 @@ export function createPublicResearchPiLoader(strategies: MarketResearchStrategie
         initialSources: sources,
         webState,
         filingSourceRefs,
+        filingSourcesById,
         validateStageSpec: strategy.validateStageSpec
-          ? (stageSpec, allSources) => strategy.validateStageSpec!({ env, run, stageSpec, sources: allSources })
+          ? (stageSpec, allSources, claimIds) => strategy.validateStageSpec!({ env, run, stageSpec, sources: allSources, claimIds })
           : undefined,
       });
 
@@ -552,7 +610,50 @@ export function createPublicResearchPiLoader(strategies: MarketResearchStrategie
         spontra: {
           previewStage: async (args) => {
             if (!strategy.validateStageSpec) return { ok: true };
-            return strategy.validateStageSpec({ env, run, stageSpec: args[0], sources });
+            const mergedSources = [...sources];
+            const rawOutSources = await readWorkspaceTextOptional(workspace.fs, `${WORKSPACE_OUT}/sources.json`);
+            if (rawOutSources) {
+              try {
+                const parsedOut = z.array(rawSourceInputSchema).parse(JSON.parse(rawOutSources));
+                for (const entry of parsedOut) {
+                  const sid = entry.id ?? `s_preview_${entry.url}`;
+                  if (!mergedSources.some((s) => s.id === sid)) {
+                    mergedSources.push({
+                      id: sid,
+                      canonicalId: entry.url,
+                      uri: entry.url,
+                      title: entry.title,
+                      locator: entry.locator,
+                      excerpt: entry.excerpt,
+                      contentHash: await sha256(entry.excerpt),
+                      revision: await publicSourceRevision(entry.excerpt),
+                      publishedAt: entry.publishedAt,
+                      availableAt: entry.publishedAt,
+                      collectedAt: run.startedAt,
+                      observationPeriod: { start: entry.periodStart, end: entry.periodEnd },
+                      usage: "public",
+                      authorization: "Public primary disclosure.",
+                    });
+                  }
+                }
+              } catch {
+                // Keep base sources if out/sources.json is mid-edit.
+              }
+            }
+            let claimIds: Set<string> | undefined;
+            const rawOutDraft = await readWorkspaceTextOptional(workspace.fs, `${WORKSPACE_OUT}/draft.json`);
+            if (rawOutDraft) {
+              try {
+                const parsedDraft = JSON.parse(rawOutDraft) as { claims?: Array<{ id?: unknown }> };
+                if (Array.isArray(parsedDraft.claims)) {
+                  const ids = parsedDraft.claims.map((c) => c.id).filter((id): id is string => typeof id === "string");
+                  if (ids.length) claimIds = new Set(ids);
+                }
+              } catch {
+                // Ignore mid-edit draft JSON during preview.
+              }
+            }
+            return strategy.validateStageSpec({ env, run, stageSpec: args[0], sources: mergedSources, claimIds });
           },
           verify: async () => { const {ok, errors} = await runVerification(workspace); return {ok, errors}; },
         },

@@ -49,6 +49,7 @@ export type MarketResearchStrategy = {
     run: PublicResearchRunSpec;
     stageSpec: unknown;
     sources: SourceSnapshot[];
+    claimIds?: ReadonlySet<string>;
   }) => Promise<{ ok: boolean; errors?: string[]; summary?: Record<string, unknown> }>;
   freezeExtra?: (env: AnalysisEnv, input: PublicResearchRunInput) => Promise<Record<string, unknown>>;
   onBeforeAutoPublish?: (env: AnalysisEnv, draft: PublicResearchDraft, version: string) => Promise<void>;
@@ -93,6 +94,7 @@ export const publicResearchRunSchema = z.object({
     .array(z.object({ ticker: z.string().regex(/^[A-Z0-9.-]{1,12}$/), accession: z.string().regex(/^\d{10}-\d{2}-\d{6}$/) }))
     .max(12)
     .default([]),
+  snapshotId: z.string().min(1).max(120).optional(),
   dependencies: z.array(researchDependencySchema).default([]),
   enrichment: z
     .union([
@@ -152,7 +154,7 @@ export type PublicResearchSessionSpec = {
 };
 const now = () => new Date().toISOString();
 const dayStamp = (s: string) => (s.includes("T") ? s : `${s.slice(0, 10)}T00:00:00.000Z`);
-const evidenceStages = ["research-demand", "research-financing", "synthesis", "repair"];
+const evidenceStages = ["single", "research-demand", "research-financing", "synthesis", "repair"];
 const evidenceNotesSchema = z.array(
   z.object({ conclusions: z.array(z.string()), gaps: z.array(z.string()), sources: z.array(sourceSnapshotSchema) }),
 );
@@ -506,9 +508,9 @@ export async function executePublicResearchRun(
           publishPolicy ?? undefined,
         );
         const affectedTickers =
-          publishPolicy?.skipDownstreamInvalidation || !env.DB
+          publishPolicy?.skipDownstreamInvalidation || !env.DB || !publicationBase
             ? []
-            : await affectedPublicResearchCompanies(env.DB, run.reportId, saved.version, publishPolicy?.invalidateClaimIds ?? []);
+            : await affectedPublicResearchCompanies(env.DB, run.reportId, publicationBase, publishPolicy?.invalidateClaimIds ?? []);
         await strategies?.[run.type].onAfterAutoPublish?.(env, published, finalDraft, {
           skipDownstreamInvalidation: Boolean(publishPolicy?.skipDownstreamInvalidation),
           affectedTickers,

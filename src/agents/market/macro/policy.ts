@@ -36,7 +36,13 @@ export async function readMacroFrozenLedgerForDraft(
 export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
   type: "macro",
   autoPublishOnApproval: true,
-  webBudget: () => ({ searches: 12, webReads: 6 }),
+  webBudget: (run) => {
+    const raw = (run.frozenExtra as { webBudget?: { searches?: unknown; webReads?: unknown } } | undefined)?.webBudget;
+    return {
+      searches: typeof raw?.searches === "number" && raw.searches >= 0 ? raw.searches : 12,
+      webReads: typeof raw?.webReads === "number" && raw.webReads >= 0 ? raw.webReads : 6,
+    };
+  },
   domainDirective: [
     "你是 Spontra 的首席买方宏观策略、美元流动性与估值锚定分析师（market.macro）。",
     "分析必须严格基于冻结后的 8 支柱硬数据账本（增长、通胀、利率曲线、信用利差、汇率大宗、货币财政、美元流动性管道、机构杠杆与资金流），严禁编造未经工具返回的数值。",
@@ -64,8 +70,11 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
     const sEnv = snapEnvOf(env);
     const extraSnap = (input as { snapshotId?: unknown }).snapshotId;
     const sid = typeof extraSnap === "string" ? extraSnap : undefined;
-    const ledger = (await readFrozenMacroLedger(sEnv, sid))
-      ?? (await buildAndFreezeMacroLedger(sEnv));
+    const [ledgerResult, harness] = await Promise.all([
+      readFrozenMacroLedger(sEnv, sid),
+      readMacroHarnessConfig(sEnv.DB),
+    ]);
+    const ledger = ledgerResult ?? (await buildAndFreezeMacroLedger(sEnv));
     return {
       snapshotId: ledger.snapshotId,
       ledgerHash: ledger.ledgerHash,
@@ -74,6 +83,10 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
       summary: ledger.summary,
       valuationPack: ledger.valuationPack,
       materialityDiff: ledger.materialityDiff,
+      webBudget: {
+        searches: harness.webResearch.maxSearches,
+        webReads: harness.webResearch.maxWebReads,
+      },
     };
   },
   async workspaceFiles({ env, run }) {
@@ -97,14 +110,14 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
       },
     ] satisfies WorkspaceFile[];
   },
-  async validateStageSpec({ env, run, stageSpec }) {
+  async validateStageSpec({ env, run, stageSpec, claimIds }) {
     const sEnv = snapEnvOf(env);
     const [ledger, harness] = await Promise.all([
       readFrozenMacroLedger(sEnv, snapshotIdFromRun(run)),
       readMacroHarnessConfig(sEnv.DB),
     ]);
     const resolved = ledger ?? (await buildAndFreezeMacroLedger(sEnv));
-    const validation = validateMacroStageSpec(stageSpec, resolved, harness.webResearch.allowedDomains);
+    const validation = validateMacroStageSpec(stageSpec, resolved, harness.webResearch.allowedDomains, claimIds);
     if (!validation.ok) return { ok: false, errors: validation.errors };
     const compiled = compileMacroStage({
       lang: "zh",
@@ -163,33 +176,33 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
     }), {
       httpMetadata: { contentType: "application/json; charset=utf-8" },
     });
-    await bindMacroSnapshotStageArtifact(sEnv.DB, resolvedLedger.snapshotId, draft.reportId, version, r2Key);
   },
   async beforePublishPolicy(env, draft) {
     const db = requireDb(env);
-    const [harness, latestSnapshot, prevRow] = await Promise.all([
+    const [harness, frozenLedger, prevRow] = await Promise.all([
       readMacroHarnessConfig(db),
-      readLatestMacroSnapshotRecord(db),
+      readMacroFrozenLedgerForDraft(env, draft),
       db.prepare(
         `SELECT snapshot_id, valuation_pack_json FROM macro_snapshots
          WHERE stage_report_id IS NOT NULL
          ORDER BY created_at DESC LIMIT 1`,
       ).first<{ snapshot_id: string; valuation_pack_json: string }>(),
     ]);
+    const targetSnapshot = frozenLedger ?? (await readLatestMacroSnapshotRecord(db));
 
-    if (!harness.materialityGate.enabled || !latestSnapshot || !prevRow || prevRow.snapshot_id === latestSnapshot.snapshotId) {
+    if (!harness.materialityGate.enabled || !targetSnapshot || !prevRow || prevRow.snapshot_id === targetSnapshot.snapshotId) {
       return { skipDownstreamInvalidation: false };
     }
 
     try {
       const prevPack = JSON.parse(prevRow.valuation_pack_json);
-      const diff = computeMacroMaterialityDiff(prevPack, latestSnapshot.valuationPack, harness.materialityGate);
+      const diff = computeMacroMaterialityDiff(prevPack, targetSnapshot.valuationPack, harness.materialityGate);
       if (!diff.isMaterial) {
         console.log(JSON.stringify({
           event: "macro-publish-conservative-gate",
           reportId: draft.reportId,
           skipDownstreamInvalidation: true,
-          snapshotId: latestSnapshot.snapshotId,
+          snapshotId: targetSnapshot.snapshotId,
           previousPublishedSnapshotId: prevRow.snapshot_id,
         }));
         return {
@@ -205,7 +218,18 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
       return { skipDownstreamInvalidation: false };
     }
   },
-  async onAfterAutoPublish(env, publishedVersion, _draft, context) {
+  async onAfterAutoPublish(env, publishedVersion, draft, context) {
+    const sEnv = snapEnvOf(env);
+    const rawSpec = (draft as { stageSpec?: { snapshotId?: unknown } } | null | undefined)?.stageSpec;
+    const sid = typeof rawSpec?.snapshotId === "string"
+      ? rawSpec.snapshotId
+      : (await readMacroFrozenLedgerForDraft(env, draft))?.snapshotId;
+    if (sid) {
+      const r2Key = `macro/stages/${draft.reportId}/${publishedVersion.version}.json`;
+      await bindMacroSnapshotStageArtifact(sEnv.DB, sid, draft.reportId, publishedVersion.version, r2Key).catch((err) => {
+        console.error(JSON.stringify({ event: "macro-bind-snapshot-failed", snapshotId: sid, error: String(err) }));
+      });
+    }
     if (context?.skipDownstreamInvalidation || !context?.affectedTickers.length) return;
     await emit(env, context.affectedTickers.map(ticker => ({
       type: "macro.published",

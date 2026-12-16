@@ -8,6 +8,7 @@ export type GuardrailConfig = {
   consecutiveErrorWarn: number;
   consecutiveErrorTrip: number;
   maxYieldRepairs: number;
+  bailoutHint?: string;
 };
 
 export const DEFAULT_GUARDRAIL_CONFIG: GuardrailConfig = {
@@ -41,6 +42,7 @@ export type GuardrailState = {
   consecutiveErrors: number;
   lastCheckedTurn?: number;
   totalRequests?: number;
+  resumeRequests?: number;
   stats: GuardrailStats;
 };
 
@@ -59,6 +61,7 @@ export function createGuardrailState(): GuardrailState {
     consecutiveErrors: 0,
     lastCheckedTurn: 0,
     totalRequests: 0,
+    resumeRequests: 0,
     stats: {
       blockedDuplicates: 0,
       maxConsecutiveErrors: 0,
@@ -85,6 +88,7 @@ export function parseGuardrailState(raw: string | null | undefined): GuardrailSt
       consecutiveErrors: typeof parsed.consecutiveErrors === "number" ? parsed.consecutiveErrors : 0,
       lastCheckedTurn: typeof parsed.lastCheckedTurn === "number" ? parsed.lastCheckedTurn : 0,
       totalRequests: typeof parsed.totalRequests === "number" ? parsed.totalRequests : 0,
+      resumeRequests: typeof parsed.resumeRequests === "number" ? parsed.resumeRequests : 0,
       stats: {
         ...base.stats,
         ...(parsed.stats && typeof parsed.stats === "object" ? parsed.stats : {}),
@@ -168,22 +172,36 @@ export function evaluateBeforeTool(
   return {};
 }
 
+function normalizeVolatileOutput(text: string): string {
+  return text
+    .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?/g, "<ts>")
+    .replace(/"durationMs"\s*:\s*\d+/g, '"durationMs":0')
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function evaluateAfterTool(
   state: GuardrailState,
   call: { name: string; arguments: unknown },
   result: { isError?: boolean; output?: readonly { type: string; text?: string }[] },
   config: GuardrailConfig = DEFAULT_GUARDRAIL_CONFIG,
 ): { appendWarning?: string; tripCircuit?: boolean } {
+  const bailoutHint =
+    config.bailoutHint ??
+    "conclude cleanly by writing your verified deliverables (or explicit insufficient-data gaps) as specified in /workspace/CONTRACT.md.";
   if (!isToolResultFailure(call.name, result)) {
     state.consecutiveErrors = 0;
     if (MUTATING_TOOLS.has(call.name)) {
       state.recentCalls = [];
+      state.mutatedSinceCheck = true;
     } else if (READ_TOOLS.has(call.name) || call.name === "exec") {
-      const text = result.output?.map(p => p.text ?? "").join("").trim();
-      if (text) {
-        const digest = fnv1aHex(text);
+      const rawText = result.output?.map(p => p.text ?? "").join("").trim() ?? "";
+      if (rawText) {
+        const fp = canonicalToolFingerprint(call.name, call.arguments);
+        const normalized = call.name === "exec" ? `${fp}:${normalizeVolatileOutput(rawText)}` : rawText;
+        const digest = fnv1aHex(normalized);
         if (!state.readPaths.includes(digest)) {
-          state.readPaths = [...state.readPaths.slice(1 - MAX_TRACKED_READS),digest];
+          state.readPaths = [...state.readPaths.slice(1 - MAX_TRACKED_READS), digest];
           state.newInfoSinceCheck = true;
         }
       }
@@ -207,7 +225,7 @@ export function evaluateAfterTool(
   if (state.consecutiveErrors >= config.consecutiveErrorWarn) {
     state.stats.errorCircuitWarnings += 1;
     return {
-      appendWarning: `\n\n[System Circuit Breaker: ${state.consecutiveErrors} consecutive tool/exec failures. Stop repeating the failing approach — inspect the exact file/schema once, simplify your code, or conclude with status="partial_data_insufficient" and missingFactors in /workspace/out/meta.json.]`,
+      appendWarning: `\n\n[System Circuit Breaker: ${state.consecutiveErrors} consecutive tool/exec failures. Stop repeating the failing approach — inspect the exact file/schema once, simplify your code, or ${bailoutHint}]`,
     };
   }
 
@@ -259,8 +277,11 @@ export function evaluateTurnProgress(
 
   if (state.zeroDeltaTurns >= config.stagnationWarnTurns) {
     state.stats.stagnationWarnings += 1;
+    const bailoutHint =
+      config.bailoutHint ??
+      "write your final deliverables (or conclude honestly with explicit insufficient-data gaps per /workspace/CONTRACT.md).";
     return {
-      steerMessage: `System Warning [stagnation]: No new workspace files or outputs detected across the last ${state.zeroDeltaTurns} turns. Stop exploratory probes and write your final deliverables (or conclude honestly with status="partial_data_insufficient" and missingFactors in /workspace/out/meta.json).`,
+      steerMessage: `System Warning [stagnation]: No new workspace files or outputs detected across the last ${state.zeroDeltaTurns} turns. Stop exploratory probes and ${bailoutHint}`,
     };
   }
 
@@ -269,6 +290,7 @@ export function evaluateTurnProgress(
 
 export function recordModelRequest(state: GuardrailState): number {
   state.totalRequests = (state.totalRequests ?? 0) + 1;
+  state.resumeRequests = (state.resumeRequests ?? 0) + 1;
   return state.totalRequests;
 }
 
@@ -281,6 +303,7 @@ export function resetGuardrailsForResume(state: GuardrailState): void {
   state.zeroDeltaTurns = 0;
   state.consecutiveErrors = 0;
   state.lastCheckedTurn = 0;
+  state.resumeRequests = 0;
   state.stats.stopReason = null;
 }
 

@@ -74,7 +74,27 @@ export async function invoke(journal: Journal, task: (step: RunStep) => Promise<
   let signal!: (yielded: { at: number; waiting: boolean }) => void;
   const yielded = new Promise<{ at: number; waiting: boolean }>((resolve) => { signal = resolve; });
   let stopped = false;
-  const stop = <T>(at: number, waiting = false): Promise<T> => { stopped = true; signal({ at, waiting }); return never<T>(); };
+  let activeSteps = 0;
+  let pendingYield: { at: number; waiting: boolean } | null = null;
+  const maybeResolveYield = () => {
+    if (pendingYield && activeSteps === 0) {
+      signal(pendingYield);
+      pendingYield = null;
+    }
+  };
+  const stop = <T>(at: number, waiting = false): Promise<T> => {
+    stopped = true;
+    if (!pendingYield) {
+      pendingYield = { at, waiting };
+    } else {
+      pendingYield = {
+        at: Math.min(pendingYield.at, at),
+        waiting: pendingYield.waiting && waiting,
+      };
+    }
+    maybeResolveYield();
+    return never<T>();
+  };
   const mayStart = () => !stopped && (firstStart === undefined || now() - firstStart < SHARED_START_MS);
 
   async function run<T>(name: string, config: StepConfig, callback: (context: StepContext) => Promise<T>): Promise<T> {
@@ -88,6 +108,7 @@ export async function invoke(journal: Journal, task: (step: RunStep) => Promise<
     const attempt = (record?.attempts ?? 0) + 1;
     const timeout = Math.min(durationMs(config.timeout ?? DEFAULT_CONFIG.timeout), STEP_TIMEOUT_CAP_MS);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    activeSteps += 1;
     try {
       const value = await Promise.race([
         callback({ attempt }),
@@ -105,7 +126,11 @@ export async function invoke(journal: Journal, task: (step: RunStep) => Promise<
       journal.save({ name, done: false, attempts: attempt, retryAt });
       console.warn(JSON.stringify({ event: "run-step-retry", step: name, attempt, retryAt: new Date(retryAt).toISOString(), error: error instanceof Error ? error.message.slice(0, 300) : String(error) }));
       return stop(retryAt);
-    } finally { clearTimeout(timer); }
+    } finally {
+      clearTimeout(timer);
+      activeSteps = Math.max(0, activeSteps - 1);
+      maybeResolveYield();
+    }
   }
 
   const step: RunStep = {
@@ -119,6 +144,7 @@ export async function invoke(journal: Journal, task: (step: RunStep) => Promise<
       if (!mayStart()) return stop<T>(now());
       firstStart ??= now();
       let value: T | null;
+      activeSteps += 1;
       try { value = await check(); }
       catch (error) {
         // A failed check (a store or provider hiccup) is tried again on later wakes; the run fails only when it keeps failing.
@@ -128,6 +154,9 @@ export async function invoke(journal: Journal, task: (step: RunStep) => Promise<
         journal.save({ name, done: false, attempts, retryAt });
         console.warn(JSON.stringify({ event: "run-wait-retry", step: name, attempts, error: error instanceof Error ? error.message.slice(0, 300) : String(error) }));
         return stop<T>(retryAt, true);
+      } finally {
+        activeSteps = Math.max(0, activeSteps - 1);
+        maybeResolveYield();
       }
       if (value !== null) {
         journal.save({ name, done: true, value: JSON.parse(JSON.stringify(value)), attempts: 0 });

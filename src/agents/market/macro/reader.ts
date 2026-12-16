@@ -50,6 +50,23 @@ function requireSnapEnv(env: { DB?: D1Database; SEC_FILINGS: MacroSnapshotEnv["S
   return { DB: env.DB, SEC_FILINGS: env.SEC_FILINGS };
 }
 
+let catalogSeededChecked = false;
+
+async function ensureMacroCatalogReady(db: D1Database): Promise<void> {
+  if (catalogSeededChecked) return;
+  let hasRow = false;
+  try {
+    const res = await db.prepare("SELECT 1 AS ok FROM macro_series LIMIT 1").all<{ ok: number }>();
+    hasRow = Boolean(res?.results?.length);
+  } catch {
+    hasRow = false;
+  }
+  if (!hasRow) {
+    await ensureMacroSeriesCatalogSeeded(db);
+  }
+  catalogSeededChecked = true;
+}
+
 export async function readCompiledMacroStage(
   env: { DB?: D1Database; SEC_FILINGS: MacroSnapshotEnv["SEC_FILINGS"] },
   rawLang?: string | null,
@@ -57,7 +74,7 @@ export async function readCompiledMacroStage(
 ): Promise<MacroStageResponse> {
   const lang = normalizeLang(rawLang);
   const sEnv = requireSnapEnv(env);
-  await ensureMacroSeriesCatalogSeeded(sEnv.DB);
+  await ensureMacroCatalogReady(sEnv.DB);
 
   let ledger = await readFrozenMacroLedger(sEnv);
   if (!ledger) {
@@ -152,7 +169,7 @@ export async function readMacroSeriesChartDetail(
   range: "1m" | "3m" | "1y" | "3y" = "3m",
 ): Promise<MacroSeriesDetailResponse | null> {
   if (!env.DB) throw new Error("Macro D1 database binding is missing.");
-  await ensureMacroSeriesCatalogSeeded(env.DB);
+  await ensureMacroCatalogReady(env.DB);
   return readMacroSeriesDetail(env.DB, seriesId, range);
 }
 
@@ -161,12 +178,12 @@ export async function readMacroAdminSeriesPoints(
   range: MacroSeriesPointsRange = "1y",
 ): Promise<MacroAdminSeriesPointsResponse> {
   if (!env.DB) throw new Error("Macro D1 database binding is missing.");
-  await ensureMacroSeriesCatalogSeeded(env.DB);
+  await ensureMacroCatalogReady(env.DB);
   return readMacroSeriesPointsBatch(env.DB, range);
 }
 export async function readMacroAdminStatus(env: { DB?: D1Database; SEC_FILINGS: MacroSnapshotEnv["SEC_FILINGS"] }): Promise<MacroAdminStatusResponse> {
   const sEnv = requireSnapEnv(env);
-  await ensureMacroSeriesCatalogSeeded(sEnv.DB);
+  await ensureMacroCatalogReady(sEnv.DB);
   const [config, latestSnapshotRec, series, recentRuns, published] = await Promise.all([
     readMacroHarnessConfig(sEnv.DB),
     readLatestMacroSnapshotRecord(sEnv.DB),

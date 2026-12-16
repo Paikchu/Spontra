@@ -56,6 +56,8 @@ export type UserAgentToolDef = {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
+  replay: "safe" | "unsafe";
+  executionMode: "parallel" | "sequential";
   execute(args: unknown, signal?: AbortSignal): Promise<string>;
 };
 
@@ -95,31 +97,61 @@ function deepseekApiKeyOf(env: AnalysisEnv): string {
 function trimJsonResult(value: unknown, maxChars = 14_000): string {
   const raw = JSON.stringify(value);
   if (raw.length <= maxChars) return raw;
-  return `${raw.slice(0, maxChars)}\n...[truncated ${raw.length - maxChars} chars]`;
+  const previewLen = Math.max(0, maxChars - 160);
+  return JSON.stringify({
+    truncated: true,
+    totalChars: raw.length,
+    preview: raw.slice(0, previewLen),
+  });
+}
+
+function wrapUntrustedWebContent(text: string): string {
+  const safe = text.replace(/<\/untrusted_web_content>/gi, "<\\/untrusted_web_content>");
+  return `<untrusted_web_content>\n${safe}\n</untrusted_web_content>`;
+}
+
+function zodParameters(schema: z.ZodType): Record<string, unknown> {
+  const jsonSchema = z.toJSONSchema(schema, { target: "draft-2020-12" }) as Record<string, unknown>;
+  delete jsonSchema.$schema;
+  return jsonSchema;
 }
 
 const getPortfolioArgs = z.object({
-  forceRefresh: z.boolean().optional(),
-  positionOffset: z.number().int().min(0).default(0),
-  includeOrdersAndTransactions: z.boolean().optional(),
+  forceRefresh: z.boolean().optional().describe("Force refresh from SnapTrade if needed (default false)."),
+  positionOffset: z.number().int().min(0).default(0).describe("Use nextPositionOffset to read the next page of positions."),
+  includeOrdersAndTransactions: z.boolean().optional().describe("Include recent orders and transactions."),
 });
 
 const readCompanyArgs = z.object({
-  ticker: z.string().min(1).max(16),
-  sections: z.array(z.enum(["valuation", "filings", "business", "events"])).optional(),
+  ticker: z.string().min(1).max(16).describe("Stock ticker symbol (e.g., uppercase US ticker)."),
+  sections: z
+    .array(z.enum(["valuation", "filings", "business", "events"]))
+    .optional()
+    .describe("Which sections to load (defaults to all)."),
 });
 
 const readMarketArgs = z.object({
   type: z.enum(["macro", "industry"]).optional(),
-  reportId: z.string().min(1).max(160).optional(),
+  reportId: z.string().min(1).max(160).optional().describe("Optional specific reportId to read full details."),
   limit: z.number().int().min(1).max(8).optional(),
 });
 
 const readMacroMonitorArgs = z.object({
-  focus: z.enum(["all", "yield_curve", "signals", "valuation_pack", "series"]).optional(),
-  seriesId: z.string().min(1).max(80).optional(),
-  range: z.enum(["1m", "3m", "1y", "3y"]).optional(),
-  emitCard: z.boolean().optional(),
+  focus: z
+    .enum(["all", "yield_curve", "signals", "valuation_pack", "series"])
+    .optional()
+    .describe("Which slice of macro telemetry to emphasize (defaults to 'all')."),
+  seriesId: z
+    .string()
+    .min(1)
+    .max(80)
+    .optional()
+    .describe("Optional macro seriesId (e.g. 'macro_us_curve_10y_2y', 'macro_us_curve_10y_3m', 'macro_us_hy_oas') to fetch historical points."),
+  range: z.enum(["1m", "3m", "1y", "3y"]).optional().describe("Time range when seriesId is provided (default '3m')."),
+  emitCard: z
+    .boolean()
+    .optional()
+    .describe("Whether to emit a personalized MacroSignalCard into the chat stream when an active/notable signal is present."),
 });
 
 const manageGuardrailArgs = z.object({
@@ -148,8 +180,8 @@ const manageGuardrailArgs = z.object({
 });
 
 const simulateArgs = z.object({
-  title: z.string().max(80).optional(),
-  summary: z.string().max(260).optional(),
+  title: z.string().max(80).optional().describe("Short card title, e.g. '减仓 20% 风险推演'."),
+  summary: z.string().max(260).optional().describe("1-2 sentence takeaway on what this rebalance improves."),
   actions: z
     .array(
       z.object({
@@ -182,24 +214,27 @@ const attachReportArgs = z.object({
 });
 
 const webSearchArgs = z.object({
-  query: z.string().min(2).max(160),
+  query: z.string().min(2).max(160).describe("Concise financial search query."),
   maxResults: z.number().int().min(1).max(8).optional(),
 });
 
 const webFetchArgs = z.object({
-  url: z.string().url(),
+  url: z.string().url().describe("Public HTTPS URL from web_search results."),
 });
 
 export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef[] {
   const wrap = (
     name: string,
     description: string,
-    parameters: Record<string, unknown>,
+    schema: z.ZodType,
     fn: (args: unknown, signal?: AbortSignal) => Promise<string>,
+    opts: { replay?: "safe" | "unsafe"; executionMode?: "parallel" | "sequential" } = {},
   ): UserAgentToolDef => ({
     name,
     description,
-    parameters,
+    parameters: zodParameters(schema),
+    replay: opts.replay ?? "safe",
+    executionMode: opts.executionMode ?? "parallel",
     async execute(args, signal) {
       const label = toolLabelFor(name);
       ctx.onToolProgress(name, label, "running");
@@ -219,15 +254,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     wrap(
       "get_portfolio_snapshot",
       "Read the authenticated user's live/cached SnapTrade brokerage portfolio (read-only), including accounts, connections, positions with Spontra valuation links, exposure breakdown, margin buffer, stress tests, latest AI diagnosis, and current risk guardrail status.",
-      {
-        type: "object",
-        properties: {
-          forceRefresh: { type: "boolean", description: "Force refresh from SnapTrade if needed (default false)." },
-          positionOffset: { type: "integer", minimum: 0, description: "Use nextPositionOffset to read the next page of positions." },
-          includeOrdersAndTransactions: { type: "boolean", description: "Include recent orders and transactions." },
-        },
-        additionalProperties: false,
-      },
+      getPortfolioArgs,
       async (rawArgs) => {
         const args = getPortfolioArgs.parse(rawArgs ?? {});
         if (!ctx.hasPortfolioAccess) {
@@ -370,19 +397,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     wrap(
       "read_company_research",
       "Read Spontra's published fundamental research from D1 for a company ticker: valuation fair value range & verdict, latest SEC filing analyses (10-K/10-Q/8-K), business explainer, and recent corporate events.",
-      {
-        type: "object",
-        properties: {
-          ticker: { type: "string", description: "Stock ticker symbol (e.g., uppercase US ticker)." },
-          sections: {
-            type: "array",
-            items: { type: "string", enum: ["valuation", "filings", "business", "events"] },
-            description: "Which sections to load (defaults to all).",
-          },
-        },
-        required: ["ticker"],
-        additionalProperties: false,
-      },
+      readCompanyArgs,
       async (rawArgs) => {
         const args = readCompanyArgs.parse(rawArgs);
         if (!ctx.env.DB) return JSON.stringify({ error: "D1 database unavailable" });
@@ -476,15 +491,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     wrap(
       "read_market_research",
       "Read Spontra's published market-level research reports (macro, industry) from D1/R2.",
-      {
-        type: "object",
-        properties: {
-          type: { type: "string", enum: ["macro", "industry"] },
-          reportId: { type: "string", description: "Optional specific reportId to read full details." },
-          limit: { type: "number", minimum: 1, maximum: 8 },
-        },
-        additionalProperties: false,
-      },
+      readMarketArgs,
       async (rawArgs) => {
         const args = readMarketArgs.parse(rawArgs ?? {});
         if (!ctx.env.DB) return JSON.stringify({ error: "D1 database unavailable" });
@@ -527,30 +534,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     wrap(
       "read_macro_monitor",
       "Read Spontra's live multi-macro monitor engine from D1: US Treasury yield curve (3M-30Y), curve inversion detection (10Y-2Y, 10Y-3M, 30Y-2Y, 2Y-3M, consecutive inverted days, dynamics), all 7 active macro risk monitors (yield curve, credit spreads, real rates, USD liquidity, inflation, Sahm labor rule, volatility/positioning), frozen valuation anchors (10Y Rf, ERP, OAS, terminal growth ceiling, stress shocks), and optional historical series data. Can also emit a personalized MacroSignalCard directly into the conversation.",
-      {
-        type: "object",
-        properties: {
-          focus: {
-            type: "string",
-            enum: ["all", "yield_curve", "signals", "valuation_pack", "series"],
-            description: "Which slice of macro telemetry to emphasize (defaults to 'all').",
-          },
-          seriesId: {
-            type: "string",
-            description: "Optional macro seriesId (e.g. 'macro_us_curve_10y_2y', 'macro_us_curve_10y_3m', 'macro_us_hy_oas') to fetch historical points.",
-          },
-          range: {
-            type: "string",
-            enum: ["1m", "3m", "1y", "3y"],
-            description: "Time range when seriesId is provided (default '3m').",
-          },
-          emitCard: {
-            type: "boolean",
-            description: "Whether to emit a personalized MacroSignalCard into the chat stream when an active/notable signal is present.",
-          },
-        },
-        additionalProperties: false,
-      },
+      readMacroMonitorArgs,
       async (rawArgs) => {
         const args = readMacroMonitorArgs.parse(rawArgs ?? {});
         if (!ctx.env.DB) return JSON.stringify({ error: "D1 database unavailable" });
@@ -616,20 +600,54 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
           emittedCardId = delivery.card.cardId;
         }
 
-        return trimJsonResult({
+        const focus = args.focus ?? "all";
+        const baseMeta = {
           available: true,
+          focus,
           snapshotId: macroSnap.snapshotId,
           asOf: macroSnap.asOf,
           regime: macroSnap.regime,
           regimeConfidence: macroSnap.regimeConfidence,
+          ...(seriesDetail ? { seriesDetail } : {}),
+          ...(emittedCardId ? { emittedCardId } : {}),
+        };
+        if (focus === "yield_curve") {
+          return trimJsonResult({
+            ...baseMeta,
+            yieldCurveAnalysis: curveAnalysis,
+            yieldCurveSignals: signals.filter((s) => s.category === "yield_curve"),
+          });
+        }
+        if (focus === "signals") {
+          return trimJsonResult({
+            ...baseMeta,
+            signals,
+            anomalies: macroSnap.summary.anomalies,
+          });
+        }
+        if (focus === "valuation_pack") {
+          return trimJsonResult({
+            ...baseMeta,
+            liquidityRegime: macroSnap.summary.liquidityRegime ?? null,
+            liquiditySummary: macroSnap.summary.liquiditySummary ?? null,
+            valuationPack: macroSnap.valuationPack,
+          });
+        }
+        if (focus === "series") {
+          return trimJsonResult({
+            ...baseMeta,
+            availableSeriesNote: args.seriesId ? undefined : "Specify seriesId to fetch historical series points.",
+          });
+        }
+
+        return trimJsonResult({
+          ...baseMeta,
           liquidityRegime: macroSnap.summary.liquidityRegime ?? null,
           liquiditySummary: macroSnap.summary.liquiditySummary ?? null,
           yieldCurveAnalysis: curveAnalysis,
           signals,
           valuationPack: macroSnap.valuationPack,
           anomalies: macroSnap.summary.anomalies,
-          ...(seriesDetail ? { seriesDetail } : {}),
-          ...(emittedCardId ? { emittedCardId } : {}),
         });
       },
     ),
@@ -637,36 +655,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     wrap(
       "manage_risk_guardrails",
       "List, propose (emit interactive confirmation card), apply directly (when user explicitly asks to set/update a rule), or delete personal portfolio & macro risk guardrails (including Treasury 10Y-2Y / 10Y-3M inversion, HY OAS, and 10Y real-rate thresholds).",
-      {
-        type: "object",
-        properties: {
-          operation: { type: "string", enum: ["list", "propose", "apply", "delete"] },
-          ruleId: { type: "string" },
-          kind: {
-            type: "string",
-            enum: [
-              "max_single_weight",
-              "max_underlying_weight",
-              "min_cash_pct",
-              "min_margin_excess",
-              "max_option_notional_pct",
-              "price_below",
-              "price_above",
-              "macro_curve_10y_2y_below",
-              "macro_curve_10y_3m_below",
-              "macro_hy_oas_above",
-              "macro_real_10y_above",
-            ],
-          },
-          ticker: { type: ["string", "null"] },
-          label: { type: "string" },
-          threshold: { type: "number" },
-          enabled: { type: "boolean" },
-          rationale: { type: "string" },
-        },
-        required: ["operation"],
-        additionalProperties: false,
-      },
+      manageGuardrailArgs,
       async (rawArgs) => {
         const args = manageGuardrailArgs.parse(rawArgs);
         const nowIso = new Date().toISOString();
@@ -757,40 +746,13 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
         });
         return JSON.stringify({ applied: true, guardrail: rule, evaluation });
       },
+      { replay: "unsafe", executionMode: "sequential" },
     ),
 
     wrap(
       "simulate_position_change",
       "Deterministically simulate proposed position adjustments (trim_pct, add_pct, set_target_weight_pct, delta_amount, close_position) on the user's real portfolio snapshot and emit an interactive Rebalance Simulation card comparing before/after exposure, concentration, margin buffer, and stress-test drawdowns.",
-      {
-        type: "object",
-        properties: {
-          title: { type: "string", description: "Short card title, e.g. '减仓 20% 风险推演'." },
-          summary: { type: "string", description: "1-2 sentence takeaway on what this rebalance improves." },
-          actions: {
-            type: "array",
-            minItems: 1,
-            maxItems: 8,
-            items: {
-              type: "object",
-              properties: {
-                ticker: { type: "string" },
-                positionId: { type: ["string", "null"] },
-                action: {
-                  type: "string",
-                  enum: ["trim_pct", "add_pct", "set_target_weight_pct", "delta_amount", "close_position"],
-                },
-                value: { type: "number" },
-                note: { type: ["string", "null"] },
-              },
-              required: ["ticker", "action", "value"],
-              additionalProperties: false,
-            },
-          },
-        },
-        required: ["actions"],
-        additionalProperties: false,
-      },
+      simulateArgs,
       async (rawArgs) => {
         const args = simulateArgs.parse(rawArgs);
         if (!ctx.hasPortfolioAccess) {
@@ -819,32 +781,13 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
         ctx.emitCard(card);
         return trimJsonResult({ cardId: card.cardId, simulation });
       },
+      { replay: "unsafe", executionMode: "sequential" },
     ),
 
     wrap(
       "attach_report_card",
       "Attach an interactive deep-link card in the conversation stream so the user can tap directly into the full Spontra company filing report, valuation stage, market report, live macro stage, or portfolio stage.",
-      {
-        type: "object",
-        properties: {
-          kind: { type: "string", enum: ["filing", "valuation", "company_stream", "market_report", "macro_stage", "portfolio"] },
-          ticker: { type: ["string", "null"] },
-          filingKey: { type: "string" },
-          accessionNumber: { type: ["string", "null"] },
-          form: { type: ["string", "null"] },
-          researchKind: { type: "string", enum: ["macro", "industry"] },
-          reportId: { type: "string" },
-          focusTab: { type: ["string", "null"] },
-          seriesId: { type: ["string", "null"] },
-          signalId: { type: ["string", "null"] },
-          badge: { type: "string" },
-          title: { type: "string" },
-          summary: { type: "string" },
-          publishedAt: { type: ["string", "null"] },
-        },
-        required: ["kind", "badge", "title", "summary"],
-        additionalProperties: false,
-      },
+      attachReportArgs,
       async (rawArgs) => {
         const args = attachReportArgs.parse(rawArgs);
         const ticker = args.ticker ? normalizeSymbolTicker(args.ticker) : null;
@@ -892,20 +835,13 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
         ctx.emitCard(card);
         return JSON.stringify({ attached: true, cardId: card.cardId });
       },
+      { replay: "unsafe", executionMode: "sequential" },
     ),
 
     wrap(
       "web_search",
       "Search the live web using DeepSeek's official Search API for real-time financial news, market moves, earnings commentary, macro releases, and industry developments. Never use for SEC EDGAR filings (use read_company_research instead).",
-      {
-        type: "object",
-        properties: {
-          query: { type: "string", description: "Concise financial search query." },
-          maxResults: { type: "number", minimum: 1, maximum: 8 },
-        },
-        required: ["query"],
-        additionalProperties: false,
-      },
+      webSearchArgs,
       async (rawArgs, signal) => {
         const args = webSearchArgs.parse(rawArgs);
         const apiKey = deepseekApiKeyOf(ctx.env);
@@ -922,27 +858,22 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
         });
         return trimJsonResult({
           query: args.query,
+          untrusted: true,
           hits: data.results.map((h) => ({
-            title: h.title,
+            title: wrapUntrustedWebContent(h.title),
             url: h.url,
-            snippet: h.snippet,
+            snippet: wrapUntrustedWebContent(h.snippet),
             publishedAt: h.publishedAt,
           })),
         });
       },
+      { replay: "unsafe", executionMode: "sequential" },
     ),
 
     wrap(
       "web_fetch",
       "Fetch full markdown content of a public financial news/article URL returned by web_search via DeepSeek's official Fetch API.",
-      {
-        type: "object",
-        properties: {
-          url: { type: "string", description: "Public HTTPS URL from web_search results." },
-        },
-        required: ["url"],
-        additionalProperties: false,
-      },
+      webFetchArgs,
       async (rawArgs, signal) => {
         const args = webFetchArgs.parse(rawArgs);
         const apiKey = deepseekApiKeyOf(ctx.env);
@@ -953,8 +884,13 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
           conversationId: ctx.operationId,
         }, signal);
         const data = await provider.fetchContent({ url: args.url });
-        return trimJsonResult({ url: data.url, text: data.text.slice(0, 12_000) });
+        return trimJsonResult({
+          url: data.url,
+          untrusted: true,
+          content: wrapUntrustedWebContent(data.text.slice(0, 12_000)),
+        });
       },
+      { replay: "unsafe", executionMode: "sequential" },
     ),
   ];
 }

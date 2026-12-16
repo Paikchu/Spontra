@@ -1,8 +1,7 @@
 import puppeteer, { type Browser, type BrowserWorker, type Frame, type Page } from "@cloudflare/puppeteer";
-import type { ImageInput } from "../publishing/artifact/openai.ts";
 import { issueKey, type TrackedIssue } from "../publishing/artifact/document.ts";
 import { INLINE_FRAME_CSS, INLINE_TOKENS_CSS } from "./inline-frame-styles.ts";
-import { DEFAULT_VIEWPORTS, MAX_VISUAL_IMAGES, type QaMeasured, type QaShot, type QaViewport, type VisualRubric } from "./types.ts";
+import { DEFAULT_VIEWPORTS, MAX_VISUAL_IMAGES, type ImageInput, type QaMeasured, type QaShot, type QaViewport, type VisualRubric } from "./types.ts";
 
 /** A block is shot whole, in parts no taller than this: no screenshot edge falls inside a block shorter than it. */
 const SLICE = 1500;
@@ -164,7 +163,7 @@ export function buildMeasureScript(rubric?: VisualRubric): string {
 })()`;
 }
 
-async function openBrowser(binding: BrowserWorker): Promise<Browser> {
+export async function openBrowser(binding: BrowserWorker): Promise<Browser> {
   const free = (await puppeteer.sessions(binding).catch(() => [])).filter(s => !s.connectionId);
   for (const s of free) { try { return await puppeteer.connect(binding, s.sessionId); } catch { /* taken meanwhile */ } }
   return puppeteer.launch(binding, { keep_alive: 120_000 });
@@ -192,7 +191,7 @@ async function renderPass(
   url: string,
   viewport: QaViewport,
   errors: string[],
-  options: { expectedHash?: string; rubric?: VisualRubric; focusBlocks?: readonly string[] },
+  options: { expectedHash?: string; rubric?: VisualRubric; focusBlocks?: readonly string[]; captureScreenshots?: boolean },
 ): Promise<ProbePass> {
   const page = await browser.newPage();
   page.on("pageerror", (e: unknown) => errors.push(`${viewport.name}: script error ${qaErrorMessage(e)}`.slice(0, 200)));
@@ -209,20 +208,22 @@ async function renderPass(
     if (!found) throw new Error("the artifact frame never drew");
     const measured = await found.frame.evaluate(buildMeasureScript(options.rubric)) as QaMeasured;
     const shots: ProbePass["shots"] = [];
-    const focus = options.focusBlocks?.length ? new Set(options.focusBlocks) : null;
-    const slice = Math.min(SLICE, viewport.height - 80);
-    for (const b of measured.blocks) {
-      if (focus && !focus.has(b.id)) continue;
-      for (let k = 0; k < viewport.parts; k++) {
-        const top = b.y + k * slice;
-        if (b.width < 8 || top >= b.y + b.height - 8) break;
-        const at = await page.evaluate(`(${SCROLL_TO})(${Math.round(top)})`) as { left: number; top: number; bottom: number; scrollX: number; scrollY: number };
-        await new Promise(resolve => setTimeout(resolve, 150));
-        const y = Math.max(0, at.top + top);
-        const height = Math.min(slice, b.y + b.height - top, at.bottom - y);
-        if (height < 24) break;
-        const data = await page.screenshot({ type: "jpeg", quality: 65, encoding: "base64", clip: { x: Math.max(0, at.left + at.scrollX + b.x), y: Math.max(0, at.scrollY + y), width: b.width, height }, captureBeyondViewport: true }) as string;
-        shots.push({ block: b.id, part: k + 1, height, image: { mediaType: "image/jpeg", base64: data } });
+    if (options.captureScreenshots !== false) {
+      const focus = options.focusBlocks?.length ? new Set(options.focusBlocks) : null;
+      const slice = Math.min(SLICE, viewport.height - 80);
+      for (const b of measured.blocks) {
+        if (focus && !focus.has(b.id)) continue;
+        for (let k = 0; k < viewport.parts; k++) {
+          const top = b.y + k * slice;
+          if (b.width < 8 || top >= b.y + b.height - 8) break;
+          const at = await page.evaluate(`(${SCROLL_TO})(${Math.round(top)})`) as { left: number; top: number; bottom: number; scrollX: number; scrollY: number };
+          await new Promise(resolve => setTimeout(resolve, 150));
+          const y = Math.max(0, at.top + top);
+          const height = Math.min(slice, b.y + b.height - top, at.bottom - y);
+          if (height < 24) break;
+          const data = await page.screenshot({ type: "jpeg", quality: 65, encoding: "base64", clip: { x: Math.max(0, at.left + at.scrollX + b.x), y: Math.max(0, at.scrollY + y), width: b.width, height }, captureBeyondViewport: true }) as string;
+          shots.push({ block: b.id, part: k + 1, height, image: { mediaType: "image/jpeg", base64: data } });
+        }
       }
     }
     return { viewport, measured, frameRect: found.rect, shots };
@@ -246,7 +247,7 @@ function emptyProbeResult(unavailable: string | null, errors: string[] = []): Pr
   return { passes: [], issues: [], covered: {}, measured: {}, metrics: {}, shots: [], errors, unavailable };
 }
 
-function summarizeProbePasses(passes: ProbePass[], blocks: readonly string[], errors: string[]): ProbeResult {
+export function summarizeProbePasses(passes: ProbePass[], blocks: readonly string[], errors: string[]): ProbeResult {
   const known = new Set(blocks);
   const issues: TrackedIssue[] = [];
   const seen = new Set<string>();
@@ -260,8 +261,19 @@ function summarizeProbePasses(passes: ProbePass[], blocks: readonly string[], er
     }
   }
   const shots: QaShot[] = passes
-    .flatMap((p, order) => p.shots.map(s => ({ ...s, viewport: p.viewport.name, order })))
-    .sort((a, b) => a.part - b.part || a.order - b.order)
+    .flatMap((p, order) => {
+      const blockOrderById = new Map<string, number>();
+      let nextBlockOrder = 0;
+      return p.shots.map(s => {
+        let blockOrder = blockOrderById.get(s.block);
+        if (blockOrder === undefined) {
+          blockOrder = nextBlockOrder++;
+          blockOrderById.set(s.block, blockOrder);
+        }
+        return { ...s, viewport: p.viewport.name, order, blockOrder };
+      });
+    })
+    .sort((a, b) => a.part - b.part || a.blockOrder - b.blockOrder || a.order - b.order)
     .slice(0, MAX_VISUAL_IMAGES)
     .map(({ block, part, height, viewport, image }) => ({ block, part, height, viewport, image }));
   const covered = Object.fromEntries(passes.map(p => [p.viewport.name, [...new Set(shots.filter(s => s.viewport === p.viewport.name).map(s => s.block))]]));
@@ -356,7 +368,7 @@ export async function probeRenderedArtifact(
   binding: BrowserWorker | undefined,
   url: string,
   blocks: readonly string[],
-  options: { viewports?: readonly QaViewport[]; expectedHash?: string; strict?: boolean; rubric?: VisualRubric; focusBlocks?: readonly string[] } = {},
+  options: { viewports?: readonly QaViewport[]; expectedHash?: string; strict?: boolean; rubric?: VisualRubric; focusBlocks?: readonly string[]; captureScreenshots?: boolean } = {},
 ): Promise<ProbeResult> {
   if (!binding) return emptyProbeResult("no browser binding");
   const errors: string[] = [];
@@ -368,13 +380,19 @@ export async function probeRenderedArtifact(
     for (const viewport of viewports) {
       const attempts = options.strict ? 1 : 2;
       for (let attempt = 0; attempt < attempts; attempt++) {
+        const attemptErrors: string[] = [];
         try {
-          passes.push(await renderPass(browser, url, viewport, errors, options));
+          passes.push(await renderPass(browser, url, viewport, attemptErrors, options));
+          errors.push(...attemptErrors);
           break;
         } catch (error) {
-          if (options.strict) errors.push(`${viewport.name}, attempt ${attempt + 1}: ${qaErrorMessage(error)}`.slice(0, 300));
+          if (options.strict) {
+            errors.push(...attemptErrors, `${viewport.name}, attempt ${attempt + 1}: ${qaErrorMessage(error)}`.slice(0, 300));
+          }
           if (attempt + 1 < attempts) { await new Promise(resolve => setTimeout(resolve, 2500)); continue; }
-          if (!options.strict) errors.push(`${viewport.name}: ${qaErrorMessage(error)}`.slice(0, 300));
+          if (!options.strict) {
+            errors.push(...attemptErrors, `${viewport.name}: ${qaErrorMessage(error)}`.slice(0, 300));
+          }
         }
       }
     }

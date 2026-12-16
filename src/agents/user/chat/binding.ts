@@ -38,6 +38,7 @@ export type UserAgentRpcStub = {
     caller: UserAgentCallerContext,
     actions: RebalanceActionInput[],
   ): Promise<RebalanceSimulationResult>;
+  abortTurn(operationId?: string): Promise<{ aborted: boolean; operationId: string | null }>;
   ingestProactiveEvent(
     caller: UserAgentCallerContext,
     event: UserProactiveEventInput,

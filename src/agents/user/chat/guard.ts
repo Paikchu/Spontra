@@ -18,6 +18,42 @@ import type { GuardVerdict, UserChatAttachment } from "./contract.ts";
 export const GUARD_BLOCKED_REFUSAL =
   "Spontra 仅专注于金融与投资研究（公司财报、估值、宏观行业、市场动态与仓位风控）。请告诉我你想分析的标的、市场或持仓问题。";
 
+const VALID_ATTACHMENT_KINDS = new Set<UserChatAttachment["kind"]>([
+  "portfolio_snapshot",
+  "ticker",
+  "rebalance_request",
+  "guardrail_review",
+  "macro_monitor",
+]);
+const ATTACHMENT_TICKER_RE = /^[A-Z0-9.-]{1,16}$/;
+
+/** Strictly validates and sanitizes user chat attachment hints at both router and DO boundaries. */
+export function sanitizeUserChatAttachments(raw: unknown): UserChatAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  const out: UserChatAttachment[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry as Record<string, unknown>;
+    if (typeof rec.kind !== "string" || !VALID_ATTACHMENT_KINDS.has(rec.kind as UserChatAttachment["kind"])) {
+      continue;
+    }
+    const kind = rec.kind as UserChatAttachment["kind"];
+    const rawTicker = typeof rec.ticker === "string" ? rec.ticker.trim().toUpperCase() : "";
+    const ticker = rawTicker && ATTACHMENT_TICKER_RE.test(rawTicker) ? rawTicker : null;
+    if (kind === "ticker" && !ticker) continue;
+    const rawLabel = typeof rec.label === "string" ? rec.label : ticker ?? kind;
+    const label = rawLabel
+      .replace(/[\u0000-\u001f\u007f\r\n\t[\]<>]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 48);
+    if (!label) continue;
+    out.push({ kind, ...(ticker ? { ticker } : {}), label });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
 const guardResponseSchema = z.object({
   allowed: z.boolean(),
   category: z
@@ -154,7 +190,7 @@ export async function evaluateFinancialDomainGuard(input: {
   }
 
   const payload = {
-    userMessage: trimmed.slice(0, 2000),
+    userMessage: trimmed.slice(0, 6000),
     attachments: (input.attachments ?? []).map((a) => ({ kind: a.kind, ticker: a.ticker ?? null, label: a.label })),
     recentContext: (input.recentContext ?? []).slice(-3).map((line) => line.slice(0, 240)),
   };
@@ -234,6 +270,7 @@ export async function evaluateFinancialDomainGuard(input: {
       reason: "guard_unavailable_fail_closed",
       providerId,
       model,
+      transient: true,
     };
   }
 }

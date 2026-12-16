@@ -146,17 +146,17 @@ export const PURE_PI_VALUATION_SYSTEM = `You are a single autonomous equity valu
 
 Your runtime provides:
 - Workspace file tools: read, write, edit, ls, find, grep.
-- execute: runs an async ESM JavaScript function inside the Dynamic Worker runtime with:
+- exec: runs an async ESM JavaScript function inside the Dynamic Worker runtime with:
   - codemode:utils (parseCsv, parseCsvRows, round, safeDiv, pctChange, bpsDiff, cagr)
-  - codemode:web (search, read for non-SEC public pages up to budget)
+  - codemode:web (search, read for non-SEC public pages up to budget; web.read automatically returns an evidenceId)
   - codemode:valuation (calculate(request), and optional filing/transcript/business-guide lookup helpers when live)
   - codemode:spontra (verify() to validate all deliverables in /workspace/out/)
 
 Rules:
 1. Never invent financial numbers or cite unregistered evidence IDs. Facts belong in model arrays; narrative citations use bracketed registered [e...] evidence IDs.
-2. Call codemode:valuation.calculate(request) to verify and compute the quantitative DCF / EV/EBITDA / P/E model before writing /workspace/out/composed.json.
+2. Call codemode:valuation.calculate(request) using the exact CalcArgs schema documented in /workspace/CONTRACT.md (and seeded in /workspace/in/prior-request.json) before writing /workspace/out/composed.json.
 3. Perform self-critical counter-evidence review in /workspace/out/redteam.json and /workspace/out/redteam-resolution.json before composing the memo.
-4. Always invoke codemode:spontra.verify() inside execute and resolve every reported issue before ending your turn.`;
+4. Always invoke codemode:spontra.verify() inside exec and resolve every reported issue before ending your turn.`;
 
 export function buildValuationContractMarkdown(options: {
   ticker: string;
@@ -173,7 +173,7 @@ Company: \`${options.ticker}\` · Research Model: Single-Agent Pure Pi + Codemod
 - \`/workspace/in/market.json\`: reference quote, risk-free rate, beta, macro valuation pack (including yieldCurveAnalysis, activeSignals, curve slopes, ERP, credit spreads, and macro stress shocks), equity risk premium, peer multiples, EV/EBITDA multiple history.
   - **Macro & Yield Curve Discipline**: If \`macroPack.discountAnchors.yieldCurveAnalysis.isInverted\` is true (or \`status === "bull_steepening_uninvert"\`) or \`macroPack.activeSignals\` contains \`alert\`/\`critical\` signals, explicitly evaluate the impact on this company's WACC/ERP, debt refinancing wall, cyclical revenue/margin resilience, and terminal growth inside \`financialResilience\`, \`valuationSafety\`, \`redteam.json\`, and \`composed.json\`.
 - \`/workspace/in/evidence.json\`: pre-registered evidence passages keyed by \`evidenceId\` (\`e...\`).
-${options.hasPriorRequest ? "- `/workspace/in/prior-request.json`: baseline calculator request from company history.\n" : ""}${
+${options.hasPriorRequest ? "- `/workspace/in/prior-request.json`: CalcArgs-shaped baseline calculator template (and raw CalcRequest reference) derived from company history.\n" : ""}${
     options.isSnapshot
       ? "- `/workspace/in/frozen-sources.json`: frozen point-in-time sources (historical evaluation mode; do not use live web).\n"
       : ""
@@ -182,11 +182,21 @@ ${options.hasPriorRequest ? "- `/workspace/in/prior-request.json`: baseline calc
       ? "- `/workspace/in/public-research.json`: frozen macro & industry research reports + coverage gaps.\n"
       : ""
   }
-## 2. Host Modules inside \`execute\`
+## 2. Host Modules inside \`exec\`
 - \`import * as valuation from "codemode:valuation"\`:
-  - \`await valuation.calculate(request)\` -> validates schema + evidence IDs, runs DCF / multiples calculator, returns \`{ ok, result, errors }\`.
+  - \`await valuation.calculate(request)\` -> validates \`CalcArgs\` schema + evidence IDs, runs DCF / multiples calculator, returns \`{ ok, result, errors }\`.
   - Use host-registered evidence IDs only. Do not write new-evidence.json. Snapshot mode can only use frozen inputs. Live helpers (when available): \`await valuation.readFilingPassage({ accession, query })\`, \`await valuation.readTranscript({ transcriptId, focus })\`, \`await valuation.readBusinessGuide({ businessId? })\` -> returns excerpts AND registers citable \`[e...]\` IDs automatically.
-- \`import * as web from "codemode:web"\` (non-SEC public pages only; subject to search/read quotas).
+  - \`CalcArgs\` required top-level shape for \`valuation.calculate(request)\` & \`/workspace/out/model-request.json\`:
+    - \`modelType\`, \`midYear\` (boolean), \`forwardYears\` (1..5)
+    - \`discountRate\`: \`{ basis: "wacc"|"cost_of_equity", riskFree, beta, equityRiskPremium, costOfDebt, taxRate, equityWeight, rationale }\` where each component is \`{ value: number|null, source: string, evidenceIds: string[] }\`
+    - \`shares\`: \`{ baseFactId, dilutionPercent, rationale }\`
+    - \`bridge\`: \`{ leaseTreatment: "operating_expense", nonOperatingAssets, debtAndClaims, nonOperatingEquityAdjustment, notes }\`
+    - \`scenarios\`: \`{ bear, base, bull }\` each with \`{ narrative, triggers, invalidation, evidenceIds, drivers, assumptions: { revenue, margin, capex } }\` (each judgement has \`{ rationale, evidenceIds }\`)
+    - \`fairValueBasis\`: \`{ status: "available", kind: "normal_cases", lower, upper, rationale, evidenceIds }\` or \`{ status: "unavailable", reason, evidenceIds }\`
+    - \`methodWeights\`: \`{ dcf, ev_ebitda_forward, pe_forward }\` summing to 1 (each \`{ weight, rationale, evidenceIds }\`)
+    - \`scenarioProbabilities\`: \`{ bear, base, management, bull }\` summing to 1 (each \`{ probability, rationale, evidenceIds }\`)
+    - \`managementComparison\`: \`null | { explanation, evidenceIds }\`, \`consensus\`: \`{ status: "cited", ... } | { status: "unavailable", reason }\`
+- \`import * as web from "codemode:web"\` (non-SEC public pages only; \`web.read\` registers and returns \`evidenceId\`, subject to search/read quotas).
 - \`import * as utils from "codemode:utils"\` (\`round\`, \`safeDiv\`, \`pctChange\`, \`cagr\`, \`parseCsv\`).
 - \`import * as spontra from "codemode:spontra"\`: \`await spontra.verify()\`.
 
@@ -211,8 +221,61 @@ ${options.hasPriorRequest ? "- `/workspace/in/prior-request.json`: baseline calc
    }
 
 ## 4. Verification
-Run \`spontra.verify()\` inside \`execute\` before stopping. Failures are also written to \`${REVIEW_ISSUES_PATH}\`.
+Run \`spontra.verify()\` inside \`exec\` before stopping. Failures are also written to \`${REVIEW_ISSUES_PATH}\`.
 `;
+}
+
+function priorCalcArgsTemplate(state: ValuationState, prior: CalcRequest): Record<string, unknown> {
+  const dc = prior.discountRate.components;
+  const rfIds = state.marketEvidenceIds?.riskFree ? [state.marketEvidenceIds.riskFree] : [];
+  const betaIds = state.marketEvidenceIds?.beta ? [state.marketEvidenceIds.beta] : [];
+  const erpIds = state.marketEvidenceIds?.equityRiskPremium ? [state.marketEvidenceIds.equityRiskPremium] : [];
+  const defaultShareFactId =
+    state.input.facts.some((f) => f.id === "shares_diluted_weighted")
+      ? "shares_diluted_weighted"
+      : "shares_outstanding";
+  const scenarioTemplate = (key: "bear" | "base" | "bull") => {
+    const s = prior.scenarios[key];
+    return {
+      narrative: s.narrative,
+      triggers: ["Verify historical growth & margin persistence against latest filings and management commentary."],
+      invalidation: ["Revise if structural margin compression or capital intensity breaks baseline assumptions."],
+      evidenceIds: [],
+      drivers: s.drivers,
+      assumptions: {
+        revenue: { rationale: `Prior ${key} revenue growth trajectory derived from historical distribution.`, evidenceIds: [] },
+        margin: { rationale: `Prior ${key} operating margin trajectory anchored to historical median/quartiles.`, evidenceIds: [] },
+        capex: { rationale: `Prior ${key} reinvestment & build capex schedule anchored to capital intensity.`, evidenceIds: [] },
+      },
+    };
+  };
+  return {
+    note: "Structured CalcArgs seed converted from prior CalcRequest; supply registered evidenceIds ([e...]) and scenario judgements before calling valuation.calculate(request).",
+    modelType: prior.modelType,
+    midYear: prior.midYear,
+    forwardYears: 2,
+    discountRate: {
+      basis: prior.discountRate.basis,
+      riskFree: { value: dc?.riskFree ?? null, source: "Prior risk-free rate anchor", evidenceIds: rfIds },
+      beta: { value: dc?.beta ?? null, source: "Prior beta estimate", evidenceIds: betaIds },
+      equityRiskPremium: { value: dc?.equityRiskPremium ?? 0.045, source: "Prior equity risk premium placeholder", evidenceIds: erpIds },
+      costOfDebt: { value: dc?.costOfDebt ?? null, source: "Prior trailing interest / macro debt anchor", evidenceIds: [] },
+      taxRate: { value: dc?.taxRate ?? 0.21, source: "Prior effective/statutory tax rate", evidenceIds: [] },
+      equityWeight: { value: dc?.equityWeight ?? 0.8, source: "Prior market-cap equity weight", evidenceIds: [] },
+      rationale: prior.discountRate.rationale,
+    },
+    shares: {
+      baseFactId: defaultShareFactId,
+      dilutionPercent: 0,
+      rationale: "Baseline diluted/outstanding share count from validated financial facts.",
+    },
+    bridge: prior.bridge,
+    scenarios: {
+      bear: scenarioTemplate("bear"),
+      base: scenarioTemplate("base"),
+      bull: scenarioTemplate("bull"),
+    },
+  };
 }
 
 export function buildValuationWorkspaceFiles(deps: {
@@ -262,7 +325,7 @@ export function buildValuationWorkspaceFiles(deps: {
   if (priorRequest) {
     files.push({
       path: "/workspace/in/prior-request.json",
-      content: JSON.stringify(priorRequest, null, 2),
+      content: JSON.stringify(priorCalcArgsTemplate(state, priorRequest), null, 2),
       readOnly: true,
     });
   }
@@ -525,7 +588,11 @@ export async function verifyValuationDeliverables(
         if (badIds.length) throw new Error(badIds.join("; "));
         const end = new Date(`${next.input.financialPeriodEnd}T00:00:00Z`);
         const periodStart = new Date(end.getTime() + 86_400_000).toISOString().slice(0, 10);
-        const periodEnd = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 4, 0)).toISOString().slice(0, 10);
+        const daysInEndMonth = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1, 0)).getUTCDate();
+        const isMonthEndAnchored = end.getUTCDate() >= daysInEndMonth - 4;
+        const periodEnd = isMonthEndAnchored
+          ? new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 4, 0)).toISOString().slice(0, 10)
+          : new Date(end.getTime() + 91 * 86_400_000).toISOString().slice(0, 10);
         next.nearTermForecast = {
           status: "available",
           forecasts: parsed.forecasts.map((f) => ({ ...f, periodStart, periodEnd, unit: "USD", basis: "gaap" })),
@@ -541,6 +608,32 @@ export async function verifyValuationDeliverables(
   if (rawUses) {
     try {
       const parsedUses = z.array(publicUseSchema).parse(JSON.parse(rawUses));
+      if (next.publicResearch) {
+        const claimMap = new Map<string, { shockId: string }>();
+        for (const { report } of next.publicResearch.reports) {
+          for (const claim of report.claims) {
+            claimMap.set(`${report.reportId}:${report.version}:${claim.id}`, { shockId: claim.shockId });
+          }
+        }
+        const adoptedShockVars = new Set<string>();
+        for (const use of parsedUses) {
+          const claimMeta = claimMap.get(`${use.reportId}:${use.version}:${use.claimId}`);
+          if (!claimMeta) {
+            throw new Error(`Unknown frozen public research claim ${use.reportId}@${use.version}:${use.claimId}`);
+          }
+          const badSources = checkValuationIds(next, use.companySources, `publicUse(${use.claimId}).companySources`);
+          if (badSources.length) {
+            throw new Error(badSources.join("; "));
+          }
+          if (use.decision === "adopted") {
+            const shockVarKey = `${claimMeta.shockId}:${use.financialVariable}`;
+            if (adoptedShockVars.has(shockVarKey)) {
+              throw new Error(`Duplicate adopted shock mapping for (${claimMeta.shockId}, ${use.financialVariable})`);
+            }
+            adoptedShockVars.add(shockVarKey);
+          }
+        }
+      }
       const adapter = ensurePublicContextAdapter(next);
       adapter.publicResearchRead = true;
       adapter.researchUses = parsedUses;
@@ -619,7 +712,11 @@ export async function verifyValuationDeliverables(
 /**
  * Pure single-agent PiHarness loader for Company Valuation (`valuationPiLoader`).
  */
-export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): Promise<PiAgentSpec<ValuationState>> {
+export async function valuationPiLoader(
+  spec: ValuationSpec,
+  env: AnalysisEnv,
+  loaderOptions?: { skipWorkspaceFiles?: boolean },
+): Promise<PiAgentSpec<ValuationState>> {
   const [{ effectiveProviderFor, modelFor, reasoningFor }, { requireDb }, { ValuationStore }, { priorRequest }] = await Promise.all([
     import("../../../ai/config.ts"),
     import("../../../core.ts"),
@@ -647,8 +744,8 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
       );
     }
   }
-  const prior = priorRequest(start);
-  const workspaceFiles = buildValuationWorkspaceFiles({ state: start, priorRequest: prior });
+  const prior = loaderOptions?.skipWorkspaceFiles ? null : priorRequest(start);
+  const workspaceFiles = loaderOptions?.skipWorkspaceFiles ? [] : buildValuationWorkspaceFiles({ state: start, priorRequest: prior });
   const webState: WorkspaceWebState = emptyWorkspaceWebState();
 
   const reserveEligibility = async () => {
@@ -698,15 +795,8 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
     hostState: {web: webState, evidence: start.evidence},
     reserve: reserveEligibility,
     hostModules: (workspace): HostModuleDispatch => {
-      const webMod = start.frozenSources
-        ? {
-            search: async () => {
-              throw new Error("Live web search disabled in frozen snapshot mode; use /workspace/in/frozen-sources.json");
-            },
-            read: async () => {
-              throw new Error("Live web read disabled in frozen snapshot mode; use /workspace/in/frozen-sources.json");
-            },
-          }
+      const baseWeb = start.frozenSources
+        ? null
         : createWebHostModule(
             env,
             {
@@ -719,6 +809,48 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
             },
             webState,
           );
+      const webMod: NonNullable<HostModuleDispatch["web"]> = baseWeb
+        ? {
+            search: async (args, ctx) => {
+              const res = await baseWeb.search!(args, ctx);
+              start.used.searches = webState.used.searches;
+              return res;
+            },
+            read: async (args, ctx) => {
+              const page = (await baseWeb.read!(args, ctx)) as {
+                id: string;
+                url: string;
+                title: string;
+                publishedAt: string | null;
+                text: string;
+              };
+              start.used.webReads = webState.used.webReads;
+              const evidenceId = await registerEvidence(
+                start,
+                {
+                  passageId: `web:${page.id || page.url}`,
+                  documentId: `web:${page.id || page.url}`,
+                  title: page.title || page.url,
+                  form: "web",
+                  filedAt: page.publishedAt ?? start.researchAsOf.slice(0, 10),
+                  url: page.url,
+                  path: ["web", page.title || page.url],
+                  text: page.text,
+                },
+                "web",
+                page.publishedAt ?? null,
+              );
+              return { ...page, evidenceId };
+            },
+          }
+        : {
+            search: async () => {
+              throw new Error("Live web search disabled in frozen snapshot mode; use /workspace/in/frozen-sources.json");
+            },
+            read: async () => {
+              throw new Error("Live web read disabled in frozen snapshot mode; use /workspace/in/frozen-sources.json");
+            },
+          };
 
       return {
         web: webMod,
@@ -742,6 +874,13 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
           readFilingPassage: async (args) => {
             if (start.frozenSources) return { ok: false, error: "Use frozen evidence only" };
             const input = (args[0] ?? {}) as { accession?: string; query?: string; cursor?: string };
+            if (input.query) {
+              if (start.used.finds >= RESEARCH_BUDGET.finds) {
+                return { ok: false, error: `Filing search budget exhausted (${RESEARCH_BUDGET.finds})` };
+              }
+            } else if (start.used.reads >= RESEARCH_BUDGET.reads) {
+              return { ok: false, error: `Filing read budget exhausted (${RESEARCH_BUDGET.reads})` };
+            }
             const { searchFilingMarkdown, readFilingMarkdown } = await import("../../../foundation/filing-material/read.ts");
             const { listFilingMaterials, readMaterialSnapshot } = await import("../../../foundation/filing-material/index.ts");
             const accession = input.accession?.trim() || start.input.documents[0]?.accession;
@@ -751,6 +890,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
             if (!mat || mat.status !== "ready" || mat.filing.filedAt.slice(0,10) > start.researchAsOf.slice(0,10)) return { ok: false, error: `Material not ready for ${accession}` };
             const snapshot = await readMaterialSnapshot(env, mat.ref);
             if (input.query) {
+              start.used.finds += 1;
               const found = await searchFilingMarkdown(env, snapshot, { query: input.query, limit: 4 });
               const results: Array<{ evidenceId: string; anchor: string; title: string; text: string }> = [];
               for (const m of found.matches) {
@@ -774,6 +914,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
               }
               return { ok: true, hits: results };
             }
+            start.used.reads += 1;
             const page = await readFilingMarkdown(env, snapshot, { cursor: input.cursor, maxChars: 12_000 });
             const eid = await registerEvidence(
               start,
@@ -794,6 +935,9 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
           },
           readTranscript: async (args) => {
             if (start.frozenSources) return { ok: false, error: "Use frozen evidence only" };
+            if (start.used.transcripts >= RESEARCH_BUDGET.transcripts) {
+              return { ok: false, error: `Transcript budget exhausted (${RESEARCH_BUDGET.transcripts})` };
+            }
             const input = (args[0] ?? {}) as { transcriptId?: string; focus?: string[] };
             const { readyTranscripts } = await import("../earnings/index.ts");
             const db = requireDb(env);
@@ -802,6 +946,7 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
             const rows = await readyTranscripts(db, start.input.ticker, "1900-01-01");
             const row = rows.find((r) => r.id === meta.id);
             if (!row) return { ok: false, error: "Transcript body unavailable" };
+            start.used.transcripts += 1;
             const terms = (input.focus ?? []).map((f) => f.toLowerCase()).filter(Boolean);
             const lower = row.content.toLowerCase();
             const spots = terms
@@ -901,13 +1046,14 @@ export async function valuationPiLoader(spec: ValuationSpec, env: AnalysisEnv): 
           .join("\n")}\nFix the listed issues in /workspace/out/ and re-run codemode:spontra.verify().`,
       };
     },
-    finalize: async ({ workspace }) => {
+    finalize: async ({ workspace, status, reason, capped }) => {
       const verified = await verifyValuationDeliverables(workspace, start);
       const finalState = verified.ok && verified.state ? verified.state : start;
+      const runFailed = !verified.ok && (status === "unanswered" || capped || reason === "aborted");
       return {
         output: finalState,
         state: finalState,
-        ok: verified.ok && !finalState.cancelled,
+        ok: verified.ok && !finalState.cancelled && !runFailed,
       };
     },
   };

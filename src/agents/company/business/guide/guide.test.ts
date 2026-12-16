@@ -604,7 +604,7 @@ test("segmentBlueprintSchema and guideDraft support expanded caps and prompts ex
     }),
   );
 
-  const blueprintPrompt = GUIDE_BLUEPRINT_TASK("2026-07-26");
+  const blueprintPrompt = GUIDE_BLUEPRINT_TASK();
   assert.match(blueprintPrompt, /omittedLensesNote/);
   assert.match(blueprintPrompt, /hard max 1200/);
   assert.match(blueprintPrompt, /hard max 800/);

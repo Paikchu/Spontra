@@ -708,7 +708,7 @@ async function loadPeerBenchmarks(
   await Promise.all(allPeerTickers.map(async peerTicker => {
     const [cached, funds] = await Promise.all([
       repo.getCache<MapDerived>(`sec:map-derived:v1:${peerTicker}`).catch(() => null),
-      readFundamentalsMap(db, peerTicker, "9999-12-31"),
+      readFundamentalsMap(db, peerTicker, periodEndLimit),
     ]);
     peerData.set(peerTicker, { derived: cached?.payload ?? null, funds });
   }));
@@ -851,9 +851,11 @@ export async function extractDynamicLensEvidence(
       for (const table of candidateTables) {
         if (tablesAdded >= 3) break;
         if (!isHttpsUrl(table.sourceUrl)) continue;
+        const staticId = `secmat-tbl-${snapshot.ref.accession}-${table.tableId}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 120);
         const id = `secmat-dyn-tbl-${snapshot.ref.accession}-${table.tableId}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 120);
-        if (seen.has(id) || out.some(e => e.id === id)) continue;
+        if (seen.has(id) || seen.has(staticId) || out.some(e => e.id === id || e.id === staticId)) continue;
         seen.add(id);
+        seen.add(staticId);
         const read = readFilingTable(snapshot, table.tableId, { rows: 60 });
         if (!read?.csv?.trim()) continue;
         const passage = `${table.title}\nUnit: ${table.table.unit ?? "reported"}\n${read.csv}`.slice(0, 3_500);
@@ -880,9 +882,11 @@ export async function extractDynamicLensEvidence(
         const block = snapshot.blocks.find(b => b.id === match.anchor);
         const url = isHttpsUrl(block?.sourceUrl) ? block!.sourceUrl : isHttpsUrl(snapshot.filing.documentUrl) ? snapshot.filing.documentUrl : null;
         if (!url) continue;
+        const staticId = `secmat-md-${snapshot.ref.accession}-${match.anchor}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 120);
         const id = `secmat-dyn-md-${snapshot.ref.accession}-${match.anchor}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 120);
-        if (seen.has(id) || out.some(e => e.id === id)) continue;
+        if (seen.has(id) || seen.has(staticId) || out.some(e => e.id === id || e.id === staticId)) continue;
         seen.add(id);
+        seen.add(staticId);
         out.push({
           id,
           title: `${filingLabel} · ${match.title}`.slice(0, 160),
@@ -934,21 +938,45 @@ export async function extractDynamicLensEvidence(
   };
 }
 
+export type GuideFactsLoadResult =
+  | { status: "ready"; facts: GuideFacts; archive: GuideFilingArchive }
+  | { status: "later"; reason: string }
+  | { status: "skip" };
+
+/** Loads guide facts and explicitly distinguishes lagged quarters (retry later) from missing upstream publications. */
+export async function loadGuideFactsStatus(
+  env: AnalysisEnv,
+  ticker: string,
+  now: Date,
+): Promise<GuideFactsLoadResult> {
+  const loaded = await loadGuideFactsWithArchiveInternal(env, ticker, now);
+  return loaded;
+}
+
 /** Loads all internal D1/R2 company facts and evidence plus reusable filing archive handles without touching EDGAR. */
 export async function loadGuideFactsWithArchive(
   env: AnalysisEnv,
   ticker: string,
   now: Date,
 ): Promise<{ facts: GuideFacts; archive: GuideFilingArchive } | null> {
+  const res = await loadGuideFactsWithArchiveInternal(env, ticker, now);
+  return res.status === "ready" ? { facts: res.facts, archive: res.archive } : null;
+}
+
+async function loadGuideFactsWithArchiveInternal(
+  env: AnalysisEnv,
+  ticker: string,
+  now: Date,
+): Promise<GuideFactsLoadResult> {
   const db = env.DB;
-  if (!db) return null;
+  if (!db) return { status: "skip" };
 
   const [published, { tree }, { explainer }] = await Promise.all([
     readCompletePublicationForTicker(db, ticker),
     readBusinessTreeResponse(db, ticker),
     readBusinessExplainerResponse(db, ticker),
   ]);
-  if (!published.flow || !tree || !explainer) return null;
+  if (!published.flow || !tree || !explainer) return { status: "skip" };
 
   const flow = published.flow;
   const sinceYear = new Date(now.getTime() - 370 * DAY_MS).toISOString().slice(0, 10);
@@ -986,9 +1014,15 @@ export async function loadGuideFactsWithArchive(
 
   const mergedQuarters = mergeQuarters(flow.quarters, derived?.reports?.quarters ?? []);
   const latestQuarter = selectGuideQuarter(mergedQuarters, tree, explainer);
-  if (!latestQuarter) return null;
+  if (!latestQuarter) {
+    const newestQ = mergedQuarters.at(-1)?.periodEnd;
+    if (newestQ && newestQ < tree.periodEnd) {
+      return { status: "later", reason: `waiting for financial quarters through ${tree.periodEnd} (latest=${newestQ})` };
+    }
+    return { status: "skip" };
+  }
 
-  const newestPeriodEnd = mergedQuarters.at(-1)?.periodEnd ?? latestQuarter.periodEnd;
+  const newestPeriodEnd = latestQuarter.periodEnd;
   const fundamentals = await readFundamentalsMap(db, ticker, newestPeriodEnd);
 
   const fallbackFilingUrlByAccession = new Map<string, string>();
@@ -1146,8 +1180,9 @@ export async function loadGuideFactsWithArchive(
     companyContextNotes,
     bySegment,
   });
-  if (!facts) return null;
+  if (!facts) return { status: "skip" };
   return {
+    status: "ready",
     facts,
     archive: {
       ticker,

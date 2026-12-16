@@ -160,6 +160,7 @@ async function collectGuidanceBlocks(env: AnalysisEnv, snap: MaterialSnapshot, r
 
 export async function freezeFilingExpectations(env: AnalysisEnv, filing: SecFiling, current: MaterialSnapshot) {
     const asOf = disclosureCutoff(filing);
+    const currentPeriod = (filing.reportDate || filing.filingDate).slice(0, 10);
     const [materials, watch, model, tags, memoryRows, threadRow, continuity] = await Promise.all([
         listFilingMaterials(env, filing.ticker), lastWatch(env, filing, asOf), priorModel(env, filing, asOf),
         env.DB!.prepare("SELECT DISTINCT sector FROM sec_business_tags WHERE ticker=? AND status='verified' AND updated_at<? ORDER BY sector").bind(filing.ticker, asOf).all<{
@@ -170,9 +171,9 @@ export async function freezeFilingExpectations(env: AnalysisEnv, filing: SecFili
             horizon, next_test AS nextTest, falsifier, due_period AS duePeriod, status
           FROM sec_memory_items
           WHERE ticker=? AND (status IN ('active','provisional') OR (status='stale' AND due_period IS NOT NULL))
-            AND updated_at<?
-          ORDER BY CASE WHEN due_period IS NOT NULL THEN 0 ELSE 1 END, materiality_score DESC LIMIT 15`)
-          .bind(filing.ticker, asOf).all<{
+            AND (last_confirmed_period < ? OR ((last_confirmed_period IS NULL OR last_confirmed_period = '') AND updated_at < ?))
+          ORDER BY CASE WHEN status = 'stale' THEN 1 ELSE 0 END, CASE WHEN due_period IS NOT NULL THEN 0 ELSE 1 END, materiality_score DESC LIMIT 15`)
+          .bind(filing.ticker, currentPeriod, asOf).all<{
             topicKey: string; memoryType: string; statement: string; confidence: string;
             firstSeenPeriod: string; lastConfirmedPeriod: string;
             horizon: string | null; nextTest: string | null; falsifier: string | null; duePeriod: string | null; status: string;
@@ -191,7 +192,7 @@ export async function freezeFilingExpectations(env: AnalysisEnv, filing: SecFili
     }> = [];
     // The freshest completed earnings release with actual forward guidance. A later event-only 8-K cannot displace it.
     const subjectPeriod = /^(?:8-K|6-K)/.test(current.filing.form) ? await resolveEarningsPeriod(env, current) : current.filing.reportDate;
-    for (const release of prior.filter(m => /^(?:8-K|6-K)(?:\/A)?$/.test(m.filing.form))) {
+    for (const release of prior.filter(m => /^(?:8-K|6-K)(?:\/A)?$/.test(m.filing.form)).slice(0, 12)) {
         const snap = await readMaterialSnapshot(env, release.ref);
         const reportedPeriod = await resolveEarningsPeriod(env, snap);
         if (!subjectPeriod || !reportedPeriod || reportedPeriod >= subjectPeriod)

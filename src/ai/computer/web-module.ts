@@ -53,7 +53,9 @@ function stripPromptInstructions(text: string): string {
 }
 
 function wrapUntrusted(source: string, text: string): string {
-  return `<untrusted source="${source}">\n${text}\n</untrusted>`;
+  const safeSource = source.replace(/"/g, "&quot;");
+  const safeText = text.replace(/<\/untrusted>/gi, "<\\/untrusted>");
+  return `<untrusted source="${safeSource}">\n${safeText}\n</untrusted>`;
 }
 
 function validPublishedDate(value: string | null | undefined): string | null {
@@ -71,7 +73,7 @@ function isAfterCutoff(publishedAt: string | null, asOf?: string): boolean {
 
 export type WorkspaceWebDeps = {
   searchProvider?: (query: string, excludeDomains: string[]) => Promise<Array<{ title: string; url: string; snippet: string; publishedAt?: string | null }>>;
-  fetchPage?: (url: string) => Promise<{ text: string }>;
+  fetchPage?: (url: string) => Promise<{ text: string; publishedAt?: string | null }>;
 };
 
 async function defaultSearch(
@@ -81,12 +83,16 @@ async function defaultSearch(
   excludeDomains: string[],
 ): Promise<Array<{ title: string; url: string; snippet: string; publishedAt?: string | null }>> {
   const deepseekKey =
-    resolveProviders(env).providers.find((p) => p.protocol === "deepseek" && p.hasKey)?.apiKey ||
-    env.DEEPSEEK_API_KEY;
-  if (deepseekKey) {
-    const provider = new DeepSeekWebProvider({ apiKey: deepseekKey });
-    const res = await provider.search({ query, maxResults: 8, excludeDomains });
-    return res.results;
+    env.DEEPSEEK_API_KEY ||
+    resolveProviders(env).providers.find((p) => p.protocol === "deepseek" && p.hasKey)?.apiKey;
+  if (env.DB && deepseekKey) {
+    const resolvedEnv = env.DEEPSEEK_API_KEY ? env : { ...env, DEEPSEEK_API_KEY: deepseekKey };
+    const client = researchSearch(resolvedEnv, { runId: policy.operationId, kind: "sandbox-web-search" });
+    const res = await client.search(
+      { query, maxResults: 8, excludeDomains },
+      { scope: policy.ticker ? `sandbox:${policy.ticker}` : `sandbox:${policy.operationId}`, maxAgeMs: PAGE_CACHE_MS },
+    );
+    return res.data.results;
   }
   if (researchSearchConfigured(env)) {
     const client = researchSearch(env, { runId: policy.operationId, kind: "sandbox-web-search" });
@@ -96,10 +102,15 @@ async function defaultSearch(
     );
     return res.data.results;
   }
+  if (deepseekKey) {
+    const provider = new DeepSeekWebProvider({ apiKey: deepseekKey });
+    const res = await provider.search({ query, maxResults: 8, excludeDomains });
+    return res.results;
+  }
   throw new Error("web search is not configured");
 }
 
-async function defaultFetchPage(env: AnalysisEnv, policy: WorkspaceWebPolicy, url: string): Promise<{ text: string }> {
+async function defaultFetchPage(env: AnalysisEnv, policy: WorkspaceWebPolicy, url: string): Promise<{ text: string; publishedAt?: string | null }> {
   if (!researchSearchConfigured(env)) {
     throw new Error("web reading is not configured");
   }
@@ -108,7 +119,7 @@ async function defaultFetchPage(env: AnalysisEnv, policy: WorkspaceWebPolicy, ur
     ? { ...WEB_SCOPE(policy.ticker), maxAgeMs: PAGE_CACHE_MS }
     : { scope: `sandbox:${policy.operationId}`, maxAgeMs: PAGE_CACHE_MS };
   const res = await client.fetchContent({ url, depth: "advanced" }, scope);
-  return { text: res.data.text };
+  return { text: res.data.text, publishedAt: null };
 }
 
 export async function executeWebSearch(
@@ -128,12 +139,12 @@ export async function executeWebSearch(
   }
   const query = rawQuery.trim();
   if (!query) throw new Error("missing search query");
-  state.used.searches += 1;
 
   const excludeDomains = [SEC_DOMAIN, ...EXCLUDED_HOSTS];
   const rawHits = await (deps.searchProvider
     ? deps.searchProvider(query, excludeDomains)
     : defaultSearch(env, policy, query, excludeDomains));
+  state.used.searches += 1;
 
   const accepted: WorkspaceWebHit[] = [];
   for (const raw of rawHits) {
@@ -223,15 +234,19 @@ export async function executeWebRead(
   if (state.used.webReads >= policy.maxWebReads) {
     throw new Error("web read allowance exhausted");
   }
-  state.used.webReads += 1;
 
   const fetched = await (deps.fetchPage
     ? deps.fetchPage(targetUrl)
     : defaultFetchPage(env, policy, targetUrl));
+  const resolvedPublishedAt = validPublishedDate(fetched.publishedAt) ?? hitPublishedAt;
+  if (isAfterCutoff(resolvedPublishedAt, policy.asOf)) {
+    throw new Error(`source publishedAt ${resolvedPublishedAt} exceeds asOf ${policy.asOf}`);
+  }
   const cleanText = stripPromptInstructions(fetched.text ?? "").trim();
   if (!cleanText) {
     throw new Error(`${hostOf(targetUrl)} returned no readable content`);
   }
+  state.used.webReads += 1;
   const digest = await sha256(cleanText);
   const id = `w${digest.slice(0, 12)}`;
   const r2Key = `public-research/evidence/${digest}.txt`;
@@ -246,7 +261,7 @@ export async function executeWebRead(
     id,
     url: targetUrl,
     title: hitTitle || hostOf(targetUrl),
-    publishedAt: hitPublishedAt,
+    publishedAt: resolvedPublishedAt,
     text: cleanText,
     sha256: digest,
     r2Key,

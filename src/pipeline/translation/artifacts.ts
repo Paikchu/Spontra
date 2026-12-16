@@ -75,7 +75,7 @@ export async function publishArtifactTranslation(env: AnalysisEnv, source: Artif
     // Translation checks exercise the actual report and its interactions, without another content-generation run.
     await requireTranslationScheduled(env, doc.ticker);
     const { probeRenderedArtifact } = await import("../../foundation/visual-qa/index.ts");
-    const probe = await probeRenderedArtifact(env.BROWSER, url.href, doc.blocks.map(b => b.id), { expectedHash: hash });
+    const probe = await probeRenderedArtifact(env.BROWSER, url.href, doc.blocks.map(b => b.id), { expectedHash: hash, captureScreenshots: false });
     const qa = {
       issues: probe.issues,
       scores: null,
@@ -104,6 +104,7 @@ export async function publishArtifactTranslation(env: AnalysisEnv, source: Artif
       .bind(error instanceof ArtifactTranslationDeferred ? "translating" : "failed", error instanceof Error ? error.message.slice(0, 4000) : String(error).slice(0, 4000), failedAt, id, doc.version, stored.hash),
       outboxStatement(db, { type: "translations.published", ticker: doc.ticker }, failedAt)]);
     console.error(JSON.stringify({ event: "artifact-translation-failed", artifact: id, version: doc.version, error: error instanceof Error ? error.message : String(error) }));
+    if (error instanceof ArtifactTranslationDeferred) throw error;
     return false;
   }
 }

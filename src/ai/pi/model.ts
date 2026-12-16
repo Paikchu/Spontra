@@ -5,6 +5,7 @@ import {
   DEEPSEEK_SUGGESTED_MODELS,
   LLM_PROVIDERS,
   PI_LEGACY_PROVIDER,
+  catalogContextWindow,
   catalogReasoningProfile,
   inferProtocolFromUrl,
   knownModelChoices,
@@ -70,7 +71,7 @@ function buildProviderModel(
     baseUrl: provider.baseUrl,
     reasoning: caps.supportedEfforts.length > 0,
     input: ["text"],
-    contextWindow: CONTEXT_WINDOW,
+    contextWindow: catalogContextWindow(modelId) ?? CONTEXT_WINDOW,
     maxTokens: TURN_TOKENS,
     thinkingLevelMap: thinkingLevelMapFromEfforts(caps.supportedEfforts),
     compat: {
@@ -112,7 +113,7 @@ function buildCustomEndpointModel(
     baseUrl: endpoint.url,
     reasoning: endpoint.thinkingLevel !== "off",
     input: ["text"],
-    contextWindow: CONTEXT_WINDOW,
+    contextWindow: catalogContextWindow(endpoint.name) ?? CONTEXT_WINDOW,
     maxTokens: TURN_TOKENS,
     thinkingLevelMap: fixedThinkingMap(endpoint.thinkingLevel),
     compat: {

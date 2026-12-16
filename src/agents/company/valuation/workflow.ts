@@ -137,7 +137,7 @@ function singleAgentOpening(state: ValuationState, prior: CalcRequest | null): s
   const blumeBeta = state.beta ? (state.beta.blumeBeta ?? blumeAdjustBeta(rawBeta!)) : null;
 
   return [
-    `Read /workspace/CONTRACT.md and /workspace/in/* first, perform end-to-end single-agent valuation for ${input.companyName} (${input.ticker}), run codemode:valuation.calculate(...) and codemode:spontra.verify() in execute, and complete all deliverables in /workspace/out/.`,
+    `Read /workspace/CONTRACT.md and /workspace/in/* first, perform end-to-end single-agent valuation for ${input.companyName} (${input.ticker}), run codemode:valuation.calculate(...) and codemode:spontra.verify() in exec, and complete all deliverables in /workspace/out/.`,
     `Statements in ${input.currency} to ${input.financialPeriodEnd}; lifecycle=${input.lifecycle}; incomeModel=${input.incomeModel}; researchDate=${state.researchAsOf.slice(0, 10)}.`,
     state.quote
       ? `Reference close: ${state.quote.price} ${state.quote.currency} on ${state.quote.priceDate}${state.quote.usable ? "" : ` (unusable: ${state.quote.limitations.join("; ")})`}.`
@@ -565,6 +565,11 @@ export async function researchValuation({
 
   if (outcome.state) Object.assign(state, outcome.state);
   if (state.cancelled || outcome.reason === "cancelled") return null;
+  if ((outcome.reason === "failed" || outcome.reason === "budget") && !state.composed) {
+    throw new Error(
+      `Valuation Pi session ended (${outcome.reason}, turns=${outcome.turns}, capped=${outcome.capped}) without verified deliverables`,
+    );
+  }
 
   const phaseStatus = outcome.reason === "finished" ? "finished" : outcome.reason;
   const turns: TraceTurn[] = (outcome.turnTraces ?? []).map((t) => ({
@@ -677,10 +682,10 @@ export async function executeValuationWorkflow(
     if (!readValuationPublication(publication, params.ticker)) throw new Error("The valuation failed its public contract.");
 
     const published = await step.do("valuation-publish", async () => {
-      const fresh = await buildValuationInput(env, params.ticker, new Date().toISOString());
-      if (!fresh || (await runFingerprint(fresh.fingerprint)) !== params.fingerprint) {
-        await noteTerminalAttempt("superseded", "publish", "input_changed");
-        return { current: false, stored: false, reason: "input changed" };
+      const currentGen = (await store.current(params.ticker))?.request_generation ?? generation;
+      if (currentGen !== generation) {
+        await noteTerminalAttempt("superseded", "publish", "generation_changed");
+        return { current: false, stored: false, reason: "generation moved on" };
       }
       const outcome = await store.publish(params.ticker, publication, evidence, generation, params.fingerprint, publication.generatedAt);
       const completedAt = new Date().toISOString();

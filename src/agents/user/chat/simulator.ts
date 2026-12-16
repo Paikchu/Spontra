@@ -117,7 +117,7 @@ function toMetricsSnapshot(
     top5WeightPct: round2(exposure.top5WeightPct),
     hhi: round2(exposure.hhi),
     optionNotional: round2(exposure.optionNotional),
-    leverageRatio: round2(margin?.leverageRatio ?? exposure.factorExposures.gross_leverage_ratio ?? 1),
+    leverageRatio: round2(margin?.leverageRatio ?? exposure.factorExposures.gross_leverage_ratio ?? 0),
     excessLiquidity: margin ? round2(margin.excessLiquidity) : null,
     marginStatus: margin?.status ?? null,
   };
@@ -204,10 +204,42 @@ export function simulatePortfolioRebalance(
       const targetPct = Math.min(100, Math.max(0, action.value));
       const targetValue = (targetPct / 100) * denom;
       const currentValue = matched.reduce((sum, p) => sum + p.estimatedBaseMarketValue, 0);
-      if (matched.length > 0 && Math.abs(currentValue) > 1e-6) {
-        const factor = targetValue / Math.abs(currentValue);
+      if (matched.length > 0 && currentValue > 1e-6) {
+        const factor = targetValue / currentValue;
         for (const pos of matched) {
           totalDeltaBase += scalePosition(pos, factor);
+        }
+      } else if (matched.length > 0 && currentValue < -1e-6) {
+        for (const pos of matched) {
+          totalDeltaBase += scalePosition(pos, 0);
+        }
+        if (targetValue > 0) {
+          positions.push({
+            positionId: `sim_${ticker}_${positions.length}`,
+            accountId: "simulated",
+            accountName: "Simulated Rebalance",
+            brokerageName: "Simulated",
+            ticker,
+            displaySymbol: ticker,
+            description: `${ticker} (模拟新增)`,
+            assetType: "equity",
+            quantity: 1,
+            price: targetValue,
+            costBasis: targetValue,
+            marketValue: targetValue,
+            estimatedBaseMarketValue: round2(targetValue),
+            unrealizedPnl: 0,
+            unrealizedPnlPct: 0,
+            weightPct: round2(targetPct),
+            currency: snapshot.baseCurrency,
+            fxRateToBase: 1,
+            sector: null,
+            beta: 1.05,
+            cashEquivalent: false,
+            optionDetails: null,
+            researchLink: null,
+          });
+          totalDeltaBase = round2(totalDeltaBase + targetValue);
         }
       } else if (targetValue > 0) {
         const synthetic: PortfolioPosition = {
@@ -242,13 +274,54 @@ export function simulatePortfolioRebalance(
     } else if (action.action === "delta_amount") {
       const delta = round2(action.value);
       const currentValue = matched.reduce((sum, p) => sum + p.estimatedBaseMarketValue, 0);
-      if (matched.length > 0 && Math.abs(currentValue) > 1e-6) {
+      if (matched.length > 0 && currentValue > 1e-6) {
         const nextTotal = Math.max(0, currentValue + delta);
         const factor = nextTotal / currentValue;
         for (const pos of matched) {
           totalDeltaBase += scalePosition(pos, factor);
         }
-      } else if (delta > 0) {
+      } else if (matched.length > 0 && currentValue < -1e-6) {
+        const nextTotal = currentValue + delta;
+        if (nextTotal < 0) {
+          const factor = nextTotal / currentValue;
+          for (const pos of matched) {
+            totalDeltaBase += scalePosition(pos, factor);
+          }
+        } else {
+          for (const pos of matched) {
+            totalDeltaBase += scalePosition(pos, 0);
+          }
+          if (nextTotal > 0.01) {
+            positions.push({
+              positionId: `sim_${ticker}_${positions.length}`,
+              accountId: "simulated",
+              accountName: "Simulated Rebalance",
+              brokerageName: "Simulated",
+              ticker,
+              displaySymbol: ticker,
+              description: `${ticker} (模拟新增)`,
+              assetType: "equity",
+              quantity: 1,
+              price: nextTotal,
+              costBasis: nextTotal,
+              marketValue: nextTotal,
+              estimatedBaseMarketValue: round2(nextTotal),
+              unrealizedPnl: 0,
+              unrealizedPnlPct: 0,
+              weightPct: round2((nextTotal / denom) * 100),
+              currency: snapshot.baseCurrency,
+              fxRateToBase: 1,
+              sector: null,
+              beta: 1.05,
+              cashEquivalent: false,
+              optionDetails: null,
+              researchLink: null,
+            });
+            totalDeltaBase = round2(totalDeltaBase + nextTotal);
+          }
+        }
+      } else if (delta !== 0) {
+        const nextDelta = delta;
         positions.push({
           positionId: `sim_${ticker}_${positions.length}`,
           accountId: "simulated",
@@ -258,14 +331,14 @@ export function simulatePortfolioRebalance(
           displaySymbol: ticker,
           description: `${ticker} (模拟新增)`,
           assetType: "equity",
-          quantity: 1,
-          price: delta,
-          costBasis: delta,
-          marketValue: delta,
-          estimatedBaseMarketValue: delta,
+          quantity: nextDelta >= 0 ? 1 : -1,
+          price: Math.abs(nextDelta),
+          costBasis: Math.abs(nextDelta),
+          marketValue: nextDelta,
+          estimatedBaseMarketValue: nextDelta,
           unrealizedPnl: 0,
           unrealizedPnlPct: 0,
-          weightPct: round2((delta / denom) * 100),
+          weightPct: round2((Math.abs(nextDelta) / denom) * 100),
           currency: snapshot.baseCurrency,
           fxRateToBase: 1,
           sector: null,
@@ -274,7 +347,7 @@ export function simulatePortfolioRebalance(
           optionDetails: null,
           researchLink: null,
         });
-        totalDeltaBase = delta;
+        totalDeltaBase = nextDelta;
       }
       appliedSummary.push(
         `${delta >= 0 ? "增持" : "减持"} ${ticker} ${delta >= 0 ? "+" : ""}${round2(delta)} ${snapshot.baseCurrency}`,

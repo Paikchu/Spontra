@@ -4,11 +4,10 @@ import { arithmeticNames, calculateTyped, type ArithmeticInput, type Computation
 export { arithmeticNames as namesIn, evaluateArithmetic as evaluate } from "../../../lib/computed-units.ts";
 
 export type StoredFact = FilingFactRow & { documentId: string };
-export type FactQuery = { label?: string; anchor?: string; periodEnd?: string; months?: number };
 
 /** A mixed financial/KPI table can carry a monetary header over a row counting entities.
  * Keep the frozen record intact and direct the reader to the printed cell for its count. */
-export function countUnitConflict(f: FilingFactRow): string | null {
+function countUnitConflict(f: FilingFactRow): string | null {
   if (f.tagged || !/^[A-Z]{3}(?:thousands|millions|billions)?$/.test(f.unit)) return null;
   const label=f.label.split(" > ").at(-1)!.replace(/\([^()]*\)/g, "").trim();
   if (!/^(?:(?:number of|total|paying|active|new|large|enterprise|registered|unique) )*(?:customers|users|subscribers|stores|locations|employees)$/i.test(label)) return null;
@@ -16,8 +15,6 @@ export function countUnitConflict(f: FilingFactRow): string | null {
 }
 
 export const factLine = (f: StoredFact) => countUnitConflict(f) ?? `${f.factId} | ${f.label} | ${factText(f)} | ${periodText(f)}${f.dimensions ? ` | ${f.dimensions}` : ""}${f.tagged ? "" : " | untagged"} | printed "${f.shown}"`;
-/** What a cited fact is checked against: the number and how the filing prints it. */
-export const factSourceText = (f: StoredFact) => `${f.label}: ${f.value} ${f.unit}, ${periodText(f)}. Printed as ${f.shown}.`;
 
 // --- Arithmetic --------------------------------------------------------------------------------------------------------
 
@@ -45,4 +42,3 @@ export function replayComputed(id: string, computed: Record<string, Computed>, s
   saved.provenance ??= receipt;
   return saved;
 }
-export const computedText = (c: Computed) => `${c.label}: ${c.value} ${c.unit}. Computed as ${c.formula} from ${Object.entries(c.inputs).map(([k, v]) => `${k} = ${v}`).join(", ")}.${c.provenance ? ` Typed unit replay: ${JSON.stringify(c.provenance)}.` : ""}`;

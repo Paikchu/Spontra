@@ -133,12 +133,23 @@ export function buildSourceProvenance(input: MaterialExportInput): Record<string
   return out;
 }
 
-function blockTextForExport(block: MaterialIndexedBlock, markdownText?: string): string {
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder("utf-8");
+
+export function blockTextForExport(
+  block: MaterialIndexedBlock,
+  markdownBytes?: Uint8Array | string,
+): string {
   if (block.storage === "inline") return block.text;
-  if (markdownText && block.range) {
-    return markdownText.slice(block.range.offset, block.range.offset + block.range.length);
+  if (!markdownBytes || !block.range) return "";
+  const { offset, length } = block.range;
+  if (!Number.isFinite(offset) || !Number.isFinite(length) || offset < 0 || length <= 0) {
+    return "";
   }
-  return "";
+  const bytes = typeof markdownBytes === "string" ? utf8Encoder.encode(markdownBytes) : markdownBytes;
+  if (offset >= bytes.byteLength) return "";
+  const end = Math.min(bytes.byteLength, offset + length);
+  return utf8Decoder.decode(bytes.subarray(offset, end));
 }
 
 /**
@@ -150,6 +161,7 @@ export function exportMaterialWorkspaceFiles(
   options?: { prefix?: string },
 ): ExportedMaterialWorkspace {
   const { snapshot, markdownText } = normalizeInput(input);
+  const markdownBytes = markdownText ? utf8Encoder.encode(markdownText) : undefined;
   const prefix = (options?.prefix ?? DEFAULT_PREFIX).replace(/\/+$/, "");
   const { blockById, tableById } = buildIndexes(snapshot);
   const sourceProvenance = buildSourceProvenance(snapshot);
@@ -245,7 +257,7 @@ export function exportMaterialWorkspaceFiles(
   // 3. sections/*.md (group text blocks by documentId / top-level title, tagging each block id for provenance citations)
   const sectionGroups = new Map<string, { title: string; parts: string[] }>();
   for (const block of snapshot.blocks) {
-    const text = blockTextForExport(block, markdownText).trim();
+    const text = blockTextForExport(block, markdownBytes).trim();
     if (!text) continue;
     const heading = block.path[0] || block.title || block.documentId || "section";
     const key = `${block.documentId}:${heading}`;

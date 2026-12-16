@@ -40,7 +40,7 @@ export class TaskRunner extends Agent<Env, RunView> {
     this.loaders(),
     {
       models: () => piModelIds(this.env as unknown as AnalysisEnv),
-      isStopped: () => this.row()?.status === "terminated",
+      isStopped: () => this.row()?.status === "terminated" || this.isTerminatedMarkerSet(),
       // A session that ended wakes the run, which is waiting on it, without waiting for its next check.
       onSettled: () => { void this.wake(Date.now()); },
       scheduleTraceFlush: () => this.schedule(new Date(Date.now() + 1000), "flushPiTraces"),
@@ -50,9 +50,21 @@ export class TaskRunner extends Agent<Env, RunView> {
   // PiHarness.onStart opens/resumes sessions. A terminated object must stay inert even on a cold admin read.
   constructor(...args: ConstructorParameters<typeof Agent<Env, RunView>>) {
     super(...args);
-    if (this.storedRun()?.status !== "terminated") {
+    if (this.storedRun()?.status !== "terminated" && !this.isTerminatedMarkerSet()) {
       this.lifecycle.use(this.pi.harness);
     }
+  }
+
+  private isTerminatedMarkerSet(): boolean {
+    const sql = this.ctx.storage.sql;
+    if (!sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='run_flags'").toArray().length) return false;
+    return sql.exec<{ v: string }>("SELECT v FROM run_flags WHERE k = 'terminated'").toArray()[0]?.v === "1";
+  }
+
+  private markTerminated(): void {
+    const sql = this.ctx.storage.sql;
+    sql.exec("CREATE TABLE IF NOT EXISTS run_flags (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
+    sql.exec("INSERT OR REPLACE INTO run_flags (k, v) VALUES ('terminated', '1')");
   }
 
   private storedRun(): RunRow | undefined {
@@ -133,8 +145,12 @@ export class TaskRunner extends Agent<Env, RunView> {
     return { status: row.status, ...(row.error ? { error: JSON.parse(row.error) } : {}), ...(row.output ? { output: JSON.parse(row.output) } : {}) };
   }
 
-  /** Starts a Pi session that runs on its own; this returns as soon as Pi has stored the input. */
-  async startSession(kind: string, spec: unknown, opening: string, operationId: string): Promise<void> { await this.pi.start(kind, spec, opening, { operationId }); }
+  async startSession(kind: string, spec: unknown, opening: string, operationId: string): Promise<void> {
+    if (this.isTerminatedMarkerSet()) {
+      this.ctx.storage.sql.exec("DELETE FROM run_flags WHERE k = 'terminated'");
+    }
+    await this.pi.start(kind, spec, opening, { operationId });
+  }
 
   /** Resumes an existing Pi session in-place on this Durable Object without clearing `/workspace/`. */
   async resumeSession(operationId: string, opts: PiResumeRequest): Promise<PiResumeResult> {
@@ -184,7 +200,10 @@ export class TaskRunner extends Agent<Env, RunView> {
     if (this.pi.sessionsReport().some(s => s.active)) {
       // Read before the recovery below is scheduled, which arms an alarm of its own.
       const at = await this.ctx.storage.getAlarm();
-      await this.schedule(1, "recoverPiSessions");
+      const hasRecovery = this.getSchedules().some(s => s.callback === "recoverPiSessions");
+      if (!hasRecovery) {
+        await this.schedule(1, "recoverPiSessions");
+      }
       const rearm = at === null || at < Date.now() - 60_000;
       if (rearm) await this.ctx.storage.setAlarm(Date.now() + 1000);
       alarm = { at, rearmed: rearm };
@@ -199,6 +218,7 @@ export class TaskRunner extends Agent<Env, RunView> {
 
   /** Scheduled by a read: settles and delivers the sessions whose run ended unsettled (pi/runtime.ts recoverEnded). */
   async recoverPiSessions() {
+    if (this.storedRun()?.status === "terminated" || this.isTerminatedMarkerSet()) return;
     const outcome = await this.pi.recoverEnded().catch((error: unknown) => [{ operationId: "", state: `failed: ${error instanceof Error ? error.message : String(error)}` }]);
     console.log(JSON.stringify({ event: "pi-recovery", outcome }));
   }
@@ -206,6 +226,7 @@ export class TaskRunner extends Agent<Env, RunView> {
   async terminate(): Promise<void> {
     const row = this.row();
     if (row && FINAL.has(row.status) && row.status !== "terminated") return;
+    this.markTerminated();
     if (row) this.setStatus("terminated", { error: JSON.stringify({ name: "Terminated", message: "terminated" }) });
     try { await this.pi.abortActive(); }
     finally {

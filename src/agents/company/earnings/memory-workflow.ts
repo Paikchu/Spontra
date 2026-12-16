@@ -25,8 +25,11 @@ export async function executeSecMemoryWorkflow(
     return JSON.parse(await object.text()) as Record<string, unknown>;
   });
   // A filing report (the filing path) carries no memory of its own: the company's open items are read when the job runs,
-  // so a job sees what the jobs before it committed.
-  const prior = isFilingReport(source) ? await step.do(`memory-prior:${params.jobId}`, () => openMemoryItems(requireDb(env), claim.ticker)) : null;
+  // so a job sees what the jobs before it committed up to this filing's report period.
+  const maxPeriod = typeof (source as { filing?: { reportDate?: unknown } })?.filing?.reportDate === "string"
+    ? (source as { filing: { reportDate: string } }).filing.reportDate.slice(0, 10)
+    : undefined;
+  const prior = isFilingReport(source) ? await step.do(`memory-prior:${params.jobId}`, () => openMemoryItems(requireDb(env), claim.ticker, maxPeriod)) : null;
   const validEvidenceIds = prior ? new Set((source as FilingMemorySource).evidence.map((e) => e.id)) : collectValidEvidenceIds(source);
   const priorMemoryIds = prior ? new Set(prior.map((item) => String(item.memoryId))) : collectPriorMemoryIds(source);
   const extraction = await step.do(`memory-extract:${params.jobId}`, async (context) => {
@@ -105,16 +108,18 @@ const isFilingReport = (source: Record<string, unknown>) => source.schema === FI
 
 type OpenMemoryItem = Record<string, unknown> & { memoryId: string };
 /** The company's open memory, as the filing analysis brief listed it: active and provisional items, and stale ones still due. */
-async function openMemoryItems(db: D1Database, ticker: string): Promise<OpenMemoryItem[]> {
+async function openMemoryItems(db: D1Database, ticker: string, maxPeriod?: string): Promise<OpenMemoryItem[]> {
   const rows = await db.prepare(`
     SELECT memory_id AS memoryId, kind, topic_key AS topicKey, statement, status, materiality_score AS materialityScore,
       confidence, first_seen_period AS firstSeenPeriod, last_confirmed_period AS lastConfirmedPeriod,
       horizon, next_test AS nextTest, falsifier, due_period AS duePeriod
     FROM sec_memory_items
-    WHERE ticker = ? AND (status IN ('active', 'provisional') OR (status = 'stale' AND due_period IS NOT NULL))
-    ORDER BY CASE WHEN due_period IS NOT NULL THEN 0 ELSE 1 END, materiality_score DESC
+    WHERE ticker = ?
+      AND (status IN ('active', 'provisional') OR (status = 'stale' AND due_period IS NOT NULL))
+      ${maxPeriod ? "AND (last_confirmed_period <= ? OR last_confirmed_period IS NULL OR last_confirmed_period = '')" : ""}
+    ORDER BY CASE WHEN status = 'stale' THEN 1 ELSE 0 END, CASE WHEN due_period IS NOT NULL THEN 0 ELSE 1 END, materiality_score DESC
     LIMIT 20
-  `).bind(ticker).all<OpenMemoryItem>();
+  `).bind(...(maxPeriod ? [ticker, maxPeriod] : [ticker])).all<OpenMemoryItem>();
   return rows.results.map((row) => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null)) as OpenMemoryItem);
 }
 
@@ -151,7 +156,7 @@ function collectValidEvidenceIds(source: Record<string, unknown>): Set<string> {
   return new Set(Array.isArray(artifact?.validEvidenceIds) ? artifact.validEvidenceIds.map(String) : []);
 }
 
-export function memoryExtractionSystemPrompt() {
+function memoryExtractionSystemPrompt() {
   return [
     "You are Phase 1 of a company filing memory system.",
     "Perform one strict structured extraction. Do not restate the report as a summary and do not invent future expectations.",

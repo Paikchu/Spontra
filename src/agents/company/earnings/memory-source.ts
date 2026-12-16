@@ -24,7 +24,7 @@ const memorySourceKey = (ticker: string, accession: string, sessionId: string) =
  * starts the job; the company analysis follows memory.
  */
 export async function filingMemoryStatements(env: { DB?: D1Database; SEC_FILINGS: { put(key: string, value: string, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown> } }, input: {
-  filing: SecFiling; summary: SecFilingSummary; sessionId: string; readSectionIds: readonly string[]; material: MaterialSnapshot;
+  filing: SecFiling; summary: SecFilingSummary; sessionId: string; readSectionIds: readonly string[]; material: MaterialSnapshot; annotatedMarkdown?: string;
 }): Promise<D1PreparedStatement[]> {
   const db = env.DB!;
   const { filing, summary, sessionId } = input;
@@ -38,7 +38,7 @@ export async function filingMemoryStatements(env: { DB?: D1Database; SEC_FILINGS
   const source: FilingMemorySource = {
     schema: FILING_MEMORY_SCHEMA,
     filing: { ticker: filing.ticker, accessionNumber: filing.accessionNumber, form: filing.form, filingDate: filing.filingDate, reportDate: filing.reportDate, indexUrl: filing.indexUrl },
-    report: { headline: summary.headline, markdown: summary.report ?? "", generatedAt: summary.generatedAt },
+    report: { headline: summary.headline, markdown: input.annotatedMarkdown ?? summary.report ?? "", generatedAt: summary.generatedAt },
     evidence,
   };
   const key = memorySourceKey(filing.ticker, filing.accessionNumber, sessionId);

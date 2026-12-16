@@ -49,12 +49,15 @@ async function loadWatchlistsByUser(db: D1Database, userSubs: readonly string[])
   const map = new Map<string, string[]>();
   if (!userSubs.length) return map;
   const rows = await db
-    .prepare("SELECT profile_id, ticker FROM app_profile_watchlist ORDER BY added_at DESC, ticker")
+    .prepare(
+      `SELECT profile_id, ticker FROM app_profile_watchlist
+       WHERE profile_id IN (SELECT value FROM json_each(?))
+       ORDER BY added_at DESC, ticker`,
+    )
+    .bind(JSON.stringify([...new Set(userSubs)]))
     .all<{ profile_id: string; ticker: string }>()
     .catch(() => ({ results: [] as Array<{ profile_id: string; ticker: string }> }));
-  const allowed = new Set(userSubs);
   for (const row of rows.results) {
-    if (!allowed.has(row.profile_id)) continue;
     const list = map.get(row.profile_id) ?? [];
     list.push(row.ticker);
     map.set(row.profile_id, list);
@@ -238,15 +241,20 @@ export async function dispatchPipelineEventsToUserAgents(
     subscribers.map((s) => s.user_sub),
   );
 
-  // Load owner's held tickers once so portfolio holdings also receive filing/valuation briefings even if not starred.
+  // Load owner's held tickers only when the batch contains ticker-scoped events (skip for macro-only batches).
+  const needsPortfolioTickers =
+    relevant.some((e) => e.type !== "macro.published") &&
+    subscribers.some((s) => Boolean(s.has_portfolio_access));
   let ownerHeldTickers = new Set<string>();
-  const portfolioDash = await readPortfolioDashboard(env)
-    .then((r) => r.dashboard)
-    .catch(() => null);
-  if (portfolioDash?.snapshot) {
-    ownerHeldTickers = new Set(
-      portfolioDash.snapshot.exposure.underlyingExposures.map((u) => u.ticker.toUpperCase()),
-    );
+  if (needsPortfolioTickers) {
+    const portfolioDash = await readPortfolioDashboard(env)
+      .then((r) => r.dashboard)
+      .catch(() => null);
+    if (portfolioDash?.snapshot) {
+      ownerHeldTickers = new Set(
+        portfolioDash.snapshot.exposure.underlyingExposures.map((u) => u.ticker.toUpperCase()),
+      );
+    }
   }
 
   let dispatched = 0;
@@ -325,17 +333,17 @@ export async function dispatchPipelineEventsToUserAgents(
 
     if (!proactive) continue;
 
-    for (const sub of subscribers) {
+    await runInBatches(subscribers, FANOUT_CONCURRENCY, async (sub) => {
       const watchlist = watchlists.get(sub.user_sub) ?? [];
       const hasPortfolio = Boolean(sub.has_portfolio_access) && assertPortfolioOwnerAccess(env, sub.email).allowed;
       const relevantToUser =
-        proactive.kind === "market_report_published" ||
+        proactive!.kind === "market_report_published" ||
         watchlist.includes(ticker) ||
         (hasPortfolio && ownerHeldTickers.has(ticker));
-      if (!relevantToUser) continue;
+      if (!relevantToUser) return;
 
       const stub = await getUserAgentStub(env, sub.user_sub);
-      if (!stub) continue;
+      if (!stub) return;
       dispatched++;
       const caller: UserAgentCallerContext = {
         userId: sub.user_sub,
@@ -344,9 +352,9 @@ export async function dispatchPipelineEventsToUserAgents(
         watchlist,
         hasPortfolioAccess: hasPortfolio,
       };
-      const res = await stub.ingestProactiveEvent(caller, proactive).catch(() => ({ accepted: false }));
+      const res = await stub.ingestProactiveEvent(caller, proactive!).catch(() => ({ accepted: false }));
       if (res.accepted) triggered++;
-    }
+    });
   }
 
   return { dispatched, triggered };
