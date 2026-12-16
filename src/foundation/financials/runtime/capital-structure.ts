@@ -311,17 +311,23 @@ export function extractBalanceSheet(statements: FinancialStatements, source: Cap
 type CashSection = "operating" | "investing" | "financing";
 const SECTION_ORDER: Array<"pre" | CashSection> = ["pre", "operating", "investing", "financing"];
 
-export function extractCashFlow(statements: FinancialStatements, source: CapitalSource, issues: string[] = []): CashFlowStatement | null {
+export function extractCashFlow(statements: FinancialStatements, source: CapitalSource, issues: string[] = [], months?: 3 | 6 | 9 | 12): CashFlowStatement | null {
   const tables = statementTables(statements, "cashflow");
   if (!tables.length) { issues.push("CASH_FLOW_NOT_LOCATED"); return null; }
   const durations = tables.flatMap(t => t.rows.flatMap(r => r.cells.flatMap(c => c.facts))).filter(f => monetary(f) && f.period?.kind === "duration" && f.period.start && f.period.end);
   const end = durations.map(f => f.period!.end!).sort().at(-1);
-  // The cumulative column: the longest period ending on the statement date, up to a fiscal year.
-  const start = durations.filter(f => f.period!.end === end && days(f.period!.start!, end!) >= 70 && days(f.period!.start!, end!) <= 380).map(f => f.period!.start!).sort()[0];
+  // An issuer can report a quarter, fiscal YTD and rolling year on the same date.
+  const start = durations.filter(f => {
+    const period = f.period!;
+    if (period.end !== end) return false;
+    const span = days(period.start!, end!);
+    return months ? Math.abs(span - months * 30.44) <= 20 : span >= 70 && span <= 380;
+  }).map(f => f.period!.start!).sort()[0];
+  if (months && durations.length && !start) return null;
   let read: { rows: Row[]; currencies: Set<string> }, periodStart = start, periodEnd = end;
   if (end && start) read = rows(tables, f => f.period?.kind === "duration" && f.period.start === start && f.period.end === end);
   else {
-    const untagged = untaggedRows(tables, columns => columns.filter(c => c.months !== null).sort((a, b) => b.date.localeCompare(a.date) || b.months! - a.months!)[0], issues, "CASH_FLOW");
+    const untagged = untaggedRows(tables, columns => columns.filter(c => c.months !== null && (!months || c.months === months)).sort((a, b) => b.date.localeCompare(a.date) || b.months! - a.months!)[0], issues, "CASH_FLOW");
     if (!untagged) return null;
     const startDate = new Date(Date.parse(untagged.column.date) + 86400000);
     startDate.setUTCMonth(startDate.getUTCMonth() - untagged.column.months!);
@@ -565,7 +571,7 @@ export function extractCapitalFiling(statements: FinancialStatements, source: Ca
  * earlier in the year and counts as zero there. A row that disappears, or changes group, means the
  * presentation changed; then only the section totals are derived.
  */
-function quarterCashFlow(current: CashFlowStatement, prior: CashFlowStatement | null): CashFlowStatement | null {
+export function quarterCashFlow(current: CashFlowStatement, prior: CashFlowStatement | null): CashFlowStatement | null {
   const span = days(current.periodStart, current.periodEnd);
   if (span >= 70 && span <= 110) return current;
   if (!prior || prior.periodStart !== current.periodStart || prior.currency !== current.currency) return null;

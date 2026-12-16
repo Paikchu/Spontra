@@ -23,7 +23,7 @@ const COMPANY_TABS = [
 ] as const;
 
 const COMPANY_TOOLS = [
-  ["business-map", Layers],
+  ["financials", Layers],
   ["company", Building],
 ] as const;
 

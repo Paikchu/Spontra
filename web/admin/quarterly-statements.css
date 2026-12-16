@@ -1,0 +1,18 @@
+.bc { display:flex; flex-direction:column; gap:var(--space-4); min-width:0; min-height:0; }
+.bc .bc-tabs { align-self:flex-start; }
+.bc small { margin-inline-start:.45rem; font-size:12px; color:var(--ink-muted); font-weight:400; }
+.bc table th:first-child { position:sticky; left:0; z-index:1; background:var(--background); width:clamp(9rem,40vw,17rem); min-width:clamp(9rem,40vw,17rem); max-width:clamp(9rem,40vw,17rem); padding-block:.5rem; white-space:normal; overflow-wrap:anywhere; }
+.bc table th[colspan] { min-width:0; width:auto; max-width:none; background:transparent; position:static; }
+.bc table :is(th,td):not(:first-child) { min-width:7.1rem; }
+.bc table tr[data-kind="total"] { border-top:1px solid var(--border); }
+@media (pointer:coarse) { .bc .bc-tabs > button { min-height:44px; } }
+
+.bc th small { white-space:nowrap; }
+.bc .bc-tabs { max-width:100%; gap:clamp(.6rem,3vw,1.5rem); }
+.bc .bc-tabs button { white-space:nowrap; }
+@media(max-width:480px) {
+  .bc .bc-tabs button { font-size:.8125rem; }
+  .bc .bc-tabs button small { margin-inline-start:.25rem; font-size:.6875rem; }
+  .bc th[scope="row"] { box-shadow:1px 0 var(--border); }
+  .bc table :is(th,td):not(:first-child) { min-width:6.8rem; }
+}

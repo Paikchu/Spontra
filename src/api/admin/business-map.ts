@@ -1,3 +1,4 @@
+import { quarterlyCapital } from "../../foundation/financials/data/quarterly-statements.ts";
 import { knownCik } from '../../pipeline/identity.ts';
 import { dataTickersFor } from '../../core.ts';
 import type { BusinessMapCharts, BusinessMapCompanies, BusinessMapCompany, BusinessMapDirectory, FeatureRunProgress } from './types/business-map-admin.ts';
@@ -21,7 +22,8 @@ import { publicFlowSchema } from '../../foundation/financials/runtime/schema.ts'
 import { checkCompleteFlow, newestPair } from '../../foundation/financials/runtime/completeness.ts';
 import { dataTickers, normalizeTicker } from "../../foundation/financials/runtime/policy.ts";
 
-import { emit } from '../../pipeline/outbox.ts';
+import { requestGuide, guideStatus, GUIDE_REQUEST_LEASE_MS } from '../../agents/company/business/index.ts';
+import { flushOutbox, emit } from '../../pipeline/outbox.ts';
 import { readCompletePublicationForTicker } from '../../foundation/financials/data/publication.ts';
 import { readMapDerived } from '../../foundation/financials/data/derived.ts';
 import { discoverDataIssuer } from '../../foundation/financials/data/provider.ts';
@@ -46,7 +48,7 @@ async function clearFailures(db: D1Database, ticker: string, feature: Feature): 
 type FeatureWork = {state:'running'|'queued';at:string;progress:FeatureRunProgress[];retries?:BusinessMapCompany['features'][Feature]['retries']};
 
 function retryReason(task: string, reason: string) {
-  const label = ({explainer:"业务解读",valuation:"估值评估",memory:"财报记忆","filing-analysis":"财报分析"} as Record<string,string>)[task] ?? "任务";
+  const label = ({"business-guide":"公司业务",valuation:"估值评估",memory:"财报记忆","filing-analysis":"财报分析"} as Record<string,string>)[task] ?? "任务";
   if (reason.includes("FILING_MATERIAL_PENDING")) return label + "上次运行时，申报原文尚未就绪。";
   if (reason.includes("nothing it could anchor")) return label + "上次未找到可核验的归属证据。";
   if (reason.includes("public contract") || reason.includes("structure validation")) return label + "上次未通过发布校验。";
@@ -63,20 +65,23 @@ export async function featureRuns(db: D1Database, now = Date.now()): Promise<Map
     found.set(key, seen);
   };
   const store = new AiRunStore(db);
-  const [jobs, runs, due] = await Promise.all([
+  const [jobs, runs, due, guides] = await Promise.all([
     db.prepare("SELECT ticker, status, current_stage stage, created_at startedAt, updated_at at FROM sec_analysis_jobs WHERE status IN ('queued','running') AND updated_at >= ?").bind(new Date(now-2*3600_000).toISOString()).all<{ticker:string;status:string;stage:string;startedAt:string;at:string}>().catch(()=>({results:[]})),
     store.latestRuns().catch(()=>new Map<string,never>()),
     db.prepare(`SELECT d.ticker, d.task, d.due_at, json_extract(f.payload,'$.instanceId') AS instance,
-      CASE WHEN p.fetched_at > f.fetched_at AND p.fetched_at >= d.first_requested_at
-        AND json_extract(p.payload,'$.fingerprint')=json_extract(f.payload,'$.fingerprint')
-        THEN p.fetched_at END AS matchingPublication,
       json_extract(f.payload,'$.attempts') AS attempts, json_extract(f.payload,'$.failure') AS failure, json_extract(f.payload,'$.retryAt') AS retryAt
       FROM pipeline_due d LEFT JOIN sec_cache f ON f.cache_key='pipeline:workflow-failed:'||d.task||':'||d.ticker AND json_valid(f.payload)
-      LEFT JOIN sec_cache p ON d.task='explainer' AND f.cache_key IS NOT NULL
-        AND p.cache_key='business-'||d.task||':v1:'||d.ticker AND json_valid(p.payload)
       WHERE d.held_at IS NULL AND d.due_at > ? ORDER BY d.due_at`)
       .bind(new Date(now).toISOString()).all<{ticker:string;task:string;due_at:string;instance:string|null;attempts:number|null;failure:string|null;retryAt:string|null;matchingPublication:string|null}>(),
+    db.prepare(`SELECT substr(cache_key, length('business-guide:request:')+1) ticker,
+      json_extract(payload, '$.status') status, fetched_at at FROM sec_cache
+      WHERE cache_key GLOB 'business-guide:request:*' AND fetched_at>? AND json_valid(payload)`)
+      .bind(new Date(now-GUIDE_REQUEST_LEASE_MS).toISOString()).all<{ticker:string;status:string;at:string}>(),
   ]);
+  for (const guide of guides.results) {
+    if (guide.status === 'running') note('tree', guide.ticker, 'running', guide.at);
+    else if (['queued','review','throttled'].includes(guide.status)) note('tree', guide.ticker, 'queued', guide.at);
+  }
   for (const job of jobs.results) {
     const running = job.status === 'running';
     note('filings', job.ticker, running ? 'running' : 'queued', job.at, running ? {kind:'report', status:'running', stage:job.stage, steps:[], startedAt:job.startedAt, updatedAt:job.at} : undefined);
@@ -97,10 +102,6 @@ export async function featureRuns(db: D1Database, now = Date.now()): Promise<Map
     if (!feature || row.ticker === '*') continue;
     const latest = runs.get(row.task + ":" + row.ticker);
     const retry = row.retryAt && Math.abs(Date.parse(row.due_at) - Date.parse(row.retryAt)) <= 60_000;
-    // A manual publication of the failed input has already satisfied this retry.
-    // Keep the timer intact so the scheduler can check for changed inputs later.
-    if (retry && row.matchingPublication && latest?.trigger === 'manual' && latest.status === 'succeeded'
-      && latest.startedAt <= row.matchingPublication && row.matchingPublication <= latest.updatedAt) continue;
     note(feature, row.ticker, 'queued', row.due_at);
     const work = found.get(feature + ":" + row.ticker)!;
     if (!retry || !row.attempts || !row.failure || !row.instance
@@ -112,7 +113,10 @@ export async function featureRuns(db: D1Database, now = Date.now()): Promise<Map
 /** The newest publication of each feature per company, from where the feature stores it. */
 const PUBLISHED: Record<Feature,string> = {
   filings: "SELECT ticker, max(generated_at) at FROM sec_filing_summaries GROUP BY ticker",
-  tree: "SELECT substr(cache_key,23) ticker, fetched_at at FROM sec_cache WHERE cache_key >= 'business-explainer:v1:' AND cache_key < 'business-explainer:v1;'",
+  tree: `SELECT c.ticker, coalesce(max(t.created_at), json_extract(v.directory,'$.periodEnd')) at
+    FROM business_map_current c JOIN business_map_versions v USING(ticker,version)
+    LEFT JOIN agent_article_traces t ON t.ticker=c.ticker AND t.article_kind='business-guide-overview' AND t.article_key=c.version
+    GROUP BY c.ticker`,
   valuation: "SELECT c.ticker, v.generated_at at FROM valuation_current c JOIN valuation_versions v ON v.version_id = c.version_id",
 };
 const LAYER_LABEL: Record<Layer,string> = { map: '财务报表', filings: '财报', tree: '公司业务', valuation: '估值评估' };
@@ -219,7 +223,7 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
         const features=Object.fromEntries(FEATURES.map(feature=>{
           const key=`${feature}:${company.ticker}`, on=lists[feature].includes(company.ticker), last=outcomes.get(key);
           // A failure switched the feature off; switched on again, it is being retried and no longer the state.
-          return [feature,{on,publishedAt:published[feature].get(company.ticker)??null,run:runs.get(key)?.state??null,progress:runs.get(key)?.progress??[],retries:runs.get(key)?.retries,failure:!on&&last?.outcome==='failed'?{at:last.updatedAt,detail:last.detail}:null}];
+          return [feature,{on,publishedAt:published[feature].get(company.ticker)??null,run:runs.get(key)?.state??null,progress:runs.get(key)?.progress??[],retries:runs.get(key)?.retries,failure:last?.outcome==='failed' && (!on || (feature==='tree' && !runs.has(key))) ?{at:last.updatedAt,detail:last.detail}:null}];
         })) as BusinessMapCompany['features'];
         const current: Omit<BusinessMapCompany, 'layerStatuses'> = {...company,scheduledAnalysis:pauses.at(company.ticker)===null,presentation,features,task:row.task_id?taskView(row):null,history:row.historyTotal!==null?{completed:row.historyCompleted??0,total:row.historyTotal}:null,
           collection:row.collectionStatus?{status:row.collectionStatus,reasons,updatedAt:row.collectionUpdatedAt!,completed:row.collectionCompleted??0,total:row.collectionTotal??0}
@@ -248,7 +252,8 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
       // As the map merges them: archived quarters first, the published pair overriding any period they share.
       const flow = publication.flow;
       const profit = flow ? {...flow, quarters: [...new Map([...(derived?.reports?.quarters ?? []), ...flow.quarters].map(q => [q.periodEnd, q])).values()].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd))} : null;
-      return json({ticker, status: publication.status, reasons: publication.reasons, profit, capital: derived?.capital ?? null} satisfies BusinessMapCharts);
+      const capital = await quarterlyCapital({ DB:db, SEC_FILINGS:env.SEC_FILINGS }, ticker, derived?.capital);
+      return json({ticker, status: publication.status, reasons: publication.reasons, profit, capital} satisfies BusinessMapCharts);
     }
     // The feature switches, applied by company-policy.ts. Per company, one
     if (path === '/admin/business-map/scheduled-analysis/preview' && request.method === 'GET') {
@@ -277,9 +282,23 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
       const body = await request.json() as {on?:boolean};
       if (!isFeature(feature) || typeof body.on !== 'boolean') return json({error:'操作参数无效。'},400);
       await writeFeatureSetting(db,'*',feature,body.on,new Date().toISOString());
-      // Generation resumed: every company switched on is checked once for something to write.
+      // The company study runs only on an explicit research request.
       if (body.on) await emit(env,featureCompaniesFor(await companyPolicyEnvironment(env),feature).map(ticker=>({type:'feature.settings' as const,ticker,detail:{feature}})));
       return json({feature,on:body.on},200);
+    }
+    const research = /^\/admin\/business-map\/companies\/([A-Z][A-Z0-9.-]{0,11})\/guide$/.exec(path);
+    if (research) {
+      const ticker = research[1]!;
+      const policy = await companyPolicyEnvironment(env);
+      const enabled = featureEnabled(policy, "tree") && featureCompaniesFor(policy, "tree").includes(ticker);
+      if (request.method === "GET") return json({ enabled, request: await guideStatus(db, ticker) });
+      if (!enabled) return json({error:"请先在公司设置开启公司业务。"},409);
+      if (!env.PIPELINE_EVENTS || !env.BROWSER || !env.DEEPSEEK_API_KEY)
+        return json({error:"公司业务研究所需的队列、网页检索或浏览器尚未配置。"},503);
+      const queued = await requestGuide(db, ticker, new Date());
+      if (!queued) return json({error:"该公司的研究已在进行中。"},409);
+      await flushOutbox(env).catch(() => undefined);
+      return json({ enabled, request: queued },202);
     }
     const companySwitch = /^\/admin\/business-map\/companies\/([^/]+)\/features\/([a-z]+)$/.exec(path);
     if (companySwitch && request.method === 'POST') {
@@ -293,10 +312,7 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
       if (body.on && !belowOn) return json({error:`请先开启该公司的${LAYER_LABEL[below!]}。`},409);
       const now = new Date().toISOString();
       await writeFeatureSetting(db,ticker,feature,body.on,now);
-      if (feature === "tree" && body.on) {
-        await new D1SecRepository(db).setCache(`business-guide:manual-allow:${ticker}`, { at: now }, now);
-      }
-      // Switched on again after a failure: the failed input no longer holds the feature's tasks back, it runs at once.
+      // Remove stale failure markers while leaving manual studies idle.
       if (body.on) await clearFailures(db,ticker,feature);
       const closed = body.on ? [] : layersAbove(feature).filter((f): f is Feature => f !== 'map' && featureCompaniesFor(policy, f).includes(ticker));
       for (const f of closed) await writeFeatureSetting(db,ticker,f,false,now);

@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -8,6 +9,7 @@ import {
 import { AlertTriangle, ArrowUpRightCircle, BoltCircle, ChartBar, ChevronRight, InfoCircle, Target } from "reicon-react";
 import { Button } from "@/web/shared/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
+import { BusinessResearchControl } from "./business-research-control";
 import { AdminPageLoading } from "./admin-loading";
 import { syncUrlSearchParams, usePopState } from "./admin-utils";
 import type {
@@ -130,7 +132,8 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized }: Omit<Sco
   const [retryNonce, setRetryNonce] = useState(0);
   const pendingBusinessIdRef = useRef<string | null>(null);
 
-  const versionsFeed = usePublication<BusinessMapVersionsResponse>(ticker, "/business-map/versions", false, refreshKey);
+  const refreshStudy = useCallback(() => setRetryNonce(n => n + 1), []);
+  const versionsFeed = usePublication<BusinessMapVersionsResponse>(ticker, "/business-map/versions", false, refreshKey + retryNonce);
   const currentMapVersion = versionsFeed?.data?.currentVersion ?? null;
   const requestedVersion = routeState.version && routeState.version !== currentMapVersion ? routeState.version : null;
 
@@ -183,7 +186,8 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized }: Omit<Sco
     }
   }, [directory, businesses, requestedVersion, routeState.panel]);
 
-  const activeDocId = routeState.doc && businesses.some(b => b.documentId === routeState.doc)
+  const singleCompany = businesses.length === 1 && businesses[0]?.businessId === "company";
+  const activeDocId = singleCompany ? businesses[0]!.documentId : routeState.doc && businesses.some(b => b.documentId === routeState.doc)
     ? routeState.doc
     : null;
 
@@ -236,7 +240,7 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized }: Omit<Sco
     });
   }
 
-  const versionControl = mapVersions.length > 1 ? (
+  const picker = mapVersions.length > 1 ? (
     <div className="stream-article-picker">
       <label htmlFor={versionSelectId} className="stream-control-label">版本</label>
       <div className="stream-version-select">
@@ -244,7 +248,7 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized }: Omit<Sco
           value={directory?.publicationVersion ?? requestedVersion ?? mapVersions[0]!.publicationVersion}
           onValueChange={selectBusinessVersion}
         >
-          <SelectTrigger id={versionSelectId} aria-label="切换业务地图版本" className="h-8 w-full text-[13px]">
+          <SelectTrigger id={versionSelectId} aria-label="切换公司业务版本" className="h-8 w-full text-[13px]">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -253,7 +257,7 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized }: Omit<Sco
                 {v.isCurrent ? "当前线上 · " : ""}
                 {v.periodEnd ? `${v.periodEnd} · ` : ""}
                 {v.publicationVersion.slice(0, 7)}
-                {v.businessCount > 0 ? ` · ${v.businessCount} 板块` : ""}
+                {v.businessCount > 1 ? ` · ${v.businessCount} 板块` : ""}
               </SelectItem>
             ))}
           </SelectContent>
@@ -265,6 +269,11 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized }: Omit<Sco
       当前线上 · {mapVersions[0]!.publicationVersion.slice(0, 7)}
     </span>
   ) : null;
+
+  const researchControl = isHistoricalVersion ? null : (
+    <BusinessResearchControl key={ticker} ticker={ticker} onPublished={refreshStudy} onUnauthorized={onUnauthorized}/>
+  );
+  const versionControl = <>{picker}{researchControl}</>;
 
   if (isHistoricalVersion && dirFeed?.failure) {
     return (
@@ -304,7 +313,7 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized }: Omit<Sco
   }
 
   if (!dirFeed) {
-    return <AdminPageLoading workspace label="正在加载业务地图" />;
+    return <AdminPageLoading workspace label="正在加载公司业务" />;
   }
 
   if (directory && businesses.length > 0 && businesses.some(b => b.businessId === directory.defaultBusinessId)) {
@@ -333,7 +342,7 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized }: Omit<Sco
       : 0;
 
     const historyNotice = isHistoricalVersion ? {
-      label: `正在查看历史业务地图 · 截至 ${directory.periodEnd} · ${directory.publicationVersion.slice(0, 7)}`,
+      label: `正在查看历史公司业务 · 截至 ${directory.periodEnd} · ${directory.publicationVersion.slice(0, 7)}`,
       onReturn: returnToCurrentVersion,
     } : null;
 
@@ -348,7 +357,7 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized }: Omit<Sco
           kindLabel: catMeta?.kind ?? null,
           date: src.date || null,
           title: src.title,
-          meta: [src.locator, host].filter((v): v is string => Boolean(v)).join(" · ") || null,
+          meta: [[...new Set(src.locator.split(" / ").map(name => name.split(" · ")[0]))].join(" · "), host].filter((v): v is string => Boolean(v)).join(" · ") || null,
           href,
         };
       });
@@ -375,9 +384,9 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized }: Omit<Sco
         <ReportSplitWorkspace
           ariaLabel={`${ticker} ${activeEntry.title} 业务研报`}
           articlePaneClassName={doc ? "bm-doc-pane" : undefined}
-          backLabel="返回公司业务"
+          backLabel={singleCompany ? undefined : "返回公司业务"}
           onBack={() => openBusinessDoc(null)}
-          contextText={`${ticker} · ${activeEntry.title} · 截至 ${directory.periodEnd}`}
+          contextText={`${ticker} · ${activeEntry.title} · 财季截至 ${directory.periodEnd}`}
           versionControl={versionControl}
           extraControls={segmentControl}
           historyNotice={historyNotice}
@@ -398,7 +407,7 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized }: Omit<Sco
           }
           sourcesLoading={!docFeed}
           sources={detailSources}
-          sourcesEmptyText="当前业务板块暂无可追溯的数据来源记录。"
+          sourcesEmptyText="当前研究暂无可追溯的数据来源记录。"
         >
           {!docFeed && <p className={muted} role="status">正在加载深度研报…</p>}
           {docFeed?.failure && <p className={muted} role="alert">读取业务详情失败，请刷新重试。</p>}
@@ -685,7 +694,10 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized }: Omit<Sco
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      {status(dirFeed, "暂无已发布公司业务报告")}
+      {dirFeed?.failure && !versionsFeed?.data
+        ? status(dirFeed, "暂无已发布公司业务报告")
+        : <p className={muted}>暂无已发布公司业务报告</p>}
+      <div className="flex items-center">{researchControl}</div>
     </div>
   );
 }

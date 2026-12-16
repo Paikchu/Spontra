@@ -13,9 +13,9 @@ export const EVENT_TYPES = [
   "filing.material.requested", "filing.material.ready",
   "map.derived", "extract.published", "filings.indexed", "report.published", "fundamentals.updated",
   "task.version_changed",
-  "transcript.stored", "explainer.published", "events.published",
+  "transcript.stored", "events.published",
   "business.classification.requested", "business.classification.published",
-  "business.guide.published", "business.tags.requested", "business.tags.published",
+  "business.guide.requested", "business.guide.published", "business.tags.requested", "business.tags.published",
   "filing.manual.requested", "content.published", "translation.requested", "translations.published",
   "valuation.published",
   "macro.published",
@@ -28,7 +28,7 @@ export const TASK_NAMES = [
   "collect", "history", "reproject", "maintenance", "transcript", "archive", "filing-material",
   "map-derive", "archive-prune",
   "fundamentals", "events", "extract",
-  "memory", "explainer", "filing-analysis",
+  "memory", "filing-analysis",
   "business-classification", "storage-sweep", "business-tags", "business-guide",
   "peers", "translate", "presentation", "valuation",
 ] as const;
@@ -87,13 +87,11 @@ export const TASKS: Record<TaskName, TaskMeta> = {
   "extract": { emits: ["extract.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "map" },
   // Starts report memory for a published periodic report; the memory Workflow starts the company analysis itself.
   "memory": { emits: [], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "filings" },
-  // Model-written explanations of each disclosed business (Workflow).
-  "explainer": { emits: ["explainer.published", "content.published"], debounceMs: 10 * MINUTE, maxWaitMs: 2 * HOUR, scope: "tree" },
   // The analysis of each row of the filings rail: reports, current reports and flagged Form 4s, each by the shared agent
   // loop with the tools every analysis is composed with (Workflow; model at the reasoning tier).
   // Every filing's one path; the sessions it starts publish on their own.
   "filing-analysis": { emits: ["filings.indexed", "report.published", "fundamentals.updated", "content.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "filings" },
-  "business-guide": { emits: ["business.guide.published"], debounceMs: 30 * SECOND, maxWaitMs: 30 * MINUTE, scope: "tree" },
+  "business-guide": { emits: ["business.guide.published"], debounceMs: 0, maxWaitMs: 0, scope: "tree" },
   "business-classification": { emits: ["business.classification.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "filings" },
   // Comparable units and their two levels of business tags, embedded and matched against other companies' (Workflow; model at high reasoning).
   "business-tags": { emits: ["business.tags.published"], debounceMs: 5 * MINUTE, maxWaitMs: HOUR, scope: "filings" },
@@ -133,7 +131,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   // A filing the archive gave up on heads no earnings group any more: the report regroups its period's readable sources.
   "collection.requested": [{ task: "collect" }, { task: "history" }],
   "maintenance.requested": [{ task: "maintenance" }],
-  "financials.published": [{ task: "fundamentals" }, { task: "map-derive" }, { task: "history" }, { task: "explainer" }, { task: "business-classification" }, { task: "valuation" }],
+  "financials.published": [{ task: "fundamentals" }, { task: "map-derive" }, { task: "history" }, { task: "business-classification" }, { task: "valuation" }],
   "filing.archived": [{ task: "map-derive" },
     { task: "transcript", when: e => /^(?:10-[QK]|20-F|40-F|6-K)(?:\/A)?$/.test(form(e)) }, { task: "storage-sweep" }],
   "business.classification.requested": [{ task: "business-classification" }],
@@ -141,18 +139,17 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   "business.tags.requested": [{ task: "business-tags" }],
   "business.tags.published": [{ task: "peers" }],
   "archive.superseded": [{ task: "archive-prune" }],
-  "transcript.stored": [{ task: "filing-analysis" }, { task: "valuation" }, { task: "business-guide" }],
+  "transcript.stored": [{ task: "filing-analysis" }, { task: "valuation" }],
   "report.published": [
     { task: "events", when: e => /^(?:8|6)-K/.test(form(e)) },
     { task: "memory", when: e => PERIODIC.test(form(e)) },
     { task: "valuation" },
-    { task: "business-guide" },
   ],
-  "map.derived": [{ task: "business-guide" }, { task: "extract" }, { task: "peers" }, { task: "valuation" }],
+  "map.derived": [{ task: "extract" }, { task: "peers" }, { task: "valuation" }],
   "extract.published": [{ task: "valuation" }],
   "fundamentals.updated": [{ task: "extract" }, { task: "peers" }, { task: "valuation" }],
-  "business.guide.published": [{ task: "valuation" }],
-  "explainer.published": [{ task: "business-guide" }],
+  "business.guide.requested": [{ task: "business-guide", when: e => !!e.detail?.requestId }],
+  "business.guide.published": [],
   "macro.published": [{ task: "valuation" }],
   "presentation.unresolved": [{ task: "presentation" }],
   // A feature switch changed in the admin: the feature's first task checks whether there is something to write; the map's
@@ -163,8 +160,6 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
     { task: "extract", when: e => e.detail?.feature === "filings" || e.detail?.feature === "valuation" },
     { task: "filing-analysis", when: e => e.detail?.feature === "filings" },
     { task: "memory", when: e => e.detail?.feature === "filings" },
-    { task: "explainer", when: e => e.detail?.feature === "tree" },
-    { task: "business-guide", when: e => e.detail?.feature === "tree" },
     { task: "valuation", when: e => e.detail?.feature === "valuation" },
   ],
 };
@@ -173,7 +168,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
 export const SOURCES: Record<string, readonly EventType[]> = {
   // The only Cron: polls EDGAR, which pushes nothing. Automatic generation and translation follow scheduled analysis.
   "sec-discovery": ["company.added", "filing.discovered", "collection.requested", "archive.requested"],
-  "admin": ["company.added", "collection.requested", "maintenance.requested", "business.classification.requested", "business.tags.requested", "business.tags.published", "presentation.unresolved", "feature.settings", "translation.requested"],
+  "admin": ["company.added", "collection.requested", "maintenance.requested", "business.classification.requested", "business.guide.requested", "business.tags.requested", "business.tags.published", "presentation.unresolved", "feature.settings", "translation.requested"],
   "invocation": ["task.version_changed"],
   "publication-store": ["content.published"],
   "filing-material-store": ["filing.material.requested"],

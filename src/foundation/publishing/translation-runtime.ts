@@ -10,7 +10,7 @@
  */
 import { proseFigures } from "../../lib/findings-runtime.ts";
 
-export type TranslatedResource = "flow" | "explainer" | "events" | "filings" | "filing" | "valuation" | "artifact";
+export type TranslatedResource = "flow" | "events" | "filings" | "filing" | "valuation" | "artifact";
 /** English text → translated text, for one resource of one company in one locale. */
 export type TranslationTable = Readonly<Record<string, string>>;
 
@@ -29,8 +29,6 @@ const RULES: Record<TranslatedResource, Rule> = {
   artifact: { keys: set(), skip: set() },
   // The statement's descriptive sentences: what each business is, who buys, how it charges, the basis. Names and figures are data.
   flow: { keys: set("description", "customers", "monetization", "disclosure", "basisLabel"), skip: set("sources", "figures", "name", "products", "lineage", "amount", "revenue", "expenseComponents", "otherComponents", "revenueAdjustments") },
-  // Business explanations: summaries, offerings, section titles and items. Business and product names and verbatim membership quotes are data.
-  explainer: { keys: set("text", "title", "label"), skip: set("sources", "name", "products", "line", "companyName", "model", "fingerprint", "membership") },
   // The valuation: dimension rationales, scenario narratives, the written sections and gap messages; evidence excerpts,
   // facts, figures and identifiers stay as written.
   valuation: {

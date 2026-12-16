@@ -97,7 +97,7 @@ export function AdminInbox({
                 <strong className="ra-mono">{m.ticker}</strong>
                 <span>{FEATURE_LABEL[m.feature]}</span>
               </span>
-              <span className="text-foreground" data-outcome={m.outcome}>{OUTCOME[m.outcome]}{m.count > 1 ? `（${m.count} 次）` : ""}</span>
+              <span className="text-foreground" data-outcome={m.outcome}>{m.feature === "tree" && m.outcome === "failed" ? "研究未完成" : OUTCOME[m.outcome]}{m.count > 1 ? `（${m.count} 次）` : ""}</span>
               {m.detail && <span className="min-w-0 break-words text-muted-foreground">{m.detail}</span>}
               <time dateTime={m.updatedAt}>{financialDate(m.updatedAt)}</time>
             </Button>

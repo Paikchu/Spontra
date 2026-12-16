@@ -6,7 +6,7 @@ import { FEATURE_TASKS, KIND_FEATURE, recordFeatureFailure, RETENTION_MS, TASK_F
 /**
  * The admin's inbox (`admin_messages`): which company's feature finished a run, and how. A success is noted when the
  * feature publishes (the pipeline routes the event); a failure when a run fails, and then the company's switch for the
- * feature is turned off, so a failed feature stops retrying on its own and switching it on again is the retry.
+ * feature can be turned off. A manual company study reports its failure without changing the switch.
  */
 const LIST_LIMIT = 100;
 

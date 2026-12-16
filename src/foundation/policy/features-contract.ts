@@ -4,7 +4,7 @@
  *  1. `map`       the financial map: every past report's statements from EDGAR, nothing else. Its switch is the
  *                 whitelist (`financial_company_settings`).
  *  2. `filings`   SEC filing analysis: the filing library, each filing's summary, memory and filing reports.
- *  3. `tree`      the business breakdown: written explanation of each business, and business guide.
+ *  3. `tree`      the manually requested company investment study.
  *  4. `valuation` the valuation assessment over statements, filings, and business data.
  */
 export const LAYERS = ["map", "filings", "tree", "valuation"] as const;

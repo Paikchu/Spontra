@@ -1040,7 +1040,7 @@ export async function valuationPiLoader(
             const guide = start.input.businessGuide;
             if (!guide?.businesses?.length || guide.periodEnd > start.researchAsOf.slice(0,10)) return { ok: false, error: "No published business guide available" };
             if (!input.businessId) {
-              const summaryText = JSON.stringify({ overview: guide.overview, businesses: guide.businesses }, null, 2).slice(0, 6_000);
+              const summaryText = JSON.stringify({ overview: guide.overview, outlook: guide.companyOutlook, businesses: guide.businesses }, null, 2).slice(0, 6_000);
               const evidenceId = await registerEvidence(
                 start,
                 {

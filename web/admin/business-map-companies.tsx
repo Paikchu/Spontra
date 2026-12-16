@@ -43,7 +43,7 @@ const stages: Record<string,string> = {identify:'识别公司',waiting_issuer:'�
 /** The financial map's preparation in order (financial-maintenance-runner.ts); waiting for the issuer comes before all of it. */
 const TASK_PHASES = ['identify','collect','history','audit'] as const;
 /** Which run a feature's progress line belongs to, when the feature has more than one kind of run. */
-const RUN_LABEL: Record<string,string> = {report:'文件摘要',items:'逐文件分析',explainer:'业务解读',valuation:'估值评估'};
+const RUN_LABEL: Record<string,string> = {report:'文件摘要',items:'逐文件分析',valuation:'估值评估'};
 const errors: Record<string,string> = {
   SEC_ISSUER_NOT_FOUND:'SEC 目录无此代码',
   SEC_ACCESS_PAUSED:'SEC 访问受限 · 退避重试',
@@ -81,7 +81,7 @@ const FEATURE_LABEL: Record<Feature,string> = LAYER_LABEL;
 const LAYER_HINT: Record<Layer,string> = {
   map:'利润、现金流、资产负债表与原始文件（其他功能的数据底座）',
   filings:'财报摘要、解读、报告与分析记忆',
-  tree:'业务解读与业务指南',
+  tree:'在公司业务页手动发起一次研究，基于 SEC 原文、财务数据和网络研究。',
   valuation:'公司估值评估报告与区间对比',
 };
 /** One problem per code: a filing's code (`<accession>:<code>`) joins the others of the same code, with its filing listed. */
@@ -251,7 +251,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     {createPortal(<div className="bm-toasts" aria-live="polite">{notice&&<p className="bm-toast" role="status">{notice}</p>}{(error||loadError)&&<p className="bm-toast" data-tone="error" role="alert">{error||loadError}</p>}</div>,document.body)}
     {!companyTicker&&data&&!data.automaticCollection&&<p className="bm-admin-warning">自动采集已暂停</p>}
     {!companyTicker&&data&&FEATURES.some(f=>!data.generation[f])&&<p className="bm-admin-warning">{FEATURES.filter(f=>!data.generation[f]).map(f=>FEATURE_LABEL[f]).join('、')}生成已全局暂停</p>}
-    <p className="sr-only" id="bm-switch-guide">财务报表为各公司的数据底座；开启财务报表后，财报、公司业务、估值评估可按公司分别独立开关；关闭财务报表会同时关闭该公司的其余功能。全局自动生成与定时分析开关位于顶部全局控制菜单。</p>
+    <p className="sr-only" id="bm-switch-guide">财务报表为各公司的数据底座；开启财务报表后，财报、公司业务、估值评估可按公司分别独立开关；关闭财务报表会同时关闭该公司的其余功能。全局生成权限与定时分析开关位于顶部全局控制菜单。</p>
     {!directory&&!loadError&&<div className="bm-admin-loading" role="status"><span>加载公司</span>{Array.from({length:6},(_,i)=><div key={i} aria-hidden="true"/>)}</div>}
     {companyTicker&&scopedRow&&scopedLayers&&<div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-center gap-4">
@@ -352,10 +352,10 @@ function GlobalControls({data,pausedCount,onFeature,onScheduled}:{data:BusinessM
     <ChevronDown size={18} strokeWidth={1.5} aria-hidden="true"/>
   </Button></PopoverTrigger><PopoverContent align="end" className="shadow-none">
     <div className="bm-popover-section">
-      <div className="bm-popover-title">自动生成（全部公司）</div>
+      <div className="bm-popover-title">生成权限（全部公司）</div>
       {FEATURES.map(f=>{const on=!!data?.generation[f];return <div key={f} className="bm-popover-row">
-        <div><strong>{FEATURE_LABEL[f]}</strong></div>
-        <Switch checked={on} aria-label={`${FEATURE_LABEL[f]}自动生成（全部公司）`} onCheckedChange={() => onFeature(f,!on)}/>
+        <div><strong>{FEATURE_LABEL[f]}</strong>{f === "tree" && <small> · 手动发起</small>}</div>
+        <Switch checked={on} aria-label={`${FEATURE_LABEL[f]}生成权限（全部公司）`} onCheckedChange={() => onFeature(f,!on)}/>
       </div>;})}
     </div>
     <div className="bm-popover-section">

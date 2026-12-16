@@ -9,7 +9,7 @@ export function researchSearchConfigured(env: Pick<AnalysisEnv, "DB" | "DEEPSEEK
   return !!env.DB && !!env.DEEPSEEK_API_KEY;
 }
 
-/** Cached web search for the explainer, analyst and company-analysis agents; results persist in D1 and R2. */
+/** Cached web search for the business guide and other research agents; results persist in D1 and R2. */
 export function researchSearch(env: AnalysisEnv, ledger?: { runId: string; kind?: string }) {
   if (!env.DB || !env.DEEPSEEK_API_KEY) throw new Error("research_search_not_configured");
   const api = createDeepSeekWebProvider(env, env.DEEPSEEK_API_KEY, {

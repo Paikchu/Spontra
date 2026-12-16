@@ -4,7 +4,7 @@ import { fmtDurationSeconds } from './admin-utils';
 /**
  * Where a run in flight stands, read from the step names its Workflow records (workers/analysis: workflow-core.ts for
  * the report job, ai-runs/tracking.ts for the model Workflows). Each kind's phases are in order; a step belongs to the
- * first rule it matches. Parallel work (business explanations, valuation dimensions) shows the furthest phase reached.
+ * first rule it matches. Parallel valuation dimensions shows the furthest phase reached.
  */
 type Plan = { phases: string[]; rules: Array<[RegExp, number]>; step: Array<[RegExp, (m: RegExpExecArray) => string]> };
 
@@ -29,18 +29,6 @@ export const PLANS: Record<FeatureRunProgress['kind'], Plan> = {
       [/^editorial-revision:(\d+)/, m => `按审校修订 · 第 ${m[1]} 轮`],
       [/^event-summary/, () => '撰写事件摘要'],
       [/^presentation/, () => '排版'],
-    ],
-  },
-  explainer: {
-    phases: ['读取业务', '检索资料', '撰写', '审校', '发布'],
-    rules: [[/^explainer-(time|input)$/, 0], [/^explainer-(evidence|plan|follow-up)/, 1], [/^explainer-write/, 2], [/^explainer-review/, 3], [/^explainer-publish$/, 4]],
-    step: [
-      [/^explainer-evidence-filing$/, () => '读取财报原文'],
-      [/^explainer-evidence-(\d+)$/, m => `检索资料 · 第 ${nth(m[1]!)} 组`],
-      [/^explainer-plan-(\d+)$/, m => `规划补充检索 · 第 ${nth(m[1]!)} 组`],
-      [/^explainer-follow-up-(\d+)$/, m => `补充检索 · 第 ${nth(m[1]!)} 组`],
-      [/^explainer-write-(\d+)$/, m => `撰写 · 第 ${nth(m[1]!)} 组`],
-      [/^explainer-review-(\d+)$/, m => `审校 · 第 ${nth(m[1]!)} 组`],
     ],
   },
   valuation: {

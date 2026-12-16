@@ -6,17 +6,15 @@ import { SUBSCRIPTIONS, TASKS } from "../../pipeline/registry.ts";
 import { unsettledValuationBelow } from "../../pipeline/ai-tasks.ts";
 import { translationsAdmin } from "../../pipeline/translation/admin.ts";
 import { AiRunStore, publishedAt, summarize, TERMINAL } from "../../ai/runs/store.ts";
-import { businessExplainerFingerprint, readBusinessExplainerResponse } from "../../agents/company/business/explainer/workflow.ts";
 import { FEATURES, type Feature } from "../../foundation/policy/features-contract.ts";
 import { featureEnabled, featureTickersFor } from "../../foundation/financials/data/company-policy.ts";
-const FEATURE_NAME: Record<Feature, string> = { filings: "SEC 文件解析", tree: "业务解析", valuation: "估值评估" };
+const FEATURE_NAME: Record<Feature, string> = { filings: "SEC 文件解析", tree: "公司业务", valuation: "估值评估" };
 import { securities } from "../../lib/catalog/issuer-directory.ts";
 import type { AiWorkflowBinding, AnalysisEnv } from "../../operations.ts";
 import { authenticateAdmin } from "./auth.ts";
 import { checkFinancialInputs, financialFieldLabels, valuationIssue } from "./company-status.ts";
 import { modelFor } from "../../ai/config.ts";
 import { hasConfiguredLlmProvider } from "../../ai/providers/index.ts";
-import { researchSearchConfigured } from "../../ai/web-search/research-search.ts";
 import { json } from "./http.ts";
 import { z } from "zod";
 import type { TranslationPreference, TranslationStarted } from "./types/translations-admin.ts";
@@ -35,40 +33,37 @@ const translationPreference = z.strictObject({ automatic: z.boolean().nullable()
 const SETTLE_AFTER_MS = 60_000, MISSING_AFTER_MS = 10 * 60_000;
 
 type Binding = AiWorkflowBinding<Record<string, unknown>>;
-function binding(env: AnalysisEnv, kind: AiRunKind): Binding | undefined {
-  return (kind === "explainer" ? env.BUSINESS_EXPLAINER_WORKFLOW : kind === "valuation" ? env.VALUATION_WORKFLOW : undefined) as Binding | undefined;
+function binding(env: AnalysisEnv): Binding | undefined {
+  return env.VALUATION_WORKFLOW as Binding | undefined;
 }
 /** Each kind runs for the companies its feature is switched on for. */
-const featureOf = (kind: AiRunKind): Feature => kind === "explainer" ? "tree" : kind;
+const featureOf = (kind: AiRunKind): Feature => kind;
 function enabled(env: AnalysisEnv, kind: AiRunKind, ticker: string): boolean {
   return featureTickersFor(env, featureOf(kind)).includes(ticker);
 }
 function blocked(env: AnalysisEnv, kind: AiRunKind, ticker: string): string | null {
   if (!featureEnabled(env, featureOf(kind))) return `${FEATURE_NAME[featureOf(kind)]}生成已全局暂停。`;
   if (!enabled(env, kind, ticker)) return `该公司的${FEATURE_NAME[featureOf(kind)]}生成已关闭。`;
-  if (!binding(env, kind)) return "该任务的工作流未配置。";
+  if (!binding(env)) return "该任务的工作流未配置。";
   if (!hasConfiguredLlmProvider(env, modelFor(env, kind))) return "模型密钥未配置。";
   return null;
 }
 function automatic(env: AnalysisEnv, kind: AiRunKind, ticker: string): boolean {
   if (!enabled(env, kind, ticker)) return false;
-  return kind === "explainer" ? !!env.BUSINESS_EXPLAINER_WORKFLOW && researchSearchConfigured(env)
-    : kind === "valuation" ? !!env.VALUATION_WORKFLOW && env.VALUATION_ENABLED !== "false"
-    : false;
+  return !!env.VALUATION_WORKFLOW && env.VALUATION_ENABLED !== "false";
 }
 /** The publication readers are served now, validated the same way the public read API does. */
-async function currentPublication(db: D1Database, kind: AiRunKind, ticker: string): Promise<unknown> {
-  if (kind === "explainer") return (await readBusinessExplainerResponse(db, ticker)).explainer;
+async function currentPublication(db: D1Database, ticker: string): Promise<unknown> {
   return (await readValuationResponse(db, ticker)).report;
 }
-function currentVersion(kind: AiRunKind, publication: unknown): AiVersion | null {
+function currentVersion(publication: unknown): AiVersion | null {
   const id = publication ? publishedAt(publication) : null;
-  return id ? { id, savedAt: id, summary: summarize(kind, publication), current: true } : null;
+  return id ? { id, savedAt: id, summary: summarize(publication), current: true } : null;
 }
 
 /** Settles runs whose Workflow ended (or vanished) without writing its outcome, e.g. after termination. */
 async function settle(env: AnalysisEnv, store: AiRunStore, runs: AiRun[], now: number): Promise<AiRun[]> {
-  const engine = runs.length ? binding(env, runs[0]!.kind) : undefined;
+  const engine = runs.length ? binding(env) : undefined;
   if (!engine?.get) return runs;
   let checked = 0;
   return Promise.all(runs.map(async run => {
@@ -96,7 +91,7 @@ async function settle(env: AnalysisEnv, store: AiRunStore, runs: AiRun[], now: n
   }));
 }
 
-const USAGE_KINDS: Record<AiRunKind, string[]> = { explainer: ["explainer"], valuation: ["valuation", "valuation-research"] };
+const USAGE_KINDS: Record<AiRunKind, string[]> = { valuation: ["valuation", "valuation-research"] };
 /** The last 30 days of the `ai_usage` ledger (migration 0023) by day; undefined when the table cannot be read. */
 async function usage(db: D1Database, kind: AiRunKind, ticker: string, now: number): Promise<AiUsageDay[] | undefined> {
   const kinds = USAGE_KINDS[kind], since = new Date(now - 30 * 86_400_000).toISOString();
@@ -118,8 +113,8 @@ async function start(env: AnalysisEnv, db: D1Database, kind: AiRunKind, ticker: 
   const runId = `${kind}-manual-${ticker.replace(/[^A-Za-z0-9]/g, "-")}-${body.requestId}`;
   if (await store.get(kind, ticker, runId)) return json({ runId, reused: true } satisfies AiRunStarted, 202);
 
-  const fingerprint = kind === "valuation" ? await valuationFingerprint(env, ticker) : kind === "explainer" ? await businessExplainerFingerprint(env, ticker) : null;
-  if (!fingerprint) return json({ error: "业务地图尚无完整财报，暂时无法生成。" }, 409);
+  const fingerprint = await valuationFingerprint(env, ticker);
+  if (!fingerprint) return json({ error: "财务数据尚未就绪，暂时无法生成。" }, 409);
   const params: Record<string, unknown> = { ticker, fingerprint };
   const runs = await settle(env, store, await store.runs(kind, ticker), now);
   if (runs.some(r => !TERMINAL.has(r.status))) return json({ error: "该公司已有进行中的任务，请等待完成后再触发。" }, 409);
@@ -127,7 +122,7 @@ async function start(env: AnalysisEnv, db: D1Database, kind: AiRunKind, ticker: 
   const at = new Date(now).toISOString();
   await store.start({ kind, ticker, runId, trigger: "manual" }, at);
   try {
-    await binding(env, kind)!.create({ id: runId, params });
+    await binding(env)!.create({ id: runId, params });
   } catch (error) {
     if (/already exists|duplicate/i.test(String(error))) return json({ runId, reused: true } satisfies AiRunStarted, 202);
     await store.finish(kind, ticker, runId, { status: "failed", error: "工作流启动失败。" }, at);
@@ -337,7 +332,7 @@ export async function handleAiRunsAdminRequest(request: Request, env: AnalysisEn
       if (!action && request.method === "GET") return json(await translationsAdmin(env, ticker!));
       return json({ error: "Not found" }, 404);
     }
-    const match = /^\/admin\/ai\/companies\/([A-Z][A-Z0-9.-]{0,11})\/(explainer|valuation)(?:\/(runs|versions\/([0-9T:.Z-]{10,40})))?$/.exec(path);
+    const match = /^\/admin\/ai\/companies\/([A-Z][A-Z0-9.-]{0,11})\/(valuation)(?:\/(runs|versions\/([0-9T:.Z-]{10,40})))?$/.exec(path);
     if (!match) return json({ error: "Not found" }, 404);
     const [, ticker, kindName, action, versionId] = match;
     const kind = kindName as AiRunKind;
@@ -350,7 +345,7 @@ export async function handleAiRunsAdminRequest(request: Request, env: AnalysisEn
     if (action === "runs" && request.method === "POST") return start(env, db, kind, ticker!, await request.json() as Record<string, unknown>, now);
     if (request.method !== "GET" || action === "runs") return json({ error: "Not found" }, 404);
 
-    if (kind === "valuation" && mode === "trigger" && !versionId) {
+    if (mode === "trigger" && !versionId) {
       const valuationTrigger = await readValuationTriggerStatus(env, db, ticker!, now, { checkFingerprint });
       return json({
         ticker: ticker!,
@@ -369,9 +364,9 @@ export async function handleAiRunsAdminRequest(request: Request, env: AnalysisEn
       } satisfies AiCompanyDetail);
     }
 
-    const current = await currentPublication(db, kind, ticker!).catch(() => null);
+    const current = await currentPublication(db, ticker!).catch(() => null);
     if (versionId) {
-      const version = currentVersion(kind, current);
+      const version = currentVersion(current);
       if (version?.id === versionId) return json({ kind, ticker: ticker!, version, publication: current } satisfies AiVersionDetail);
       const stored = await store.version(kind, ticker!, versionId);
       if (!stored) return json({ error: "版本不存在。" }, 404);
@@ -380,11 +375,11 @@ export async function handleAiRunsAdminRequest(request: Request, env: AnalysisEn
     const [runs, spent, valuationTrigger, named, historicalVersions] = await Promise.all([
       store.runs(kind, ticker!).then(rawRuns => settle(env, store, rawRuns, now)),
       usage(db, kind, ticker!, now),
-      kind === "valuation" ? readValuationTriggerStatus(env, db, ticker!, now, { checkFingerprint }) : Promise.resolve(undefined),
+      readValuationTriggerStatus(env, db, ticker!, now, { checkFingerprint }),
       securities(db),
       store.versions(kind, ticker!),
     ]);
-    const head = currentVersion(kind, current);
+    const head = currentVersion(current);
     // History starts with the first publication saved after versions were kept; the one served now is always listed.
     const versions = [...(head ? [head] : []), ...historicalVersions.filter(v => v.id !== head?.id)];
     const latestRun = runs[0] ? { runId: runs[0].runId, status: runs[0].status, stage: runs[0].stage, trigger: runs[0].trigger, startedAt: runs[0].startedAt, updatedAt: runs[0].updatedAt } : null;

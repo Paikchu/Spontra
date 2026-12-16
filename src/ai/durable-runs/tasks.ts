@@ -12,10 +12,8 @@ import type { WorkflowStepLike } from "../../lib/workflow-core.ts";
 import { storeWorkflowResult, loadWorkflowResult } from "../../lib/workflow-results.ts";
 import { executeSecMemoryWorkflow } from "../../agents/company/earnings/index.ts";
 import {
-  executeBusinessExplainerWorkflow,
   executeBusinessClassificationWorkflow,
   executeBusinessTagsWorkflow,
-  type BusinessExplainerParams,
   type BusinessClassificationParams,
   type BusinessTagsParams,
 } from "../../agents/company/business/index.ts";
@@ -98,11 +96,6 @@ export const RUN_TASKS: Record<RunKind, Task> = {
         .bind(error instanceof Error ? error.message.slice(0,1000) : String(error), new Date().toISOString(), params.runId).run();
       throw error;
     }
-  },
-  async BUSINESS_EXPLAINER_WORKFLOW(params: BusinessExplainerParams, { env: raw, step, id }) {
-    const env = await companyPolicyEnvironment(raw);
-    const run = { env, kind: "explainer" as const, ticker: params.ticker, runId: id };
-    return trackRun(run, () => executeBusinessExplainerWorkflow(params, trackSteps(durableSteps(step, env, id), run), env, fetch, id));
   },
   async VALUATION_WORKFLOW(params: ValuationWorkflowParams, { env: raw, step, id }) {
     const env = await companyPolicyEnvironment(raw);

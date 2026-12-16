@@ -2,7 +2,7 @@ import type { Feature } from '../../../foundation/policy/features-contract.ts';
 
 /**
  * One entry of the admin's inbox: a company's feature finished a run. Runs with the same outcome fold into one entry
- * while it is unread (`count`). A failed entry means the feature's switch was turned off for the company.
+ * while it is unread (`count`). A failed manual study leaves the generation setting unchanged.
  */
 export type AdminMessage = {
   id: string; ticker: string; feature: Feature; outcome: 'succeeded' | 'failed';

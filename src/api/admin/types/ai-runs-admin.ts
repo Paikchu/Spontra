@@ -1,5 +1,5 @@
-/** Admin view of the model-written business-map outputs: who ran them, how far a run got, and every version published. */
-export type AiRunKind = "explainer" | "valuation";
+/** Admin view of the valuation workflow: who ran them, how far a run got, and every version published. */
+export type AiRunKind = "valuation";
 export type AiRunStatus = "queued" | "running" | "waiting" | "succeeded" | "empty" | "superseded" | "cancelled" | "failed";
 export type AiRunTrigger = "manual" | "schedule";
 

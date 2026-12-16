@@ -52,7 +52,7 @@ test("a failed formal replacement, an incomplete assessment and an earlier parti
 
 test("a scheduled retry identifies the failed branch and never overrides a new active run", () => {
   const c = base();
-  c.features.tree.retries = [{ task:"explainer", attempts:2, at:"2026-12-17T09:30:00Z", reason:"业务解读未通过发布校验。" }];
+  c.features.tree.retries = [{ task:"business-guide", attempts:2, at:"2026-12-17T09:30:00Z", reason:"公司业务未通过发布校验。" }];
   c.features.tree.run = "queued";
   const retry = companyLayerStatuses(c, settings, health).tree;
   assert.equal(retry.code, "retrying");

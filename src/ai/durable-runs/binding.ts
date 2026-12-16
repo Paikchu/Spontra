@@ -3,7 +3,7 @@ import type { EndedPiSession, PiResumeRequest, PiResumeResult, PiRuntime } from 
 
 /** The run kinds, named by the env property each one is reached through. */
 export const RUN_BINDINGS = [
-  "BUSINESS_EXPLAINER_WORKFLOW", "VALUATION_WORKFLOW",
+  "VALUATION_WORKFLOW",
   "BUSINESS_CLASSIFICATION_WORKFLOW", "BUSINESS_TAGS_WORKFLOW", "TRANSLATE_WORKFLOW",
   "SEC_MEMORY_WORKFLOW", "PUBLIC_RESEARCH_WORKFLOW", "MATERIAL_PILOT_WORKFLOW", "MATERIAL_PREPARE_WORKFLOW",
 ] as const;

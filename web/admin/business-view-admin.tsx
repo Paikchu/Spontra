@@ -20,11 +20,10 @@ const ValuationInputs = lazy(() => import("./valuation-inputs").then(m => ({ def
 const AiKindPanel = lazy(() => import("./ai-runs").then(m => ({ default: m.AiKindPanel })));
 const TranslationsPanel = lazy(() => import("./translations").then(m => ({ default: m.TranslationsPanel })));
 const AppStream = lazy(() => import("./stream-stage").then(m => ({ default: m.AppStream })));
-const AppStatements = lazy(() => import("./statements-stage").then(m => ({ default: m.AppStatements })));
 const AppBusiness = lazy(() => import("./business-stage").then(m => ({ default: m.AppBusiness })));
 const FinancialMaintenance = lazy(() => import("./financial-maintenance").then(m => ({ default: m.FinancialMaintenance })));
 const CompanyReports = lazy(() => import("./company-reports").then(m => ({ default: m.CompanyReports })));
-const BusinessSegments = lazy(() => import("./business-segments").then(m => ({ default: m.BusinessSegments })));
+const QuarterlyStatements = lazy(() => import("./quarterly-statements").then(m => ({ default: m.QuarterlyStatements })));
 const BusinessMapCompanies = lazy(() => import("./business-map-companies").then(m => ({ default: m.BusinessMapCompanies })));
 const AiModels = lazy(() => import("./ai-models").then(m => ({ default: m.AiModels })));
 
@@ -35,7 +34,7 @@ export type Section =
   | "valuation"
   | "stream"
   | "business"
-  | "business-map"
+  | "financials"
   | "company"
   | "directory"
   | "models"
@@ -48,7 +47,7 @@ const PAGES: Record<Section, Page> = {
   valuation: { path: "/admin/valuation", title: "估值" },
   stream: { path: "/admin/stream", title: "动态" },
   business: { path: "/admin/business", title: "公司业务" },
-  "business-map": { path: "/admin/business-segments", title: "业务地图" },
+  financials: { path: "/admin/financials", title: "财务数据" },
   company: { path: "/admin/company", title: "公司设置" },
   directory: { path: "/admin/directory", title: "数据与生成", global: true },
   models: { path: "/admin/models", title: "模型配置", global: true },
@@ -58,7 +57,8 @@ export const THEME_KEY = "businessview-admin-theme";
 const SIDEBAR_KEY = "businessview-admin-sidebar";
 const RECENT_TICKERS_KEY = "businessview-admin-recent-tickers";
 const legacy: Record<string, Section> = {
-  "/admin/business-map": "business-map",
+  "/admin/business-map": "financials",
+  "/admin/business-segments": "financials",
   "/admin/whitelist": "directory",
   "/admin/companies": "company",
   "/admin/l1": "stream",
@@ -66,7 +66,6 @@ const legacy: Record<string, Section> = {
   "/admin/filings": "stream",
   "/admin/l2": "stream",
   "/admin/findings": "valuation",
-  "/admin/financials": "stream",
   "/admin/benchmark": "stream",
   "/admin/events": "stream",
 };
@@ -96,13 +95,13 @@ function fromLocation() {
   const ticker = addressTicker(search);
   const match = (Object.keys(PAGES) as Section[]).find(key => PAGES[key].path === path);
   const section: Section = match ?? (path === "/admin/ai"
-    ? new URLSearchParams(search).get("kind") === "valuation" ? "valuation" : "business-map"
+    ? new URLSearchParams(search).get("kind") === "valuation" ? "valuation" : "business"
     : legacy[path] ?? (ticker ? "valuation" : "macro"));
   let normalizedSearch = search;
-  if (path === "/admin/financials") {
+  if (new URLSearchParams(search).get("tab") === "statements" && (section === "stream" || section === "financials")) {
     const params = new URLSearchParams(search);
-    if (!params.get("tab")) params.set("tab", "statements");
-    normalizedSearch = params.size ? `?${params}` : "";
+    params.delete("tab");
+    return { section: "financials" as const, ticker, search: params.size ? `?${params}` : "" };
   } else if (path === "/admin/benchmark") {
     const params = new URLSearchParams(search);
     if (!params.get("benchmark")) params.set("benchmark", "1");
@@ -195,15 +194,16 @@ export function BusinessViewAdmin() {
       : section === "stream" ? <AppStream
         ticker={ticker}
         refreshKey={stageRefresh}
-        initialTab={params.get("tab") === "statements" ? "statements" : "all"}
-        statements={<AppStatements ticker={ticker} refreshKey={stageRefresh}><FinancialMaintenance {...auth} onMutated={bumpStage} companyTicker={ticker}/></AppStatements>}
         onUnauthorized={onUnauthorized}
       >
         <AdminDisclosure label="财报发布管理"><CompanyReports ticker={ticker} {...auth} onMutated={bumpStage}/></AdminDisclosure>
       </AppStream>
       : section === "business" ? <AppBusiness ticker={ticker} refreshKey={stageRefresh} onUnauthorized={onUnauthorized}/>
-      : section === "business-map" ? <BusinessSegments {...auth} onMutated={bumpStage} companyTicker={ticker}/>
-      : section === "company" ? <BusinessMapCompanies {...auth} companyTicker={ticker}/>
+      : section === "financials" ? <QuarterlyStatements ticker={ticker} onUnauthorized={onUnauthorized}/>
+      : section === "company" ? <div className="flex min-w-0 flex-col gap-6">
+        <BusinessMapCompanies {...auth} companyTicker={ticker}/>
+        <AdminDisclosure label="财务数据管理"><FinancialMaintenance {...auth} onMutated={bumpStage} companyTicker={ticker}/></AdminDisclosure>
+      </div>
       : section === "directory" ? <BusinessMapCompanies {...auth} onOpenCompany={symbol => go("company", symbol)}/>
       : section === "models" ? <AiModels {...auth} activeTab={modelsTab}/>
       : <AdminInbox inbox={inbox} read={read} onOpen={symbol => go("company", symbol)} onOpenMarket={target => go(target)}/>;

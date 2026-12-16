@@ -3,7 +3,7 @@ import { sha256 } from "../../lib/sha256.ts";
 import { KIND_FEATURE, recordFeatureFailure } from "../../foundation/admin-messages.ts";
 
 /**
- * Run records and published versions of the findings, explainer and valuation workflows, kept in
+ * Run records and published versions of the valuation workflow, kept in
  * `sec_cache` under ordered keys so each company and kind reads as one key range. The current
  * publication stays under its own key; this is the audit trail beside it.
  */
@@ -16,12 +16,12 @@ export const TERMINAL: ReadonlySet<AiRunStatus> = new Set(["succeeded", "empty",
 
 type VersionRecord = { savedAt: string; hash: string; summary: AiVersionSummary; publication: unknown };
 
-export function summarize(kind: AiRunKind, publication: unknown): AiVersionSummary {
+export function summarize(publication: unknown): AiVersionSummary {
   const p = (publication ?? {}) as Record<string, unknown>;
   const list = (key: string) => Array.isArray(p[key]) ? (p[key] as unknown[]).length : 0;
   return {
-    items: list(kind === "explainer" ? "businesses" : kind === "valuation" ? "dimensions" : "items"),
-    sources: kind === "valuation" ? list("evidence") : list("sources"),
+    items: list("dimensions"),
+    sources: list("evidence"),
     periodEnd: typeof p.periodEnd === "string" ? p.periodEnd : null,
     model: typeof p.model === "string" ? p.model : null,
   };
@@ -94,7 +94,7 @@ export class AiRunStore {
 
   /** The newest run of every company and kind, without logs or results. */
   async latestRuns(): Promise<Map<string, Pick<AiRun, "runId" | "status" | "stage" | "trigger" | "startedAt" | "updatedAt">>> {
-    const [from, to] = range("ai-run:v1:");
+    const [from, to] = range("ai-run:v1:valuation:");
     const { results } = await this.db.prepare(`SELECT json_extract(payload,'$.kind') kind,json_extract(payload,'$.ticker') ticker,json_extract(payload,'$.runId') runId,
       json_extract(payload,'$.status') status,json_extract(payload,'$.stage') stage,json_extract(payload,'$.trigger') "trigger",
       json_extract(payload,'$.startedAt') startedAt,json_extract(payload,'$.updatedAt') updatedAt FROM sec_cache WHERE cache_key>=? AND cache_key<?`)
@@ -115,7 +115,7 @@ export class AiRunStore {
     const newest = await this.db.prepare("SELECT json_extract(payload,'$.hash') hash FROM sec_cache WHERE cache_key>=? AND cache_key<? ORDER BY cache_key DESC LIMIT 1")
       .bind(from, to).first<{ hash: string }>();
     if (newest?.hash === hash) return;
-    const record: VersionRecord = { savedAt: now, hash, summary: summarize(kind, publication), publication };
+    const record: VersionRecord = { savedAt: now, hash, summary: summarize(publication), publication };
     await this.db.prepare("INSERT INTO sec_cache(cache_key,payload,fetched_at) VALUES(?,?,?) ON CONFLICT(cache_key) DO NOTHING")
       .bind(versionPrefix(kind, ticker) + id, JSON.stringify(record), now).run();
     await this.prune(versionPrefix(kind, ticker), null, KEEP_VERSIONS);

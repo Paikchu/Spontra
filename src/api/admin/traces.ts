@@ -141,7 +141,7 @@ export async function handleTraceAdminRequest(request: Request, env: AnalysisEnv
       return json({
         available: false,
         reason: "legacy_untracked",
-        message: "该业务地图版本生成于埋点上线前，暂未关联单篇思维链与工具明细；下次更新生成后将自动展示完整分析数据。",
+        message: "该版本的公司业务研究没有可用的运行记录。",
       } satisfies ArticleTraceApiResponse);
     }
 

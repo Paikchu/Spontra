@@ -1,4 +1,4 @@
-/* Model-written outputs (valuation, explainer): runs and versions, on Spontra tokens. */
+/* Model-written outputs (valuation): runs and versions, on Spontra tokens. */
 .ai-pad { padding: 20px 0 32px; }
 .ai-empty { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-6); color: var(--ink-muted); font-size: 14px; }
 .ai-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-5); flex-wrap: wrap; }
@@ -26,16 +26,6 @@
 
 .ai-versions-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 .ai-versions-head h3 { margin: var(--space-7) 0 var(--space-3); }
-.ai-cards { display: grid; gap: var(--space-5); }
-.ai-card { padding: 8px 0; background: transparent; }
-.ai-card header { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-2); }
-.ai-card header :is(strong, h4) { color: var(--ink); font-size: 15px; overflow-wrap: anywhere; }
-.ai-card header h4 { flex: 1 1 100%; margin: 0; font-weight: 650; line-height: 1.45; }
-.ai-card header small { color: var(--ink-muted); font-family: var(--mono); font-size: 11px; }
-.ai-card p { max-width: 72ch; margin: 0 0 var(--space-2); color: var(--ink-soft); font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
-.ai-card > small { display: block; color: var(--ink-muted); font-size: 12px; }
-.ai-section h4 { margin: var(--space-3) 0 4px; color: var(--ink); font-size: 13px; }
-.ai-section ul { margin: 0; padding-left: 18px; color: var(--ink-soft); font-size: 13px; line-height: 1.7; }
 .ai-usage-panel { margin-top: var(--space-4); }
 .ai-usage-panel summary { color: var(--ink-soft); font-size: 13px; cursor: pointer; }
 .ai-raw { margin-top: var(--space-4); font-size: 12px; }

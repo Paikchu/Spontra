@@ -30,10 +30,9 @@ export type AiUsageRow = {
 /** What a call knows about itself beyond the request metrics. */
 export type AiUsageCall = { at: string; durationMs: number; provider: string; ticker?: string; runId?: string; kind?: string; searchCalls?: number; userHash?: string; conversationId?: string };
 
-/** Stage names start with the feature that made the call; the two business agents share a `business-` prefix. */
+/** Preserve usage attribution on runs without an explicit ledger kind. */
 function aiUsageKind(stage: string): string {
-  const business = /^business-(explainer)(?:[-:]|$)/.exec(stage);
-  if (business) return business[1]!;
+  if (stage.startsWith("guide-")) return "business-guide";
   return stage.split(/[-:]/, 1)[0] || stage;
 }
 

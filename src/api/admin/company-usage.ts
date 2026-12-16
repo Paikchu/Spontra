@@ -7,7 +7,7 @@ const USAGE_TASK: Record<string, TaskName> = {
   'read-note': 'collect', presentation: 'presentation', translate: 'translate',
   'sec-analysis': 'filing-analysis', 'sec-report': 'filing-analysis', guidance: 'filing-analysis', memory: 'memory', items: 'filing-analysis', filing: 'filing-analysis',
   'business-classification': 'business-classification', 'business-classification-review': 'business-classification', 'business-tags': 'business-tags',
-  explainer: 'explainer', valuation: 'valuation', 'valuation-research': 'valuation',
+  'business-guide': 'business-guide', valuation: 'valuation', 'valuation-research': 'valuation',
 };
 
 function layerForUsage(kind: string): Layer | null {

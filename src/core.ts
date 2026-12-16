@@ -57,10 +57,7 @@ export function assertTrackedTicker(env: Pick<SecCronEnv, "SEC_AI_TICKERS" | "SE
   if (!tracked(ticker, trackedTickersFor(env))) throw new Error(NOT_TRACKED);
 }
 
-/**
- * The same refusal for a run of another feature: the company analysis, memory, findings and analyst belong to the
- * findings switch and the explainer to its own, so a run is refused by the switch that scheduled it, not the reports list.
- */
+/** Refuse runs outside their own feature scope. */
 export function assertFeatureTicker(env: Parameters<typeof featureTickersFor>[0], feature: Feature, ticker: string): void {
   if (!tracked(ticker, featureTickersFor(env, feature))) throw new Error(NOT_TRACKED);
 }

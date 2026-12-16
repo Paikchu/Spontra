@@ -5,7 +5,6 @@ import {
   useId,
   useMemo,
   useState,
-  type ReactNode,
 } from "react";
 import { ArrowDown, ArrowDownRightCircle, ArrowUp, ArrowUpRightCircle, Docs, FileText, User } from "reicon-react";
 import { Button } from "@/web/shared/ui/button";
@@ -322,10 +321,9 @@ export function AppStream({
   ticker,
   initialTab = "all",
   refreshKey = 0,
-  statements,
   onUnauthorized,
   children,
-}: Scoped & { initialTab?: "all" | "reports" | "management" | "statements"; statements?: ReactNode }) {
+}: Scoped & { initialTab?: "all" | "reports" | "management" }) {
   const versionSelectId = useId();
   const filings = usePublication<Feed>(ticker, "/filings", true, refreshKey);
   const events = usePublication<EventsResponse>(ticker, "/events", true, refreshKey);
@@ -840,11 +838,10 @@ export function AppStream({
           <TabsTrigger value="all">全部</TabsTrigger>
           <TabsTrigger value="reports">财报</TabsTrigger>
           <TabsTrigger value="management">管理层动态</TabsTrigger>
-          {statements && <TabsTrigger value="statements">财务报表</TabsTrigger>}
         </TabsList>
       </Tabs>
     </div>}
-    {!active && mode === "statements" && statements ? statements : active ? (
+    {active ? (
       <ReportSplitWorkspace
         ariaLabel={`${ticker} 动态详情`}
         backLabel="返回动态"
@@ -1103,7 +1100,7 @@ export function AppStream({
         })}
       </div>
     </>}
-    {!active && mode !== "statements" && children}
+    {!active && children}
     {runControlOpen.open && active && activeAccession && (
       <FilingRunControlDialog
         open

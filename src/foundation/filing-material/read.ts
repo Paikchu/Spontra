@@ -82,14 +82,14 @@ export async function readFilingMarkdown(env: MaterialReadEnv, snapshot: Materia
   return { ref: snapshot.ref, text, blockIds, nextCursor: end < snapshot.markdown.bytes ? String(end) : null, toc: snapshot.toc };
 }
 
-export function findFilingTables(snapshot: MaterialSnapshot, query: { name?: string; description?: string; limit?: number; cursor?: string } = {}): { tables: MaterialTable[]; nextCursor: string | null } {
+export function findFilingTables(snapshot: Pick<MaterialSnapshot, "tables">, query: { name?: string; description?: string; limit?: number; cursor?: string } = {}): { tables: MaterialTable[]; nextCursor: string | null } {
   const words = [query.name, query.description].filter(Boolean).join(" ").toLowerCase().split(/\s+/).filter(Boolean);
   const tables = snapshot.tables.filter(table => words.every(word => `${table.title} ${table.description}`.toLowerCase().includes(word)));
   const start = position(query.cursor), end = start + (query.limit ?? 30);
   return { tables: tables.slice(start, end), nextCursor: end < tables.length ? String(end) : null };
 }
 
-export function readFilingTable(snapshot: MaterialSnapshot, tableId: string, request: { cursor?: string; rows?: number } = {}) {
+export function readFilingTable(snapshot: Pick<MaterialSnapshot, "tables" | "ref">, tableId: string, request: { cursor?: string; rows?: number } = {}) {
   const table = snapshot.tables.find(item => item.tableId === tableId);
   if (!table) throw new Error(`Unknown table ${tableId} in material ${snapshot.ref.version}`);
   const start = Math.min(position(request.cursor), table.table.rows.length), end = Math.min(start + (request.rows ?? 250), table.table.rows.length);

@@ -34,7 +34,7 @@ type DueRow = { ticker: string; task: string; due_at: string; first_requested_at
 async function targets(event: EventMessage, scopes: (scope: TaskScope) => Promise<string[]>): Promise<Target[]> {
   if (event.detail?.mode === "accession-only") return [];
   if (event.type === "task.version_changed") {
-    if (!event.task) return [];
+    if (!event.task || event.task === "business-guide") return [];
     return (await scopes(TASKS[event.task].scope)).map(ticker => ({ task: event.task!, ticker, causeId: event.id }));
   }
   const list: Target[] = [];
@@ -44,7 +44,7 @@ async function targets(event: EventMessage, scopes: (scope: TaskScope) => Promis
     // A company task runs only for companies in its scope: the SEC report only where layer 2 is on.
     if (scope !== "global" && scope !== "publication" && !(await scopes(scope)).includes(event.ticker)) continue;
     if (event.type === "translation.requested" && !manualTranslationRequest(event.causeId)) continue;
-    list.push({ task: subscription.task, ticker: scope === "global" ? "*" : event.ticker, causeId: event.type === "translation.requested" ? event.causeId! : event.id });
+    list.push({ task: subscription.task, ticker: scope === "global" ? "*" : event.ticker, causeId: event.type === "business.guide.requested" ? event.detail!.requestId! : event.type === "translation.requested" ? event.causeId! : event.id });
   }
   return list;
 }
@@ -130,7 +130,7 @@ export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now 
   // A feature's publication is a success in the admin's inbox.
   const publishedFeature: Partial<Record<EventType, Feature>> = {
     "report.published": "filings",
-    "explainer.published": "tree",
+    "business.guide.published": "tree",
     "valuation.published": "valuation",
   };
   for (const event of events) {

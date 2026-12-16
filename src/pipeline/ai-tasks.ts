@@ -1,12 +1,9 @@
 import { AiRunStore, quietly } from "../ai/runs/store.ts";
-import { BUSINESS_EXPLAINER_VERSION, businessExplainerCacheKey, businessExplainerFingerprint } from "../agents/company/business/explainer/workflow.ts";
 import { startCompanyMemory } from "../core.ts";
 import type { AiWorkflowBinding, AnalysisEnv } from "../operations.ts";
 import type { AiRunKind } from "../api/admin/types/ai-runs-admin.ts";
-import { D1SecRepository } from "../agents/company/earnings/sec/d1.ts";
 import type { TaskContext, TaskImplementation, TaskOutcome } from "./tasks.ts";
 import { driveWorkflow, failedInputOutcome } from "./workflow-task.ts";
-import { researchSearchConfigured } from "../ai/web-search/research-search.ts";
 import { runFingerprint, VALUATION_VERSION } from "../agents/company/valuation/workflow.ts";
 import { buildValuationInput } from "../agents/company/valuation/input.ts";
 import { methodChangeHeldBack } from "../agents/company/valuation/reassess.ts";
@@ -22,7 +19,7 @@ const slug = (ticker: string) => ticker.replace(/[^A-Za-z0-9]/g, "-");
  * (null while there is nothing to write from), compared with what is published. A failed run is retried on the same
  * input after a growing wait, then becomes a dead letter (workflow-task.ts).
  */
-async function runWhenChanged(env: AnalysisEnv, task: "explainer" | "valuation", kind: AiRunKind | null, ticker: string, { causeId, now, trigger }: TaskContext,
+async function runWhenChanged(env: AnalysisEnv, task: "valuation", kind: AiRunKind | null, ticker: string, { causeId, now, trigger }: TaskContext,
   binding: AiWorkflowBinding<{ ticker: string; fingerprint: string }> | undefined, fingerprint: () => Promise<string | null>, published: () => Promise<string | null>): Promise<TaskOutcome> {
   return driveWorkflow(env, `${task}:${ticker}`, binding, async () => {
     const current = await fingerprint();
@@ -30,15 +27,11 @@ async function runWhenChanged(env: AnalysisEnv, task: "explainer" | "valuation",
     // The last run failed on exactly this input: wait for its retry time, or stay until the dead letter is replayed.
     const failed = await failedInputOutcome(env, task, ticker, current, now);
     if (failed) return failed;
-    const id = `${task === "valuation" ? "valuation" : "business-explainer"}-${slug(ticker)}-${current.slice(0, 16)}-${now.getTime()}`;
+    const id = `valuation-${slug(ticker)}-${current.slice(0, 16)}-${now.getTime()}`;
     if (kind) await quietly(() => new AiRunStore(env.DB!).start({ kind, ticker, runId: id, trigger: "schedule" }, now.toISOString()));
     return { id, params: { ticker, fingerprint: current }, fingerprint: current };
   }, { deadLetter: { task, ticker, causeId }, trigger });
 }
-
-const storedFingerprint = (env: AnalysisEnv, key: string) => async () =>
-  (await new D1SecRepository(env.DB!).getCache<{ fingerprint?: string }>(key))?.payload?.fingerprint ?? null;
-
 
 /**
  * Wait for related publications to settle before generating a new analysis. Company Facts may lag a filing by days.
@@ -60,26 +53,13 @@ async function unsettledBelow(env: AnalysisEnv, ticker: string, layers: Readonly
 }
 const settling = (waiting: string[]): TaskOutcome => ({ status: "later", afterMs: 10 * MINUTE, detail: { waiting: "lower layers", tasks: waiting } });
 
-/** Only wait for the financial base and its source report. The explainer and optional guide may be retrying for a day. Their absence
+/** Only wait for the financial base and its source report. The business guide can refresh independently. Its absence
  * must not keep a verified valuation input in the queue. */
 export function unsettledValuationBelow(env: AnalysisEnv, ticker: string, now: Date): Promise<string[]> {
   return unsettledBelow(env, ticker, ["valuation"], now);
 }
 
 export const AI_TASKS = {
-  /** Explanations of each disclosed business, rewritten when the business list changes. */
-  explainer: {
-    version: BUSINESS_EXPLAINER_VERSION,
-    async run(env, ticker, context): Promise<TaskOutcome> {
-      if (!researchSearchConfigured(env) || env.BUSINESS_TREE_ENABLED === "false") return { status: "done", detail: { skipped: "business explanations disabled" } };
-      const below = await unsettledBelow(env, ticker, ["map", "filings"], context.now);
-      if (below.length) return settling(below);
-      return runWhenChanged(env, "explainer", "explainer", ticker, context, env.BUSINESS_EXPLAINER_WORKFLOW,
-        () => businessExplainerFingerprint(env, ticker), storedFingerprint(env, businessExplainerCacheKey(ticker)));
-    },
-  },
-
-
   /**
    * The valuation assessment, rewritten when the figures, filings or calls it reads from change
    *. A method change alone (prompt, calculator or input version) reassesses only

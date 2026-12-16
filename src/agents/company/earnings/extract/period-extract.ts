@@ -1,11 +1,10 @@
-import type { ExplainerSource } from "../../business/explainer-contract.ts";
 import { STATEMENT_ANALYSIS_VERSION } from "../../../../foundation/financials/statement-analysis-contract.ts";
 import { readFindingFundamentals, type FindingData } from "../../../../lib/findings-runtime.ts";
 import { isSecUrl } from "../../../../foundation/sec-archive/sec-sources.ts";
 import { requireDb } from "../../../../core.ts";
 import { readMapDerived } from "../../../../foundation/financials/data/derived.ts";
 import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
-import { buildLedger, type Ledger } from "./ledger.ts";
+import { buildLedger, type LedgerSource, type Ledger } from "./ledger.ts";
 import { getSecFundamentals } from "../../../../foundation/financials/fundamentals/sec-fundamentals.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
 import { sha256 } from "../../../../lib/sha256.ts";
@@ -36,7 +35,7 @@ export async function buildPeriodExtract(env: AnalysisEnv, ticker: string, now =
   const { capital, release } = snapshot;
   const fundamentals = await getSecFundamentals(db, { ticker, periodCount: 12, release }).then(r => readFindingFundamentals(r, ticker)).catch(() => null);
   const data: FindingData = { quarters, history: publication.history ?? null, capital, fundamentals, ...(release ? { release } : {}) };
-  const sources = new Map<string, ExplainerSource>();
+  const sources = new Map<string, LedgerSource>();
   for (const q of quarters) for (const s of q.sources) if (isSecUrl(s.url) && !sources.has(s.id)) sources.set(s.id, { id: s.id, title: s.title, url: s.url, kind: "sec", publishedAt: s.publishedAt ?? null });
   if (release) sources.set(release.accession, { id: release.accession, title: release.form + " earnings release", url: release.url, kind: "sec", publishedAt: release.filedAt });
   const ledger = buildLedger(data, newest.periodEnd, [...sources.values()].slice(0, 40));

@@ -8,11 +8,11 @@ import { layersAbove } from "./policy/features-runtime.ts";
 export const RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 /** Which feature each AI run kind and pipeline task writes. */
-export const KIND_FEATURE: Record<string, Feature> = { explainer: "tree", valuation: "valuation" };
+export const KIND_FEATURE: Record<string, Feature> = { valuation: "valuation" };
 export const TASK_FEATURE: Record<string, Feature> = {
   memory: "filings",
   "filing-analysis": "filings",
-  explainer: "tree",
+  "business-guide": "tree",
   valuation: "valuation",
 };
 

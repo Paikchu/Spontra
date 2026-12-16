@@ -70,7 +70,6 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   MODEL_REQUEST_GATE?: () => Promise<void>;
   /** The Pi sessions of the durable run executing this task (durable-runs/runner.ts); absent elsewhere. */
   PI?: import("./ai/pi/runs.ts").PiRuns;
-  BUSINESS_EXPLAINER_WORKFLOW?: AiWorkflowBinding<{ ticker: string; fingerprint: string }>;
   /** Model calls per UTC day for judging income statements no calculation or statement row balances (default 60). */
   PRESENTATION_DAILY_CALLS?: string;
   /** Read-note model calls per UTC day (pipeline/financial-tasks.ts); default 120. */

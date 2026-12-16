@@ -1,6 +1,6 @@
 import type { BusinessFlowQuarter, FlowMetric } from "../../../../foundation/financials/business-flow-contract.ts";
 import type { CapitalMetric, DerivedMetric, FindingBaseRef, FindingRef, FindingSpan } from "../../../../lib/findings-contract.ts";
-import type { ExplainerSource } from "../../business/explainer-contract.ts";
+export type LedgerSource = { id: string; title: string; url: string; kind: "sec"; publishedAt: string | null };
 import { CAPITAL_INSTANTS, CAPITAL_METRICS, resolveEvidence, shiftPeriod, type FindingData, type ResolvedEvidence } from "../../../../lib/findings-runtime.ts";
 import { assessStatements, formatMetric, METRIC_DEFS } from "../../../../foundation/financials/statement-analysis-runtime.ts";
 
@@ -21,7 +21,7 @@ export type Ledger = {
   rows: LedgerRow[];
   /** Disclosed businesses of the report, as `nodeId` references and anchors. */
   nodes: Array<{ nodeId: string; name: string; parentId: string | null }>;
-  sources: ExplainerSource[];
+  sources: LedgerSource[];
   /** The checkup's flags at the report, alerts first. */
   flags: LedgerFlag[];
 };
@@ -114,7 +114,7 @@ export function ledgerNodes(quarter: BusinessFlowQuarter | undefined): Ledger["n
   return [...nodes.values()].slice(0, 24);
 }
 
-export function buildLedger(data: FindingData, periodEnd: string, sources: ExplainerSource[]): Ledger {
+export function buildLedger(data: FindingData, periodEnd: string, sources: LedgerSource[]): Ledger {
   const rows: LedgerRow[] = [];
   const quarterEnds = Array.from({ length: QUARTERS }, (_, i) => shiftPeriod(periodEnd, -3 * i));
   const yearEnds = [periodEnd, shiftPeriod(periodEnd, -12)];

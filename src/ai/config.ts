@@ -32,7 +32,7 @@ export const AI_TOOLS = {
   /** The independent check that each business tag is supported by the passages it cites. */
   "business-tags-review": { label: "业务标签复核", reasoning: "high", model: "reasoning" },
   memory: { label: "公司记忆", reasoning: "high", model: "analysis" },
-  explainer: { label: "业务解读（含业务指南）", reasoning: "high", model: "reasoning" },
+  "business-guide": { label: "公司业务", reasoning: "low", model: "reasoning" },
   /** The valuation research loop: reads filings and registers evidence; the harness scores nothing it cannot cite. */
   "valuation-research": { label: "估值研究", reasoning: "medium", model: "reasoning" },
   /** The valuation's assumptions and composition: three coherent scenarios and the written case, over calculated figures. */

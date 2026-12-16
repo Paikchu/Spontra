@@ -3,7 +3,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test from "node:test";
 import { featureRuns } from "./business-map.ts";
 
-test("a manual publication satisfies only the old retry with the same input, preserving other scheduled work", async t => {
+test("business status follows only the direct guide queue", async t => {
   const sql = new DatabaseSync(":memory:");
   t.after(() => sql.close());
   sql.exec(`
@@ -18,29 +18,10 @@ test("a manual publication satisfies only the old retry with the same input, pre
   const now = Date.parse("2026-12-16T02:00:00Z");
   const at = (seconds:number) => new Date(now + seconds*1000).toISOString();
   const work = async () => (await featureRuns(db,now)).get("tree:TEST");
-  const save = (key:string,value:unknown,date:string) =>
-    sql.prepare("INSERT OR REPLACE INTO sec_cache VALUES (?,?,?)").run(key,JSON.stringify(value),date);
-  for (const kind of ["explainer"]) {
-    sql.prepare("INSERT INTO pipeline_due VALUES (?,?,?,NULL,?)").run("TEST",kind,at(600),at(-500));
-    save("pipeline:workflow-failed:"+kind+":TEST",{instanceId:"old",failure:"interrupted",attempts:3,retryAt:at(600),fingerprint:kind},at(-500));
-    save("ai-run:v1:"+kind+":TEST:old",{ticker:"TEST",runId:"old",kind,trigger:"schedule",status:"failed",startedAt:at(-800),updatedAt:at(-600)},at(-600));
-    save("business-"+kind+":v1:TEST",{fingerprint:kind},at(-190));
-  }
-  assert.equal((await work())?.retries?.length,1);
-  const manual = (kind:string,status:string) => save("ai-run:v1:"+kind+":TEST:new",
-    {ticker:"TEST",kind,runId:"new",trigger:"manual",status,startedAt:at(-200),updatedAt:at(-10),log:[]},at(-10));
-  manual("explainer","running");
-  assert.equal((await work())?.state,"running");
-  manual("explainer","succeeded");
-  assert.equal(await work(),undefined);
-  assert.equal(sql.prepare("SELECT count(*) n FROM pipeline_due").get()?.n,1);
-  save("business-explainer:v1:TEST",{fingerprint:"different"},at(-190));
-  assert.equal((await work())?.state,"queued");
-  save("business-explainer:v1:TEST",{fingerprint:"explainer"},at(-550));
-  assert.equal((await work())?.state,"queued");
-  save("business-explainer:v1:TEST",{fingerprint:"explainer"},at(-190));
-  sql.prepare("UPDATE pipeline_due SET due_at=? WHERE task='explainer'").run(at(1800));
-  assert.equal((await work())?.state,"queued");
-  sql.prepare("UPDATE pipeline_due SET held_at=? WHERE task='explainer'").run(at(-1));
+  const schedule = (task: string) => sql.prepare("INSERT INTO pipeline_due VALUES (?,?,?,NULL,?)")
+    .run("TEST", task, at(600), at(-500));
+  schedule("business-guide");
+  assert.equal((await work())?.state, "queued");
+  sql.prepare("UPDATE pipeline_due SET held_at=?").run(at(-1));
   assert.equal(await work(),undefined);
 });

@@ -96,7 +96,7 @@ export type ValuationInput = {
   /** Why a stored target set was not used (too old, no fiscal-year end). */
   managementNotes: string[];
   trailingQuarters: TrailingQuarter[];
-  /** Cross-agent business guide directory (segment P&L, sensitivities, outlook); absent in isolated historical snapshots. */
+  /** Published company research and outlook; absent in isolated historical snapshots. */
   businessGuide?: BusinessMapDirectory | null;
   /** Active and provisional cross-filing analytical memory items for the issuer. */
   memoryItems?: ValuationMemoryItem[];

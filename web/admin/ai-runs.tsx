@@ -3,7 +3,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Refresh as LoaderCircle, Refresh as RefreshCw } from "reicon-react";
 import type { AiCompanyDetail, AiRun, AiRunKind, AiRunStarted, AiRunStatus, AiVersionDetail } from "@/src/api/admin/types/ai-runs-admin";
-import type { BusinessExplainer } from "@/src/agents/company/business/explainer-contract";
 import type { ValuationPublication } from "@/src/agents/company/valuation/contract";
 import { adminApi, AdminApiError } from "./admin-api";
 import { fmtDateTime, fmtDurationSeconds, getSessionStorage, isAdminUnauthorized, usePolling } from "./admin-utils";
@@ -14,12 +13,12 @@ const ValuationReportStage = lazy(() => import("./valuation-stage").then(m => ({
 
 /** The BusinessView outputs this admin shows. */
 type ViewKind = AiRunKind;
-const KINDS: Array<[ViewKind, string]> = [["explainer", "业务解读"], ["valuation", "估值评估"]];
+const KINDS: Array<[ViewKind, string]> = [["valuation", "估值评估"]];
 const STATUS: Record<AiRunStatus, string> = { queued: "排队中", running: "运行中", waiting: "等待中", succeeded: "已完成", empty: "无可发布内容", superseded: "已跳过", cancelled: "已停止", failed: "失败" };
 const ACTIVE = new Set<AiRunStatus>(["queued", "running", "waiting"]);
 const badge = (status: AiRunStatus) => status === "failed" ? "failed" : status === "succeeded" ? "reviewed" : ACTIVE.has(status) ? "processing" : "";
 const STAGES: Array<[RegExp, (m: RegExpExecArray) => string]> = [
-  [/^(explainer|valuation)-time$/, () => "记录开始时间"],
+  [/^valuation-time$/, () => "记录开始时间"],
   [/^valuation-input$/, () => "读取财务事实与材料目录"],
   [/^valuation-quote$/, () => "冻结参考收盘价与折现率基线"],
   [/^valuation-prior$/, () => "按历史先验试算"],
@@ -28,14 +27,6 @@ const STAGES: Array<[RegExp, (m: RegExpExecArray) => string]> = [
   [/^valuation-redteam$/, () => "反证检查"],
   [/^valuation-compose-t(\d+)/, m => `成稿 · 第 ${m[1]} 轮`],
   [/^valuation-publish$/, () => "发布"],
-  [/^explainer-input$/, () => "读取业务列表"],
-  [/^explainer-evidence-filing$/, () => "读取财报原文"],
-  [/^explainer-evidence-(\d+)$/, m => `检索资料 · 第 ${Number(m[1]) + 1} 组`],
-  [/^explainer-plan-(\d+)$/, m => `规划补充检索 · 第 ${Number(m[1]) + 1} 组`],
-  [/^explainer-follow-up-(\d+)$/, m => `补充检索 · 第 ${Number(m[1]) + 1} 组`],
-  [/^explainer-write-(\d+)$/, m => `撰写业务解读 · 第 ${Number(m[1]) + 1} 组`],
-  [/^explainer-review-(\d+)$/, m => `审校 · 第 ${Number(m[1]) + 1} 组`],
-  [/^explainer-publish$/, () => "发布"],
 ];
 function stageLabel(stage: string | null | undefined) {
   if (!stage) return "待开始";
@@ -103,7 +94,7 @@ function KindDetail({ detail, onChanged, onError }: { detail: AiCompanyDetail; o
   return <div className="ai-pad">
     <header className="ai-head">
       <div><h2 className="text-base font-semibold">{label}</h2>
-        <p>{detail.state.current ? `当前版本 ${date(detail.state.current.id)} · ${summaryText(detail.kind, detail.state.current.summary)}` : "未发布"}{" · "}{detail.state.automatic ? "自动开启" : "手动"}</p></div>
+        <p>{detail.state.current ? `当前版本 ${date(detail.state.current.id)} · ${summaryText(detail.state.current.summary)}` : "未发布"}{" · "}{detail.state.automatic ? "自动开启" : "手动"}</p></div>
       <div className="ai-trigger">
         {!confirming ? <button className="ra-primary" disabled={!!detail.state.blocked || !!running || busy} onClick={() => setConfirming(true)} title={detail.state.blocked ?? undefined}><RefreshCw size={18} strokeWidth={1.5} />{running ? "运行中" : "重新生成"}</button>
           : <span className="ai-confirm"><button className="ra-primary" disabled={busy} onClick={() => void start()}>{busy && <LoaderCircle size={18} strokeWidth={1.5} className="ra-spin" />}确认生成</button><button className="fm-button" disabled={busy} onClick={() => setConfirming(false)}>取消</button></span>}
@@ -124,22 +115,17 @@ function KindDetail({ detail, onChanged, onError }: { detail: AiCompanyDetail; o
   </div>;
 }
 
-function summaryText(kind: AiRunKind, s: { items: number; sources: number; periodEnd: string | null }) {
-  const itemUnit = kind === "valuation" ? "项维度" : "项业务";
-  const sourceUnit = kind === "valuation" ? "条证据" : "个来源";
-  return `${s.items} ${itemUnit} · ${s.sources} ${sourceUnit}${s.periodEnd ? ` · 报告期 ${s.periodEnd}` : ""}`;
+function summaryText(s: { items: number; sources: number; periodEnd: string | null }) {
+  return `${s.items} 项维度 · ${s.sources} 条证据${s.periodEnd ? ` · 报告期 ${s.periodEnd}` : ""}`;
 }
 
 function RunItem({ run }: { run: AiRun }) {
-  const result = run.result as { businesses?: number; nodes?: number; withheld?: Array<{ id: string; reasons: string[] }> } | null;
+  const result = run.result as { withheld?: Array<{ id: string; reasons: string[] }> } | null;
   return <li><details>
     <summary><span className="ra-badge" data-status={badge(run.status)}>{STATUS[run.status]}</span><strong>{ACTIVE.has(run.status) ? stageLabel(run.stage) : date(run.startedAt)}</strong>
       <small>{run.trigger === "manual" ? "手动" : "自动"}{ACTIVE.has(run.status) ? ` · 开始 ${date(run.startedAt)}` : ""} · 用时 {elapsed(run)}</small></summary>
     {run.error && <p className="ra-error">{run.error}</p>}
-    {result && <p className="ai-result">{[
-      result.businesses !== undefined && `${result.businesses} 项业务`, result.nodes !== undefined && `${result.nodes} 个节点`,
-      result.withheld?.length ? `${result.withheld.length} 条未通过核对` : null,
-    ].filter(Boolean).join(" · ")}</p>}
+    {!!result?.withheld?.length && <p className="ai-result">{result.withheld.length} 条未通过核对</p>}
     {!!result?.withheld?.length && <ul className="ai-withheld">{result.withheld.map(w => <li key={w.id}><code>{w.id}</code>{w.reasons.join("；")}</li>)}</ul>}
     {run.log.length > 0 && <ol className="ai-steps">{run.log.map((s, i) => <li key={i} data-current={ACTIVE.has(run.status) && i === run.log.length - 1 || undefined}><time>{date(s.at)}</time>{stageLabel(s.stage)}{s.attempt ? ` · 第 ${s.attempt} 次尝试` : ""}</li>)}</ol>}
     <small className="ai-id">{run.runId}</small>
@@ -158,10 +144,10 @@ function Versions({ detail, onError }: { detail: AiCompanyDetail; onError: (erro
     return () => c.abort();
   }, [detail.ticker, detail.kind, id]); // eslint-disable-line react-hooks/exhaustive-deps
   return <section className="ai-versions">
-    <div className="ai-versions-head"><h3>生成结果</h3>{detail.versions.length > 0 && <div className="flex min-w-0 items-center gap-2"><span className="shrink-0 text-sm text-muted-foreground">版本</span><Select value={id} onValueChange={setId}><SelectTrigger aria-label="生成结果版本" className="w-80 max-w-full"><SelectValue /></SelectTrigger><SelectContent>{detail.versions.map((v, i) => <SelectItem key={v.id} value={v.id}>{v.current ? "当前 · " : `v${detail.versions.length - i} · `}{date(v.id)} · {summaryText(detail.kind, v.summary)}</SelectItem>)}</SelectContent></Select></div>}</div>
+    <div className="ai-versions-head"><h3>生成结果</h3>{detail.versions.length > 0 && <div className="flex min-w-0 items-center gap-2"><span className="shrink-0 text-sm text-muted-foreground">版本</span><Select value={id} onValueChange={setId}><SelectTrigger aria-label="生成结果版本" className="w-80 max-w-full"><SelectValue /></SelectTrigger><SelectContent>{detail.versions.map((v, i) => <SelectItem key={v.id} value={v.id}>{v.current ? "当前 · " : `v${detail.versions.length - i} · `}{date(v.id)} · {summaryText(v.summary)}</SelectItem>)}</SelectContent></Select></div>}</div>
     {!detail.versions.length ? <p className="ai-muted">无已发布结果</p> : error ? <p className="ra-error">{error}</p> : !version || version.version.id !== id ? <p className="ai-muted"><LoaderCircle size={18} strokeWidth={1.5} className="ra-spin" /> 加载中</p>
       : <>{!version.version.current && <p className="ai-hint">历史版本</p>}
-        {detail.kind === "explainer" ? <ExplainerView explainer={version.publication as BusinessExplainer} /> : <ValuationView report={version.publication as ValuationPublication} />}
+        {<ValuationView report={version.publication as ValuationPublication} />}
         <details className="ai-raw"><summary>原始 JSON</summary><pre>{JSON.stringify(version.publication, null, 2)}</pre></details></>}
   </section>;
 }
@@ -173,12 +159,4 @@ function ValuationView({ report }: { report: ValuationPublication }) {
       <ValuationReportStage report={report} compact />
     </Suspense>
   );
-}
-function ExplainerView({ explainer }: { explainer: BusinessExplainer }) {
-  return <div className="ai-cards"><p className="ai-muted">模型 {explainer.model} · {explainer.sources.length} 个来源</p>{explainer.businesses.map(b => <article key={b.nodeId} className="ai-card">
-    <header><strong>{b.name}</strong><small>{b.nodeId}</small></header>
-    {b.summary ? <p>{b.summary.text}</p> : <p className="ai-muted">概述未通过审校</p>}
-    {b.products.length > 0 && <small>产品：{b.products.join("、")}</small>}
-    {b.sections.map(s => <div key={s.id} className="ai-section"><h4>{s.title}</h4><ul>{s.items.map((item, i) => <li key={i}>{item.label && <strong>{item.label}：</strong>}{item.claim.text}</li>)}</ul></div>)}
-  </article>)}</div>;
 }

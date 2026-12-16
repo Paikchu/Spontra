@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { readBusinessExplainerResponse } from "../../company/business/reader.ts";
+import { readBusinessMapDirectory } from "../../company/business/reader.ts";
 import { D1SecRepository, getPublicFilingPage, readEventsResponse } from "../../company/earnings/index.ts";
 import { readValuationResponse } from "../../company/valuation/reader.ts";
 import {
@@ -396,7 +396,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
 
     wrap(
       "read_company_research",
-      "Read Spontra's published fundamental research from D1 for a company ticker: valuation fair value range & verdict, latest SEC filing analyses (10-K/10-Q/8-K), business explainer, and recent corporate events.",
+      "Read Spontra's published fundamental research from D1 for a company ticker: valuation fair value range & verdict, latest SEC filing analyses (10-K/10-Q/8-K), published business guide, and recent corporate events.",
       readCompanyArgs,
       async (rawArgs) => {
         const args = readCompanyArgs.parse(rawArgs);
@@ -412,7 +412,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
           sections.has("filings")
             ? getPublicFilingPage(repo, ticker, null, "6", { showReports: true, includeReportBody: false }).catch(() => null)
             : null,
-          sections.has("business") ? readBusinessExplainerResponse(db, ticker).catch(() => null) : null,
+          sections.has("business") ? readBusinessMapDirectory(db, ticker).catch(() => null) : null,
           sections.has("events") ? readEventsResponse(db, ticker).catch(() => null) : null,
         ]);
 
@@ -463,17 +463,19 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
                 hasReport: f.analysisStatus === "complete" || Boolean(f.summary?.report),
               }))
             : [],
-          business: business?.explainer
-            ? {
-                companyName: business.explainer.companyName,
-                generatedAt: business.explainer.generatedAt,
-                businesses: business.explainer.businesses.slice(0, 8).map((b) => ({
-                  name: b.name,
-                  summary: b.summary?.text ?? null,
-                  products: b.products.slice(0, 6),
-                })),
-              }
-            : null,
+          business: business ? {
+            periodEnd: business.periodEnd,
+            currency: business.currency,
+            overview: business.overview,
+            outlook: business.companyOutlook?.verdict ?? null,
+            outlookDrivers: business.companyOutlook?.keyDrivers ?? [],
+            risks: business.companyOutlook?.keyRisks ?? [],
+            watchItems: business.companyOutlook?.watchItems ?? [],
+            businesses: business.businesses.slice(0, 8).map(b => ({
+              name: b.title, summary: b.summary, revenue: b.revenue, operatingIncome: b.operatingIncome ?? null,
+              outlook: b.outlookHeadline ?? null,
+            })),
+          } : null,
           events: events?.events
             ? {
                 checkedAt: events.events.checkedAt ?? null,
