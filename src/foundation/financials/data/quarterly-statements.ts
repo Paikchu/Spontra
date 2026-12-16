@@ -1,4 +1,4 @@
-import type { PublicCapitalStructure, CashFlowStatement, CapitalSource } from "../capital-structure-contract.ts";
+import type { PublicCapitalStructure, CashFlowStatement, CashFlowSection, CapitalSource } from "../capital-structure-contract.ts";
 import type { DisclosureArchiveEnv } from "./disclosure-audit.ts";
 import { getFinancialStatements, readStoredAudits } from "./disclosure-audit.ts";
 import { extractCashFlow, quarterCashFlow } from "../runtime/capital-structure.ts";
@@ -17,6 +17,43 @@ export function reportedCashColumns(statements: FinancialStatements, source: Cap
   const ytd = /^(?:10-K|20-F|40-F)(?:\/A)?$/i.test(source.form)
     ? column(12) : column(9) ?? column(6) ?? direct;
   return { direct, ytd };
+}
+
+/** A filing can replace a standard XBRL tag with an issuer extension while
+ * printing exactly the same statement. Align one such row only when the
+ * whole layout matches. Keep the original concepts and filings intact. */
+function alignExtension<G extends string>(current: CashFlowSection<G>, prior: CashFlowSection<G>): CashFlowSection<G> {
+  const a = current.lines, b = prior.lines;
+  if (!a || !b || a.length !== b.length || a.length < 2) return current;
+  const label = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+  if (a.some((line, i) => line.group !== b[i]!.group || label(line.label) !== label(b[i]!.label))) return current;
+  const changed = a.filter((line,i) => line.id !== b[i]!.id);
+  if (changed.length !== 1) return current;
+  const next = changed[0]!, previous = b[a.indexOf(next)]!;
+  if (!label(next.label) || a.filter(line => label(line.label) === label(next.label)).length !== 1 ||
+      a.some(line => line.id === previous.id) || b.some(line => line.id === next.id)) return current;
+  if (!/^us-gaap:/.test(previous.concept) || !/^[\w.-]+:/.test(next.concept) || /^us-gaap:/.test(next.concept)) return current;
+  return { ...current, lines: a.map(line => line === next ? { ...line, id: previous.id } : line) };
+}
+
+export function currentQuarterCash(current: CashFlowStatement, prior: CashFlowStatement | null) {
+  const result = quarterCashFlow(current, prior);
+  if (!prior || !result || result.basis !== "derived") return result;
+  function recover<G extends string>(derived: CashFlowSection<G>, a: CashFlowSection<G>, b: CashFlowSection<G>) {
+    if (derived.lines) return derived;
+    const aligned = alignExtension(a, b);
+    if (aligned === a || !aligned.lines || !b.lines) return derived;
+    const sums = (s: CashFlowSection<G>) => s.lines!.reduce((sum, line) => sum + Number(line.value), 0);
+    if (sums(a) !== Number(a.total) || sums(b) !== Number(b.total)) return derived;
+    const lines = aligned.lines.map((line,i) => ({ ...line, value: String(Number(line.value) - Number(b.lines![i]!.value)) }));
+    const section = { ...derived, lines };
+    return sums(section) === Number(derived.total) ? section : derived;
+  }
+  return { ...result,
+    operating: recover(result.operating, current.operating, prior.operating),
+    investing: recover(result.investing, current.investing, prior.investing),
+    financing: recover(result.financing, current.financing, prior.financing),
+  };
 }
 
 export async function quarterlyCapital(
@@ -60,7 +97,7 @@ export async function quarterlyCapital(
     if (!current && !fresh?.direct) return q;
     const prior = current && cumulative.find(c => c.currency === current.currency && c.periodStart === current.periodStart &&
       c.periodEnd < current.periodEnd && Date.parse(current.periodEnd)-Date.parse(c.periodEnd) <= 110 * 86400000);
-    const cashFlow = fresh?.direct ?? (current && quarterCashFlow(current, prior ?? null));
+    const cashFlow = fresh?.direct ?? (current && currentQuarterCash(current, prior ?? null));
     if (!cashFlow || cashFlow.periodEnd !== q.periodEnd || (q.balanceSheet && cashFlow.currency !== q.balanceSheet.currency)) return q;
     return { ...q, cashFlow, yearToDate: current ?? q.yearToDate };
   }) };

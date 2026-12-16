@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { reportedCashColumns, quarterlyCapital } from "./quarterly-statements.ts";
+import { currentQuarterCash, reportedCashColumns, quarterlyCapital } from "./quarterly-statements.ts";
 import { quarterCashFlow } from "../runtime/capital-structure.ts";
 import type { FinancialStatements } from "../runtime/financial-statements.ts";
 import type { CapitalSource, PublicCapitalStructure } from "../capital-structure-contract.ts";
@@ -48,4 +48,27 @@ test("derives Q4 only from comparable periods with both source references", () =
 test("rejects a different ticker even when no repair is needed", async () => {
   const capital = { ticker: "OTHER", quarters: [] } as unknown as PublicCapitalStructure;
   assert.equal(await quarterlyCapital({} as never, "TEST", capital), null);
+});
+
+test("same printed layout with one extension tag recovers the quarter, never a changed or unbalanced section", () => {
+  const prior = reportedCashColumns(statement([["2026-01-01",112]]), source, end).ytd!;
+  const year = reportedCashColumns(statement([["2026-01-01",166]],"2026-12-31"), { ...source, accession: "annual", form: "10-K" }, "2026-12-31").ytd!;
+  const spend = { id:"Equipment", concept:"us-gaap:Equipment", group:"capex" as const, label:"Purchases of equipment", value:"-90" };
+  const deal = { id:"Acquisitions", concept:"us-gaap:Acquisitions", group:"acquisitions" as const, label:"Acquisitions net of cash", value:"-2" };
+  const custom = { ...deal, id:"AcquisitionsAndOther", concept:"issuer:AcquisitionsAndOther", value:"-4" };
+  prior.investing = { total:"-92", lines:[spend, deal] };
+  year.investing = { total:"-134", lines:[{ ...spend, value:"-130" }, custom] };
+  const section = () => currentQuarterCash(year,prior)!.investing;
+  assert.equal(section().total, "-42");
+  assert.deepEqual(section().lines?.map(x => [x.id,x.value]), [["Equipment","-40"],["Acquisitions","-2"]]);
+  assert.equal(section().lines?.[1]?.concept, custom.concept);
+  assert.equal(year.investing.lines![1]!.id, custom.id);
+  assert.equal(quarterCashFlow(year,prior)!.investing.lines, null);
+  for (const variation of [{ label:"Asset purchases" }, { group:"other" as const }, { value:"-3" }, { concept:"us-gaap:Different" }]) {
+    year.investing.lines![1] = { ...custom, ...variation };
+    assert.equal(section().lines, null);
+  }
+  year.investing.lines = [{ ...spend, value:"-130", label:deal.label },custom];
+  prior.investing.lines = [{ ...spend, label:deal.label },deal];
+  assert.equal(section().lines, null);
 });
