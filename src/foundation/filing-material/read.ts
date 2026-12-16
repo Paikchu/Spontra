@@ -1,3 +1,4 @@
+import { getMaterialMarkdown } from "./markdown.ts";
 import type { MaterialFiling, MaterialIndexedBlock, MaterialPage, MaterialSnapshot, MaterialTable } from "./contract.ts";
 import { factText, periodText } from "./filing-facts.ts";
 import { csvFromTable } from "./runtime.ts";
@@ -32,7 +33,7 @@ const position = (cursor: string | undefined) => {
 async function markdownBytes(env: MaterialReadEnv, snapshot: MaterialSnapshot, offset: number, length: number): Promise<Uint8Array> {
   if (!length) return new Uint8Array();
   const read=async()=>{
-    const object = await env.SEC_FILINGS.get(snapshot.markdown.key, { range: { offset, length } });
+    const object = await getMaterialMarkdown(env, snapshot, { offset, length });
     if (!object) throw new Error(`MATERIAL_MARKDOWN_MISSING:${snapshot.ref.accession}:${snapshot.ref.version}`);
     const bytes = new Uint8Array(await object.arrayBuffer());
     if (bytes.length !== length) throw new Error(`MATERIAL_RANGE_INCOMPLETE:${offset}:${length}`);
@@ -164,7 +165,8 @@ export async function sourceText(env: MaterialReadEnv, snapshot: MaterialSnapsho
   const part = /^(.+)#(\d+)-(\d+)$/.exec(id);
   const block = snapshot.blocks.find(item => item.id === (part?.[1] ?? id));
   if (block) {
-    const bytes = block.storage === "inline" ? encoder.encode(block.text) : null;
+    const body = block.text ?? (block.kind === "table" ? null : block.readingText);
+    const bytes = body == null ? null : encoder.encode(body);
     const total = bytes?.length ?? block.range?.length ?? 0;
     const start = part ? position(part[2]) : 0, end = part ? position(part[3]) : total;
     if (end <= start || end > total) throw new Error(`Invalid source range ${id}`);

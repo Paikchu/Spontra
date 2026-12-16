@@ -6,6 +6,8 @@ import { SUBSCRIPTIONS, TASKS, type EventType, type TaskName, type TaskScope } f
 import { revisionStatements } from "./revisions.ts";
 import { noteAdminMessageStatements } from "../foundation/admin-messages.ts";
 import type { Feature } from "../foundation/policy/features-contract.ts";
+import { manualTranslationRequest, hasManualTranslationReceipt } from "./translation/scheduling.ts";
+import { manualFilingFromEvent } from "./manual-filing.ts";
 import { beforePause, scheduledAnalysisPauses } from "./scheduled-analysis.ts";
 
 /** The companies a task covers, for a version change that re-runs it everywhere. */
@@ -27,9 +29,10 @@ export async function scopeTickers(env: AnalysisEnv, scope: TaskScope): Promise<
  * `parked`: publication processing, or a new task version's re-run, held until scheduled analysis is on again.
  */
 type Target = { task: TaskName; ticker: string; causeId: string; heldSince?: string; parked?: boolean };
-type DueRow = { ticker: string; task: string; due_at: string; first_requested_at: string };
+type DueRow = { ticker: string; task: string; due_at: string; first_requested_at: string; cause_id: string | null };
 
 async function targets(event: EventMessage, scopes: (scope: TaskScope) => Promise<string[]>): Promise<Target[]> {
+  if (event.detail?.mode === "accession-only") return [];
   if (event.type === "task.version_changed") {
     if (!event.task) return [];
     return (await scopes(TASKS[event.task].scope)).map(ticker => ({ task: event.task!, ticker, causeId: event.id }));
@@ -40,7 +43,8 @@ async function targets(event: EventMessage, scopes: (scope: TaskScope) => Promis
     const scope = TASKS[subscription.task].scope;
     // A company task runs only for companies in its scope: the SEC report only where layer 2 is on.
     if (scope !== "global" && scope !== "publication" && !(await scopes(scope)).includes(event.ticker)) continue;
-    list.push({ task: subscription.task, ticker: scope === "global" ? "*" : event.ticker, causeId: event.id });
+    if (event.type === "translation.requested" && !manualTranslationRequest(event.causeId)) continue;
+    list.push({ task: subscription.task, ticker: scope === "global" ? "*" : event.ticker, causeId: event.type === "translation.requested" ? event.causeId! : event.id });
   }
   return list;
 }
@@ -66,6 +70,7 @@ export const delaySeconds = (dueAt: string, now: number) => Math.min(86_400, Mat
  */
 export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now = Date.now()): Promise<{ events: number; runs: number }> {
   const db = env.DB!;
+  const manualFilings = new Map(events.flatMap(event=>{const m=manualFilingFromEvent(event);return m?[[m.requestId,m] as const]:[];}));
   const wanted = new Map<string, Target>();
   const fanout = new Map<string, number>();
   const known = new Map<TaskScope, Promise<string[]>>();
@@ -76,7 +81,10 @@ export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now 
     fanout.set(event.id, list.length);
     for (const target of list) {
       const key = `${target.ticker}\u0000${target.task}`, before = wanted.get(key);
-      const pausedAt = pauses.at(target.ticker);
+      const requestId = target.task === "translate" ? manualTranslationRequest(target.causeId) : undefined;
+      if (requestId && !await hasManualTranslationReceipt(db, target.ticker, requestId)) continue;
+      if (!requestId && target.task === "translate" && manualTranslationRequest(before?.causeId)) continue;
+      const pausedAt = requestId ? null : pauses.at(target.ticker, target.task);
       const parked = pausedAt !== null && (TASKS[target.task].scope === "publication" || event.type === "task.version_changed");
       // A run something else in the batch asked for stays that run: it happens on the deployed code either way.
       if (parked && before && !before.parked) continue;
@@ -88,9 +96,18 @@ export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now 
   const messages: TaskMessage[] = [];
   if (wanted.size) {
     const keys = [...wanted.keys()];
-    const existing = new Map((await db.prepare("SELECT ticker, task, due_at, first_requested_at FROM pipeline_due WHERE ticker || char(0) || task IN (SELECT value FROM json_each(?))")
+    const existing = new Map((await db.prepare("SELECT ticker, task, due_at, first_requested_at, cause_id FROM pipeline_due WHERE ticker || char(0) || task IN (SELECT value FROM json_each(?))")
       .bind(JSON.stringify(keys)).all<DueRow>()).results.map(row => [`${row.ticker}\u0000${row.task}`, row]));
     for (const [key, target] of wanted) {
+      const prior = existing.get(key);
+      if (target.task === "translate" && manualTranslationRequest(prior?.cause_id)) {
+        if (!manualTranslationRequest(target.causeId)) continue;
+        if (prior?.cause_id === target.causeId) {
+          // The first send may have failed after D1 committed. Re-emit the same due job, never move its due date.
+          messages.push({ v: 1, kind: "task", id: crypto.randomUUID(), causeId: target.causeId, task: target.task, ticker: target.ticker, dueAt: prior.due_at });
+          continue;
+        }
+      }
       if (target.parked) {
         // Existing publication work is held too; generation requests retain their own scheduling window.
         const conflict = TASKS[target.task].scope === "publication"
@@ -100,7 +117,7 @@ export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now 
           .bind(target.ticker, target.task, at, at, target.causeId, at));
         continue;
       }
-      const paused = pauses.at(target.ticker);
+      const paused = pauses.at(target.ticker, target.task);
       const { dueAt, first } = nextDue(target.task, paused && !target.heldSince ? undefined : existing.get(key), now);
       statements.push(db.prepare(`INSERT INTO pipeline_due (ticker, task, due_at, first_requested_at, cause_id) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT (ticker, task) DO UPDATE SET due_at = excluded.due_at, first_requested_at = excluded.first_requested_at, cause_id = excluded.cause_id, held_at = NULL`)
@@ -124,9 +141,13 @@ export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now 
     statements.push(...noteAdminMessageStatements(db, event.ticker, feature, "succeeded", detail, at));
   }
   for (let i = 0; i < statements.length; i += 50) await db.batch(statements.slice(i, i + 50));
-  if (messages.length && !env.PIPELINE_TASKS) throw new Error("PIPELINE_TASKS binding is not configured");
+  if ((messages.length || manualFilings.size) && !env.PIPELINE_TASKS) throw new Error("PIPELINE_TASKS binding is not configured");
   for (let i = 0; i < messages.length; i += 100) {
     await env.PIPELINE_TASKS!.sendBatch(messages.slice(i, i + 100).map(body => ({ body, contentType: "json" as const, delaySeconds: delaySeconds(body.dueAt, now) })));
   }
-  return { events: events.length, runs: messages.length };
+  const manual = [...manualFilings.values()];
+  for (let i = 0; i < manual.length; i += 100) {
+    await env.PIPELINE_TASKS!.sendBatch(manual.slice(i,i+100).map(body=>({body,contentType:"json" as const})));
+  }
+  return { events: events.length, runs: messages.length+manual.length };
 }

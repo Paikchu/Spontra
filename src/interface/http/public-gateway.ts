@@ -116,6 +116,7 @@ async function readCachedRevisionState(
 
 function companyCacheKey(url: URL, liveConfig: string, liveRev?: string): Request {
   const key = new URL(url.href);
+  if (url.pathname.endsWith("/filings")) key.searchParams.set("feed-date", "disclosure-v2");
   key.searchParams.set("cfg", liveConfig);
   if (liveRev && !key.searchParams.has("rev")) key.searchParams.set("rev", liveRev);
   key.searchParams.sort();
@@ -503,7 +504,7 @@ export async function handlePublicGatewayRequest(
         return supplementary("events", "events-response.v1", () => getPublicEvents(env.DB!, ticker, locale, decodedLayers));
       }
       if (match[2] === "/filings") {
-        return supplementary("filings", "filing-digests-response.v1", () => getPublicFilingDigests(env.DB!, ticker, locale, decodedLayers));
+        return supplementary("filings", "filing-digests-response.v1", () => getPublicFilingDigests(env.DB!, ticker, locale, decodedLayers, env.SEC_FILINGS));
       }
       if (match[2].startsWith("/valuation")) {
         const result = await getPublicValuation(env, ticker, match[2], url.searchParams, locale, decodedLayers);

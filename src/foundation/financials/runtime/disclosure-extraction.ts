@@ -1,9 +1,11 @@
+import { SEC_INLINE_TRANSFORM_NAMESPACE } from "../../sec-archive/sec-sources.ts";
+
 /**
  * Loss-aware Inline XBRL inventory. This is a fact collector, not a taxonomy
  * validator, presentation-linkbase interpreter, or a claim that every number in
  * an SEC filing has been structured. Persist the source HTML alongside this data.
  */
-export const DISCLOSURE_EXTRACTION_VERSION = "sec-inline-xbrl.v2" as const;
+export const DISCLOSURE_EXTRACTION_VERSION = "sec-inline-xbrl.v3" as const;
 
 export interface DisclosureSource {
   ticker: string;
@@ -122,6 +124,7 @@ const IX_NAMESPACES = new Set(["http://www.xbrl.org/2013/inlineXBRL", "http://ww
 const XBRLI = "http://www.xbrl.org/2003/instance";
 const XBRLDI = "http://xbrl.org/2006/xbrldi";
 const XSI = "http://www.w3.org/2001/XMLSchema-instance";
+const SMALL_CARDINALS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
 const TRANSFORM_NAMESPACES = new Set([
   "http://www.xbrl.org/inlineXBRL/transformation/2010-04-20",
   "http://www.xbrl.org/inlineXBRL/transformation/2011-07-31",
@@ -157,20 +160,28 @@ export function decodeEntities(value: string): string {
 }
 
 /** Quote-aware markup tokenization, no browser DOM or external entities. */
-export function parseMarkup(html: string): { nodes: Element[]; root: Element; issues: DisclosureIssue[] } {
+export function parseMarkup(html: string, textOffsets?: WeakMap<Element, number[]>): { nodes: Element[]; root: Element; issues: DisclosureIssue[] } {
   const root: Element = { name: "", local: "", namespaceUri: null, attributes: {}, rawAttributes: {}, namespaces: {}, children: [], parent: null, start: 0, openingEnd: 0, end: html.length, closed: true };
   const stack = [root];
   const nodes: Element[] = [];
   const issues: DisclosureIssue[] = [];
+  const appendText = (parent: Element, start: number, end: number) => {
+    if (textOffsets) {
+      const positions = textOffsets.get(parent) ?? [];
+      positions.push(start);
+      textOffsets.set(parent, positions);
+    }
+    parent.children.push(html.slice(start, end));
+  };
   const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<![^>]*>|<\/?[A-Za-z_][\w:.-]*(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?\s*\/?\s*>/g;
   let previous = 0;
   let match: RegExpExecArray | null;
   while ((match = tokens.exec(html))) {
     const position = match.index!;
-    if (position > previous) stack.at(-1)!.children.push(html.slice(previous, position));
+    if (position > previous) appendText(stack.at(-1)!, previous, position);
     const token = match[0];
     previous = position + token.length;
-    if (token.startsWith("<![CDATA[")) { stack.at(-1)!.children.push(token.slice(9, -3)); continue; }
+    if (token.startsWith("<![CDATA[")) { appendText(stack.at(-1)!, position + 9, previous - 3); continue; }
     if (/^<[!?]/.test(token)) continue;
     const closing = token.startsWith("</");
     const name = token.match(/^<\/?([^\s/>]+)/)![1];
@@ -208,7 +219,7 @@ export function parseMarkup(html: string): { nodes: Element[]; root: Element; is
       endPattern.lastIndex = previous;
       const endMatch = endPattern.exec(html);
       const end = endMatch ? endMatch.index + endMatch[0].length : html.length;
-      node.children.push(html.slice(previous, endMatch?.index ?? html.length));
+      appendText(node, previous, endMatch?.index ?? html.length);
       node.end = end;
       node.closed = !!endMatch;
       tokens.lastIndex = end;
@@ -216,7 +227,7 @@ export function parseMarkup(html: string): { nodes: Element[]; root: Element; is
     }
     if (!node.closed) stack.push(node);
   }
-  if (previous < html.length) stack.at(-1)!.children.push(html.slice(previous));
+  if (previous < html.length) appendText(stack.at(-1)!, previous, html.length);
   for (const node of stack.slice(1)) node.end = html.length;
   if (/<!(?:DOCTYPE|ENTITY)\b/i.test(html)) issues.push(issue("external_entities_not_resolved", "DTD and entity declarations are not evaluated."));
   return { nodes, root, issues };
@@ -233,14 +244,22 @@ export function descendants(node: Element): Element[] {
   }
   return result;
 }
+export const hiddenInDocument = (node: Element) => /^(?:script|style|head|noscript)$/.test(node.local)
+  || isInline(node) && /^(?:header|hidden)$/.test(node.local)
+  || /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(node.attributes.style ?? "")
+  || Object.hasOwn(node.attributes, "hidden");
+
+export const isSuperscript = (node: Element) =>
+  node.local === "sup" || /vertical-align\s*:\s*super\b/i.test(node.attributes.style ?? "");
+
 export function nodeText(node: Element, options: { blocks?: boolean; documentTextMode?: boolean } = {}): string {
   const pending: (Element | string)[] = [node];
   const output: string[] = [];
   while (pending.length) {
     const child = pending.pop()!;
     if (typeof child === "string") { output.push(decodeEntities(child)); continue; }
-    if (["script", "style"].includes(child.local) || isInline(child) && (child.local === "exclude" && !options.documentTextMode || options.documentTextMode && child.local === "header")) continue;
-    if (options.blocks && BLOCK_TAGS.has(child.local)) { output.push(" "); pending.push(" "); }
+    if (options.documentTextMode ? hiddenInDocument(child) : ["script", "style"].includes(child.local) || isInline(child) && child.local === "exclude") continue;
+    if (options.blocks && (BLOCK_TAGS.has(child.local) || isSuperscript(child))) { output.push(" "); pending.push(" "); }
     for (let i = child.children.length - 1; i >= 0; i--) pending.push(child.children[i]);
   }
   return output.join("");
@@ -311,6 +330,14 @@ function scaleDecimal(value: string, scale: number, sign: string | null): string
 function transformedValue(value: string, format: DisclosureQName | null, numeric: boolean, issues: DisclosureIssue[]): string | null {
   if (!format) return numeric ? value.trim() : value;
   const name = localName(format.name).toLowerCase();
+  // EDGAR XBRL Guide §11.12. Only handle unambiguous single words here;
+  // preserve unsupported expressions rather than assigning a partial value.
+  if (numeric && name === "numwordsen" && format.namespaceUri?.replace(/^https:/, "http:") === SEC_INLINE_TRANSFORM_NAMESPACE) {
+    const word = value.trim().toLowerCase();
+    if (word === "no" || word === "none") return "0";
+    const number = SMALL_CARDINALS.indexOf(word);
+    if (number >= 0) return String(number);
+  }
   if (!TRANSFORM_NAMESPACES.has(format.namespaceUri ?? "")) {
     issues.push(issue("unsupported_transform", `Transformation ${format.name} (${format.namespaceUri ?? "unbound namespace"}) is retained as raw text.`));
     return null;
@@ -322,6 +349,10 @@ function transformedValue(value: string, format: DisclosureQName | null, numeric
   }
   const compact = value.trim();
   if (["num-dot-decimal", "numdotdecimal", "numcommadot", "num-dot-decimal-apos"].includes(name)) {
+    // Registry 5 permits optional integer separators including a terminal
+    // comma inside the tagged span. Keep the printed value on the fact.
+    if (name === "num-dot-decimal" && format.namespaceUri === "http://www.xbrl.org/inlineXBRL/transformation/2022-02-16"
+      && /^\d{1,3}(?:,\d{3})+,$/.test(compact)) return compact.replace(/,/g, "");
     const valid = name.endsWith("-apos") ? /^(?:\d+|\d{1,3}(?:[,\s'’]\d{3})+)(?:\.\d*)?$|^\.\d+$/ : /^(?:\d+|\d{1,3}(?:[,\s]\d{3})+)(?:\.\d*)?$|^\.\d+$/;
     if (valid.test(compact)) return compact.replace(/[,\s'’]/g, "");
     issues.push(issue("invalid_numeric", `Invalid non-negative dot-decimal input for ${format.name}.`));

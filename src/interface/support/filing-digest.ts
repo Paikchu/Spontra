@@ -32,7 +32,7 @@ export function digestFiling(filing: PublicSecFiling, locale: Locale = "en"): Pu
     generatedAt: summary?.generatedAt ?? null,
     hasReport: !!summary?.report,
     edgarUrl: hideMultiSourceUrl ? "" : filing.edgarUrl,
-    ...(isEarnings ? { isEarningsReport: true } : {}),
+    ...(isEarnings ? { isEarningsReport: true, earningsDate: filing.filingDate } : {}),
     ...(reportTitle ? { reportTitle } : {}),
     ...(bundle ? { topicId: bundle.topicId, topicKind: bundle.topicKind, reportVersionNumber: bundle.version } : {}),
     ...(overallSignal ? { overallSignal } : {}),

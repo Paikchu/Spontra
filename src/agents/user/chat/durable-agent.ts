@@ -63,18 +63,6 @@ import {
   type UserToolStepSummary,
 } from "./contract.ts";
 import {
-  evaluateFinancialDomainGuard,
-  GUARD_BLOCKED_REFUSAL,
-  sanitizeUserChatAttachments,
-} from "./guard.ts";
-import {
-  adaptUserAgentSseEventForLegacyClient,
-  buildMacroSignalDedupKeys,
-  buildPersonalizedMacroSignalDelivery,
-  formatCompactMacroSystemContext,
-  selectPendingMacroSignalsForSync,
-} from "./macro-impact.ts";
-import {
   evaluateMacroGuardrails,
   evaluateRiskGuardrails,
   isMacroGuardrailKind,
@@ -724,9 +712,12 @@ export class UserAgent extends Agent<Env> {
   private async buildTurnContextPrefix(caller: UserAgentCallerContext): Promise<string> {
     const guardrails = this.listGuardrails().filter((g) => g.enabled);
     const nowDate = new Date().toISOString().slice(0, 10);
-    const macroSnap = this.analysisEnv.DB
-      ? await (await import("../../market/macro/index.ts")).readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null)
-      : null;
+    const [{ formatCompactMacroSystemContext }, macroSnap] = await Promise.all([
+      import("./macro-impact.ts"),
+      this.analysisEnv.DB
+        ? (await import("../../market/macro/index.ts")).readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null)
+        : Promise.resolve(null),
+    ]);
     const macroContextBlock = formatCompactMacroSystemContext(macroSnap?.summary, macroSnap?.valuationPack);
 
     const guardrailBlock = guardrails.length
@@ -1362,6 +1353,7 @@ ${macroContextBlock}${proactiveBlock}
       summary: macroSnap.summary,
       valuationPack: hydratedPack,
     });
+    const { selectPendingMacroSignalsForSync } = await import("./macro-impact.ts");
     const pending = selectPendingMacroSignalsForSync({
       signals: hydrated.signals,
       asOf: macroSnap.asOf,
@@ -1725,6 +1717,7 @@ ${breachSummary}
         hydrateMacroValuationPack,
         readLatestMacroSnapshotRecord,
       } = await import("../../market/macro/index.ts");
+      const { buildMacroSignalDedupKeys, buildPersonalizedMacroSignalDelivery } = await import("./macro-impact.ts");
       const dedup = buildMacroSignalDedupKeys(signal, event.asOf);
       let resolvedPack = event.valuationPack
         ? hydrateMacroValuationPack({ pack: event.valuationPack, asOf: event.asOf })
@@ -1985,6 +1978,10 @@ ${breachSummary}
   }
 
   private async handleSendMessageStream(request: Request): Promise<Response> {
+    const [{ adaptUserAgentSseEventForLegacyClient }, { sanitizeUserChatAttachments }] = await Promise.all([
+      import("./macro-impact.ts"),
+      import("./guard.ts"),
+    ]);
     let body: {
       caller?: UserAgentCallerContext;
       clientMessageId?: string;
@@ -2111,6 +2108,7 @@ ${breachSummary}
           operationId: clientMessageId,
           step: { toolName: "financial_guard", label: "正在核验金融领域上下文…", status: "running" },
         });
+        const { evaluateFinancialDomainGuard, GUARD_BLOCKED_REFUSAL } = await import("./guard.ts");
         const verdict = await evaluateFinancialDomainGuard({
           env: this.analysisEnv,
           text,

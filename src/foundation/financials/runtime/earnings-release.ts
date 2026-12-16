@@ -80,7 +80,7 @@ function period(text: string): Column | null {
 /** The newest quarter end explicitly dated by a release, within 120 days of filing. */
 export function releasePeriodEnd(html: string, filedAt: string): string | undefined {
   const filed = Date.parse(filedAt);
-  return clean(html).match(/\b(?:three\s+months|quarters?|fourth\s+quarter)\s+(?:and\s+fiscal\s+20\d{2},?\s+which\s+)?ended\s+(?:on\s+)?(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2},?\s+20\d{2}/gi)
+  return clean(html).match(/\b(?:three\s+months|quarters?|fourth\s+quarter)\s+(?:and\s+(?:fiscal\s+)?(?:year\s+|20\d{2},?\s+which\s+))?ended\s+(?:on\s+)?(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2},?\s+20\d{2}/gi)
     ?.map(text => { const [, name, day, year] = text.match(/(\w+)\s+(\d{1,2}),?\s+(20\d{2})$/)!; return new Date(Date.UTC(Number(year), MONTHS[name!.toLowerCase()]! - 1, Number(day))).toISOString().slice(0, 10); })
     .filter(end => Date.parse(end) <= filed && filed - Date.parse(end) <= 120 * 86400000).sort().at(-1);
 }
@@ -337,6 +337,10 @@ function build(statement: Table, tables: Table[], previous: BusinessFlowQuarter,
   });
   const num = (a: FlowAmount | undefined) => (a?.value == null ? null : Number(a.value));
   const rows = Object.fromEntries((Object.keys(FIGURE_LABELS) as Label[]).map(k => [k, find(statement, FIGURE_LABELS[k], end)])) as Record<Label, Bound | null>;
+  // Some statements show a direct cost line and a total that also includes
+  // acquired intangibles and restructuring. Only the total reconciles to gross profit.
+  const totalCost = find(statement, FIGURE_LABELS.cost.filter(label => label.startsWith("total ")), end);
+  if (totalCost && rows.revenue && rows.gross && rows.revenue.value - totalCost.value === rows.gross.value) rows.cost = totalCost;
   const figures: BusinessFlowQuarter["figures"] = {};
   const take = (key: FlowMetric, bound: Bound | null) => { if (bound && previous.figures[key]) figures[key] = amountOf(bound, previous.figures[key]!, key); };
   for (const key of ["revenue", "cost", "gross", "operating", "pretax", "net"] as const) take(key, rows[key]);

@@ -75,6 +75,7 @@ export const goingConcernSchema = z.object({
 export type GoingConcernAssessment = z.infer<typeof goingConcernSchema>;
 
 export type ValuationState = {
+  verificationGaps?: string[];
   publicResearch?: FrozenCompanyResearch;
   publicContextState?: ResearchContextState;
   publicEvidence?: ValuationPublicEvidence;

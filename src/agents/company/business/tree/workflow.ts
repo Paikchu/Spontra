@@ -141,7 +141,7 @@ export async function executeBusinessTreeWorkflow(params: BusinessTreeParams, st
     return outcome;
   };
   const judgeSteps: TraceStep[] = [];
-  const tree = await runBusinessTree({
+  const draft = await runBusinessTree({
     ticker: params.ticker, companyName: issuerNames(await companyName(requireDb(env), params.ticker) ?? params.ticker)[0]!, periodEnd: input.periodEnd, businesses: input.businesses,
     filings: input.filings, search: researchSearch(env, runId ? { runId, kind: "tree" } : undefined), modelVersion, fingerprint: params.fingerprint, now,
     // SEC filings are read from the filing library; the web search is left for vendor pages.
@@ -211,7 +211,9 @@ export async function executeBusinessTreeWorkflow(params: BusinessTreeParams, st
     stage: (name, callback) => step.do(`tree-${name}`, callback),
     run: trackedRun, ...(runId ? { runId } : {}),
   });
-  if (!readBusinessTree(tree, params.ticker, { research: true })) throw new Error("Business tree failed its public contract.");
+  const tree = readBusinessTree(draft, params.ticker, { research: true });
+  if (!tree) throw new Error("No publishable business branch survived source and structure validation.");
+
   await step.do("tree-publish", async () => {
     const db = requireDb(env);
     // The publication and its event commit together.

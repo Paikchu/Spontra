@@ -2,11 +2,14 @@ import { buildPeriodExtract, readPeriodExtract } from "../earnings/index.ts";
 import type { FindingRef } from "../../../lib/findings-contract.ts";
 import type { DiagnosticMetric, FactorDistribution, ManagementTargetSet, PeerSelectionBasis, PeriodType, PostmortemEntry, ValuationFact, ValuationPublication } from "./contract.ts";
 import type { BalanceSheet, RpoDisclosure } from "../../../foundation/financials/capital-structure-contract.ts";
+import { isReleaseQuarter } from "../../../foundation/financials/fundamentals/release.ts";
 import type { PeerCompany, PeersPublication } from "../business/peers-contract.ts";
 import type { BusinessMapDirectory } from "../business/publication/contract.ts";
 import { readBusinessMapDirectory } from "../business/reader.ts";
 import { readFindingFundamentals, resolveRef, type FindingData } from "../../../lib/findings-runtime.ts";
-import { readFilingLeaseFacts } from "./filing-lease-facts.ts";
+import { statementFallback } from "./statement-fallback.ts";
+import { readFilingFacts } from "./filing-facts.ts";
+import { prospectusTrailingFacts } from "./prospectus.ts";
 import { selectPeers } from "./runtime/peers.ts";
 import { coreEquityEarnings, distributionOf, type Lifecycle } from "./runtime/calculator.ts";
 import { buildPostmortem } from "./runtime/postmortem.ts";
@@ -77,6 +80,8 @@ export type ValuationInput = {
   transcripts: ValuationTranscript[];
   /** Why a figure the models need is missing, by fact id. */
   missing: string[];
+  /** Only unresolved prerequisites for valuing a provisional earnings release. */
+  releaseMissing?: string[];
   fingerprint: string;
   /** The newest RPO disclosure, for recognition windows and the assumed uniform timing reference. */
   rpo: RpoDisclosure | null;
@@ -111,7 +116,20 @@ const num = (value: string | number | null | undefined): number | null => { if (
  */
 export async function readValuationData(env: AnalysisEnv, ticker: string): Promise<{ data: FindingData; snapshot: SecHistorySnapshot | null } | null> {
   const db = requireDb(env);
-  const extract = await readPeriodExtract(db, ticker) ?? await buildPeriodExtract(env, ticker);
+  // A new filing may replace the release for the same quarter before the extract task runs.
+  // Never value the previous period or accession while its replacement is being prepared.
+  const cached = await readPeriodExtract(db, ticker);
+  const current = cached && await db.prepare(`SELECT json_extract(q.value, '$.periodEnd') AS periodEnd,
+      json_extract(q.value, '$.sources[0].id') AS accession
+    FROM financial_complete_current c JOIN financial_complete_versions v ON v.version_id = c.version_id,
+      json_each(v.payload_json, '$.quarters') q
+    WHERE c.cik = COALESCE((SELECT cik FROM financial_collection_jobs WHERE ticker = ? ORDER BY generation DESC LIMIT 1),
+      (SELECT cik FROM financial_complete_versions WHERE ticker = ? ORDER BY generation DESC LIMIT 1))
+    ORDER BY periodEnd DESC LIMIT 1`).bind(ticker, ticker).first<{ periodEnd: string; accession: string }>();
+  const newest = cached && [...cached.data.quarters].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd))[0];
+  const matches = current && newest && current.periodEnd === cached.periodEnd
+    && current.periodEnd === newest.periodEnd && current.accession === newest.sources[0]?.id;
+  const extract = matches ? cached : await buildPeriodExtract(env, ticker);
   if (!extract?.data.quarters.length) return null;
   const history = await new D1CacheStore(db).getCache<SecHistorySnapshot>(secFundamentalsKey(ticker)).then(r => r?.payload ?? null).catch(() => null);
   return { data: extract.data, snapshot: history };
@@ -171,9 +189,11 @@ function shareFacts(snapshot: SecHistorySnapshot | null, periodEnd: string): Val
 const sheetAt = (data: FindingData, periodEnd: string) => data.capital?.quarters.find(q => Math.abs(Date.parse(q.periodEnd) - Date.parse(periodEnd)) <= 20 * DAY)?.balanceSheet ?? null;
 
 /** Every fact the specs name that the stored data can resolve at the newest quarter, with what is missing. */
-function buildFacts(data: FindingData, snapshot: SecHistorySnapshot | null, periodEnd: string, currency: string, disclosedLeases: readonly ValuationFact[] = []): { facts: ValuationFact[]; missing: string[] } {
+export function buildFacts(data: FindingData, snapshot: SecHistorySnapshot | null, periodEnd: string, currency: string, supplements: readonly ValuationFact[] = []): Pick<ValuationInput, "facts" | "missing" | "releaseMissing"> {
   const facts: ValuationFact[] = [];
   const missing: string[] = [];
+  const quarter = data.quarters.find(q => q.periodEnd === periodEnd);
+  const provisional = quarter && isReleaseQuarter(quarter);
   for (const spec of FACT_SPECS) {
     const resolved = resolveRef(data, spec.ref, periodEnd, spec.span);
     if (!resolved) { if (spec.required) missing.push(spec.id); continue; }
@@ -187,7 +207,11 @@ function buildFacts(data: FindingData, snapshot: SecHistorySnapshot | null, peri
     const index = facts.findIndex(f => f.id === fact.id);
     if (index >= 0) facts[index] = fact; else facts.push(fact);
   }
-  for (const disclosed of disclosedLeases) {
+  for (const disclosed of supplements) {
+    if (disclosed.periodType === "ttm" && (!missing.includes(disclosed.id) || provisional)) continue;
+    if (disclosed.periodEnd !== periodEnd || disclosed.currency !== currency) continue;
+    const gap = missing.indexOf(disclosed.id);
+    if (gap !== -1) missing.splice(gap, 1);
     const index = facts.findIndex(f => f.id === disclosed.id);
     if (index >= 0) facts[index] = disclosed; else facts.push(disclosed);
   }
@@ -201,7 +225,21 @@ function buildFacts(data: FindingData, snapshot: SecHistorySnapshot | null, peri
   const bridgeFact = (id: string, label: string, amount: number, formula: string) => facts.push({ id, label, value: amount, unit: currency, currency, periodType: "instant", periodStart: null, periodEnd, basis: "derived", formula, sourceRefs: [...new Set(bridgeSources)], rationale: "Operating rent remains an expense; operating lease liabilities are excluded." });
   if (claims != null) bridgeFact("net_debt", NET_DEBT_LABEL[0], claims, NET_DEBT_FORMULA);
   if (financeLeases != null && value("debt") != null && value("equity") != null && value("cash") != null && value("finance_lease_debt_overlap") !== 1) bridgeFact("invested_capital", "Invested capital excluding operating leases", value("debt")! + financeLeases + value("equity")! - value("cash")! - (value("investments") ?? 0), "debt + finance_leases + equity − cash − investments");
-  const shares = shareFacts(snapshot, periodEnd);
+  // The tagged series may still end a quarter earlier. A release's quarterly average is a valid
+  // substitute for a missing quarterly average, never for an instant or a full-year share count.
+  const shares = shareFacts(snapshot, periodEnd).filter(f => !provisional || (f.periodEnd === periodEnd
+    && (f.periodType === "instant" || (f.periodType === "quarter" && f.periodStart === quarter.periodStart))));
+  const release = data.release;
+  if (provisional && release && release.periodEnd === periodEnd && release.periodStart === quarter.periodStart
+    && release.currency === currency && quarter.sources[0]?.id === release.accession
+    && !shares.some(s => s.id === "shares_diluted_weighted")) {
+    const diluted = release.facts.diluted_shares;
+    if (diluted && diluted.periodEnd === periodEnd && diluted.unit === "shares" && diluted.currency === currency && Number.isFinite(diluted.value) && diluted.value > 0) {
+      shares.push({ id: "shares_diluted_weighted", label: "Diluted weighted-average shares, newest quarter", value: diluted.value,
+        unit: "shares", currency: null, periodType: "quarter", periodStart: release.periodStart, periodEnd, basis: "reported",
+        formula: null, sourceRefs: [release.accession, release.url], rationale: "Quarterly weighted-average diluted shares from the earnings release." });
+    }
+  }
   facts.push(...shares);
   if (!shares.some(s => s.id === "shares_diluted_weighted")) missing.push("shares_diluted_weighted");
   // Derived ratios the models start from, each with its formula in fact ids.
@@ -211,6 +249,12 @@ function buildFacts(data: FindingData, snapshot: SecHistorySnapshot | null, peri
   derived("operating_margin_ttm", "Operating margin, trailing twelve months", revenue && operating != null ? operating / revenue : null, "operating_income_ttm / revenue_ttm");
   derived("effective_tax_rate_ttm", "Effective tax rate, trailing twelve months", pretax && pretax > 0 && tax != null ? Math.min(Math.max(tax / pretax, 0), 0.6) : null, "income_tax_ttm / pretax_income_ttm");
   derived("fcf_ttm", "Free cash flow (CFO − capex), trailing twelve months", by("cfo_ttm") != null && by("capex_ttm") != null ? by("cfo_ttm")! - Math.abs(by("capex_ttm")!) : null, "cfo_ttm − capex_ttm", currency);
+  if (provisional && (quarter.incomeModel === "standard" || quarter.incomeModel === "direct_operating")) {
+    const releaseMissing = FACT_SPECS.filter(spec => spec.required && !facts.some(f => f.id === spec.id && f.currency === currency
+      && f.periodEnd === periodEnd && Number.isFinite(f.value))).map(spec => spec.id);
+    if (!shares.some(s => s.id === "shares_diluted_weighted" || s.id === "shares_outstanding")) releaseMissing.push("shares_diluted_weighted");
+    if (releaseMissing.length) return { facts, missing, releaseMissing };
+  }
   return { facts, missing };
 }
 
@@ -391,15 +435,31 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
   const newest = [...data.quarters].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd))[0];
   if (!newest) return null;
   const currency = newest.currency;
-  const leases = await readFilingLeaseFacts({ DB: db, SEC_FILINGS: env.SEC_FILINGS }, { ticker, periodEnd: newest.periodEnd, currency, researchAsOf, preferredAccession: sheetAt(data, newest.periodEnd)?.source.accession });
-  const { facts, missing } = buildFacts(data, snapshot, newest.periodEnd, currency, leases.facts);
+  const archive = { DB: db, SEC_FILINGS: env.SEC_FILINGS };
+  const flowAccession = !isReleaseQuarter(newest) && !resolveRef(data, { metric:"revenue" }, newest.periodEnd, "fiscal_year")
+    ? newest.sources[0]?.id : undefined;
+  const leases = await readFilingFacts(archive, { ticker, periodEnd: newest.periodEnd, currency, researchAsOf,
+    preferredAccession: sheetAt(data, newest.periodEnd)?.source.accession ?? flowAccession, flowAccession });
+  const [states, cik] = await Promise.all([listFilingMaterials(env, ticker), knownCik(db, ticker).catch(() => null)]);
+  const readyMaterials = states.filter(s => s.status === "ready");
+  const sheet = sheetAt(data, newest.periodEnd);
+  const needLeases = !leases.unresolved.length && !leases.facts.length;
+  if (cik && (!sheet || needLeases)) {
+    const fallback = await statementFallback(env, readyMaterials, { ticker, periodEnd: newest.periodEnd, currency, researchAsOf, cik })
+      .catch(() => { console.warn("Unable to read supplementary filing balances", { ticker, period: newest.periodEnd }); return []; });
+    leases.facts.push(...fallback.filter(f => f.id === "debt" ? !sheet : needLeases));
+  }
+  const trailing = cik && leases.flows
+    ? await prospectusTrailingFacts(archive, leases.flows, { ticker, cik, currency, researchAsOf, quarters:data.quarters })
+      .catch(() => { console.warn("Unable to read comparative financial statements", { ticker, period: newest.periodEnd }); return []; })
+    : [];
+  const { facts, missing, releaseMissing } = buildFacts(data, snapshot, newest.periodEnd, currency, [...leases.facts, ...trailing]);
   missing.push(...leases.unresolved);
   const distributions = buildDistributions(snapshot, data);
   const diagnostics = buildDiagnostics(facts, snapshot, data, newest.periodEnd);
-  const [materials, calls, cik, peerPublication, inputs, calendar, filingReports, businessGuide, memoryItems, mergedEarnings, priorVersions] = await Promise.all([
-    listFilingMaterials(env, ticker).then(states => states.filter(state => state.status === "ready" && DOCUMENT_FORMS.includes(state.filing.form)).map(state => state.filing)),
+  const materials = readyMaterials.filter(s => DOCUMENT_FORMS.includes(s.filing.form)).map(s => s.filing);
+  const [calls, peerPublication, inputs, calendar, filingReports, businessGuide, memoryItems, mergedEarnings, priorVersions] = await Promise.all([
     readyTranscripts(db, ticker, new Date(Date.parse(newest.periodEnd) - 400 * DAY).toISOString().slice(0, 10)).catch(() => []),
-    knownCik(db, ticker).catch(() => null),
     readPeersResponse(db).then(r => r.peers).catch(() => null),
     readValuationCompanyInputs(db, ticker).catch(() => null),
     readFiscalFocus(db, ticker).then(map => map.issuers.get(ticker)?.fiscalYearEndMonth ?? null).catch(() => null),
@@ -416,7 +476,7 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
     getMergedEarningsContext(new D1SecRepository(db), ticker).catch(() => null),
     readPriorReadyPublications(db, ticker, researchAsOf).catch(() => [] as ValuationPublication[]),
   ]);
-  const peers = await buildPeerFundamentals(db, ticker, peerPublication, inputs?.peers ?? null, undefined, undefined, async (peer, periodEnd, sheet) => (await readFilingLeaseFacts({ DB: db, SEC_FILINGS: env.SEC_FILINGS }, { ticker: peer, periodEnd, currency, researchAsOf, preferredAccession: sheet?.source.accession })).facts).catch(() => ({ peers: [] as PeerFundamentals[], basis: "none" as const, notes: ["peer fundamentals could not be read"] }));
+  const peers = await buildPeerFundamentals(db, ticker, peerPublication, inputs?.peers ?? null, undefined, undefined, async (peer, periodEnd, sheet) => (await readFilingFacts({ DB: db, SEC_FILINGS: env.SEC_FILINGS }, { ticker: peer, periodEnd, currency, researchAsOf, preferredAccession: sheet?.source.accession })).facts).catch(() => ({ peers: [] as PeerFundamentals[], basis: "none" as const, notes: ["peer fundamentals could not be read"] }));
   const { set: management, notes: managementNotes } = managementTargetSet(ticker, inputs?.targets ?? null, calendar, researchAsOf);
   const rpo = data.capital?.quarters.find(q => Math.abs(Date.parse(q.periodEnd) - Date.parse(newest.periodEnd)) <= 20 * DAY)?.rpo ?? null;
   const documents = selectDocuments(materials, researchAsOf);
@@ -444,32 +504,31 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
   const macroPack = await readLatestMacroValuationPack(db).catch(() => null);
   const fingerprint = await sha256(JSON.stringify({
     version: VALUATION_INPUT_VERSION, ticker, periodEnd: newest.periodEnd, currency,
+    ...(releaseMissing ? { releaseMissing } : {}),
     facts: facts.map(f => [f.id, f.value, f.periodEnd]), quarters: data.quarters.map(q => q.periodEnd).sort(),
     documents: documents.map(d => d.documentId).sort(), transcripts: transcripts.map(t => [t.id, t.characters]).sort(),
     ...(filingReports.length ? { filingReports } : {}),
     management: management ? [management.asOf, management.targets.map(t => [t.metric, t.segment ?? "", t.fiscalYear, t.value])] : null,
-    // The layers below it: a new findings set, business breakdown, business guide, memory or filing analysis is new input.
+    // Only material actually read by the valuation can supersede it.
     below: await belowFingerprints(db, ticker, businessGuide, memoryItems),
     ...(macroPack?.materialAnchorHash ? { macroAnchorHash: macroPack.materialAnchorHash } : {}),
   }));
   return {
     ticker, cik, companyName: await companyName(db, ticker) ?? ticker, currency, financialPeriodEnd: newest.periodEnd, incomeModel: newest.incomeModel ?? "unknown",
-    facts, distributions, diagnostics, documents, filingReports, transcripts, missing, fingerprint,
+    facts, distributions, diagnostics, documents, filingReports, transcripts, missing, fingerprint, releaseMissing,
     rpo, lifecycle: lifecycleOf({ facts, diagnostics }), peers: peers.peers, peerBasis: peers.basis, peerNotes: peers.notes, management, managementNotes, trailingQuarters: buildTrailingQuarters(data, new Map([[newest.periodEnd, leases.facts]])),
     businessGuide, memoryItems, earningsStream, priorPublication, postmortem,
   };
 }
 
-/** What the layers below valuation last published for the company: business breakdown, filing analyses, business guide version, and active analytical memory hash. */
+/** What the layers below valuation last published for the company: filing analyses, business guide version, and active analytical memory hash. */
 async function belowFingerprints(
   db: D1Database,
   ticker: string,
   businessGuide: BusinessMapDirectory | null,
   memoryItems: readonly ValuationMemoryItem[],
-): Promise<[string | null, string | null, string | null, string | null]> {
-  const repository = new D1CacheStore(db);
-  const read = (key: string, field: "fingerprint" | "generatedAt") => repository.getCache<Record<string, unknown>>(key).then(r => typeof r?.payload?.[field] === "string" ? r.payload[field] as string : null).catch(() => null);
-  const [tree, topicsMap] = await Promise.all([read(`business-tree:v1:${ticker}`, "fingerprint"), readReportTopics(db, ticker).catch(() => new Map())]);
+): Promise<[string | null, string | null, string | null]> {
+  const topicsMap = await readReportTopics(db, ticker).catch(() => new Map());
   const topics = [...new Map([...topicsMap.values()].map(t => [t.topicId, t])).values()].sort((a, b) => a.topicId.localeCompare(b.topicId));
   const items = topics.length
     ? await sha256(JSON.stringify(topics.map(t => [t.topicId, t.version, t.updatedAt ?? "", t.sources.length])))
@@ -477,5 +536,5 @@ async function belowFingerprints(
   const memoryHash = memoryItems.length
     ? await sha256(JSON.stringify([...memoryItems].map(m => [m.topicKey, m.memoryType, m.statement, m.updatedAt]).sort((a, b) => a[0]!.localeCompare(b[0]!) || a[3]!.localeCompare(b[3]!) || a[2]!.localeCompare(b[2]!))))
     : null;
-  return [tree, items, businessGuide?.publicationVersion ?? null, memoryHash];
+  return [items, businessGuide?.publicationVersion ?? null, memoryHash];
 }

@@ -96,11 +96,12 @@ export function filingOpening(
       contract: "/workspace/CONTRACT.md",
       inDir: "/workspace/in/filing/",
       manifest: "/workspace/in/filing/manifest.json",
+      slices: "/workspace/in/filing/slices/",
       facts: "/workspace/in/filing/facts.jsonl",
       sources: "/workspace/in/filing/sources.json",
       outDir: "/workspace/out/",
     },
-    first: "Read /workspace/CONTRACT.md and the first 40 lines of /workspace/in/filing/manifest.json in parallel. Start with targeted codemode:spontra.facts calls, write and execute /workspace/out/calc.js via exec (importing parseCsv/round/pctChange from codemode:utils), author HTML blocks with data-origin=\"source|computed\", validate and inspect rendered screenshots via codemode:spontra (verify() and preview()), then end your turn concisely to submit.",
+    first: "Read /workspace/CONTRACT.md and the first 40 lines of /workspace/in/filing/manifest.json in parallel. Search the original slices, follow codemode:spontra.facts results to their source tables and use codemode:spontra.original for ambiguous cells. Follow the numeric contract in /workspace/CONTRACT.md for your calculations, blocks and charts, validate and inspect rendered screenshots via codemode:spontra (verify() and preview()), then end your turn concisely to submit.",
   });
 }
 
@@ -108,6 +109,7 @@ export type StartOptions = {
   requestedBy: "scheduled" | "manual";
   accession?: string;
   runId?: string;
+  accessionOnly?: boolean;
   operatorContext?: FilingOperatorContext;
 } & FilingMode;
 type SessionStarter = {
@@ -235,6 +237,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
       jobId,
       jobVersion,
       requestedBy: request.requestedBy,
+      accessionOnly: request.accessionOnly,
       material: material.ref,
       runtimeMode: "pi",
       ...(request.operatorContext ? { operatorContext: request.operatorContext } : {}),
@@ -253,7 +256,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
       continue;
     }
     const pending = (await repository.getCache<{ filing: SecFiling; options: StartOptions }>(requestKey(row.accession)))?.payload;
-    const material = await getFilingMaterial(env, ticker, row.accession);
+    const material = await getFilingMaterial(env, ticker, row.accession, options.accessionOnly);
     let filing = byAccession.get(row.accession) ?? pending?.filing;
     if (!filing && material) {
       const meta = material.filing;
@@ -263,7 +266,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
     }
     if (!filing) { await updateFiling(db, ticker, row.accession, { status: "waiting", reason: "not in the company's filing list yet", runId }, at); result.waiting.push(row.accession); continue; }
     if (material?.status !== "ready") {
-      if (!material) await requestFilingMaterial(env, filingMaterialMeta(filing));
+      if (!material && !options.accessionOnly) await requestFilingMaterial(env, filingMaterialMeta(filing));
       await updateFiling(db, ticker, row.accession, { status: "waiting", reason: material?.status === "blocked" ? material.issues.join("; ") : "waiting for complete filing material", runId }, at);
       result.waiting.push(row.accession); continue;
     }

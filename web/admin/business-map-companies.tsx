@@ -39,7 +39,6 @@ import { CompanyUsage } from './company-usage';
 import { CompanyReports } from './company-reports';
 import './business-map-companies.css';
 
-const logos = import.meta.glob<string>('./logos/*.png',{eager:true,import:'default'});
 const stages: Record<string,string> = {identify:'识别公司',waiting_issuer:'等待同公司任务',collect:'采集及核验最新财报',history:'补充季度历史',audit:'检查披露完整性',complete:'任务结束'};
 /** The financial map's preparation in order (financial-maintenance-runner.ts); waiting for the issuer comes before all of it. */
 const TASK_PHASES = ['identify','collect','history','audit'] as const;
@@ -184,14 +183,21 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
   async function switchScheduledAnalysis(symbol:string|null,on:boolean) {
     const key=`scheduled-analysis:${symbol??'*'}`;
     if(!data||pending.current.has(key)||pending.current.has('scheduled-analysis:*')||symbol===null&&[...pending.current].some(k=>k.startsWith('scheduled-analysis:')))return;
-    const before=data;
-    const affected=new Map(before.companies.filter(c=>symbol?c.ticker===symbol:c.scheduledAnalysis===before.scheduledAnalysis).map(c=>[c.ticker,c.scheduledAnalysis]));
     pending.current.add(key);switched.current++;setError('');
-    // A company without a switch of its own follows the project's; the next read says which those are.
-    setData(d=>d&&(symbol?{...d,companies:d.companies.map(c=>c.ticker!==symbol?c:{...c,scheduledAnalysis:on})}:{...d,scheduledAnalysis:on,companies:d.companies.map(c=>c.scheduledAnalysis===d.scheduledAnalysis?{...c,scheduledAnalysis:on}:c)}));
-    try {await adminApi('business-map/scheduled-analysis',{method:'POST',body:JSON.stringify(symbol?{on,ticker:symbol}:{on})});}
-    catch(err){
-      setData(d=>d&&{...d,...(!symbol?{scheduledAnalysis:before.scheduledAnalysis}:{}),companies:d.companies.map(c=>affected.has(c.ticker)?{...c,scheduledAnalysis:affected.get(c.ticker)!}:c)});
+    try {
+      let resumeToken: string | undefined;
+      if (on) {
+        const preview = await adminApi<{ token:string; held:Array<{ticker:string;task:string;heldAt:string}> }>(
+          `business-map/scheduled-analysis/preview${symbol ? `?ticker=${encodeURIComponent(symbol)}` : ''}`);
+        const tasks = preview.held.map(task=>`${task.ticker} · ${task.task} · ${new Date(task.heldAt).toLocaleString()}`);
+        const resume = tasks.length ? `将恢复以下 ${tasks.length} 项已暂停任务：\n${tasks.join('\n')}\n\n` : '目前没有已暂停的旧任务。\n\n';
+        if (!window.confirm(`${resume}开启后，后续扫描也可能为暂停期间发现的文件排队。确认开启${symbol ?? '全局'}自动分析？`)) return;
+        resumeToken = preview.token;
+      }
+      await adminApi('business-map/scheduled-analysis',{method:'POST',body:JSON.stringify({on,...(symbol?{ticker:symbol}:{}),resumeToken})});
+      const next = await adminApi<BusinessMapCompanies>('business-map/companies');
+      setData(next);
+    } catch(err){
       if(isAdminUnauthorized(err))callbacks.current.onUnauthorized();else setError((err as Error).message);
     }
     finally {pending.current.delete(key);setRefresh(n=>n+1);}
@@ -228,10 +234,10 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
   return <section className={companyTicker?'bm-admin':'bm-admin dir'} aria-label="公司">
     {!companyTicker&&<>
       <AdminPageHeader title="数据与生成" className="dir-header">
-        <div className="dir-summary">{directory&&directory.pages>1&&items.some(x=>x.jobs.length>0)&&<small>本页</small>}{(['failed','queued','run'] as const).map(tone=>{
+        <div className="dir-summary">{directory&&directory.pages>1&&items.some(x=>x.jobs.length>0)&&<small>本页</small>}{(['failed','attention','queued','run'] as const).map(tone=>{
           const n=items.flatMap(item=>item.jobs).filter(j=>j.tone===tone).length;
-          const Icon=tone==='failed'?CircleAlert:tone==='queued'?Clock3:LoaderCircle;
-          return (n||filter===tone)?<button key={tone} data-tone={tone} aria-pressed={filter===tone} title={directory&&directory.pages>1?'仅统计和筛选本页任务':'筛选任务'} onClick={()=>{setFilter(filter===tone?'':tone);select(null)}}><Icon size={15}/>{tone==='failed'?'失败':tone==='queued'?'排队中':'运行中'} {n}{filter===tone&&<X size={13}/>}</button>:null;
+          const Icon=JOB_ICON[tone];
+          return (n||filter===tone)?<button key={tone} data-tone={tone} aria-pressed={filter===tone} title={directory&&directory.pages>1?'仅统计和筛选本页任务':'筛选任务'} onClick={()=>{setFilter(filter===tone?'':tone);select(null)}}><Icon size={15}/>{JOB_LABEL[tone]} {n}{filter===tone&&<X size={13}/>}</button>:null;
         })}</div>
         <div className="dir-global" title={globalPausedLabel}><button className="ra-icon-button" onClick={()=>setRefresh(n=>n+1)} disabled={!!busy} aria-label="刷新"><RefreshCw size={17}/></button>
         <GlobalControls data={data} pausedCount={globalPaused} onFeature={(f,on)=>void switchFeature(null,f,on)} onScheduled={on=>void switchScheduledAnalysis(null,on)}/></div>
@@ -279,28 +285,34 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     </div>}
     {!companyTicker&&!!visible.length&&<div className="dir-layout" data-split={!!current}>
       <div className="dir-list" aria-describedby="bm-switch-guide">
-        <div className="dir-grid dir-head"><span>公司</span><span>任务动态</span>{LAYERS.map(l=><span className="dir-cell" key={l} title={LAYER_HINT[l]}>{LAYER_LABEL[l]}</span>)}<span className="dir-cell">定时分析</span></div>
+        <div className="dir-grid dir-head"><span>公司</span>{LAYERS.map(l=><span className="dir-cell" key={l} title={LAYER_HINT[l]}>{LAYER_LABEL[l]}</span>)}<span className="dir-cell">定时分析</span></div>
         {visible.map(({row,company,layers,jobs})=>{
           const t=row.ticker;
           const name=company?.name||row.name;
-          const logo=logos['./logos/'+t+'.png'];
           const preparing=!!company?.task&&active.has(company.task.status);
           const prepare=<Button variant="outline" size="sm" disabled={!!busy||preparing} onClick={()=>void mutate(t)}>{preparing?'准备中':'重新准备财务数据'}</Button>;
           const open=<Button variant="ghost" size="sm" onClick={()=>onOpenCompany?.(t)}>查看公司详情</Button>;
           const schedule=company&&layers.map?<Switch checked={company.scheduledAnalysis} disabled={!!busy} aria-label={t+' 定时分析'} onCheckedChange={on=>void switchScheduledAnalysis(t,on)}/>:null;
           const control=(l:Layer,compact=false)=><LayerSwitchControl compact={compact} ticker={t} layer={l} layers={layers} company={company} disabled={!!busy} onMap={on=>void mutate(t,on)} onFeature={(f,on)=>void switchFeature(t,f,on)}/>;
-          const tasks=jobs.map(({layer,label,tone})=>{
+          const tasks=current?.row===row?jobs.map(({layer,label,tone,detail})=>{
             const retry=tone==='failed'&&layer!=='map'&&!layers[layer]&&layers.map&&company?.features[layer].failure;
-            const Icon=tone==='failed'?CircleAlert:tone==='queued'?Clock3:LoaderCircle;
-            return <div className="dir-job" key={layer} data-tone={tone} title={retry?retry.detail??undefined:undefined}><Icon size={14}/><span>{LAYER_LABEL[layer]}</span>{label}{retry&&(!current||current.row===row)&&<button disabled={!!busy} onClick={()=>{if(window.confirm('重新开启 '+t+' 的'+LAYER_LABEL[layer]+' 并重试？'))void switchFeature(t,layer,true)}}><RotateCw size={13}/>{current?'重新开启并重试':'重试'}</button>}</div>
-          });
-          const identity=<>{logo?<img src={logo} alt=""/>:<CompanyLogo symbol={t}/>}<b>{t}</b><small title={name}>{name}{!!row.classes.length&&' · '+row.classes.join(', ')}</small></>;
+            const Icon=JOB_ICON[tone];
+            return <div className="dir-job" key={layer} data-tone={tone} title={retry?retry.detail??undefined:undefined}><Icon size={14}/><span>{LAYER_LABEL[layer]}</span>{label}{detail&&<small className="dir-job-detail">{detail}</small>}{retry&&(!current||current.row===row)&&<button disabled={!!busy} onClick={()=>{if(window.confirm('重新开启 '+t+' 的'+LAYER_LABEL[layer]+' 并重试？'))void switchFeature(t,layer,true)}}><RotateCw size={13}/>{current?'重新开启并重试':'重试'}</button>}</div>
+          }):null;
+          const identity=<><CompanyLogo symbol={t}/><b>{t}</b><small title={name}>{name}{!!row.classes.length&&' · '+row.classes.join(', ')}</small></>;
           const pick=()=>select(t);
           return <div key={t} className="dir-entry">
             <div className="dir-grid dir-row" data-active={current?.row===row}>
               <button className="dir-name" onClick={pick}>{identity}</button>
-              <div className="dir-tasks">{tasks}</div>
-              {!current&&<>{LAYERS.map(l=><div key={l} className="dir-cell">{control(l,true)}</div>)}<div className="dir-cell">{schedule}</div>
+              <div className="dir-compact-states" role="group" aria-label={t+' 任务状态'}>
+                {LAYERS.map(layer=><LayerStatusIcon key={layer} ticker={t} layer={layer} tag={jobs.find(job=>job.layer===layer)} failure={layer==='map'?undefined:company?.features[layer].failure?.detail}/>)}
+              </div>
+              {!current&&<>{LAYERS.map(layer=><div key={layer} className="dir-cell dir-feature-cell" data-layer={layer}>
+                <span className="dir-status-slot">
+                  <LayerStatusIcon ticker={t} layer={layer} tag={jobs.find(job=>job.layer===layer)} failure={layer==='map'?undefined:company?.features[layer].failure?.detail}/>
+                </span>
+                {control(layer,true)}
+              </div>)}<div className="dir-cell">{schedule}</div>
               <Popover><PopoverTrigger asChild><button className="dir-more" aria-label={t+' 更多操作'}><Ellipsis size={18}/></button></PopoverTrigger><PopoverContent align="end" className="flex w-auto flex-col gap-2">{open}{company&&layers.map&&prepare}</PopoverContent></Popover></>}
               <button className="dir-next" onClick={pick} aria-label={'设置 '+t}><ChevronRight size={16}/></button>
             </div>
@@ -317,7 +329,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
             </aside>}
           </div>;
         })}
-        <div className="dir-foot">{filter?'本页 '+visible.length: '共 '+directory?.total.toLocaleString()} 家公司{!current&&<span>点击标记修改设置　✓ 已开启　− 已关闭</span>}</div>
+        <div className="dir-foot">{filter?'本页 '+visible.length: '共 '+directory?.total.toLocaleString()} 家公司{!current&&<span>✓ 已开启　− 已关闭　点击公司查看数据状态</span>}</div>
       </div>
     </div>}
     {!companyTicker&&filter&&!visible.length&&<Button variant="ghost" onClick={()=>setFilter('')}>本页暂无匹配任务，清除筛选</Button>}
@@ -356,13 +368,39 @@ function GlobalControls({data,pausedCount,onFeature,onScheduled}:{data:BusinessM
   </PopoverContent></Popover>;
 }
 
-function layerTag(layer:Layer,company?:BusinessMapCompany):{tone:'failed'|'run'|'queued';label:string}|null {
-  const feat=layer!=='map'?company?.features[layer]:undefined;
-  const status=company?.layerStatuses?.[layer];
-  if(feat?.failure||status?.code==='failed')return {tone:'failed',label:'失败'};
-  if(status?.code==='running'||feat?.run==='running')return {tone:'run',label:'运行中'};
-  if(status?.code==='queued'||feat?.run==='queued')return {tone:'queued',label:'排队中'};
+const JOB_LABEL = {failed:'失败', attention:'需关注', queued:'排队中', run:'运行中'} as const;
+type JobTone = keyof typeof JOB_LABEL;
+const JOB_ICON = {failed:CircleAlert, attention:AlertTriangle, queued:Clock3, run:LoaderCircle} as const;
+const retryDate = new Intl.DateTimeFormat("zh-CN", {month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit", hourCycle:"h23", timeZone:"Asia/Shanghai"});
+
+function layerTag(layer: Layer, company?: BusinessMapCompany): {tone: JobTone; label: string; detail?: string} | null {
+  const feat = layer !== "map" ? company?.features[layer] : undefined;
+  const status = company?.layerStatuses?.[layer];
+  if (feat?.failure || status?.code === "failed") return { tone:"failed", label:"失败", detail: status?.detail };
+  const retries = feat?.retries?.map(r => `${r.reason}已失败 ${r.attempts} 次。预计 ${retryDate.format(new Date(r.at))}（北京时间）重试。`).join("\n");
+  if (status?.code === "running" || feat?.run === "running") return { tone:"run", label:"运行中", detail:retries };
+  if (status?.code === "retrying") {
+    const when = status.retryAt && Number.isFinite(Date.parse(status.retryAt))
+      ? "预计 " + retryDate.format(new Date(status.retryAt)) + "（北京时间）重试。" : "";
+    return { tone:"queued", label:status.label, detail:retries || [status.detail,when].filter(Boolean).join(" ") };
+  }
+  if (status?.code === "queued" || feat?.run === "queued") return { tone:"queued", label:"排队中" };
+  if (status && ["partial","outdated","pending"].includes(status.code)) {
+    return { tone:"attention", label:status.label, detail:status.detail };
+  }
   return null;
+}
+
+function LayerStatusIcon({ticker,layer,tag,failure}:{ticker:string;layer:Layer;tag?:NonNullable<ReturnType<typeof layerTag>>;failure?:string|null}) {
+  if (!tag) return null;
+  const label=`${ticker} ${LAYER_LABEL[layer]}：${tag.label}`;
+  const Icon=JOB_ICON[tag.tone];
+  return <Tooltip>
+    <TooltipTrigger asChild><span className="dir-state-icon" tabIndex={0} role="img" aria-label={label} data-tone={tag.tone}>
+      <Icon size={15} aria-hidden="true"/>
+    </span></TooltipTrigger>
+    <TooltipContent>{label}{tag.detail&&<div className="dir-status-detail">{tag.detail}</div>}{tag.tone==='failed'&&failure?`：${failure}`:null}</TooltipContent>
+  </Tooltip>;
 }
 
 function LayerSwitchControl({compact,id,ticker,layer,layers,company,disabled,onMap,onFeature}:{compact?:boolean;id?:string;ticker:string;layer:Layer;layers:Record<Layer,boolean>;company?:BusinessMapCompany;disabled:boolean;onMap:(on:boolean)=>void;onFeature:(feature:Feature,on:boolean)=>void}) {
@@ -372,12 +410,13 @@ function LayerSwitchControl({compact,id,ticker,layer,layers,company,disabled,onM
   const feat=layer!=='map'?company?.features[layer]:undefined;
   const status=company?.layerStatuses?.[layer];
   const failed=!!feat?.failure||status?.code==='failed';
+  const observed = layerTag(layer,company);
   const tip=blocked
     ? `请先开启${LAYER_LABEL[below!]}`
     : feat?.failure
       ? `失败${feat.failure.detail?`：${feat.failure.detail}`:''}（重新开启即可重试）`
       : status
-        ? `${LAYER_LABEL[layer]}：${status.label}`
+        ? [LAYER_LABEL[layer] + " · " + status.label, observed?.detail].filter(Boolean).join("  ")
         : `${LAYER_LABEL[layer]}：${checked?'已开启':'未开启'}`;
   return <Tooltip>
     <TooltipTrigger asChild>

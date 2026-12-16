@@ -145,6 +145,8 @@ export const ANALYSIS_FILING_PAGE_MAX_LIMIT = 50;
  * Spontra Analysis's formatting rules.
  */
 export type PublicFilingDigest = {
+  /** Calendar date of the results announcement, independent of later report editions. */
+  earningsDate?: string;
   accessionNumber: string;
   form: string;
   filingDate: string;

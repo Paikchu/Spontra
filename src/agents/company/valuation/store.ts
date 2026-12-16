@@ -37,11 +37,11 @@ export class ValuationStore {
   }
 
   /** Records where the newest run stands; read beside the report so the page can say "updating" or "last attempt failed". */
-  async noteAttempt(ticker: string, attempt: ValuationAttempt, now: string, expectedGeneration?: number): Promise<void> {
+  async noteAttempt(ticker: string, attempt: ValuationAttempt, now: string, expectedGeneration?: number, completedFingerprint?: string): Promise<void> {
     if (expectedGeneration !== undefined) {
       await this.db.batch([
-        this.db.prepare(`UPDATE valuation_current SET latest_attempt_json = ?, updated_at = ?
-          WHERE ticker = ? AND request_generation = ?`).bind(JSON.stringify(attempt), now, ticker, expectedGeneration),
+        this.db.prepare(`UPDATE valuation_current SET latest_attempt_json = ?, updated_at = ?, last_fingerprint = COALESCE(?, last_fingerprint)
+          WHERE ticker = ? AND request_generation = ?`).bind(JSON.stringify(attempt), now, completedFingerprint ?? null, ticker, expectedGeneration),
         this.db.prepare(`INSERT INTO publication_revisions (ticker, resource, revision)
           SELECT ?, 'valuation', ?
           WHERE EXISTS (SELECT 1 FROM valuation_current WHERE ticker = ? AND request_generation = ?)

@@ -34,7 +34,7 @@ async function getRawFilingsPage(
   database: D1Database,
   rawTicker: string,
   locale: Locale | null,
-  options: { cursor?: string | null; limit?: string | null; layers?: Record<Layer, boolean>; includeReportBody?: boolean; includeNames?: boolean } = {},
+  options: { cursor?: string | null; limit?: string | null; layers?: Record<Layer, boolean>; includeReportBody?: boolean; includeNames?: boolean; archive?: ArtifactStoreEnv["SEC_FILINGS"] } = {},
 ): Promise<InterfaceResult<PublicFilingPage & { ticker: string; checkedAt?: string | null; total?: number | null }> | null> {
   const ticker = requireTicker(rawTicker);
   const layers = options.layers ?? await resolveCompanyLayers(database, ticker);
@@ -47,7 +47,7 @@ async function getRawFilingsPage(
       rawTicker,
       options.cursor ?? null,
       options.limit ?? null,
-      { showReports, includeReportBody: options.includeReportBody ?? true },
+      { showReports, includeReportBody: options.includeReportBody ?? true, archive: options.archive ? {DB:database,SEC_FILINGS:options.archive} : undefined },
     ),
     readIssuerCalendar(database, ticker, { includeNames: options.includeNames }),
   ]);
@@ -68,11 +68,13 @@ export async function getPublicFilingDigests(
   ticker: string,
   locale: Locale | null,
   resolvedLayers?: Record<Layer, boolean>,
+  archive?: ArtifactStoreEnv["SEC_FILINGS"],
 ): Promise<PublicFilingDigestPage | null> {
   try {
     const raw = await getRawFilingsPage(database, ticker, locale, {
       limit: "50",
       layers: resolvedLayers,
+      archive,
       includeReportBody: false,
       includeNames: false,
     });

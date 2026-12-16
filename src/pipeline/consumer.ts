@@ -1,5 +1,5 @@
 import type { AnalysisEnv } from "../operations.ts";
-import { DEAD_QUEUE_NAME, EVENTS_QUEUE_NAME, readEventMessage, readTaskMessage, TASKS_QUEUE_NAME, type EventMessage } from "./messages.ts";
+import { DEAD_QUEUE_NAME, EVENTS_QUEUE_NAME, readEventMessage, readManualFilingMessage, readTaskMessage, TASKS_QUEUE_NAME, type EventMessage } from "./messages.ts";
 import { flushOutbox } from "./outbox.ts";
 import { routeEvents } from "./router.ts";
 import { runTaskMessage } from "./tasks.ts";
@@ -33,7 +33,7 @@ export async function handlePipelineQueue(batch: MessageBatch<unknown>, env: Ana
       console.log(JSON.stringify({ event: "pipeline-route", ...result }));
       try {
         const { dispatchPipelineEventsToUserAgents } = await import("../agents/user/chat/index.ts");
-        const fanout = await dispatchPipelineEventsToUserAgents(env, events);
+        const fanout = await dispatchPipelineEventsToUserAgents(env, events.filter(event=>event.detail?.mode!=="accession-only"));
         if (fanout.dispatched > 0) {
           console.log(JSON.stringify({ event: "user-agent-research-fanout", ...fanout }));
         }
@@ -49,6 +49,20 @@ export async function handlePipelineQueue(batch: MessageBatch<unknown>, env: Ana
   }
   if (batch.queue === TASKS_QUEUE_NAME) {
     for (const item of batch.messages) {
+      const manual = readManualFilingMessage(item.body);
+      if (manual) {
+        const { runManualFiling, failManualFiling } = await import("./manual-filing.ts");
+        try {
+          if (await runManualFiling(env, manual) === "done") { item.ack(); continue; }
+          if (item.attempts >= 6) { await failManualFiling(env, manual, "MANUAL_WAIT_EXPIRED"); item.ack(); }
+          else item.retry({ delaySeconds: backoff(item.attempts) });
+        } catch (error) {
+          console.error(JSON.stringify({ event: "manual-filing", ticker: manual.ticker, accession: manual.accession, error: errorText(error) }));
+          if (item.attempts >= 6) { await failManualFiling(env, manual, "MANUAL_EXECUTION_FAILED"); item.ack(); }
+          else item.retry({ delaySeconds: backoff(item.attempts) });
+        }
+        continue;
+      }
       const message = readTaskMessage(item.body);
       if (!message) { console.error(JSON.stringify({ event: "pipeline-task", dropped: item.id })); item.ack(); continue; }
       try {

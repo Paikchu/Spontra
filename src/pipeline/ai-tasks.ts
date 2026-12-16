@@ -42,28 +42,30 @@ const storedFingerprint = (env: AnalysisEnv, key: string) => async () =>
 
 
 /**
- * The layers' tasks, lowest first. A layer writes once the layers below have
- * settled for the company, so a company switched on through several layers generates each layer once rather than
- * once per lower publication.
+ * Wait for related publications to settle before generating a new analysis. Company Facts may lag a filing by days.
+ * Its refresh runs independently and fundamentals.updated schedules a new extract and valuation when figures change.
  */
 const LAYER_TASKS = {
-  map: ["collect", "archive", "history", "map-derive", "fundamentals", "events", "presentation", "extract"],
+  map: ["collect", "archive", "history", "map-derive", "events", "presentation", "extract"],
   filings: ["business-classification", "business-tags", "filing-analysis", "memory"],
+  valuation: ["collect", "map-derive", "extract", "filing-analysis"],
 } as const;
 /** A run waiting in a lower layer longer than this is stuck, not settling, and no longer holds the layers above. */
 const SETTLING_MS = 6 * 60 * MINUTE;
 /** The lower-layer runs still waiting their turn for the company; an empty list means the layers below have settled. */
-async function unsettledBelow(env: AnalysisEnv, ticker: string, layers: ReadonlyArray<keyof typeof LAYER_TASKS>, now: Date, extra: readonly string[] = []): Promise<string[]> {
-  const tasks = [...layers.flatMap(l => LAYER_TASKS[l]), ...extra];
-  const rows = await env.DB!.prepare("SELECT task FROM pipeline_due WHERE ticker = ? AND task IN (SELECT value FROM json_each(?)) AND due_at > ? AND first_requested_at > ?")
+async function unsettledBelow(env: AnalysisEnv, ticker: string, layers: ReadonlyArray<keyof typeof LAYER_TASKS>, now: Date): Promise<string[]> {
+  const tasks = layers.flatMap(l => LAYER_TASKS[l]);
+  const rows = await env.DB!.prepare("SELECT task FROM pipeline_due WHERE ticker = ? AND task IN (SELECT value FROM json_each(?)) AND held_at IS NULL AND due_at > ? AND first_requested_at > ?")
     .bind(ticker, JSON.stringify(tasks), now.toISOString(), new Date(now.getTime() - SETTLING_MS).toISOString()).all<{ task: string }>().catch(() => ({ results: [] as Array<{ task: string }> }));
   return rows.results.map(r => r.task);
 }
 const settling = (waiting: string[]): TaskOutcome => ({ status: "later", afterMs: 10 * MINUTE, detail: { waiting: "lower layers", tasks: waiting } });
 
-/** Lower-layer and supporting tasks that must settle before valuation runs for a company. */
+/** Only wait for the financial base and its source report. The explainer,
+ * business tree and optional guide may be retrying for a day. Their absence
+ * must not keep a verified valuation input in the queue. */
 export function unsettledValuationBelow(env: AnalysisEnv, ticker: string, now: Date): Promise<string[]> {
-  return unsettledBelow(env, ticker, ["map", "filings"], now, ["tree", "explainer", "business-guide"]);
+  return unsettledBelow(env, ticker, ["valuation"], now);
 }
 
 export const AI_TASKS = {
@@ -101,7 +103,6 @@ export const AI_TASKS = {
     version: VALUATION_VERSION,
     async run(env, ticker, context): Promise<TaskOutcome> {
       if (env.VALUATION_ENABLED === "false") return { status: "done", detail: { skipped: "valuation disabled" } };
-      // Valuation reads every layer below it: it writes once they have all settled.
       const below = await unsettledValuationBelow(env, ticker, context.now);
       if (below.length) return settling(below);
       const store = new ValuationStore(env.DB!);

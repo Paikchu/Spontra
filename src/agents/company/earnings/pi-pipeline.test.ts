@@ -6,6 +6,8 @@ import type { FilingSpec } from "./filing-spec.ts";
 import {
   buildFilingWorkspaceFiles,
   previewFilingDeliverables,
+  recordFilingPreview,
+  verifyFilingAtFinish,
   verifyFilingDeliverables,
   type FilingVerifyContext,
 } from "./pi-pipeline.ts";
@@ -593,4 +595,279 @@ test("do not compare growth on different bases or accept a ratio with missing op
   const rec={id:"ratio",label:"Profit margin",unit:"percent",codeSnippet:"round(profit / revenue * 100, 2)",inputs:[{ref:"f_rev"}],value:25};
   assert.match(computationProvenanceIssues(rec,ctx.sourceProvenance).join(" "),/distinct original reference/);
   assert.deepEqual(computationProvenanceIssues({...rec,inputs:[{ref:"f_opinc"},{ref:"f_rev"}]},ctx.sourceProvenance),[]);
+});
+
+test("Pi mounts current and comparison source slices without fetching Markdown, and resolves each original by ref", async () => {
+  const { filingPiLoader } = await import("./pi-pipeline.ts");
+  const { materialSnapshotKey } = await import("../../../foundation/filing-material/store.ts");
+  const { sha256 } = await import("../../../lib/sha256.ts");
+  const current = sampleSnapshot();
+  const prior = sampleSnapshot();
+  prior.ref.accession = prior.filing.accession = "0000001-26-000000";
+  prior.ref.version = "older";
+  prior.blocks[0]!.id = "b_previous";
+  prior.facts = [{ ...prior.facts[0]!, passageId: "b_previous", factId: "f_previous", tagged: false }];
+  const spec = sampleSpec();
+  spec.shadow = true;
+  spec.isolatedEvaluation = true;
+  spec.targetVersion = null;
+  spec.incomingSources = [{ sourceId: "prior", form: "10-Q", filingDate: "2026-07-01", material: prior.ref, disclosureKind: "periodic-report" }];
+  const fixture = new Map<string, string>();
+  for (const snapshot of [current, prior]) {
+    const source = snapshot.documents[0]!;
+    const passage = snapshot.blocks[0]!;
+    const raw = snapshot === current ? "This quarter." : "Previous quarter.";
+    source.rawKey = "raw/" + snapshot.ref.accession;
+    source.sha256 = await sha256(raw);
+    source.bytes = raw.length;
+    passage.text = raw;
+    passage.locator.end = raw.length;
+    snapshot.blocks.push({
+      ...passage, id: "tech-" + snapshot.ref.accession, kind: "code", storage: "markdown", text: null,
+      range: { anchorOffset: 0, offset: 1, chars: 100_000, length: 100_000, sha256: "not-loaded" },
+    });
+    fixture.set(materialSnapshotKey(snapshot.ref), JSON.stringify(snapshot));
+    fixture.set(source.rawKey, raw);
+  }
+  const reads: string[] = [];
+  const env = {
+    SEC_FILINGS: {
+      get: async (key: string) => {
+        reads.push(key);
+        const body = fixture.get(key);
+        if (!body) throw new Error("Unexpected file " + key);
+        return { text: async () => body, arrayBuffer: async () => new TextEncoder().encode(body).buffer };
+      },
+    },
+  } as unknown as Parameters<typeof filingPiLoader>[1];
+  const loader = await filingPiLoader(spec, env);
+  assert.deepEqual(reads, [materialSnapshotKey(current.ref), materialSnapshotKey(prior.ref)]);
+  const files = new Map(loader.workspaceFiles.map(file => [file.path, file.content]));
+  assert.equal([...files.keys()].some(key => key.includes("/sections/")), false);
+  const host = loader.hostModules!(createInMemoryWorkspace() as unknown as Parameters<NonNullable<typeof loader.hostModules>>[0]).spontra!;
+  const facts = await host.facts!([{ query: "revenue", tagged: false }], {} as never) as {
+    items: Array<{ ref: string; slice: string; tagged: boolean; shown: string }>;
+  };
+  assert.deepEqual(facts.items.map(f => f.ref), ["f_previous"]);
+  assert.equal(facts.items[0]!.tagged, false);
+  assert.equal(facts.items[0]!.shown, "$1,200M");
+  assert.ok(facts.items[0]!.slice.startsWith("/workspace/in/prior/" + prior.ref.accession + "/slices/"));
+  assert.match(String(files.get(facts.items[0]!.slice)), /\[source: b_previous\]\s*Previous quarter\./);
+  const raw = await host.original!([{ ref: "b_previous", accession: prior.ref.accession }], {} as never) as { text: string };
+  assert.equal(raw.text, "Previous quarter.");
+  assert.equal(reads.at(-1), prior.documents[0]!.rawKey);
+  assert.equal(reads.includes(current.markdown.key), false);
+});
+
+test("filing host resolves only listed attachments, and preserves the precise cached chunk as evidence", async () => {
+  const { filingPiLoader } = await import("./pi-pipeline.ts");
+  const { materialSnapshotKey } = await import("../../../foundation/filing-material/store.ts");
+  const { readCachedAttachmentSource } = await import("../../../foundation/filing-material/attachment.ts");
+  const snapshot = sampleSnapshot();
+  const spec = { ...sampleSpec(), shadow: true, isolatedEvaluation: true, targetVersion: null };
+  const body = "<html><p>Facility size</p><table><tr><td>Principal</td><td colspan='2'>$1,205</td></tr></table></html>";
+  const encode = (text: string) => new TextEncoder().encode(text);
+  snapshot.documents.push({ ...snapshot.documents[0]!, id: "sub", type: "SUBMISSION", rawKey: "sub.txt", bytes: body.length });
+  snapshot.attachments = [{ id: "ex10", filename: "credit.htm", type: "EX-10", tier: "lazy-exhibit",
+    contentType: "text/html", url: "https://example.test/credit.htm", start: 0, end: body.length, container: null, description: "", bytes: body.length }];
+  const files = new Map([[materialSnapshotKey(snapshot.ref), encode(JSON.stringify(snapshot))], ["sub.txt", encode(body)]]);
+  const env = { SEC_FILINGS: {
+    async get(key: string) {
+      const value = files.get(key);
+      return value ? { text: async () => new TextDecoder().decode(value), arrayBuffer: async () => value.slice().buffer } : null;
+    },
+    async put(key: string, content: string | Uint8Array) {
+      files.set(key, typeof content === "string" ? encode(content) : new Uint8Array(content));
+    },
+  } } as unknown as Parameters<typeof filingPiLoader>[1];
+  const loaded = await filingPiLoader(spec, env);
+  const host = loaded.hostModules!(createInMemoryWorkspace() as unknown as Parameters<NonNullable<typeof loaded.hostModules>>[0]).spontra!;
+  const read = async (attachmentId: string) => host.attachment!([{ accession: spec.material.accession, attachmentId }], {} as never);
+  await assert.rejects(read("unlisted"), /UNKNOWN_FILING_ATTACHMENT/);
+  assert.equal(loaded.hostState!.evidence!.size, 0);
+  const result = await read("ex10") as { sources: Array<{ ref: string; text: string }> };
+  const first = result.sources[0]!;
+  assert.match(first.text, /Facility size/);
+  assert.match(first.text, /\[B:C\] \$1,205/);
+  const receipt = loaded.hostState!.evidence!.get(first.ref) as { cacheKey: string; sourceId: string };
+  assert.equal((await readCachedAttachmentSource(env, receipt.cacheKey, receipt.sourceId))?.text, first.text);
+  await read("ex10");
+  assert.equal(loaded.hostState!.evidence!.size, 1);
+});
+
+test("bound reports render one trusted result across prose, metadata and chart, ignoring authored JavaScript", async () => {
+  const ws = createInMemoryWorkspace();
+  const ctx = setupCtx();
+  ctx.spec.shadow = true;
+  ctx.spec.isolatedEvaluation = true;
+  const built = buildFilingWorkspaceFiles({spec:ctx.spec,profile:ctx.profile,snapshot:sampleSnapshot()});
+  assert.match(built.contractMarkdown, /metrics.json/);
+  assert.doesNotMatch(built.contractMarkdown, /data-origin="source"/);
+  assert.match(String(built.files.find(f=>f.path.endsWith("amounts.jsonl"))?.content),/1200000000/);
+  assert.match(String(built.files.find(f=>f.path.endsWith("changes.jsonl"))?.content),/9.091/);
+  await seedValidDeliverables(ws);
+  const write = (path: string, raw: unknown) => ws.fs.writeFile("/workspace/out/"+path, typeof raw === "string" ? raw : JSON.stringify(raw));
+  const meta = JSON.parse(await ws.fs.readFile("/workspace/out/meta.json","utf8") as string);
+  const chain=meta.investmentChains[0];
+  chain.priorAssumption="Lower prior margin";
+  chain.newEvidence="Margin reached {{calc_op_margin}}";
+  chain.revisedAssumption="Margin is improving";
+  meta.reportCard.highlights[0].text=chain.newEvidence;
+  await write("meta.json",meta);
+  await write("metrics.json",[{op:"margin",id:"calc_op_margin",label:"Operating margin",refs:["f_opinc","f_rev"]}]);
+  await write("calc.js","throw Error('user script must not be run')");
+  const chart = {id:"rev-trend",title:"Revenue",mark:"bar",span:"quarter",series:[{id:"rev",label:"Sales",unit:"USD",points:[{ref:"f_prior"},{ref:"f_rev"}]}]};
+  await write("charts/rev-trend.json",chart);
+  const summary = "<h2>Margin expansion lifts operating leverage</h2><p>Revenue reached {{f_rev}} and margin was {{calc_op_margin}}.</p>";
+  await write("blocks/summary.html",summary);
+  await write("blocks/highlights.html",'<h2>Income improved</h2><p>Operating income was {{f_opinc}}.</p><figure data-chart="rev-trend"></figure>');
+  await write("blocks/versus-prior.html","<h2>Operating leverage</h2><p>Margins reached {{calc_op_margin}}.</p>");
+  const res = await verifyFilingDeliverables(ws,ctx);
+  assert.equal(res.ok,true,res.errors.join("; "));
+  assert.match(res.assembled!.doc!.blocks[0]!.html,/\$1.2B/);
+  assert.match(res.assembled!.doc!.blocks[0]!.html,/25%/);
+  assert.equal(res.assembled?.periodic?.reportCard?.highlights[0]?.text,"Margin reached 25%");
+  assert.deepEqual(res.assembled?.doc?.charts[0]?.compiled?.series[0]?.values,[1.1e9,1.2e9]);
+  for (const forged of ["$77M","25&#37;","{{b_mdna}}","<data value=\"77\">77</data>","9.5 billion","４７％"]) {
+    await write("blocks/summary.html",summary.replace("{{f_rev}}",forged));
+    assert.equal((await verifyFilingDeliverables(ws,ctx)).ok,false,forged);
+  }
+  await write("blocks/summary.html",summary);
+  await write("charts/rev-trend.json",{...chart,series:[{...chart.series[0],points:[{ref:"f_rev",value:1}]}]});
+  assert.equal((await verifyFilingDeliverables(ws,ctx)).ok,false);
+  await write("charts/rev-trend.json",chart);
+  meta.reportCard.highlights[0].text="Growth was 25%";
+  await write("meta.json",meta);
+  assert.equal((await verifyFilingDeliverables(ws,ctx)).ok,false);
+});
+
+test("bound passages use signed magnitudes from exact text and ambiguous points cannot be dated", async () => {
+  const {indexProseAmounts, bindChart, bindText} = await import("./bound-figures.ts");
+  const sources = setupCtx().sourceProvenance;
+  const text="Costs fell 12.5%, from $2.45 billion. The negative balance is -$13 million. Guidance rose 25 basis points.";
+  const lines=indexProseAmounts(sources,[["b_mdna",text]]);
+  const ids=lines.map(line=>JSON.parse(line).ref);
+  assert.deepEqual(ids.map(ref=>sources[ref]!.valueBase),[0.125,2450000000,-13000000,0.0025]);
+  assert.equal(bindText(ids.map(id=>"{{"+id+"}}").join(" "),sources,{},"detail"),"12.5% $2.45B -$13M 25 bps");
+  const chart={id:"p",title:"Revenue",span:"quarter",mark:"bar",series:[{id:"r",label:"Revenue",unit:"USD",points:[{ref:ids[1]}]}]};
+  assert.throws(()=>bindChart(chart,sources,{}),/distinct dates/);
+  assert.throws(()=>bindText("Revenue was {{constructor}}",sources,{},"title"),/numeric fact/);
+});
+
+test("host-bound display rejects counterfeit signs, series mixing and hand-scaled rates",async()=>{
+  const {bindBlock,bindChart,bindText,indexProseAmounts}=await import("./bound-figures.ts");
+  const sources=setupCtx().sourceProvenance;
+  for(const label of ["-{{f_rev}}","{{f_rev}} billion","{{f_rev}}×","＋{{f_rev}}"]) {
+    assert.throws(()=>bindText(label,sources,{},"meta"));
+  }
+  assert.throws(()=>bindBlock("<p>Loss <span>−</span>{{f_rev}}</p>",sources,{},"summary"));
+  const rows=indexProseAmounts(sources,[["b_mdna","10%-20% amid ( $9 million ) over a 14-week quarter vs a 13-week one."]]);
+  assert.deepEqual(rows.map(r=>JSON.parse(r).valueBase),[0.1,0.2,14,13]);
+  const chart = {id:"test",title:"Income",span:"quarter",mark:"bar",series:[{id:"income",label:"Income",unit:"USD",points:[{ref:"f_opinc"},{ref:"f_prior"}]}]};
+  assert.throws(()=>bindChart(chart,sources,{}),/one consistent/);
+  chart.series[0]!.unit="points";
+  assert.throws(()=>bindChart(chart,sources,{}),/percent/);
+});
+
+test("percentage presentation follows issuer scale while guidance can be normalized by different fiscal weeks",async()=>{
+  const {indexProseAmounts,bindText}=await import("./bound-figures.ts");
+  const {computeMetrics}=await import("./numeric-engine.ts");
+  const sources=setupCtx().sourceProvenance;
+  sources.tax={origin:"source",ref:"tax",unit:"ratio",valueBase:0.174,shown:"17.4",label:"Effective Income Tax Rate",url:"https://example.test"};
+  const rows=indexProseAmounts(sources,[["b_mdna","A 13-week quarter, then a 14-week quarter. The new outlook is $1.4 billion."]]);
+  const [priorWeeks,nextWeeks,guidance]=rows.map(s=>JSON.parse(s).ref);
+  const computed=computeMetrics([{id:"weekly",op:"formula",label:"Weekly revenue outlook",periodMode:"bridge",refs:[guidance,nextWeeks,"f_rev",priorWeeks],expression:"(next / nextWeeks) / (current / currentWeeks) - 1",unit:"percent"}],sources);
+  assert.equal(bindText("Tax rate {{tax}}, weekly growth {{weekly}}",sources,computed,"summary"),"Tax rate 17.4%, weekly growth 8.33%");
+  assert.throws(()=>bindText("Growth was five percent",sources,computed,"summary"),/literal/);
+});
+
+test("revenue concentration uses its printed denominator, not the segment attached to the customer",async()=>{
+  const {indexRevenueScopes,numericClaimIssues}=await import("./numeric-claims.ts");
+  const snapshot=sampleSnapshot();
+  const fact=snapshot.facts[0]!;
+  fact.concept="us-gaap:ConcentrationRiskPercentage1";
+  fact.dimensions="SegmentAxis=SoftwareMember";
+  snapshot.blocks[0]!.text="Two customers represented 25% and 30% of total revenue, primarily attributable to Software.";
+  const src=setupCtx().sourceProvenance;
+  assert.equal(indexRevenueScopes(snapshot,src).length,1);
+  assert.equal(numericClaimIssues("Our customer was {{f_rev}} of Software revenue",src,{}).length,1);
+  assert.equal(numericClaimIssues("Our customer was {{f_rev}} of total revenue",src,{}).length,0);
+  snapshot.blocks[0]!.text="Our five largest customers represented 30% of our Canadian revenue in the quarter.";
+  indexRevenueScopes(snapshot,src);
+  assert.equal(numericClaimIssues("They were {{f_rev}} of quarterly revenue",src,{}).length,1);
+  assert.equal(numericClaimIssues("They were {{f_rev}} of Canadian revenue",src,{}).length,0);
+});
+
+test("reported cash reconciliations and directional changes override unsupported prose",async()=>{
+  const {reportedCashFlowIssues,numericClaimIssues}=await import("./numeric-claims.ts");
+  const {computeMetrics}=await import("./numeric-engine.ts");
+  const sources=setupCtx().sourceProvenance;
+  const current=sources.f_rev!, prior=sources.f_prior!;
+  sources.flow={...current,ref:"flow",label:"Free cash flow",unit:"USD",valueBase:880_000_000};
+  const metrics=computeMetrics([{id:"result",label:"Free cash flow",op:"subtract",refs:["f_rev","f_opinc"]}],sources);
+  assert.match(reportedCashFlowIssues(sources,metrics).join(" "),/issuer's free cash flow/);
+  sources.flow.valueBase=900_000_000;
+  assert.deepEqual(reportedCashFlowIssues(sources,metrics),[]);
+  const cash=(value:number,period:string)=>({...metrics.result!,label:"Net cash",value,inputs:[{ref:"example",period}]});
+  const statement="The company moved from net debt {{a}} to net cash {{b}}.";
+  const net={a:cash(50,prior.period!),b:cash(100,current.period!)};
+  assert.equal(numericClaimIssues(statement,sources,net).length,1);
+  net.a.value=-50;
+  assert.deepEqual(numericClaimIssues(statement,sources,net),[]);
+});
+
+test("issuer non-reliance cannot substitute for evidence of auditor withdrawal, and duration units appear once",async()=>{
+  const {auditEvidence, requireAuditSource}=await import("./numeric-claims.ts");
+  const {bindBlock,bindText}=await import("./bound-figures.ts");
+  const refs=auditEvidence([["a","The report on internal control should no longer be relied upon."],["b","The independent auditor withdrew its opinion on internal control."]]);
+  assert.throws(()=>requireAuditSource("A withdrawn auditor opinion",refs,["a"]),/explicit/);
+  assert.doesNotThrow(()=>requireAuditSource("The auditor withdrew its opinion",refs,["b"]));
+  assert.doesNotThrow(()=>requireAuditSource("The issuer said the opinion should no longer be relied upon.",refs,[]));
+  const sources=setupCtx().sourceProvenance;
+  sources.weekCount={origin:"source",ref:"weekCount",label:"Quarter length",valueBase:14,unit:"weeks",url:"https://example.test"};
+  assert.equal(bindText("A quarter of {{weekCount}} weeks",sources,{},"summary"), "A quarter of 14 weeks");
+  assert.match(bindBlock("<p>A quarter of {{weekCount}} weeks.</p>",sources,{},"summary"),/14 weeks<\/data>\.<\/p>/);
+});
+
+test("a token refusal after the last mobile screenshot may finish only the unchanged fully verified report", async () => {
+  const ws = createInMemoryWorkspace();
+  const ctx = setupCtx("evolve");
+  await seedValidDeliverables(ws);
+  const verified = await verifyFilingDeliverables(ws, ctx);
+  assert.ok(verified.ok, verified.errors.join(" / "));
+  const bases = [{id:"test-article",version:2}];
+  const receipt = {digest:null as string | null, mobileShots:[] as string[]};
+  const screenshots = ["1440x900 light", "390x844 light"].map(s => "/workspace/review/screenshots/"+s+"_summary_p1.jpg");
+  const preview = { ok:true, browserAvailable:true, geometryIssues:[] as string[], screenshots };
+  await recordFilingPreview(receipt,verified,bases,preview);
+  const saved = JSON.parse(JSON.stringify(receipt));
+  type Finish = Parameters<typeof verifyFilingAtFinish>[4];
+  const run: Finish = {
+    status:"unanswered",reason:"model_error",capped:true,tokenLimitReached:true,
+    sessionTrace:{steps:[{tools:[{name:"exec",error:false}]},{tools:[{name:"read",error:false,args:JSON.stringify({path:screenshots[1]})}]},
+      {tools:[],error:"Provider request budget exhausted"}]} as Finish["sessionTrace"],
+  };
+  const finish = (patch: Partial<Finish> = {}) => verifyFilingAtFinish(ws,ctx,bases,saved,{...run,...patch});
+  const recovered = await finish();
+  assert.equal(recovered.ok,true,recovered.errors.join(" / "));
+  assert.deepEqual(recovered.assembled?.doc,verified.assembled!.doc);
+  for (const patch of [{reason:"aborted"},{reason:"turn_limit"},{reason:"no_model"},{capped:false},{tokenLimitReached:false},{isStopped:()=>true}]) {
+    assert.equal((await finish(patch)).ok,false);
+  }
+  assert.equal((await finish({sessionTrace:{...run.sessionTrace,steps:[]}})).ok,false);
+  assert.equal((await verifyFilingAtFinish(ws,ctx,[{...bases[0]!,version:3}],saved,run)).ok,false);
+  assert.equal((await verifyFilingAtFinish(ws,{...ctx,spec:{...ctx.spec,shadow:true}},bases,saved,run)).ok,false);
+  for (const invalid of [{ok:false},{browserAvailable:false},{geometryIssues:["overflow"]},{screenshots:[screenshots[0]!]}]) {
+    await recordFilingPreview(receipt,verified,bases,{...preview,...invalid});
+    assert.equal(receipt.digest,null);
+    assert.equal((await verifyFilingAtFinish(ws,ctx,bases,receipt,run)).ok,false);
+  }
+  // Even an independently valid edit needs a fresh preview before recovery.
+  await ws.fs.writeFile("/workspace/out/blocks/what-to-watch.html",
+    '<h2>Monitor next quarter margin sustainability</h2><p>Check revenue progression (<a data-source="b_mdna">MD&amp;A</a>).</p>');
+  assert.equal((await verifyFilingDeliverables(ws,ctx)).ok,true);
+  assert.equal((await finish()).ok,false);
+  assert.equal((await finish({status:"done",reason:"stop",capped:false,tokenLimitReached:false})).ok,true);
+  await ws.fs.writeFile("/workspace/out/meta.json","{}");
+  assert.equal((await finish()).ok,false);
 });

@@ -50,21 +50,21 @@ export class ArtifactTranslationDeferred extends Error {}
 
 /** A translation has its own R2 object and D1 pointer; the original artifact is never rewritten. */
 export async function publishArtifactTranslation(env: AnalysisEnv, source: ArtifactSource, values: ReadonlyMap<string, string>, version: string,
-  runId: string, review: TranslationReview): Promise<boolean> {
+  runId: string, review: TranslationReview, check = () => requireTranslationScheduled(env, source.artifact.stored.document.ticker)): Promise<boolean> {
   const { id, stored, plan } = source.artifact;
   if (await artifactSourceSettled(env, source, version)) return false;
   const db = env.DB!, doc = stored.document;
   let translated: ArtifactDocument;
   try {
-    await requireTranslationScheduled(env, doc.ticker);
+    await check();
     const reviewed = await review(plan.units.map(u => ({ source: u.text, target: values.get(u.id)!, context: u.context, values: u.values })));
     if (reviewed.problems.length) throw new Error(reviewed.problems.join("; "));
-    await requireTranslationScheduled(env, doc.ticker);
+    await check();
     translated = plan.apply(new Map(plan.units.map((unit, index) => [unit.id, reviewed.translations[index]!] as const)));
     const html = documentHtml(translated), hash = await sha256(`${html}\n${stored.css}`);
     const key = `artifact-translations/${id.replace(/:/g, "/")}/v${doc.version}/zh-CN/${version}/${hash}.json`;
     await env.SEC_FILINGS!.put(key, JSON.stringify({ document: translated, html, css: stored.css, hash, degraded: stored.degraded } satisfies StoredArtifact), { httpMetadata: { contentType: "application/json" } });
-    await requireTranslationScheduled(env, doc.ticker);
+    await check();
     const checkingAt = new Date().toISOString();
     await db.batch([db.prepare("UPDATE analysis_artifact_translations SET status='checking', r2_key=?, hash=?, updated_at=? WHERE artifact_id=? AND source_version=? AND locale='zh-CN' AND source_hash=?")
       .bind(key, hash, checkingAt, id, doc.version, stored.hash), outboxStatement(db, { type: "translations.published", ticker: doc.ticker }, checkingAt)]);
@@ -73,7 +73,7 @@ export async function publishArtifactTranslation(env: AnalysisEnv, source: Artif
     const url = new URL("/article-preview", origin);
     url.searchParams.set("lang", "zh-CN"); url.searchParams.set("token", token);
     // Translation checks exercise the actual report and its interactions, without another content-generation run.
-    await requireTranslationScheduled(env, doc.ticker);
+    await check();
     const { probeRenderedArtifact } = await import("../../foundation/visual-qa/index.ts");
     const probe = await probeRenderedArtifact(env.BROWSER, url.href, doc.blocks.map(b => b.id), { expectedHash: hash, captureScreenshots: false });
     const qa = {
@@ -84,12 +84,12 @@ export async function publishArtifactTranslation(env: AnalysisEnv, source: Artif
       shots: probe.shots.length,
       coverage: { shots: probe.shots.length, covered: probe.covered, measured: probe.measured, metrics: probe.metrics },
     };
-    await requireTranslationScheduled(env, doc.ticker);
+    await check();
     await recordCheck(env, doc.kind, doc.ticker, doc.subject, doc.version, "translation:zh-CN", 1, { sourceHash: stored.hash, translatedHash: hash, ...qa });
     if (qa.unavailable || qa.errors?.length) throw new ArtifactTranslationDeferred(qa.unavailable || qa.errors!.join("; "));
     if (qa.issues.some(i => i.severity === "blocker" || i.severity === "major"))
       throw new Error(qa.issues.filter(i => i.severity !== "minor").map(i => `${i.block}: ${i.problem}`).join("; "));
-    await requireTranslationScheduled(env, doc.ticker);
+    await check();
     const at = new Date().toISOString();
     await db.batch([
       db.prepare("UPDATE analysis_artifact_translations SET status='ready', completed=total, error=NULL, published_r2_key=r2_key, published_hash=hash, published_at=?, updated_at=? WHERE artifact_id=? AND source_version=? AND locale='zh-CN' AND source_hash=?")

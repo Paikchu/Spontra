@@ -4,6 +4,7 @@ export type ReportAdminItem = {
   reportDate: string; filingDate: string; reportVersion: string | null;
   generatedAt: string | null; updatedAt: string; status: ReportAdminStatus;
   stage: string | null; errorCode: string | null; reviewedAt: string | null;
+  indexed: number; automaticAnalysisPaused: boolean;
   canRegenerate: boolean; workflowInstanceId: string | null;
 };
 export type ReportAdminPage = { reports: ReportAdminItem[]; nextCursor: string | null };

@@ -31,6 +31,7 @@ export type TranslationsAdmin = {
   locale: Locale;
   version: string;
   scheduled: boolean;
+  automatic: boolean | null;
   enabled: boolean;
   /** The translation run in progress, if any. */
   run: { instanceId: string; startedAt: string } | null;
@@ -41,3 +42,5 @@ export type TranslationsAdmin = {
 };
 
 export type TranslationStarted = { requestId: string; status: "queued"; reused: boolean };
+
+export type TranslationPreference = Pick<TranslationsAdmin, "automatic" | "scheduled">;

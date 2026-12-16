@@ -435,3 +435,237 @@ test("normalizePersonalPortfolio handles multi-currency cash, cash_equivalent fa
   });
   assert.ok((guarded.snapshot?.exposure.cashWeightPct ?? -1) > 0 && (guarded.snapshot?.exposure.cashWeightPct ?? 999) <= 100);
 });
+
+test("option positions support compact OCC symbols and signed buy/sell weights", () => {
+  const fetched: SnapTradeFetchedPortfolio = {
+    retrievedAt: "2026-12-10T16:00:00.000Z",
+    connections: [
+      { id: "conn-1", brokerage: { slug: "IBKR", name: "IBKR", display_name: "IBKR" }, type: "read", disabled: false },
+    ],
+    partialFailures: [],
+    accounts: [
+      {
+        account: {
+          kind: "investment",
+          id: "acct-opt",
+          connection_id: "conn-1",
+          display_name: "Options",
+          masked_account_number: "****2222",
+          is_paper: false,
+        } as never,
+        balances: {
+          account_id: "acct-opt",
+          cash_or_margin: "margin",
+          net_value: { amount: "10000.00", currency: "USD" },
+          cash: [{ currency: "USD", amount: "10500.00" }],
+          buying_power: null,
+          margin: null,
+          data_freshness: { as_of: "2026-12-10T15:59:00.000Z" },
+        },
+        positionsAsOf: "2026-12-10T15:59:00.000Z",
+        recentOrdersAsOf: "2026-12-10T15:59:00.000Z",
+        positions: [
+          {
+            units: "2",
+            price: "15",
+            cost_basis: "10",
+            currency: "USD",
+            instrument: {
+              kind: "option",
+              symbol: "ORCL270115C00180000",
+              raw_symbol: "ORCL270115C00180000",
+              currency: "USD",
+              option_type: "CALL",
+              strike_price: "180",
+              expiration_date: "2027-01-15",
+              multiplier: "0",
+            } as never,
+          },
+          {
+            units: "-2",
+            price: "10",
+            cost_basis: "15",
+            currency: "USD",
+            instrument: {
+              kind: "option",
+              id: "opt-msft",
+              symbol: "MSFT  270115C00460000",
+              option_type: "CALL",
+              strike_price: "460",
+              expiration_date: "2027-01-15",
+              multiplier: "100",
+              underlying: {
+                kind: "stock",
+                id: "s-msft",
+                symbol: "MSFT",
+                raw_symbol: "MSFT",
+                currency: "USD",
+              },
+            },
+          },
+          {
+            units: "-3",
+            price: "5",
+            cost_basis: "4",
+            currency: "USD",
+            instrument: {
+              kind: "option",
+              id: "opt-nvda",
+              symbol: "NVDA  270115P00120000",
+              option_type: "PUT",
+              strike_price: "120",
+              expiration_date: "2027-01-15",
+              multiplier: "100",
+              underlying: {
+                kind: "stock",
+                id: "s-nvda",
+                symbol: "NVDA",
+                raw_symbol: "NVDA",
+                currency: "USD",
+              },
+            },
+          },
+        ],
+        recentOrders: [],
+        transactions: null,
+      },
+    ],
+  };
+
+  const result = normalizePersonalPortfolio({
+    fetched,
+    baseCurrency: "USD",
+    fxRatesToBase: { USD: 1 },
+  });
+
+  const snap = result.snapshot!;
+  const orcl = snap.positions.find((p) => p.ticker === "ORCL")!;
+  const msft = snap.positions.find((p) => p.ticker === "MSFT")!;
+  const nvda = snap.positions.find((p) => p.ticker === "NVDA")!;
+
+  assert.ok(orcl);
+  assert.equal(orcl.assetType, "option");
+  assert.equal(orcl.optionDetails?.underlyingTicker, "ORCL");
+  assert.equal(orcl.optionDetails?.multiplier, 100);
+  assert.equal(orcl.marketValue, 3000);
+  assert.ok(orcl.weightPct > 0);
+
+  assert.ok(msft);
+  assert.equal(msft.marketValue, -2000);
+  assert.equal(msft.unrealizedPnl, 1000);
+  assert.ok(msft.weightPct < 0);
+
+  assert.ok(nvda);
+  assert.equal(nvda.marketValue, -1500);
+  assert.equal(nvda.unrealizedPnl, -300);
+  assert.ok(nvda.weightPct < 0);
+});
+
+test("normalizes QQQ and DRAM ETFs across etf/other/stock instrument kinds with signed weights and daily P&L", () => {
+  const fetched: SnapTradeFetchedPortfolio = {
+    retrievedAt: "2026-12-10T16:00:00.000Z",
+    connections: [
+      { id: "conn-1", brokerage: { slug: "IBKR", name: "IBKR", display_name: "IBKR" }, type: "read", disabled: false },
+    ],
+    partialFailures: [],
+    accounts: [
+      {
+        account: {
+          kind: "investment",
+          id: "acct-etf",
+          connection_id: "conn-1",
+          display_name: "ETF Main",
+          masked_account_number: "****3333",
+          is_paper: false,
+        } as never,
+        balances: {
+          account_id: "acct-etf",
+          cash_or_margin: "cash",
+          net_value: { amount: "20000.00", currency: "USD" },
+          cash: [{ currency: "USD", amount: "4000.00" }],
+          buying_power: null,
+          margin: null,
+          data_freshness: { as_of: "2026-12-10T15:59:00.000Z" },
+        },
+        positionsAsOf: "2026-12-10T15:59:00.000Z",
+        recentOrdersAsOf: "2026-12-10T15:59:00.000Z",
+        positions: [
+          {
+            units: "20",
+            price: "500",
+            cost_basis: "450",
+            currency: "USD",
+            instrument: {
+              kind: "etf",
+              id: "etf-qqq",
+              symbol: "QQQ",
+              raw_symbol: "QQQ",
+              description: "Invesco QQQ Trust",
+              currency: "USD",
+            },
+          },
+          {
+            units: "100",
+            price: "40",
+            cost_basis: "35",
+            currency: "USD",
+            instrument: {
+              kind: "other",
+              id: "etf-dram-other",
+              symbol: "DRAM",
+              raw_symbol: "DRAM",
+              description: "Roundhill Memory ETF",
+              currency: "USD",
+            },
+          },
+          {
+            units: "-40",
+            price: "50",
+            cost_basis: "55",
+            currency: "USD",
+            instrument: {
+              kind: "stock",
+              id: "etf-dram-stock",
+              symbol: "DRAM",
+              raw_symbol: "DRAM",
+              description: "Roundhill Memory ETF",
+              currency: "USD",
+            },
+          },
+        ],
+        recentOrders: [],
+        transactions: null,
+      },
+    ],
+  };
+
+  const result = normalizePersonalPortfolio({
+    fetched,
+    baseCurrency: "USD",
+    fxRatesToBase: { USD: 1 },
+    dailyQuotes: {
+      QQQ: { currency: "USD", livePrice: 500, previousClose: 495, change: 5, changePct: 1.01 },
+      DRAM: { currency: "USD", livePrice: 40, previousClose: 38.46, change: 1.54, changePct: 4 },
+    },
+  });
+
+  const snap = result.snapshot!;
+  const qqq = snap.positions.find((p) => p.ticker === "QQQ")!;
+  const dramLegs = snap.positions.filter((p) => p.ticker === "DRAM");
+
+  assert.equal(qqq.assetType, "etf");
+  assert.equal(qqq.description, "Invesco QQQ Trust");
+  assert.equal(qqq.weightPct, 50);
+  assert.equal(qqq.dayChangePct, 1.01);
+  assert.ok(qqq.dayPnl != null && qqq.dayPnl > 0);
+
+  assert.equal(dramLegs.length, 2);
+  assert.equal(dramLegs[0]!.assetType, "etf");
+  assert.equal(dramLegs[0]!.description, "Roundhill Memory ETF");
+  assert.equal(dramLegs[0]!.weightPct, 20);
+  assert.equal(dramLegs[0]!.dayChangePct, 4);
+  assert.ok(dramLegs[0]!.dayPnl != null && dramLegs[0]!.dayPnl > 0);
+
+  assert.equal(dramLegs[1]!.assetType, "etf");
+  assert.equal(dramLegs[1]!.weightPct, -10);
+});

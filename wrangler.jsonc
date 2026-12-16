@@ -2,6 +2,7 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "spontra-analysis",
   "main": "src/index.ts",
+  "minify": true,
   "build": { "command": "npm run build" },
   "assets": {
     "directory": "./dist",

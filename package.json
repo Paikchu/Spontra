@@ -30,6 +30,7 @@
     "check:benchmark": "node --experimental-strip-types scripts/checks/check-benchmark.mjs",
     "postdeploy": "node --experimental-strip-types scripts/checks/check-live.mjs",
     "acceptance:sec": "node --experimental-strip-types scripts/acceptance/sec-material-acceptance.ts",
+    "acceptance:sec:orcl": "node --experimental-strip-types scripts/acceptance/orcl-source-slices.mjs",
     "acceptance:sec:worker": "wrangler dev --config scripts/acceptance/wrangler.acceptance.jsonc",
     "acceptance:sec:proxy": "wrangler dev --config scripts/acceptance/wrangler.acceptance-proxy.jsonc",
     "acceptance:business-guide": "node scripts/acceptance/business-guide.mjs",

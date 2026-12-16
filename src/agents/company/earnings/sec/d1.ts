@@ -54,8 +54,8 @@ function filingFromRow(row: PublicFilingRow): SecFilingWithSummary {
 }
 
 /** A published report or 8-K summary, announced in the same batch: the event rail attaches the summary to its filing. */
-function reportPublished(database: D1Like, summary: SecFilingSummary) {
-  return publicationOutboxInserts({ type: "report.published", ticker: summary.ticker, detail: { form: summary.form, accession: summary.accessionNumber } }, summary.generatedAt)
+function reportPublished(database: D1Like, summary: SecFilingSummary, accessionOnly = false) {
+  return publicationOutboxInserts({ type: "report.published", ticker: summary.ticker, detail: { form: summary.form, accession: summary.accessionNumber, ...(accessionOnly ? {mode:"accession-only" as const} : {}) } }, summary.generatedAt)
     .map(({ sql, values }) => database.prepare(sql).bind(...values));
 }
 
@@ -123,7 +123,7 @@ export class D1SecRepository {
   }
 
   /** The statements that publish a summary and announce it, for a caller committing them with its own. */
-  summaryStatements(filing: Pick<SecFiling, "ticker" | "accessionNumber" | "form">, summary: SecFilingSummary, also: D1ResultStatement[] = []): D1ResultStatement[] {
+  summaryStatements(filing: Pick<SecFiling, "ticker" | "accessionNumber" | "form">, summary: SecFilingSummary, also: D1ResultStatement[] = [], accessionOnly = false): D1ResultStatement[] {
     if (summary.ticker !== filing.ticker || summary.accessionNumber !== filing.accessionNumber || summary.form !== filing.form) {
       throw new Error("SEC summary does not match the filing it is being published against");
     }
@@ -136,7 +136,7 @@ export class D1SecRepository {
           payload = excluded.payload
       `).bind(summary.ticker, summary.accessionNumber, summary.generatedAt, JSON.stringify(summary)),
       ...also,
-      ...reportPublished(this.database, summary),
+      ...reportPublished(this.database, summary,accessionOnly),
     ];
   }
 

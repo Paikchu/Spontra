@@ -12,6 +12,16 @@ export type EventMessage = {
 /** One subscriber's run: valid only while `pipeline_due` still holds this `dueAt` for the company and task. */
 export type TaskMessage = { v: 1; kind: "task"; id: string; causeId: string; task: TaskName; ticker: string; dueAt: string };
 
+/** A single accession chosen explicitly by an administrator, outside company-wide scheduling. */
+export type ManualFilingMessage = { v: 1; kind: "manual-filing"; ticker: string; accession: string; form: string; requestId: string };
+export function readManualFilingMessage(body: unknown): ManualFilingMessage | null {
+  if (!record(body) || body.v !== 1 || body.kind !== "manual-filing" ||
+      typeof body.ticker !== "string" || body.ticker === "*" || !TICKER.test(body.ticker) ||
+      typeof body.accession !== "string" || !/^\d{10}-\d{2}-\d{6}$/.test(body.accession) ||
+      typeof body.form !== "string" || typeof body.requestId !== "string" ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(body.requestId)) return null;
+  return body as ManualFilingMessage;
+}
 const TICKER = /^(?:\*|[A-Z][A-Z0-9.-]{0,11})$/;
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 

@@ -14,22 +14,24 @@ import { businessTreeFingerprint, readBusinessTreeResponse } from "../../agents/
 import { securities } from "../../lib/catalog/issuer-directory.ts";
 import type { AiWorkflowBinding, AnalysisEnv } from "../../operations.ts";
 import { authenticateAdmin } from "./auth.ts";
+import { checkFinancialInputs, financialFieldLabels, valuationIssue } from "./company-status.ts";
 import { modelFor } from "../../ai/config.ts";
 import { hasConfiguredLlmProvider } from "../../ai/providers/index.ts";
 import { researchSearchConfigured } from "../../ai/web-search/research-search.ts";
 import { json } from "./http.ts";
 import { z } from "zod";
-import type { TranslationStarted } from "./types/translations-admin.ts";
+import type { TranslationPreference, TranslationStarted } from "./types/translations-admin.ts";
 import { failedInputKey } from "../../pipeline/workflow-task.ts";
 import { readSources } from "../../pipeline/translation/translate.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import { scopeTickers } from "../../pipeline/router.ts";
-import { contentPublishedStatement } from "../../foundation/publishing/publication/publish.ts";
-import { flushOutbox } from "../../pipeline/outbox.ts";
+import { flushOutbox, outboxStatement } from "../../pipeline/outbox.ts";
+import { manualTranslationCause } from "../../pipeline/translation/scheduling.ts";
 import { scheduledAnalysisPauses } from "../../pipeline/scheduled-analysis.ts";
 
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const translationRequest = z.object({ requestId: z.string().regex(UUID) });
+const translationRequest = z.strictObject({ requestId: z.string().regex(UUID) });
+const translationPreference = z.strictObject({ automatic: z.boolean().nullable() });
 /** A run with no news for this long is checked against the Workflow engine. */
 const SETTLE_AFTER_MS = 60_000, MISSING_AFTER_MS = 10 * 60_000;
 
@@ -137,22 +139,40 @@ async function start(env: AnalysisEnv, db: D1Database, kind: AiRunKind, ticker: 
   return json({ runId, reused: false } satisfies AiRunStarted, 202);
 }
 
-/** Re-announces existing publications to their shared post-publication processing; no content is generated. */
-async function startTranslation(request: Request, env: AnalysisEnv, db: D1Database, ticker: string, now: number): Promise<Response> {
-  const parsed = translationRequest.safeParse(await request.json());
+/** Saves the preference only: no provider, queue, artifact, or failure state is consulted. */
+async function saveTranslationPreference(request: Request, db: D1Database, ticker: string, now: number): Promise<Response> {
+  const parsed = translationPreference.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return json({ error: "操作参数无效。" }, 400);
-  if ((await scheduledAnalysisPauses(db)).at(ticker) !== null) return json({ error: "该公司的定时任务已关闭，翻译已暂停。" }, 409);
+  const { automatic } = parsed.data;
+  const write = automatic === null
+    ? db.prepare("DELETE FROM scheduled_translation_company WHERE ticker = ?").bind(ticker)
+    : db.prepare(`INSERT INTO scheduled_translation_company (ticker, enabled, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(ticker) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at
+        WHERE scheduled_translation_company.enabled <> excluded.enabled`).bind(ticker, automatic ? 1 : 0, new Date(now).toISOString());
+  await write.run();
+  const pauses = await scheduledAnalysisPauses(db);
+  return json({ automatic: pauses.translations.get(ticker) ?? null, scheduled: pauses.at(ticker, "translate") === null } satisfies TranslationPreference);
+}
+
+/** Requests translation for published content without re-announcing any source publication. */
+async function startTranslation(request: Request, env: AnalysisEnv, db: D1Database, ticker: string, now: number): Promise<Response> {
+  const parsed = translationRequest.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return json({ error: "操作参数无效。" }, 400);
+  const { requestId } = parsed.data, at = new Date(now).toISOString(), key = `translate:request:v1:${requestId}`;
+  const firstRequest = "EXISTS (SELECT 1 FROM sec_cache WHERE cache_key=? AND json_extract(payload, '$.ticker')=? AND json_extract(payload, '$.resetPending')=1)";
+  const statements = [
+    db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO NOTHING")
+      .bind(key, JSON.stringify({ ticker, resetPending: true, manual: true }), at),
+  ];
+  const finish = db.prepare(`UPDATE sec_cache SET payload = json_remove(payload, '$.resetPending') WHERE cache_key = ? AND ${firstRequest}`)
+    .bind(key, key, ticker);
   if (env.TRANSLATION_ENABLED === "false") return json({ error: "中文翻译已关闭。" }, 503);
   if (!hasConfiguredLlmProvider(env, modelFor(env, "translate")) || !env.TRANSLATE_WORKFLOW) return json({ error: "翻译工作流尚未配置。" }, 503);
-  if (!env.PIPELINE_EVENTS) return json({ error: "发布通知队列未配置。" }, 503);
-  const { requestId } = parsed.data, at = new Date(now).toISOString(), key = `translate:request:v1:${requestId}`;
+  if (!env.PIPELINE_EVENTS || !env.PIPELINE_TASKS) return json({ error: "发布通知队列未配置。" }, 503);
   const sources = await readSources(db, ticker, env);
   const hashes = await Promise.all([...new Set(sources.flatMap(source => source.strings))].map(sha256));
   // The receipt and every reset commit together; repeats of the request never reset a later failure or a ready translation.
-  const firstRequest = "EXISTS (SELECT 1 FROM sec_cache WHERE cache_key = ? AND json_extract(payload, '$.ticker') = ? AND json_extract(payload, '$.resetPending') = 1)";
-  const statements = [
-    db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO NOTHING")
-      .bind(key, JSON.stringify({ ticker, resetPending: true }), at),
+  statements.push(
     db.prepare(`DELETE FROM sec_cache WHERE cache_key IN (?, ?) AND ${firstRequest}`)
       .bind(failedInputKey("translate", ticker), `translate:stalled:v1:${ticker}`, key, ticker),
     db.prepare(`UPDATE analysis_artifact_translations SET status = 'translating', error = NULL, updated_at = ?
@@ -160,15 +180,14 @@ async function startTranslation(request: Request, env: AnalysisEnv, db: D1Databa
         SELECT 1 FROM analysis_artifacts a WHERE a.ticker = ? AND a.artifact_id = analysis_artifact_translations.artifact_id
         AND a.published_version = analysis_artifact_translations.source_version AND a.published_hash = analysis_artifact_translations.source_hash
       ) AND ${firstRequest}`).bind(at, ticker, key, ticker),
-  ];
+  );
   for (let i = 0; i < hashes.length; i += 500) {
     statements.push(db.prepare(`DELETE FROM i18n_strings WHERE locale = 'zh-CN' AND status = 'rejected'
       AND source_sha256 IN (SELECT value FROM json_each(?)) AND ${firstRequest}`)
       .bind(JSON.stringify(hashes.slice(i, i + 500)), key, ticker));
   }
-  statements.push(contentPublishedStatement(db, ticker, at, { sql: firstRequest, binds: [key, ticker] }, requestId));
-  statements.push(db.prepare(`UPDATE sec_cache SET payload = json_remove(payload, '$.resetPending') WHERE cache_key = ? AND ${firstRequest}`)
-    .bind(key, key, ticker));
+  statements.push(outboxStatement(db, { type: "translation.requested", ticker, causeId: manualTranslationCause(requestId) }, at, { sql: firstRequest, binds: [key, ticker] }));
+  statements.push(finish);
   const written = await db.batch(statements);
   const receipt = (await db.prepare("SELECT json_extract(payload, '$.ticker') ticker FROM sec_cache WHERE cache_key = ?")
     .bind(key).first<{ ticker: string }>())!;
@@ -179,6 +198,9 @@ async function startTranslation(request: Request, env: AnalysisEnv, db: D1Databa
 
 type PublishedValuationMetaRow = {
   version_id: string | null;
+  valuationStatus: string | null;
+  attemptStatus: string | null;
+  attemptResult: string | null;
   last_fingerprint: string | null;
   methodVersion: string | null;
   calculatorVersion: string | null;
@@ -209,6 +231,9 @@ async function readValuationTriggerStatus(
     db.prepare("SELECT due_at FROM pipeline_due WHERE ticker = ? AND task = 'valuation'").bind(ticker).first<{ due_at: string }>().catch(() => null),
     readValuationCompanyInputs(db, ticker).catch(() => ({ ticker, peers: null, targets: null, reassess: false, updatedAt: null, fiscalYearEndMonth: null })),
     db.prepare(`SELECT c.version_id, c.last_fingerprint,
+        v.report_status AS valuationStatus,
+        json_extract(c.latest_attempt_json,'$.status') AS attemptStatus,
+        json_extract(c.latest_attempt_json,'$.reportStatus') AS attemptResult,
         v.method_version AS methodVersion, v.calculator_version AS calculatorVersion,
         json_extract(v.payload_json, '$.financialPeriodEnd') AS financialPeriodEnd
       FROM valuation_current c
@@ -220,6 +245,7 @@ async function readValuationTriggerStatus(
     checkFingerprint ? buildValuationInput(env, ticker, now.toISOString()).catch(() => null) : Promise.resolve(null),
   ]);
   const scheduledPaused = pauses ? pauses.at(ticker) !== null : false;
+  const lastIssue = publishedMeta && valuationIssue({ ...publishedMeta, valuationPeriod: publishedMeta.financialPeriodEnd });
   const publishedFingerprint = publishedMeta?.last_fingerprint ?? null;
   const publishedSummary = publishedMeta?.version_id && publishedMeta.methodVersion && publishedMeta.calculatorVersion && publishedMeta.financialPeriodEnd
     ? { methodVersion: publishedMeta.methodVersion, calculatorVersion: publishedMeta.calculatorVersion, financialPeriodEnd: publishedMeta.financialPeriodEnd }
@@ -243,26 +269,32 @@ async function readValuationTriggerStatus(
     nextAutoReason = "该公司的定时自动分析处于暂停状态，仅支持后台手动运行。";
   } else if (unsettledTasks.length > 0) {
     nextAutoOutcome = "waiting_lower_layers";
-    nextAutoReason = `等待下层任务稳定后再评估：${unsettledTasks.join("、")}。`;
+    nextAutoReason = `正在等待这些财报任务完成：${unsettledTasks.join("、")}。`;
   } else if (checkFingerprint && !input) {
     nextAutoOutcome = "missing_input";
     nextAutoReason = "暂缺少完整的财务基期或 SEC 事实抽取，等待下层数据就绪。";
+  } else if (checkFingerprint && input?.releaseMissing?.length) {
+    nextAutoOutcome = "missing_input";
+    nextAutoReason = `${input.financialPeriodEnd} 业绩公告还缺${input.releaseMissing.map(field => financialFieldLabels[field] ?? field).join("、")}。数据补齐后会重新评估，已有估值继续保留。`;
+  } else if (lastIssue && !dueRow?.due_at) {
+    nextAutoOutcome = "incomplete";
+    nextAutoReason = lastIssue.detail + (fingerprintChanged && !held ? "输入已变化，当前没有排队的重估任务。等待下一次相关数据更新。" : "当前没有排队的重估任务。");
   } else if (!checkFingerprint && !publishedMeta?.version_id && !dueRow?.due_at) {
     nextAutoOutcome = "missing_input";
-    nextAutoReason = "暂无已发布的估值基线；可点击「检查实时输入指纹」确认上游输入是否就绪。";
+    nextAutoReason = "暂无已发布的估值。可点击「核对最新财务数据」确认数据是否就绪。";
   } else if (held) {
     nextAutoOutcome = "held_back_method_change";
     nextAutoReason = "仅估值方法或计算器版本升级而财报期未变，且未勾选「方法更新时自动重估」，保留当前已发布报告。";
   } else if (fingerprintChanged) {
     nextAutoOutcome = "ready_to_run";
     nextAutoReason = dueRow?.due_at
-      ? `上游输入指纹已变化，已排入防抖队列（预计不早于 ${dueRow.due_at.slice(11, 19)} UTC 触发）。`
-      : "上游输入指纹已变化，下次事件或 10 分钟调度扫过时将自动启动重估。";
+      ? `已有重估检查排队（预计不早于 ${dueRow.due_at.slice(11, 19)} UTC 触发）。`
+      : "输入已变化，目前没有排队的任务。下一次相关数据更新时会检查是否需要重估。";
   } else {
     nextAutoOutcome = "up_to_date";
     nextAutoReason = checkFingerprint
-      ? "当前发布版本的输入指纹与方法版本均已最新，无需重估（股价变动仅实时重算估值区间对比）。"
-      : "当前暂无排队的重估触发；如需实时比对上游输入指纹，可点击「检查实时输入指纹」。";
+      ? "本次输入与上次评估一致，暂无新的重估触发条件。"
+      : "当前没有排队的重估任务。可点击「核对最新财务数据」了解当前数据是否齐备。";
   }
 
   return {
@@ -278,6 +310,7 @@ async function readValuationTriggerStatus(
     publishedPeriodEnd: publishedSummary?.financialPeriodEnd ?? null,
     currentFingerprint,
     publishedFingerprint,
+    financialCheck: input ? checkFinancialInputs(input) : undefined,
     fingerprintChanged,
     unsettledTasks,
     heldBackReason: held?.reason ?? null,
@@ -298,11 +331,14 @@ export async function handleAiRunsAdminRequest(request: Request, env: AnalysisEn
     // Version ids are timestamps; the admin proxy percent-encodes their colons.
     const path = decodeURIComponent(new URL(request.url).pathname);
     // The company's Chinese: coverage per resource and every string with its translation.
-    const translations = /^\/admin\/ai\/companies\/([A-Z][A-Z0-9.-]{0,11})\/translations$/.exec(path);
-    if (translations && (request.method === "GET" || request.method === "POST")) {
+    const translations = /^\/admin\/ai\/companies\/([A-Z][A-Z0-9.-]{0,11})\/translations(?:\/(preference|runs))?$/.exec(path);
+    if (translations) {
       if (!(await scopeTickers(env, "publication")).includes(translations[1]!)) return json({ error: "该公司没有已发布内容。" }, 404);
-      if (request.method === "POST") return startTranslation(request, env, db, translations[1]!, now);
-      return json(await translationsAdmin(env, translations[1]!));
+      const [, ticker, action] = translations;
+      if (action === "preference" && request.method === "POST") return saveTranslationPreference(request, db, ticker!, now);
+      if ((action === "runs" || !action) && request.method === "POST") return startTranslation(request, env, db, ticker!, now);
+      if (!action && request.method === "GET") return json(await translationsAdmin(env, ticker!));
+      return json({ error: "Not found" }, 404);
     }
     const match = /^\/admin\/ai\/companies\/([A-Z][A-Z0-9.-]{0,11})\/(explainer|tree|valuation)(?:\/(runs|versions\/([0-9T:.Z-]{10,40})))?$/.exec(path);
     if (!match) return json({ error: "Not found" }, 404);

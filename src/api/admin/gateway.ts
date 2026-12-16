@@ -92,14 +92,14 @@ async function dispatchAdminApi(
   }
   if (path[0] === "business-map") {
     const route = path.slice(1).join("/");
-    const read = request.method === "GET" && (/^companies(?:\/[A-Z][A-Z0-9.-]{0,11}\/(?:charts|usage|valuation-inputs))?$/.test(route) || route === "messages" || route === "issuers" || route === "directory");
+    const read = request.method === "GET" && (/^companies(?:\/[A-Z][A-Z0-9.-]{0,11}\/(?:charts|usage|valuation-inputs))?$/.test(route) || route === "messages" || route === "issuers" || route === "directory" || route === "scheduled-analysis/preview");
     const write = request.method === "POST" && (route === "messages/read" || route === "scheduled-analysis" || companyWrite.test(route) || featureWrite.test(route) || valuationInputs.test(route));
     if (!read && !write) return json({ error: "Not found" }, 404);
   }
   if (path[0] === "ai") {
     const route = path.slice(1).join("/");
     const read = request.method === "GET" && (route === "models" || /^companies\/[A-Z][A-Z0-9.-]{0,11}\/(?:explainer|tree|valuation)(?:\/versions\/[0-9T:.Z-]{10,40})?$/.test(route) || /^companies\/[A-Z][A-Z0-9.-]{0,11}\/translations$/.test(route));
-    const write = request.method === "POST" && (/^companies\/[A-Z][A-Z0-9.-]{0,11}\/(?:explainer|tree|valuation)\/runs$/.test(route) || /^companies\/[A-Z][A-Z0-9.-]{0,11}\/translations$/.test(route) || /^models\/[a-z-]{2,40}$/.test(route) || route === "providers" || route === "providers/activate" || route === "providers/verify" || route === "providers/delete" || route === "providers/refresh");
+    const write = request.method === "POST" && (/^companies\/[A-Z][A-Z0-9.-]{0,11}\/(?:explainer|tree|valuation)\/runs$/.test(route) || /^companies\/[A-Z][A-Z0-9.-]{0,11}\/translations(?:\/(?:preference|runs))?$/.test(route) || /^models\/[a-z-]{2,40}$/.test(route) || route === "providers" || route === "providers/activate" || route === "providers/verify" || route === "providers/delete" || route === "providers/refresh");
     if (!read && !write) return json({ error: "Not found" }, 404);
   }
   if (path[0] === "library") {
@@ -111,7 +111,7 @@ async function dispatchAdminApi(
   if (path[0] === "reports") {
     const route = path.slice(1).join("/");
     const read = request.method === "GET" && (route === "" || /^[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}\/runs(?:\/[A-Za-z0-9_-]{1,160})?$/.test(route));
-    const write = request.method === "POST" && /^[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}\/(?:regenerate|revise|recheck|backfill-card|runs\/[A-Za-z0-9_-]{1,160}\/resume)$/.test(route);
+    const write = request.method === "POST" && /^[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}\/(?:regenerate|revise|recheck|backfill-card|analyze-only|runs\/[A-Za-z0-9_-]{1,160}\/resume)$/.test(route);
     if (!read && !write) return json({ error: "Not found" }, 404);
   }
   if (path[0] === "financials") {

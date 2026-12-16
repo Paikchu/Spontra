@@ -71,7 +71,7 @@ export type PeriodicState = {
   texts: Record<string, string>;
   openedAttachments?: Record<
     string,
-    { accession: string; attachmentId: string; filename: string; type: string; cacheKey: string; sourceUrl: string }
+    { accession: string; attachmentId: string; filename: string; type: string; cacheKey: string; sourceUrl: string; sourceId?: string }
   >;
   materials: MaterialRef[];
   markdownRead: boolean;
@@ -81,6 +81,8 @@ export type PeriodicState = {
   tablesRead: string[];
   charted?: string[];
   chartRefs?: Record<string, string[]>;
+  numericVersion?: "bound-metric.v1";
+  chartPointRefs?: Record<string, Record<string, string[]>>;
   semanticAuditReceipt?: { digest: string | null; key: string | null; verdict: "pass" | "fail" | "unavailable"; complete: boolean };
 };
 
@@ -162,6 +164,7 @@ export type FilingSpec = {
   jobId: string;
   jobVersion: string;
   requestedBy: "scheduled" | "manual";
+  accessionOnly?: boolean;
   material: MaterialRef;
 } & FilingMode;
 

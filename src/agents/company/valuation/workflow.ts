@@ -327,7 +327,14 @@ async function assemblePublication(
     decisiveCounterEvidence: Boolean(state.composed?.decisiveCounterEvidence || state.redTeam?.decisiveCounterEvidence),
     coreLogicFailed: Boolean(state.composed?.coreLogicFailed),
   });
-  if (!state.composed) {
+  if (!state.composed && state.verificationGaps) {
+    gaps.push({
+      code: "review_incomplete",
+      field: state.verificationGaps.join(", ") || "valuation_outputs",
+      message: "The valuation did not pass final validation. Check the listed deliverables before relying on a price assessment.",
+      evidenceIds: [],
+    });
+  } else if (!state.composed) {
     gaps.push({
       code: "research_budget_exhausted",
       message: "The assessment is incomplete; the available evidence does not yet establish a current price assessment.",
@@ -637,6 +644,18 @@ export async function executeValuationWorkflow(
         noteTerminalAttempt("superseded", "input", input ? "input_changed" : "missing_input"),
       );
       return { status: "superseded" as const };
+    }
+    const missing = input.releaseMissing;
+    if (missing?.length) {
+      await step.do("valuation-release-gaps", async () => {
+        const at = new Date().toISOString();
+        await store.noteAttempt(params.ticker, {
+          runId: runId ?? "", status: "empty", stage: "input", updatedAt: at, reportStatus: "insufficient", errorCode: null,
+          gaps: missing.map(field => ({ code: "missing_inputs", field, period: input.financialPeriodEnd,
+            message: `${field} is unavailable for the earnings release ending ${input.financialPeriodEnd}.`, evidenceIds: [] })),
+        }, at, generation, params.fingerprint);
+      });
+      return { status: "empty" as const, reportStatus: "insufficient" as const, reason: "Incomplete earnings release", missing };
     }
 
     const market = await step.do("valuation-quote", async () => {

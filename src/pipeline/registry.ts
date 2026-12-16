@@ -16,7 +16,7 @@ export const EVENT_TYPES = [
   "transcript.stored", "explainer.published", "tree.published", "events.published",
   "business.classification.requested", "business.classification.published",
   "business.guide.published", "business.tags.requested", "business.tags.published",
-  "content.published", "translations.published",
+  "filing.manual.requested", "content.published", "translation.requested", "translations.published",
   "valuation.published",
   "macro.published",
   "presentation.unresolved",
@@ -35,7 +35,7 @@ export const TASK_NAMES = [
 export type TaskName = typeof TASK_NAMES[number];
 
 /** What a filing event says about the filing, for subscribers that only want some forms. */
-export type EventDetail = { mode?: "shadow-pilot"; form?: string; items?: string; accession?: string;
+export type EventDetail = { mode?: "shadow-pilot" | "accession-only"; requestId?: string; form?: string; items?: string; accession?: string;
   /** The layer a `feature.settings` event is about. */ feature?: Layer;
   /** Transcript metadata carried by `transcript.stored` events. */
   transcriptId?: string; periodEnd?: string; fiscalYear?: number; fiscalQuarter?: number; provider?: string };
@@ -119,6 +119,7 @@ const PERIODIC = /^(?:10-[QK]|20-F|40-F)(?:\/A)?$/;
 export type Subscription = { task: TaskName; when?: (event: PipelineEvent) => boolean };
 export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> = {
   "content.published": [{ task: "translate" }],
+  "translation.requested": [{ task: "translate" }],
   "filing.discovered": [
     // Every business filing: the rail lists current reports, Form 4s, offerings and proxies, and the run indexes the filings list for all.
     { task: "events", when: e => PERIODIC.test(form(e)) || /^(?:8-K|6-K|4)(?:\/A)?$/.test(form(e)) || isOfferingForm(form(e)) || isProxyForm(form(e)) },
@@ -154,7 +155,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   "fundamentals.updated": [{ task: "extract" }, { task: "peers" }, { task: "valuation" }],
   "business.guide.published": [{ task: "valuation" }],
   "explainer.published": [{ task: "business-guide" }],
-  "tree.published": [{ task: "business-guide" }, { task: "valuation" }],
+  "tree.published": [{ task: "business-guide" }],
   "macro.published": [{ task: "valuation" }],
   "presentation.unresolved": [{ task: "presentation" }],
   // A feature switch changed in the admin: the feature's first task checks whether there is something to write; the map's
@@ -176,7 +177,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
 export const SOURCES: Record<string, readonly EventType[]> = {
   // The only Cron: polls EDGAR, which pushes nothing. Automatic generation and translation follow scheduled analysis.
   "sec-discovery": ["company.added", "filing.discovered", "collection.requested", "archive.requested"],
-  "admin": ["company.added", "collection.requested", "maintenance.requested", "business.classification.requested", "business.tags.requested", "business.tags.published", "presentation.unresolved", "feature.settings"],
+  "admin": ["company.added", "collection.requested", "maintenance.requested", "business.classification.requested", "business.tags.requested", "business.tags.published", "presentation.unresolved", "feature.settings", "translation.requested"],
   "invocation": ["task.version_changed"],
   "publication-store": ["content.published"],
   "filing-material-store": ["filing.material.requested"],
@@ -193,8 +194,8 @@ export function validateRegistry(): string[] {
     if (type === "task.version_changed") errors.push("task.version_changed is routed by name and cannot be subscribed");
     if (!emitted.has(type)) errors.push(`${type} is subscribed but nothing emits it`);
     for (const { task } of subscriptions) if (!TASK_NAMES.includes(task)) errors.push(`${type} subscribes unknown task ${task}`);
-    if (type !== "content.published" && subscriptions.some(subscription => subscription.task === "translate"))
-      errors.push(`${type}: translation subscribes only to normal content publication`);
+    if (type !== "content.published" && type !== "translation.requested" && subscriptions.some(subscription => subscription.task === "translate"))
+      errors.push(`${type}: translation subscribes only to content publication and explicit translation requests`);
   }
   for (const task of TASK_NAMES) {
     const meta = TASKS[task];

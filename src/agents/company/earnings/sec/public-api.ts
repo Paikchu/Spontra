@@ -3,9 +3,11 @@ import type { SecFiscalPeriod } from "../report-contract.ts";
 import { normalizeTicker } from "../../../../foundation/financials/runtime/policy.ts";
 import { cleanSecAccession, type SecFilingWithSummary } from "./sec.ts";
 import { decodePageCursor, encodePageCursor } from "./config.ts";
+import { archivedReleaseDates } from "./archived-release-date.ts";
+import type { DisclosureArchiveEnv } from "../../../../foundation/financials/data/disclosure-audit.ts";
 import { D1SecRepository } from "./d1.ts";
 import { readCachedSecFeed } from "./feed.ts";
-import { compareFilingListKeys, mergeCompanyFilings, type MergedFilingEntry, type MergeFilingsResult } from "../quarter-merge.ts";
+import { compareFilingListKeys, earningsDisclosureDay, mergeCompanyFilings, type MergedFilingEntry, type MergeFilingsResult } from "../quarter-merge.ts";
 import { LEGACY_QUARTER_BUNDLE_PREFIX, normalizeStoredTopicMeta, QUARTER_ALIAS_PREFIX, REPORT_TOPIC_PREFIX } from "../quarter-bundle.ts";
 import type { EventsPublication } from "../sec-events/events-contract.ts";
 import { eventsCacheKey } from "../sec-events/read.ts";
@@ -113,7 +115,7 @@ export async function getPublicFilingPage(
   rawTicker: string,
   rawCursor: string | null,
   rawLimit: string | null,
-  { showReports = true, includeReportBody = true } = {},
+  { showReports = true, includeReportBody = true, archive }: { showReports?: boolean; includeReportBody?: boolean; archive?: DisclosureArchiveEnv } = {},
 ): Promise<PublicFilingPage> {
   const ticker = normalizeTicker(rawTicker);
   if (!ticker) throw new AnalysisRequestError("INVALID_TICKER", "Ticker is invalid.");
@@ -124,7 +126,7 @@ export async function getPublicFilingPage(
     readCachedSecFeed(repository, ticker),
     cursor ? Promise.resolve(null) : repository.countPublicFilings(ticker),
     showReports
-      ? pageReportTopics(repository, ticker, cursor, limit, { includeReportBody })
+      ? pageReportTopics(repository, ticker, cursor, limit, { includeReportBody, archive })
       : repository.listPublicFilings(ticker, rawCursor, limit, { hydrateReport: false }).then(page => ({
           filings: page.filings.map(filing => ({ filing, fiscalPeriod: null, isEarningsReport: false, reportBundle: null })),
           nextCursor: page.nextCursor,
@@ -160,14 +162,24 @@ async function pageReportTopics(
   ticker: string,
   cursor: ReturnType<typeof decodePageCursor>,
   limit: number,
-  { includeReportBody = true } = {},
+  { includeReportBody = true, archive }: { includeReportBody?:boolean; archive?: DisclosureArchiveEnv } = {},
 ) {
   const [index, events, persistedBundles] = await Promise.all([
     repository.listPublicFilingIndex(ticker),
     repository.getCache<EventsPublication>(eventsCacheKey(ticker)).catch(() => null),
     readPersistedTopics(repository, ticker),
   ]);
-  const merged = mergeCompanyFilings({ ...index, persistedBundles, fiscalPeriods: new Map(), events: events?.payload.events ?? [] });
+  const merged = mergeCompanyFilings({ ...index, persistedBundles, fiscalPeriods: new Map(), events: events?.payload.events ?? [], displayDisclosureDate: true });
+  if (archive) {
+    const days = await archivedReleaseDates(archive,ticker,merged.filings.slice(0,limit)).catch(() => null);
+    if (days?.size) {
+      for (const entry of merged.filings) {
+        const original = entry.isEarningsReport && entry.reportBundle && days.get(entry.reportBundle.periodEnd);
+        if (original && original < entry.filing.filingDate) entry.filing.filingDate = original;
+      }
+      merged.filings.sort((a,b) => compareFilingListKeys(listKey(a),listKey(b)));
+    }
+  }
   const cursorKey = cursor && { ...cursor, isEarningsReport: cursor.isEarningsReport
     ?? (merged.filings.find(({ filing }) => filing.accessionNumber === cursor.accessionNumber)?.isEarningsReport ?? false) };
   const remaining = cursorKey ? merged.filings.filter(item => compareFilingListKeys(listKey(item), cursorKey) > 0) : merged.filings;
@@ -282,7 +294,8 @@ export async function getPublicFiling(
   if (!filing && !reportBundle) return null;
   if (!filing && reportBundle) {
     const latestSource = reportBundle.sources[0];
-    const filingDate = reportBundle.updatedAt?.slice(0, 10) ?? latestSource?.filingDate ?? reportBundle.periodEnd;
+    const filingDate = reportBundle.topicKind === "earnings" ? earningsDisclosureDay(reportBundle) ?? ""
+      : reportBundle.updatedAt?.slice(0, 10) ?? latestSource?.filingDate ?? reportBundle.periodEnd;
     const syntheticFiling: SecFilingWithSummary = {
       ticker,
       cik: company?.cik ?? "",

@@ -19,6 +19,8 @@ export type MergedFilingEntry = {
 };
 
 export type MergeFilingsInput = {
+  /** Only the reader's feed is dated to the announcement. Research as-of checks need the latest source. */
+  displayDisclosureDate?: boolean;
   filings: SecFilingWithSummary[];
   fiscalPeriods: Map<string, SecFiscalPeriod | null>;
   persistedBundles: FilingReportBundleMeta[];
@@ -89,6 +91,31 @@ export function compareFilingListKeys(a: { filingDate: string; accessionNumber: 
   return b.filingDate.localeCompare(a.filingDate)
     || Number(b.isEarningsReport) - Number(a.isEarningsReport)
     || b.accessionNumber.localeCompare(a.accessionNumber);
+}
+
+/**
+ * The day the results first became public. A transcript, amendment or a research
+ * update can change the report, but must not move the earnings card in the feed.
+ * Prefer the release actually incorporated in the topic. A 2.02 candidate inferred
+ * from timing alone can also be a preliminary production update.
+ */
+export function earningsDisclosureDay(
+  bundle: Pick<FilingReportBundleMeta, "topicKind" | "periodEnd" | "sources">,
+  originalSources: readonly FilingReportSourceRef[] = bundle.sources,
+): string | null {
+  if (bundle.topicKind !== "earnings") return null;
+  const days = (sources: readonly FilingReportSourceRef[], kind: FilingReportSourceRef["disclosureKind"], forms: RegExp) =>
+    sources.filter(s => s.disclosureKind === kind && forms.test(s.form))
+      .map(s => s.filingDate?.slice(0, 10))
+      .filter(d => ISO_DATE_RE.test(d) && d >= bundle.periodEnd && Number.isFinite(Date.parse(d))
+        && new Date(d).toISOString().slice(0, 10) === d).sort();
+  const periodic = days(bundle.sources, "periodic-report", /^(?:10-Q|10-K|20-F|40-F)$/i)[0];
+  const releases = (sources: readonly FilingReportSourceRef[]) => days(sources, "earnings-release", /^(?:8-K|6-K)$/i)
+    .filter(day => !periodic || day <= periodic);
+  const explicit = releases(originalSources)[0];
+  const inferred = releases(bundle.sources);
+  return explicit ?? (periodic ? inferred.at(-1) : inferred[0]) ?? periodic
+    ?? days(bundle.sources, "amendment", /^(?:10-Q|10-K|20-F|40-F|8-K|6-K)\/A$/i)[0] ?? null;
 }
 
 function hasReportSubstance(filing: SecFilingWithSummary): boolean {
@@ -326,11 +353,14 @@ export function mergeCompanyFilings(input: MergeFilingsInput): MergeFilingsResul
       }
     }
 
+    const displayDay = input.displayDisclosureDate && topicKind === "earnings"
+      ? earningsDisclosureDay(bundle, bucket.persistedBundle?.sources ?? []) ?? sortedMembers.at(-1)?.filingDate ?? ""
+      : latestFilingDate;
     merged.push({
       filing: {
         ...canonical,
         summary: topicSummary,
-        filingDate: latestFilingDate,
+        filingDate: displayDay,
         reportDate: canonical.reportDate || bucket.periodEnd,
       },
       isEarningsReport: topicKind === "earnings",

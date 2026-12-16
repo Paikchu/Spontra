@@ -28,6 +28,7 @@ import {
 import type { CalcRequest } from "./runtime/calculator.ts";
 import {
   CITATION,
+  calcSchema,
   RESEARCH_BUDGET,
   checkValuationIds,
   ensurePublicContextAdapter,
@@ -142,6 +143,49 @@ const publicUseSchema = z.object({
   financialVariable: z.string().min(1),
 });
 
+const outputSchemas = {
+  "dimensions.json": z.array(dimensionOutputSchema).length(VALUATION_DIMENSIONS.length),
+  "going-concern.json": goingConcernSchema,
+  "model-request.json": calcSchema,
+  "insufficient.json": z.object({ reason: z.string().min(10).max(800), missingFactIds: z.array(z.string()).optional() }),
+  "redteam.json": redTeamSchema,
+  "redteam-resolution.json": redTeamResolutionSchema,
+  "composed.json": composedSchema,
+  "near-term-forecast.json": nearTermForecastInputSchema,
+  "public-research-uses.json": z.array(publicUseSchema),
+};
+type OutputFile = keyof typeof outputSchemas;
+
+// A single verification round should report all malformed files. Leave evidence,
+// numerical and eligibility checks to the semantic validators below.
+async function checkOutputFiles(workspace: ComputerWorkspaceLike, state: ValuationState) {
+  const names = Object.keys(outputSchemas) as OutputFile[];
+  const files = new Map<OutputFile, string>();
+  for (const name of names) {
+    const raw = await readWorkspaceTextOptional(workspace.fs, WORKSPACE_OUT + "/" + name);
+    if (raw != null) files.set(name, raw);
+  }
+  const errors: string[] = [];
+  const model = files.has("model-request.json");
+  if (model === files.has("insufficient.json")) errors.push("Submit exactly one of model-request.json or insufficient.json.");
+  const required: OutputFile[] = ["dimensions.json", "composed.json"];
+  if (model) required.push("redteam.json", "redteam-resolution.json");
+  if (state.frozenSources) required.push("near-term-forecast.json");
+  if (state.publicResearch?.reports.length) required.push("public-research-uses.json");
+  for (const name of required) if (!files.has(name)) errors.push("Missing out/" + name);
+  for (const [name, raw] of files) {
+    let value: unknown;
+    try { value = JSON.parse(raw); } catch { errors.push(name + " is invalid JSON"); continue; }
+    const checked = outputSchemas[name].safeParse(value);
+    if (!checked.success) {
+      for (const issue of checked.error.issues.slice(0, 5)) {
+        errors.push(name + "." + issue.path.join(".") + " — " + issue.message.slice(0, 220));
+      }
+    }
+  }
+  return { files, errors };
+}
+
 export const PURE_PI_VALUATION_SYSTEM = `You are a single autonomous equity valuation analyst operating inside a persistent SQLite DO Workspace with an isolated V8 JS execution runtime (codemode).
 
 Your runtime provides:
@@ -153,6 +197,8 @@ Your runtime provides:
   - codemode:spontra (verify() to validate all deliverables in /workspace/out/)
 
 Rules:
+Start with /workspace/in/schemas/*.json, especially model-request.json. These are exact input schemas. The prior calculator request is illustrative and uses a different shape. Build a first complete draft early, run verify, then reserve the remaining turns to address every error. Never use made-up evidence or placeholder numbers to test the calculator.
+
 1. Never invent financial numbers or cite unregistered evidence IDs. Facts belong in model arrays; narrative citations use bracketed registered [e...] evidence IDs.
 2. Call codemode:valuation.calculate(request) using the exact CalcArgs schema documented in /workspace/CONTRACT.md (and seeded in /workspace/in/prior-request.json) before writing /workspace/out/composed.json.
 3. Perform self-critical counter-evidence review in /workspace/out/redteam.json and /workspace/out/redteam-resolution.json before composing the memo.
@@ -199,6 +245,8 @@ ${options.hasPriorRequest ? "- `/workspace/in/prior-request.json`: CalcArgs-shap
 - \`import * as web from "codemode:web"\` (non-SEC public pages only; \`web.read\` registers and returns \`evidenceId\`, subject to search/read quotas).
 - \`import * as utils from "codemode:utils"\` (\`round\`, \`safeDiv\`, \`pctChange\`, \`cagr\`, \`parseCsv\`).
 - \`import * as spontra from "codemode:spontra"\`: \`await spontra.verify()\`.
+
+Read the matching schema in /workspace/in/schemas/ before writing each file. Eligible evidenceIds in arrays are bare IDs. Add brackets only inside prose. A scored non-valuation dimension needs a registered SEC passage. For goingConcern use status "resolved", "unresolved" or "unknown", a rationale and an array of {evidenceId,quote} objects quoting the SEC source. Include those IDs in financialResilience. In redteam.json include one to three weakestAssumptions, boolean decisiveCounterEvidence and counterEvidenceIds. Submit redteam-resolution.json with boolean revised and a resolutionSummary of at least 20 characters. Avoid custom computation scripts when the built-in model suffices.
 
 ## 3. Required Deliverables (\`/workspace/out/\`)
 1. \`/workspace/out/dimensions.json\`: JSON array covering ALL 5 dimensions: \`${VALUATION_DIMENSIONS.join(", ")}\` (scores \`0..10\` in \`0.5\` steps or \`null\` with \`gaps\`; cite \`[e...]\` evidence IDs).
@@ -322,6 +370,13 @@ export function buildValuationWorkspaceFiles(deps: {
       readOnly: true,
     },
   ];
+  for (const [name, schema] of Object.entries(outputSchemas)) {
+    files.push({
+      path: "/workspace/in/schemas/" + name,
+      content: JSON.stringify(z.toJSONSchema(schema, { io: "input", reused: "ref" })),
+      readOnly: true,
+    });
+  }
   if (priorRequest) {
     files.push({
       path: "/workspace/in/prior-request.json",
@@ -395,6 +450,10 @@ export async function verifyValuationDeliverables(
     return persistValuationIssues(workspace, ["Remove new-evidence.json. Cite evidence IDs from the host readers or frozen inputs only."]);
   }
 
+  const checked = await checkOutputFiles(workspace, next);
+  if (checked.errors.length) return persistValuationIssues(workspace, checked.errors);
+  const rawFile = (name: OutputFile) => checked.files.get(name) ?? null;
+
   // 2. Optional calc.js / calc.mjs + computations.json
   const hasCalc =
     (await pathExists(workspace.fs, `${WORKSPACE_OUT}/calc.js`)) ||
@@ -415,7 +474,7 @@ export async function verifyValuationDeliverables(
   }
 
   // 3. Optional going-concern.json
-  const rawGc = await readWorkspaceTextOptional(workspace.fs, `${WORKSPACE_OUT}/going-concern.json`);
+  const rawGc = rawFile("going-concern.json");
   if (rawGc !== null) {
     try {
       next.goingConcern = goingConcernSchema.parse(JSON.parse(rawGc));
@@ -425,13 +484,13 @@ export async function verifyValuationDeliverables(
   }
 
   // 4. Required dimensions.json
-  const rawDims = await readWorkspaceTextOptional(workspace.fs, `${WORKSPACE_OUT}/dimensions.json`);
+  const rawDims = rawFile("dimensions.json");
   if (!rawDims) {
     return persistValuationIssues(workspace, [`Missing ${WORKSPACE_OUT}/dimensions.json`]);
   }
   let dims: Array<z.infer<typeof dimensionOutputSchema>>;
   try {
-    dims = z.array(dimensionOutputSchema).min(VALUATION_DIMENSIONS.length).parse(JSON.parse(rawDims));
+    dims = outputSchemas["dimensions.json"].parse(JSON.parse(rawDims));
   } catch (err) {
     return persistValuationIssues(workspace, [`Invalid out/dimensions.json: ${err instanceof Error ? err.message : String(err)}`]);
   }
@@ -487,16 +546,14 @@ export async function verifyValuationDeliverables(
   next.researchDone = true;
 
   // 5. Required model-request.json or insufficient.json
-  const rawIns = await readWorkspaceTextOptional(workspace.fs, `${WORKSPACE_OUT}/insufficient.json`);
-  const rawReq = await readWorkspaceTextOptional(workspace.fs, `${WORKSPACE_OUT}/model-request.json`);
+  const rawIns = rawFile("insufficient.json");
+  const rawReq = rawFile("model-request.json");
   if (!rawIns && !rawReq) {
     return persistValuationIssues(workspace, [`Provide either ${WORKSPACE_OUT}/model-request.json or ${WORKSPACE_OUT}/insufficient.json`]);
   }
   if (rawIns) {
     try {
-      const ins = z
-        .object({ reason: z.string().min(10).max(800), missingFactIds: z.array(z.string()).optional() })
-        .parse(JSON.parse(rawIns));
+      const ins = outputSchemas["insufficient.json"].parse(JSON.parse(rawIns));
       next.insufficient = ins.reason;
       next.calc = null;
       next.modelGaps = [
@@ -528,8 +585,8 @@ export async function verifyValuationDeliverables(
   next.assumptionsDone = true;
 
   // 6. Red-team self-audit & resolution (mandatory when model was computed)
-  const rawRedTeam = await readWorkspaceTextOptional(workspace.fs, `${WORKSPACE_OUT}/redteam.json`);
-  const rawResolution = await readWorkspaceTextOptional(workspace.fs, `${WORKSPACE_OUT}/redteam-resolution.json`);
+  const rawRedTeam = rawFile("redteam.json");
+  const rawResolution = rawFile("redteam-resolution.json");
   if (next.calc) {
     if (!rawRedTeam) {
       return persistValuationIssues(workspace, [`Missing ${WORKSPACE_OUT}/redteam.json`]);
@@ -571,7 +628,7 @@ export async function verifyValuationDeliverables(
   }
 
   // 7. Optional / conditional near-term-forecast.json
-  const rawForecast = await readWorkspaceTextOptional(workspace.fs, `${WORKSPACE_OUT}/near-term-forecast.json`);
+  const rawForecast = rawFile("near-term-forecast.json");
   if (next.frozenSources && !rawForecast) {
     return persistValuationIssues(workspace, [`Missing ${WORKSPACE_OUT}/near-term-forecast.json required in snapshot mode`]);
   }
@@ -604,10 +661,10 @@ export async function verifyValuationDeliverables(
   }
 
   // 8. Conditional public-research-uses.json
-  const rawUses = await readWorkspaceTextOptional(workspace.fs, `${WORKSPACE_OUT}/public-research-uses.json`);
+  const rawUses = rawFile("public-research-uses.json");
   if (rawUses) {
     try {
-      const parsedUses = z.array(publicUseSchema).parse(JSON.parse(rawUses));
+      const parsedUses = outputSchemas["public-research-uses.json"].parse(JSON.parse(rawUses));
       if (next.publicResearch) {
         const claimMap = new Map<string, { shockId: string }>();
         for (const { report } of next.publicResearch.reports) {
@@ -661,7 +718,7 @@ export async function verifyValuationDeliverables(
   }
 
   // 9. Required composed.json
-  const rawComposed = await readWorkspaceTextOptional(workspace.fs, `${WORKSPACE_OUT}/composed.json`);
+  const rawComposed = rawFile("composed.json");
   if (!rawComposed) {
     return persistValuationIssues(workspace, [`Missing ${WORKSPACE_OUT}/composed.json`]);
   }
@@ -1048,7 +1105,10 @@ export async function valuationPiLoader(
     },
     finalize: async ({ workspace, status, reason, capped }) => {
       const verified = await verifyValuationDeliverables(workspace, start);
-      const finalState = verified.ok && verified.state ? verified.state : start;
+      const finalState = verified.ok && verified.state ? verified.state : {
+        ...start,
+        verificationGaps: Object.keys(outputSchemas).filter(name => verified.errors.some(error => error.includes(name))),
+      };
       const runFailed = !verified.ok && (status === "unanswered" || capped || reason === "aborted");
       return {
         output: finalState,

@@ -1,3 +1,4 @@
+import { manualTranslationRequest, hasManualTranslationReceipt } from "./translation/scheduling.ts";
 import { allowData, dataTickers } from "../foundation/financials/runtime/policy.ts";
 import { companyPolicyEnvironment, featureTickersFor } from "../foundation/financials/data/company-policy.ts";
 import { deriveCompany, REPORT_QUARTERS_VERSION, REPORT_SELECTION_VERSION } from "../foundation/financials/data/derived.ts";
@@ -73,7 +74,8 @@ export const TASK_IMPLEMENTATIONS: Record<TaskName, TaskImplementation> = {
   "map-derive": {
     // Which archived filings are read changes without the parsed quarters changing: v3 reads every filing in a filing-date window;
     // v4 reads an annual report with the previous one when either it or its third-quarter report notes reclassified prior periods.
-    version: `map-derive.v4:${REPORT_QUARTERS_VERSION}:${REPORT_SELECTION_VERSION}`,
+    // v5 checks the most recent earnings exhibit for cash-flow and balance-sheet figures.
+    version: `map-derive.v5:${REPORT_QUARTERS_VERSION}:${REPORT_SELECTION_VERSION}`,
     async run(env, ticker, { causeId }) {
       if (!await isDataCompany(env, ticker)) return { status: "done", detail: { skipped: "not a data company" } };
       const result = await deriveCompany({ DB: env.DB!, SEC_FILINGS: env.SEC_FILINGS }, ticker, undefined, causeId);
@@ -151,13 +153,14 @@ export async function runTaskMessage(env: AnalysisEnv, message: TaskMessage, now
     await db.prepare("DELETE FROM pipeline_due WHERE ticker = ? AND task = ? AND due_at = ?").bind(message.ticker, message.task, row.due_at).run();
     return { outcome: "done", detail: { skipped: `${scope} is off for this company` } };
   }
-  const pausedAt = (await scheduledAnalysisPauses(db)).at(message.ticker);
+  const manualRequest = message.task === "translate" ? manualTranslationRequest(row.cause_id) : undefined;
+  const manualTranslation = manualRequest !== undefined && await hasManualTranslationReceipt(db, message.ticker, manualRequest);
+  const pausedAt = manualTranslation ? null : (await scheduledAnalysisPauses(db)).at(message.ticker, message.task);
   if (scope === "publication" ? pausedAt !== null : beforePause(row.first_requested_at, pausedAt)) {
     await db.prepare("UPDATE pipeline_due SET held_at = ? WHERE ticker = ? AND task = ? AND due_at = ?").bind(now.toISOString(), message.ticker, message.task, row.due_at).run();
     return { outcome: "held" };
   }
   const outcome = await TASK_IMPLEMENTATIONS[message.task].run(env, message.ticker, { causeId: message.id, now, trigger: row.cause_id ?? null });
-  const at = new Date().toISOString();
   if (outcome.status === "done") {
     // A trigger that arrived during the run moved due_at; its row and message stay for the next run.
     await db.prepare("DELETE FROM pipeline_due WHERE ticker = ? AND task = ? AND due_at = ?").bind(message.ticker, message.task, row.due_at).run();
@@ -168,6 +171,8 @@ export async function runTaskMessage(env: AnalysisEnv, message: TaskMessage, now
   // can run again on the queue's retry; moved first, the retry would find the row moved, call itself superseded, and the
   // task would never run again. A message whose row did not move (a newer trigger did) arrives superseded: harmless.
   await env.PIPELINE_TASKS!.send({ ...message, id: crypto.randomUUID(), causeId: message.id, dueAt }, { contentType: "json", delaySeconds: delaySeconds(dueAt, Date.now()) });
-  await db.prepare("UPDATE pipeline_due SET due_at = ?, first_requested_at = ? WHERE ticker = ? AND task = ? AND due_at = ?").bind(dueAt, at, message.ticker, message.task, row.due_at).run();
+  // A continuation remains part of the original request. Resetting its age
+  // on every poll would defeat the six-hour dependency limit.
+  await db.prepare("UPDATE pipeline_due SET due_at = ? WHERE ticker = ? AND task = ? AND due_at = ?").bind(dueAt, message.ticker, message.task, row.due_at).run();
   return { outcome: "later", detail: outcome.detail };
 }

@@ -11,11 +11,11 @@ import type { AiRunKind, AiRunStep } from './ai-runs-admin.ts';
 export type FeatureRunProgress = { kind: AiRunKind | "report"; status: string; stage: string | null; steps: AiRunStep[]; startedAt: string; updatedAt: string };
 export const COMPANY_LAYER_STATUS_LABELS = {
   disabled: '已关闭', paused: '已暂停', pending: '待生成', queued: '排队中', running: '运行中',
-  ready: '已完成', partial: '部分完成', outdated: '待更新', failed: '失败',
+  ready: '已完成', partial: '待核验', outdated: '待更新', failed: '失败', retrying: '等待重试',
 } as const;
 export type CompanyLayerStatusCode = keyof typeof COMPANY_LAYER_STATUS_LABELS;
 /** The server selects one preset from observed switches, work and publication records. */
-export type CompanyLayerStatus = { code: CompanyLayerStatusCode; label: typeof COMPANY_LAYER_STATUS_LABELS[CompanyLayerStatusCode] };
+export type CompanyLayerStatus = { code: CompanyLayerStatusCode; label: typeof COMPANY_LAYER_STATUS_LABELS[CompanyLayerStatusCode]; detail?: string; retryAt?: string };
 export type BusinessMapCompany = FinancialMaintenanceCompany & {
   layerStatuses: Record<Layer, CompanyLayerStatus>;
   /** Whether new filings and new task versions start this company's analysis on their own. */
@@ -46,6 +46,7 @@ export type BusinessMapCompany = FinancialMaintenanceCompany & {
     run: "running" | "queued" | null;
     /** The feature's runs executing now, with the step each has reached. */
     progress: FeatureRunProgress[];
+    retries?: { task: string; at: string; attempts: number; reason: string }[];
     /** The failed run that switched the feature off (messages.ts); null once it is switched on again. */
     failure: { at: string; detail: string | null } | null }>;
 };

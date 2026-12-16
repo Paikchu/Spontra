@@ -1,5 +1,5 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Refresh as RefreshCw } from "reicon-react";
 import type { ReportAdminItem, ReportAdminPage, ReportAdminStatus, ReportRunProcess } from '@/src/api/admin/types/admin';
 import { adminApi } from './admin-api';
@@ -25,6 +25,7 @@ export function CompanyReports({
   const [state, setState] = useState<State>({ status: 'loading' });
   const [refresh, setRefresh] = useState(0);
   const [sent, setSent] = useState<Record<string, string>>({});
+  const submitting = useRef(new Set<string>());
   const [rechecked, setRechecked] = useState<Record<string, Array<{ block: string; ref: string; shown: string; status: string; reason?: string }>>>({});
   const [viewing, setViewing] = useState<string | null>(null);
   const [process, setProcess] = useState<ReportRunProcess | 'loading' | 'error' | null>(null);
@@ -78,18 +79,20 @@ export function CompanyReports({
     }
   }
 
-  async function regenerate(report: ReportAdminItem, mode: 'regenerate' | 'revise' = 'regenerate') {
+  async function regenerate(report: ReportAdminItem, mode: 'analyze-only' | 'regenerate' | 'revise' = 'analyze-only') {
     const key = report.accessionNumber;
+    if (submitting.current.has(key)) return;
+    submitting.current.add(key);
     setSent(s => ({ ...s, [key]: '提交中' }));
     try {
-      const res = await adminApi<{ jobId?: string }>(`reports/${report.ticker}/${report.accessionNumber}/${mode}`, { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: '{}' });
-      setSent(s => ({ ...s, [key]: res.jobId ? `已开新任务 · ${res.jobId.slice(-8)}` : '已提交' }));
+      const res = await adminApi<{ jobId?: string; status?: string; stage?: string }>(`reports/${report.ticker}/${report.accessionNumber}/${mode}`, { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: '{}' });
+      setSent(s => ({ ...s, [key]: res.status === 'failed' ? '提交失败' : '' }));
       setRefresh(n => n + 1);
       onMutated?.();
     } catch (error) {
       if (isAdminUnauthorized(error)) onUnauthorized();
       setSent(s => ({ ...s, [key]: error instanceof Error ? error.message : '提交失败' }));
-    }
+    } finally { submitting.current.delete(key); }
   }
 
   const reports = state.status === 'ready' ? state.reports : [];
@@ -104,11 +107,15 @@ export function CompanyReports({
           <TableHead scope="row"><span className="ra-mono" title={r.accessionNumber}>{r.form}</span></TableHead>
           <TableCell>{r.reportDate || '—'}</TableCell>
           <TableCell>{r.filingDate}</TableCell>
-          <TableCell aria-live="polite" title={r.errorCode ?? undefined}><span className="bm-layer-status" data-state={r.status}>{STATUS[r.status]}{r.status === 'processing' && r.stage ? ` · ${r.stage}` : ''}{r.status === 'failed' && r.errorCode ? ` · ${r.errorCode}` : ''}</span></TableCell>
+          <TableCell aria-live="polite" title={r.errorCode ?? undefined}><span className="bm-layer-status" data-state={r.status}>{r.status === 'pending' && r.automaticAnalysisPaused ? '已发现 · 未排队：自动分析暂停'
+            : r.status === 'pending' && !r.indexed ? '已发现 · 尚未索引'
+            : r.status === 'processing' && r.stage === 'manual-material' ? '已排队 · 等待材料'
+            : r.status === 'failed' && r.errorCode === 'MANUAL_MATERIAL_BLOCKED' ? '材料准备失败'
+            : STATUS[r.status]}{r.status === 'failed' && r.errorCode && r.errorCode !== 'MANUAL_MATERIAL_BLOCKED' ? ` · ${r.errorCode}` : ''}</span></TableCell>
           <TableCell>{r.generatedAt?.slice(0, 10) ?? '—'}</TableCell>
           <TableCell><div className="bm-report-actions">
-            <button className="fm-button" type="button" disabled={!r.canRegenerate || r.status === 'processing' || sent[r.accessionNumber] === '提交中'} onClick={() => void regenerate(r)} aria-label={`重新分析 ${r.form} ${r.reportDate}`}>重新分析</button>
-            <button className="fm-button" type="button" disabled={!r.canRegenerate || r.status === 'processing' || sent[r.accessionNumber] === '提交中'} onClick={() => setControlDialog({ report: r, mode: 'resume' })} aria-label={`断点续跑 ${r.form} ${r.reportDate}`}>断点续跑</button>
+            <button className="fm-button" type="button" disabled={!r.canRegenerate || r.status === 'processing' || sent[r.accessionNumber] === '提交中'} onClick={() => void regenerate(r, r.generatedAt ? 'regenerate' : 'analyze-only')} aria-label={`${r.generatedAt ? '重新分析' : '仅分析这份文件'} ${r.form} ${r.reportDate}`}>{r.generatedAt ? '重新分析' : '仅分析这份文件'}</button>
+            {r.workflowInstanceId && r.stage !== 'manual-material' && <button className="fm-button" type="button" disabled={!r.canRegenerate || r.status === 'processing' || sent[r.accessionNumber] === '提交中'} onClick={() => setControlDialog({ report: r, mode: 'resume' })} aria-label={`断点续跑 ${r.form} ${r.reportDate}`}>断点续跑</button>}
             {r.generatedAt && /^(10-[QK]|20-F|40-F)/.test(r.form) && <button className="fm-button" type="button" disabled={!r.canRegenerate || r.status === 'processing' || sent[r.accessionNumber] === '提交中'} onClick={() => void regenerate(r, 'revise')} aria-label={`修订 ${r.form} ${r.reportDate}`}>修订</button>}
             {r.generatedAt && <button className="fm-button" type="button" disabled={sent[r.accessionNumber] === '核对中'} onClick={() => void recheck(r)} aria-label={`核对 ${r.form} ${r.reportDate}`}>核对</button>}
             {r.generatedAt && <button className="fm-button" type="button" disabled={!r.canRegenerate || r.status === 'processing' || sent[r.accessionNumber] === '抽取要点中'} onClick={() => void backfillCard(r)} aria-label={`提取要点卡片 ${r.form} ${r.reportDate}`}>要点卡片</button>}

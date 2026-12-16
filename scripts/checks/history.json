@@ -84,7 +84,8 @@
     "0080_retire_capital_flow.sql": "9ee95fa48d9ee9872b9f19738d9648e4baf791014b0fe3fbd4baf21b36f291c9",
     "0081_user_agent_subscribers.sql": "f6df371662d6f65db2e11f78af7a37e17e25944c830ab5465d24301d8612880f",
     "0082_drop_retired_tables.sql": "7253d88d33abf87574e1b96d1db9dbcce31b37b9ae8abce64e5cb795325becd5",
-    "0083_drop_second_pass_retired_tables.sql": "0236be4d423b61f34c464f7c1351be12349d915bb5be4c5dbb1e8f8041fc2d9d"
+    "0083_drop_second_pass_retired_tables.sql": "0236be4d423b61f34c464f7c1351be12349d915bb5be4c5dbb1e8f8041fc2d9d",
+    "0084_scheduled_translation_company.sql": "ee0ba7494b3a5465550d037bd8b8e4d3c9a581cb367963f1a7b5f7f983833a43"
   },
   "durableObjects": [
     {

@@ -33,16 +33,17 @@ export async function buildPeriodExtract(env: AnalysisEnv, ticker: string, now =
   const snapshot = await readMapDerived(db, flow);
   if (!snapshot) return null;
   const quarters = [...new Map([...(snapshot.reports?.quarters ?? []), ...flow.quarters].map(q => [q.periodEnd, q])).values()];
-  const capital = snapshot.capital;
-  const fundamentals = await getSecFundamentals(db, { ticker, periodCount: 12 }).then(r => readFindingFundamentals(r, ticker)).catch(() => null);
-  const data: FindingData = { quarters, history: publication.history ?? null, capital, fundamentals };
+  const { capital, release } = snapshot;
+  const fundamentals = await getSecFundamentals(db, { ticker, periodCount: 12, release }).then(r => readFindingFundamentals(r, ticker)).catch(() => null);
+  const data: FindingData = { quarters, history: publication.history ?? null, capital, fundamentals, ...(release ? { release } : {}) };
   const sources = new Map<string, ExplainerSource>();
   for (const q of quarters) for (const s of q.sources) if (isSecUrl(s.url) && !sources.has(s.id)) sources.set(s.id, { id: s.id, title: s.title, url: s.url, kind: "sec", publishedAt: s.publishedAt ?? null });
+  if (release) sources.set(release.accession, { id: release.accession, title: release.form + " earnings release", url: release.url, kind: "sec", publishedAt: release.filedAt });
   const ledger = buildLedger(data, newest.periodEnd, [...sources.values()].slice(0, 40));
   // By what it says: the periods covered, and the newest backlog, not when anything was rebuilt.
   const fingerprint = await sha256(JSON.stringify({ version: EXTRACT_VERSION, checkup: STATEMENT_ANALYSIS_VERSION, ticker, periodEnd: newest.periodEnd,
     quarters: quarters.map(q => q.periodEnd).sort(), capital: capital?.quarters.map(q => q.periodEnd).sort() ?? [], rpo: capital?.quarters.find(q => q.periodEnd === newest.periodEnd)?.rpo?.total ?? null,
-    fundamentals: fundamentals ? await sha256(JSON.stringify(fundamentals)) : null, ledger: await sha256(JSON.stringify(ledger)) }));
+    release, fundamentals: fundamentals ? await sha256(JSON.stringify(fundamentals)) : null, ledger: await sha256(JSON.stringify(ledger)) }));
   return { schemaVersion: EXTRACT_VERSION, ticker, periodEnd: newest.periodEnd, generatedAt: now.toISOString(), data, ledger, fingerprint };
 }
 

@@ -19,7 +19,7 @@ import { checkArtifactTranslation, extractArtifactTranslation } from "../../foun
 import { ArtifactTranslationDeferred, artifactSourceSettled, artifactTranslationProgress, publishArtifactTranslation, readArtifactSources, type ArtifactSource, type TranslationReview } from "./artifacts.ts";
 import { readArtifactVersion, type ArtifactStoreEnv } from "../../foundation/publishing/artifact/store.ts";
 import { z } from "zod";
-import { requireTranslationScheduled, TranslationPaused } from "./scheduling.ts";
+import { requireTranslationScheduled, TranslationPaused, hasManualTranslationReceipt } from "./scheduling.ts";
 
 /**
  * The translator. Reads a company's English publications exactly as the read API
@@ -140,7 +140,7 @@ const SYSTEM = `你把美股财报分析网站上的英文文字翻译成简体�
 - 来源 ID、hash、URL、accession 必须逐字保留，不能当成数字或金额转换；9M capex 中的 9M 表示前9个月，不是900万。只有语义明确的金额才转换单位。
 - 预测年份序号和显式月份长度保留阿拉伯数字，例如 year-3 → 第3年、24 months → 24个月，不要只转写成中文数词。
 - {value}、{change}、{label}、{period} 这类占位符原样保留，位置可按中文语序调整。
-- HTML 报告中的 {o0}、{c0} 是内联标签开合，{x0} 是受保护的数字或原文；所有这种带编号占位符必须逐个原样保留，保持正确嵌套，可以调整整体位置；不输出 HTML 标签。
+- HTML 报告中的 {o0}、{c0} 是内联标签开合，{x0} 是受保护的数字或原文；所有这种带编号占位符必须逐个原样保留，保持正确嵌套，多个金融数值占位符必须保留相对顺序，不在其前后添加正负号、货币、数量级或单位。不输出 HTML 标签。
 - values 给出每个 {xN} 的原始可见文字，供理解金额、日期、期间和符号；据此理解日/月/年、增长率的位置，但译文中仍原样写 {xN}，不得替换成具体数值。
 - 仅当整条内容完全由公司名、产品名、服务套餐名称或通用缩写组成，无需翻译时，zh 原样返回，并添加 "preserveNames":true；普通标题和句子必须译成中文。
 - Markdown 结构（标题 #、列表 -、表格 |、公式 $$）逐行保持，只翻译其中的文字；表格的数字单元格照抄。
@@ -165,8 +165,8 @@ type TranslationPrompt = { i: number; text: string; context?: string; values?: R
 export type AskTranslations = (stage: string, items: TranslationPrompt[]) => Promise<Map<number, TranslationAnswer>>;
 class ModelUnavailable extends Error { constructor(reason: string) { super(reason); this.name = "ModelUnavailable"; } }
 
-async function askModel(env: AnalysisEnv, fetcher: typeof fetch, ticker: string, runId: string, stage: string, items: TranslationPrompt[]): Promise<Map<number, TranslationAnswer>> {
-  await requireTranslationScheduled(env, ticker);
+async function askModel(env: AnalysisEnv, fetcher: typeof fetch, ticker: string, runId: string, stage: string, items: TranslationPrompt[], check = () => requireTranslationScheduled(env, ticker)): Promise<Map<number, TranslationAnswer>> {
+  await check();
   const model = modelFor(env, "translate");
   const payload = { items: items.map(({ i, text, context, values, problems }) => ({ i, text, ...(context ? { context } : {}), ...(values ? { values } : {}), ...(problems ? { fix: `上一次译文的问题：${problems.join("；")}` } : {}) })) };
   let result: Record<string, unknown>;
@@ -234,8 +234,8 @@ async function translateBatch(env: AnalysisEnv, ticker: string, runId: string, b
  * Writes one table per resource from the remembered translations of the strings it carries now, and announces the
  * run, in one batch. Read fresh, so a publication that changed while the run translated gets what is known for it.
  */
-async function publishTables(env: AnalysisEnv, ticker: string, runId: string, review: TranslationReview, locale: Locale = LOCALE, artifactsOnly = false, read = () => readSources(env.DB!, ticker, env)): Promise<{ tables: number; translated: number; total: number; deferred: boolean }> {
-  await requireTranslationScheduled(env, ticker);
+async function publishTables(env: AnalysisEnv, ticker: string, runId: string, review: TranslationReview, locale: Locale = LOCALE, artifactsOnly = false, read = () => readSources(env.DB!, ticker, env), check = () => requireTranslationScheduled(env, ticker)): Promise<{ tables: number; translated: number; total: number; deferred: boolean }> {
+  await check();
   const db = env.DB!;
   const sources = (await read()).filter(source => !artifactsOnly || source.resource === "artifact");
   const unique = [...new Set(sources.flatMap(s => s.strings))];
@@ -247,7 +247,7 @@ async function publishTables(env: AnalysisEnv, ticker: string, runId: string, re
   let translated = 0, total = 0, changed = false, deferred = false;
   const repository = new D1SecRepository(db);
   for (const source of sources) {
-    await requireTranslationScheduled(env, ticker);
+    await check();
     if (source.resource === "artifact") {
       if (await artifactSourceSettled(env, source, TRANSLATION_VERSION)) continue;
       const values = new Map<string, string>();
@@ -261,7 +261,7 @@ async function publishTables(env: AnalysisEnv, ticker: string, runId: string, re
       await artifactTranslationProgress(env, source, TRANSLATION_VERSION, values.size, rejected);
       if (!rejected && values.size === source.artifact.plan.units.length) {
         try {
-          await publishArtifactTranslation(env, source, values, TRANSLATION_VERSION, runId, review);
+          await publishArtifactTranslation(env, source, values, TRANSLATION_VERSION, runId, review, check);
         } catch (error) {
           if (error instanceof ArtifactTranslationDeferred) { deferred = true; continue; }
           throw error;
@@ -284,7 +284,7 @@ async function publishTables(env: AnalysisEnv, ticker: string, runId: string, re
   }
   // Readers refetch on this event: a run that changed no table says nothing.
   if (!changed) return { tables: sources.length, translated, total, deferred };
-  await requireTranslationScheduled(env, ticker);
+  await check();
   statements.push(outboxStatement(db, { type: "translations.published", ticker }, at));
   await db.batch(statements);
   return { tables: sources.length, translated, total, deferred };
@@ -296,15 +296,15 @@ export async function readTranslationTable(db: D1Database, locale: Locale, resou
   return stored?.strings && Object.keys(stored.strings).length ? stored.strings : null;
 }
 
-export type TranslateParams = { ticker: string; fingerprint: string; artifact?: { artifactId: string; sourceVersion: number; sourceHash: string } };
+export type TranslateParams = { ticker: string; fingerprint: string; manualRequestId?: string; artifact?: { artifactId: string; sourceVersion: number; sourceHash: string } };
 type Step = { do<T>(name: string, callback: () => Promise<T>): Promise<T> };
 const PARALLEL = 3;
 type ScheduledStepResult<T> = { status: "done"; value: T } | { status: "paused" };
 
-async function scheduledStep<T>(step: Step, name: string, env: AnalysisEnv, ticker: string, work: () => Promise<T>): Promise<ScheduledStepResult<T>> {
+async function scheduledStep<T>(step: Step, name: string, check: () => Promise<void>, work: () => Promise<T>): Promise<ScheduledStepResult<T>> {
   return step.do(`${name}-scheduled-v1`, async (): Promise<ScheduledStepResult<T>> => {
     try {
-      await requireTranslationScheduled(env, ticker);
+      await check();
       return { status: "done", value: await work() };
     } catch (error) {
       if (error instanceof TranslationPaused) return { status: "paused" };
@@ -315,6 +315,8 @@ async function scheduledStep<T>(step: Step, name: string, env: AnalysisEnv, tick
 
 /** One company's run: plan, translate the batches a few at a time as durable steps, then publish every table. */
 export async function executeTranslateWorkflow(params: TranslateParams, step: Step, env: AnalysisEnv, runId: string, fetcher: typeof fetch = fetch): Promise<Record<string, unknown>> {
+  const manual = params.manualRequestId !== undefined && await hasManualTranslationReceipt(env.DB!, params.ticker, params.manualRequestId);
+  const check = () => manual ? Promise.resolve() : requireTranslationScheduled(env, params.ticker);
   const read = async (): Promise<TranslationSource[]> => {
     if (!params.artifact) return readSources(env.DB!, params.ticker, env);
     const { artifactId, sourceVersion, sourceHash } = params.artifact;
@@ -323,7 +325,7 @@ export async function executeTranslateWorkflow(params: TranslateParams, step: St
     const plan = extractArtifactTranslation(stored.document);
     return [{ resource: "artifact", scope: `${artifactId}@${sourceVersion}`, strings: plan.units.map(unit => unit.text), artifact: { id: artifactId, stored, plan } }];
   };
-  const planned = await scheduledStep(step, "translate-plan", env, params.ticker, () => translationPlan(env.DB!, params.ticker, LOCALE, read));
+  const planned = await scheduledStep(step, "translate-plan", check, () => translationPlan(env.DB!, params.ticker, LOCALE, read));
   if (planned.status === "paused") return { status: "paused", batches: 0, ready: 0, rejected: 0 };
   const plan = planned.value;
   let ready = 0, rejected = 0, unavailable = false, deferred = false;
@@ -338,7 +340,7 @@ export async function executeTranslateWorkflow(params: TranslateParams, step: St
     };
     try {
       for (let round = 0; round < 2 && pairs.length; round++) {
-        await requireTranslationScheduled(env, params.ticker);
+        await check();
         const reviewChunks: Array<Array<{ i: number; source: string; target: string; context: string; values: Readonly<Record<string, string>> }>> = [];
         let curChunk: typeof reviewChunks[number] = [], curChars = 0;
         for (let idx = 0; idx < pairs.length; idx++) {
@@ -380,7 +382,7 @@ export async function executeTranslateWorkflow(params: TranslateParams, step: St
         for (const problem of validProblems) fixes.set(problem.i, [...(fixes.get(problem.i) ?? []), problem.problem]);
         let answers: Awaited<ReturnType<typeof askModel>>;
         try {
-          answers = await askModel(env, fetcher, params.ticker, runId, "translate-semantic-fix", [...fixes].map(([i, problems]) => ({ i, text: pairs[i]!.source, context: pairs[i]!.context, values: pairs[i]!.values, problems })));
+          answers = await askModel(env, fetcher, params.ticker, runId, "translate-semantic-fix", [...fixes].map(([i, problems]) => ({ i, text: pairs[i]!.source, context: pairs[i]!.context, values: pairs[i]!.values, problems })), check);
         } catch (error) { if (error instanceof TranslationPaused) throw error; unavailable = true; throw new ArtifactTranslationDeferred(error instanceof Error ? error.message : String(error)); }
         for (const [i] of fixes) {
           const answer = answers.get(i), source = pairs[i]!.source;
@@ -397,13 +399,13 @@ export async function executeTranslateWorkflow(params: TranslateParams, step: St
     return { problems: [], translations };
   };
   // A complete report is published independently of unrelated historical JSON strings.
-  const known = await scheduledStep(step, "translate-known-artifacts", env, params.ticker, () => publishTables(env, params.ticker, runId, review, LOCALE, true, read));
+  const known = await scheduledStep(step, "translate-known-artifacts", check, () => publishTables(env, params.ticker, runId, review, LOCALE, true, read, check));
   if (known.status === "paused") return { status: "paused", batches: batches.length, ready, rejected };
   if (known.value.deferred) { deferred = true; unavailable = true; }
   const lastArtifactBatch = batches.findLastIndex(batch => batch.some(item => item.artifact)) + 1;
   for (let i = 0; i < batches.length && !unavailable; i += PARALLEL) {
-    const ask: AskTranslations = (stage, items) => askModel(env, fetcher, params.ticker, runId, stage, items);
-    const results = await Promise.all(batches.slice(i, i + PARALLEL).map((batch, k) => scheduledStep(step, `translate-${i + k + 1}`, env, params.ticker, () => translateBatch(env, params.ticker, runId, batch, ask))));
+    const ask: AskTranslations = (stage, items) => askModel(env, fetcher, params.ticker, runId, stage, items, check);
+    const results = await Promise.all(batches.slice(i, i + PARALLEL).map((batch, k) => scheduledStep(step, `translate-${i + k + 1}`, check, () => translateBatch(env, params.ticker, runId, batch, ask))));
     let paused = false;
     for (const r of results) {
       if (r.status === "paused") { paused = true; continue; }
@@ -413,12 +415,12 @@ export async function executeTranslateWorkflow(params: TranslateParams, step: St
     }
     if (paused) return { status: "paused", batches: batches.length, ready, rejected };
     if (i < lastArtifactBatch && i + PARALLEL >= lastArtifactBatch) {
-      const artifacts = await scheduledStep(step, "translate-artifacts-publish", env, params.ticker, () => publishTables(env, params.ticker, runId, review, LOCALE, true, read));
+      const artifacts = await scheduledStep(step, "translate-artifacts-publish", check, () => publishTables(env, params.ticker, runId, review, LOCALE, true, read, check));
       if (artifacts.status === "paused") return { status: "paused", batches: batches.length, ready, rejected };
       if (artifacts.value.deferred) { deferred = true; unavailable = true; }
     }
   }
-  const published = await scheduledStep(step, "translate-publish", env, params.ticker, () => publishTables(env, params.ticker, runId, review, LOCALE, false, read));
+  const published = await scheduledStep(step, "translate-publish", check, () => publishTables(env, params.ticker, runId, review, LOCALE, false, read, check));
   if (published.status === "paused") return { status: "paused", batches: batches.length, ready, rejected };
   if (published.value.deferred) { deferred = true; unavailable = true; }
   return { status: deferred ? "deferred" : unavailable ? "model-unavailable" : "ready", batches: batches.length, ready, rejected, ...published.value };

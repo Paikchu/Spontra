@@ -27,6 +27,7 @@ export type PublicFundamentalPoint = {
   missing?: boolean;
   sourceAccession?: string;
   sourceFiledAt?: string;
+  releaseUrl?: string;
   derivationFormula?: string;
 };
 
@@ -63,7 +64,7 @@ export type PublicFundamentalsResponse = {
   schemaVersion: typeof FUNDAMENTALS_API_SCHEMA_VERSION;
   catalogVersion: "fundamental-metrics.v2";
   /** Actual provider. */
-  source: "sec_xbrl";
+  source: "sec_xbrl" | "sec_filings";
   ticker: string;
   /**
    * `unavailable`: Company Facts holds periods but no income-statement or cash-flow series has a quarterly value, so no

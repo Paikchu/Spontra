@@ -23,7 +23,7 @@ export type AnalysisReadEnv = FeatureDefaultsEnv & {
   /** The analysis database. Absent in a partially configured environment, which answers 503. */
   DB?: D1Database;
 };
-import type { EventMessage, TaskMessage } from "./pipeline/messages.ts";
+import type { EventMessage, TaskMessage, ManualFilingMessage } from "./pipeline/messages.ts";
 import { outboxStatement } from "./pipeline/outbox.ts";
 import { reasoningEffort } from "./ai/pi/reasoning.ts";
 import { SEC_MODEL_EXECUTION_BUDGET_MS, SEC_MODEL_FIRST_RESPONSE_MS, SEC_MODEL_OUTPUT_TOKENS } from "./lib/retry-policy.ts";
@@ -142,7 +142,7 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   SEC_REASONING_MODEL?: string;
   /** Event routing and task runs. Optional so a partial environment simply emits nothing. */
   PIPELINE_EVENTS?: Queue<EventMessage>;
-  PIPELINE_TASKS?: Queue<TaskMessage>;
+  PIPELINE_TASKS?: Queue<TaskMessage | ManualFilingMessage>;
   /** Per-user persistent financial companion Durable Object namespace (`UserAgent`). */
   USER_AGENTS?: import("./agents/user/chat/index.ts").UserAgentNamespace;
   /** Runtime active model name set during Pi execution for downstream provider resolution. */

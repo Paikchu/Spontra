@@ -15,18 +15,32 @@ import { cleanSecAccession } from "../../agents/company/earnings/sec/sec.ts";
 import { jobAnalysisVersionFor } from "../../lib/workflow-core.ts";
 import { authenticateAdmin, createAdminSession, matchesAdminKey } from "./auth.ts";
 import { json } from "./http.ts";
+import { enqueueManualFiling, resolveManualFiling } from "../../pipeline/manual-filing.ts";
+import { scheduledAnalysisPauses } from "../../pipeline/scheduled-analysis.ts";
+import { isPilotMaterial } from "../../foundation/filing-material/store.ts";
 
 type AdminEnv = SecCronEnv & { REPORT_ADMIN_RATE_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> } };
-const REPORTS_CTE = `WITH entries AS (
+const reportForms = "'10-K','10-K/A','10-Q','10-Q/A','20-F','20-F/A','40-F','40-F/A','8-K','8-K/A','6-K','6-K/A'";
+const REPORTS_CTE = `WITH filings AS (
+  SELECT ticker, accession_number, form, report_date, filing_date, 1 AS indexed FROM sec_filings
+  WHERE form IN (${reportForms})
+  UNION ALL
+  SELECT substr(d.cache_key,length('sec:discovery:v1:')+1), json_extract(f.value,'$.accession'), json_extract(f.value,'$.form'),
+         COALESCE(json_extract(f.value,'$.reportDate'),''), json_extract(f.value,'$.filingDate'), 0
+  FROM sec_cache d, json_each(d.payload,'$.current') f
+  WHERE d.cache_key BETWEEN 'sec:discovery:v1:' AND 'sec:discovery:v1:~'
+    AND json_extract(f.value,'$.form') IN (${reportForms})
+    AND NOT EXISTS (SELECT 1 FROM sec_filings s WHERE s.filing_id=json_extract(f.value,'$.accession')
+      AND s.ticker=substr(d.cache_key,length('sec:discovery:v1:')+1))
+), entries AS (
   SELECT f.*, f.filing_date AS sort_date,
     (SELECT j.job_id FROM sec_analysis_jobs j WHERE j.ticker = f.ticker AND j.accession_number = f.accession_number
       ORDER BY CASE WHEN j.status IN ('queued','running') AND j.updated_at >= ? THEN 0 ELSE 1 END, j.updated_at DESC LIMIT 1) AS job_id
-  FROM sec_filings f
-  WHERE f.form IN ('10-K','10-K/A','10-Q','10-Q/A','20-F','20-F/A','8-K','8-K/A','6-K','6-K/A')
+  FROM filings f
 ), hydrated AS (
   SELECT f.ticker, f.accession_number AS accessionNumber, f.form, f.report_date AS reportDate,
-    f.filing_date AS filingDate, f.sort_date AS sortDate, NULL AS reportVersion,
-    COALESCE(json_extract(c.payload, '$.company.name'), f.ticker) AS companyName,
+    f.filing_date AS filingDate, f.sort_date AS sortDate, NULL AS reportVersion, f.indexed,
+    COALESCE(json_extract(c.payload, '$.company.name'),json_extract(d.payload,'$.name'), f.ticker) AS companyName,
     s.generated_at AS generatedAt, COALESCE(j.updated_at, s.generated_at, f.filing_date) AS updatedAt,
     j.current_stage AS stage, j.error_code AS errorCode, j.workflow_instance_id AS workflowInstanceId, v.fetched_at AS reviewedAt,
     CASE WHEN j.status IN ('queued','running') AND j.updated_at >= ? THEN 'processing'
@@ -37,6 +51,7 @@ const REPORTS_CTE = `WITH entries AS (
   LEFT JOIN sec_analysis_jobs j ON j.job_id = f.job_id
   LEFT JOIN sec_filing_summaries s ON s.ticker = f.ticker AND s.accession_number = f.accession_number
   LEFT JOIN sec_cache c ON c.cache_key = 'sec:filings:' || f.ticker
+  LEFT JOIN sec_cache d ON d.cache_key = 'sec:discovery:v1:' || f.ticker
   LEFT JOIN sec_cache v ON v.cache_key = 'admin:review:' || f.ticker || ':' || f.accession_number || ':' || json_extract(s.payload, '$.generatedAt')
 )`;
 
@@ -60,7 +75,9 @@ export async function listAdminReports(env: AdminEnv, url: URL, now = Date.now()
   const rows = await env.DB!.prepare(`${REPORTS_CTE} SELECT * FROM hydrated ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""}
     ORDER BY sortDate DESC, ticker DESC, accessionNumber DESC LIMIT 41`).bind(...args).all<ReportAdminItem & { sortDate: string }>();
   const allowed = trackedTickersFor(env);
+  const pauses = await scheduledAnalysisPauses(env.DB!);
   const reports = rows.results.slice(0, 40).map(row => ({ ...row, canRegenerate: allowed.includes(row.ticker),
+    automaticAnalysisPaused: pauses.at(row.ticker) !== null,
     errorCode: safeError(row.errorCode) }));
   const last = reports.at(-1);
   return { reports, nextCursor: rows.results.length > 40 && last ? btoa(JSON.stringify({ date: last.sortDate, ticker: last.ticker, accession: last.accessionNumber })) : null };
@@ -291,7 +308,7 @@ export async function handleReportAdminRequest(request: Request, env: AdminEnv, 
     }
     catch { return json({ error: "运行记录暂时不可读。" }, 503); }
   }
-  const match = /^\/admin\/reports\/([^/]+)\/([^/]+)\/(regenerate|revise|recheck|backfill-card)$/.exec(url.pathname);
+  const match = /^\/admin\/reports\/([^/]+)\/([^/]+)\/(regenerate|revise|recheck|backfill-card|analyze-only)$/.exec(url.pathname);
   if (!match) return json({ error: "Not found" }, 404);
   let ticker: string | null, accession: string;
   try { ticker = normalizeTicker(decodeURIComponent(match[1]!)); accession = cleanSecAccession(decodeURIComponent(match[2]!)); }
@@ -300,6 +317,20 @@ export async function handleReportAdminRequest(request: Request, env: AdminEnv, 
   const action = match[3]!;
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
   try {
+    if (action === "analyze-only") {
+      if (!trackedTickersFor(env).includes(ticker)) return json({ error: "该公司未启用 AI 财报分析。" }, 403);
+      const requestId = request.headers.get("idempotency-key") ?? "";
+      if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(requestId)) return json({ error: "操作标识无效。" }, 400);
+      if (!filingSessions(env)) return json({ error: "财报分析服务暂未配置。" }, 503);
+      const filing = await resolveManualFiling(env.DB,ticker,accession);
+      if (!filing) return json({ error: "未找到该公司的这份 SEC 文件。" }, 404);
+      if (await isPilotMaterial(env as unknown as AnalysisEnv,ticker,accession)) return json({ error: "这份文件仅供隔离验收，不可发布分析。" }, 409);
+      const result = await enqueueManualFiling(env as unknown as AnalysisEnv,
+        { v:1, kind:"manual-filing", ticker, accession, form:filing.form, requestId },now);
+      if (result.status === "unavailable") return json({ error: "任务未能提交，请稍后重试。" },503);
+      if (result.status === "active") return json({ error: "这份财报已有任务，请等待完成。" },409);
+      return json(result,result.status === "complete" || result.status === "failed" ? 200 : 202);
+    }
     const repository = new D1SecRepository(env.DB);
     const filing = await repository.getPublicFiling(ticker, accession);
     if (!filing) return json({ error: "报告不存在。" }, 404);

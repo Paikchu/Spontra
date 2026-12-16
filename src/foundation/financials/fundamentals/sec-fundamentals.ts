@@ -1,3 +1,5 @@
+import type { ReleaseSnapshot } from "./release.ts";
+import type { ReleaseMetric } from "../data/release-facts.ts";
 import type {RevenueHistoryQuarter} from "../revenue-history-contract.ts";
 import {historyForIssuer, historyKey} from "../data/history.ts";
 import { ANALYSIS_API_SCHEMA_VERSION } from "../../../lib/common.ts";
@@ -13,6 +15,7 @@ export type FundamentalQuery = {
   ticker: string;
   metricKeys?: FundamentalMetricKey[] | null;
   periodCount?: number;
+  release?: ReleaseSnapshot;
 };
 
 export const secFundamentalsKey = (ticker: string) => `sec:fundamentals:${ticker}`;
@@ -36,7 +39,8 @@ const FLOW_CATEGORIES = new Set(["income_statement", "cash_flow"]);
 export async function getSecFundamentals(database: D1Like, rawQuery: FundamentalQuery): Promise<PublicFundamentalsResponse> {
   const ticker = rawQuery.ticker.trim().toUpperCase();
   const periodCount = Math.min(FUNDAMENTALS_MAX_PERIOD_COUNT, Math.max(FUNDAMENTALS_MIN_PERIOD_COUNT, rawQuery.periodCount ?? FUNDAMENTALS_DEFAULT_PERIOD_COUNT));
-  const query = { ticker, metricKeys: rawQuery.metricKeys ?? null, periodCount };
+  const release = rawQuery.release?.ticker === ticker ? rawQuery.release : undefined;
+  const query = { ticker, metricKeys: rawQuery.metricKeys ?? null, periodCount, release };
   const repository = new D1CacheStore(database);
   const cached = await repository.getCache<SecHistorySnapshot>(secFundamentalsKey(ticker));
   const issuer = await database.prepare("SELECT cik FROM sec_filings WHERE ticker = ? ORDER BY filing_date DESC LIMIT 1").bind(ticker).first<{cik: string}>()
@@ -51,7 +55,16 @@ export async function getSecFundamentals(database: D1Like, rawQuery: Fundamental
   return buildSecFundamentals({ registryVersion: "sec-canonical-series.v7", series: [] }, query, null, new Date(), revenueHistory?.quarters);
 }
 
-async function buildSecFundamentals(history: SecHistorySnapshot, query: { ticker: string; metricKeys: FundamentalMetricKey[] | null; periodCount: number }, fetchedAt: string | null, now = new Date(), releaseQuarters: RevenueHistoryQuarter[] = []): Promise<PublicFundamentalsResponse> {
+const RELEASE_METRICS: Partial<Record<FundamentalMetricKey, ReleaseMetric>> = {
+  total_revenue: "revenue", net_income: "net_income", operating_income: "operating_income",
+  operating_cash_flow: "operating_cash_flow", capital_expenditure: "capex", free_cash_flow: "free_cash_flow",
+  cash_and_cash_equivalents: "cash", total_assets: "total_assets", total_liabilities: "total_liabilities",
+  stockholders_equity: "equity", long_term_debt: "long_term_debt",
+};
+
+// A release is an overlay for readers only. Never persist its quarter in the Company Facts
+// snapshot, which independently drives the catch-up clock and formal filing reconciliation.
+async function buildSecFundamentals(history: SecHistorySnapshot, query: { ticker: string; metricKeys: FundamentalMetricKey[] | null; periodCount: number; release?: ReleaseSnapshot }, fetchedAt: string | null, now = new Date(), releaseQuarters: RevenueHistoryQuarter[] = []): Promise<PublicFundamentalsResponse> {
   history = withReleaseEps(history, releaseQuarters);
   const revenue = history.series.find((series) => series.seriesId === "revenue")?.quarters ?? [];
   // Revenue may be absent even when a quarter's other statements were disclosed. Keep the
@@ -63,6 +76,11 @@ async function buildSecFundamentals(history: SecHistorySnapshot, query: { ticker
   const reportedDates = [...new Set(history.series.filter((series) => SERIES[series.seriesId]).flatMap((series) => series.quarters)
     .filter((point) => point.qualityStatus === "validated_xbrl" && Number.isFinite(Date.parse(point.endDate)))
     .map((point) => point.endDate))].sort();
+  const release = query.release;
+  if (release && !reportedDates.includes(release.periodEnd)) {
+    reportedDates.push(release.periodEnd);
+    reportedDates.sort();
+  }
   const latestDate = reportedDates.at(-1);
   // Reserve each consecutive calendar quarter. Keep actual SEC period ends (including
   // 52/53-week filers); only absent quarters get a synthetic calendar-quarter end.
@@ -82,13 +100,21 @@ async function buildSecFundamentals(history: SecHistorySnapshot, query: { ticker
       return item.unit === "ratio" || item.unit === "%";
     }).sort((a, b) => b.sourceFiledAt.localeCompare(a.sourceFiledAt));
     const latest = [...candidates].sort((a, b) => b.endDate.localeCompare(a.endDate))[0];
-    const currency = latest?.currency ?? "";
-    const unit = definition.unitFamily === "percent" ? "%" : latest?.unit ?? "";
+    const key = RELEASE_METRICS[metricKey];
+    const fact = key && release?.facts[key];
+    const currency = latest?.currency ?? fact?.currency ?? "";
+    const unit = definition.unitFamily === "percent" ? "%" : latest?.unit ?? fact?.unit ?? "";
     const points = dates.map((periodEnd) => {
       // A single series must never silently mix currencies or units.
       const point = candidates.find((item) => item.endDate === periodEnd && (item.currency ?? "") === currency && item.unit === latest?.unit);
       const valueDecimal = point && point.value != null && String(point.value).trim() !== "" && Number.isFinite(Number(point.value))
         ? point.unit === "ratio" ? String(Number(point.value) * 100) : point.value : null;
+      if (valueDecimal === null && release && fact && periodEnd === release.periodEnd && fact.periodEnd === periodEnd
+        && fact.currency === currency && fact.unit === unit && Number.isFinite(fact.value)) {
+        return { periodEnd, valueDecimal: String(fact.value), revision: null, missing: false,
+          sourceAccession: release.accession, sourceFiledAt: release.filedAt, releaseUrl: release.url,
+          ...(fact.derivationFormula ? { derivationFormula: fact.derivationFormula } : {}) };
+      }
       return { periodEnd, valueDecimal, revision: null, missing: valueDecimal === null,
         ...(point ? { sourceAccession: point.sourceAccession, sourceFiledAt: point.sourceFiledAt,
           ...(point.derivationFormula ? { derivationFormula: point.derivationFormula } : {}) } : {}) };
@@ -100,7 +126,7 @@ async function buildSecFundamentals(history: SecHistorySnapshot, query: { ticker
       .map((item) => [item.endDate, item] as const)).values()].slice(0, ANNUAL_YEARS).reverse()
       .map((item) => ({ periodStart: item.startDate!, periodEnd: item.endDate, valueDecimal: item.value, sourceAccession: item.sourceAccession })) : null;
     return { metricKey, label: definition.label, shortLabel: definition.shortLabel, category: definition.category,
-      unitFamily: definition.unitFamily, unit, currency, basis: candidates.some((item) => item.basis === "derived") ? "derived" as const : "reported" as const,
+      unitFamily: definition.unitFamily, unit, currency, basis: candidates.some((item) => item.basis === "derived") || points.some(p => p.derivationFormula) ? "derived" as const : "reported" as const,
       displaySign: definition.displaySign, defaultMark: definition.defaultMark, allowedTransforms: definition.allowedTransforms,
       available: points.some((point) => point.valueDecimal !== null), points, ...(annual?.length ? { annual } : {}) };
   });
@@ -115,13 +141,13 @@ async function buildSecFundamentals(history: SecHistorySnapshot, query: { ticker
   const dataVersion = dates.length ? await sha256(JSON.stringify([history.registryVersion, dates, series])) : null;
   return {
     apiSchemaVersion: ANALYSIS_API_SCHEMA_VERSION, schemaVersion: FUNDAMENTALS_API_SCHEMA_VERSION,
-    catalogVersion: FUNDAMENTAL_METRIC_CATALOG_VERSION, source: "sec_xbrl", ticker: query.ticker,
+    catalogVersion: FUNDAMENTAL_METRIC_CATALOG_VERSION, source: series.some(s => s.points.some(p => "releaseUrl" in p)) ? "sec_filings" : "sec_xbrl", ticker: query.ticker,
     status: unavailableReason ? "unavailable" : dates.length ? "ready" : "pending", ...(unavailableReason ? { unavailableReason } : {}), fetchedAt, stale,
     dataVersion,
     partial: issueCount > 0 || dates.length < query.periodCount, qualityStatus: dates.length ? issueCount || dates.length < query.periodCount ? "partial" : "complete" : null,
     issueCount, requestedPeriodCount: query.periodCount,
     periods: dates.map((periodEnd) => ({ periodType: "3M", periodEnd, currency: revenue.find((point) => point.endDate === periodEnd)?.currency
-      ?? history.series.flatMap((item) => item.quarters).find((point) => point.endDate === periodEnd && point.currency)?.currency ?? "" })),
+      ?? history.series.flatMap((item) => item.quarters).find((point) => point.endDate === periodEnd && point.currency)?.currency ?? (periodEnd === release?.periodEnd ? release.currency : "") })),
     series, refresh: { recommended: stale, mode: "backend_scheduled" },
   };
 }

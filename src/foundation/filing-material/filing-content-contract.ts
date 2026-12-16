@@ -18,4 +18,6 @@ export type FilingFactRow = {
   shown: string;
   unit: string;
   tagged: boolean;
+  /** Inline numeric element in the decoded source, even when outside a visible passage. */
+  sourceLocator?: { start: number; end: number };
 };

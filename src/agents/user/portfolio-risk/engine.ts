@@ -52,6 +52,7 @@ export type NormalizedPersonalPortfolioResult = {
 };
 
 const EQUITY_LIKE_KINDS = new Set(["stock", "preferred_stock", "adr", "mutualfund", "cef"]);
+const ETF_DESCRIPTION_PATTERN = /(^|[\s(/\-,])(etf|etp|etn|exchange[\s-]+traded[\s-]+fund)($|[\s)/\-,])/i;
 
 export function normalizeSymbolTicker(rawSymbol: string | null | undefined): string {
   if (!rawSymbol) return "";
@@ -90,6 +91,10 @@ function mapAssetType(instrument: Instrument): PortfolioAssetType {
   if (kind === "crypto") return "crypto";
   if (kind === "cash") return "cash";
   if (kind === "bond") return "bond";
+  const description = strProp(instrument, "description");
+  if (description && ETF_DESCRIPTION_PATTERN.test(description)) {
+    return "etf";
+  }
   if (EQUITY_LIKE_KINDS.has(kind)) return "equity";
   return "other";
 }
@@ -114,9 +119,28 @@ function strProp(obj: unknown, key: string): string | null {
   return typeof val === "string" && val.trim() ? val : null;
 }
 
+function extractOptionUnderlyingTicker(instrument: Instrument | null | undefined): string {
+  if (!instrument) return "";
+  const underlying = asRecord(asRecord(instrument)?.underlying);
+  const fromUnderlying = normalizeSymbolTicker(strProp(underlying, "raw_symbol") ?? strProp(underlying, "symbol"));
+  if (fromUnderlying) return fromUnderlying;
+
+  const rawInstSymbol = (strProp(instrument, "raw_symbol") ?? strProp(instrument, "symbol") ?? "").trim().toUpperCase();
+  if (!rawInstSymbol) return "";
+
+  const occMatch = rawInstSymbol.match(/^([A-Z][A-Z0-9.-]{0,5}?)(?:\s+|\d{6}[CP]\d{8})/);
+  if (occMatch?.[1]) {
+    return normalizeSymbolTicker(occMatch[1]);
+  }
+  return normalizeSymbolTicker(rawInstSymbol.split(/\s+/)[0]);
+}
+
 function extractSymbolFromInstrument(instrument: Instrument | null | undefined): string {
   if (!instrument) return "";
   if (instrument.kind === "cash") return strProp(instrument, "code") ?? "";
+  if (instrument.kind === "option" || instrument.kind === "future_option") {
+    return extractOptionUnderlyingTicker(instrument);
+  }
   const underlying = asRecord(asRecord(instrument)?.underlying);
   if (underlying) {
     return normalizeSymbolTicker(strProp(underlying, "raw_symbol") ?? strProp(underlying, "symbol"));
@@ -137,12 +161,9 @@ function buildOptionDetails(
   underlyingPriceBase: number | null,
   rateToBase: number,
 ): PortfolioOptionDetails {
-  const underlying = asRecord(asRecord(instrument)?.underlying);
-  const rawInstSymbol = strProp(instrument, "symbol") ?? "";
-  const underlyingTicker = normalizeSymbolTicker(
-    strProp(underlying, "raw_symbol") ?? strProp(underlying, "symbol") ?? rawInstSymbol.split(/\s+/)[0],
-  );
-  const multiplier = parseDecimal(instrument.multiplier) ?? 100;
+  const underlyingTicker = extractOptionUnderlyingTicker(instrument);
+  const parsedMultiplier = parseDecimal(instrument.multiplier);
+  const multiplier = parsedMultiplier !== null && parsedMultiplier > 0 ? parsedMultiplier : 100;
   const strike = parseDecimal(instrument.strike_price);
   const strikeBase = strike !== null ? strike * rateToBase : null;
   const refPriceBase = underlyingPriceBase ?? strikeBase ?? 0;
@@ -402,11 +423,12 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
 
       const priceNative = parseDecimal(raw.price);
       const costBasisNative = parseDecimal(raw.cost_basis);
-      const effectivePriceNative = priceNative ?? costBasisNative ?? 0;
+      const effectivePriceNative = Math.abs(priceNative ?? costBasisNative ?? 0);
+      const absCostBasisNative = costBasisNative !== null ? Math.abs(costBasisNative) : null;
       const marketValueNative = roundMoney(units * effectivePriceNative * multiplier);
       const estimatedBaseMarketValue = roundMoney(marketValueNative * rate);
 
-      const totalCostNative = costBasisNative !== null ? units * costBasisNative * multiplier : null;
+      const totalCostNative = absCostBasisNative !== null ? units * absCostBasisNative * multiplier : null;
       const unrealizedPnl = totalCostNative !== null ? roundMoney(marketValueNative - totalCostNative) : null;
       const unrealizedPnlPct =
         unrealizedPnl !== null && totalCostNative !== null && Math.abs(totalCostNative) > 0.01
@@ -414,7 +436,16 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
           : null;
 
       const enrichment = enrichments[ticker];
-      const sector = enrichment?.sector ?? (assetType === "etf" ? "指数与 ETF" : assetType === "crypto" ? "数字资产" : null);
+      const optionUnderlyingKind = isOption
+        ? strProp(asRecord(asRecord(raw.instrument)?.underlying), "kind")?.toLowerCase()
+        : undefined;
+      const sector = enrichment?.sector ?? (
+        assetType === "etf" || optionUnderlyingKind === "etf"
+          ? "指数与 ETF"
+          : assetType === "crypto"
+            ? "数字资产"
+            : null
+      );
       const beta = enrichment?.beta ?? defaultBetaForAsset(assetType, sector);
 
       let posDayPnl: number | null = null;

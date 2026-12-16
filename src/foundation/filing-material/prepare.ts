@@ -7,15 +7,15 @@ import type { AnalysisEnv } from "../../operations.ts";
 import { archiveMaterialEntry, archiveZipEntries, loadCachedSources, loadMaterialManifest, manifestKey, readSourceBytes, readSubmissionHeaderBytes, referencedMaterialEntries, saveMaterialManifest, sourceMimeType, type MaterialManifest } from "./archive.ts";
 import { extractMaterialDocument } from "./formats.ts";
 import { MATERIAL_PREFIX, MATERIAL_PREPARATION_VERSION, materialRecoveryKey, materialReconciliationKey, claimMaterialLease, getFilingMaterial, materialBase, materialDigest, materialSnapshotKey, ownsMaterialLease, publishMaterialState, releaseMaterialLease, requestFilingMaterial, writeMaterialState } from "./store.ts";
-import { writeMaterialMarkdown } from "./markdown.ts";
+import { indexMaterialBlocks } from "./markdown.ts";
 
 const LAYOUT_VERSION = MATERIAL_LAYOUT_VERSION;
 const EXTRACTOR_VERSION = MATERIAL_PARSER_VERSION;
 const MAX_CSV_PUTS_PER_STEP = 200;
 const CSV_PUT_CONCURRENCY = 16;
-export const ASSEMBLE_STEP_FILENAME = "L1 组装与落盘 (filing.md / tables / index.json)";
+export const ASSEMBLE_STEP_FILENAME = "L1 原文切片、表格与索引";
 
-export type PrepareMaterialOptions = { fetcher?: typeof fetch; causeId?: string; maxDocuments?: number; recoveryRequestId?: string; recoverySources?: Record<string, string> };
+export type PrepareMaterialOptions = { fetcher?: typeof fetch; causeId?: string; maxDocuments?: number; recoveryRequestId?: string; recoverySources?: Record<string, string>; accessionOnly?: boolean };
 
 function submissionHeader(source: MaterialSource, bytes: Uint8Array, end: number): ParsedMaterialDocument {
   const text = new TextDecoder().decode(bytes.subarray(0, end)).trim();
@@ -146,28 +146,42 @@ async function extractionReceipt(
       if (receipt) { const document: ParsedMaterialDocument = JSON.parse(await receipt.text()); if (completeExtraction(document)) return { key: recoveredKey, document, successPointer }; }
     }
   }
-  const original = !knownKeys || knownKeys.has(originalKey) ? await env.SEC_FILINGS.get(originalKey) : null;
-  const document: ParsedMaterialDocument | null = original ? JSON.parse(await original.text()) : null;
+  const repairedKey = `${originalKey}.text-offsets-v1`;
+  const readReceipt = async (key: string): Promise<ParsedMaterialDocument | null> => {
+    const object = !knownKeys || knownKeys.has(key) ? await env.SEC_FILINGS.get(key) : null;
+    return object ? JSON.parse(await object.text()) : null;
+  };
+  // Existing successful receipts stay pinned. A queued HTML coverage failure gets one
+  // deterministic parse with exact text offsets, under its own immutable receipt.
+  const document = await readReceipt(originalKey);
+  if (document && /^(?:text\/html|application\/xhtml\+xml)/i.test(source.contentType)
+    && document.coverage.issues.length && document.coverage.issues.every(issue => /^INDEPENDENT_HTML_TEXT:\d+:\d+$/.test(issue))) {
+    const repaired = await readReceipt(repairedKey);
+    if (!recoveryRequestId || (repaired && completeExtraction(repaired))) return { key: repairedKey, document: repaired, successPointer };
+  }
   if (!recoveryRequestId || (document && completeExtraction(document))) return { key: originalKey, document, successPointer };
   const key = `${originalKey}.recovery-${recoveryRequestId}`;
   const recovered = !knownKeys || knownKeys.has(key) ? await env.SEC_FILINGS.get(key) : null;
   return { key, document: recovered ? JSON.parse(await recovered.text()) : null, successPointer };
 }
-async function extractOnce(env: AnalysisEnv, filing: MaterialFiling, source: MaterialSource, bytes: Uint8Array, recoveryRequestId?: string, reuseRawRequestId?: string): Promise<ParsedMaterialDocument> {
+async function extractOnce(env: AnalysisEnv, filing: MaterialFiling, source: MaterialSource, bytes: Uint8Array, recoveryRequestId?: string, reuseRawRequestId?: string): Promise<{ key: string; document: ParsedMaterialDocument }> {
   const receipt = await extractionReceipt(env, filing, source, recoveryRequestId);
-  if (receipt.document) return receipt.document;
+  if (receipt.document) return { key: receipt.key, document: receipt.document };
   if (recoveryRequestId) {
     // Persist admission before any model call: a crashed attempt stays blocked rather than spending again.
     const coverage = documentCoverage(source);
     coverage.issues.push("MATERIAL_RECOVERY_ATTEMPT_INTERRUPTED: explicit attempt started without a completed receipt");
     const pending: ParsedMaterialDocument = { blocks: [], tables: [], facts: [], coverage };
     const admitted = await env.SEC_FILINGS.put(receipt.key, JSON.stringify(pending), { httpMetadata: { contentType: "application/json" }, onlyIf: { etagDoesNotMatch: "*" } });
-    if (!admitted) return (await extractionReceipt(env, filing, source, recoveryRequestId)).document ?? pending;
+    if (!admitted) {
+      const previous = await extractionReceipt(env, filing, source, recoveryRequestId);
+      return { key: previous.key, document: previous.document ?? pending };
+    }
   }
   const document = await extractMaterialDocument(env, filing, source, bytes, receipt.key, reuseRawRequestId ? `${parsedKey(filing, source)}.recovery-${reuseRawRequestId}` : undefined);
   await env.SEC_FILINGS.put(receipt.key, JSON.stringify(document), { httpMetadata: { contentType: "application/json" } });
   if (recoveryRequestId && completeExtraction(document)) await env.SEC_FILINGS.put(receipt.successPointer, receipt.key, { httpMetadata: { contentType: "text/plain" } });
-  return document;
+  return { key: receipt.key, document };
 }
 
 /** Zero-LLM deterministic L1 layout: primary document first, business exhibits next, code/technical originals last. */
@@ -223,14 +237,14 @@ function organizeDeterministic(
 
 export async function prepareFilingMaterial(env: AnalysisEnv, filing: MaterialFiling, options: PrepareMaterialOptions = {}): Promise<MaterialState> {
   if (env.DB && env.AI_TOOL_SETTINGS === undefined) env = await aiToolEnvironment(env);
-  const existing = await getFilingMaterial(env, filing.ticker, filing.accession);
+  const existing = await getFilingMaterial(env, filing.ticker, filing.accession, options.accessionOnly);
   if (existing?.status === "ready") return existing;
   if (!options.recoveryRequestId) {
     const request = await env.DB!.prepare("SELECT payload FROM sec_cache WHERE cache_key=?").bind(materialRecoveryKey(filing.ticker, filing.accession)).first<{payload:string}>();
     if (request) { const id = JSON.parse(request.payload).requestId; if (typeof id === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) options = { ...options, recoveryRequestId: id }; }
   }
   const owner = crypto.randomUUID();
-  if (!await claimMaterialLease(env, filing, owner)) return existing ?? requestFilingMaterial(env, filing);
+  if (!await claimMaterialLease(env, filing, owner)) return existing ?? (options.accessionOnly ? { status: "preparing", filing, progress: "awaiting active material preparation" } : requestFilingMaterial(env, filing));
   try { return await prepareOwnedMaterial(env, filing, owner, options); }
   finally { await releaseMaterialLease(env, filing, owner); }
 }
@@ -247,7 +261,7 @@ async function listExistingKeys(env: Pick<AnalysisEnv, "SEC_FILINGS">, prefix: s
 }
 
 async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, owner: string, options: PrepareMaterialOptions): Promise<MaterialState> {
-  const existing = await getFilingMaterial(env, filing.ticker, filing.accession);
+  const existing = await getFilingMaterial(env, filing.ticker, filing.accession, options.accessionOnly);
   if (existing?.status === "ready") return existing;
   const files: MaterialExtractFile[] = [];
   const fileMap = new Map<string, MaterialExtractFile>();
@@ -272,7 +286,7 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
       ...(files.length ? { files: withAssemble(assembleStatus) } : {}),
       updatedAt: new Date().toISOString(),
     };
-    if (!await ownsMaterialLease(env, filing, owner)) return await getFilingMaterial(env, filing.ticker, filing.accession) ?? state;
+    if (!await ownsMaterialLease(env, filing, owner)) return await getFilingMaterial(env, filing.ticker, filing.accession, options.accessionOnly) ?? state;
     await writeMaterialState(env, state); return state;
   };
   try {
@@ -333,6 +347,7 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
     };
 
     const sources: MaterialSource[] = [manifest.submission], parsed: ParsedMaterialDocument[] = [submissionHeader(manifest.submission, headerBytes, headerBytes.byteLength)];
+    const sourceReceipts = new Map<string, string>();
     let processed = 0;
     const budget = options.maxDocuments ?? 8;
     for (let index = 0; index < eagerEntries.length; index++) {
@@ -344,18 +359,21 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
         cachedSource: cachedSourceById.get(entryId),
       });
       const recoveryForSource = options.recoverySources?.[source.filename] ?? options.recoveryRequestId;
-      const alreadyParsed = (await extractionReceipt(env, filing, source, recoveryForSource, receipts.get(source.id), reconciliations)).document;
+      const receipt = await extractionReceipt(env, filing, source, recoveryForSource, receipts.get(source.id), reconciliations);
       let document: ParsedMaterialDocument;
       let rawBytes: Uint8Array | null = null;
-      if (alreadyParsed) {
-        item.status = completeExtraction(alreadyParsed) ? "done" : "failed";
-        document = alreadyParsed;
+      if (receipt.document) {
+        item.status = completeExtraction(receipt.document) ? "done" : "failed";
+        document = receipt.document;
+        sourceReceipts.set(source.id, receipt.key);
       } else {
         if (processed >= budget) return progress(`extracting source ${index + 1} of ${eagerEntries.length}`, "pending");
         item.status = "extracting";
         await progress(`extracting ${entry.filename} (${index + 1}/${eagerEntries.length})`, "pending");
         rawBytes = await readSourceBytes(env, source);
-        document = await extractOnce(env, filing, source, rawBytes, recoveryForSource, options.recoverySources?.[source.filename] ? options.recoveryRequestId : undefined);
+        const extracted = await extractOnce(env, filing, source, rawBytes, recoveryForSource, options.recoverySources?.[source.filename] ? options.recoveryRequestId : undefined);
+        document = extracted.document;
+        sourceReceipts.set(source.id, extracted.key);
         processed++;
         item.status = completeExtraction(document) ? "done" : "failed";
         await progress(`extracted ${entry.filename} (${index + 1}/${eagerEntries.length})`, "pending");
@@ -378,7 +396,7 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
       sources.push(source); parsed.push(document);
       if ((source.contentType === "application/zip" || /\.zip$/i.test(source.filename))
         && classifyFilingEntry(filing, { filename: source.filename, type: source.type, contentType: source.contentType }) === "eager") {
-        const existingChildren = alreadyParsed ? cachedZipChildren.get(source.id) : undefined;
+        const existingChildren = receipt.document ? cachedZipChildren.get(source.id) : undefined;
         const children = existingChildren && existingChildren.length > 0
           ? existingChildren
           : await archiveZipEntries(env, filing, source, rawBytes ?? await readSourceBytes(env, source));
@@ -388,16 +406,19 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
         for (const child of children) {
           const childItem = registerFile(child.filename, child.type, "pending", source.filename);
           const recoveryForChild = options.recoverySources?.[child.filename] ?? options.recoveryRequestId;
-          const cached = (await extractionReceipt(env, filing, child, recoveryForChild, receipts.get(child.id), reconciliations)).document;
+          const cached = await extractionReceipt(env, filing, child, recoveryForChild, receipts.get(child.id), reconciliations);
           let childDocument: ParsedMaterialDocument;
-          if (cached) {
-            childItem.status = completeExtraction(cached) ? "done" : "failed";
-            childDocument = cached;
+          if (cached.document) {
+            childItem.status = completeExtraction(cached.document) ? "done" : "failed";
+            childDocument = cached.document;
+            sourceReceipts.set(child.id, cached.key);
           } else {
             if (processed >= budget) return progress(`extracting ZIP entry ${child.filename}`, "pending");
             childItem.status = "extracting";
             await progress(`extracting ZIP entry ${child.filename}`, "pending");
-            childDocument = await extractOnce(env, filing, child, await readSourceBytes(env, child), recoveryForChild, options.recoverySources?.[child.filename] ? options.recoveryRequestId : undefined);
+            const extracted = await extractOnce(env, filing, child, await readSourceBytes(env, child), recoveryForChild, options.recoverySources?.[child.filename] ? options.recoveryRequestId : undefined);
+            childDocument = extracted.document;
+            sourceReceipts.set(child.id, extracted.key);
             processed++;
             childItem.status = completeExtraction(childDocument) ? "done" : "failed";
             await progress(`extracted ZIP entry ${child.filename}`, "pending");
@@ -453,14 +474,14 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
       return progress(`正在上传结构化表格 (${uploadedSoFar}/${tables.length})...`, "extracting");
     }
 
-    await progress("正在生成 L1 Markdown 与索引...", "extracting");
+    await progress("正在建立原文切片和来源索引...", "extracting");
     const organized = organizeDeterministic(filing, sources, blocks, tables);
     const coverage: MaterialCoverage = { expectedDocuments: sources.length, archivedDocuments: sources.length, documents: docCoverages,
       sourceBlocks: blocks.length, retainedBlocks: organized.kept.length, duplicates: organized.duplicates, excluded: organized.excluded,
       tableCells: tables.reduce((count, table) => count + table.table.columns.length + 1 + table.table.rows.reduce((n, row) => n + row.cells.length + 1, 0), 0), checkedCells, issues, archiveInventory: manifest.inventory };
     if (!await ownsMaterialLease(env, filing, owner)) return progress("awaiting active material preparation", "extracting");
     const snapshotKey = materialSnapshotKey(ref), markdownKey = `${base}/filing.md`;
-    const document = await writeMaterialMarkdown(env, markdownKey, filing, sources, tables, blocks, organized.kept, organized.duplicates, organized.excluded);
+    const document = await indexMaterialBlocks(markdownKey, filing, sources, tables, blocks, organized.kept, coverage, sourceReceipts);
     const snapshot: MaterialSnapshot = { format: "filing-material.index.v2", ref, filing, createdAt: new Date().toISOString(), documents: sources, tables, facts, ...document, coverage, ...(lazyAttachments.length ? { attachments: lazyAttachments } : {}) };
     const catalogSources = new Map(document.blocks.map(block => [block.id, block]));
     const tableCatalog = tables.map(table => tableCatalogEntry(table, catalogSources.get(table.anchor)));
@@ -475,11 +496,11 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
       snapshot.createdAt = JSON.parse(await prior.text()).createdAt;
     }
     const state: MaterialState = { status: "ready", ref, filing, snapshotKey, markdownKey, preparedAt: snapshot.createdAt, preparationVersion: MATERIAL_PREPARATION_VERSION };
-    if (await publishMaterialState(env, state, owner, options.causeId)) return state;
-    return await getFilingMaterial(env, filing.ticker, filing.accession) ?? progress("awaiting active material preparation", "extracting");
+    if (await publishMaterialState(env, state, owner, options.causeId, options.accessionOnly)) return state;
+    return await getFilingMaterial(env, filing.ticker, filing.accession, options.accessionOnly) ?? progress("awaiting active material preparation", "extracting");
   } catch (error) {
     const state: MaterialState = { status: "blocked", filing, issues: [error instanceof Error ? error.message : String(error)], ...(files.length ? { files: withAssemble("failed") } : {}) };
     if (await ownsMaterialLease(env, filing, owner)) { await writeMaterialState(env, state); return state; }
-    return await getFilingMaterial(env, filing.ticker, filing.accession) ?? { status: "preparing", filing, progress: "awaiting active material preparation" };
+    return await getFilingMaterial(env, filing.ticker, filing.accession, options.accessionOnly) ?? { status: "preparing", filing, progress: "awaiting active material preparation" };
   }
 }

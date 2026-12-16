@@ -15,7 +15,7 @@ import type { PiAgentSpec } from "../../../../ai/pi/runtime.ts";
 import { isSecUrl } from "../../../../foundation/sec-archive/sec-sources.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
 import { REVENUE_MODEL_TYPES, type TreeClaim, type TreeRevenueModel } from "../tree-contract.ts";
-import { branchAncestors, businessHint, compactName, issuerNames, lineAliases, namedIn, namesAncestor, plainText, quoteProblem, TREE_LIMITS, withoutCitations } from "../tree-runtime.ts";
+import { branchAncestors, businessHint, compactName, issuerNames, lineAliases, namedIn, namesAncestor, plainText, properName, quoteProblem, TREE_LIMITS, withoutCitations } from "../tree-runtime.ts";
 import type { TreeSpec, TreeState } from "./agent.ts";
 
 export const PURE_PI_TREE_BUDGET = { turns: 40, searches: 6, reads: 6 } as const;
@@ -41,11 +41,13 @@ const treeClaimInputSchema = z.object({
 });
 
 const treeSourceInputSchema = z.object({
-  id: z.string().trim().min(1),
-  url: z.string().url().startsWith("https://"),
+  id: z.string().trim().min(1).max(40),
+  url: z.string().url().max(2000).startsWith("https://").refine(s => {
+    try { const url = new URL(s); return !url.username && !url.password; } catch { return false; }
+  }),
   title: z.string().trim().min(1).max(300),
   text: z.string().trim().min(20),
-  publishedAt: z.string().nullable().optional(),
+  publishedAt: z.string().max(40).nullable().optional(),
 });
 
 const treeRevenueInputSchema = z.object({
@@ -69,7 +71,7 @@ const treeNodeInputSchema = z.object({
 
 const treeOutputSchema = z.object({
   rootSummary: treeClaimInputSchema.nullable().optional(),
-  sources: z.array(treeSourceInputSchema).optional().default([]),
+  sources: z.array(treeSourceInputSchema).max(PURE_PI_TREE_BUDGET.searches + PURE_PI_TREE_BUDGET.reads).optional().default([]),
   nodes: z.array(treeNodeInputSchema).min(1).max(TREE_LIMITS.nodes),
 });
 
@@ -83,8 +85,8 @@ Available tools:
   - codemode:spontra (verify() to deterministically validate /workspace/out/tree.json)
 
 Rules:
-1. Read /workspace/CONTRACT.md and /workspace/in/* first. Use /workspace/in/annual-report-section.md ("own-section") for filing passages; SEC EDGAR URLs outside pinned filings are blocked on the web proxy.
-2. Every non-disclosed node (flowNodeId == null) MUST include a word-for-word verbatim anchor (<= ${TREE_LIMITS.anchor} chars) present in its cited source(s) that names both the node and an ancestor.
+1. Read /workspace/CONTRACT.md and /workspace/in/* first. Use /workspace/in/annual-report-section.md ("own-section") for the provided filing passage; SEC EDGAR URLs outside pinned filings are blocked on the web proxy. Do not redefine own-section. Each anchor must name the node and its parent or business in the same passage.
+2. A product must have a proper name. Every non-disclosed node (flowNodeId == null) MUST include a word-for-word verbatim anchor (<= ${TREE_LIMITS.anchor} chars) present in its cited source(s).
 3. No dollar amounts, percentages, or growth rates in gloss, summary, or revenue descriptions.
 4. Always run codemode:spontra.verify() inside exec and resolve all issues before ending your turn.`;
 
@@ -106,7 +108,7 @@ Other Company Businesses (do not include here): ${spec.others.join(", ") || "(no
 
 ## 1. Read-Only Inputs (\`/workspace/in/\`)
 - \`/workspace/in/business.json\`: company, business, disclosed children, seed filing references.
-${spec.section ? `- \`/workspace/in/annual-report-section.md\`: pre-loaded annual report passage (\`sourceId="own-section"\`).\n` : ""}
+${spec.section ? `- \`/workspace/in/annual-report-section.md\`: pre-loaded passage from the company filing (\`sourceId="own-section"\`).\n` : ""}
 ### Controlled Web Research (\`codemode:web\`)
 - \`import * as web from "codemode:web"\` -> \`await web.search(query)\`, \`await web.read(hitId)\`
 - SEC hosts and forum aggregators are blocked; use \`/workspace/in/\` for SEC filings.
@@ -135,7 +137,7 @@ Write \`/workspace/out/tree.json\` matching:
 }
 \`\`\`
 Rules:
-- Every non-disclosed node (\`flowNodeId == null\`) MUST carry a verbatim \`anchor.text\` (max ${TREE_LIMITS.anchor} chars) copied word-for-word from its cited source(s).
+- A product must have a proper name. Every non-disclosed node (\`flowNodeId == null\`) MUST carry a verbatim \`anchor.text\` (max ${TREE_LIMITS.anchor} chars) copied word-for-word from ONE cited source. Include both the node and its parent or business. When the filing lists products after an introduction, join the verbatim introduction and the verbatim item with an ellipsis (…). Use null for flowNodeId unless it is a disclosed child listed above.
 - Max depth = ${TREE_LIMITS.depth}. No dollar/percentage/growth figures in \`gloss\`, \`summary\`, or \`revenue\`.
 
 ## 3. Verification
@@ -233,8 +235,12 @@ export async function verifyTreeDeliverables(
 
   const fetchedPages = options?.webState ? Object.values(options.webState.fetched) : null;
   for (const s of parsed.sources) {
-    if (isSecUrl(s.url) && !spec.filings.some((f) => f.url === s.url)) {
-      errors.push(`Source "${s.id}": SEC URL outside pinned filings is not allowed from web proxy`);
+    if (s.id === "own-section" || sourceById.has(s.id)) {
+      errors.push(`Source "${s.id}" is reserved or duplicated. Cite own-section directly without redefining it.`);
+      continue;
+    }
+    if (isSecUrl(s.url)) {
+      errors.push(`Source "${s.id}": use own-section for SEC text, without adding it to sources`);
       continue;
     }
     if (!isSecUrl(s.url) && isExcludedUrl(s.url)) {
@@ -288,6 +294,7 @@ export async function verifyTreeDeliverables(
       errors.push(`Parent "${parentId ?? "root"}" has ${count} children (max ${TREE_LIMITS.children})`);
     }
   }
+  const roots = branchAncestors(spec.business, spec.companyName, spec.single);
   for (const child of spec.business.children) {
     if (!parsed.nodes.some((n) => n.flowNodeId === child.flowNodeId)) {
       errors.push(`Disclosed child segment "${child.name}" (${child.flowNodeId}) must be preserved in out/tree.json`);
@@ -305,25 +312,14 @@ export async function verifyTreeDeliverables(
     return 1 + depthOf(node.parentId, seen);
   };
 
-  const rootAncestors = branchAncestors(spec.business, spec.companyName, spec.single);
   const normalizedNameMap = new Map(
     parsed.nodes.map((n) => [n.id, n.flowNodeId ? businessHint(n.flowNodeId, n.name) : n.name]),
   );
-  const ancestorsOf = (parentId: string | null): string[] => {
-    const names: string[] = [];
-    const seen = new Set<string>();
-    for (let id = parentId; id && !seen.has(id); ) {
-      seen.add(id);
-      const p = byId.get(id);
-      if (!p) break;
-      const nm = normalizedNameMap.get(p.id) ?? p.name;
-      names.push(nm, ...(p.flowNodeId ? [] : lineAliases(nm)));
-      id = p.parentId;
-    }
-    return [...names, ...rootAncestors];
-  };
 
   for (const node of parsed.nodes) {
+    if (parsed.nodes.filter(n => n.parentId === node.parentId).length > TREE_LIMITS.children) {
+      errors.push(`Too many children under ${node.parentId ?? "root"}.`);
+    }
     if (node.parentId && !byId.has(node.parentId)) {
       errors.push(`Node "${node.id}" (${node.name}) references missing parentId "${node.parentId}"`);
     }
@@ -364,29 +360,27 @@ export async function verifyTreeDeliverables(
         if (node.anchor.text.length > TREE_LIMITS.anchor) {
           errors.push(`Node "${node.id}": anchor exceeds ${TREE_LIMITS.anchor} characters`);
         }
-        const combined = node.anchor.sourceIds
-          .map((sid) => sourceById.get(sid)?.text ?? "")
-          .filter(Boolean)
-          .join("\n\n");
-        if (!combined) {
-          errors.push(`Node "${node.id}": anchor sourceIds [${node.anchor.sourceIds.join(", ")}] are missing from sources`);
-        } else {
-          const prob = quoteProblem(node.anchor.text, combined);
-          if (prob) {
-            errors.push(`Node "${node.id}" (${node.name}) anchor rejected: ${prob}`);
-          } else {
-            const nodeName = normalizedNameMap.get(node.id) ?? node.name;
-            if (!namedIn(nodeName, node.anchor.text)) {
-              errors.push(`Node "${node.id}" (${node.name}): anchor does not name "${nodeName}" verbatim`);
-            } else {
-              const usesOwn = node.anchor.sourceIds.some((sid) => sourceById.get(sid)?.own);
-              const issuer = usesOwn ? issuerNames(spec.companyName) : [];
-              if (!namesAncestor(nodeName, ancestorsOf(node.parentId), node.anchor.text, issuer)) {
-                errors.push(`Node "${node.id}" (${node.name}): anchor must name its parent or an ancestor alongside "${nodeName}"`);
-              }
-            }
-          }
+        const passage = node.anchor.text;
+        const citations = node.anchor.sourceIds.map(id => sourceById.get(id));
+        const source = citations.find(s => s && !quoteProblem(passage, s.text));
+        if (!source || citations.some(s => !s)) {
+          errors.push(`Node "${node.id}" (${node.name}) anchor rejected: copy the entire quote from a single registered source.`);
+          continue;
         }
+        const parents = [...roots];
+        let parent = node.parentId;
+        for (let depth = 0; parent && depth < TREE_LIMITS.depth; depth++) {
+          const p = byId.get(parent);
+          if (!p) break;
+          parents.push(p.name, ...(p.flowNodeId ? [] : lineAliases(p.name)));
+          parent = p.parentId;
+        }
+        const nodeName = normalizedNameMap.get(node.id) ?? node.name;
+        if (!namedIn(nodeName, passage) || !namesAncestor(nodeName, parents, passage, source.own ? issuerNames(spec.companyName) : [])) {
+          errors.push(`Node "${node.id}": the passage must name "${nodeName}" and a parent (${parents.join(", ")}). For a list use its exact opening sentence, then … and the exact item.`);
+        }
+        if (node.kind === "product" && !properName(nodeName)) errors.push(`Node "${node.id}": use the product's proper name, or classify a generic product line as line.`);
+        node.anchor.sourceIds = [source.id];
       }
     }
   }

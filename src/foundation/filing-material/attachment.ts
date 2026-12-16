@@ -11,7 +11,7 @@ import type {
 import type { AnalysisEnv } from "../../operations.ts";
 import { D1CacheStore } from "../storage/sec-cache.ts";
 import { decodeUuencoded, sourceMimeType } from "./codec.ts";
-import { createMaterialTable, parseMaterialHtml, parseMaterialText } from "./runtime.ts";
+import { createMaterialTable, MATERIAL_PARSER_VERSION, parseMaterialHtml, parseMaterialText } from "./runtime.ts";
 import { MATERIAL_PREFIX, materialDigest } from "./store.ts";
 
 export type AttachmentSourceItem = {
@@ -208,7 +208,7 @@ function extractStructuredText(
     const parsed = parseMaterialHtml(filing, source, unwrapped);
     const bodyText = parsed.blocks
       .filter(b => b.kind !== "code")
-      .map(b => (b.title ? `## ${b.title}\n${b.text}` : b.text))
+      .map(b => b.readingText ?? b.text)
       .join("\n\n");
     const rawChunks = splitChunks(bodyText);
     const chunks: AttachmentSourceItem[] = rawChunks.map((text, idx) => ({
@@ -367,7 +367,8 @@ export async function readFilingAttachment(
 
   const pageScopeKey = request.useVision && request.pages ? `-p-${request.pages.replace(/[^0-9,-]/g, "")}` : "";
   const zipEntryKey = isZip && request.pages?.trim() ? `-zip-${await materialDigest(request.pages.trim())}` : "";
-  const cacheKey = `${MATERIAL_PREFIX}${snapshot.ref.ticker}/${snapshot.ref.accession}/lazy-attachments/${attachment.id}/${sha256}${request.useVision ? `-vision${pageScopeKey}` : zipEntryKey}.json`;
+  const parser = isPdf || isImage ? "" : "-" + MATERIAL_PARSER_VERSION;
+  const cacheKey = `${MATERIAL_PREFIX}${snapshot.ref.ticker}/${snapshot.ref.accession}/lazy-attachments/${attachment.id}/${sha256}${parser}${request.useVision ? `-vision${pageScopeKey}` : zipEntryKey}.json`;
 
   let parsed: CachedParsedAttachment | null = null;
   const cachedObj = await env.SEC_FILINGS.get(cacheKey);

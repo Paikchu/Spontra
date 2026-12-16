@@ -16,6 +16,7 @@ import { MATERIAL_PARSER_VERSION, createMaterialTable, documentCoverage, materia
 import type { AnalysisEnv } from "../../operations.ts";
 import { materialDigest } from "./store.ts";
 import { verifyMaterialHtmlCoverage } from "./coverage.ts";
+import { decodeSourceText } from "./codec.ts";
 
 const PDF_PAGE_VERSION = "pdf-pages.v1";
 const nullableString = z.string().nullable().optional().transform(value => value ?? "");
@@ -279,8 +280,7 @@ export async function extractMaterialDocument(env: AnalysisEnv, filing: Material
     }
     if (/\.pdf$/i.test(source.filename) || source.contentType === "application/pdf") return await parsePdf(env, filing, source, bytes, attempt, fallbackAttempt);
     if (/\.(?:png|jpe?g|gif|webp|bmp|svg)$/i.test(source.filename) || source.contentType.startsWith("image/")) return await parseImage(env, filing, source, `data:${source.contentType};base64,${Buffer.from(bytes).toString("base64")}`, null, attempt, fallbackAttempt);
-    const raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    const text = raw.replace(/^\s*<(?:XML|JSON)>\s*([\s\S]*?)\s*<\/(?:XML|JSON)>\s*$/i, "$1");
+    const text = decodeSourceText(bytes);
     if (/\.html?$/i.test(source.filename) || /text\/html|application\/xhtml\+xml/.test(source.contentType) || /<html\b/i.test(text)) {
       const document = parseMaterialHtml(filing, source, text);
       verifyMaterialHtmlCoverage(text, document);
