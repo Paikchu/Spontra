@@ -60,6 +60,7 @@ export type InvestmentChain = {
 };
 
 export type PeriodicState = {
+  historyChecks?: import("./research-review.ts").HistoryCheck[];
   investmentChains?: InvestmentChain[];
   impactComputations?: Record<string, ImpactCalculation>;
   reportCard?: { overallSignal: FilingOverallSignal | null; highlights: FilingCardHighlight[] };
@@ -140,6 +141,7 @@ export type FilingOperatorContext = {
 };
 
 export type FilingSpec = {
+  analysisReview?: boolean;
   runtimeMode?: "legacy" | "bash" | "pi";
   attempt?: number;
   operatorContext?: FilingOperatorContext;

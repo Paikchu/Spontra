@@ -705,23 +705,7 @@ test("bound reports render one trusted result across prose, metadata and chart, 
   assert.doesNotMatch(built.contractMarkdown, /data-origin="source"/);
   assert.match(String(built.files.find(f=>f.path.endsWith("amounts.jsonl"))?.content),/1200000000/);
   assert.match(String(built.files.find(f=>f.path.endsWith("changes.jsonl"))?.content),/9.091/);
-  await seedValidDeliverables(ws);
-  const write = (path: string, raw: unknown) => ws.fs.writeFile("/workspace/out/"+path, typeof raw === "string" ? raw : JSON.stringify(raw));
-  const meta = JSON.parse(await ws.fs.readFile("/workspace/out/meta.json","utf8") as string);
-  const chain=meta.investmentChains[0];
-  chain.priorAssumption="Lower prior margin";
-  chain.newEvidence="Margin reached {{calc_op_margin}}";
-  chain.revisedAssumption="Margin is improving";
-  meta.reportCard.highlights[0].text=chain.newEvidence;
-  await write("meta.json",meta);
-  await write("metrics.json",[{op:"margin",id:"calc_op_margin",label:"Operating margin",refs:["f_opinc","f_rev"]}]);
-  await write("calc.js","throw Error('user script must not be run')");
-  const chart = {id:"rev-trend",title:"Revenue",mark:"bar",span:"quarter",series:[{id:"rev",label:"Sales",unit:"USD",points:[{ref:"f_prior"},{ref:"f_rev"}]}]};
-  await write("charts/rev-trend.json",chart);
-  const summary = "<h2>Margin expansion lifts operating leverage</h2><p>Revenue reached {{f_rev}} and margin was {{calc_op_margin}}.</p>";
-  await write("blocks/summary.html",summary);
-  await write("blocks/highlights.html",'<h2>Income improved</h2><p>Operating income was {{f_opinc}}.</p><figure data-chart="rev-trend"></figure>');
-  await write("blocks/versus-prior.html","<h2>Operating leverage</h2><p>Margins reached {{calc_op_margin}}.</p>");
+  const { write, chart, summary, meta } = await seedBoundDeliverables(ws);
   const res = await verifyFilingDeliverables(ws,ctx);
   assert.equal(res.ok,true,res.errors.join("; "));
   assert.match(res.assembled!.doc!.blocks[0]!.html,/\$1.2B/);
@@ -870,4 +854,87 @@ test("a token refusal after the last mobile screenshot may finish only the uncha
   assert.equal((await finish({status:"done",reason:"stop",capped:false,tokenLimitReached:false})).ok,true);
   await ws.fs.writeFile("/workspace/out/meta.json","{}");
   assert.equal((await finish()).ok,false);
+});
+
+async function seedBoundDeliverables(ws: ReturnType<typeof createInMemoryWorkspace>) {
+  await seedValidDeliverables(ws);
+  const write = (path: string, raw: unknown) => ws.fs.writeFile("/workspace/out/"+path, typeof raw === "string" ? raw : JSON.stringify(raw));
+  const meta = JSON.parse(await ws.fs.readFile("/workspace/out/meta.json","utf8") as string);
+  const chain=meta.investmentChains[0];
+  chain.priorAssumption="Lower prior margin";
+  chain.newEvidence="Margin reached {{calc_op_margin}}";
+  chain.revisedAssumption="Margin is improving";
+  meta.reportCard.highlights[0].text=chain.newEvidence;
+  await write("meta.json",meta);
+  await write("metrics.json",[{op:"margin",id:"calc_op_margin",label:"Operating margin",refs:["f_opinc","f_rev"]}]);
+  await write("calc.js","throw Error('user script must not be run')");
+  const chart = {id:"rev-trend",title:"Revenue",mark:"bar",span:"quarter",series:[{id:"rev",label:"Sales",unit:"USD",points:[{ref:"f_prior"},{ref:"f_rev"}]}]};
+  await write("charts/rev-trend.json",chart);
+  const summary = "<h2>Margin expansion lifts operating leverage</h2><p>Revenue reached {{f_rev}} and margin was {{calc_op_margin}}.</p>";
+  await write("blocks/summary.html",summary);
+  await write("blocks/highlights.html",'<h2>Income improved</h2><p>Operating income was {{f_opinc}}.</p><figure data-chart="rev-trend"></figure>');
+  await write("blocks/versus-prior.html","<h2>Operating leverage</h2><p>Margins reached {{calc_op_margin}}.</p>");
+  return { write, chart, summary, meta };
+}
+
+test("independent filing review tests prior hypotheses, blocks bad drafts and approves only the exact edition", async () => {
+  const { filingPiLoader } = await import("./pi-pipeline.ts");
+  const { createReviewAgent } = await import("../../../ai/analysis/index.ts");
+  const { materialSnapshotKey } = await import("../../../foundation/filing-material/store.ts");
+  const spec = sampleSpec();
+  Object.assign(spec,{shadow:true,isolatedEvaluation:true,targetVersion:null,analysisReview:true});
+  const snapshot=sampleSnapshot();
+  const prior={ticker:spec.ticker,accession:"prior",version:"frozen"};
+  const warnings:string[]=[];
+  spec.expectations={asOf:spec.filing.acceptedAt, comparison:prior, history:{
+    asOf:spec.filing.acceptedAt,periodEnd:spec.filing.reportDate,periods:[],materials:[prior],warnings,
+    judgments:[{id:"last",source:"report",statement:"Will profitability hold?",test:"Read revenue",falsifier:"Expenses accelerate",duePeriod:null,periodEnd:"2026-06-30",ref:"report",refs:[]}]
+  }} as unknown as FilingSpec["expectations"];
+  const stored = new Map<string,string>([[materialSnapshotKey(snapshot.ref),JSON.stringify(snapshot)]]);
+  const env = {SEC_FILINGS:{
+    get:async (key:string)=>stored.has(key)?{text:async()=>stored.get(key)}:null,
+    put:async (key:string,v:string)=>stored.set(key,v),
+  }} as unknown as Parameters<typeof filingPiLoader>[1];
+  let reviews=0;
+  const loader=await filingPiLoader(spec,env,(e,o)=>createReviewAgent(e,o,async request=>{
+    const usage={input:300,output:120,cached:0};
+    if(request.stage.includes("search"))return {result:{queries:["operating income","revenue"]},usage};
+    reviews++;
+    const tested=[{claim:"Read current revenue",refs:["f_rev"]}];
+    const issue={severity:"P1",section:"summary",claim:"growth",problem:"Need comparison",correction:"Cite the earlier figure",refs:["f_rev"]};
+    return {result:reviews===1?{verdict:"revise",issues:[issue],resolutions:[],tested}:
+      {verdict:"approve",issues:[],resolutions:[{id:"R1-1",status:"resolved",reason:"Rechecked both periods",refs:["f_rev","f_prior"]}],tested},usage};
+  }));
+  const ws=createInMemoryWorkspace();
+  const {write,summary,meta}=await seedBoundDeliverables(ws);
+  type Context=Parameters<typeof loader.finalize>[0];
+  const run={status:"done",reason:"stop",workspace:ws,sessionTrace:{steps:[]}} as unknown as Context;
+  const check=()=>loader.validateBeforeFinish!(run.workspace);
+  assert.match(String(loader.workspaceFiles.find(f=>f.path.endsWith("history.json"))?.content),/unavailable/);
+  assert.deepEqual(warnings,[]);
+  assert.match((await check()).feedback??"",/past judgment/);
+  assert.equal(reviews,0);
+  meta.historyChecks=[{id:"last",outcome:"confirmed",finding:"Revenue reached {{f_rev}}.",refs:["f_rev"]}];
+  await write("meta.json",meta);
+  const first=await check();
+  assert.equal(first.ok,false);
+  assert.match(first.feedback??"",/R1-1/);
+  await write("review-reply.json",{responses:[{id:"R1-1",action:"accept",message:"Compared the prior period.",refs:["f_prior"]}]});
+  assert.equal((await check()).ok,false);
+  const revised=summary+"<p>The preceding quarter was {{f_prior}}.</p>";
+  await write("blocks/summary.html",revised);
+  assert.deepEqual(await check(),{ok:true});
+  const output="research-shadow/"+spec.sessionId+"/validated.json";
+  assert.equal(stored.has(output),false);
+  await write("blocks/summary.html",summary);
+  assert.equal((await loader.finalize(run)).ok,false);
+  assert.equal(stored.has(output),false);
+  await write("blocks/summary.html",revised);
+  assert.equal((await loader.finalize(run)).ok,true);
+  const final=JSON.parse(stored.get(output)!);
+  assert.equal(final.review.verdict,"approve");
+  assert.equal(final.review.rounds.length,2);
+  assert.equal(final.history.checks[0].outcome,"confirmed");
+  assert.equal(final.doc.researchMemory[0].test,meta.investmentChains[0].verification);
+  assert.equal(reviews,2);
 });

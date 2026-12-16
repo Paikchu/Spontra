@@ -169,3 +169,326 @@ test("branch workspaces run one at a time and local source IDs do not collide in
     assert.equal(published.sources.find(s => s.id === sourceId)?.url, "https://www.sec.gov/" + branch.name);
   }
 });
+
+test("reviewed trees use only host-fetched web evidence and reject forged or future quotes", async () => {
+  const { emptyWorkspaceWebState } = await import("../../../../ai/computer/index.ts");
+  const { treeReviewEvidence } = await import("./independent-review.ts");
+  const ws = createInMemoryWorkspace();
+  const spec = { ...sampleTreeSpec(), reviewRequired: true };
+  spec.business.children = [];
+  const web = emptyWorkspaceWebState();
+  const fake = "Acme Cloud provides Acme Compute Engine with same-day installation.";
+  const page = "Acme Cloud includes Acme Compute Engine in its cloud product offering.";
+  const verify = async (text: string) => {
+    await ws.fs.writeFile(
+      "/workspace/out/tree.json",
+      JSON.stringify({
+        sources: [{ id: "w1", url: "https://other.example/forged", title: "Forged", text: fake }],
+        nodes: [
+          {
+            id: "p",
+            parentId: null,
+            name: "Acme Compute Engine",
+            kind: "product",
+            anchor: { text, sourceIds: ["w1"] },
+          },
+        ],
+      }),
+    );
+    return verifyTreeDeliverables(ws, spec, web);
+  };
+  assert.equal((await verify(fake)).ok, false);
+  web.fetched.w1 = {
+    id: "w1",
+    url: "https://products.example/compute",
+    title: "Product details",
+    text: page,
+    sha256: "frozen",
+    publishedAt: "2026-11-05",
+  };
+  assert.equal((await verify(page)).ok, false);
+  web.fetched.w1.publishedAt = "2026-10-10";
+  assert.equal((await verify(fake)).ok, false);
+  const verified = await verify(page);
+  assert.equal(verified.ok, true, verified.errors.join("; "));
+  assert.equal(verified.state?.list.find((m) => m.id === "w1")?.url, web.fetched.w1.url);
+  assert.equal(treeReviewEvidence(spec, web).find((e) => e.id === "w1")?.text, page);
+});
+
+test("an independent challenge and objection survive a wake; a later edit invalidates approval", async () => {
+  const { treePiLoader } = await import("./pi-pipeline.ts");
+  const { createReviewAgent } = await import("../../../../ai/analysis/index.ts");
+  const { packState, unpackState } = await import("../../../../ai/pi/state.ts");
+  const spec = { ...sampleTreeSpec(), reviewRequired: true, history: ["2026-06-30 Verify consumption pricing."] };
+  const env = { ANALYSIS_REVIEW_ENABLED: "true" } as Parameters<typeof treePiLoader>[1];
+  const ws = createInMemoryWorkspace();
+  const workspace = ws as unknown as Parameters<
+    NonNullable<Awaited<ReturnType<typeof treePiLoader>>["validateBeforeFinish"]>
+  >[0];
+  let calls = 0;
+  const load = () =>
+    treePiLoader(spec, env, (env, opts) =>
+      createReviewAgent(env, opts, async (input) => {
+        calls++;
+        const body = JSON.stringify(input.payload);
+        assert.doesNotMatch(body, /author private notes/);
+        const refs = ["own-section"];
+        const usage = { input: 200, output: 100, cached: 0 };
+        if (input.stage === "analysis-challenge") return { result: { answer: "Pricing is absent.", refs }, usage };
+        assert.match(body, /Verify consumption pricing/);
+        if (input.stage.startsWith("analysis-search"))
+          return { result: { queries: ["compute infrastructure", "pricing"] }, usage };
+        const tested = [{ claim: "Compute Infrastructure is disclosed.", refs }];
+        if (input.stage === "analysis-review-1")
+          return {
+            result: {
+              verdict: "revise",
+              tested,
+              resolutions: [],
+              issues: [
+                {
+                  section: "root",
+                  severity: "P1",
+                  claim: "Subscription",
+                  problem: "No support for pricing.",
+                  correction: "Remove pricing.",
+                  refs,
+                },
+              ],
+            },
+            usage,
+          };
+        assert.match(body, /Removed billing claim/);
+        return {
+          result: {
+            verdict: "approve",
+            tested,
+            issues: [],
+            resolutions: [{ id: "R1-1", status: "resolved", reason: "Pricing removed.", refs }],
+          },
+          usage,
+        };
+      }),
+    );
+  const before = await load();
+  const draft = async (text: string) =>
+    ws.fs.writeFile(
+      "/workspace/out/tree.json",
+      JSON.stringify({
+        rootSummary: { text, sourceIds: ["own-section"] },
+        nodes: [
+          {
+            id: "line",
+            flowNodeId: "seg_compute",
+            parentId: null,
+            kind: "line",
+            name: "Compute Infrastructure",
+            anchor: null,
+            summary: { text: "Cloud workloads.", sourceIds: ["own-section"] },
+          },
+        ],
+      }),
+    );
+  await ws.fs.writeFile("/workspace/notes.md", "author private notes");
+  assert.ok(before.workspaceFiles.some((f) => f.readOnly && f.path.endsWith("prior-observations.json")));
+  assert.ok(before.maxTokens && before.maxTokens < 1_800_000);
+  const challenge = before.hostModules!(workspace).spontra!.challenge!;
+  const answer = await challenge([{ query: "Evidence for pricing?", refs: ["own-section"] }], {} as never);
+  assert.equal((answer as { ok: boolean }).ok, true);
+  assert.equal((await before.validateBeforeFinish!(workspace)).ok, false);
+  assert.equal(calls, 1, "Invalid drafts must never spend a review call");
+  await draft("Subscription billing for cloud workloads.");
+  const revision = await before.validateBeforeFinish!(workspace);
+  assert.equal(revision.ok, false);
+  assert.match(revision.feedback!, /R1-1/);
+  assert.equal(calls, 3);
+  const restored = await load();
+  Object.assign(restored.hostState!.review!, unpackState<object>(packState(before.hostState!.review)));
+  const finish = (capped = false) =>
+    restored.finalize({ workspace, status: "done", capped } as Parameters<typeof restored.finalize>[0]);
+  assert.equal((await finish()).ok, false);
+  assert.equal((await restored.validateBeforeFinish!(workspace)).ok, false);
+  assert.equal(calls, 3, "Unanswered objection must not spend another call");
+  await draft("Cloud workloads.");
+  await ws.fs.writeFile(
+    "/workspace/out/review-reply.json",
+    JSON.stringify({
+      responses: [{ id: "R1-1", action: "accept", message: "Removed billing claim", refs: ["own-section"] }],
+    }),
+  );
+  assert.equal((await restored.validateBeforeFinish!(workspace)).ok, true);
+  assert.equal((await restored.validateBeforeFinish!(workspace)).ok, true);
+  const result = await finish();
+  assert.equal(result.ok, true);
+  assert.equal(result.output.reviewReceipt?.rounds.length, 2);
+  assert.equal(result.output.reviewReceipt?.verdict, "approve");
+  assert.deepEqual(result.output.reviewReceipt?.charges.map(c=>c.stage),[
+    "analysis-challenge","analysis-search-1","analysis-review-1","analysis-review-2"
+  ]);
+  assert.equal(calls, 4);
+  assert.equal((await finish(true)).ok, false);
+  await draft("Another billing claim.");
+  assert.equal((await finish()).ok, false);
+  assert.equal(calls, 4, "Finalize only checks host state; it never spends another model call");
+});
+
+test("history is limited to the prior published company view, and a failed branch never falls back to an unreviewed tree", async () => {
+  const { earlierBusinessViews } = await import("./independent-review.ts");
+  const { runBusinessTree, openTree } = await import("./agent.ts");
+  const spec = sampleTreeSpec();
+  const tree = {
+    schemaVersion: "business-tree.v1" as const,
+    ticker: spec.ticker,
+    companyName: spec.companyName,
+    periodEnd: "2026-06-30",
+    generatedAt: "2026-07-15T12:00:00Z",
+    model: "test",
+    fingerprint: "prior",
+    branches: [
+      {
+        flowNodeId: spec.business.flowNodeId,
+        name: spec.business.name,
+        children: [],
+        summary: { text: "Old pricing hypothesis", sourceIds: ["s1"] },
+      },
+    ],
+    sources: [],
+  };
+  const history = earlierBusinessViews(tree, spec.ticker, spec.periodEnd, spec.now);
+  assert.equal(history.seg_cloud?.[0], "2026-06-30 Old pricing hypothesis");
+  assert.deepEqual(earlierBusinessViews(tree, "OTHER", spec.periodEnd, spec.now), {});
+  assert.deepEqual(earlierBusinessViews(tree, spec.ticker, tree.periodEnd, spec.now), {});
+  assert.deepEqual(earlierBusinessViews(tree, spec.ticker, spec.periodEnd, tree.generatedAt), {});
+  await assert.rejects(
+    runBusinessTree({
+      ...spec,
+      analysis: { history },
+      businesses: [spec.business],
+      search: { fetchContent: async () => assert.fail("no fetch") },
+      model: { judge: async () => assert.fail("legacy judge must not run") },
+      run: async <O, S>(_: string, raw: unknown) => {
+        const branch = raw as TreeSpec;
+        assert.equal(branch.reviewRequired, true);
+        assert.deepEqual(branch.history, history.seg_cloud);
+        const state = openTree(branch);
+        return {
+          output: state as O,
+          state: state as S,
+          reason: "failed" as const,
+          turns: 0,
+          capped: false,
+          asked: null,
+          turnTraces: [],
+          spent: 0,
+        };
+      },
+    }),
+    /did not pass independent review/,
+  );
+});
+
+test("approved business branches stay unchanged through publication without a second author or legacy judge", async () => {
+  const { treePiLoader } = await import("./pi-pipeline.ts");
+  const { readBusinessTree } = await import("../tree-runtime.ts");
+  const { runBusinessTree } = await import("./agent.ts");
+  const { treeFingerprint, BUSINESS_TREE_VERSION } = await import("./workflow.ts");
+  const { createReviewAgent } = await import("../../../../ai/analysis/index.ts");
+  const { sha256 } = await import("../../../../lib/sha256.ts");
+  const spec = sampleTreeSpec();
+  const businesses = [spec.business];
+  const normal = await treeFingerprint(spec.ticker, businesses);
+  const original = await sha256(
+    JSON.stringify({
+      version: BUSINESS_TREE_VERSION,
+      ticker: spec.ticker,
+      businesses: businesses.map((b) => [b.flowNodeId, b.name, b.children.map((c) => [c.flowNodeId, c.name])]).sort(),
+    }),
+  );
+  assert.equal(normal, original);
+  assert.notEqual(
+    await treeFingerprint(spec.ticker, businesses, spec.periodEnd),
+    await treeFingerprint(spec.ticker, businesses, "2026-06-30"),
+  );
+  const off = await treePiLoader(spec, {} as Parameters<typeof treePiLoader>[1], () =>
+    assert.fail("review must be off"),
+  );
+  assert.equal(off.hostState?.review, undefined);
+  const tree = await runBusinessTree({
+    ...spec,
+    analysis: { history: {} },
+    businesses,
+    search: { fetchContent: async () => assert.fail("no fetch") },
+    model: { judge: async () => assert.fail("legacy judge must not change approved content") },
+    filingLibrary: {
+      documents: async () => spec.filings,
+      businessSection: async () => spec.section,
+      read: async () => null,
+    },
+    run: async <O, S>(_: string, raw: unknown) => {
+      const ws = createInMemoryWorkspace();
+      const env = { ANALYSIS_REVIEW_ENABLED: "true" } as Parameters<typeof treePiLoader>[1];
+      const agent = await treePiLoader(raw as TreeSpec, env, (env, opts) =>
+        createReviewAgent(env, opts, async (input) => ({
+          result: input.stage.startsWith("analysis-search")
+            ? { queries: ["cloud pricing", "Compute Infrastructure"] }
+            : {
+                verdict: "approve",
+                issues: [],
+                tested: [{ claim: "Anchored in own filing", refs: ["own-section"] }],
+                resolutions: [],
+              },
+          usage: { input: 100, output: 50, cached: 0 },
+        })),
+      );
+      const workspace = ws as unknown as Parameters<NonNullable<typeof agent.validateBeforeFinish>>[0];
+      await ws.fs.writeFile(
+        "/workspace/out/tree.json",
+        JSON.stringify({
+          nodes: [
+            {
+              id: "line",
+              flowNodeId: "seg_compute",
+              parentId: null,
+              name: "Compute Infrastructure",
+              kind: "line",
+              anchor: null,
+            },
+            {
+              id: "product",
+              parentId: "line",
+              name: "Acme Compute Engine",
+              kind: "product",
+              anchor: { text: spec.section!.text, sourceIds: ["own-section"] },
+              summary: { text: "Virtual machines for enterprise workloads.", sourceIds: ["own-section"] },
+            },
+          ],
+        }),
+      );
+      assert.equal((await agent.validateBeforeFinish!(workspace)).ok, true);
+      const result = await agent.finalize({ workspace, status: "done", capped: false } as Parameters<
+        typeof agent.finalize
+      >[0]);
+      assert.equal(result.ok, true);
+      return {
+        output: result.output as O,
+        state: result.state as S,
+        reason: "finished" as const,
+        turns: 0,
+        capped: false,
+        asked: null,
+        turnTraces: [],
+        spent: 0,
+      };
+    },
+  });
+  const published = readBusinessTree(tree, spec.ticker);
+  assert.ok(published);
+  assert.equal(JSON.stringify(published.branches), JSON.stringify(tree.branches));
+  assert.equal(published.research, undefined);
+  assert.equal(
+    published.branches[0]?.children[0]?.children[0]?.summary?.text,
+    "Virtual machines for enterprise workloads.",
+  );
+  assert.match(tree.research![0]!.steps.at(-1)!.observation, /independent-review/);
+  assert.doesNotMatch(JSON.stringify(tree), /Anchored in own filing/);
+});

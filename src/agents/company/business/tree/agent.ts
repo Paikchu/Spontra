@@ -1,4 +1,6 @@
 import type { SessionRunner } from "../../../../ai/pi/runs.ts";
+import type { ReviewReceipt } from "../../../../ai/analysis/index.ts";
+import { businessAnalysisPlan, reviewedBranch } from "./independent-review.ts";
 import { REVENUE_MODEL_TYPES, type BusinessTree, type TreeBranch, type TreeClaim, type TreeNode, type TreeRevenueModel, type TreeSource, type TreeStep } from "../tree-contract.ts";
 import { ANCHOR_FRAGMENTS, branchAncestors, businessHint, compactName, hasContent, issuerNames, lineAliases, namedIn, namesAncestor, plainText, quotedIn, quoteProblem, REVENUE_LABEL, TREE_LIMITS, withoutCitations } from "../tree-runtime.ts";
 import type { WebSearchService } from "../../../../ai/web-search/service.ts";
@@ -91,6 +93,7 @@ type TreeRunInput = {
   modelVersion: string; fingerprint: string; now: string; stage?: Stage; filingLibrary?: TreeLibrary;
   /** Runs each business's session: a Pi session in production, a scripted driver in tests. */
   run: SessionRunner; runId?: string;
+  analysis?: { history: Record<string, string[]> };
 };
 
 /**
@@ -179,6 +182,7 @@ type TreeHit = { url: string; title: string; snippet: string; publishedAt: strin
 export type TreeState = {
   drafts: Draft[]; rootSummary: TreeClaim | null; counter: number; used: { searches: number; reads: number };
   refused: Map<string, number>; refusedFinish: boolean; askedDepth: boolean; turn: number; finished: boolean; list: Material[];
+  reviewReceipt?: ReviewReceipt;
 };
 /** What one business's session is rebuilt from, decided when the run started it. */
 export type TreeSpec = {
@@ -188,6 +192,8 @@ export type TreeSpec = {
   filings: TreeFiling[]; hits: TreeHit[];
   /** The issuer's own description of this business, read before the session. */
   section: { url: string; title: string; text: string } | null;
+  reviewRequired?: boolean;
+  history?: string[];
   runId?: string;
 };
 export type BranchStatic = Omit<BranchContext, "library">;
@@ -237,6 +243,8 @@ async function researchBranch(ctx: BranchStatic & { run: SessionRunner; operatio
   const names = [label, business.name, ...business.children.map(c => businessHint(c.flowNodeId, c.name)), ...(ctx.single ? issuerNames(ctx.companyName) : [])];
   const section = ctx.filingLibrary ? await stage(`${prefix}-library`, () => ctx.filingLibrary!.businessSection(names, READ_CHARS)) : null;
   const spec: TreeSpec = { ticker: ctx.ticker, companyName: ctx.companyName, periodEnd: ctx.periodEnd, modelVersion: ctx.modelVersion, fingerprint: ctx.fingerprint, now: ctx.now,
+    reviewRequired: Boolean(ctx.analysis),
+    ...(ctx.analysis ? {history: Object.hasOwn(ctx.analysis.history, business.flowNodeId) ? ctx.analysis.history[business.flowNodeId] : []} : {}),
     business, index, others: ctx.others, single: ctx.single, filings: ctx.filings ?? [], hits: ctx.hits, section, ...(ctx.runId ? { runId: ctx.runId } : {}) };
   const start = openTree(spec);
   const report = start.list.find(m => m.own && m.read && spec.section && m.text === spec.section.text);
@@ -245,11 +253,30 @@ async function researchBranch(ctx: BranchStatic & { run: SessionRunner; operatio
   const opening = JSON.stringify({
     company: ctx.companyName, ticker: ctx.ticker, period: ctx.periodEnd,
     business: { name: label, filingName: business.name }, otherBusinesses: ctx.others,
-    tree: outline(label, start.rootSummary, start.drafts), sources: sourceList(new Library(prefix, start.list)), budget: { turns: TREE_BUDGET.turns, searches: TREE_BUDGET.searches, reads: TREE_BUDGET.reads },
+    tree: outline(label, start.rootSummary, start.drafts), sources: sourceList(new Library(prefix, start.list)),
+    budget: { ...TREE_BUDGET, ...(spec.reviewRequired ? { turns: businessAnalysisPlan(spec).maxTurns } : {}) },
     ...(annualReport ? { annualReport } : {}),
     instruction: "Read /workspace/CONTRACT.md and /workspace/in/*, research via codemode:web if needed, write /workspace/out/tree.json with verbatim anchors, validate with codemode:spontra.verify(), and finish.",
   });
   const outcome = await ctx.run<TreeState, TreeState>("tree", spec, opening, ctx.operationId);
+  if (spec.reviewRequired) {
+    const state = outcome.state;
+    const review = state?.reviewReceipt;
+    if (outcome.capped || outcome.reason !== "finished" || !state?.finished || review?.verdict !== "approve" ||
+        review.kind !== "business" || review.ticker !== spec.ticker || !review.independentSemanticReview) {
+      throw new Error(`Business tree for ${label} did not pass independent review. Previous publication retained.`);
+    }
+    const branch = reviewedBranch(spec, state);
+    const steps = [...before, {
+      thought: "", action: "independent-review", input: business.flowNodeId,
+      observation: JSON.stringify({
+        version: review.version, kind: review.kind, asOf: review.asOf, digest: review.digest,
+        verdict: review.verdict, models: [...new Set(review.charges.map(c => c.model))],
+        usage: review.usage, calls: review.calls, rounds: review.rounds.length,
+      }),
+    }];
+    return { branch, steps, library: new Library(prefix, state.list) };
+  }
   const traceSteps: TreeStep[] = (outcome.turnTraces ?? []).map(t => ({
     thought: t.thinking.slice(0, 600),
     action: (t.tools.map(c => c.name).join(",") || t.phase).slice(0, 40),

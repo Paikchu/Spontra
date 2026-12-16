@@ -13,7 +13,7 @@ type Computations = Record<string, WorkspaceComputationRecord>;
 // Selected by the session, never by the agent's workspace. A missing plan must not
 // downgrade a session to authored JavaScript.
 export function usesBoundFigures(spec: FilingSpec): boolean {
-  return spec.shadow === true && spec.isolatedEvaluation === true;
+  return spec.analysisReview === true || (spec.shadow === true && spec.isolatedEvaluation === true);
 }
 
 // The prose index only admits explicit magnitudes. Under-specified amounts in a

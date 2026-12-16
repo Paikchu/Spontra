@@ -233,6 +233,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
         : { mode: published ? "revise" : "rewrite" };
     const copyFlow = mode.mode === "resume" ? undefined : { releasePeriod: earningsReleasePeriod(filing, material), handoff: await latestEarningsHandoff(env, filing) };
     const spec: FilingSpec = {
+      analysisReview: env.ANALYSIS_REVIEW_ENABLED === "true",
       copyFlow,
       quarterBundle: quarterBundle ?? undefined,
       artifactSubject: targetSubject,
@@ -578,6 +579,7 @@ export async function startTopicEvolution(
   const jobVersion = jobAnalysisVersionFor(filing.form);
   const jobId = `${ticker}:${effectiveBundle.meta.canonicalAccession}:${jobVersion}:${sessionId}`;
   const spec: FilingSpec = {
+    analysisReview: env.ANALYSIS_REVIEW_ENABLED === "true",
     quarterBundle: effectiveBundle,
     artifactSubject: effectiveBundle.meta.artifactSubject,
     targetVersion: (await readArtifactHead(db, artifactId("filing-report", ticker, effectiveBundle.meta.artifactSubject))).version,

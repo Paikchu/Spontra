@@ -12,15 +12,18 @@ import {
 } from "../../../../ai/computer/index.ts";
 import type { HostModuleDispatch } from "../../../../ai/computer/workspace.ts";
 import type { PiAgentSpec } from "../../../../ai/pi/runtime.ts";
+import { createReviewAgent, reviewEnabled } from "../../../../ai/analysis/index.ts";
 import { isSecUrl } from "../../../../foundation/sec-archive/sec-sources.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
 import { REVENUE_MODEL_TYPES, type TreeClaim, type TreeRevenueModel } from "../tree-contract.ts";
 import { branchAncestors, businessHint, issuerNames, lineAliases, namedIn, namesAncestor, plainText, properName, quoteProblem, TREE_LIMITS, withoutCitations } from "../tree-runtime.ts";
 import type { TreeSpec, TreeState } from "./agent.ts";
+import { businessAnalysisPlan, treeReviewDraft, treeReviewEvidence } from "./independent-review.ts";
 
 export const PURE_PI_TREE_BUDGET = { turns: 40, searches: 6, reads: 6 } as const;
 
 const REVIEW_ISSUES_PATH = `${WORKSPACE_REVIEW}/issues.json`;
+const REPLY_PATH = `${WORKSPACE_OUT}/review-reply.json`;
 const EXCLUDED_HOSTS = [
   "reddit.com",
   "youtube.com",
@@ -108,6 +111,7 @@ Other Company Businesses (do not include here): ${spec.others.join(", ") || "(no
 ## 1. Read-Only Inputs (\`/workspace/in/\`)
 - \`/workspace/in/business.json\`: company, business, disclosed children, seed filing references.
 ${spec.section ? `- \`/workspace/in/annual-report-section.md\`: pre-loaded passage from the company filing (\`sourceId="own-section"\`).\n` : ""}
+${spec.reviewRequired && spec.history?.length ? "- /workspace/in/prior-observations.json: earlier published views. Test them against current evidence. Never cite earlier opinions as facts.\n" : ""}
 ### Controlled Web Research (\`codemode:web\`)
 - \`import * as web from "codemode:web"\` -> \`await web.search(query)\`, \`await web.read(hitId)\`
 - SEC hosts and forum aggregators are blocked; use \`/workspace/in/\` for SEC filings.
@@ -118,7 +122,7 @@ Write \`/workspace/out/tree.json\` matching:
 {
   "rootSummary": { "text": "One sentence on this segment (no figures).", "sourceIds": ["own-section"] },
   "sources": [
-    { "id": "web-1", "url": "https://vendor.example/product", "title": "Product Page", "text": "Full fetched passage text..." }
+    ${spec.reviewRequired ? '{"id":"<exact id returned by web.read>"}' : '{ "id": "web-1", "url": "https://vendor.example/product", "title": "Product Page", "text": "Full fetched passage text..." }'}
   ],
   "nodes": [
     {
@@ -141,6 +145,10 @@ Rules:
 
 ## 3. Verification
 Call \`spontra.verify()\` inside \`execute\` before stopping. Validation failures are written to \`${REVIEW_ISSUES_PATH}\`.
+${spec.reviewRequired ? `
+An independent reviewer checks the final draft against the issuer's own section, disclosed structure and pages fetched by the host. Include only the exact web.read IDs in sources. Supply summaries for products you can substantiate, preserve differing pricing models, and explain changes to prior views in the supported descriptions. Test competing explanations and alternate parent segments where they matter. For one focused second opinion during research, import {challenge} from "codemode:spontra" and call await challenge({query:"Which evidence challenges this placement?",refs:["own-section"]}).
+If the reviewer raises issues, revise tree.json or contest findings with evidence. In ${REPLY_PATH}, write {"responses":[{"id":"<issue ID>","action":"accept","message":"What changed and why","refs":["own-section"]}]}. Actions are accept, partial and contest. Only the approved draft may be published.
+` : ""}
 `;
 }
 
@@ -176,6 +184,9 @@ export function buildTreeWorkspaceFiles(spec: TreeSpec): WorkspaceFile[] {
       readOnly: true,
     });
   }
+  if (spec.reviewRequired && spec.history?.length) {
+    files.push({ path: "/workspace/in/prior-observations.json", content: JSON.stringify(spec.history), readOnly: true });
+  }
   return files;
 }
 
@@ -200,6 +211,7 @@ async function persistTreeIssues(workspace: ComputerWorkspaceLike, errors: strin
 export async function verifyTreeDeliverables(
   workspace: ComputerWorkspaceLike,
   spec: TreeSpec,
+  web?: WorkspaceWebState,
 ): Promise<TreeVerifyResult> {
   const raw = await readWorkspaceTextOptional(workspace.fs, `${WORKSPACE_OUT}/tree.json`);
   if (!raw) {
@@ -208,7 +220,18 @@ export async function verifyTreeDeliverables(
 
   let parsed: z.infer<typeof treeOutputSchema>;
   try {
-    parsed = treeOutputSchema.parse(JSON.parse(raw));
+    const draft = JSON.parse(raw);
+    if (spec.reviewRequired && Array.isArray(draft?.sources)) {
+      draft.sources = draft.sources.map((source: unknown) => {
+        const { id } = z.object({ id: z.string().trim().min(1).max(40) }).parse(source);
+        const pinned = web && Object.hasOwn(web.fetched, id) ? web.fetched[id] : undefined;
+        if (!pinned || pinned.id !== id || (pinned.publishedAt && Date.parse(pinned.publishedAt) > Date.parse(spec.now))) {
+          throw new Error(`Source "${id}" needs a web.read result from this session within the research cutoff.`);
+        }
+        return { id, url: pinned.url, title: pinned.title.slice(0, 300), text: pinned.text.slice(0, 30_000), publishedAt: pinned.publishedAt };
+      });
+    }
+    parsed = treeOutputSchema.parse(draft);
   } catch (err) {
     return persistTreeIssues(workspace, [`Invalid out/tree.json: ${err instanceof Error ? err.message : String(err)}`]);
   }
@@ -397,25 +420,36 @@ export async function verifyTreeDeliverables(
   return { ok: true, errors: [], state: st };
 }
 
-/**
- * Pure single-agent PiHarness loader for Business Structure Tree (`treePiLoader`).
- */
-export async function treePiLoader(spec: TreeSpec, env: AnalysisEnv): Promise<PiAgentSpec<TreeState>> {
+/** A technical check is cheap to repeat. Only a finished, valid branch needs an independent decision. */
+export async function treePiLoader(
+  input: TreeSpec,
+  env: AnalysisEnv,
+  createReviewer: typeof createReviewAgent = createReviewAgent,
+): Promise<PiAgentSpec<TreeState>> {
   const { effectiveProviderFor, modelFor, reasoningFor } = await import("../../../../ai/config.ts");
   const { openTree } = await import("./agent.ts");
+  const spec = { ...input, reviewRequired: input.reviewRequired ?? reviewEnabled(env) };
   const operationId = `${spec.runId ?? spec.fingerprint.slice(0, 16)}:tree-b${spec.index + 1}`;
   const webState: WorkspaceWebState = emptyWorkspaceWebState();
   const initialState = openTree(spec);
+  const plan = spec.reviewRequired ? businessAnalysisPlan(spec) : null;
+  const reviewer = plan ? createReviewer(env, {
+    kind: "business", ticker: spec.ticker, runId: spec.runId ?? operationId, asOf: spec.now, plan,
+    evidence: () => treeReviewEvidence(spec, webState),
+    history: spec.history,
+    instructions: "Check the proposed business branch for false product ownership, placement under the wrong parent, duplicated segments, unsupported descriptions and pricing models copied from the parent. A product mention alone does not prove its placement. Disclosed segments are fixed; judge the additional research on its evidence.",
+  }) : null;
 
   return {
     kind: "tree",
-    hostState: { web: webState },
+    hostState: { web: webState, ...(reviewer ? { review: reviewer.state } : {}) },
     phase: `tree-b${spec.index + 1}`,
     label: `${spec.ticker} · ${spec.business.name} Tree`,
     providerId: effectiveProviderFor(env, "tree"),
     model: modelFor(env, "tree"),
     effort: reasoningFor(env, "tree"),
-    maxTurns: PURE_PI_TREE_BUDGET.turns,
+    maxTurns: plan?.maxTurns ?? PURE_PI_TREE_BUDGET.turns,
+    ...(plan ? { maxTokens: plan.maxTokens } : {}),
     wallMs: 60 * 60_000,
     systemPrompt: PURE_PI_TREE_SYSTEM,
     workspaceFiles: buildTreeWorkspaceFiles(spec),
@@ -432,18 +466,33 @@ export async function treePiLoader(spec: TreeSpec, env: AnalysisEnv): Promise<Pi
           operationId,
           mode: "company",
           ticker: spec.ticker,
+          ...(reviewer ? {asOf: spec.now} : {}),
           maxSearches: PURE_PI_TREE_BUDGET.searches,
           maxWebReads: PURE_PI_TREE_BUDGET.reads,
         },
         webState,
       ),
       spontra: {
-        verify: async () => { const {ok,errors} = await verifyTreeDeliverables(workspace,spec); return {ok,errors}; },
+        verify: async () => { const {ok,errors} = await verifyTreeDeliverables(workspace,spec,webState); return {ok,errors}; },
+        ...(reviewer ? { challenge: async (args: readonly unknown[]) => reviewer.challenge(args[0]) } : {}),
       },
     }),
     validateBeforeFinish: async (workspace) => {
-      const check = await verifyTreeDeliverables(workspace, spec);
-      if (check.ok) return { ok: true };
+      const check = await verifyTreeDeliverables(workspace, spec, webState);
+      if (check.ok && check.state) {
+        if (!reviewer) return { ok: true };
+        const draft = await treeReviewDraft(spec, check.state, webState);
+        if (await reviewer.approved(draft)) return { ok: true };
+        const reply = await readWorkspaceTextOptional(workspace.fs, REPLY_PATH);
+        let response: unknown;
+        if (reply !== null) {
+          try { response = JSON.parse(reply); }
+          catch { return {ok:false, feedback: `Fix invalid JSON in ${REPLY_PATH}.`}; }
+        }
+        const verdict = await reviewer.review(draft, response);
+        if (!verdict.ok && verdict.feedback) await persistTreeIssues(workspace, [verdict.feedback]);
+        return verdict;
+      }
       return {
         ok: false,
         feedback: `Business tree failed verification (saved to ${REVIEW_ISSUES_PATH}):\n${check.errors
@@ -452,8 +501,17 @@ export async function treePiLoader(spec: TreeSpec, env: AnalysisEnv): Promise<Pi
           .join("\n")}\nFix /workspace/out/tree.json and re-run codemode:spontra.verify().`,
       };
     },
-    finalize: async ({ workspace }) => {
-      const verified = await verifyTreeDeliverables(workspace, spec);
+    finalize: async ({ workspace, status, reason, capped, isStopped }) => {
+      const verified = await verifyTreeDeliverables(workspace, spec, webState);
+      if (reviewer) {
+        const receipt = reviewer.receipt();
+        if (!verified.ok || !verified.state || !receipt || status !== "done" || capped || isStopped?.() ||
+            ["aborted", "model_error", "turn_limit", "no_model"].includes(reason ?? "") ||
+            !await reviewer.approved(await treeReviewDraft(spec, verified.state, webState))) {
+          return { output: initialState, state: initialState, ok: false };
+        }
+        verified.state.reviewReceipt = receipt;
+      }
       const st = verified.ok && verified.state ? verified.state : initialState;
       return {
         output: st,

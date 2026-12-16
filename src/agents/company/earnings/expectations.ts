@@ -11,6 +11,10 @@ import { loadReportContinuity } from "./sec/continuity.ts";
 import type { SecFiling } from "./sec/sec.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { ValuationStore } from "../valuation/index.ts";
+import {
+    dateOnly, earlierHistoryMaterial, memoryPeriod, priorMemory, priorPeriods, readPriorJudgments,
+    disclosureCutoff as historyCutoff, type FilingHistory, type HistoryMemoryRow
+} from "./history.ts";
 const playbooks: Partial<Record<IndustryCategory, string>> = {
     cloud_infrastructure: "Separate contracted power from operating IT load, period-average utilization from period-end capacity, and investment outlays from commitments. Trace delivery, depreciation and financing covenants.",
     ai_compute: "Connect unit mix, utilization, inventory, capacity commitments and realized margins. Distinguish contracted volumes from delivered units.",
@@ -77,7 +81,10 @@ async function lastWatch(env: AnalysisEnv, filing: SecFiling, cutoff: string) {
     return { ref: "prior-watch-" + row.hash, accession: row.accession, version: row.version, hash: row.hash, items: items.map((text, i) => ({ id: "watch-" + (i + 1), text })) };
 }
 async function priorModel(env: AnalysisEnv, filing: SecFiling, cutoff: string) {
-    const ref = await env.DB!.prepare("SELECT version_id FROM valuation_versions WHERE ticker=? AND report_status='ready' AND generated_at<? AND research_as_of<? ORDER BY generated_at DESC LIMIT 1").bind(filing.ticker, cutoff, cutoff).first<{
+    const dated = env.ANALYSIS_REVIEW_ENABLED === "true"
+        ? "julianday(generated_at)<julianday(?) AND julianday(research_as_of)<julianday(?) ORDER BY julianday(generated_at)"
+        : "generated_at<? AND research_as_of<? ORDER BY generated_at";
+    const ref = await env.DB!.prepare(`SELECT version_id FROM valuation_versions WHERE ticker=? AND report_status='ready' AND ${dated} DESC LIMIT 1`).bind(filing.ticker, cutoff, cutoff).first<{
         version_id: string;
     }>();
     if (!ref)
@@ -130,30 +137,41 @@ async function collectGuidanceBlocks(env: AnalysisEnv, snap: MaterialSnapshot, r
 }
 
 export async function freezeFilingExpectations(env: AnalysisEnv, filing: SecFiling, current: MaterialSnapshot) {
-    const asOf = disclosureCutoff(filing);
-    const [materials, watch, model, tags, memoryRows, threadRow, continuity] = await Promise.all([
-        listFilingMaterials(env, filing.ticker), lastWatch(env, filing, asOf), priorModel(env, filing, asOf),
-        env.DB!.prepare("SELECT DISTINCT sector FROM sec_business_tags WHERE ticker=? AND status='verified' AND updated_at<? ORDER BY sector").bind(filing.ticker, asOf).all<{
+    const enabled = env.ANALYSIS_REVIEW_ENABLED === "true";
+    const asOf = enabled ? historyCutoff(filing) : disclosureCutoff(filing);
+    const event = /^(?:8-K|6-K)/.test(current.filing.form);
+    const releaseItems = filing.items?.trim() || current.filing.items?.trim();
+    const unrelated = enabled && /^8-K/.test(current.filing.form) && releaseItems && !/(?:^|[^\d.])2\.02(?:$|[^\d.])/.test(releaseItems);
+    const subjectPeriod = unrelated ? null : event ? await resolveEarningsPeriod(env, current) : current.filing.reportDate;
+    const periodEnd = dateOnly(subjectPeriod) && subjectPeriod <= filing.filingDate.slice(0,10) ? subjectPeriod : null;
+    const warnings: string[] = [];
+    const beforeCutoff = enabled ? "julianday(updated_at)<julianday(?)" : "updated_at<?";
+    const [materials, reports, model, tags, memoryRows, threadRow, continuity] = await Promise.all([
+        listFilingMaterials(env, filing.ticker), enabled
+            ? readPriorJudgments(env, filing, periodEnd, asOf).catch(() => ({watch:null,judgments:[],warnings:["Prior published judgments unavailable."]}))
+            : lastWatch(env, filing, asOf).then(watch => ({watch,judgments:[],warnings:[]})),
+        priorModel(env, filing, asOf),
+        env.DB!.prepare(`SELECT DISTINCT sector FROM sec_business_tags WHERE ticker=? AND status='verified' AND ${beforeCutoff} ORDER BY sector`).bind(filing.ticker, asOf).all<{
             sector: IndustryCategory;
         }>(),
-        env.DB!.prepare(`SELECT topic_key AS topicKey, memory_type AS memoryType, statement, confidence,
+        env.DB!.prepare(`SELECT ${enabled ? "memory_id AS memoryId, " : ""}topic_key AS topicKey, memory_type AS memoryType, statement, confidence,
             first_seen_period AS firstSeenPeriod, last_confirmed_period AS lastConfirmedPeriod,
             horizon, next_test AS nextTest, falsifier, due_period AS duePeriod, status
           FROM sec_memory_items
           WHERE ticker=? AND (status IN ('active','provisional') OR (status='stale' AND due_period IS NOT NULL))
-            AND updated_at<?
+            AND ${beforeCutoff}
           ORDER BY CASE WHEN due_period IS NOT NULL THEN 0 ELSE 1 END, materiality_score DESC LIMIT 15`)
-          .bind(filing.ticker, asOf).all<{
-            topicKey: string; memoryType: string; statement: string; confidence: string;
-            firstSeenPeriod: string; lastConfirmedPeriod: string;
-            horizon: string | null; nextTest: string | null; falsifier: string | null; duePeriod: string | null; status: string;
-          }>().catch(() => ({ results: [] })),
-        env.DB!.prepare("SELECT summary FROM sec_company_memory_threads WHERE ticker=? AND updated_at<? LIMIT 1")
+          .bind(filing.ticker, asOf).all<HistoryMemoryRow>().catch(() => ({results:[]})),
+        env.DB!.prepare(`SELECT summary FROM sec_company_memory_threads WHERE ticker=? AND ${beforeCutoff} LIMIT 1`)
           .bind(filing.ticker, asOf).first<{ summary: string }>().catch(() => null),
         loadReportContinuity(env.DB!, filing).catch(() => null),
     ]);
-    const prior = materials.filter((m): m is Ready => earlierMaterial(m, filing)).sort((a, b) => b.filing.filedAt.localeCompare(a.filing.filedAt));
-    const periodic = prior.find(m => m.filing.form.replace("/A", "") === current.filing.form.replace("/A", "")) ?? prior.find(m => /^(10-Q|10-K|20-F|40-F)/.test(m.filing.form));
+    const prior = materials.filter((m): m is Ready => enabled ? earlierHistoryMaterial(m, filing) : earlierMaterial(m, filing))
+        .sort((a,b) => b.filing.filedAt.localeCompare(a.filing.filedAt));
+    const releases = new Map<string,string>();
+    const basePeriods = enabled ? priorPeriods(prior, periodEnd, releases) : [];
+    const periodic = enabled ? basePeriods[0]
+        : prior.find(m => m.filing.form.replace("/A", "") === current.filing.form.replace("/A", "")) ?? prior.find(m => /^(10-Q|10-K|20-F|40-F)/.test(m.filing.form));
     const guidance: Array<{
         material: MaterialRef;
         anchor: string;
@@ -161,27 +179,63 @@ export async function freezeFilingExpectations(env: AnalysisEnv, filing: SecFili
         text: string;
     }> = [];
     // The freshest completed earnings release with actual forward guidance. A later event-only 8-K cannot displace it.
-    const subjectPeriod = /^(?:8-K|6-K)/.test(current.filing.form) ? await resolveEarningsPeriod(env, current) : current.filing.reportDate;
+    let oldest = basePeriods[3];
     for (const release of prior.filter(m => /^(?:8-K|6-K)(?:\/A)?$/.test(m.filing.form))) {
-        const snap = await readMaterialSnapshot(env, release.ref);
-        const reportedPeriod = await resolveEarningsPeriod(env, snap);
-        if (!subjectPeriod || !reportedPeriod || reportedPeriod >= subjectPeriod)
-            continue;
-        const blocks = await collectGuidanceBlocks(env, snap, true);
-        guidance.push(...blocks);
-        if (guidance.length)
-            break;
+        if (enabled) {
+            if (!periodEnd) break;
+            if (guidance.length && oldest && release.filing.filedAt < oldest.periodEnd) break;
+            const items=release.filing.items?.trim();
+            if (/^8-K/.test(release.filing.form) && items && !/(?:^|[^\d.])2\.02(?:$|[^\d.])/.test(items)) continue;
+        }
+        try {
+            const snap = await readMaterialSnapshot(env, release.ref);
+            const reportedPeriod = await resolveEarningsPeriod(env, snap);
+            if (!subjectPeriod || !reportedPeriod || reportedPeriod >= subjectPeriod) continue;
+            if (enabled) {
+                releases.set(release.ref.accession, reportedPeriod);
+                oldest = priorPeriods(prior, periodEnd, releases)[3];
+            }
+            if (!guidance.length) guidance.push(...await collectGuidanceBlocks(env, snap, true));
+            if (!enabled && guidance.length) break;
+        } catch(error) {
+            if (!enabled) throw error;
+            warnings.push("Could not resolve prior release "+release.ref.accession);
+        }
     }
     if (!guidance.length && periodic) {
         const snap = await readMaterialSnapshot(env, periodic.ref).catch(() => null);
-        if (snap) guidance.push(...(await collectGuidanceBlocks(env, snap, false)).slice(0, 6));
+        if (snap) {
+            try { guidance.push(...(await collectGuidanceBlocks(env, snap, false)).slice(0, 6)); }
+            catch (error) {
+                if (!enabled) throw error;
+                warnings.push("Prior guidance unavailable for "+periodic.ref.accession);
+            }
+        }
     }
     const industry = tags.results.filter(t => Object.hasOwn(INDUSTRY_CATEGORIES, t.sector) && playbooks[t.sector]).map(t => ({ category: t.sector, questions: playbooks[t.sector]! }));
+    const items = memoryRows.results.filter(item=>{
+        if (!enabled) return true;
+        const end=memoryPeriod(item.lastConfirmedPeriod);
+        return end && periodEnd && end<periodEnd;
+    });
     const memory = {
-        summary: threadRow?.summary ? threadRow.summary.slice(0, 1500) : null,
-        items: memoryRows.results,
-        continuity: continuity ? { asOf: continuity.asOf, warnings: continuity.warnings, reports: continuity.reports.map(r => ({ accessionNumber: r.accessionNumber, form: r.form, reportDate: r.reportDate, filingDate: r.filingDate, reason: r.reason, excerpt: r.text.slice(0, 2000) })) } : null,
+        summary: threadRow?.summary && (!enabled || (periodEnd && items.length===memoryRows.results.length)) ? threadRow.summary.slice(0, 1500) : null,
+        items,
+        continuity: continuity ? { asOf: continuity.asOf, warnings: continuity.warnings, reports: continuity.reports
+            .filter(r=>!enabled || (periodEnd && dateOnly(r.reportDate) && r.reportDate<periodEnd
+                && Date.parse(r.generatedAt)<Date.parse(asOf)
+                && (!dateOnly(r.generatedAt) || r.generatedAt < asOf.slice(0,10))))
+            .map(r => ({ accessionNumber: r.accessionNumber, form: r.form, reportDate: r.reportDate, filingDate: r.filingDate, reason: r.reason, excerpt: r.text.slice(0, 2000) })) } : null,
     };
-    return { asOf, guidance, watch, model, industry, memory, comparison: periodic?.ref ?? null };
+    let history: FilingHistory | undefined;
+    if (enabled) {
+        const periods = priorPeriods(prior, periodEnd, releases);
+        if(!periodEnd) warnings.push("No reliable earnings period. No quarterly history inferred from the event date.");
+        if(periods.length<4) warnings.push("Only "+periods.length+" distinct previous periods available. Do not fill missing quarters.");
+        const judgments = [...reports.judgments, ...priorMemory(items, periodEnd)];
+        if(!judgments.length) warnings.push("No prior published tests or dated hypotheses. Do not invent past judgments.");
+        history={asOf,periodEnd,periods,materials:periods.map(p=>p.ref),judgments,warnings:[...warnings,...reports.warnings]};
+    }
+    return { asOf, guidance, watch:reports.watch, model, industry, memory, comparison: history?.materials[0] ?? periodic?.ref ?? null, ...(history ? { history } : {}) };
 }
 export type FilingExpectations = Awaited<ReturnType<typeof freezeFilingExpectations>>;

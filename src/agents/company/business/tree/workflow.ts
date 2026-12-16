@@ -1,4 +1,6 @@
 import { effectiveProviderFor, modelFor, reasoningFor } from "../../../../ai/config.ts";
+import { reviewEnabled } from "../../../../ai/analysis/index.ts";
+import { earlierBusinessViews } from "./independent-review.ts";
 import { resolveModelTarget } from "../../../../ai/providers/index.ts";
 import type { BusinessTree, BusinessTreeResponse } from "../tree-contract.ts";
 import type { PublicBusinessFlow } from "../../../../foundation/financials/business-flow-contract.ts";
@@ -81,8 +83,10 @@ export function treeBusinesses(flow: PublicBusinessFlow | null): { periodEnd: st
   return businesses.length ? { periodEnd: quarter.periodEnd, businesses: businesses.slice(0, 8) } : null;
 }
 
-export async function treeFingerprint(ticker: string, businesses: TreeBusiness[]): Promise<string> {
-  return sha256(JSON.stringify({ version: BUSINESS_TREE_VERSION, ticker, businesses: businesses.map(b => [b.flowNodeId, b.name, b.children.map(c => [c.flowNodeId, c.name])]).sort() }));
+export async function treeFingerprint(ticker: string, businesses: TreeBusiness[], reviewedPeriod?: string): Promise<string> {
+  // Under independent review each new reporting period retests the prior view,
+  // even if the names of all reported segments stayed the same.
+  return sha256(JSON.stringify({ version: BUSINESS_TREE_VERSION, ticker, reviewedPeriod, businesses: businesses.map(b => [b.flowNodeId, b.name, b.children.map(c => [c.flowNodeId, c.name])]).sort() }));
 }
 
 async function readInput(env: AnalysisEnv, ticker: string) {
@@ -91,7 +95,11 @@ async function readInput(env: AnalysisEnv, ticker: string) {
   const found = treeBusinesses(flow);
   const newest = [...flow?.quarters ?? []].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd))[0];
   const filings = (newest?.sources ?? []).map(s => ({ url: s.url, title: s.title, publishedAt: s.publishedAt ?? null }));
-  return { periodEnd: found?.periodEnd ?? null, businesses: found?.businesses ?? [], filings, fingerprint: found ? await treeFingerprint(ticker, found.businesses) : null };
+  const reviewRequired = reviewEnabled(env);
+  return {
+    periodEnd: found?.periodEnd ?? null, businesses: found?.businesses ?? [], filings, reviewRequired,
+    fingerprint: found ? await treeFingerprint(ticker, found.businesses, reviewRequired ? found.periodEnd : undefined) : null,
+  };
 }
 
 /** The business list a run would break down now; null when the company has nothing to break down yet. */
@@ -110,6 +118,11 @@ export async function executeBusinessTreeWorkflow(params: BusinessTreeParams, st
   const input = await step.do("tree-input", () => readInput(env, params.ticker));
   // The business list changed after scheduling; the next sweep starts a run for the new list.
   if (input.fingerprint !== params.fingerprint || !input.periodEnd) return { status: "superseded" };
+  // Pin the review policy and the prior observations once for all branches and wake-ups.
+  const analysis = input.reviewRequired ? await step.do("tree-review-context", async () => {
+    const previous = await readBusinessTreeResponse(requireDb(env), params.ticker);
+    return { history: earlierBusinessViews(previous.tree, params.ticker, input.periodEnd!, now) };
+  }) : null;
   const collectedSteps: TraceStep[] = [];
   const promptContexts: TracePromptContext[] = [];
   const baseRun = sessionRunner(env, step);
@@ -142,6 +155,7 @@ export async function executeBusinessTreeWorkflow(params: BusinessTreeParams, st
   };
   const judgeSteps: TraceStep[] = [];
   const draft = await runBusinessTree({
+    ...(analysis ? {analysis} : {}),
     ticker: params.ticker, companyName: issuerNames(await companyName(requireDb(env), params.ticker) ?? params.ticker)[0]!, periodEnd: input.periodEnd, businesses: input.businesses,
     filings: input.filings, search: researchSearch(env, runId ? { runId, kind: "tree" } : undefined), modelVersion, fingerprint: params.fingerprint, now,
     // SEC filings are read from the filing library; the web search is left for vendor pages.
@@ -213,6 +227,9 @@ export async function executeBusinessTreeWorkflow(params: BusinessTreeParams, st
   });
   const tree = readBusinessTree(draft, params.ticker, { research: true });
   if (!tree) throw new Error("No publishable business branch survived source and structure validation.");
+  if (analysis && JSON.stringify(tree.branches) !== JSON.stringify(draft.branches)) {
+    throw new Error("Published business content differs from the reviewed branches.");
+  }
 
   await step.do("tree-publish", async () => {
     const db = requireDb(env);

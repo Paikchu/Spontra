@@ -213,8 +213,19 @@ export type DataProvenanceComputedEntry = {
 
 export type DataProvenanceEntry = DataProvenanceSourceEntry | DataProvenanceComputedEntry;
 
+export type ResearchMemoryItem = {
+  id: string;
+  statement: string;
+  test: string;
+  falsifier: string;
+  duePeriod: string | null;
+  refs: string[];
+};
+
 export type ArtifactDocument = {
   researchContext?: ArtifactResearchContext;
+  /** Testable hypotheses. Only a published edition may inform a later analysis. */
+  researchMemory?: ResearchMemoryItem[];
   schema: typeof ARTIFACT_SCHEMA;
   kind: ArtifactKind;
   ticker: string;

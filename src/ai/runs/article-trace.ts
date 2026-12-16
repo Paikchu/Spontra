@@ -325,6 +325,9 @@ export function auxCallsFromUsageRows(
 }
 
 function auxStageLabel(stage: string): string {
+  if (stage === "analysis-challenge") return "研究中的独立质疑";
+  if (stage.startsWith("analysis-search-")) return "核查反证 · 第 " + stage.slice("analysis-search-".length) + " 轮";
+  if (stage.startsWith("analysis-review-")) return "独立审查 · 第 " + stage.slice("analysis-review-".length) + " 轮";
   if (stage.startsWith("artifact-review-")) return `区块内容审校 (${stage.slice("artifact-review-".length)})`;
   if (stage.startsWith("filing-block-audit-")) return `区块语义与计算审计 (${stage.slice("filing-block-audit-".length)})`;
   if (stage === "filing-consistency-audit") return "跨区块口径与结论一致性审计";

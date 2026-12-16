@@ -66,6 +66,7 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   PROFILE_ACCESS_AUD?: string;
   ADMIN_LOCAL_DEV?: string;
   /** Installed only inside a claimed filing-shadow continuation; reserves each auxiliary model HTTP send. */
+  ANALYSIS_REVIEW_ENABLED?: string;
   MODEL_REQUEST_GATE?: () => Promise<void>;
   /** The Pi sessions of the durable run executing this task (durable-runs/runner.ts); absent elsewhere. */
   PI?: import("./ai/pi/runs.ts").PiRuns;

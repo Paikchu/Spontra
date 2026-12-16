@@ -1,3 +1,4 @@
+import { bindReviewStorage, reviewBudgetSpent } from "../analysis/review.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
@@ -76,6 +77,7 @@ export type PiAgentSpec<TResult = unknown> = {
   hostState?: {
     web: import("../computer/contract.ts").WorkspaceWebState;
     evidence?: Map<string, unknown>;
+    review?: import("../analysis/index.ts").ReviewState;
     preview?: { digest: string | null; mobileShots: string[] };
   };
   /** Optional host module handlers scoped to the workspace for this run. */
@@ -420,7 +422,14 @@ export class PiRuntime {
             if (remaining === 8 || remaining === 4) {
               progress.steerMessage = "Only "+remaining+" turns remain. Stop exploration, verify and finish now. State unresolved gaps explicitly.";
             }
-            if (row.kind === "filing" && !row.strict_budget) {
+            const reviewState=loaded?.hostState?.review;
+            if(reviewState){
+              const lastReview=reviewState.rounds.at(-1);
+              if (lastReview?.verdict==="approve")progress.steerMessage="Independent review passed. Submit the exact approved draft immediately.";
+              else if(remaining===30 || remaining===16 || remaining===8) progress.steerMessage="Reserve time for independent review. Stop broad exploration and submit a technically checked draft. Resolve objections with evidence.";
+              else if(gs.zeroDeltaTurns>=4 && gs.zeroDeltaTurns<6)progress.steerMessage="Recent searches added little new evidence. Test a competing explanation, or move to verification.";
+            }
+            if (row.kind === "filing" && (!row.strict_budget||reviewState)) {
               const notice = filingBudgetNotice(this.db(),row.operation_id,loaded?.maxTokens ?? DEFAULT_REQUEST_TOKEN_LIMIT);
               if (notice) progress.steerMessage = [progress.steerMessage,notice].filter(Boolean).join("\n");
             }
@@ -488,14 +497,17 @@ export class PiRuntime {
           onYield: async (_answer, api: HookApi) => {
             const convId = String(api.conversationId);
             const row = this.rowByConversation(convId);
-            if (!row || row.repairs >= DEFAULT_GUARDRAIL_CONFIG.maxYieldRepairs) return undefined;
+            if (!row) return undefined;
             const loaded = await this.ensureLoaded(row);
             if (!loaded?.validateBeforeFinish) return undefined;
+            const limit = loaded.hostState?.review ? 4 : DEFAULT_GUARDRAIL_CONFIG.maxYieldRepairs;
+            if (row.repairs >= limit && !loaded.hostState?.review) return undefined;
             const verdict = await loaded.validateBeforeFinish(this.workspace).catch((err) => ({
               ok: false,
               feedback: `Verification threw an error: ${err instanceof Error ? err.message : String(err)}`,
             }));
-            if (verdict.ok || !verdict.feedback) return undefined;
+            if (loaded.hostState?.review) this.persistHostState(row.operation_id,this.activeOpIdOf(row));
+            if (verdict.ok || !verdict.feedback || row.repairs >= limit || reviewBudgetSpent(loaded.hostState?.review)) return undefined;
             this.db().exec("UPDATE pi_runtime_runs SET repairs = repairs + 1 WHERE operation_id = ?", row.operation_id);
             return {
               kind: "continue" as const,
@@ -548,6 +560,7 @@ export class PiRuntime {
           this.db().exec("UPDATE pi_runtime_runs SET capped = 1 WHERE operation_id = ?", op);
           throw new Error("Provider request budget exhausted");
         };
+        if (reviewBudgetSpent(spec.hostState?.review)) return cap();
         if (row.capped || this.options.isStopped?.() || Date.now() - row.started_at > row.wall_ms) return cap();
         if (row.strict_budget && !(await spec.reserve?.(Date.now()))) return cap();
         const limit = spec.maxTokens ?? DEFAULT_REQUEST_TOKEN_LIMIT;
@@ -564,6 +577,17 @@ export class PiRuntime {
     });
   }
 
+  private bindReview(op:string,spec:PiAgentSpec){
+    const state=spec.hostState?.review;
+    if(!state)return;
+    bindReviewStorage(state,()=>{
+      if(this.loadedByOp.get(op)!==spec)throw Error("Review session superseded");
+      const db=this.db();
+      const saved=db.exec<{payload:string}>("SELECT payload FROM pi_host_state WHERE operation_id=? AND section='review' AND item='state'",op).toArray()[0];
+      if(saved && JSON.parse(saved.payload).calls>state.calls)throw Error("Stale review budget");
+      db.exec("INSERT INTO pi_host_state VALUES (?, 'review','state',?) ON CONFLICT(operation_id,section,item) DO UPDATE SET payload=excluded.payload",op,JSON.stringify(state));
+    });
+  }
   private restoreHostState(op: string, spec: PiAgentSpec, attempt?: string) {
     const state = spec.hostState;
     if (!state) return;
@@ -573,6 +597,7 @@ export class PiRuntime {
       if (row.section === "usage") Object.assign(state.web, value);
       if (row.section === "page") state.web.fetched[row.item] = value;
       if (row.section === "evidence") state.evidence?.set(row.item, value);
+      if (row.section === "review" && state.review) Object.assign(state.review,value);
       if (row.section === "preview" && attempt === row.item && state.preview) {
         state.preview.digest = value.digest;
         state.preview.mobileShots = value.mobileShots;
@@ -590,6 +615,7 @@ export class PiRuntime {
     save("usage", "", {used, hits});
     for (const [id,page] of Object.entries(fetched)) save("page", id, page);
     for (const [id,item] of state.evidence ?? []) save("evidence", id, item);
+
     if (state.preview) save("preview",attempt,state.preview);
   }
 
@@ -606,6 +632,7 @@ export class PiRuntime {
     const loaded = await loader(JSON.parse(row.spec));
     this.restoreHostState(row.operation_id, loaded, this.activeOpIdOf(row));
     this.loadedByOp.set(row.operation_id, loaded);
+    this.bindReview(row.operation_id,loaded);
     this.opByConversation.set(row.conversation_id, row.operation_id);
     if (loaded.hostModules) {
       this.hostModulesByOp.set(row.operation_id, loaded.hostModules(this.workspace));
@@ -688,6 +715,7 @@ export class PiRuntime {
     const convId = String(conv.id);
 
     this.loadedByOp.set(options.operationId, loaded);
+    this.bindReview(options.operationId,loaded);
     this.opByConversation.set(convId, options.operationId);
     if (loaded.hostModules) {
       this.hostModulesByOp.set(options.operationId, loaded.hostModules(this.workspace));
@@ -774,6 +802,12 @@ export class PiRuntime {
     }
 
     if (row.kind === "filing") {
+      // A resume cannot silently skip the review policy or reuse a prior approval after new evidence.
+      nextSpec.analysisReview=rawSpec.analysisReview;
+      if(rawSpec.analysisReview&&opts.operatorSources?.length) {
+        const context=(rawSpec.operatorContext ?? {}) as {supplements?:unknown[]};
+        nextSpec.operatorContext={...context,supplements:[...(context.supplements??[]),...opts.operatorSources.filter(s=>s.kind==="operator"&&s.content)]};
+      }
       const last = row.outcome ? unpackState<PiRuntimeOutcome>(row.outcome) : null;
       const version = (last?.state as { version?: number } | null)?.version;
       if (typeof version === "number") nextSpec.targetVersion = version;
@@ -802,6 +836,7 @@ export class PiRuntime {
     resetGuardrailsForResume(gs);
 
     this.loadedByOp.set(row.operation_id, loaded);
+    this.bindReview(row.operation_id,loaded);
     this.opByConversation.set(row.conversation_id, row.operation_id);
     if (loaded.hostModules) {
       this.hostModulesByOp.set(row.operation_id, loaded.hostModules(this.workspace));
