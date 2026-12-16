@@ -2,20 +2,19 @@ import SwiftUI
 
 struct ResearchStageView: View {
     @Environment(SpontraStore.self) private var store
-    let kind: PublicResearchKind
     @State private var selectedSummary: PublicReportSummaryDTO?
 
     private var filteredReports: [PublicReportSummaryDTO] {
-        store.researchReports.filter { $0.researchKind == kind }
+        store.researchReports.filter { $0.researchKind == .industry }
     }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 10) {
                 if store.isBootstrapping && store.researchReports.isEmpty {
-                    loadingRow("正在加载最新\(kind.label)报告...")
+                    StageLoadingRow("正在加载最新行业报告...")
                 } else if filteredReports.isEmpty {
-                    emptyRow("暂无已发布的\(kind.label)报告")
+                    StageEmptyRow("暂无已发布的行业报告")
                 } else {
                     VStack(spacing: 0) {
                         ForEach(filteredReports) { report in
@@ -40,7 +39,7 @@ struct ResearchStageView: View {
             .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
         }
         .refreshable {
-            await store.refreshAll()
+            await store.loadResearchList(force: true)
         }
         .sheet(item: $selectedSummary) { summary in
             ResearchReader(summary: summary)
@@ -50,15 +49,11 @@ struct ResearchStageView: View {
     }
 
     private func researchRow(_ report: PublicReportSummaryDTO) -> some View {
-        let kindColor: Color = switch report.researchKind {
-        case .macro: DesignTokens.Colors.techCyan
-        case .industry: DesignTokens.Colors.financialUp
-        }
-        return VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text(report.researchKind.label)
+                Text("行业")
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(kindColor)
+                    .foregroundStyle(DesignTokens.Colors.financialUp)
 
                 Text("· \(report.scopeLine)")
                     .font(.caption2)
@@ -112,21 +107,6 @@ struct ResearchStageView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-    }
-
-    private func loadingRow(_ text: String) -> some View {
-        HStack(spacing: 10) {
-            ProgressView().tint(DesignTokens.Colors.techCyan)
-            Text(text).font(.footnote).foregroundStyle(DesignTokens.Colors.textSecondary)
-        }
-        .padding(.vertical, 16)
-    }
-
-    private func emptyRow(_ text: String) -> some View {
-        Text(text)
-            .font(.footnote)
-            .foregroundStyle(DesignTokens.Colors.textSecondary)
-            .padding(.vertical, 16)
     }
 }
 

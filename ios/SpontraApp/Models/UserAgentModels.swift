@@ -17,26 +17,22 @@ struct UserAgentBubbleDTO: Codable, Equatable, Sendable, Identifiable {
     var isMuted: Bool { emphasis == "muted" }
 }
 
-struct UserToolStepDTO: Codable, Equatable, Sendable, Identifiable {
-    let toolName: String
+struct UserToolStepDTO: Decodable, Equatable, Sendable {
     let label: String
     let status: String
-    let detail: String?
-
-    var id: String { "\(toolName):\(label):\(status):\(detail ?? "")" }
 }
 
 enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
-    case filing(ticker: String, filingKey: String, accessionNumber: String?, form: String?, title: String?)
+    case filing(ticker: String, filingKey: String, accessionNumber: String?)
     case valuation(ticker: String)
     case companyStream(ticker: String)
-    case marketReport(researchKind: String, reportId: String, title: String?)
+    case marketReport(researchKind: String, reportId: String)
     case macroStage(focusTab: String?, seriesId: String?, signalId: String?)
     case portfolio
     case threadItem(threadItemId: String)
 
     private enum CodingKeys: String, CodingKey {
-        case kind, ticker, filingKey, accessionNumber, form, title, researchKind, reportId, focusTab, seriesId, signalId, threadItemId
+        case kind, ticker, filingKey, accessionNumber, researchKind, reportId, focusTab, seriesId, signalId, threadItemId
     }
 
     init(from decoder: Decoder) throws {
@@ -47,9 +43,7 @@ enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
             self = .filing(
                 ticker: try c.decode(String.self, forKey: .ticker),
                 filingKey: try c.decode(String.self, forKey: .filingKey),
-                accessionNumber: try c.decodeIfPresent(String.self, forKey: .accessionNumber),
-                form: try c.decodeIfPresent(String.self, forKey: .form),
-                title: try c.decodeIfPresent(String.self, forKey: .title)
+                accessionNumber: try c.decodeIfPresent(String.self, forKey: .accessionNumber)
             )
         case "valuation":
             self = .valuation(ticker: try c.decode(String.self, forKey: .ticker))
@@ -58,8 +52,7 @@ enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
         case "market_report":
             self = .marketReport(
                 researchKind: try c.decodeIfPresent(String.self, forKey: .researchKind) ?? "macro",
-                reportId: try c.decode(String.self, forKey: .reportId),
-                title: try c.decodeIfPresent(String.self, forKey: .title)
+                reportId: try c.decode(String.self, forKey: .reportId)
             )
         case "macro_stage":
             self = .macroStage(
@@ -77,24 +70,21 @@ enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case .filing(let ticker, let filingKey, let accessionNumber, let form, let title):
+        case .filing(let ticker, let filingKey, let accessionNumber):
             try c.encode("filing", forKey: .kind)
             try c.encode(ticker, forKey: .ticker)
             try c.encode(filingKey, forKey: .filingKey)
             try c.encodeIfPresent(accessionNumber, forKey: .accessionNumber)
-            try c.encodeIfPresent(form, forKey: .form)
-            try c.encodeIfPresent(title, forKey: .title)
         case .valuation(let ticker):
             try c.encode("valuation", forKey: .kind)
             try c.encode(ticker, forKey: .ticker)
         case .companyStream(let ticker):
             try c.encode("company_stream", forKey: .kind)
             try c.encode(ticker, forKey: .ticker)
-        case .marketReport(let researchKind, let reportId, let title):
+        case .marketReport(let researchKind, let reportId):
             try c.encode("market_report", forKey: .kind)
             try c.encode(researchKind, forKey: .researchKind)
             try c.encode(reportId, forKey: .reportId)
-            try c.encodeIfPresent(title, forKey: .title)
         case .macroStage(let focusTab, let seriesId, let signalId):
             try c.encode("macro_stage", forKey: .kind)
             try c.encodeIfPresent(focusTab, forKey: .focusTab)
@@ -111,15 +101,13 @@ enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
 
 struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
     let briefingId: String
-    let eventKey: String
     let category: String
     let severity: String
     let title: String
     let summary: String
     let ticker: String?
     let target: UserBriefingTargetDTO
-    let threadItemId: String?
-    let readAt: String?
+    var readAt: String?
     let dismissedAt: String?
     let createdAt: String
 
@@ -149,8 +137,6 @@ struct UserRiskGuardrailDTO: Codable, Equatable, Sendable, Identifiable {
     let enabled: Bool
     let lastState: String
     let lastObservedValue: Double?
-    let lastTriggeredAt: String?
-    let updatedAt: String
 
     var id: String { ruleId }
     var isBreached: Bool { enabled && lastState == "breached" }
@@ -162,7 +148,6 @@ struct UserRiskGuardrailInputDTO: Codable, Equatable, Sendable {
     let ticker: String?
     let label: String?
     let threshold: Double
-    let unit: String?
     let enabled: Bool?
 }
 
@@ -176,28 +161,11 @@ struct RebalanceActionInputDTO: Codable, Equatable, Sendable, Identifiable {
     var id: String { "\(ticker):\(positionId ?? ""):\(action):\(value)" }
 }
 
-struct RebalanceTickerWeightDeltaDTO: Codable, Equatable, Sendable, Identifiable {
-    let ticker: String
-    let beforeWeightPct: Double
-    let afterWeightPct: Double
-    let deltaAmountBase: Double
-
-    var id: String { ticker }
-}
-
 struct RebalanceMetricsSnapshotDTO: Codable, Equatable, Sendable {
-    let netEquity: Double
-    let grossExposure: Double
     let netExposure: Double
-    let cashTotal: Double
     let cashWeightPct: Double
     let top1WeightPct: Double
-    let top5WeightPct: Double
-    let hhi: Double
-    let optionNotional: Double
     let leverageRatio: Double
-    let excessLiquidity: Double?
-    let marginStatus: String?
 }
 
 struct RebalanceStressComparisonDTO: Codable, Equatable, Sendable, Identifiable {
@@ -205,8 +173,6 @@ struct RebalanceStressComparisonDTO: Codable, Equatable, Sendable, Identifiable 
     let label: String
     let beforeDrawdownPct: Double
     let afterDrawdownPct: Double
-    let beforePnl: Double
-    let afterPnl: Double
     let deltaPnl: Double
 
     var id: String { scenarioId }
@@ -216,7 +182,6 @@ struct RebalanceSimulationResultDTO: Codable, Equatable, Sendable {
     let baseCurrency: String
     let actions: [RebalanceActionInputDTO]
     let appliedSummary: [String]
-    let tickerDeltas: [RebalanceTickerWeightDeltaDTO]
     let before: RebalanceMetricsSnapshotDTO
     let after: RebalanceMetricsSnapshotDTO
     let stressComparison: [RebalanceStressComparisonDTO]
@@ -235,7 +200,6 @@ struct GuardrailProposalCardDTO: Codable, Equatable, Sendable {
     let title: String
     let rationale: String
     let guardrail: UserRiskGuardrailInputDTO
-    let appliedRuleId: String?
     let decision: String
 }
 
@@ -251,7 +215,6 @@ struct ReportLinkCardDTO: Codable, Equatable, Sendable {
 
 struct BrokerageStatusCardDTO: Codable, Equatable, Sendable {
     let cardId: String
-    let brokerageName: String
     let status: String
     let title: String
     let subtitle: String
@@ -360,57 +323,41 @@ struct UserThreadItemDTO: Codable, Equatable, Sendable, Identifiable {
     let itemId: String
     let clientMessageId: String?
     let role: String
-    let origin: String
     let status: String
     let bubbles: [UserAgentBubbleDTO]
     let cards: [UserAgentCardDTO]
-    let toolSteps: [UserToolStepDTO]
     let attachments: [UserChatAttachmentDTO]
     let createdAt: String
 
     var id: String { itemId }
     var isUser: Bool { role == "user" }
-    var isGuardBlocked: Bool { origin == "guard_blocked" }
 }
 
 struct UserAgentStateResponseDTO: Codable, Equatable, Sendable {
-    let schemaVersion: String
-    let userId: String
-    let displayName: String
     let hasPortfolioAccess: Bool
     let lastSeq: Int
-    let activeOperationId: String?
     let items: [UserThreadItemDTO]
     let briefings: [UserBriefingItemDTO]
-    let unreadBriefingsCount: Int
     let guardrails: [UserRiskGuardrailDTO]
-    let syncedAt: String
 }
 
-struct UserAgentBriefingsResponseDTO: Codable, Equatable, Sendable {
+struct UserAgentBriefingsResponseDTO: Decodable, Equatable, Sendable {
     let briefings: [UserBriefingItemDTO]
-    let unreadBriefingsCount: Int
 }
 
-struct UserAgentUpsertGuardrailResponseDTO: Codable, Equatable, Sendable {
-    let guardrail: UserRiskGuardrailDTO
-    let guardrails: [UserRiskGuardrailDTO]
-}
-
-struct UserAgentDeleteGuardrailResponseDTO: Codable, Equatable, Sendable {
-    let removed: Bool
+struct UserAgentGuardrailsResponseDTO: Decodable, Equatable, Sendable {
     let guardrails: [UserRiskGuardrailDTO]
 }
 
 enum UserAgentSseEventDTO: Sendable {
-    case ack(userItem: UserThreadItemDTO, operationId: String)
-    case toolStatus(operationId: String, step: UserToolStepDTO)
-    case bubbleDelta(operationId: String, bubbleIndex: Int, bubbleId: String, text: String)
-    case bubbleDone(operationId: String, bubbleIndex: Int, bubble: UserAgentBubbleDTO)
-    case card(operationId: String, card: UserAgentCardDTO)
-    case guardBlocked(operationId: String, category: String, assistantItem: UserThreadItemDTO)
-    case done(operationId: String, assistantItem: UserThreadItemDTO, lastSeq: Int)
-    case error(operationId: String, message: String, assistantItem: UserThreadItemDTO?)
+    case ack(userItem: UserThreadItemDTO, operationId: String?)
+    case toolStatus(step: UserToolStepDTO)
+    case bubbleDelta(bubbleIndex: Int, bubbleId: String, text: String)
+    case bubbleDone(bubbleIndex: Int, bubble: UserAgentBubbleDTO)
+    case card(card: UserAgentCardDTO)
+    case guardBlocked(assistantItem: UserThreadItemDTO)
+    case done(assistantItem: UserThreadItemDTO, lastSeq: Int)
+    case error(message: String, assistantItem: UserThreadItemDTO?)
 
     static func decode(from data: Data) throws -> UserAgentSseEventDTO {
         struct Envelope: Decodable {
@@ -423,41 +370,38 @@ enum UserAgentSseEventDTO: Sendable {
             let text: String?
             let bubble: UserAgentBubbleDTO?
             let card: UserAgentCardDTO?
-            let category: String?
             let assistantItem: UserThreadItemDTO?
             let lastSeq: Int?
             let message: String?
         }
         let env = try JSONDecoder().decode(Envelope.self, from: data)
-        let opId = env.operationId ?? ""
         switch env.type {
         case "ack":
             guard let userItem = env.userItem else { throw ProfileLoginError.invalidResponse }
-            return .ack(userItem: userItem, operationId: opId)
+            return .ack(userItem: userItem, operationId: env.operationId)
         case "tool_status":
             guard let step = env.step else { throw ProfileLoginError.invalidResponse }
-            return .toolStatus(operationId: opId, step: step)
+            return .toolStatus(step: step)
         case "bubble_delta":
             return .bubbleDelta(
-                operationId: opId,
                 bubbleIndex: env.bubbleIndex ?? 0,
                 bubbleId: env.bubbleId ?? "live_0",
                 text: env.text ?? ""
             )
         case "bubble_done":
             guard let bubble = env.bubble else { throw ProfileLoginError.invalidResponse }
-            return .bubbleDone(operationId: opId, bubbleIndex: env.bubbleIndex ?? 0, bubble: bubble)
+            return .bubbleDone(bubbleIndex: env.bubbleIndex ?? 0, bubble: bubble)
         case "card":
             guard let card = env.card else { throw ProfileLoginError.invalidResponse }
-            return .card(operationId: opId, card: card)
+            return .card(card: card)
         case "guard_blocked":
             guard let assistantItem = env.assistantItem else { throw ProfileLoginError.invalidResponse }
-            return .guardBlocked(operationId: opId, category: env.category ?? "off_topic", assistantItem: assistantItem)
+            return .guardBlocked(assistantItem: assistantItem)
         case "done":
             guard let assistantItem = env.assistantItem else { throw ProfileLoginError.invalidResponse }
-            return .done(operationId: opId, assistantItem: assistantItem, lastSeq: env.lastSeq ?? assistantItem.seq)
+            return .done(assistantItem: assistantItem, lastSeq: env.lastSeq ?? assistantItem.seq)
         case "error":
-            return .error(operationId: opId, message: env.message ?? "请求失败", assistantItem: env.assistantItem)
+            return .error(message: env.message ?? "请求失败", assistantItem: env.assistantItem)
         default:
             throw ProfileLoginError.invalidResponse
         }
@@ -468,3 +412,100 @@ struct PendingFilingTarget: Equatable, Sendable {
     let ticker: String
     let accession: String
 }
+
+#if DEBUG
+// MARK: - 模拟器对话流调试夹具（`-agentPreview`，仅 DEBUG）
+
+enum AgentPreviewFixtures {
+    static func iso(minutesAgo: Double) -> String {
+        ISO8601DateFormatter().string(from: Date().addingTimeInterval(-minutesAgo * 60))
+    }
+
+    static var initialItems: [UserThreadItemDTO] {
+        var items: [UserThreadItemDTO] = []
+        let pairs: [(String, [String])] = [
+            ("帮我看看 NVDA 现在的估值位置", [
+                "**NVDA** 当前前瞻 P/E 约 32x，处于近五年估值区间的中枢偏下位置。",
+                "数据中心收入仍是核心驱动，Blackwell 放量后毛利率有望维持在 **73%** 以上。"
+            ]),
+            ("我的持仓集中度高吗？", [
+                "你的前五大持仓合计约占 **68%**，单一标的 NVDA 占比 36%，集中度偏高。",
+                "如果希望把单票上限控制在 25%，可以考虑分批减仓约 11 个百分点。"
+            ])
+        ]
+        var seq = 1
+        for (idx, pair) in pairs.enumerated() {
+            let minutes = Double(240 - idx * 90)
+            items.append(UserThreadItemDTO(
+                seq: seq, itemId: "u_fixture_\(idx)", clientMessageId: "fixture_\(idx)", role: "user",
+                status: "completed",
+                bubbles: [UserAgentBubbleDTO(bubbleId: "ub_fixture_\(idx)", text: pair.0, emphasis: "normal")],
+                cards: [], attachments: [], createdAt: iso(minutesAgo: minutes)
+            ))
+            seq += 1
+            items.append(UserThreadItemDTO(
+                seq: seq, itemId: "a_fixture_\(idx)", clientMessageId: "fixture_\(idx)", role: "assistant",
+                status: "completed",
+                bubbles: pair.1.enumerated().map { UserAgentBubbleDTO(bubbleId: "ab_fixture_\(idx)_\($0.offset)", text: $0.element, emphasis: "normal") },
+                cards: [], attachments: [], createdAt: iso(minutesAgo: minutes - 1)
+            ))
+            seq += 1
+        }
+        return items
+    }
+
+    static let replyBubbles: [String] = [
+        "好的，我先基于你当前的持仓快照做一次快速复盘。整体来看，组合的 **Beta 约为 1.32**，对纳指的敏感度偏高，主要来自半导体和大型科技股的叠加暴露。",
+        "具体到个股：NVDA 仓位占比 36%，近一个月贡献了组合约 60% 的波动；AAPL 与 MSFT 合计 22%，属于相对稳健的压舱石。若市场出现 10% 级别的回撤，组合预计回撤在 **13%–15%** 区间。",
+        "我的建议是：把 NVDA 单票上限设为 25%，减出来的资金可分配到现金或低相关资产。需要的话，我可以帮你发起一次调仓压测推演。"
+    ]
+
+    static func stream(clientMessageId: String, text: String, lastSeq: Int) -> AsyncThrowingStream<UserAgentSseEventDTO, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                let op = clientMessageId
+                let userItem = UserThreadItemDTO(
+                    seq: lastSeq + 1, itemId: "usr_\(op.suffix(8))", clientMessageId: op, role: "user",
+                    status: "completed",
+                    bubbles: [UserAgentBubbleDTO(bubbleId: "ub_\(op.suffix(8))", text: text, emphasis: "normal")],
+                    cards: [], attachments: [], createdAt: iso(minutesAgo: 0)
+                )
+                try await Task.sleep(for: .milliseconds(350))
+                continuation.yield(.ack(userItem: userItem, operationId: op))
+                continuation.yield(.toolStatus(step: UserToolStepDTO(label: "正在读取持仓快照…", status: "running")))
+                try await Task.sleep(for: .milliseconds(900))
+                continuation.yield(.toolStatus(step: UserToolStepDTO(label: "正在读取持仓快照…", status: "done")))
+
+                // 模拟服务端 4~10Hz 的分块推送：每次推送累计全文，块大小不均匀
+                for (index, full) in replyBubbles.enumerated() {
+                    let chars = Array(full)
+                    var cursor = 0
+                    while cursor < chars.count {
+                        cursor = min(chars.count, cursor + Int.random(in: 6...22))
+                        continuation.yield(.bubbleDelta(
+                            bubbleIndex: index,
+                            bubbleId: "live_\(op.prefix(6))_\(index + 1)", text: String(chars[0..<cursor])
+                        ))
+                        try await Task.sleep(for: .milliseconds(Int.random(in: 140...260)))
+                    }
+                }
+
+                let finalBubbles = replyBubbles.enumerated().map {
+                    UserAgentBubbleDTO(bubbleId: "ab_\(op.prefix(6))_\($0.offset + 1)", text: $0.element, emphasis: "normal")
+                }
+                for (idx, bubble) in finalBubbles.enumerated() {
+                    continuation.yield(.bubbleDone(bubbleIndex: idx, bubble: bubble))
+                }
+                let assistant = UserThreadItemDTO(
+                    seq: lastSeq + 2, itemId: "ast_\(op.suffix(8))", clientMessageId: op, role: "assistant",
+                    status: "completed", bubbles: finalBubbles,
+                    cards: [], attachments: [], createdAt: iso(minutesAgo: 0)
+                )
+                continuation.yield(.done(assistantItem: assistant, lastSeq: lastSeq + 2))
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+#endif

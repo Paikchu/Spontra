@@ -71,13 +71,8 @@ struct MacroSeriesDetailSheet: View {
                                 .foregroundStyle(DesignTokens.Colors.brand)
                         }
                     } else if isLoading {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("正在加载历史序列...")
-                                .font(.footnote)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 200)
+                        StageLoadingRow("正在加载历史序列...")
+                            .frame(maxWidth: .infinity, minHeight: 200)
                     } else if let errorMessage {
                         Text(errorMessage)
                             .font(.footnote)

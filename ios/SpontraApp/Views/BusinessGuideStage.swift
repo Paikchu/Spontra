@@ -21,7 +21,7 @@ struct BusinessGuideStage: View {
     @State private var metricMode: SegmentMetricMode = .revenue
 
     private static let palette: [Color] = [
-        DesignTokens.Colors.chart2,
+        DesignTokens.Colors.financialUp,
         DesignTokens.Colors.techBlue,
         DesignTokens.Colors.chart3,
         DesignTokens.Colors.chart1
@@ -218,14 +218,11 @@ struct BusinessGuideStage: View {
 
     private var segmentsSection: some View {
         let shares = segmentShares
-        let headerLayout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
         let headlineValue: Double? = metricMode == .operatingIncome ? directory.totalOperatingIncome : directory.totalRevenue
         let headlineTitle = metricMode == .operatingIncome ? "分部利润池与经营杠杆" : "分部收入与业务研判"
 
         return VStack(alignment: .leading, spacing: 12) {
-            headerLayout {
+            AdaptiveRow(spacing: 12, verticalSpacing: 6) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(headlineTitle)
                         .font(.headline)
@@ -256,20 +253,13 @@ struct BusinessGuideStage: View {
             }
 
             if shares.count > 1, shares.contains(where: { $0 > 0 }) {
-                GeometryReader { geometry in
-                    HStack(spacing: 1.5) {
-                        ForEach(shares.indices, id: \.self) { index in
-                            let ratio = shares[index]
-                            if ratio > 0 {
-                                Self.palette[index % Self.palette.count]
-                                    .frame(width: max(3, (geometry.size.width - CGFloat(shares.count - 1) * 1.5) * ratio))
-                            }
-                        }
-                    }
-                    .clipShape(Capsule())
-                }
-                .frame(height: 7)
-                .accessibilityHidden(true)
+                StackedProportionBar(
+                    segments: shares.enumerated().map { index, share in
+                        .init(id: index, share: share, color: Self.palette[index % Self.palette.count])
+                    },
+                    height: 7,
+                    spacing: 1.5
+                )
             }
 
             VStack(spacing: 0) {
@@ -306,16 +296,13 @@ struct BusinessGuideStage: View {
     private func segmentRow(_ business: BusinessDirectory.Business, index: Int, fallbackShare: Double?) -> some View {
         let color = Self.palette[index % Self.palette.count]
         let sharePct = business.revenueSharePct ?? fallbackShare
-        let topLayout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
 
         return Button {
             DesignTokens.selectionTick()
             activeBusiness = business
         } label: {
             VStack(alignment: .leading, spacing: 8) {
-                topLayout {
+                AdaptiveRow(spacing: 12, verticalSpacing: 6, horizontalAlignment: .top) {
                     HStack(alignment: .center, spacing: 8) {
                         Circle()
                             .fill(color)
@@ -720,7 +707,7 @@ private struct GuideReader: UIViewRepresentable {
                 ("secondary", DesignTokens.Colors.textSecondary),
                 ("rule", DesignTokens.Colors.hairline),
                 ("track", DesignTokens.Colors.fill),
-                ("bar", DesignTokens.Colors.chart2),
+                ("bar", DesignTokens.Colors.financialUp),
                 ("raised", DesignTokens.Colors.elevated),
                 ("accent", DesignTokens.Colors.techCyan),
                 ("up", DesignTokens.Colors.financialUp),

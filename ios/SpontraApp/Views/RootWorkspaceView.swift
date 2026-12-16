@@ -52,14 +52,18 @@ struct RootWorkspaceView: View {
                             .allowsHitTesting(isDrawerOpen)
                             .accessibilityHidden(true)
 
-                        WorkspaceSidebar()
-                            .frame(width: drawerWidth)
-                            .offset(x: reduceMotion ? 0 : -drawerWidth * (1 - progress))
-                            .blur(radius: reduceMotion ? 0 : DesignTokens.Motion.menuEntryBlurRadius * (1 - progress))
-                            .opacity(progress)
-                            .allowsHitTesting(isDrawerOpen)
-                            .accessibilityHidden(!isDrawerOpen)
-                            .accessibilityAction(.escape) { toggleMenu(open: false) }
+                        WorkspaceSidebar(
+                            topSafeAreaInset: geo.safeAreaInsets.top,
+                            bottomSafeAreaInset: geo.safeAreaInsets.bottom
+                        )
+                        .frame(width: drawerWidth)
+                        .ignoresSafeArea(edges: [.top, .bottom])
+                        .offset(x: reduceMotion ? 0 : -drawerWidth * (1 - progress))
+                        .blur(radius: reduceMotion ? 0 : DesignTokens.Motion.menuEntryBlurRadius * (1 - progress))
+                        .opacity(progress)
+                        .allowsHitTesting(isDrawerOpen)
+                        .accessibilityHidden(!isDrawerOpen)
+                        .accessibilityAction(.escape) { toggleMenu(open: false) }
                     }
                 }
             }
@@ -107,6 +111,12 @@ struct RootWorkspaceView: View {
                     .presentationDragIndicator(.visible)
             }
         }
+        // 宏观 / 行业研报已下沉为底层板块：任意页面（主页报告推送、估值页宏观定锚）统一由全文阅读器承接
+        .sheet(item: $bindableStore.homeMarketReportSummary) { summary in
+            ResearchReader(summary: summary)
+                .environment(store)
+                .presentationDragIndicator(.visible)
+        }
     }
 
     private func drawerBackdrop(width: CGFloat) -> some View {
@@ -118,8 +128,7 @@ struct RootWorkspaceView: View {
                 LinearGradient(
                     stops: [
                         .init(color: DesignTokens.Colors.sidebarReadingTint, location: 0),
-                        .init(color: DesignTokens.Colors.sidebarReadingTint.opacity(0.8), location: 0.65),
-                        .init(color: .clear, location: 1)
+                        .init(color: DesignTokens.Colors.sidebarReadingTint.opacity(0.88), location: 1)
                     ],
                     startPoint: .leading,
                     endPoint: .trailing
@@ -175,36 +184,41 @@ struct RootWorkspaceView: View {
                 case .macro:
                     MacroStageView()
                 case .industry:
-                    ResearchStageView(kind: .industry)
+                    ResearchStageView()
                 case .company:
-                    TabView(selection: companySubView) {
-                        Tab(value: CompanySubView.valuation) {
-                            ValuationStageView()
-                        } label: {
-                            Image(store.companySubView == .valuation ? "dock-valuation-solid" : "dock-valuation-outline")
-                                .renderingMode(.template)
-                                .accessibilityLabel("估值")
+                    if store.isCoveredCompany(store.selectedTicker) {
+                        TabView(selection: companySubView) {
+                            Tab(value: CompanySubView.valuation) {
+                                ValuationStageView()
+                            } label: {
+                                Image(store.companySubView == .valuation ? "dock-valuation-solid" : "dock-valuation-outline")
+                                    .renderingMode(.template)
+                                    .accessibilityLabel("估值")
+                            }
+                            Tab(value: CompanySubView.stream) {
+                                CompanyStreamStageView()
+                            } label: {
+                                Image(store.companySubView == .stream ? "dock-stream-solid" : "dock-stream-outline")
+                                    .renderingMode(.template)
+                                    .accessibilityLabel("动态")
+                            }
+                            Tab(value: CompanySubView.businessMap) {
+                                CompanyBusinessMapStageView(ticker: store.selectedTicker)
+                                    .id(store.selectedTicker)
+                            } label: {
+                                Image(store.companySubView == .businessMap ? "dock-business-solid" : "dock-business-outline")
+                                    .renderingMode(.template)
+                                    .accessibilityLabel("业务")
+                            }
                         }
-                        Tab(value: CompanySubView.stream) {
-                            CompanyStreamStageView()
-                        } label: {
-                            Image(store.companySubView == .stream ? "dock-stream-solid" : "dock-stream-outline")
-                                .renderingMode(.template)
-                                .accessibilityLabel("动态")
-                        }
-                        Tab(value: CompanySubView.businessMap) {
-                            CompanyBusinessMapStageView(ticker: store.selectedTicker)
-                                .id(store.selectedTicker)
-                        } label: {
-                            Image(store.companySubView == .businessMap ? "dock-business-solid" : "dock-business-outline")
-                                .renderingMode(.template)
-                                .accessibilityLabel("业务")
-                        }
+                        .tabViewStyle(.tabBarOnly)
+                        .modifier(NativeTabBarMinimizeModifier())
+                        .tint(DesignTokens.Colors.textPrimary)
+                        .sensoryFeedback(.selection, trigger: store.companySubView)
+                    } else {
+                        HoldingAssetStageView(ticker: store.selectedTicker)
+                            .id(store.selectedTicker)
                     }
-                    .tabViewStyle(.tabBarOnly)
-                    .modifier(NativeTabBarMinimizeModifier())
-                    .tint(DesignTokens.Colors.textPrimary)
-                    .sensoryFeedback(.selection, trigger: store.companySubView)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -212,7 +226,6 @@ struct RootWorkspaceView: View {
             // 上方渐进模糊消失层
             VStack(spacing: 0) {
                 ProgressiveEdgeBlurView(
-                    edge: .top,
                     height: docked
                         ? DesignTokens.Layout.topSafeClearance
                         : DesignTokens.Layout.topProgressiveBlurHeight
@@ -229,15 +242,9 @@ struct RootWorkspaceView: View {
         let isHome = store.activeDestination == .home
         let isCompany = store.activeDestination == .company
         let currentTicker = store.selectedTicker
-        let canRefreshCompany = isCompany && (store.companySubView == .stream || store.companySubView == .valuation)
+        let isCovered = store.isCoveredCompany(currentTicker)
+        let canRefreshCompany = isCompany && (!isCovered || store.companySubView == .stream || store.companySubView == .valuation)
         let portraitTopPadding: CGFloat = 2
-        let headerTitle: String = switch store.activeDestination {
-        case .home: "Spontra"
-        case .portfolio: "持仓"
-        case .macro: "宏观"
-        case .industry: "行业"
-        case .company: currentTicker
-        }
 
         return HStack(alignment: isHome ? .top : .center) {
             Button {
@@ -257,7 +264,8 @@ struct RootWorkspaceView: View {
 
             Spacer()
 
-            if isHome {
+            switch store.activeDestination {
+            case .home:
                 Button {
                     if store.account.isSignedIn {
                         store.isHomeBriefingSheetPresented = true
@@ -270,29 +278,42 @@ struct RootWorkspaceView: View {
                 .buttonStyle(LiquidGlassPressStyle())
                 .accessibilityLabel("Spontra 金融智能体")
                 .accessibilityHint("查看离线简报与风控红线")
-            } else {
+
+            case .company:
                 Button {
-                    if isCompany {
-                        store.companyLookupSheet = .search
-                    } else {
-                        toggleSidebar(docked: docked)
-                    }
+                    store.companyLookupSheet = .search
                 } label: {
-                    centerHeaderLabel(isCompany: isCompany, currentTicker: currentTicker, headerTitle: headerTitle)
+                    companyHeaderLabel(ticker: currentTicker)
                 }
                 .buttonStyle(LiquidGlassPressStyle())
-                .accessibilityLabel(isCompany ? "当前公司：\(headerTitle)" : "当前页面：\(headerTitle)")
-                .accessibilityHint(isCompany ? "搜索并切换公司" : "切换侧边栏")
+                .accessibilityLabel("当前公司：\(currentTicker)")
+                .accessibilityHint("搜索并切换公司")
                 .contextMenu {
                     if canRefreshCompany {
                         Button {
                             DesignTokens.lightImpact()
-                            store.refreshCompany(ticker: currentTicker)
+                            if store.isCoveredCompany(currentTicker) {
+                                store.refreshCompany(ticker: currentTicker)
+                            } else {
+                                Task {
+                                    await store.loadMarketDaily(ticker: currentTicker, force: true)
+                                    await store.loadPortfolio(force: true)
+                                }
+                            }
                         } label: {
-                            Label("刷新当前公司", systemImage: "arrow.clockwise")
+                            Label(store.isCoveredCompany(currentTicker) ? "刷新当前公司" : "刷新行情与持仓", systemImage: "arrow.clockwise")
                         }
                     }
                 }
+
+            case .portfolio:
+                pageHeaderButton(title: "持仓", symbolName: "briefcase.fill", docked: docked)
+
+            case .macro:
+                pageHeaderButton(title: "宏观", symbolName: "globe.asia.australia.fill", docked: docked)
+
+            case .industry:
+                pageHeaderButton(title: "行业", symbolName: "square.grid.2x2.fill", docked: docked)
             }
 
             Spacer()
@@ -428,15 +449,30 @@ struct RootWorkspaceView: View {
         .contentShape(Rectangle())
     }
 
-    private func centerHeaderLabel(
-        isCompany: Bool,
-        currentTicker: String,
-        headerTitle: String
-    ) -> some View {
+    private func companyHeaderLabel(ticker: String) -> some View {
         HStack(spacing: 8) {
-            if isCompany {
-                CompanyLogoView(ticker: currentTicker, size: 34, cornerRadius: 10)
-            } else {
+            CompanyLogoView(ticker: ticker, size: 34, cornerRadius: 10)
+
+            Text(ticker)
+                .font(.system(size: companyHeaderTitleSize, weight: .bold).monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .lineLimit(1)
+
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: DesignTokens.Layout.floatingButtonSize)
+        .contentShape(Rectangle())
+    }
+
+    private func pageHeaderButton(title: String, symbolName: String, docked: Bool) -> some View {
+        Button {
+            toggleSidebar(docked: docked)
+        } label: {
+            HStack(spacing: 8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(
@@ -451,34 +487,23 @@ struct RootWorkspaceView: View {
                         )
                         .frame(width: 28, height: 28)
 
-                    let symbolName: String = switch store.activeDestination {
-                    case .home: "house.fill"
-                    case .portfolio: "briefcase.fill"
-                    case .macro: "globe.asia.australia.fill"
-                    case .industry: "square.grid.2x2.fill"
-                    case .company: ""
-                    }
                     Image(systemName: symbolName)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
                 }
-            }
 
-            Text(headerTitle)
-                .font(.system(size: isCompany ? companyHeaderTitleSize : headerTitleSize, weight: .bold).monospacedDigit())
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .lineLimit(1)
-
-            if isCompany {
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: headerTitleSize, weight: .bold).monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
             }
+            .padding(.horizontal, 12)
+            .frame(height: DesignTokens.Layout.floatingButtonSize)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 12)
-        .frame(height: DesignTokens.Layout.floatingButtonSize)
-        .contentShape(Rectangle())
+        .buttonStyle(LiquidGlassPressStyle())
+        .accessibilityLabel("当前页面：\(title)")
+        .accessibilityHint("切换侧边栏")
     }
 
     private var drawerAnimation: Animation {
@@ -740,6 +765,359 @@ private struct WorkspaceBottomBar: View, @MainActor Animatable {
             .opacity(min(1, progress / 0.68))
             .allowsHitTesting(isDrawerOpen)
             .accessibilityHidden(!isDrawerOpen)
+    }
+}
+
+// MARK: - 未覆盖持仓 / ETF 详情舞台
+
+private struct HoldingAssetStageView: View {
+    @Environment(SpontraStore.self) private var store
+    @ScaledMetric(relativeTo: .largeTitle) private var priceSize: CGFloat = 36
+
+    let ticker: String
+
+    private var normalizedTicker: String {
+        ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    }
+
+    private var market: LiveMarketDailyDTO? {
+        store.marketDailyByTicker[normalizedTicker]
+    }
+
+    private var legs: [PortfolioPositionDTO] {
+        store.positionsForTicker(normalizedTicker)
+    }
+
+    private var isETF: Bool {
+        if let sidebarItem = store.sidebarCompanies.first(where: { $0.company.ticker.uppercased() == normalizedTicker }) {
+            return sidebarItem.isETF
+        }
+        return legs.contains(where: SpontraStore.isETFPosition)
+    }
+
+    private var displayTitle: String {
+        if let name = store.selectedCompany?.displayName, !name.isEmpty {
+            return name
+        }
+        if let desc = legs.compactMap({ $0.description?.trimmingCharacters(in: .whitespacesAndNewlines) }).first(where: { !$0.isEmpty }) {
+            return desc
+        }
+        return HomeCompanyDTO.fallbackDisplayName(for: normalizedTicker) ?? normalizedTicker
+    }
+
+    private var resolvedPriceAndCurrency: (price: Double?, currency: String) {
+        if let live = market?.livePrice ?? market?.bars.last?.close, live.isFinite {
+            return (live, market?.currency ?? legs.first?.currency ?? "USD")
+        }
+        if let equityLeg = legs.first(where: {
+            $0.assetType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "option" && abs($0.quantity) > 1e-9
+        }) {
+            return (abs(equityLeg.marketValue / equityLeg.quantity), equityLeg.currency)
+        }
+        return (nil, legs.first?.currency ?? "USD")
+    }
+
+    private var dailyChangeFraction: Double? {
+        guard let close = market?.livePrice ?? market?.bars.last?.close,
+              let prev = market?.previousClose,
+              close.isFinite, prev.isFinite, prev > 0 else {
+            return nil
+        }
+        return (close - prev) / prev
+    }
+
+    private var totalSignedWeight: Double {
+        store.portfolioWeightByTicker[normalizedTicker]
+            ?? legs.reduce(0) { $0 + SpontraStore.signedWeightPct(for: $1) }
+    }
+
+    private var totalBaseMarketValue: Double {
+        legs.reduce(0) { $0 + $1.estimatedBaseMarketValue }
+    }
+
+    private var totalUnrealizedPnl: Double? {
+        let vals = legs.compactMap(\.unrealizedPnl)
+        return vals.isEmpty ? nil : vals.reduce(0, +)
+    }
+
+    private var baseCurrency: String {
+        let code = store.displayPortfolioDashboard?.baseCurrency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? "USD"
+        return code.isEmpty ? "USD" : code
+    }
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 20) {
+                priceHeader
+
+                if let market, market.bars.count >= 2 {
+                    trendSection(market: market)
+                }
+
+                if !legs.isEmpty {
+                    holdingsSummarySection
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("当前账户暂未持有 \(normalizedTicker)")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        Text("该标的来自自选列表，暂无持仓头寸或深度研究报告。")
+                            .font(.footnote)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .cardSurface(radius: DesignTokens.Layout.subCardRadius)
+                }
+
+                Button {
+                    DesignTokens.selectionTick()
+                    store.selectDestination(.portfolio)
+                } label: {
+                    HStack {
+                        Label("查看完整持仓与风控", systemImage: "briefcase.fill")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    }
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .padding(14)
+                    .cardSurface(radius: DesignTokens.Layout.subCardRadius)
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
+            .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+            .padding(.top, DesignTokens.Layout.topSafeClearance)
+            .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
+            .frame(maxWidth: .infinity)
+        }
+        .refreshable {
+            async let marketTask: Void = store.loadMarketDaily(ticker: normalizedTicker, force: true)
+            async let portfolioTask: Void = store.loadPortfolio(force: true)
+            _ = await (marketTask, portfolioTask)
+        }
+        .task(id: normalizedTicker) {
+            await store.loadMarketDaily(ticker: normalizedTicker)
+        }
+    }
+
+    private var priceHeader: some View {
+        let priceInfo = resolvedPriceAndCurrency
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(displayTitle)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+
+                if isETF {
+                    Text("ETF")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(DesignTokens.Colors.techCyan)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(DesignTokens.Colors.techCyan.opacity(0.14), in: Capsule())
+                }
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(ValuationFormat.perShare(priceInfo.price, currency: priceInfo.currency))
+                    .font(.system(size: priceSize, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+
+                if let change = dailyChangeFraction {
+                    Text(ValuationFormat.signedPct(change))
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(
+                            change > 0 ? DesignTokens.Colors.financialUp :
+                            change < 0 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary
+                        )
+                }
+            }
+
+            if let bounds = market?.fiftyTwoWeekBounds {
+                let currency = market?.currency ?? priceInfo.currency
+                Text("52 周区间 \(ValuationFormat.perShare(bounds.lowerBound, currency: currency)) – \(ValuationFormat.perShare(bounds.upperBound, currency: currency))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+            }
+        }
+    }
+
+    private func trendSection(market: LiveMarketDailyDTO) -> some View {
+        let bars = market.bars
+        let closes = bars.map(\.close)
+        let minClose = closes.min() ?? 0
+        let maxClose = closes.max() ?? 0
+        let currency = market.currency ?? resolvedPriceAndCurrency.currency
+        let trendUp = (bars.last?.close ?? 0) >= (bars.first?.close ?? 0)
+        let strokeColor = trendUp ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("近 6 个月走势")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                Spacer()
+                Text("\(ValuationFormat.perShare(minClose, currency: currency)) – \(ValuationFormat.perShare(maxClose, currency: currency))")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+            }
+
+            GeometryReader { geo in
+                let width = geo.size.width
+                let height = geo.size.height
+                let span = max(maxClose - minClose, 1e-6)
+
+                Path { path in
+                    for (idx, bar) in bars.enumerated() {
+                        let x = bars.count > 1 ? width * CGFloat(idx) / CGFloat(bars.count - 1) : 0
+                        let y = height - ((CGFloat(bar.close - minClose) / CGFloat(span)) * (height - 8) + 4)
+                        if idx == 0 {
+                            path.move(to: CGPoint(x: x, y: y))
+                        } else {
+                            path.addLine(to: CGPoint(x: x, y: y))
+                        }
+                    }
+                }
+                .stroke(strokeColor, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            }
+            .frame(height: 112)
+
+            if let firstTime = bars.first?.time, let lastTime = bars.last?.time {
+                HStack {
+                    Text(firstTime)
+                    Spacer()
+                    Text(lastTime)
+                }
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+            }
+        }
+        .padding(14)
+        .cardSurface(radius: DesignTokens.Layout.subCardRadius)
+    }
+
+    private var holdingsSummarySection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center) {
+                Text("你的持仓")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                Spacer()
+                PositionWeightIndicator(weightPct: totalSignedWeight)
+            }
+
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("持仓市值")
+                        .font(.caption)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    Text(formatCurrency(totalBaseMarketValue, currency: baseCurrency))
+                        .font(.title3.weight(.bold).monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                }
+
+                Spacer()
+
+                if let pnl = totalUnrealizedPnl {
+                    VStack(alignment: .trailing, spacing: 3) {
+                        Text("未实现盈亏")
+                            .font(.caption)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        Text(formatSignedCurrency(pnl, currency: baseCurrency))
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(pnl >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
+                    }
+                }
+            }
+            .padding(14)
+            .cardSurface(radius: DesignTokens.Layout.subCardRadius)
+
+            VStack(spacing: 0) {
+                ForEach(Array(legs.enumerated()), id: \.element.id) { idx, pos in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(pos.displaySymbol)
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+
+                            if let opt = pos.optionDetails {
+                                Text("\(pos.accountName) · \(opt.optionType.uppercased()) \(opt.strikePrice.map { String(format: "%.1f", $0) } ?? "—") · \(opt.expirationDate)")
+                                    .font(.caption2)
+                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            } else {
+                                Text("\(pos.accountName) · 数量 \(formatQty(pos.quantity))")
+                                    .font(.caption2)
+                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            }
+                        }
+
+                        Spacer()
+
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(formatCurrency(pos.marketValue, currency: pos.currency))
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+
+                            HStack(spacing: 6) {
+                                if let pnl = pos.unrealizedPnl {
+                                    Text(formatSignedCurrency(pnl, currency: pos.currency))
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(pnl >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
+                                }
+                                Text(PositionWeightIndicator.format(SpontraStore.signedWeightPct(for: pos)))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 14)
+
+                    if idx < legs.count - 1 {
+                        Divider().overlay(DesignTokens.Colors.hairline)
+                    }
+                }
+            }
+            .cardSurface(radius: DesignTokens.Layout.subCardRadius)
+        }
+    }
+
+    private func formatCurrency(_ value: Double, currency: String) -> String {
+        let sign = value < 0 ? "−" : ""
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.maximumFractionDigits = abs(value) >= 1000 ? 0 : 2
+        f.minimumFractionDigits = abs(value) >= 1000 ? 0 : 2
+        let num = f.string(from: NSNumber(value: abs(value))) ?? String(format: "%.0f", abs(value))
+        return "\(sign)\(currencyPrefix(currency))\(num)"
+    }
+
+    private func formatSignedCurrency(_ value: Double, currency: String) -> String {
+        let prefix = value > 0 ? "+" : value < 0 ? "−" : ""
+        let absFormatted = formatCurrency(abs(value), currency: currency)
+        return "\(prefix)\(absFormatted)"
+    }
+
+    private func formatQty(_ q: Double) -> String {
+        abs(q.rounded() - q) < 0.0001
+            ? String(format: "%.0f", q)
+            : String(format: "%.2f", q)
+    }
+
+    private func currencyPrefix(_ code: String) -> String {
+        switch code.uppercased() {
+        case "USD": "$"
+        case "CAD": "CA$"
+        case "HKD": "HK$"
+        case "EUR": "€"
+        case "GBP": "£"
+        case "CNY", "JPY": "¥"
+        default: "\(code.uppercased()) "
+        }
     }
 }
 

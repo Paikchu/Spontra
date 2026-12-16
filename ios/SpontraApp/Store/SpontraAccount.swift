@@ -17,11 +17,29 @@ final class SpontraAccount {
     private var inFlightReload: Task<Void, Never>?
 
     var isSignedIn: Bool { session != nil }
+    #if DEBUG
+    static let isAgentPreview = ProcessInfo.processInfo.arguments.contains("-agentPreview")
+    #endif
     var isBusy: Bool { isMutating || isReloading }
     var watchlist: [String] { profile?.watchlist ?? [] }
 
     init() {
         #if DEBUG
+        // 模拟器对话流调试：`-agentPreview` 以本地假会话进入已登录态，对话与流式回复由 Store 本地模拟
+        if Self.isAgentPreview {
+            self.session = ProfileSession(
+                clientId: "debug-agent-preview",
+                accessToken: "agent-preview",
+                refreshToken: nil,
+                expiresAt: Date().addingTimeInterval(86_400)
+            )
+            self.profile = SpontraProfile(
+                email: "preview@businessview.info",
+                displayName: "Preview",
+                watchlist: ["NVDA", "AAPL", "MSFT"]
+            )
+            return
+        }
         if let debugBearer = ProcessInfo.processInfo.environment["SPONTRA_DEBUG_BEARER"]?
             .trimmingCharacters(in: .whitespacesAndNewlines),
            !debugBearer.isEmpty {
@@ -77,6 +95,9 @@ final class SpontraAccount {
 
     func reload(userInitiated: Bool = false) async {
         guard isSignedIn else { return }
+        #if DEBUG
+        if Self.isAgentPreview { return }
+        #endif
         if let existing = inFlightReload {
             await existing.value
             return
@@ -95,7 +116,9 @@ final class SpontraAccount {
             }
 
             do {
-                let loaded = try await self.readWithSession(generation: generation)
+                let loaded = try await self.withAuthorizedSession { session in
+                    try await self.client.profile(session: session)
+                }
                 guard generation == self.sessionGeneration else { return }
                 self.updateProfile(loaded)
                 self.error = nil
@@ -122,7 +145,9 @@ final class SpontraAccount {
             await reload.value
         }
         await performMutation { generation in
-            let updated = try await readWithSession(generation: generation, method: "PATCH", displayName: name)
+            let updated = try await withAuthorizedSession { session in
+                try await client.profile(session: session, method: "PATCH", displayName: name)
+            }
             guard generation == sessionGeneration else { return }
             updateProfile(updated)
         }
@@ -134,22 +159,11 @@ final class SpontraAccount {
         }
         await performMutation { generation in
             let method = watchlist.contains(ticker) ? "DELETE" : "PUT"
-            let updated = try await readWithSession(generation: generation, method: method, ticker: ticker)
+            let updated = try await withAuthorizedSession { session in
+                try await client.profile(session: session, method: method, ticker: ticker)
+            }
             guard generation == sessionGeneration else { return }
             updateProfile(updated)
-        }
-    }
-
-    func importWatchlist(_ tickers: [String]) async -> Bool {
-        if let reload = inFlightReload {
-            await reload.value
-        }
-        return await performMutation { generation in
-            for ticker in tickers.reversed() where !watchlist.contains(ticker) {
-                let updated = try await readWithSession(generation: generation, method: "PUT", ticker: ticker)
-                guard generation == sessionGeneration else { return }
-                updateProfile(updated)
-            }
         }
     }
 
@@ -284,13 +298,13 @@ final class SpontraAccount {
         }
     }
 
-    func upsertAgentGuardrail(_ input: UserRiskGuardrailInputDTO) async throws -> UserAgentUpsertGuardrailResponseDTO {
+    func upsertAgentGuardrail(_ input: UserRiskGuardrailInputDTO) async throws -> UserAgentGuardrailsResponseDTO {
         try await withAuthorizedSession { session in
             try await client.upsertAgentGuardrail(session: session, input: input)
         }
     }
 
-    func deleteAgentGuardrail(ruleId: String) async throws -> UserAgentDeleteGuardrailResponseDTO {
+    func deleteAgentGuardrail(ruleId: String) async throws -> UserAgentGuardrailsResponseDTO {
         try await withAuthorizedSession { session in
             try await client.deleteAgentGuardrail(session: session, ruleId: ruleId)
         }
@@ -325,24 +339,6 @@ final class SpontraAccount {
         }
     }
 
-    private func readWithSession(
-        generation: Int,
-        method: String = "GET",
-        ticker: String? = nil,
-        displayName: String? = nil
-    ) async throws -> SpontraProfile {
-        guard var current = session else { throw ProfileLoginError.expired }
-        if current.expiresAt.timeIntervalSinceNow < 30 {
-            current = try await refreshSession(basedOn: current, generation: generation)
-        }
-        do {
-            return try await client.profile(session: current, method: method, ticker: ticker, displayName: displayName)
-        } catch ProfileLoginError.expired {
-            let renewed = try await refreshSession(basedOn: current, generation: generation)
-            return try await client.profile(session: renewed, method: method, ticker: ticker, displayName: displayName)
-        }
-    }
-
     private func refreshSession(basedOn current: ProfileSession, generation: Int) async throws -> ProfileSession {
         if let existing = inFlightRefresh {
             return try await existing.value
@@ -371,6 +367,9 @@ final class SpontraAccount {
     }
 
     private func expireSession() {
+        #if DEBUG
+        if Self.isAgentPreview { return }
+        #endif
         inFlightRefresh = nil
         LocalDiskCache.privateAccount.remove(forKey: SpontraStore.portfolioCacheKey)
         LocalDiskCache.privateAccount.remove(forKey: SpontraStore.agentStateCacheKey)
