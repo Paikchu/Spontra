@@ -4,7 +4,7 @@ import { getMaterialMarkdown } from "../../foundation/filing-material/markdown.t
 import { preparePilotMaterial } from "./material-pilot.ts";
 import type { MaterialState } from "../../foundation/filing-material/contract.ts";
 import { TICKER_PATTERN } from "../../foundation/financials/runtime/policy.ts";
-import { ASSEMBLE_STEP_FILENAME, leaseKey, listFilingMaterials, materialStateKey, readExtractionFiles, readFilingMaterialState, readMaterialSnapshot, requestFilingMaterial } from "../../foundation/filing-material";
+import { ASSEMBLE_STEP_FILENAME, leaseKey, listFilingMaterials, materialStateKey, readExtractionFiles, readFilingMaterialState, readMaterialSnapshot, requestFilingMaterial } from "../../foundation/filing-material/index.ts";
 import { filingMaterialMeta, readFilingMarkdown } from "../../foundation/filing-material/read.ts";
 import { readFilingReadable } from "../../foundation/filing-material/readable.ts";
 import { withRuns } from "../../ai/durable-runs/binding.ts";

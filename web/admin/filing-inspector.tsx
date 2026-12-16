@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, SidebarRight as PanelRight, Xmark as X } from "reicon-react";
 import type { MaterialSnapshot } from "@/src/foundation/filing-material/contract";
 import { ExportTools } from "./filing-export";
-import { adminApi, adminText } from "./admin-api";
+import { adminApi, adminText, AdminApiError } from "./admin-api";
 import { safeHttps } from "./admin-utils";
 import { MarkdownInspector, indexMarkdown } from "./filing-source";
 
@@ -172,18 +172,23 @@ export function FilingInspector({ snapshot, source, tab, setTab, onError }: Prop
   const path = `library/materials/${ticker}/${accession}/markdown?version=${encodeURIComponent(version)}`;
   const [text, setText] = useState<string>();
   const [slices, setSlices] = useState<Slice[]>();
+  const [sliceError, setSliceError] = useState("");
   const [position, setPosition] = useState(0);
   useEffect(()=>{
-    if(tab!=="agent" || slices) return;
+    if(tab!=="agent" || slices || sliceError) return;
     const controller=new AbortController();
     void adminApi<{slices:Slice[]}>("library/materials/"+ticker+"/"+accession+"/slices?version="+encodeURIComponent(version),
       {signal:controller.signal}).then(data=>{
         if(controller.signal.aborted) return;
         setSlices(data.slices);
         if(source)setPosition(Math.max(0,data.slices.findIndex(item=>item.refs.includes(source))));
-      }).catch(e=>{if(!controller.signal.aborted)onError(e)});
+      }).catch(e=>{
+        if(controller.signal.aborted) return;
+        if(e instanceof AdminApiError && (e.status===401 || e.status===403)) onError(e);
+        setSliceError(e instanceof AdminApiError && e.status===409 ? "材料版本已更新，请刷新页面。" : "原文切片加载失败。");
+      });
     return ()=>controller.abort();
-  },[ticker,accession,version,tab,slices,source,onError]);
+  },[ticker,accession,version,tab,slices,source,onError,sliceError]);
   const [location, setLocation] = useState({ anchor: source });
   const [table, setTable] = useState(source);
   const [filter, setFilter] = useState<Filter & { tab?: InspectionTab }>({});
@@ -264,7 +269,9 @@ export function FilingInspector({ snapshot, source, tab, setTab, onError }: Prop
     {(tab === "blocks" || tab === "duplicates") && <Blocks key={[tab, filter.id, filter.documentId].join(":")} snapshot={snapshot} initial={filter.tab === tab ? filter : {}}
       duplicates={tab === "duplicates"} openDuplicate={id => showBlocks({ id }, "duplicates")} {...navigation}/>}
     {tab === "coverage" && <Coverage snapshot={snapshot} inspect={inspect}/>}
-    {tab === "agent" && <AgentPages slices={slices} position={position} select={setPosition}/>}
+    {tab === "agent" && (sliceError
+      ? <div className="l1-pane" role="alert">{sliceError} <button onClick={() => setSliceError("")}>重新读取</button></div>
+      : <AgentPages slices={slices} position={position} select={setPosition}/>)}
     {rail && <button className="l1-backdrop" aria-label="关闭目录" onClick={() => setRail(false)}/>}
     <aside ref={panel} className="l1-rail">
       <div className="l1-row">

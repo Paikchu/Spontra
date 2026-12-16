@@ -104,7 +104,7 @@ async function dispatchAdminApi(
   }
   if (path[0] === "library") {
     const route = path.slice(1).join("/");
-    const read = request.method === "GET" && /^(?:companies\/[A-Z][A-Z0-9.-]{0,11}|materials\/[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}(?:\/(?:index|markdown))?)$/.test(route);
+    const read = request.method === "GET" && /^(?:companies\/[A-Z][A-Z0-9.-]{0,11}|materials\/[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}(?:\/(?:index|markdown|slices))?)$/.test(route);
     const write = request.method === "POST" && /^(?:companies\/[A-Z][A-Z0-9.-]{0,11}\/sync|materials\/[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}\/(?:prepare|prepare-pilot))$/.test(route);
     if (!read && !write) return json({ error: "Not found" }, 404);
   }
