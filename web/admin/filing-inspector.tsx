@@ -1,3 +1,4 @@
+import { safeHttps } from "./admin-utils";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, SidebarRight as PanelRight, Xmark as X } from "reicon-react";
 import type { MaterialSnapshot } from "@/src/foundation/filing-material/contract";
@@ -8,7 +9,7 @@ const tabs = { agent: "SEC 原文切片", tables: "数据表格" };
 export type InspectionTab = keyof typeof tabs;
 const tabKeys = Object.keys(tabs) as InspectionTab[];
 type Props = {
-  snapshot: Pick<MaterialSnapshot, "ref" | "tables" | "facts" | "documents">;
+  snapshot: Pick<MaterialSnapshot, "ref" | "tables" | "documents"> & {facts: (MaterialSnapshot["facts"][number] & { originalUrl?: string })[] };
   source?: string;
   tab: InspectionTab;
   setTab: (tab: InspectionTab) => void;
@@ -133,7 +134,8 @@ function Tables({
                     <td>{f.value}</td>
                     <td>{f.unit}</td>
                     <td>
-                      <button onClick={() => locate(f.passageId)}>{f.factId}</button>
+                      {f.originalUrl ? <a href={safeHttps(f.originalUrl) ?? undefined} target="_blank" rel="noreferrer" title={f.factId}>SEC 原件 · XBRL ↗</a>
+                        : <button onClick={() => locate(f.passageId)}>{f.factId}</button>}
                     </td>
                   </tr>
                 ))}

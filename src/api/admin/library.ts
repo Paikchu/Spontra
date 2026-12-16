@@ -188,7 +188,11 @@ export async function handleLibraryAdminRequest(request: Request, env: AnalysisE
       if (parts.length === 4 && parts[3] === "index") {
         if (view !== "inputs") return json(snapshot);
         const {ref, tables, facts, documents} = snapshot;
-        return json({ref, tables, facts, documents});
+        const codeSources = new Map(snapshot.blocks.filter(b => b.kind === "code").map(b => [b.id, b.sourceUrl]));
+        return json({ref, tables, documents, facts: facts.map(f => {
+          const originalUrl = codeSources.get(f.passageId);
+          return originalUrl ? {...f, originalUrl} : f;
+        })});
       }
       if (markdown) {
         const options = { anchor: url.searchParams.get("anchor") ?? undefined, cursor: url.searchParams.get("cursor") ?? undefined };
