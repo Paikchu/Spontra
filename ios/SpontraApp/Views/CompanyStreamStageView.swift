@@ -59,7 +59,7 @@ struct CompanyStreamStageView: View {
                 }
                 .padding(.top, 2)
 
-                // 3. 按后端合并后的时间线渲染：当季财报合并为单条研读卡片，其余事件按披露日倒序排列
+                // 财报和公告按各自的申报时间排列。
                 ForEach([CompanyFeed.filings, .events], id: \.self) { feed in
                     switch store.phase(feed) {
                     case .failed:
@@ -220,7 +220,7 @@ struct CompanyStreamStageView: View {
               selectedItem == nil && selectedEarningsItem == nil else { return }
         let allItems = store.currentStreamBlocks.flatMap(\.items)
         if let match = allItems.first(where: { $0.accessionNumber == pending.accession })
-            ?? allItems.first(where: { $0.kind == .earningsReport }) {
+            ?? allItems.first(where: { $0.filingTopic == pending.accession }) {
             store.pendingOpenAccession = nil
             selectItem(match)
         }
@@ -259,14 +259,17 @@ struct CompanyStreamStageView: View {
             selectItem(item)
         } label: {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: item.iconName)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .frame(width: 20, alignment: .center)
-                    .padding(.top, 2)
-
                 VStack(alignment: .leading, spacing: 8) {
-                    AdaptiveRow(spacing: 6) {
+                    AdaptiveRow(spacing: 7) {
+                        if let form = item.filingForm {
+                            Text(form)
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 5))
+                                .fixedSize()
+                        }
                         Text(item.title)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -343,6 +346,7 @@ struct CompanyStreamStageView: View {
         .frame(minWidth: 20, minHeight: 20)
         .background(Capsule().fill(fillColor))
         .overlay(Capsule().strokeBorder(ringColor, lineWidth: 1))
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(isUp ? "整体偏正向，强度 \(count)" : "整体偏承压，强度 \(count)")
     }
 
@@ -445,7 +449,7 @@ struct EarningsReportFullScreenView: View {
                     initialDetail: initialDetail,
                     topPadding: 14,
                     showMetaLine: true,
-                    showSources: false
+                    showSources: true
                 )
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -463,6 +467,12 @@ struct EarningsReportFullScreenView: View {
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                             .lineLimit(1)
 
+                        if let form = item.filingForm {
+                            Text(form)
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .fixedSize()
+                        }
+
                         if !item.quarterHeading.isEmpty {
                             Text(item.quarterHeading)
                                 .font(.caption.weight(.medium).monospacedDigit())
@@ -475,7 +485,15 @@ struct EarningsReportFullScreenView: View {
                         }
                     }
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(ticker.uppercased()) \(item.quarterHeading)")
+                    .accessibilityLabel([ticker.uppercased(), item.filingForm, item.quarterHeading].compactMap { $0 }.joined(separator: " "))
+                }
+
+                if let source = item.edgarUrl, let url = URL(string: source),
+                   url.scheme == "https", ["www.sec.gov", "sec.gov"].contains(url.host?.lowercased()) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Link(destination: url) { Image(systemName: "doc.text.magnifyingglass") }
+                            .accessibilityLabel("查看 \(item.filingForm ?? "SEC") 原文")
+                    }
                 }
             }
         }

@@ -650,11 +650,11 @@ final class SpontraStore {
     // MARK: 本地磁盘缓存读写
 
     private func valuationCacheKey(_ ticker: String) -> String { "company_\(ticker)_valuation" }
-    private func filingsCacheKey(_ ticker: String) -> String { "company_\(ticker)_filings_v3" }
+    private func filingsCacheKey(_ ticker: String) -> String { "company_\(ticker)_filings_v4" }
     private func eventsCacheKey(_ ticker: String) -> String { "company_\(ticker)_events_v2" }
     private func marketDailyCacheKey(_ ticker: String) -> String { "company_\(ticker)_market_daily" }
     private func researchDetailCacheKey(_ id: String) -> String { "research_detail_\(id)" }
-    private func filingDetailCacheKey(_ ticker: String, _ accession: String) -> String { "filing_detail_\(ticker)_\(accession)" }
+    private func filingDetailCacheKey(_ ticker: String, _ accession: String) -> String { "filing_detail_v2_\(ticker)_\(accession)" }
 
     private func sortedCompanies(_ raw: [HomeCompanyDTO]) -> [HomeCompanyDTO] {
         raw.sorted { lhs, rhs in
@@ -1745,6 +1745,7 @@ final class SpontraStore {
                     guard result.status == "ready", let payload = result.filings else {
                         throw URLError(.badServerResponse)
                     }
+                    filingDetailsByKey = filingDetailsByKey.filter { !$0.key.hasPrefix("\(ticker):") }
                     filingsByTicker[ticker] = payload.filings
                     diskCache.saveRaw(data, forKey: key, etag: newETag, revision: rev, config: cfg)
                 case .notModified(let newETag):
@@ -1803,7 +1804,11 @@ final class SpontraStore {
         if let cached = filingDetailsByKey[memKey] {
             return cached
         }
-        return diskCache.load(FilingDetailAPIResponse.self, forKey: filingDetailCacheKey(ticker, accession))?.value
+        guard let entry = diskCache.load(FilingDetailAPIResponse.self, forKey: filingDetailCacheKey(ticker, accession)) else { return nil }
+        let feed = diskCache.meta(forKey: filingsCacheKey(ticker))
+        guard (feed?.revision == nil || entry.meta.revision == feed?.revision),
+              (feed?.config == nil || entry.meta.config == feed?.config) else { return nil }
+        return entry.value
     }
 
     func loadFilingDetail(ticker: String, accession: String) async -> FilingDetailAPIResponse? {
@@ -1917,15 +1922,25 @@ final class SpontraStore {
         var entries: [CompanyStreamItem] = []
         var seenAccessions = Set<String>()
 
-        // 1. 后端合并后的季度/年度财报研读（前端不区分具体底层文件）
-        for f in earningsFilings.prefix(40) {
-            seenAccessions.insert(f.accessionNumber)
-            let periodEnd = f.periodEnd ?? f.reportDate ?? f.filingDate
+        let shared = Dictionary(grouping: earningsFilings.filter { $0.sharedReport == true && $0.topicId != nil }) {
+            $0.topicId ?? ""
+        }
+        // Each filing keeps its own route. Only the first entry repeats all
+        // highlights from a shared historical analysis.
+        var displayedTopics = Set<String>()
+        for f in earningsFilings {
+            guard seenAccessions.insert(f.accessionNumber).inserted else { continue }
+            guard f.hasReport == true || f.headline.trimmedNonEmpty != nil || !(f.highlights ?? []).isEmpty else { continue }
             let dateStr = f.earningsDay
-            let dateLabel = dateStr.isEmpty ? "" : "财报日 \(FinanceFormat.dotDate(dateStr))"
-            let quarter = f.periodLabel.trimmedNonEmpty ?? inferQuarterHeading(from: periodEnd)
-            let title = f.reportTitle.trimmedNonEmpty ?? "\(companyName) \(quarter) 财报研读"
-            let metaLine = [dateLabel, quarter].filter { !$0.isEmpty }.joined(separator: " · ")
+            let dateLabel = dateStr.isEmpty ? "" : FinanceFormat.dotDate(dateStr)
+            let quarter = f.periodLabel.trimmedNonEmpty ?? f.periodEnd.trimmedNonEmpty.map { "截至 " + FinanceFormat.dotDate($0) } ?? ""
+            let base = [companyName, quarter].filter { !$0.isEmpty }.joined(separator: " ")
+            let title = f.sourceForm == nil ? (f.reportTitle.trimmedNonEmpty ?? base) : base
+            let siblings = f.topicId.flatMap { shared[$0] } ?? []
+            let peer = siblings.first(where: { $0.accessionNumber != f.accessionNumber && $0.sourceForm != nil })
+            let sharedLabel = peer?.sourceForm.map { "与 \($0) 共用研读" } ?? (f.sharedReport == true ? "同季共用研读" : "")
+            let repeatArticle = f.sharedReport == true && f.topicId.map { !displayedTopics.insert($0).inserted } == true
+            let metaLine = [dateLabel, f.disclosureLabel, sharedLabel].filter { !$0.isEmpty }.joined(separator: " · ")
             let detailBody = buildFilingDetailBody(f)
 
             entries.append(CompanyStreamItem(
@@ -1941,11 +1956,13 @@ final class SpontraStore {
                 quarterHeading: quarter,
                 detailBody: detailBody,
                 sourceLabel: dateLabel,
-                edgarUrl: nil,
+                edgarUrl: f.edgarUrl,
                 expectsLongReport: true,
-                overallSignal: f.overallSignal,
-                highlights: f.highlights ?? [],
-                fallbackHeadline: f.headline.trimmedNonEmpty
+                overallSignal: repeatArticle ? nil : f.overallSignal,
+                highlights: repeatArticle ? [] : (f.highlights ?? []),
+                fallbackHeadline: f.headline.trimmedNonEmpty,
+                filingForm: f.sourceForm,
+                filingTopic: f.topicId
             ))
         }
 
@@ -2073,6 +2090,7 @@ final class SpontraStore {
             if (lhs.kind == .earningsReport) != (rhs.kind == .earningsReport) {
                 return lhs.kind == .earningsReport
             }
+            if lhs.kind == .earningsReport { return lhs.id > rhs.id }
             return lhs.id < rhs.id
         }
 

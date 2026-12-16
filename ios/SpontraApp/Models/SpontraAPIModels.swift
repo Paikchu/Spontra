@@ -813,15 +813,35 @@ struct PublicFilingDigestDTO: Decodable, Sendable {
     let hasReport: Bool?
     let isEarningsReport: Bool?
     let reportTitle: String?
+    let topicId: String?
+    let sharedReport: Bool?
     let overallSignal: FilingOverallSignalDTO?
     let highlights: [FilingHighlightDTO]?
     let edgarUrl: String?
 }
 
 extension PublicFilingDigestDTO {
+    var sourceForm: String? {
+        switch form.uppercased().replacingOccurrences(of: "/A", with: "") {
+        case "8-K", "6-K", "10-Q", "10-K", "20-F", "40-F": form.uppercased()
+        default: nil
+        }
+    }
+
+    var disclosureLabel: String {
+        if form.hasSuffix("/A") { return "修订文件" }
+        switch form {
+        case "8-K", "6-K": return "业绩公告"
+        case "10-Q": return "季度报告"
+        case "10-K", "20-F", "40-F": return "年度报告"
+        default: return "财报研读"
+        }
+    }
+
     var earningsDay: String {
         // A date in the filing is a calendar day, so no time zone conversion is appropriate.
-        for candidate in [earningsDate, date, filingDate] {
+        let dates = sourceForm == nil ? [earningsDate, date, filingDate] : [filingDate, date, earningsDate]
+        for candidate in dates {
             if let day = candidate.trimmedNonEmpty.map(FinanceFormat.isoDay),
                day.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}/) != nil {
                 return day
@@ -925,6 +945,8 @@ struct CompanyStreamItem: Identifiable, Hashable, Sendable {
     var overallSignal: FilingOverallSignalDTO? = nil
     var highlights: [FilingHighlightDTO] = []
     var fallbackHeadline: String? = nil
+    var filingForm: String? = nil
+    var filingTopic: String? = nil
 }
 
 enum CompanyStreamBlock: Identifiable, Hashable, Sendable {
