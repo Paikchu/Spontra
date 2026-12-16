@@ -185,7 +185,11 @@ export async function handleLibraryAdminRequest(request: Request, env: AnalysisE
         return new Response(file.body ?? await file.text(), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store" } });
       }
       const snapshot = await readMaterialSnapshot(env, { ...state.ref, version: url.searchParams.get("version") ?? state.ref.version });
-      if (parts.length === 4 && parts[3] === "index") return json(snapshot);
+      if (parts.length === 4 && parts[3] === "index") {
+        if (view !== "inputs") return json(snapshot);
+        const {ref, tables, facts, documents} = snapshot;
+        return json({ref, tables, facts, documents});
+      }
       if (markdown) {
         const options = { anchor: url.searchParams.get("anchor") ?? undefined, cursor: url.searchParams.get("cursor") ?? undefined };
         return json(view === "readable" ? await readFilingReadable(env, snapshot, options) : await readFilingMarkdown(env, snapshot, options));

@@ -83,7 +83,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
   const [error, setError] = useState("");
 
   const [detail, setDetail] = useState<MaterialState | null>(null);
-  const [snapshot, setSnapshot] = useState<MaterialSnapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<Pick<MaterialSnapshot,"ref"|"tables"|"facts"|"documents"> | null>(null);
 
   const filingListRef = useRef<HTMLUListElement>(null);
   const selectionRequest = useRef<AbortController | null>(null);
@@ -207,8 +207,8 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
   useEffect(() => {
     if (!readyKey || !readyVersion) return;
     const c = new AbortController();
-    const path = `library/materials/${selectedTicker}/${selectedAccession}/index?version=${encodeURIComponent(readyVersion)}`;
-    void adminApi<MaterialSnapshot>(path, { signal: c.signal }).then(index => {
+    const path = `library/materials/${selectedTicker}/${selectedAccession}/index?view=inputs&version=${encodeURIComponent(readyVersion)}`;
+    void adminApi<Pick<MaterialSnapshot,"ref"|"tables"|"facts"|"documents">>(path, { signal: c.signal }).then(index => {
       if (c.signal.aborted) return;
       setSnapshot(index);
       if (selectedAccession === accession && source && index.tables.some(t => t.tableId === source.split("#")[0])) setTab("tables");
@@ -307,7 +307,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
   const currentMaterial = hasSelectedDetail ? detail : selectedMaterial;
   const index = readyDetail && snapshot?.ref.version === readyVersion && snapshot.ref.accession === selectedAccession ? snapshot : null;
   const filing = currentMaterial?.filing;
-  const coverage = index?.coverage;
+
 
   const renderExtractionTodo = (material: Exclude<MaterialState, { status: "ready" }>, notice?: string) => {
     const files: MaterialExtractFile[] = Array.isArray(material.files) ? material.files : [];
@@ -377,14 +377,6 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
     );
   };
 
-  const stats: [string, string, InspectionTab][] = coverage && index ? [
-    ["文档", `${coverage.archivedDocuments} / ${coverage.expectedDocuments}`, "coverage"],
-    ["保留内容块", `${coverage.retainedBlocks} / ${coverage.sourceBlocks}`, "blocks"],
-    ["重复块", String(coverage.duplicates.length), "duplicates"],
-    ["CSV 校验", `${coverage.checkedCells.toLocaleString()} / ${coverage.tableCells.toLocaleString()}`, "tables"],
-    ["正文总长", `${index.markdown.chars.toLocaleString()} 字`, "markdown"],
-  ] : [];
-
   const refreshButton = <button aria-label="刷新" title="刷新" onClick={() => { setMore(false); setRefresh(n => n + 1); }}><RefreshCw size={15}/></button>;
   const sec = filing?.documentUrl && <a href={filing.documentUrl} target="_blank" rel="noreferrer">SEC 原文 <ArrowUpRight size={14}/></a>;
   return (
@@ -430,8 +422,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
               <PopoverContent className="l1-popover">
                 <strong>{filing.companyName} · {filing.form}</strong>
                 <span>提交日 {filing.filedAt}　报告期 {filing.reportDate || "—"}</span><code>{filing.accession}</code>
-                {stats.map(([label, value, target]) => <button key={label} onClick={() => { setTab(target); setDetails(false); }}>{label}<strong>{value}</strong></button>)}
-                {index && <small>按需导出 · UTF-8 · {index.markdown.bytes.toLocaleString()} 字节</small>}
+                {index && <button onClick={()=>{setTab("tables");setDetails(false)}}>数据表格 {index.tables.length} · 财务事实 {index.facts.length}</button>}
               </PopoverContent>
             </Popover>
           </>}

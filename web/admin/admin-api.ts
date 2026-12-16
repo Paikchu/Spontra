@@ -26,12 +26,6 @@ async function adminRequest(path: string, options: RequestInit) {
   return response;
 }
 
-export async function adminText(path: string, signal: AbortSignal) {
-  const response = await adminRequest(path, { signal });
-  if (response.ok && response.headers.get("content-type")?.startsWith("text/plain")) return response.text();
-  return parseAdminResponse<never>(response);
-}
-
 export async function adminApi<T>(path: string, options: RequestInit = {}): Promise<T> {
   return parseAdminResponse<T>(await adminRequest(path, options));
 }
