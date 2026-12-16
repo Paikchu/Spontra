@@ -12,7 +12,7 @@ export type MaterialKeptBlock = {
   sectionKind?: "primary" | "exhibit" | "technical";
 };
 
-export function planMaterialMarkdown(filing: MaterialFiling, sources: MaterialSource[], tables: MaterialTable[], kept: MaterialKeptBlock[], duplicates: MaterialCoverage["duplicates"], excluded: MaterialCoverage["excluded"]): MarkdownPlan {
+export function planMaterialMarkdown(filing: MaterialFiling, sources: MaterialSource[], tables: MaterialTable[], kept: MaterialKeptBlock[], duplicates: MaterialCoverage["duplicates"], excluded: MaterialCoverage["excluded"], preserveOrder = false): MarkdownPlan {
   const encoder = new TextEncoder();
   const plan: MarkdownPlan = { pieces: [], ranges: new Map(), toc: [], bytes: 0, chars: 0 };
   const raw = (text: string, block: MaterialBlock | null = null) => {
@@ -33,7 +33,7 @@ export function planMaterialMarkdown(filing: MaterialFiling, sources: MaterialSo
   line("## Available CSV tables");
   for (const table of tables) line(`- ${table.tableId}: ${table.title}. ${table.description} CSV ${table.filename}. [Table](#${table.anchor}).`);
   const groups = new Map<string, { kind: "primary" | "exhibit" | "technical"; blocks: MaterialBlock[] }>(), byTable = new Map(tables.map(table => [table.tableId, table]));
-  const orderedKept = [
+  const orderedKept = preserveOrder ? kept : [
     ...kept.filter(item => item.sectionKind !== "technical" && item.block.kind !== "code"),
     ...kept.filter(item => item.sectionKind === "technical" || item.block.kind === "code"),
   ];

@@ -116,7 +116,7 @@ async function readCachedRevisionState(
 
 function companyCacheKey(url: URL, liveConfig: string, liveRev?: string): Request {
   const key = new URL(url.href);
-  if (url.pathname.endsWith("/filings")) key.searchParams.set("feed-date", "disclosure-v2");
+  if (/\/filings(?:\/|$)|\/events$/.test(url.pathname)) key.searchParams.set("filing-view", "accession-v1");
   key.searchParams.set("cfg", liveConfig);
   if (liveRev && !key.searchParams.has("rev")) key.searchParams.set("rev", liveRev);
   key.searchParams.sort();
@@ -417,7 +417,7 @@ export async function handlePublicGatewayRequest(
     const lang = url.searchParams.get("lang");
     if (lang != null && !isLocale(lang)) return json({ error: "Not found" }, 404);
     const schema = url.searchParams.get("schema");
-    if (schema != null && schema !== "artifact-i18n-v3-merged") {
+    if (schema != null && schema !== "artifact-i18n-v3-merged" && schema !== "artifact-i18n-v4-filing") {
       return json({ error: "Not found" }, 404);
     }
     const locale: Locale | null = isLocale(lang) && lang !== "en" ? lang : null;
@@ -504,7 +504,7 @@ export async function handlePublicGatewayRequest(
         return supplementary("events", "events-response.v1", () => getPublicEvents(env.DB!, ticker, locale, decodedLayers));
       }
       if (match[2] === "/filings") {
-        return supplementary("filings", "filing-digests-response.v1", () => getPublicFilingDigests(env.DB!, ticker, locale, decodedLayers, env.SEC_FILINGS));
+        return supplementary("filings", "filing-digests-response.v1", () => getPublicFilingDigests(env.DB!, ticker, locale, decodedLayers));
       }
       if (match[2].startsWith("/valuation")) {
         const result = await getPublicValuation(env, ticker, match[2], url.searchParams, locale, decodedLayers);

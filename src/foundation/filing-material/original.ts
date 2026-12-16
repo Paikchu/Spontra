@@ -4,6 +4,7 @@ import { sourceTableText, tableGrid } from "../financials/runtime/table-grid.ts"
 import { readSourceBytes } from "./archive.ts";
 import { decodeSourceText } from "./codec.ts";
 import type { MaterialIndexedBlock, MaterialSnapshot, MaterialSource } from "./contract.ts";
+import { getMaterialMarkdown } from "./markdown.ts";
 import { sha256 } from "../../lib/sha256.ts";
 
 type SourceEnv = Pick<AnalysisEnv, "SEC_FILINGS">;
@@ -26,7 +27,7 @@ function originalRange(text: string, range: Range) {
 async function legacyTranscription(env: SourceEnv, snapshot: MaterialSnapshot, block: MaterialIndexedBlock) {
   const range = block.range;
   if (!range) throw new Error("TRANSCRIPTION_RANGE_MISSING:" + block.id);
-  const obj = await env.SEC_FILINGS.get(snapshot.markdown.key, { range: { offset: range.offset, length: range.length } });
+  const obj = await getMaterialMarkdown(env, snapshot, {offset:range.offset, length:range.length});
   if (!obj) throw new Error("TRANSCRIPTION_MISSING:" + block.id);
   const bytes = new Uint8Array(await obj.arrayBuffer());
   if (bytes.length !== range.length || await sha256(bytes) !== range.sha256) throw new Error("TRANSCRIPTION_MISMATCH:" + block.id);

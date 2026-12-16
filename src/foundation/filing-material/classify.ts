@@ -46,7 +46,7 @@ export function isSecDerivedNoise(
   return null;
 }
 
-/** Classifies a filing manifest item into eager L1 extraction, lazy on-demand attachment tier, or noise exclusion. */
+/** Classifies a filing manifest item into primary source extraction, lazy on-demand attachment tier, or noise exclusion. */
 export function classifyFilingEntry(
   filing: Pick<MaterialFiling, "form" | "primaryDocument">,
   entry: { filename: string; type: string; contentType?: string },

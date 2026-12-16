@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, SidebarRight as PanelRight, Xmark as X } from "reicon-react";
-import type { MaterialPage, MaterialSnapshot } from "@/src/foundation/filing-material/contract";
+import type { MaterialSnapshot } from "@/src/foundation/filing-material/contract";
 import { ExportTools } from "./filing-export";
 import { adminApi, adminText } from "./admin-api";
 import { safeHttps } from "./admin-utils";
 import { MarkdownInspector, indexMarkdown } from "./filing-source";
 
 const tabs = {
-  markdown: "Markdown", tables: "数据表格", blocks: "内容块", duplicates: "去重记录", coverage: "覆盖率", agent: "Agent 视角",
+  agent: "SEC 原文切片", markdown: "导出预览", tables: "数据表格", blocks: "内容块", duplicates: "去重记录", coverage: "覆盖率",
 };
 export type InspectionTab = keyof typeof tabs;
 const tabKeys = Object.keys(tabs) as InspectionTab[];
@@ -19,42 +19,23 @@ type Props = {
   onError: (error: unknown) => void;
 };
 
-function AgentPages({ path }: { path: string }) {
-  const [view, setView] = useState("raw");
-  const [cursors, setCursors] = useState([""]);
-  const [page, setPage] = useState<{ text: string; next: string | null }>();
-  const [error, setError] = useState("");
-  const cursor = cursors.at(-1)!;
-  useEffect(() => {
-    const c = new AbortController();
-    const url = path + "&" + new URLSearchParams({ view, ...(cursor && { cursor }) });
-    void adminApi<MaterialPage | { entries: unknown[]; nextCursor: string | null }>(url, { signal: c.signal }).then(data => {
-      if (c.signal.aborted) return;
-      const text = "entries" in data ? JSON.stringify(data)
-        : JSON.stringify({ material: data.ref, view: "raw", nextCursor: data.nextCursor, sources: data.blockIds }) + "\n\n" + data.text;
-      setPage({ text, next: data.nextCursor });
-    }).catch(e => { if (!c.signal.aborted) setError(String(e)); });
-    return () => c.abort();
-  }, [path, cursor, view]);
-  function go(next: string[], mode = view) {
-    setView(mode);
-    setPage(undefined);
-    setError("");
-    setCursors(next);
-  }
+type Slice = { kind: "text"|"table"|"image"; title:string; filename:string; content:string; refs:string[] };
+const sliceLabel = {text:"正文",table:"表格",image:"图片"};
+function AgentPages({slices, position, select}: {slices?: Slice[]; position:number; select:(index:number)=>void}) {
+  if(!slices) return <p className="l1-pane" role="status">正在读取原文切片…</p>;
+  const item=slices[position];
+  if(!item)return <p className="l1-pane">该文件没有可读的原文切片。</p>;
   return <>
     <div className="l1-tools">
-      {["raw", "readable"].map(mode => <button key={mode} aria-pressed={view === mode} onClick={() => { if (mode !== view) go([""], mode); }}>{mode}</button>)}
-      <button aria-label="上一页" disabled={!cursor} onClick={() => go(cursors.slice(0, -1))}><ChevronLeft size={15}/></button>
-      {cursors.length}
-      <button aria-label="下一页" disabled={!page?.next} onClick={() => { if (page?.next) go([...cursors, page.next]); }}><ChevronRight size={15}/></button>
-      {page && <ExportTools text={page.text} name={`${view}-${cursors.length}.txt`}/>}
+      <button aria-label="上一片" disabled={position===0} onClick={()=>select(position-1)}><ChevronLeft size={15}/></button>
+      <span aria-live="polite">{position+1} / {slices.length}</span>
+      <button aria-label="下一片" disabled={position+1>=slices.length} onClick={()=>select(position+1)}><ChevronRight size={15}/></button>
+      <ExportTools text={item.content} name={item.filename+"-"+(position+1)+".txt"}/>
     </div>
-    <div className="l1-pane" key={view + cursor}>
-      <details><summary>read_filing_markdown · 归档快照回放 · 默认参数 {page && (page.next ? " · 还有下一页" : " · 已到末页")}</summary>
-        <code>cursor = {cursor || "null"}<br/>nextCursor = {page?.next ?? "null"}</code>
-      </details>
-      {error ? <p role="alert">{error}</p> : page ? <pre>{view === "raw" ? page.text : JSON.stringify(JSON.parse(page.text), null, 2)}</pre> : "正在读取…"}
+    <div className="l1-pane" key={position}>
+      <h2>{item.title || item.filename}</h2>
+      <p>{sliceLabel[item.kind]} · {item.refs.length} 个原文引用 · {item.filename}</p>
+      <pre>{item.content}</pre>
     </div>
   </>;
 }
@@ -89,7 +70,7 @@ function Tables({ snapshot, initial, openText, openBlock }: Pick<Props,"snapshot
         <h2>{entry.title}</h2>
         <p>{files.get(entry.documentId)?.filename} · {files.get(entry.documentId)?.type} · {table.rows.length} 行 × {table.columns.length + 1} 列（含项目列）</p>
         <div className="l1-links">
-          <button onClick={() => openText(entry.tableId)}>定位 Markdown</button>
+          <button onClick={() => openText(entry.tableId)}>定位导出预览</button>
           <button onClick={() => openBlock(entry.tableId)}>内容块 JSON</button>
           {mode === "数值" && <><span>CSV</span><ExportTools text={entry.csv} name={entry.filename}/></>}
         </div>
@@ -176,7 +157,7 @@ function Blocks({ snapshot, initial, duplicates, openText, openTable, openBlock,
           <p>{b.filename}</p><button onClick={() => openBlock(b.id)}>{b.id}</button>
         </div>)}</div>}
         <div className="l1-links">
-          {(target ?? block).range && <button onClick={() => openText(block.id)}>定位 Markdown</button>}
+          {(target ?? block).range && <button onClick={() => openText(block.id)}>定位导出预览</button>}
           {block.tableId && <button onClick={() => openTable(block.tableId!)}>查看表格</button>}
           {!duplicates && target && <button onClick={() => openDuplicate(block.id)}>查看去重记录</button>}
         </div>
@@ -190,6 +171,19 @@ export function FilingInspector({ snapshot, source, tab, setTab, onError }: Prop
   const { ticker, accession, version } = snapshot.ref;
   const path = `library/materials/${ticker}/${accession}/markdown?version=${encodeURIComponent(version)}`;
   const [text, setText] = useState<string>();
+  const [slices, setSlices] = useState<Slice[]>();
+  const [position, setPosition] = useState(0);
+  useEffect(()=>{
+    if(tab!=="agent" || slices) return;
+    const controller=new AbortController();
+    void adminApi<{slices:Slice[]}>("library/materials/"+ticker+"/"+accession+"/slices?version="+encodeURIComponent(version),
+      {signal:controller.signal}).then(data=>{
+        if(controller.signal.aborted) return;
+        setSlices(data.slices);
+        if(source)setPosition(Math.max(0,data.slices.findIndex(item=>item.refs.includes(source))));
+      }).catch(e=>{if(!controller.signal.aborted)onError(e)});
+    return ()=>controller.abort();
+  },[ticker,accession,version,tab,slices,source,onError]);
   const [location, setLocation] = useState({ anchor: source });
   const [table, setTable] = useState(source);
   const [filter, setFilter] = useState<Filter & { tab?: InspectionTab }>({});
@@ -207,12 +201,13 @@ export function FilingInspector({ snapshot, source, tab, setTab, onError }: Prop
     return result;
   }, [snapshot]);
   useEffect(() => {
+    if(tab!=="markdown" || text!==undefined) return;
     const c = new AbortController();
     void adminText(path + "&view=file", c.signal).then(value => {
       if (!c.signal.aborted) setText(value);
     }).catch(e => { if (!c.signal.aborted) onError(e); });
     return () => c.abort();
-  }, [path, onError]);
+  }, [path, onError,tab,text]);
 
   function canonical(id: string) {
     return snapshot.coverage.duplicates.find(d => d.blockId === id)?.target ?? id;
@@ -250,11 +245,11 @@ export function FilingInspector({ snapshot, source, tab, setTab, onError }: Prop
     const bounds = list.getBoundingClientRect();
     const rect = active.getBoundingClientRect();
     if (rect.top < bounds.top || rect.bottom > bounds.bottom) list.scrollTop += rect.top - bounds.top - 30;
-  }, [section, files, rail]);
+  }, [section, files, rail, tab, position, slices]);
   const primary = snapshot.blocks.find(b => b.range && b.filename === snapshot.filing.primaryDocument && b.kind !== "code");
   const anchor = location.anchor ? canonical(location.anchor) : primary?.id;
   return <div className="l1-inspector" data-rail={rail ?? "auto"} data-tab={tab}>
-    <nav className="l1-tabs" aria-label="L1 处理结果">
+    <nav className="l1-tabs" aria-label="SEC 文件内容">
       {tabKeys.map(key => <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{tabs[key]}</button>)}
     </nav>
     <select className="l1-picker" aria-label="选择验收视图" value={tab} onChange={e => setTab(tabKeys[e.target.selectedIndex]!)}>
@@ -269,7 +264,7 @@ export function FilingInspector({ snapshot, source, tab, setTab, onError }: Prop
     {(tab === "blocks" || tab === "duplicates") && <Blocks key={[tab, filter.id, filter.documentId].join(":")} snapshot={snapshot} initial={filter.tab === tab ? filter : {}}
       duplicates={tab === "duplicates"} openDuplicate={id => showBlocks({ id }, "duplicates")} {...navigation}/>}
     {tab === "coverage" && <Coverage snapshot={snapshot} inspect={inspect}/>}
-    {tab === "agent" && <AgentPages path={path}/>}
+    {tab === "agent" && <AgentPages slices={slices} position={position} select={setPosition}/>}
     {rail && <button className="l1-backdrop" aria-label="关闭目录" onClick={() => setRail(false)}/>}
     <aside ref={panel} className="l1-rail">
       <div className="l1-row">
@@ -281,7 +276,9 @@ export function FilingInspector({ snapshot, source, tab, setTab, onError }: Prop
       <div className="l1-options">
         {files ? snapshot.documents.filter(d => (d.filename + " " + d.type).toLowerCase().includes(query)).map(d =>
           <button key={d.id} onClick={() => inspect(d.id)}>{d.filename}<small>{d.container ? "ZIP / " : ""}{d.type} · {(d.bytes / 1024).toFixed(1)} KB · {counts.get(d.id) ?? 0} 块</small></button>)
-          : index?.outline.filter(o => o.title.toLowerCase().includes(query)).map(o =>
+          : tab==="agent" ? slices?.map((s,i)=>({s,i})).filter(({s})=>[s.title,s.filename,...s.refs,s.content].join(" ").toLowerCase().includes(query)).map(({s,i})=>
+            <button key={i} aria-pressed={position===i} onClick={()=>{setPosition(i);closeOverlay()}}>{i+1} · {s.title||s.filename}<small>{sliceLabel[s.kind]} · {s.filename}</small></button>)
+          : (index?.outline ?? snapshot.toc.map(row=>({id:row.anchor,title:row.title,section:true,count:1}))).filter(o => o.title.toLowerCase().includes(query)).map(o =>
             <button key={o.id} className={o.section ? "l1-section" : ""} aria-pressed={section === o.id} onClick={() => openText(o.id)}>{o.title}{o.count > 1 && ` × ${o.count}`}</button>)}
       </div>
     </aside>
@@ -292,7 +289,7 @@ export function FilingInspector({ snapshot, source, tab, setTab, onError }: Prop
         <div className="l1-links">
           {safeHttps(doc.url) && <a target="_blank" rel="noreferrer" href={safeHttps(doc.url)}>SEC 原件</a>}
           <button onClick={() => showBlocks({ documentId: doc.id })}>内容块 · {counts.get(doc.id) ?? 0}</button>
-          {snapshot.blocks.filter(b => b.documentId === doc.id && b.range).slice(0, 1).map(b => <button key={b.id} onClick={() => openText(b.id)}>定位 Markdown</button>)}
+          {snapshot.blocks.filter(b => b.documentId === doc.id && b.range).slice(0, 1).map(b => <button key={b.id} onClick={() => openText(b.id)}>定位导出预览</button>)}
           {snapshot.tables.filter(t => t.documentId === doc.id).slice(0, 1).map(t => <button key={t.tableId} onClick={() => openTable(t.tableId)}>查看表格</button>)}
         </div>
         <details><summary>覆盖记录 JSON</summary><pre>{JSON.stringify(snapshot.coverage.documents.find(d => d.documentId === doc.id), null, 2)}</pre></details>

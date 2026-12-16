@@ -160,14 +160,18 @@ export async function readPriorJudgments(env: ArtifactStoreEnv, filing: SecFilin
   const rows = await env.DB.prepare(
     `WITH editions AS (
     SELECT a.artifact_id AS artifactId,a.subject,v.version,v.hash,
-      CASE WHEN a.subject LIKE 'earnings:%' THEN substr(a.subject,10,10) ELSE substr(f.report_date,1,10) END AS periodEnd,
+      CASE WHEN a.subject LIKE 'earnings:%' THEN substr(a.subject,10,10)
+        WHEN f.form IN ('8-K','6-K') THEN json_extract(t.payload,'$.periodEnd')
+        ELSE substr(f.report_date,1,10) END AS periodEnd,
       COALESCE(f.accession_number,a.subject) AS accession,
       COALESCE((SELECT MIN(julianday(c.created_at)) FROM analysis_artifact_checks c WHERE c.artifact_id=v.artifact_id
         AND c.version=v.version AND c.stage='publication' AND json_extract(c.result,'$.hash')=v.hash),
         CASE WHEN a.published_version=v.version AND a.published_hash=v.hash THEN julianday(a.published_at) END) AS published
     FROM analysis_artifacts a JOIN analysis_artifact_versions v ON v.artifact_id=a.artifact_id
     LEFT JOIN sec_filings f ON f.ticker=a.ticker AND a.subject=f.accession_number
-      AND f.form IN ('10-Q','10-K','20-F','40-F') AND f.filing_date<?
+      AND f.form IN ('10-Q','10-K','20-F','40-F','8-K','6-K') AND f.filing_date<?
+    LEFT JOIN sec_cache t ON t.cache_key='report-topic:v1:'||a.ticker||':earnings:'||a.subject
+      AND json_extract(t.payload,'$.canonicalAccession')=a.subject AND json_extract(t.payload,'$.topicKind')='earnings'
     WHERE a.kind='filing-report' AND a.ticker=? AND a.subject<>? AND v.status IN ('published','superseded')
       AND julianday(v.created_at)<julianday(?)
       AND ((a.subject LIKE 'earnings:%' AND length(a.subject)=19) OR f.accession_number IS NOT NULL)

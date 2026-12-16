@@ -22,6 +22,7 @@
   "vars": {
     // No company is listed here: the admin whitelist and feature switches (D1) are the company lists.
     "SEC_AI_ENABLED": "true",
+    "ANALYSIS_REVIEW_ENABLED": "true",
     "SEC_DATA_COLLECTION_ENABLED": "true",
     "SEC_USER_AGENT": "earning-report-analysis/1.0 max.zhangyuchen@gmail.com",
     "SEC_ANALYSIS_MODEL": "deepseek-flash",

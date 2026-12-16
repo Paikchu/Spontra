@@ -34,7 +34,7 @@ async function getRawFilingsPage(
   database: D1Database,
   rawTicker: string,
   locale: Locale | null,
-  options: { cursor?: string | null; limit?: string | null; layers?: Record<Layer, boolean>; includeReportBody?: boolean; includeNames?: boolean; archive?: ArtifactStoreEnv["SEC_FILINGS"] } = {},
+  options: { cursor?: string | null; limit?: string | null; layers?: Record<Layer, boolean>; includeReportBody?: boolean; includeNames?: boolean } = {},
 ): Promise<InterfaceResult<PublicFilingPage & { ticker: string; checkedAt?: string | null; total?: number | null }> | null> {
   const ticker = requireTicker(rawTicker);
   const layers = options.layers ?? await resolveCompanyLayers(database, ticker);
@@ -47,7 +47,7 @@ async function getRawFilingsPage(
       rawTicker,
       options.cursor ?? null,
       options.limit ?? null,
-      { showReports, includeReportBody: options.includeReportBody ?? true, archive: options.archive ? {DB:database,SEC_FILINGS:options.archive} : undefined },
+      { showReports, includeReportBody: options.includeReportBody ?? true },
     ),
     readIssuerCalendar(database, ticker, { includeNames: options.includeNames }),
   ]);
@@ -68,13 +68,11 @@ export async function getPublicFilingDigests(
   ticker: string,
   locale: Locale | null,
   resolvedLayers?: Record<Layer, boolean>,
-  archive?: ArtifactStoreEnv["SEC_FILINGS"],
 ): Promise<PublicFilingDigestPage | null> {
   try {
     const raw = await getRawFilingsPage(database, ticker, locale, {
       limit: "50",
       layers: resolvedLayers,
-      archive,
       includeReportBody: false,
       includeNames: false,
     });
@@ -137,6 +135,7 @@ async function getRawFilingDetail(
     detail.filing.reportBundle?.artifactSubject,
     detail.filing.reportBundle?.topicId,
     detail.filing.reportBundle?.canonicalAccession,
+    ...(detail.filing.reportBundle?.sharedAccessions??[]),
     detail.filing.accessionNumber,
     ...(detail.filing.reportBundle?.sources ?? []).map(s => s.accessionNumber),
   ].filter((s): s is string => typeof s === "string" && s.length > 0))];
@@ -159,7 +158,7 @@ async function getRawFilingDetail(
       return null;
     }
     return (await readEnrichedFilingArtifact(storeEnv, "filing-report", detail.ticker, primarySubject, locale))
-      ?? (primarySubject !== detail.filing.accessionNumber
+      ?? (!detail.filing.reportBundle?.sharedAccessions?.length && primarySubject !== detail.filing.accessionNumber
         ? await readEnrichedFilingArtifact(storeEnv, "filing-report", detail.ticker, detail.filing.accessionNumber, locale)
         : null);
   };
@@ -171,7 +170,7 @@ async function getRawFilingDetail(
       "filing",
       rawTicker,
       { summary: detail.filing.summary, reportBundle: detail.filing.reportBundle },
-      detail.filing.accessionNumber,
+      detail.filing.reportBundle?.canonicalAccession ?? detail.filing.accessionNumber,
     ),
     resolveArtifact(),
     listFilingArtifactEditions(storeEnv, detail.ticker, candidateSubjects, { requirePublicationProof: true }).catch(() => []),

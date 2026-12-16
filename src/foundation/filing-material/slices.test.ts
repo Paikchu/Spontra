@@ -193,7 +193,7 @@ test("compatibility export replays pinned receipt bytes on demand, rejects corru
   assert.equal(await file!.text(), expected);
   const page = await readFilingMarkdown(env, pinned, { anchor: pinned.blocks[1]!.id, maxChars: 3000 });
   assert.ok(page.text.includes("15,000"));
-  assert.deepEqual(seen, ["download.md", "pinned-receipt", "download.md", "pinned-receipt"]);
+  assert.deepEqual(seen, ["pinned-receipt", "pinned-receipt"]);
   parsed.blocks.at(-1)!.text = "modified";
   await assert.rejects(getMaterialMarkdown(env, pinned), /MARKDOWN_BLOCK_MISMATCH/);
   const old = await getMaterialMarkdown({ SEC_FILINGS: { get: async () => object("existing") } }, snapshot);
@@ -236,4 +236,35 @@ test("markup locators retain the visible page number after comments and processi
     [["i", html.indexOf("i<!--"), html.indexOf("i<!--") + 1],
      ["Z", html.indexOf("Z</p>"), html.indexOf("Z</p>") + 1],
      ["A", html.indexOf("A]]>"), html.indexOf("A]]>") + 1]]);
+});
+
+test("pre-slice archives recover their original byte order without recreating a stored Markdown file",async()=>{
+ const {indexMaterialBlocks,blockIndexKey,getMaterialMarkdown}=await import("./markdown.ts");
+ const {planMaterialMarkdown}=await import("./document.ts");
+ const html="<p>季度 · Operating margin</p><p>"+"Results. ".repeat(8000)+"</p>";
+ const {snapshot}=await fixture(html);
+ const parsed=parseMaterialHtml(filing,snapshot.documents[0]!,html);
+ const technical={...parsed.blocks[0]!,id:"header",kind:"code" as const,text:"Original header"};
+ const blocks=[technical,...parsed.blocks];
+ const kept=blocks.map((block,n)=>({block,section:n===0?"First":"Business"}));
+ const legacy=planMaterialMarkdown(filing,snapshot.documents,parsed.tables,kept,[],[],true);
+ const expected=legacy.pieces.map(x=>x.text).join("");
+ const index=await indexMaterialBlocks("filing.md",filing,snapshot.documents,parsed.tables,blocks,kept,snapshot.coverage,new Map([["d1","receipt"]]));
+ const pinned={...snapshot,...index,toc:legacy.toc,markdown:{key:"filing.md",bytes:legacy.bytes,chars:legacy.chars}};
+ for(const block of pinned.blocks)block.range={...legacy.ranges.get(block.id)!,sha256:block.range!.sha256};
+ const key="sec-materials/v1/"+filing.ticker+"/"+filing.accession+"/extracted/v1/doc";
+ const record={version:pinned.ref.version,receipts:{d1:key},blocks:{header:technical.text}};
+ const env={SEC_FILINGS:{get:async (path:string)=>{
+   if(path===blockIndexKey(pinned))return new Response(new Response(JSON.stringify(record)).body!.pipeThrough(new CompressionStream("gzip")));
+   if(path===key)return new Response(JSON.stringify(parsed));
+   assert.equal(path,"filing.md");return null;
+ },put:()=>assert.fail("an export must not persist a second copy")}} as unknown as AnalysisEnv;
+ assert.equal(await (await getMaterialMarkdown(env,pinned))!.text(),expected);
+ const offset=pinned.blocks[1]!.range!.offset;
+ const bytes=new Uint8Array(await (await getMaterialMarkdown(env,pinned,{offset,length:11}))!.arrayBuffer());
+ assert.deepEqual(bytes,encode(expected).slice(offset,offset+11));
+ record.blocks.header="wrong text";
+ await assert.rejects(getMaterialMarkdown(env,pinned),/MARKDOWN_BLOCK_MISMATCH/);
+ record.receipts.d1="other-company";
+ await assert.rejects(getMaterialMarkdown(env,pinned),/MATERIAL_RECEIPT_SCOPE/);
 });

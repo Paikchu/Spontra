@@ -211,12 +211,11 @@ export class D1SecRepository {
   private async hydratePublicFilings(ticker: string, pageRows: readonly PublicFilingRow[], { includeReportBody = true } = {}): Promise<SecFilingWithSummary[]> {
     if (!pageRows.length) return [];
     const accessions = [...new Set(pageRows.map(row => row.accessionNumber))];
-    const accPlaceholders = accessions.map(() => "?").join(", ");
     const summaryRows = await this.database.prepare(`
       SELECT accession_number AS accessionNumber, payload
       FROM sec_filing_summaries
-      WHERE ticker = ? AND accession_number IN (${accPlaceholders})
-    `).bind(ticker, ...accessions).all<{ accessionNumber: string; payload: string }>();
+      WHERE ticker = ? AND accession_number IN (SELECT value FROM json_each(?))
+    `).bind(ticker, JSON.stringify(accessions)).all<{ accessionNumber: string; payload: string }>();
     const summaries = new Map<string, SecFilingSummary>();
     for (const row of summaryRows.results) {
       try {

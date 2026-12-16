@@ -78,7 +78,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
   const [listOpen, setListOpen] = useState<boolean | null>(null);
   const [more, setMore] = useState(false);
   const [details, setDetails] = useState(false);
-  const [tab, setTab] = useState<InspectionTab>("markdown");
+  const [tab, setTab] = useState<InspectionTab>("agent");
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
 
@@ -167,7 +167,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
     setSnapshot(null);
     setError("");
     setActionNote("");
-    setTab("markdown");
+    setTab("agent");
     setDetails(false);
   }
 
@@ -234,7 +234,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
         `library/companies/${encodeURIComponent(upper)}/sync`,
         { method: "POST" },
       );
-      setActionNote(`已触发 ${upper} 财报 L1 拉取与提取（${res.requested.length} 份）。`);
+      setActionNote(`已触发 ${upper} 财报原文采集（${res.requested.length} 份）。`);
       setSelection(res.requested[0]?.accession ?? "");
       void fetchMaterials();
     } catch (e) {
@@ -331,13 +331,13 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
         </div>
         {isStalled && (
           <p className="fm2-meta" style={{ margin: 0, color: "var(--danger)" }} role="alert">
-            后台任务已超过 3 分钟无心跳更新（可能触发 Worker 内存或子请求上限中断），请点击下方「重新整理 L1 材料」继续完成剩余步骤。
+            后台任务已超过 3 分钟无心跳更新（可能触发 Worker 内存或子请求上限中断），请点击下方「重新提取原文」继续完成剩余步骤。
           </p>
         )}
         {material.status === "preparing" && material.progress && (
           <div className="fm2-meta" role="status">{material.progress}</div>
         )}
-        <ul className="fm2-todo-list" aria-label="L1 提取文件进度清单">
+        <ul className="fm2-todo-list" aria-label="原文提取进度">
           {files.length > 0 ? files.map((file, idx) => (
             <li key={`${file.container ?? ""}:${file.filename}:${idx}`} className="fm2-todo-item">
               <span className={`fm2-todo-check ${file.status}`} aria-label={file.status}>
@@ -367,11 +367,11 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
           <ul className="fm2-todo-issues">{material.issues.map((issue, idx) => <li key={idx}>{issue}</li>)}</ul>
         )}
         <div className="fm2-actions">
-          <button type="button" className="fm2-btn" disabled={actionBusy} onClick={() => void triggerPrepare(false)}>重新整理 L1 材料</button>
+          <button type="button" className="fm2-btn" disabled={actionBusy} onClick={() => void triggerPrepare(false)}>重新提取原文</button>
           {material.status === "blocked" && (
             <button type="button" className="fm2-btn" disabled={actionBusy} onClick={() => void triggerPrepare(true)}>重试失败文件</button>
           )}
-          <button type="button" className="fm2-btn" disabled={actionBusy} onClick={() => void triggerPilotPrepare()}>分批整理 L1</button>
+          <button type="button" className="fm2-btn" disabled={actionBusy} onClick={() => void triggerPilotPrepare()}>分批提取原文</button>
         </div>
       </div>
     );
@@ -431,7 +431,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
                 <strong>{filing.companyName} · {filing.form}</strong>
                 <span>提交日 {filing.filedAt}　报告期 {filing.reportDate || "—"}</span><code>{filing.accession}</code>
                 {stats.map(([label, value, target]) => <button key={label} onClick={() => { setTab(target); setDetails(false); }}>{label}<strong>{value}</strong></button>)}
-                {index && <small>filing.md · UTF-8 · {index.markdown.bytes.toLocaleString()} 字节</small>}
+                {index && <small>按需导出 · UTF-8 · {index.markdown.bytes.toLocaleString()} 字节</small>}
               </PopoverContent>
             </Popover>
           </>}
@@ -441,7 +441,7 @@ export function FilingMaterials({ onAuthenticated, onUnauthorized, title, ticker
             <PopoverContent align="end" className="l1-popover l1-menu">
               <div className="l1-phone">{sec}{refreshButton}</div>
               <button disabled={actionBusy} onClick={() => { setMore(false); void syncCompany(ticker); }}><CloudDownload size={15}/>拉取材料</button>
-              {currentMaterial?.status === "ready" && <button disabled={actionBusy} onClick={() => { setMore(false); void triggerPrepare(false); }}><RotateCw size={15}/>重新整理 L1</button>}
+              {currentMaterial?.status === "ready" && <button disabled={actionBusy} onClick={() => { setMore(false); void triggerPrepare(false); }}><RotateCw size={15}/>重新提取原文</button>}
             </PopoverContent>
           </Popover>
         </AdminPageHeader>

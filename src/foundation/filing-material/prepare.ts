@@ -13,7 +13,7 @@ const LAYOUT_VERSION = MATERIAL_LAYOUT_VERSION;
 const EXTRACTOR_VERSION = MATERIAL_PARSER_VERSION;
 const MAX_CSV_PUTS_PER_STEP = 200;
 const CSV_PUT_CONCURRENCY = 16;
-export const ASSEMBLE_STEP_FILENAME = "L1 原文切片、表格与索引";
+export const ASSEMBLE_STEP_FILENAME = "SEC 原文切片、表格与索引";
 
 export type PrepareMaterialOptions = { fetcher?: typeof fetch; causeId?: string; maxDocuments?: number; recoveryRequestId?: string; recoverySources?: Record<string, string>; accessionOnly?: boolean };
 
@@ -184,7 +184,7 @@ async function extractOnce(env: AnalysisEnv, filing: MaterialFiling, source: Mat
   return { key: receipt.key, document };
 }
 
-/** Zero-LLM deterministic L1 layout: primary document first, business exhibits next, code/technical originals last. */
+/** Zero-LLM deterministic source layout: primary document first, business exhibits next, code/technical originals last. */
 function organizeDeterministic(
   filing: MaterialFiling,
   sources: MaterialSource[],
@@ -429,7 +429,7 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
     }
     // Release submission buffer before assembly to keep peak Worker memory low.
     cachedSubmissionBytes = null;
-    await progress("所有文件已提取，正在校验与组装 L1 产物...", "extracting");
+    await progress("所有文件已提取，正在校验原文切片和数据表…", "extracting");
     const blocks = parsed.flatMap(document => document.blocks), tables = parsed.flatMap(document => document.tables), facts = parsed.flatMap(document => document.facts);
     const docCoverages = parsed.map(document => document.coverage);
     const reconciliationsList = parsed.flatMap(document => document.coverage.reconciliation ? [document.coverage.reconciliation] : []);

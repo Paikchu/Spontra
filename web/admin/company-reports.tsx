@@ -105,7 +105,7 @@ export function CompanyReports({
       <Table className="min-w-[42rem] [&_td:last-child]:text-right [&_th:last-child]:text-right"><TableHeader><TableRow><TableHead scope="col">文件</TableHead><TableHead scope="col">报告期</TableHead><TableHead scope="col">提交日</TableHead><TableHead scope="col">状态</TableHead><TableHead scope="col">生成日期</TableHead><TableHead scope="col">操作</TableHead></TableRow></TableHeader>
         <TableBody>{reports.map(r => <Fragment key={r.accessionNumber}><TableRow>
           <TableHead scope="row"><span className="ra-mono" title={r.accessionNumber}>{r.form}</span></TableHead>
-          <TableCell>{r.reportDate || '—'}</TableCell>
+          <TableCell>{r.reportDate || '—'}{r.sharedReport && <small className="block text-muted-foreground">同季共用研读</small>}</TableCell>
           <TableCell>{r.filingDate}</TableCell>
           <TableCell aria-live="polite" title={r.errorCode ?? undefined}><span className="bm-layer-status" data-state={r.status}>{r.status === 'pending' && r.automaticAnalysisPaused ? '已发现 · 未排队：自动分析暂停'
             : r.status === 'pending' && !r.indexed ? '已发现 · 尚未索引'

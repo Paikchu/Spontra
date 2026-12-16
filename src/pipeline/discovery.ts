@@ -92,6 +92,7 @@ export async function runSecDiscovery(env: AnalysisEnv, now = new Date(), fetche
         const root = secArchiveRoot(Number(cik), filing.accession);
         await requestFilingMaterial(env, { ticker, accession: filing.accession, cik,
           form: filing.form, filedAt: filing.filingDate, reportDate: filing.reportDate,
+          items: filing.items, ...(filing.acceptedAt ? {acceptedAt:filing.acceptedAt} : {}),
           companyName: typeof submissions?.name === "string" ? submissions.name : ticker,
           primaryDocument: filing.primaryDocument, documentUrl: secArchiveDocumentUrl(root, filing.primaryDocument),
           indexUrl: secArchiveDocumentUrl(root, `${filing.accession}-index.htm`) });
@@ -108,6 +109,13 @@ export async function runSecDiscovery(env: AnalysisEnv, now = new Date(), fetche
             // The report's own window of filings (its discovery reads the newest 40 business filings) and, apart from
             // them, the prospectus supplements, so a run of supplements never pushes a report out of the list.
             current: [...filings.filter(f => reportedForm(f.form)).slice(0, 40), ...filings.filter(f => isProspectusSupplement(f.form)).slice(0, 40)].map(f => ({ accession: f.accession, form: f.form, items: f.items, filingDate: f.filingDate, reportDate: f.reportDate, document: f.primaryDocument, acceptedAt: f.acceptedAt })) } satisfies DiscoveryState), at),
+        // Record every fresh accession independently, even when discovery
+        // batches more documents than the normal latest-filings window.
+        ...fresh.filter(f=>reportedForm(f.form)).map(f=>db.prepare(
+          "INSERT OR IGNORE INTO filing_analyses(ticker,accession_number,form,filed_at,profile,status,updated_at) " +
+          "SELECT ?,?,?,?,?, 'registered',? WHERE NOT EXISTS (SELECT 1 FROM sec_filing_summaries WHERE ticker=? AND accession_number=?) " +
+          "AND NOT EXISTS (SELECT 1 FROM sec_cache c,json_each(c.payload) a WHERE c.cache_key=? AND a.value=?)")
+          .bind(ticker,f.accession,f.form,f.filingDate,/^(?:8-K|6-K)/.test(f.form)?"current":"periodic",at,ticker,f.accession,"filing-cutover:v1:"+ticker,f.accession)),
         // Oldest first, so subscribers that read the newest state see the filings in the order they were made.
         ...fresh.reverse().map(f => outboxStatement(db, { type: "filing.discovered", ticker, cik, detail: { form: f.form, items: f.items, accession: f.accession } }, at)),
         ...(bootstrap && announcing ? [outboxStatement(db, { type: "company.added", ticker, cik }, at), outboxStatement(db, { type: "collection.requested", ticker, cik }, at)] : []),

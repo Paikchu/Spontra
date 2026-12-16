@@ -1,3 +1,5 @@
+import { withSourceReadings } from "../../foundation/filing-material/original.ts";
+import { buildSourceSlices } from "../../foundation/filing-material/slices.ts";
 import { getMaterialMarkdown } from "../../foundation/filing-material/markdown.ts";
 import { preparePilotMaterial } from "./material-pilot.ts";
 import type { MaterialState } from "../../foundation/filing-material/contract.ts";
@@ -169,6 +171,11 @@ export async function handleLibraryAdminRequest(request: Request, env: AnalysisE
         });
       }
       if (state.status !== "ready") return json(state, 409);
+      if (parts.length===4 && parts[3]==="slices") {
+        if (url.searchParams.get("version") !== state.ref.version) return json({error:"材料版本已更新，请刷新。"},409);
+        const snapshot = await withSourceReadings(env,await readMaterialSnapshot(env,state.ref));
+        return json({ref:state.ref, slices:buildSourceSlices(snapshot)});
+      }
       const markdown = parts.length === 4 && parts[3] === "markdown";
       const view = url.searchParams.get("view");
       if (markdown && view === "file") {

@@ -13,7 +13,7 @@ import { SecModelOutputError } from "../../ai/model-stream.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../operations.ts";
 import { outboxStatement } from "../outbox.ts";
 import { D1SecRepository } from "../../agents/company/earnings/sec/d1.ts";
-import { getPublicFiling, getPublicFilingPage } from "../../agents/company/earnings/sec/public-api.ts";
+import { getPublicFilingPage } from "../../agents/company/earnings/sec/public-api.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import { checkArtifactTranslation, extractArtifactTranslation } from "../../foundation/publishing/artifact-runtime/localization.ts";
 import { ArtifactTranslationDeferred, artifactSourceSettled, artifactTranslationProgress, publishArtifactTranslation, readArtifactSources, type ArtifactSource, type TranslationReview } from "./artifacts.ts";
@@ -69,11 +69,15 @@ export async function readSources(db: D1Database, ticker: string, artifacts?: Ar
   // The current valuation report, scoped by its version so an older version keeps the words it was translated with.
   const valuation = await quiet(() => readValuationResponse(db, ticker));
   if (valuation?.report) sources.push({ resource: "valuation", scope: valuation.report.versionId, strings: collectProse("valuation", valuation.report) });
-  // Each published report the reader can open, newest first.
-  for (const filing of (page as PublicFilingPage | null)?.filings ?? []) {
-    if (!filing.summary?.report && !filing.summary?.highlights?.length && !filing.reportBundle) continue;
-    const detail = await quiet(() => getPublicFiling(repository, ticker, filing.accessionNumber));
-    if (detail) sources.push({ resource: "filing", scope: filing.accessionNumber, strings: collectProse("filing", { summary: detail.filing.summary, reportBundle: detail.filing.reportBundle }) });
+  // One translation scope per published body. Shared historical links read
+  // the owner's translations and never enqueue duplicate model work.
+  const seenReports=new Set<string>();
+  for(const filing of (page as PublicFilingPage | null)?.filings ?? []) {
+    if(!filing.summary?.report && !filing.summary?.highlights?.length && !filing.reportBundle?.reportText)continue;
+    const owner=filing.reportBundle?.canonicalAccession??filing.accessionNumber;
+    if(seenReports.has(owner))continue;
+    seenReports.add(owner);
+    sources.push({resource:"filing",scope:owner,strings:collectProse("filing",{summary:filing.summary,reportBundle:filing.reportBundle})});
   }
   return sources;
 }

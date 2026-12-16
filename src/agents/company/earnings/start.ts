@@ -1,5 +1,5 @@
 import { earningsReleasePeriod, latestEarningsHandoff } from "./earnings-handoff.ts";
-import { buildEventTopicBundle, buildQuarterBundle, QUARTER_ALIAS_PREFIX, readReportTopics, sameQuarterEnd, type QuarterBundleSpec, type TopicSourceInput } from "./quarter-bundle.ts";
+import { buildEventTopicBundle, buildQuarterBundle, filingTopicId, isFilingTopic, QUARTER_ALIAS_PREFIX, readReportTopics, sameQuarterEnd, type QuarterBundleSpec, type TopicSourceInput } from "./quarter-bundle.ts";
 import { readyTranscripts } from "./transcripts/library.ts";
 import { extractMaterialExcerpt, routeIncomingSource } from "./topic-router.ts";
 import type { FilingReportBundleMeta, ReportTopicKind } from "./filings-contract.ts";
@@ -68,7 +68,9 @@ export function filingOpening(
         })),
       },
     } : {}),
-    ...(flow ? { releasePeriod: flow.releasePeriod } : {}),
+    ...(flow ? { releasePeriod: flow.releasePeriod,
+      ...(flow.handoff ? {questionsFromEarlierRelease:{accession:flow.handoff.accession,period:flow.handoff.period,questions:flow.handoff.questions}} : {}),
+    } : {}),
     incomingSourceIds: quarterBundle?.incomingSourceIds,
     ...(expectations ? { expectations: {
       path: "/workspace/in/expectations.json", asOf: expectations.asOf,
@@ -142,9 +144,13 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
     await operations.publishFeed(found.feed);
     filings = found.filings;
   }
-  // The company's latest report and current reports that have none yet.
+  // One frozen baseline per issuer. On a later deployment this never advances,
+  // so an older 8-K does not get analyzed merely because a new 10-K arrived.
+  const frozen = manual ? undefined : (await repository.getCache<string[]>("filing-cutover:v1:" + ticker))?.payload;
+  const historical = new Set(frozen ?? []);
   const analysed = new Set((await db.prepare("SELECT accession_number a FROM sec_filing_summaries WHERE ticker = ?").bind(ticker).all<{ a: string }>()).results.map(r => r.a));
-  const wanted = manual ? filings : selectLatestWorkflowFilings(filings).filter(f => !analysed.has(f.accessionNumber));
+  const candidates = frozen ? filings : selectLatestWorkflowFilings(filings);
+  const wanted = manual ? filings : candidates.filter(f => !analysed.has(f.accessionNumber) && !historical.has(f.accessionNumber));
   await registerFilings(db, wanted.flatMap(f => {
     const profile = profileFor(f.form);
     return profile ? [{ ticker, accession: f.accessionNumber, form: f.form, filedAt: f.filingDate, profile: profile.id }] : [];
@@ -154,7 +160,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
   const result = { started: [] as string[], waiting: [] as string[] };
   const sessions = deps.sessions ?? filingSessions(env);
   // Serialize evolution runs that target the same living topic across both filing_analyses and sec_analysis_jobs.
-  const activeTopics = await activeTopicIdsForTicker(db, ticker, repository);
+  const activeTopics = await activeTopicIdsForTicker(db, ticker, repository, manual ? runId : undefined);
   const start = async (row: FilingRow, profile: FilingProfile, filing: SecFiling, material: MaterialSnapshot, request: StartOptions) => {
     const sessionId = request.requestedBy === "manual" && request.runId ? request.runId : `${runId}-${row.accession}`;
     const jobVersion = jobAnalysisVersionFor(row.form);
@@ -162,7 +168,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
     const [publicResearch, expectations, initialBundle] = await Promise.all([
       freezeCompanyResearch(env, ticker, disclosureCutoff(filing)),
       freezeFilingExpectations(env, filing, material),
-      buildQuarterBundle(env, ticker, filing, material).catch(() => null),
+      buildQuarterBundle(env, ticker, filing, material),
     ]);
     let quarterBundle = initialBundle;
     if (!quarterBundle && request.mode !== "resume") {
@@ -186,25 +192,36 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
         await db.prepare("DELETE FROM sec_cache WHERE cache_key = ?").bind(requestKey(row.accession)).run();
         return;
       }
-      if (decision) {
+      if (decision?.action === "attach_earnings") {
+        // A classifier may identify a period, never a different report to overwrite.
+        // Do not infer a fiscal period from the cover date of an undated release.
+        if (decision.periodEnd!==filing.filingDate && /^(?:6-K|8-K)(?:\/A)?$/i.test(filing.form) &&
+            (!filing.items?.trim() || /(?:^|[^\d.])2\.02(?:$|[^\d.])/.test(filing.items))) {
+          quarterBundle = await buildQuarterBundle(env,ticker,filing,material,decision.periodEnd);
+        }
+      } else if (decision) {
         const secSource: TopicSourceInput = {
           sourceId: filing.accessionNumber,
           form: filing.form,
           filingDate: filing.filingDate,
-          disclosureKind: decision.action === "attach_earnings" ? "earnings-release" : "non-earnings-event",
+          disclosureKind: "non-earnings-event",
           edgarUrl: filing.indexUrl,
           material: material.ref,
         };
         quarterBundle = await buildEventTopicBundle(env, {
           ticker,
           topicId: decision.topicId,
-          topicKind: decision.action === "attach_earnings" ? "earnings" : "event",
-          periodEnd: decision.action === "attach_earnings" ? decision.periodEnd : filing.filingDate.slice(0, 10),
-          ...(decision.action === "attach_earnings" ? { fiscalPeriod: decision.fiscalPeriod } : {}),
+          topicKind: "event",
+          periodEnd: filing.filingDate.slice(0, 10),
           ...(decision.action === "create_event" ? { title: decision.title } : {}),
           incomingSources: [secSource],
-        }).catch(() => null);
+        });
       }
+    }
+    if (activeTopics.has(filingTopicId(row.accession))) {
+      // A second delivery cannot demote the active analysis to waiting.
+      result.waiting.push(row.accession);
+      return;
     }
     if (quarterBundle && activeTopics.has(quarterBundle.meta.topicId)) {
       await updateFiling(db, ticker, row.accession, { status: "waiting", reason: `waiting for active topic revision: ${quarterBundle.meta.topicId}`, runId }, at);
@@ -220,7 +237,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
       : quarterBundle?.priorArtifactSubject && request.mode !== "rewrite"
         ? { mode: "evolve" }
         : { mode: published ? "revise" : "rewrite" };
-    const copyFlow = mode.mode === "resume" ? undefined : { releasePeriod: earningsReleasePeriod(filing, material), handoff: await latestEarningsHandoff(env, filing) };
+    const copyFlow = mode.mode === "resume" ? undefined : { releasePeriod: profile.id==="current" && quarterBundle?.meta.topicKind==="earnings" ? quarterBundle.meta.periodEnd : earningsReleasePeriod(filing, material), handoff: await latestEarningsHandoff(env, filing) };
     const spec: FilingSpec = {
       analysisReview: env.ANALYSIS_REVIEW_ENABLED === "true",
       copyFlow,
@@ -244,7 +261,10 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
       ...(request.operatorContext ? { operatorContext: request.operatorContext } : {}),
       ...mode,
     };
-    await updateFiling(db, ticker, row.accession, { status: "running", reason: null, runId: sessionId }, at);
+    const claim=await db.prepare("UPDATE filing_analyses SET status='running',reason=NULL,run_id=?,updated_at=? "+
+      "WHERE ticker=? AND accession_number=? AND (status IN ('registered','waiting') OR (?=1 AND status<>'running')) RETURNING accession_number")
+      .bind(sessionId,at,ticker,row.accession,request.requestedBy==="manual"?1:0).first();
+    if(!claim) return;
     await new D1SecRepository(db).upsertAnalysisJob({ jobId, ticker, accessionNumber: row.accession, analysisVersion: jobVersion, status: "running", currentStage: "analysis", attempt: 1, requestedBy: request.requestedBy, workflowInstanceId: sessionId, updatedAt: at });
     await sessions!.start(sessionId, "filing", spec, filingOpening(filing, material, mode.mode ?? "rewrite", expectations, copyFlow, quarterBundle, request.operatorContext), `${sessionId}:report`);
     await db.prepare("DELETE FROM sec_cache WHERE cache_key = ?").bind(requestKey(row.accession)).run();
@@ -257,6 +277,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
       continue;
     }
     const pending = (await repository.getCache<{ filing: SecFiling; options: StartOptions }>(requestKey(row.accession)))?.payload;
+    if (!manual && !pending && (historical.has(row.accession) || analysed.has(row.accession))) continue;
     const material = await getFilingMaterial(env, ticker, row.accession, options.accessionOnly);
     let filing = byAccession.get(row.accession) ?? pending?.filing;
     if (!filing && material) {
@@ -314,7 +335,7 @@ export function buildResumeFollowUpPrompt(input: {
     );
   }
   sections.push(
-    "After applying any updates to `/workspace/out/calc.js`, blocks, charts, or `meta.json`, run `codemode:spontra.verify()` and `codemode:spontra.preview()` until clean, inspect rendered screenshots, and submit concisely.",
+    "After applying any updates to `/workspace/out/metrics.json`, blocks, charts, or `meta.json`, run `codemode:spontra.verify()` and `codemode:spontra.preview()` until clean, inspect rendered screenshots, and submit concisely.",
   );
   return sections.join("\n\n");
 }
@@ -420,6 +441,7 @@ async function activeTopicIdsForTicker(
   db: D1Database,
   ticker: string,
   repository: D1SecRepository = new D1SecRepository(db),
+  ownQueuedRun?: string,
 ): Promise<Set<string>> {
   const activeTopics = new Set<string>();
   const runningCut = new Date(Date.now() - 4 * 60 * 60_000).toISOString();
@@ -433,9 +455,10 @@ async function activeTopicIdsForTicker(
   ]);
   const activeAccessions = new Set<string>([
     ...runningAnalyses.results.map(r => r.accession_number),
-    ...runningJobs.results.map(r => r.accession_number),
+    ...runningJobs.results.filter(r=>!ownQueuedRun || r.workflow_instance_id!==ownQueuedRun).map(r => r.accession_number),
   ]);
   for (const acc of activeAccessions) {
+    activeTopics.add(filingTopicId(acc));
     const hit = topicsByKey.get(acc);
     if (hit) activeTopics.add(hit.topicId);
     const aliasRow = await repository.getCache<{ topicId?: string }>(`${QUARTER_ALIAS_PREFIX}${ticker}:${acc}`).catch(() => null);
@@ -443,6 +466,7 @@ async function activeTopicIdsForTicker(
   }
   const safeTicker = ticker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   for (const job of runningJobs.results) {
+    if (ownQueuedRun && job.workflow_instance_id===ownQueuedRun) continue;
     const wf = job.workflow_instance_id ?? "";
     for (const topic of topicsByKey.values()) {
       const safeTopic = topic.topicId.replace(/[^A-Za-z0-9._-]/g, "-");
@@ -637,8 +661,7 @@ export async function startTopicEvolution(
 }
 
 /**
- * Automatically attaches newly arrived ready earnings call transcripts to their matching published
- * Living Topic (`earnings:<periodEnd>`) and starts incremental evolution when not already incorporated.
+ * Attach a transcript to the specific earnings release it was collected for. Frozen editions stay unchanged.
  */
 export async function startPendingTranscriptEvolutions(
   env: AnalysisEnv,
@@ -665,7 +688,7 @@ export async function startPendingTranscriptEvolutions(
   const topics = await readReportTopics(db, ticker).catch(() => new Map<string, FilingReportBundleMeta>());
   const earningsTopics = [...new Map(
     [...topics.values()]
-      .filter((t): t is FilingReportBundleMeta => t.topicKind === "earnings" && t.status !== "closed")
+      .filter((t): t is FilingReportBundleMeta => t.topicKind === "earnings" && isFilingTopic(t.topicId) && t.status !== "closed")
       .map(t => [t.topicId, t] as const),
   ).values()];
 
@@ -678,7 +701,7 @@ export async function startPendingTranscriptEvolutions(
   const skipped: Array<{ transcriptId: string; reason: string }> = [];
 
   for (const call of matchingCalls) {
-    const topic = earningsTopics.find(t => sameQuarterEnd(t.periodEnd, call.periodEnd));
+    const topic = earningsTopics.find(t => t.canonicalAccession===call.accession && sameQuarterEnd(t.periodEnd, call.periodEnd));
     if (!topic) {
       skipped.push({ transcriptId: call.id, reason: "no_published_earnings_topic" });
       continue;

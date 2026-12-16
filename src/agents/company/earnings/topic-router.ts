@@ -5,6 +5,7 @@ import type { MaterialSnapshot } from "../../../foundation/filing-material/contr
 import { withSourceReadings } from "../../../foundation/filing-material/original.ts";
 import type { ReportTopicKind } from "./filings-contract.ts";
 import {
+  filingTopicId,
   QUARTER_ALIAS_PREFIX,
   readReportTopics,
   sameQuarterEnd,
@@ -241,11 +242,11 @@ export async function routeIncomingSource(
   const reportDate = (input.reportDate ?? "").slice(0, 10);
   const knownPeriod = (input.knownEarningsPeriodEnd ?? "").slice(0, 10);
 
-  // Fast path 1: structured statutory periodic reports always route to earnings:<periodEnd> with zero LLM cost.
+  // Fast path 1: structured statutory periodic reports keep their own filing identity with zero LLM cost.
   if (PERIODIC_FORM.test(input.form) && ISO_DATE.test(reportDate)) {
     return {
       action: "attach_earnings",
-      topicId: `earnings:${reportDate}`,
+      topicId: filingTopicId(input.sourceId),
       periodEnd: reportDate,
       fiscalPeriod: null,
       reason: `Periodic filing (${input.form}) covering ${reportDate}.`,
@@ -257,7 +258,7 @@ export async function routeIncomingSource(
   if (ISO_DATE.test(knownPeriod)) {
     return {
       action: "attach_earnings",
-      topicId: `earnings:${knownPeriod}`,
+      topicId: /^\d{10}-\d{2}-\d{6}$/.test(input.sourceId) ? filingTopicId(input.sourceId) : "earnings:" + knownPeriod,
       periodEnd: knownPeriod,
       fiscalPeriod: null,
       reason: `Structured earnings disclosure covering ${knownPeriod}.`,

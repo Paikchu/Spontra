@@ -19,23 +19,27 @@ export type EarningsHandoff = {
   questions: EarningsQuestion[];
 };
 
-const SIX_K_EARNINGS_SIGNAL = /results of operations|financial results|earnings release|three months ended|quarter ended|half[-\s]year results|selected financial/i;
+const SIX_K_EARNINGS_SIGNAL =
+  /results of operations|financial results|earnings release|three months ended|quarter ended|half[-\s]year results|selected financial/i;
 
 function isEarningsReleaseCandidate(filing: SecFiling, material: MaterialSnapshot): boolean {
   if (/^8-K(?:\/A)?$/.test(filing.form)) {
-    const items = filing.items.trim();
+    const items = (filing.items || material.filing.items || "").trim();
     return items
       ? /(?:^|[^\d.])2\.02(?:$|[^\d.])/.test(items)
       : material.blocks.some(
           (b) =>
-            b.filename === material.filing.primaryDocument && /^\s*item\s+2\.02\b/i.test(b.title + " " + (b.readingText ?? b.text ?? "")),
+            b.filename === material.filing.primaryDocument &&
+            /^\s*item\s+2\.02\b/i.test(b.title + " " + (b.readingText ?? b.text ?? "")),
         );
   }
   if (/^6-K(?:\/A)?$/.test(filing.form)) {
     return material.blocks.some((b) => {
       const docType = material.documents.find((d) => d.id === b.documentId)?.type ?? "";
-      return (/^EX-99/i.test(docType) || b.filename === material.filing.primaryDocument)
-        && SIX_K_EARNINGS_SIGNAL.test(b.title + " " + (b.readingText ?? b.text ?? ""));
+      return (
+        (/^EX-99/i.test(docType) || b.filename === material.filing.primaryDocument) &&
+        SIX_K_EARNINGS_SIGNAL.test(b.title + " " + (b.readingText ?? b.text ?? ""))
+      );
     });
   }
   return false;
@@ -45,9 +49,13 @@ export function earningsReleasePeriod(filing: SecFiling, material: MaterialSnaps
   return isEarningsReleaseCandidate(filing, material) ? (earningsPeriod(material) ?? null) : null;
 }
 
-export async function resolveEarningsReleasePeriod(env: AnalysisEnv, filing: SecFiling, material: MaterialSnapshot): Promise<string | null> {
+export async function resolveEarningsReleasePeriod(
+  env: AnalysisEnv,
+  filing: SecFiling,
+  material: MaterialSnapshot,
+): Promise<string | null> {
   if (/^8-K(?:\/A)?$/.test(filing.form)) {
-    const items = filing.items.trim();
+    const items = (filing.items || material.filing.items || "").trim();
     if (items && !/(?:^|[^\d.])2\.02(?:$|[^\d.])/.test(items)) return null;
   } else if (!/^6-K(?:\/A)?$/.test(filing.form)) {
     return null;
@@ -64,23 +72,49 @@ export async function resolveEarningsReleasePeriod(env: AnalysisEnv, filing: Sec
 
 const prefix = (cik: string, period: string) => `filing-earnings-questions:v1:${Number(cik)}:${period}:`;
 
-export async function latestEarningsHandoff(
-  env: AnalysisEnv,
-  filing: SecFiling,
-  shadowSource?: string,
-): Promise<EarningsHandoff | null> {
+/** Commit these questions in the same batch as a real, approved release.
+ * An unpublished draft can never become a later filing's source. */
+export function releaseQuestions(db: D1Database, filing: SecFiling, data: EarningsHandoff, publishedAt: string) {
+  if (
+    !/^(?:8-K|6-K)(?:\/A)?$/.test(filing.form) ||
+    !Number(filing.cik) ||
+    !data.questions.length ||
+    data.material.ticker !== filing.ticker ||
+    data.material.accession !== filing.accessionNumber ||
+    data.accession !== filing.accessionNumber ||
+    !data.version
+  )
+    return [];
+  return [
+    db
+      .prepare(
+        "INSERT INTO sec_cache (cache_key,payload,fetched_at) VALUES(?,?,?) ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload, fetched_at=excluded.fetched_at",
+      )
+      .bind(
+        prefix(filing.cik, data.period) + data.accession,
+        JSON.stringify({
+          ...data,
+          ticker: filing.ticker,
+          filedAt: filing.filingDate,
+          acceptedAt: filing.acceptedAt ?? null,
+        }),
+        publishedAt,
+      ),
+  ];
+}
+
+export async function latestEarningsHandoff(env: AnalysisEnv, filing: SecFiling): Promise<EarningsHandoff | null> {
   if (!/^(?:10-[QK]|20-F|40-F)(?:\/A)?$/.test(filing.form) || !filing.reportDate) return null;
   const key = prefix(filing.cik, filing.reportDate);
   const row = await env
     .DB!.prepare(
       `SELECT c.payload FROM sec_cache c
-    LEFT JOIN analysis_artifacts a ON a.artifact_id='filing-report:'||?||':'||json_extract(c.payload,'$.accession')
+    JOIN analysis_artifacts a ON a.artifact_id='filing-report:'||?||':'||json_extract(c.payload,'$.accession')
     AND a.published_version=json_extract(c.payload,'$.version') AND a.published_hash=json_extract(c.payload,'$.hash')
     WHERE c.cache_key>=? AND c.cache_key<? AND json_extract(c.payload,'$.ticker')=?
-    AND (? IS NULL OR json_extract(c.payload,'$.runId')=?) AND (a.artifact_id IS NOT NULL OR
-      (json_extract(c.payload,'$.reviewed')=1 AND (json_extract(c.payload,'$.shadow')=0 OR json_extract(c.payload,'$.runId')=?)))
-    AND (json_extract(c.payload,'$.filedAt')<? OR
-    (json_extract(c.payload,'$.filedAt')=? AND json_extract(c.payload,'$.acceptedAt') < ?))
+      AND julianday(a.published_at)<julianday(?)
+      AND (json_extract(c.payload,'$.filedAt')<? OR
+        (json_extract(c.payload,'$.filedAt')=? AND julianday(json_extract(c.payload,'$.acceptedAt')) < julianday(?)))
     ORDER BY json_extract(c.payload,'$.filedAt') DESC,json_extract(c.payload,'$.acceptedAt') DESC,c.fetched_at DESC,c.cache_key DESC LIMIT 1`,
     )
     .bind(
@@ -88,9 +122,7 @@ export async function latestEarningsHandoff(
       key,
       key + "\uffff",
       filing.ticker,
-      shadowSource ?? null,
-      shadowSource ?? null,
-      shadowSource ?? null,
+      filing.acceptedAt || filing.filingDate,
       filing.filingDate,
       filing.filingDate,
       filing.acceptedAt ?? "",
@@ -98,5 +130,10 @@ export async function latestEarningsHandoff(
     .first<{ payload: string }>();
   if (!row) return null;
   const { accession, material, version, hash, period, questions } = JSON.parse(row.payload) as EarningsHandoff;
-  return questions.length ? { accession, material, version, hash, period, questions } : null;
+  return period === filing.reportDate &&
+    material?.ticker === filing.ticker &&
+    material.accession === accession &&
+    questions?.length
+    ? { accession, material, version, hash, period, questions }
+    : null;
 }

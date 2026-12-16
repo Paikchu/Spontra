@@ -177,7 +177,7 @@ async function preprocessingRecords(snapshot: MaterialSnapshot) {
     material: snapshot.ref,
     currentMaterialRunId,
     l1Layout: { sourceBlocks: snapshot.coverage.sourceBlocks, retainedBlocks: snapshot.coverage.retainedBlocks, duplicates: snapshot.coverage.duplicates.length },
-    ledgerMeaning: "L1 uses zero LLM calls (deterministic native layout).",
+    ledgerMeaning: "Source slicing uses zero LLM calls (deterministic native layout).",
   };
 }
 

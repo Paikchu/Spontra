@@ -272,7 +272,7 @@ export function buildFilingContractMarkdown(options: {
 }): string {
   const blockList = options.requiredBlocks.join(", ");
   const companionSummary = options.priorAccessions?.length
-    ? `- \`/workspace/in/prior/<accession>/\`: reference filings (${options.priorAccessions.map((p) => `${p.form} ${p.accession} (${p.filedAt})`).join(", ")}). Use earlier periods only for comparison. Synthesize same-period disclosures.\n`
+    ? `- \`/workspace/in/prior/<accession>/\`: reference filings (${options.priorAccessions.map((p) => `${p.form} ${p.accession} (${p.filedAt})`).join(", ")}). Use earlier filings as dated context only. Test the earlier release against the current filing. Make the current document the focus and cite the correct issuer and period for every claim.\n`
     : options.hasPriorSnapshots
       ? "- `/workspace/in/prior/<accession>/`: prior companion filings for QoQ/YoY comparison.\n"
       : "";
@@ -327,12 +327,12 @@ ${options.bound ? `   - Chart format: {"id":"sales","title":"Revenue by period",
    - **Feed Card Rubric (\`reportCard\`)**: Provide 2–4 concise, filing-specific \`highlights\` (max 5, \`<= 120\` chars target, hard max 160 chars) in "Conclusion · Verified quantitative anchor" cadence, NO ticker/company/form/date, ordered by thesis materiality; calibrate 7-tier \`overallSignal\` by net operating earnings & cash-conversion inflection rather than PR framing.
    - **Honest bailout when source data is incomplete**: If the filing lacks specific tables, guidance, or comparables needed to compute a figure, do NOT loop or fabricate numbers; set \`"status": "partial_data_insufficient"\`, list concrete gaps in \`"missingFactors"\`, mark affected chains \`"not_quantifiable"\` with \`missingInputs\`, verify cleanly, and submit.
 
-## 3. Single-Agent Verification, Visual Self-Inspection & Audit Workflow
+## 3. Verification, Visual Self-Inspection & Audit Workflow
 1. Run \`const v = await verify();\` (from \`"codemode:spontra"\`). Fix any error with \`edit\` until \`v.ok === true\`.
 2. Run \`const p = await preview();\` (from \`"codemode:spontra"\`). Fix all geometry/overflow errors, then call \`read\` on the generated mobile (390px) & desktop (1440px) PNG/JPG screenshots under \`/workspace/review/screenshots/\` to visually confirm clean tables and typography.
 3. Perform a **Self-Audit** against \`/workspace/in/\`:
    - **Calendar / week-count basis**: Check whether the reported or guided fiscal period includes an extra week (e.g., a 53-week fiscal year or 14-week quarter vs 13-week quarter); when it does, compute normalized 13-week / per-week sequential growth alongside headline QoQ and flag it before annualizing.
-   - **GAAP vs Non-GAAP & earnings quality**: Reconcile companion 8-K Non-GAAP vs 10-Q GAAP figures (explain any GAAP > Non-GAAP inversion, compare Non-GAAP vs GAAP guidance, and decompose non-operating equity-security gains / other income share of net income, SBC, effective tax rate shifts, and customer prepayments/advances inside OCF-to-NI bridges).
+   - **GAAP vs Non-GAAP & earnings quality**: When an earlier earnings release is available, reconcile its non-GAAP figures to the current primary statement (explain any GAAP > Non-GAAP inversion, compare Non-GAAP vs GAAP guidance, and decompose non-operating equity-security gains / other income share of net income, SBC, effective tax rate shifts, and customer prepayments/advances inside OCF-to-NI bridges).
    - **Controls, governance & contractual qualifiers**: Check Part I Item 4 (Controls and Procedures) for material weaknesses, ineffective disclosure controls, or withdrawn prior internal-control/auditor conclusions, and preserve contractual qualifiers on off-balance-sheet commitments (e.g., cancelable or reschedulable prior to firm orders).
    - **Editorial & unit consistency**: Use consistent scale/units for the same metric across all blocks (never mix billions and millions for one figure), avoid awkward sub-unit decimals when whole millions read cleaner, avoid double negatives (\`"slipped 0.18 points"\` rather than \`"slipped -0.18 points"\`), and proofread every sentence before finishing.
 4. Once \`verify()\` and \`preview()\` are clean, end your turn concisely.`;
@@ -549,6 +549,13 @@ function toLegacyComputed(
   };
 }
 
+/** An earnings announcement deserves a full analysis. Unrelated current
+ * reports retain their smaller, event-specific deliverable. */
+export function filingBlocks(spec: FilingSpec) {
+  return spec.profile==="periodic" || spec.quarterBundle?.meta.topicKind==="earnings" || spec.copyFlow?.releasePeriod
+    ? [...PERIODIC_BLOCKS] : ["summary"];
+}
+
 export type FilingVerifyContext = {
   spec: FilingSpec;
   profile: FilingProfile;
@@ -593,7 +600,7 @@ export async function verifyFilingDeliverables(
   workspace: ComputerWorkspaceLike,
   ctx: FilingVerifyContext,
 ): Promise<VerifyDeliverablesResult> {
-  const { spec, profile } = ctx;
+  const { spec } = ctx;
   const sourceProvenance: Record<string, DataProvenanceSourceEntry> = { ...ctx.sourceProvenance };
   const validSourceSet = new Set<string>(ctx.validSourceSet);
   for (const [ref, item] of ctx.exhibits ?? []) {
@@ -619,7 +626,7 @@ export async function verifyFilingDeliverables(
     }
     validSourceSet.add(src.ref);
   }
-  const requiredBlocks = profile.id === "periodic" ? [...PERIODIC_BLOCKS] : ["summary"];
+  const requiredBlocks = filingBlocks(spec);
   const isEvolution = spec.mode === "evolve";
   const subject = artifactSubjectOf(spec);
 
@@ -1172,7 +1179,7 @@ export async function previewFilingDeliverables(
   ]);
   const css = await compileArtifactCss(verified.assembled.allClasses ?? []);
   const html = documentHtml({ ...verified.assembled.doc, version: 0 });
-  const requiredBlocks = ctx.profile.id === "periodic" ? [...PERIODIC_BLOCKS] : ["summary"];
+  const requiredBlocks = filingBlocks(ctx.spec);
   const probe = await probeInlineArtifact(
     env.BROWSER,
     { html, css, lang: verified.assembled.doc.lang ?? "en" },
@@ -1359,7 +1366,7 @@ export function buildFilingWorkspaceFiles(deps: {
     }
   }
 
-  const requiredBlocks = profile.id === "periodic" ? PERIODIC_BLOCKS : ["summary"];
+  const requiredBlocks = filingBlocks(spec);
   const bound = usesBoundFigures(spec);
   let auditorWithdrawals=new Set<string>();
   if (bound) {
@@ -1380,28 +1387,31 @@ export function buildFilingWorkspaceFiles(deps: {
       amounts.push(...indexReconciliationRows(material,sourceProvenance));
       scopes.push(...indexRevenueScopes(material,sourceProvenance));
     }
-    files.push({path:"/workspace/in/denominators.jsonl",content:scopes.join("\n"),readOnly:true});
+    if(!skipFiles) files.push({path:"/workspace/in/denominators.jsonl",content:scopes.join("\n"),readOnly:true});
     for (const ref of Object.keys(sourceProvenance)) validSourceSet.add(ref);
-    files.push({path:"/workspace/in/amounts.jsonl",content:amounts.join("\n"),readOnly:true},
+    if(!skipFiles) files.push({path:"/workspace/in/amounts.jsonl",content:amounts.join("\n"),readOnly:true},
       {path:"/workspace/in/changes.jsonl",content:changeOverview([snapshot,...priors], sourceProvenance),readOnly:true});
   }
   if (spec.analysisReview) {
     const history=spec.expectations?.history;
-    const series=buildHistorySeries([snapshot,...priors],history?.periodEnd);
+    const series=skipFiles ? [] : buildHistorySeries([snapshot,...priors],history?.periodEnd);
     const fields={periodEnd:snapshot.filing.reportDate,periods:[],judgments:[],...history};
-    files.push({path:"/workspace/in/history.json",content:JSON.stringify(fields,null,2),readOnly:true},
+    if(!skipFiles) files.push({path:"/workspace/in/history.json",content:JSON.stringify(fields,null,2),readOnly:true},
       {path:"/workspace/in/trends.jsonl",content:series.map(row=>JSON.stringify(row)).join("\n"),readOnly:true});
     for (const id of validSourceSet) {
       const block=/^(?:n|r)_(.+?)_\d+(?:_[A-Z]+)?$/.exec(id)?.[1];
       if (block && currentRefs.has(block)) currentRefs.add(id);
     }
   }
+  const focus = spec.quarterBundle?.meta.topicKind !== "earnings" ? "" :
+    profile.id==="current" ? "\nWrite a standalone earnings release review of this 8-K or 6-K and its exhibits. Focus on results, outlook and unresolved questions. Do not use later filings or speculate about their contents. Leave unsupported figures out." :
+    "\nWrite a standalone statutory filing review. Emphasize what the statements and notes establish or change. Check any earlier release questions supplied in the opening against this document, with exact source references. Do not rewrite the earlier article.";
   const contractMarkdown = buildFilingContractMarkdown({
     bound,
     ticker: spec.ticker,
     form: spec.filing.form,
     accession: spec.filing.accessionNumber,
-    reportDate: spec.filing.reportDate || spec.filing.filingDate,
+    reportDate: spec.quarterBundle?.meta.periodEnd || spec.filing.reportDate || spec.filing.filingDate,
     mode: isEvolution ? "evolve" : (spec.mode ?? "rewrite"),
     requiredBlocks,
     hasPriorSnapshots: priors.length > 0,
@@ -1413,7 +1423,7 @@ export function buildFilingWorkspaceFiles(deps: {
     hasPriorReport: Boolean(deps.baseDocument),
     hasOperatorSupplements: operatorSupplements.length > 0,
     releasePeriod: spec.copyFlow?.releasePeriod,
-  }) + (spec.analysisReview ? researchContract : "");
+  }) + focus + (spec.analysisReview ? researchContract : "");
 
   if (!skipFiles) files.push({ path: "/workspace/CONTRACT.md", content: contractMarkdown, readOnly: true });
   return {
@@ -1722,7 +1732,7 @@ export async function filingPiLoader(
     finalize: async (run) => {
       syncWebSources();
       const { workspace, status, reason, sessionTrace } = run;
-      const hardFailure = status !== "done" || ["model_error", "aborted"].includes(reason ?? "");
+      const hardFailure = !run.tokenLimitReached && (status !== "done" || ["model_error", "aborted"].includes(reason ?? ""));
       let verified: VerifyDeliverablesResult = hardFailure
         ? { ok: false, errors: [`Session did not finish (${reason ?? status})`], warnings: [], assembled: undefined }
         : await verifyFilingAtFinish(workspace, verifyCtx, publicationBases, receipt, run);
@@ -2033,10 +2043,15 @@ async function publishFilingDoc(opts: {
     : [];
 
   const repository = new D1SecRepository(db);
+  const { releaseQuestions }=await import("./earnings-handoff.ts");
+  const handoff=spec.copyFlow?.releasePeriod && opts.copy?.questions.length && opts.review?.verdict==="approve"
+    ?releaseQuestions(db,spec.filing,{accession,material:snapshot.ref,period:spec.copyFlow.releasePeriod,
+      version:saved.version,hash:saved.hash,questions:opts.copy.questions},now):[];
   try {
     await db.batch([
       ...publishStatements(env, "filing-report", spec.ticker, subject, saved.version, saved.hash, [], now, publicationBases,spec.accessionOnly),
       ...bundleStmts,
+      ...handoff,
       ...(repository.summaryStatements({ ticker: spec.ticker, accessionNumber: accession, form: spec.filing.form }, summary, memory,spec.accessionOnly) as unknown as D1PreparedStatement[]),
       ...dependencies,
     ]);

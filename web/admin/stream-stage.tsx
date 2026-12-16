@@ -157,13 +157,19 @@ function stories(filings: PublicFilingDigest[], events: CompanyEvent[], ticker: 
     if (!f.isEarningsReport && !f.periodEnd?.trim()) standaloneByAcc.set(f.accessionNumber, f);
   }
 
-  for (const f of earningsFilings.slice(0, 40)) {
+  for (const f of earningsFilings) {
+    if (seen.has(f.accessionNumber)) continue;
     seen.add(f.accessionNumber);
+    if (!f.hasReport && !f.headline?.trim() && !f.highlights?.length) continue;
     const periodEnd = f.periodEnd || f.reportDate || f.filingDate;
     const date = f.date ?? f.filingDate;
-    const quarter = f.periodLabel?.trim() || inferQuarterHeading(periodEnd);
-    const title = f.reportTitle?.trim() || `${ticker} ${quarter} 财报研读`;
-    const metaLine = [shortMonthDay(date), "财报研读", quarter].filter(Boolean).join(" · ");
+    const quarter = f.periodLabel?.trim() || (f.periodEnd ? inferQuarterHeading(periodEnd) : "");
+    const form = f.form === "EARNINGS" ? "" : f.form;
+    const kind = form.endsWith("/A") ? "修订文件" : /^(8-K|6-K)$/.test(form) ? "业绩公告"
+      : form === "10-Q" ? "季度报告" : form ? "年度报告" : "财报研读";
+    const heading = f.reportTitle?.trim() || [ticker,quarter,"财报研读"].filter(Boolean).join(" ");
+    const title = form && !heading.includes(form) ? heading+" · "+form : heading;
+    const metaLine = [shortMonthDay(date), kind, f.sharedReport ? "同季共用研读" : ""].filter(Boolean).join(" · ");
     const highlights = f.highlights?.length ? f.highlights : (f.reportBundle?.highlights ?? []);
     const overallSignal = f.overallSignal ?? f.reportBundle?.overallSignal ?? null;
     result.push({
@@ -475,6 +481,13 @@ export function AppStream({
 
   const scopedDataSources = useMemo<FilingReportSourceRef[]>(() => {
     if (bundleSources.length > 0) {
+      const picked = active?.filing;
+      if (picked?.sharedReport && picked.edgarUrl && activeEditionSummary?.isCurrent !== false &&
+          !bundleSources.some(s => s.accessionNumber === picked.accessionNumber)) {
+        return [{accessionNumber:picked.accessionNumber,form:picked.form,filingDate:picked.filingDate,
+          disclosureKind: /^(8-K|6-K)/.test(picked.form) ? "earnings-release" as const : "periodic-report" as const,
+          title:"所选申报入口", edgarUrl:picked.edgarUrl},...bundleSources];
+      }
       if (activeEditionSummary && bundle?.artifactSubject) {
         if (activeEditionSummary.subject === bundle.artifactSubject) {
           const matched = bundleSources.filter(
@@ -496,7 +509,7 @@ export function AppStream({
         accessionNumber: displayedDetail?.filing?.accessionNumber ?? active.id,
         form: active.form,
         filingDate: displayedDetail?.filing?.filingDate ?? active.date.slice(0, 10),
-        disclosureKind: "periodic-report",
+        disclosureKind: /^(8-K|6-K)/.test(active.form) ? "earnings-release" : "periodic-report",
         title: active.title,
         edgarUrl: fallbackHref,
       }];
@@ -830,7 +843,7 @@ export function AppStream({
         ariaLabel={`${ticker} 动态详情`}
         backLabel="返回动态"
         onBack={closeStory}
-        contextText={`${ticker} · ${active.date} · ${active.isEarnings ? ["财报研读", active.periodLabel].filter(Boolean).join(" · ") : active.form}`}
+        contextText={`${ticker} · ${active.date} · ${active.isEarnings ? [active.form, active.periodLabel, active.filing?.sharedReport ? "同季共用研读" : "财报研读"].filter(Boolean).join(" · ") : active.form}`}
         versionControl={streamVersionControl}
         extraControls={activeAccession ? (
           <div className="flex flex-wrap items-center gap-2">
@@ -1028,7 +1041,8 @@ export function AppStream({
                   <StreamItemIcon iconKind={item.iconKind} />
                   <div className="stream-row-body">
                     <div className="stream-row-title-row">
-                      <span className="stream-row-title stream-row-title-earnings">{item.title}</span>
+                      {item.form && item.form !== "EARNINGS" && <span className="stream-filing-form">{item.form}</span>}
+                      <span className="stream-row-title stream-row-title-earnings">{item.form && item.title.endsWith(" · "+item.form) ? item.title.slice(0,-item.form.length-3) : item.title}</span>
                       {item.overallSignal && <StreamOverallSignal signal={item.overallSignal} />}
                     </div>
                     {points.length > 0 ? (

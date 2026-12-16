@@ -98,6 +98,16 @@
   overflow: hidden;
 }
 
+.stream-filing-form {
+  display: inline-block;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1px 6px;
+  color: var(--foreground);
+  font: 600 12px/1.5 ui-monospace, monospace;
+  white-space: nowrap;
+}
+
 .stream-row-title-earnings {
   font-size: 15px;
   font-weight: 600;

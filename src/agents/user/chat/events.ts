@@ -1,4 +1,4 @@
-import { D1SecRepository, getPublicFilingPage } from "../../company/earnings/index.ts";
+import { D1SecRepository, getPublicFiling, getPublicFilingPage } from "../../company/earnings/index.ts";
 import { readValuationResponse } from "../../company/valuation/reader.ts";
 import type { MacroSignal, MacroValuationPack, MacroYieldCurveAnalysis } from "../../market/macro/index.ts";
 import { listPublicResearch } from "../../market/shared/index.ts";
@@ -268,19 +268,16 @@ export async function dispatchPipelineEventsToUserAgents(
     let proactive: UserProactiveEventInput | null = null;
 
     if (ev.type === "report.published" && ticker) {
-      const page = await getPublicFilingPage(repo, ticker, null, "3", {
-        showReports: true,
-        includeReportBody: false,
-      }).catch(() => null);
-      const matched =
-        (ev.detail?.accession
-          ? page?.filings.find((f) => f.accessionNumber === ev.detail?.accession)
-          : undefined) ?? page?.filings.find((f) => f.analysisStatus === "complete" || Boolean(f.summary));
+      const matched = ev.detail?.accession
+        ? (await getPublicFiling(repo, ticker, ev.detail.accession).catch(() => null))?.filing
+        : (await getPublicFilingPage(repo, ticker, null, "3", { showReports: true, includeReportBody: false })
+          .catch(() => null))?.filings.find(f => f.analysisStatus === "complete" || Boolean(f.summary));
       if (matched) {
-        const headline = matched.summary?.headline || `${matched.form} 深度分析已发布`;
+        const period=matched.reportBundle?.topicKind==="earnings" ? matched.reportBundle.periodEnd : "";
+        const headline = [matched.form,period,matched.summary?.headline || "分析已发布"].filter(Boolean).join(" · ");
         const summaryText =
           matched.summary?.analystView ||
-          `${ticker} 最新 ${matched.form}（报告期 ${matched.reportDate || matched.filingDate}）已完成机构级财报拆解。`;
+          `${ticker} 最新 ${matched.form}（报告期 ${period || matched.reportDate || matched.filingDate}）已完成机构级财报拆解。`;
         proactive = {
           kind: "filing_published",
           eventKey: `filing:${ticker}:${matched.accessionNumber}`,

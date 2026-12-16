@@ -38,21 +38,27 @@ const REPORTS_CTE = `WITH filings AS (
       ORDER BY CASE WHEN j.status IN ('queued','running') AND j.updated_at >= ? THEN 0 ELSE 1 END, j.updated_at DESC LIMIT 1) AS job_id
   FROM filings f
 ), hydrated AS (
-  SELECT f.ticker, f.accession_number AS accessionNumber, f.form, f.report_date AS reportDate,
-    f.filing_date AS filingDate, f.sort_date AS sortDate, NULL AS reportVersion, f.indexed,
+  SELECT f.ticker, f.accession_number AS accessionNumber, f.form,
+    coalesce(json_extract(link.payload,'$.periodEnd'),json_extract(topic.payload,'$.periodEnd'),f.report_date) AS reportDate,
+    CASE WHEN link.cache_key IS NOT NULL THEN 1 ELSE 0 END AS sharedReport,
+    f.filing_date AS filingDate, f.sort_date AS sortDate, coalesce(json_extract(topic.payload,'$.version'),json_extract(link.payload,'$.version')) AS reportVersion, f.indexed,
     COALESCE(json_extract(c.payload, '$.company.name'),json_extract(d.payload,'$.name'), f.ticker) AS companyName,
     s.generated_at AS generatedAt, COALESCE(j.updated_at, s.generated_at, f.filing_date) AS updatedAt,
     j.current_stage AS stage, j.error_code AS errorCode, j.workflow_instance_id AS workflowInstanceId, v.fetched_at AS reviewedAt,
     CASE WHEN j.status IN ('queued','running') AND j.updated_at >= ? THEN 'processing'
+      WHEN link.cache_key IS NOT NULL AND s.payload IS NOT NULL THEN CASE WHEN v.cache_key IS NOT NULL THEN 'reviewed' ELSE 'unreviewed' END
       WHEN j.status = 'failed' OR (j.status IN ('queued','running') AND j.updated_at < ?) THEN 'failed'
       WHEN v.cache_key IS NOT NULL THEN 'reviewed'
       WHEN s.payload IS NOT NULL THEN 'unreviewed' ELSE 'pending' END AS status
   FROM entries f
   LEFT JOIN sec_analysis_jobs j ON j.job_id = f.job_id
-  LEFT JOIN sec_filing_summaries s ON s.ticker = f.ticker AND s.accession_number = f.accession_number
+  LEFT JOIN sec_cache own ON own.cache_key='report-topic:v1:'||f.ticker||':earnings:'||f.accession_number
+  LEFT JOIN sec_cache link ON link.cache_key='filing-shared:v1:'||f.ticker||':'||f.accession_number AND own.cache_key IS NULL
+  LEFT JOIN sec_cache topic ON topic.cache_key=coalesce(own.cache_key,'report-topic:v1:'||f.ticker||':'||json_extract(link.payload,'$.topicId'))
+  LEFT JOIN sec_filing_summaries s ON s.ticker = f.ticker AND s.accession_number = coalesce(json_extract(link.payload,'$.canonicalAccession'), f.accession_number)
   LEFT JOIN sec_cache c ON c.cache_key = 'sec:filings:' || f.ticker
   LEFT JOIN sec_cache d ON d.cache_key = 'sec:discovery:v1:' || f.ticker
-  LEFT JOIN sec_cache v ON v.cache_key = 'admin:review:' || f.ticker || ':' || f.accession_number || ':' || json_extract(s.payload, '$.generatedAt')
+  LEFT JOIN sec_cache v ON v.cache_key = 'admin:review:' || f.ticker || ':' || s.accession_number || ':' || json_extract(s.payload, '$.generatedAt')
 )`;
 
 export async function listAdminReports(env: AdminEnv, url: URL, now = Date.now()): Promise<ReportAdminPage> {
@@ -76,7 +82,7 @@ export async function listAdminReports(env: AdminEnv, url: URL, now = Date.now()
     ORDER BY sortDate DESC, ticker DESC, accessionNumber DESC LIMIT 41`).bind(...args).all<ReportAdminItem & { sortDate: string }>();
   const allowed = trackedTickersFor(env);
   const pauses = await scheduledAnalysisPauses(env.DB!);
-  const reports = rows.results.slice(0, 40).map(row => ({ ...row, canRegenerate: allowed.includes(row.ticker),
+  const reports = rows.results.slice(0, 40).map(row => ({ ...row, sharedReport:Boolean(row.sharedReport),reportVersion:row.reportVersion==null?null:String(row.reportVersion), canRegenerate: allowed.includes(row.ticker),
     automaticAnalysisPaused: pauses.at(row.ticker) !== null,
     errorCode: safeError(row.errorCode) }));
   const last = reports.at(-1);
@@ -334,13 +340,15 @@ export async function handleReportAdminRequest(request: Request, env: AdminEnv, 
     const repository = new D1SecRepository(env.DB);
     const filing = await repository.getPublicFiling(ticker, accession);
     if (!filing) return json({ error: "报告不存在。" }, 404);
+    const shared = (await repository.getCache<{canonicalAccession:string;artifactSubject:string}>("filing-shared:v1:"+ticker+":"+accession))?.payload;
+    const own = (await repository.getCache<{artifactSubject:string}>("report-topic:v1:"+ticker+":earnings:"+accession))?.payload;
     if (action === "recheck") {
       // The published report read against its sources again, by code: no model call, no new version.
-      const result = await recheckFiling(env as unknown as Parameters<typeof recheckFiling>[0], ticker, accession);
+      const result = await recheckFiling(env as unknown as Parameters<typeof recheckFiling>[0], ticker, own?.artifactSubject??shared?.artifactSubject??accession);
       return result ? json(result) : json({ error: "这份文件还没有已发布的报告。" }, 404);
     }
     if (action === "backfill-card") {
-      const result = await backfillFilingReportCard(env as unknown as AnalysisEnv, ticker, accession);
+      const result = await backfillFilingReportCard(env as unknown as AnalysisEnv, ticker, own ? accession : shared?.canonicalAccession??accession);
       return result ? json(result) : json({ error: "这份文件还没有已发布的报告。" }, 404);
     }
     if (!trackedTickersFor(env).includes(ticker)) return json({ error: "该公司未启用 AI 财报分析。" }, 403);

@@ -88,17 +88,17 @@ export class TaskRunner extends Agent<Env, RunView> {
         ]);
         return createPublicResearchPiLoader({ macro: MACRO_RESEARCH_STRATEGY, industry: INDUSTRY_RESEARCH_STRATEGY })(spec, resolvedEnv);
       },
-      filing: async spec => {
+      filing: async (spec,options) => {
         const [{ filingPiLoader }, resolvedEnv] = await Promise.all([import("../../agents/company/earnings/index.ts"), env()]);
-        return filingPiLoader(spec, resolvedEnv);
+        return filingPiLoader(spec, resolvedEnv, options);
       },
       valuation: async spec => {
         const [{ valuationPiLoader }, resolvedEnv] = await Promise.all([import("../../agents/company/valuation/index.ts"), env()]);
         return valuationPiLoader(spec, resolvedEnv);
       },
-      tree: async spec => {
+      tree: async (spec,options) => {
         const [{ treePiLoader }, resolvedEnv] = await Promise.all([import("../../agents/company/business/index.ts"), env()]);
-        return treePiLoader(spec, resolvedEnv);
+        return treePiLoader(spec, resolvedEnv, options);
       },
     };
   }

@@ -1,7 +1,7 @@
 export type ReportAdminStatus = "unreviewed" | "reviewed" | "processing" | "failed" | "pending";
 export type ReportAdminItem = {
   ticker: string; companyName: string; accessionNumber: string; form: string;
-  reportDate: string; filingDate: string; reportVersion: string | null;
+  reportDate: string; filingDate: string; reportVersion: string | null; sharedReport?: boolean;
   generatedAt: string | null; updatedAt: string; status: ReportAdminStatus;
   stage: string | null; errorCode: string | null; reviewedAt: string | null;
   indexed: number; automaticAnalysisPaused: boolean;

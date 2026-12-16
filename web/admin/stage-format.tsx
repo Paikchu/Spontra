@@ -5,7 +5,7 @@ import type { BusinessTree } from "@/src/agents/company/business/tree-contract";
 import { fmtCompactMoney, fmtDateTime as sharedFmtDateTime, fmtMoney, safeHttps } from "./admin-utils";
 import { usePublicFeedCache } from "./public-feed-cache";
 
-const LOCALE_QUERY = "lang=zh-CN&schema=artifact-i18n-v3-merged";
+const LOCALE_QUERY = "lang=zh-CN&schema=artifact-i18n-v4-filing";
 
 export function publicationUrl(ticker: string, path: string | null, lang = true): string {
   if (path === null) return "";

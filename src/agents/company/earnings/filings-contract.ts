@@ -71,6 +71,8 @@ export type FilingReportBundleMeta = {
   periodEnd: string;
   fiscalPeriod: string | null;
   canonicalAccession: string;
+  /** Read-only pre-cutover entry points, never additional research evidence. */
+  sharedAccessions?: string[];
   sources: FilingReportSourceRef[];
   updatedAt?: string | null;
   headline?: string | null;
@@ -83,9 +85,9 @@ export type PublicSecFiling = {
   fiscalPeriod?: import("./report-contract.ts").SecFiscalPeriod | null;
   /** The month the issuer's fiscal year ends in, from its submissions or its latest annual report; null when neither says. */
   fiscalYearEndMonth?: number | null;
-  /** True when this record represents a backend-merged quarterly/annual earnings report. */
+  /** True for an earnings disclosure. Each accession has its own entry. */
   isEarningsReport?: boolean;
-  /** Quarter-aggregated multi-source report metadata when this filing belongs to an earnings quarter bundle. */
+  /** Publication identity and the evidence used by this report. */
   reportBundle?: FilingReportBundleMeta | null;
   accessionNumber: string;
   ticker: string;
@@ -165,10 +167,12 @@ export type PublicFilingDigest = {
   /** True when a full report can be opened for this filing. */
   hasReport: boolean;
   edgarUrl: string;
-  /** True when this digest represents a backend-merged quarterly/annual earnings report. */
+  /** True for a periodic report or an earnings release. */
   isEarningsReport?: boolean;
-  /** Unified display title for a merged earnings report (e.g. "Alphabet 2026 财年 Q3 财报研读"). */
+  /** Display title including the issuer, fiscal period and SEC form. */
   reportTitle?: string | null;
+  /** Older filings can share one previously published analysis. */
+  sharedReport?: boolean;
   /** Overall directional leaning badge (1..3 green up or red down arrows); null when neutral/unscored. */
   overallSignal?: FilingOverallSignal | null;
   /** Grounded quarter key points with semantic polarity for the feed card. */
