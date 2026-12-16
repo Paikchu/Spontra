@@ -44,7 +44,7 @@ export function filingOpening(
       companyName: filing.companyName,
       form: filing.form,
       filingDate: filing.filingDate,
-      reportDate: filing.reportDate,
+      reportDate: quarterBundle?.meta.topicKind === "earnings" ? quarterBundle.meta.periodEnd : filing.reportDate,
       accession: filing.accessionNumber,
       items: filing.items,
     },

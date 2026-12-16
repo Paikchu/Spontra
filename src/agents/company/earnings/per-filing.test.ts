@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { registerHooks } from "node:module";
+import { createInMemoryWorkspace, mountWorkspaceFiles } from "../../../ai/computer/index.ts";
+import { createReviewAgent } from "../../../ai/analysis/index.ts";
+import { readFilingImpact } from "./impact-publication.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { buildQuarterBundle, buildEventTopicBundle, filingTopicId, topicRecordStatements } from "./quarter-bundle.ts";
@@ -16,7 +20,7 @@ import {
 import { filingMaterialMeta } from "../../../foundation/filing-material/read.ts";
 import { latestEarningsHandoff, releaseQuestions } from "./earnings-handoff.ts";
 import { startFilingRuns } from "./start.ts";
-import { filingBlocks } from "./pi-pipeline.ts";
+import { filingBlocks, filingPiLoader } from "./pi-pipeline.ts";
 import { PERIODIC_BLOCKS, type FilingSpec } from "./filing-spec.ts";
 import { routeIncomingSource } from "./topic-router.ts";
 
@@ -123,45 +127,44 @@ function fixture(t: { after(fn: () => void): void }) {
   const env = {
     DB,
     ANALYSIS_REVIEW_ENABLED: "true",
-    SEC_FILINGS: { get: async (key: string) => (files.has(key) ? new Response(files.get(key)) : null) },
+    SEC_FILINGS: {
+      get: async (key: string) => (files.has(key) ? new Response(files.get(key)) : null),
+      put: async (key: string, value: string) => files.set(key, value),
+    },
   } as unknown as AnalysisEnv;
   const repo = new D1SecRepository(DB);
   const add = (f: SecFiling, report?: string) => {
     const row = filingIndexInsert(f);
     sql.prepare(row.sql).run(...(row.values as SQLInputValue[]));
     if (report)
-      sql
-        .prepare("INSERT INTO sec_filing_summaries(ticker,accession_number,payload) VALUES(?,?,?)")
-        .run(
-          ticker,
-          f.accessionNumber,
-          JSON.stringify({
-            ...f,
-            headline: report,
-            report,
-            generatedAt: f.filingDate,
-            bullets: [],
-            analystView: "",
-            source: "external",
-          }),
-        );
+      sql.prepare("INSERT INTO sec_filing_summaries(ticker,accession_number,payload) VALUES(?,?,?)").run(
+        ticker,
+        f.accessionNumber,
+        JSON.stringify({
+          ...f,
+          headline: report,
+          report,
+          generatedAt: f.filingDate,
+          bullets: [],
+          analystView: "",
+          source: "external",
+        }),
+      );
     const doc = snapshot(f),
       key = materialSnapshotKey(doc.ref);
     files.set(key, JSON.stringify(doc));
-    sql
-      .prepare("INSERT OR REPLACE INTO sec_cache(cache_key,payload) VALUES(?,?)")
-      .run(
-        materialStateKey(ticker, f.accessionNumber),
-        JSON.stringify({
-          status: "ready",
-          ref: doc.ref,
-          filing: doc.filing,
-          snapshotKey: key,
-          preparedAt: f.filingDate,
-          markdownKey: "unused",
-          preparationVersion: MATERIAL_PREPARATION_VERSION,
-        }),
-      );
+    sql.prepare("INSERT OR REPLACE INTO sec_cache(cache_key,payload) VALUES(?,?)").run(
+      materialStateKey(ticker, f.accessionNumber),
+      JSON.stringify({
+        status: "ready",
+        ref: doc.ref,
+        filing: doc.filing,
+        snapshotKey: key,
+        preparedAt: f.filingDate,
+        markdownKey: "unused",
+        preparationVersion: MATERIAL_PREPARATION_VERSION,
+      }),
+    );
   };
   const cutover = () => sql.exec(readFileSync("migrations/" + migration, "utf8"));
   const topic = async (f: SecFiling, body: string) => {
@@ -172,7 +175,7 @@ function fixture(t: { after(fn: () => void): void }) {
     );
     return b;
   };
-  return { sql, env, repo, DB, add, cutover, topic };
+  return { sql, env, repo, DB, add, cutover, topic, files };
 }
 
 test("a frozen annual pair keeps the original filing, date and link on each page and shares only the publication", async (t) => {
@@ -458,4 +461,213 @@ test("same-day 8-K results and an unrelated 8-K preserve separate identities acr
   assert.equal(b?.filing.summary?.headline, "Director elected");
   assert.equal(b?.filing.isEarningsReport, false);
   assert.notEqual(r?.filing.summary?.report, b?.filing.summary?.report);
+});
+
+test("the publication path stores distinct reviewed editions, fiscal periods, release questions and memory for a pair", async (t) => {
+  const { env, sql, repo, cutover, add, files } = fixture(t);
+  // Workers import themes as text. Use the real stylesheet files and compiler.
+  const hook = registerHooks({
+    load(url, context, next) {
+      if (!url.endsWith(".css")) return next(url, context);
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: "export default " + JSON.stringify(readFileSync(new URL(url), "utf8")),
+      };
+    },
+  });
+  t.after(() => hook.deregister());
+  cutover();
+  const r = filing(19),
+    q = filing(20, "10-Q", "2026-10-16");
+  const specs: FilingSpec[] = [];
+  for (const f of [r, q]) {
+    add(f);
+    const doc = snapshot(f);
+    doc.facts = [
+      {
+        factId: "sales",
+        passageId: "p",
+        ordinal: 1,
+        row: null,
+        col: null,
+        label: "Revenue",
+        concept: "Revenues",
+        dimensions: "",
+        periodEnd: end,
+        periodStart: "2026-07-01",
+        periodMonths: 3,
+        value: 1234,
+        unit: "USD_millions",
+        shown: "1,234",
+        tagged: true,
+      },
+    ];
+    doc.blocks[0]!.text += " Revenue was $1,234 million.";
+    files.set(materialSnapshotKey(doc.ref), JSON.stringify(doc));
+  }
+  const started = await startFilingRuns(
+    env,
+    ticker,
+    { requestedBy: "scheduled" },
+    {
+      operations: {
+        discover: async () => ({ feed: {}, filings: [q, r] }),
+        publishFeed: async () => {},
+      },
+      sessions: {
+        start: async (_id, _kind, s) => {
+          specs.push(s as FilingSpec);
+        },
+      },
+    },
+  );
+  assert.equal(started.started.length, 2);
+  const ids: string[] = [];
+  for (const spec of specs) {
+    const release = spec.filing.form === "8-K";
+    const ws = createInMemoryWorkspace();
+    const loader = await filingPiLoader(spec, env, (e, opt) =>
+      createReviewAgent(e, opt, async (call) => ({
+        usage: { input: 300, output: 70, cached: 0 },
+        result: call.stage.startsWith("analysis-search")
+          ? { queries: ["Revenue"] }
+          : {
+              tested: [{ claim: "Revenue agrees with the filing", refs: ["sales"] }],
+              issues: [],
+              resolutions: [],
+              verdict: "approve",
+            },
+      })),
+    );
+    const title = release ? "Announcement details demand" : "Footnotes explain order quality";
+    const key = spec.filing.accessionNumber;
+    const meta = {
+      title,
+      category: "earnings_update",
+      reportCard: {
+        overallSignal: null,
+        highlights: [{ signal: "positive", text: "Sales reached {{sales}}", sourceIds: ["sales"] }],
+      },
+      investmentChains: [
+        {
+          id: "demand",
+          priorAssumption: "Steady demand",
+          newEvidence: "Sales reached {{sales}}",
+          revisedAssumption: "Demand may persist",
+          financialEffect: "Supports cash generation",
+          valuationEffect: "Limits downside",
+          quantificationStatus: "not_quantifiable",
+          sourceIds: ["sales", "p"],
+          computationRefs: [],
+          missingInputs: ["Volume"],
+          counterEvidence: "A delayed order could reverse this",
+          verification: "Check the backlog",
+          window: "Next release",
+        },
+      ],
+      ...(release
+        ? {
+            earningsQuestions: [
+              { question: "What drove new orders?", disclosure: "Sales reached {{sales}}", source: "p" },
+            ],
+          }
+        : {}),
+    };
+    const filesToMount = [
+      { path: "meta.json", content: JSON.stringify(meta) },
+      { path: "metrics.json", content: "[]" },
+      ...PERIODIC_BLOCKS.map((id) => ({
+        path: "blocks/" + id + ".html",
+        content:
+          id === "summary"
+            ? "<h2>" + title + "</h2><p>Sales reached {{sales}}.</p>"
+            : "<h2>" +
+              id.replaceAll("-", " ") +
+              '</h2><p>The <a data-source="p">reported sales</a> warrant tracking shipment timing and order conversion.</p>',
+      })),
+    ];
+    await mountWorkspaceFiles(
+      ws.fs,
+      filesToMount.map((x) => ({ ...x, path: "/workspace/out/" + x.path })),
+    );
+    const result = await loader.validateBeforeFinish!(ws as Parameters<typeof loader.finalize>[0]["workspace"]);
+    assert.equal(result.ok, true, result.feedback);
+    const now = new Date().toISOString();
+    const status = await loader.finalize({
+      status: "done",
+      reason: "stop",
+      workspace: ws,
+      capped: false,
+      sessionTrace: { steps: [], startedAt: now, endedAt: now, turns: 1, effort: "low", model: "test" },
+    } as unknown as Parameters<typeof loader.finalize>[0]);
+    assert.equal(status.ok, true, JSON.stringify(status.state));
+    const id = "filing-report:" + ticker + ":" + key;
+    ids.push(id);
+    const row = sql
+      .prepare(
+        "SELECT v.r2_key k,v.version,v.hash FROM analysis_artifact_versions v WHERE artifact_id=? AND status='published'",
+      )
+      .get(id)!;
+    const saved = JSON.parse(files.get(String(row.k))!);
+    assert.equal(saved.document.blocks.length, 6);
+    assert.equal(saved.document.researchMemory[0].test, "Check the backlog");
+    assert.equal(saved.document.subject, key);
+    assert.equal(saved.document.title, title);
+    const impact = await readFilingImpact(env, id, Number(row.version), String(row.hash));
+    assert.equal(impact?.financialPeriodEnd, end);
+    assert.equal(impact?.artifact.accession, key);
+    const proof = JSON.parse(files.get(impact!.validation.semanticReceipt)!);
+    assert.equal(proof.independentSemanticReview, true);
+    assert.equal(proof.review.verdict, "approve");
+    const entry = await getPublicFiling(repo, ticker, key);
+    assert.equal(entry?.filing.reportBundle?.artifactSubject, key);
+    assert.equal(entry?.filing.summary?.headline, title);
+  }
+  assert.notEqual(ids[0], ids[1]);
+  assert.equal(
+    sql.prepare("SELECT COUNT(*) n FROM sec_cache WHERE cache_key GLOB 'filing-earnings-questions:v1:*'").get()!.n,
+    1,
+  );
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM sec_memory_jobs").get()!.n, 1);
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM filing_analyses WHERE status='published'").get()!.n, 2);
+});
+
+test("release periods require a real date from results, including a combined annual release, with no guidance or calendar rollover", async () => {
+  const { disclosedPeriodEnd } = await import("./expectations.ts");
+  const filed = "2026-02-14";
+  for (const text of [
+    "Fiscal year ended December 31, 2025",
+    "Quarter and fiscal year ended Dec. 31, 2025",
+    "Three months ended 2025-12-31",
+    "13 weeks ended December 31 2025",
+    "Fourth quarter and year ended December 31, 2025",
+    "Quarter ended December 31, 2024 and quarter ended December 31, 2025",
+  ]) {
+    assert.equal(disclosedPeriodEnd(text, filed), "2025-12-31", text);
+  }
+  for (const text of [
+    "Year ending December 31, 2025",
+    "Quarter ended February 30, 2026",
+    "Quarter ended November 31, 2025",
+    "Item 2.02 announced February 14, 2026",
+    "Quarter ended October 1, 2025",
+    "First quarter ended March 31, 2026",
+  ])
+    assert.equal(disclosedPeriodEnd(text, filed), undefined, text);
+});
+
+test("filing identity must agree across the pinned snapshot, original filing and ticker", async (t) => {
+  const { env } = fixture(t);
+  const r = filing(40);
+  for (const change of [
+    { ticker: "OTHER" },
+    { cik: "1235" },
+    { form: "10-K" },
+    { accession: filing(41).accessionNumber },
+  ]) {
+    const input = snapshot(r);
+    Object.assign(input.filing, change);
+    await assert.rejects(buildQuarterBundle(env, ticker, r, input), /does not belong/);
+  }
 });

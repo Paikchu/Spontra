@@ -61,6 +61,7 @@ import type { AnalysisEnv } from "../../../operations.ts";
 import type { Computed } from "./facts.ts";
 import {
   artifactSubjectOf,
+  reportPeriodOf,
   filingSummary,
   openPeriodic,
   PERIODIC_BLOCKS,
@@ -769,7 +770,7 @@ export async function verifyFilingDeliverables(
     kind: "filing-report",
     ticker: spec.ticker,
     subject,
-    title: metaParsed.title || `${spec.ticker} ${spec.filing.form} ${spec.filing.reportDate || spec.filing.filingDate}`,
+    title: metaParsed.title || `${spec.ticker} ${spec.filing.form} ${reportPeriodOf(spec)}`,
     lang: "en",
   });
   const periodic: PeriodicState = { ...openPeriodic(), materials: [ctx.materialRef, ...ctx.priorRefs] };
@@ -1395,7 +1396,7 @@ export function buildFilingWorkspaceFiles(deps: {
   if (spec.analysisReview) {
     const history=spec.expectations?.history;
     const series=skipFiles ? [] : buildHistorySeries([snapshot,...priors],history?.periodEnd);
-    const fields={periodEnd:snapshot.filing.reportDate,periods:[],judgments:[],...history};
+    const fields={periods:[],judgments:[],...history,periodEnd:history?.periodEnd ?? reportPeriodOf(spec)};
     if(!skipFiles) files.push({path:"/workspace/in/history.json",content:JSON.stringify(fields,null,2),readOnly:true},
       {path:"/workspace/in/trends.jsonl",content:series.map(row=>JSON.stringify(row)).join("\n"),readOnly:true});
     for (const id of validSourceSet) {
@@ -1411,7 +1412,7 @@ export function buildFilingWorkspaceFiles(deps: {
     ticker: spec.ticker,
     form: spec.filing.form,
     accession: spec.filing.accessionNumber,
-    reportDate: spec.quarterBundle?.meta.periodEnd || spec.filing.reportDate || spec.filing.filingDate,
+    reportDate: reportPeriodOf(spec),
     mode: isEvolution ? "evolve" : (spec.mode ?? "rewrite"),
     requiredBlocks,
     hasPriorSnapshots: priors.length > 0,
@@ -2207,7 +2208,7 @@ async function archiveTrace(
     ticker: spec.ticker,
     articleKey: subject,
     articleVersion: publishedVersion !== null ? String(publishedVersion) : null,
-    subjectLabel: `${spec.filing.form} ${spec.filing.reportDate || spec.filing.filingDate}`,
+    subjectLabel: `${spec.filing.form} ${reportPeriodOf(spec)}`,
     profile: spec.profile,
     mode,
     status,

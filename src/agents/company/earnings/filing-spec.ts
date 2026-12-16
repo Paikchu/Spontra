@@ -178,6 +178,12 @@ export type FilingWork = {
   copy?: { questions: EarningsQuestion[] };
 };
 
+/** The 8-K cover day identifies the event. The reported fiscal period
+ * comes from the financial statements or the release exhibit. */
+export const reportPeriodOf = (spec: Pick<FilingSpec, "filing" | "quarterBundle" | "copyFlow">): string =>
+  (spec.quarterBundle?.meta.topicKind === "earnings" && spec.quarterBundle.meta.periodEnd)
+  || spec.copyFlow?.releasePeriod || spec.filing.reportDate || spec.filing.filingDate;
+
 export const artifactSubjectOf = (spec: Pick<FilingSpec, "artifactSubject" | "filing">): string =>
   spec.artifactSubject ?? spec.filing.accessionNumber;
 

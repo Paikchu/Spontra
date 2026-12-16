@@ -490,7 +490,7 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
       const highlights = rawHighlights.map(h => h.text.trim()).filter(Boolean).slice(0, 5);
       return {
         accession: entry.filing.accessionNumber,
-        reportDate: entry.filing.reportDate || entry.reportBundle?.periodEnd || "",
+        reportDate: entry.isEarningsReport && entry.reportBundle?.periodEnd || entry.filing.reportDate || "",
         filingDate: entry.filing.filingDate,
         headline,
         highlights,

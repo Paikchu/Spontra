@@ -248,7 +248,16 @@ export async function buildQuarterBundle(
   snapshot: MaterialSnapshot,
   resolvedPeriod?: string | null,
 ): Promise<QuarterBundleSpec | null> {
-  if (filing.ticker !== ticker || snapshot.ref.ticker !== ticker || filing.accessionNumber !== snapshot.ref.accession)
+  if (
+    filing.ticker !== ticker ||
+    snapshot.ref.ticker !== ticker ||
+    snapshot.filing.ticker !== ticker ||
+    filing.accessionNumber !== snapshot.ref.accession ||
+    snapshot.filing.accession !== filing.accessionNumber ||
+    filing.form !== snapshot.filing.form ||
+    !Number(filing.cik) ||
+    Number(filing.cik) !== Number(snapshot.filing.cik)
+  )
     throw Error("The primary material does not belong to this filing");
   const isPeriodic = PERIODIC_FORM.test(filing.form);
   let periodEnd: string | null = null;

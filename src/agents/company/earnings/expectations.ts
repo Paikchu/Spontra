@@ -5,7 +5,6 @@ import { nodeText, parseHtml, type HtmlNode } from "../../../foundation/publishi
 import { blockText } from "../../../foundation/publishing/artifact/document.ts";
 import { readArtifactVersion } from "../../../foundation/publishing/artifact/store.ts";
 import { listFilingMaterials, readMaterialSnapshot } from "../../../foundation/filing-material/store.ts";
-import { releasePeriodEnd } from "../../../foundation/financials/runtime/earnings-release.ts";
 import { withSourceReadings } from "../../../foundation/filing-material/original.ts";
 import { loadReportContinuity } from "./sec/continuity.ts";
 import type { SecFiling } from "./sec/sec.ts";
@@ -99,11 +98,32 @@ async function priorModel(env: AnalysisEnv, filing: SecFiling, cutoff: string) {
     return { ref: "prior-model-" + pub.versionId, source: "Spontra internal base case", version: pub.versionId, asOf: pub.researchAsOf, anchorPeriod: pub.financialPeriodEnd, modelType: pub.model.modelType,
         forecast: "Annual forecast periods in the published base scenario; compare quarterly results only when the basis permits.", drivers: { ...base.drivers, discountRate: pub.model.discountRate.components }, sourceIds: base.evidenceIds };
 }
+const monthNames = "january february march april may june july august september october november december".split(" ");
+const releaseEnd = /\b(?:quarters?|(?:three|six|nine|twelve|3|6|9|12) months|(?:13|14|52|53) weeks|(?:fiscal |full[- ])?year|half[- ]year)(?: and (?:fiscal )?(?:year|20\d{2},? which))? ended (?:on )?(?:([a-z]{3,9})\.? (\d{1,2}),? (20\d{2})|(20\d{2}-\d{2}-\d{2}))\b/gi;
+
+/** Keep explicitly dated results only. Calendar overflow must never shift the report into another month. */
+export function disclosedPeriodEnd(text:string,filedAt:string) {
+    const day=filedAt.slice(0,10);
+    if(!dateOnly(day))return undefined;
+    const dates:string[]=[];
+    for(const match of text.replace(/\s+/g," ").matchAll(releaseEnd)){
+        let end=match[4];
+        if(!end){
+            const name=match[1]!.toLowerCase();
+            const month=monthNames.findIndex(m=>m===name || m.slice(0,3)===name || (name==="sept" && m==="september"))+1;
+            if(!month)continue;
+            end=[match[3],String(month).padStart(2,"0"),match[2]!.padStart(2,"0")].join("-");
+        }
+        if(dateOnly(end) && end<=day && Date.parse(day)-Date.parse(end)<=120*86400000)dates.push(end);
+    }
+    return dates.sort().at(-1);
+}
+
 /** Date of the earnings period in the release itself. Its cover date is the disclosure event. */
 export function earningsPeriod(snapshot: MaterialSnapshot) {
     const earningsDocs = new Set(snapshot.documents.filter(d => /^EX-99/i.test(d.type) || d.filename === snapshot.filing.primaryDocument).map(d => d.id));
     const text = snapshot.blocks.filter(b => earningsDocs.has(b.documentId) && b.kind === "paragraph").map(b => b.readingText ?? b.text ?? "").join("\n");
-    return releasePeriodEnd(text, snapshot.filing.filedAt);
+    return disclosedPeriodEnd(text, snapshot.filing.filedAt);
 }
 
 /** Large text in an older frozen filing can be recovered from the original document. */

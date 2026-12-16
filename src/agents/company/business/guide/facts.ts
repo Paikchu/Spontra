@@ -1041,7 +1041,7 @@ async function loadGuideFactsWithArchiveInternal(
       const headline = entry.reportBundle?.headline ?? entry.filing.summary?.headline;
       const highlights = entry.reportBundle?.highlights?.slice(0, 3).map(h => h.text).join("；");
       if (headline || highlights) {
-        companyContextNotes.push(`已发布财报研读 (${entry.filing.reportDate || entry.filing.filingDate}): ${[headline, highlights].filter(Boolean).join(" — ")}`);
+        companyContextNotes.push(`已发布财报研读 (${entry.reportBundle?.periodEnd || entry.filing.reportDate || entry.filing.filingDate}): ${[headline, highlights].filter(Boolean).join(" — ")}`);
       }
     }
   }

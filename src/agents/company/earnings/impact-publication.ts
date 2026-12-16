@@ -1,7 +1,7 @@
 import type { FilingImpactPublication } from "../../../foundation/publishing/filing-impact-contract.ts";
 import { impactUnitIssue } from "../valuation/index.ts";
 import type { ArtifactStoreEnv, StoredArtifact } from "../../../foundation/publishing/artifact/store.ts";
-import type { FilingSpec, FilingWork } from "./filing-spec.ts";
+import { reportPeriodOf, type FilingSpec, type FilingWork } from "./filing-spec.ts";
 import type { MaterialSnapshot } from "../../../foundation/filing-material/contract.ts";
 import type { FilingFactRow } from "../../../foundation/filing-material/filing-content-contract.ts";
 import { materialSnapshotKey } from "../../../foundation/filing-material/store.ts";
@@ -57,7 +57,7 @@ export async function saveFilingImpact(env: ArtifactStoreEnv, input: { spec: Fil
   });
   const body: Omit<FilingImpactPublication, "resultId"> = {
     schemaVersion: "filing-impact.v1", artifact: { id, ticker: spec.ticker, accession: spec.filing.accessionNumber, version, hash },
-    title: doc.blocks.find(block => block.id === "summary")?.title ?? doc.title, financialPeriodEnd: spec.filing.reportDate,
+    title: doc.blocks.find(block => block.id === "summary")?.title ?? doc.title, financialPeriodEnd: reportPeriodOf(spec),
     sourcePublishedAt: spec.filing.filingDate, researchAsOf: spec.publicResearch?.asOf ?? row!.created_at, generatedAt: row!.created_at,
     inputFingerprint: await sha256(JSON.stringify({ material, sourceMaterials, researchContext: doc.researchContext ?? null, chains: p.investmentChains, calculations, arithmetic, sources, semanticDigest: receipt.digest })),
     material, sourceMaterials, validation: { kind: "technical", semanticDigest: receipt.digest, semanticReceipt: receipt.key },

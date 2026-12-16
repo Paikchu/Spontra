@@ -157,6 +157,7 @@ function stories(filings: PublicFilingDigest[], events: CompanyEvent[], ticker: 
     if (!f.isEarningsReport && !f.periodEnd?.trim()) standaloneByAcc.set(f.accessionNumber, f);
   }
 
+  const displayedTopics = new Set<string>();
   for (const f of earningsFilings) {
     if (seen.has(f.accessionNumber)) continue;
     seen.add(f.accessionNumber);
@@ -169,7 +170,12 @@ function stories(filings: PublicFilingDigest[], events: CompanyEvent[], ticker: 
       : form === "10-Q" ? "季度报告" : form ? "年度报告" : "财报研读";
     const heading = f.reportTitle?.trim() || [ticker,quarter,"财报研读"].filter(Boolean).join(" ");
     const title = form && !heading.includes(form) ? heading+" · "+form : heading;
-    const metaLine = [shortMonthDay(date), kind, f.sharedReport ? "同季共用研读" : ""].filter(Boolean).join(" · ");
+    const shared = f.sharedReport && f.topicId;
+    const repeated = shared && displayedTopics.has(shared);
+    const peer = shared ? earningsFilings.find(other => other.topicId === shared && other.accessionNumber !== f.accessionNumber) : null;
+    if (shared) displayedTopics.add(shared);
+    const sharedLabel = peer ? "与 " + peer.form + " 共用研读" : shared ? "同季共用研读" : "";
+    const metaLine = [shortMonthDay(date), kind, sharedLabel].filter(Boolean).join(" · ");
     const highlights = f.highlights?.length ? f.highlights : (f.reportBundle?.highlights ?? []);
     const overallSignal = f.overallSignal ?? f.reportBundle?.overallSignal ?? null;
     result.push({
@@ -183,8 +189,8 @@ function stories(filings: PublicFilingDigest[], events: CompanyEvent[], ticker: 
       iconKind: "earnings",
       isEarnings: true,
       periodLabel: f.periodLabel,
-      overallSignal,
-      highlights,
+      overallSignal: repeated ? null : overallSignal,
+      highlights: repeated ? [] : highlights,
       fallbackHeadline: f.headline?.trim() || null,
       filing: f,
     });
@@ -254,7 +260,7 @@ function stories(filings: PublicFilingDigest[], events: CompanyEvent[], ticker: 
     });
   }
 
-  return result.sort((a, b) => b.date.localeCompare(a.date) || Number(Boolean(b.isEarnings)) - Number(Boolean(a.isEarnings)) || a.id.localeCompare(b.id));
+  return result.sort((a, b) => b.date.localeCompare(a.date) || Number(Boolean(b.isEarnings)) - Number(Boolean(a.isEarnings)) || (a.isEarnings ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id)));
 }
 
 function StreamItemIcon({ iconKind, negative }: { iconKind: StoryIconKind; negative?: boolean }) {
