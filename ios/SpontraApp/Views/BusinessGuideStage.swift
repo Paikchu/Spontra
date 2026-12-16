@@ -27,6 +27,13 @@ struct BusinessGuideStage: View {
         DesignTokens.Colors.chart1
     ]
 
+    private var companyStudy: BusinessDirectory.Business? {
+        guard directory.businesses.count == 1,
+              let entry = directory.businesses.first,
+              entry.businessId == "company" else { return nil }
+        return entry
+    }
+
     private var hasOperatingIncome: Bool {
         directory.totalOperatingIncome != nil && directory.businesses.filter { $0.operatingIncome != nil }.count >= 2
     }
@@ -51,7 +58,11 @@ struct BusinessGuideStage: View {
             VStack(alignment: .leading, spacing: 20) {
                 overviewSection
                 Divider().overlay(DesignTokens.Colors.hairline)
-                segmentsSection
+                if let companyStudy {
+                    studyLink(companyStudy)
+                } else {
+                    segmentsSection
+                }
             }
             .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
@@ -87,7 +98,7 @@ struct BusinessGuideStage: View {
     private var overviewSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 8) {
-                Text("截至 \(directory.periodEnd)")
+                Text(companyStudy == nil ? "截至 \(directory.periodEnd)" : "财季截至 \(directory.periodEnd)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
 
@@ -96,6 +107,14 @@ struct BusinessGuideStage: View {
                 if let outlook = directory.companyOutlook {
                     outlookBadge(signal: outlook.signal, label: outlook.signalLabel)
                 }
+            }
+
+            if let companyStudy {
+                Text(companyStudy.summary)
+                    .font(.title2.bold())
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Text(directory.overview)
@@ -119,7 +138,7 @@ struct BusinessGuideStage: View {
                             .accessibilityHidden(true)
 
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("核心预期差")
+                            Text(companyStudy == nil ? "核心预期差" : "发展前景")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(DesignTokens.Colors.techCyan)
                             Text(variant)
@@ -212,6 +231,35 @@ struct BusinessGuideStage: View {
                 }
             }
         }
+    }
+
+    private func studyLink(_ study: BusinessDirectory.Business) -> some View {
+        Button {
+            DesignTokens.selectionTick()
+            activeBusiness = study
+        } label: {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("阅读完整研究")
+                        .font(.headline)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    Text("商业模式、护城河、定价权与投资条件")
+                        .font(.footnote)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.techCyan)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("guide.business.company")
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - L1 区块二：分部收入/利润结构与业务研判列表

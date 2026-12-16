@@ -19,7 +19,7 @@ struct CompanyBusinessMapStageView: View {
         Group {
             switch phase {
             case .loading:
-                ProgressView("正在加载业务地图")
+                ProgressView("正在加载公司业务")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .guide(let directory):
                 BusinessGuideStage(directory: directory)
@@ -30,10 +30,10 @@ struct CompanyBusinessMapStageView: View {
                 }
                 .tint(DesignTokens.Colors.techBlue)
             case .unavailable:
-                ContentUnavailableView("暂无业务地图", systemImage: "point.3.connected.trianglepath.dotted")
+                ContentUnavailableView("暂无公司业务数据", systemImage: "point.3.connected.trianglepath.dotted")
             case .failed:
                 ContentUnavailableView {
-                    Label("业务地图加载失败", systemImage: "wifi.exclamationmark")
+                    Label("公司业务加载失败", systemImage: "wifi.exclamationmark")
                 } actions: {
                     Button("重试") { attempt += 1 }
                 }
