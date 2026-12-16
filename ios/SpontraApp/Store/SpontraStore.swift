@@ -12,30 +12,6 @@ enum WorkspaceDestination: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-enum CompanyStatement: String, CaseIterable {
-    case profit, cash, balance
-
-    var label: String {
-        switch self {
-        case .profit: "利润表"
-        case .cash: "现金流"
-        case .balance: "资产负债表"
-        }
-    }
-}
-
-enum StatementComparison: Int, CaseIterable {
-    case yearOverYear = 4
-    case quarterOverQuarter = 1
-
-    var label: String {
-        switch self {
-        case .yearOverYear: "同比"
-        case .quarterOverQuarter: "环比"
-        }
-    }
-}
-
 enum CompanySubView: CaseIterable, Identifiable, Hashable {
     case valuation  // 公司估值
     case stream     // 公司动态（财报 + 管理层动态）
@@ -120,7 +96,6 @@ final class SpontraStore {
     // MARK: 导航与菜单浮层状态
     var activeDestination: WorkspaceDestination = .home
     var companySubView: CompanySubView = .valuation
-    var statementComparison: StatementComparison?
     var isMenuOpen: Bool = false
     var companyLookupSheet: CompanyLookupSheet?
     var colorSchemePreference: ColorSchemePreference = .system
@@ -164,8 +139,17 @@ final class SpontraStore {
     var isHomeBriefingSheetPresented: Bool = false
     var homeMarketReportSummary: PublicReportSummaryDTO?
     var pendingOpenAccession: PendingFilingTarget?
+    var guardrailCardDecisions: [String: String] = [:]
     private var activeAgentStreamTask: Task<Void, Never>?
+    private var activeOperationId: String?
     private var inFlightAgentSyncTask: Task<Void, Never>?
+    private var inFlightAgentSyncIncremental: Bool = true
+    private var briefingMutationRevision: Int = 0
+    private static let isoFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
 
     var unreadAgentBriefings: [UserBriefingItemDTO] {
         agentBriefings.filter { $0.isUnread && $0.dismissedAt == nil }
@@ -744,6 +728,7 @@ final class SpontraStore {
     func clearAgentState() {
         activeAgentStreamTask?.cancel()
         activeAgentStreamTask = nil
+        activeOperationId = nil
         inFlightAgentSyncTask?.cancel()
         inFlightAgentSyncTask = nil
         isLoadingAgentState = false
@@ -751,6 +736,7 @@ final class SpontraStore {
         agentActiveToolStatus = nil
         streamingBubbles = []
         streamingCards = []
+        guardrailCardDecisions = [:]
         agentItems = []
         agentBriefings = []
         agentGuardrails = []
@@ -773,7 +759,7 @@ final class SpontraStore {
             briefings: agentBriefings,
             unreadBriefingsCount: unreadAgentBriefings.count,
             guardrails: agentGuardrails,
-            syncedAt: ISO8601DateFormatter().string(from: Date())
+            syncedAt: Self.isoFormatter.string(from: Date())
         )
         privateCache.saveValue(
             snapshot,
@@ -789,10 +775,14 @@ final class SpontraStore {
             return
         }
         if let existing = inFlightAgentSyncTask {
-            await existing.value
-            return
+            if incremental || !inFlightAgentSyncIncremental {
+                await existing.value
+                return
+            }
+            existing.cancel()
         }
         let afterSeq = incremental ? agentLastSeq : 0
+        inFlightAgentSyncIncremental = incremental
         let task = Task<Void, Never> { @MainActor [weak self] in
             guard let self else { return }
             if self.agentItems.isEmpty {
@@ -803,11 +793,28 @@ final class SpontraStore {
                 self.inFlightAgentSyncTask = nil
             }
             do {
-                let state = try await self.account.fetchAgentState(afterSeq: afterSeq, limit: 60)
+                let pageSize = 60
+                let firstPage = try await self.account.fetchAgentState(afterSeq: afterSeq, limit: pageSize)
+                guard !Task.isCancelled else { return }
+                var latestState = firstPage
+                var collectedItems = firstPage.items
                 if afterSeq > 0 {
+                    var cursor = firstPage.items.map(\.seq).max() ?? afterSeq
+                    var pages = 1
+                    while latestState.items.count == pageSize && cursor < latestState.lastSeq && pages < 6 {
+                        let nextPage = try await self.account.fetchAgentState(afterSeq: cursor, limit: pageSize)
+                        guard !Task.isCancelled else { return }
+                        latestState = nextPage
+                        guard !nextPage.items.isEmpty else { break }
+                        collectedItems.append(contentsOf: nextPage.items)
+                        let nextCursor = nextPage.items.map(\.seq).max() ?? cursor
+                        guard nextCursor > cursor else { break }
+                        cursor = nextCursor
+                        pages += 1
+                    }
                     var byId = Dictionary(uniqueKeysWithValues: self.agentItems.map { ($0.itemId, $0) })
-                    for item in state.items {
-                        if let clientId = item.clientMessageId, !clientId.isEmpty {
+                    for item in collectedItems {
+                        if item.role == "user", let clientId = item.clientMessageId, !clientId.isEmpty {
                             byId.removeValue(forKey: "pending_\(clientId)")
                         }
                         byId[item.itemId] = item
@@ -817,12 +824,15 @@ final class SpontraStore {
                         return lhs.createdAt < rhs.createdAt
                     }
                 } else {
-                    self.agentItems = state.items.sorted { $0.seq < $1.seq }
+                    self.agentItems = collectedItems.sorted { lhs, rhs in
+                        if lhs.seq != rhs.seq { return lhs.seq < rhs.seq }
+                        return lhs.createdAt < rhs.createdAt
+                    }
                 }
-                self.agentLastSeq = max(self.agentLastSeq, state.lastSeq)
-                self.agentBriefings = state.briefings
-                self.agentGuardrails = state.guardrails
-                self.agentHasPortfolioAccess = state.hasPortfolioAccess
+                self.agentLastSeq = max(self.agentLastSeq, latestState.lastSeq)
+                self.agentBriefings = latestState.briefings
+                self.agentGuardrails = latestState.guardrails
+                self.agentHasPortfolioAccess = latestState.hasPortfolioAccess
                 self.agentError = nil
                 self.persistAgentStateToDisk()
             } catch is CancellationError {
@@ -840,13 +850,20 @@ final class SpontraStore {
     }
 
     func cancelAgentStream() {
+        let opId = activeOperationId
         activeAgentStreamTask?.cancel()
         activeAgentStreamTask = nil
+        activeOperationId = nil
         isAgentStreaming = false
         agentActiveToolStatus = nil
         streamingBubbles = []
         streamingCards = []
-        Task { await loadAgentState(incremental: true) }
+        Task {
+            if let opId, !opId.isEmpty {
+                await account.abortAgentTurn(operationId: opId)
+            }
+            await loadAgentState(incremental: true)
+        }
     }
 
     func sendAgentMessage(text: String, attachments: [UserChatAttachmentDTO] = []) {
@@ -859,7 +876,7 @@ final class SpontraStore {
         guard !isAgentStreaming else { return }
 
         let clientMessageId = "ios_\(UUID().uuidString.lowercased())"
-        let nowIso = ISO8601DateFormatter().string(from: Date())
+        let nowIso = Self.isoFormatter.string(from: Date())
         let displayText = trimmed.isEmpty ? attachments.map(\.label).joined(separator: " · ") : trimmed
         let optimisticUser = UserThreadItemDTO(
             seq: agentLastSeq + 1,
@@ -877,6 +894,7 @@ final class SpontraStore {
 
         agentItems.append(optimisticUser)
         isAgentStreaming = true
+        activeOperationId = nil
         agentActiveToolStatus = "正在连接 Spontra…"
         streamingBubbles = []
         streamingCards = []
@@ -887,6 +905,7 @@ final class SpontraStore {
             guard let self else { return }
             defer {
                 self.isAgentStreaming = false
+                self.activeOperationId = nil
                 self.agentActiveToolStatus = nil
                 self.streamingBubbles = []
                 self.streamingCards = []
@@ -901,25 +920,40 @@ final class SpontraStore {
                 var receivedTerminal = false
                 for try await event in stream {
                     switch event {
-                    case .ack(let userItem, _):
+                    case .ack(let userItem, let opId):
+                        if !opId.isEmpty { self.activeOperationId = opId }
                         self.replaceOrAppendThreadItem(userItem, replacingPendingId: optimisticUser.itemId)
                         self.agentLastSeq = max(self.agentLastSeq, userItem.seq)
-                    case .toolStatus(_, let step):
+                    case .toolStatus(let opId, let step):
+                        if !opId.isEmpty { self.activeOperationId = opId }
                         self.agentActiveToolStatus = step.status == "running" ? step.label : nil
-                    case .bubbleDelta(_, let index, let bubbleId, let text):
+                    case .bubbleDelta(let opId, let index, let bubbleId, let text):
+                        if !opId.isEmpty { self.activeOperationId = opId }
                         let nextBubble = UserAgentBubbleDTO(bubbleId: bubbleId, text: text, emphasis: "normal")
-                        if index < self.streamingBubbles.count {
+                        if let existingIdx = self.streamingBubbles.firstIndex(where: { $0.bubbleId == bubbleId }) {
+                            self.streamingBubbles[existingIdx] = nextBubble
+                            if index == 0, self.streamingBubbles.count > 1, existingIdx == 0 {
+                                self.streamingBubbles.removeSubrange(1...)
+                            }
+                        } else if index < self.streamingBubbles.count {
                             self.streamingBubbles[index] = nextBubble
+                            if index == 0, self.streamingBubbles.count > 1 {
+                                self.streamingBubbles.removeSubrange(1...)
+                            }
                         } else {
                             self.streamingBubbles.append(nextBubble)
                         }
-                    case .bubbleDone(_, let index, let bubble):
-                        if index < self.streamingBubbles.count {
+                    case .bubbleDone(let opId, let index, let bubble):
+                        if !opId.isEmpty { self.activeOperationId = opId }
+                        if let existingIdx = self.streamingBubbles.firstIndex(where: { $0.bubbleId == bubble.bubbleId }) {
+                            self.streamingBubbles[existingIdx] = bubble
+                        } else if index < self.streamingBubbles.count {
                             self.streamingBubbles[index] = bubble
                         } else {
                             self.streamingBubbles.append(bubble)
                         }
-                    case .card(_, let card):
+                    case .card(let opId, let card):
+                        if !opId.isEmpty { self.activeOperationId = opId }
                         if !self.streamingCards.contains(where: { $0.id == card.id }) {
                             self.streamingCards.append(card)
                         }
@@ -951,7 +985,13 @@ final class SpontraStore {
                 return
             } catch {
                 self.agentError = error.localizedDescription
-                self.agentItems.removeAll { $0.itemId == optimisticUser.itemId }
+                await self.loadAgentState(incremental: true)
+                if self.agentItems.contains(where: { $0.itemId == optimisticUser.itemId }),
+                   let opId = self.activeOperationId, opId.isEmpty {
+                    self.agentItems.removeAll { $0.itemId == optimisticUser.itemId }
+                } else if self.activeOperationId == nil {
+                    self.agentItems.removeAll { $0.itemId == optimisticUser.itemId }
+                }
             }
         }
     }
@@ -962,7 +1002,8 @@ final class SpontraStore {
             agentItems[idx] = item
             return
         }
-        if let clientId = item.clientMessageId, !clientId.isEmpty,
+        if item.role == "user",
+           let clientId = item.clientMessageId, !clientId.isEmpty,
            let pendingIdx = agentItems.firstIndex(where: { $0.itemId == "pending_\(clientId)" }) {
             agentItems[pendingIdx] = item
             return
@@ -980,6 +1021,8 @@ final class SpontraStore {
 
     func markBriefingRead(_ briefing: UserBriefingItemDTO, dismiss: Bool = false) {
         guard account.isSignedIn else { return }
+        briefingMutationRevision += 1
+        let rev = briefingMutationRevision
         if dismiss {
             agentBriefings.removeAll { $0.briefingId == briefing.briefingId }
         } else if let idx = agentBriefings.firstIndex(where: { $0.briefingId == briefing.briefingId }) {
@@ -994,7 +1037,7 @@ final class SpontraStore {
                 ticker: b.ticker,
                 target: b.target,
                 threadItemId: b.threadItemId,
-                readAt: ISO8601DateFormatter().string(from: Date()),
+                readAt: Self.isoFormatter.string(from: Date()),
                 dismissedAt: b.dismissedAt,
                 createdAt: b.createdAt
             )
@@ -1005,7 +1048,7 @@ final class SpontraStore {
                 briefingId: briefing.briefingId,
                 read: true,
                 dismiss: dismiss
-            ) {
+            ), self.briefingMutationRevision == rev {
                 agentBriefings = res.briefings
                 persistAgentStateToDisk()
             }
@@ -1014,7 +1057,9 @@ final class SpontraStore {
 
     func markAllBriefingsRead() {
         guard account.isSignedIn else { return }
-        let nowIso = ISO8601DateFormatter().string(from: Date())
+        briefingMutationRevision += 1
+        let rev = briefingMutationRevision
+        let nowIso = Self.isoFormatter.string(from: Date())
         agentBriefings = agentBriefings.map { b in
             UserBriefingItemDTO(
                 briefingId: b.briefingId,
@@ -1033,7 +1078,8 @@ final class SpontraStore {
         }
         persistAgentStateToDisk()
         Task {
-            if let res = try? await account.markAllAgentBriefingsRead() {
+            if let res = try? await account.markAllAgentBriefingsRead(),
+               self.briefingMutationRevision == rev {
                 agentBriefings = res.briefings
                 persistAgentStateToDisk()
             }
@@ -1108,6 +1154,12 @@ final class SpontraStore {
                 case "industry": selectDestination(.industry)
                 default: selectDestination(.macro)
                 }
+            }
+        case .macroStage(_, let seriesId, _):
+            isHomeBriefingSheetPresented = false
+            selectDestination(.macro)
+            if let seriesId, !seriesId.isEmpty {
+                Task { await loadMacroSeries(seriesId: seriesId) }
             }
         case .portfolio:
             isHomeBriefingSheetPresented = false
@@ -1395,6 +1447,7 @@ final class SpontraStore {
         let researchETag = diskCache.meta(forKey: researchListCacheKey)?.etag
         let shouldRefreshCompany = activeDestination == .company && !selectedTicker.isEmpty
         let shouldRefreshPortfolio = account.isSignedIn && (activeDestination == .portfolio || activeDestination == .home)
+        let shouldRefreshAgent = account.isSignedIn && activeDestination == .home
         let tickerToRefresh = selectedTicker
 
         async let homeTask = try? api.fetchHomeDigest(ifNoneMatch: homeETag)
@@ -1407,8 +1460,11 @@ final class SpontraStore {
         async let portfolioTask: Void = shouldRefreshPortfolio
             ? loadPortfolio(force: true)
             : ()
+        async let agentTask: Void = shouldRefreshAgent
+            ? loadAgentState(incremental: true)
+            : ()
 
-        let (homeRes, researchRes, _, _, _, _) = await (homeTask, researchTask, macroTask, companyTask, accountTask, portfolioTask)
+        let (homeRes, researchRes, _, _, _, _, _) = await (homeTask, researchTask, macroTask, companyTask, accountTask, portfolioTask, agentTask)
         if let homeRes {
             switch homeRes {
             case .modified(let home, let data, let etag):

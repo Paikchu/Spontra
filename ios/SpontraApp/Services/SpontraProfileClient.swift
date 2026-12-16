@@ -36,7 +36,7 @@ enum ProfileLoginError: LocalizedError {
         case .forbidden: "当前账号无权访问此持仓数据。"
         case .http(let code): "账号服务暂时无法完成请求（\(code)）。"
         case .serverMessage(let code, let detail): "\(detail)（\(code)）"
-        case .decodingFailed(let detail): "持仓数据解析失败：\(detail)"
+        case .decodingFailed(let detail): "服务数据解析失败：\(detail)"
         case .keychain: "无法在此设备上保存登录状态。"
         }
     }
@@ -81,6 +81,7 @@ enum PortfolioFetchResult: Sendable {
 
 @MainActor
 final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private static let agentCapabilities = "macro_signal"
     private static let origin: URL = {
         let fallback = URL(string: "https://account.businessview.info")!
         #if DEBUG
@@ -257,6 +258,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         var request = URLRequest(url: endpoint)
         request.httpMethod = "GET"
         request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue(Self.agentCapabilities, forHTTPHeaderField: "X-Spontra-Agent-Capabilities")
         let (data, status) = try await response(to: request, timeout: 25)
         if status == 401 { throw ProfileLoginError.expired }
         if status == 403 { throw ProfileLoginError.forbidden }
@@ -287,6 +289,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue(Self.agentCapabilities, forHTTPHeaderField: "X-Spontra-Agent-Capabilities")
         request.timeoutInterval = 180
         request.httpBody = try? JSONEncoder().encode(
             Payload(clientMessageId: clientMessageId, text: text, attachments: attachments)
@@ -296,7 +299,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         let finalRequest = request
 
         return AsyncThrowingStream { continuation in
-            let task = Task {
+            let task = Task.detached(priority: .userInitiated) {
                 do {
                     let (bytes, response) = try await urlSession.bytes(for: finalRequest)
                     guard let http = response as? HTTPURLResponse else {
@@ -375,6 +378,19 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         }
     }
 
+    func abortAgentTurn(session: ProfileSession, operationId: String) async throws {
+        struct Body: Encodable { let operationId: String }
+        let endpoint = URL(string: "\(Self.profilePath)/agent/abort", relativeTo: Self.origin)!.absoluteURL
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(Self.agentCapabilities, forHTTPHeaderField: "X-Spontra-Agent-Capabilities")
+        request.httpBody = try JSONEncoder().encode(Body(operationId: operationId))
+        let (_, status) = try await response(to: request, timeout: 10)
+        if status == 401 { throw ProfileLoginError.expired }
+    }
+
     func updateAgentBriefing(
         session: ProfileSession,
         briefingId: String,
@@ -387,6 +403,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         request.httpMethod = "PATCH"
         request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(Self.agentCapabilities, forHTTPHeaderField: "X-Spontra-Agent-Capabilities")
         request.httpBody = try JSONEncoder().encode(["read": read, "dismiss": dismiss])
         let (data, status) = try await response(to: request, timeout: 15)
         if status == 401 { throw ProfileLoginError.expired }
@@ -399,6 +416,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue(Self.agentCapabilities, forHTTPHeaderField: "X-Spontra-Agent-Capabilities")
         let (data, status) = try await response(to: request, timeout: 15)
         if status == 401 { throw ProfileLoginError.expired }
         guard status == 200 else { throw ProfileLoginError.http(status) }
@@ -414,6 +432,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         request.httpMethod = "PUT"
         request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(Self.agentCapabilities, forHTTPHeaderField: "X-Spontra-Agent-Capabilities")
         request.httpBody = try JSONEncoder().encode(input)
         let (data, status) = try await response(to: request, timeout: 20)
         if status == 401 { throw ProfileLoginError.expired }
@@ -435,6 +454,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         var request = URLRequest(url: endpoint)
         request.httpMethod = "DELETE"
         request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue(Self.agentCapabilities, forHTTPHeaderField: "X-Spontra-Agent-Capabilities")
         let (data, status) = try await response(to: request, timeout: 15)
         if status == 401 { throw ProfileLoginError.expired }
         guard status == 200 else { throw ProfileLoginError.http(status) }
@@ -451,6 +471,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         request.httpMethod = "POST"
         request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(Self.agentCapabilities, forHTTPHeaderField: "X-Spontra-Agent-Capabilities")
         request.httpBody = try JSONEncoder().encode(Body(actions: actions))
         let (data, status) = try await response(to: request, timeout: 25)
         if status == 401 { throw ProfileLoginError.expired }
@@ -463,7 +484,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         return try Self.decodePortfolio(RebalanceSimulationResultDTO.self, from: data)
     }
 
-    private static func extractServerError(from data: Data) -> String? {
+    nonisolated private static func extractServerError(from data: Data) -> String? {
         struct ErrorEnvelope: Decodable {
             let error: String?
         }

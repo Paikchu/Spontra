@@ -23,7 +23,7 @@ struct UserToolStepDTO: Codable, Equatable, Sendable, Identifiable {
     let status: String
     let detail: String?
 
-    var id: String { "\(toolName):\(label):\(status)" }
+    var id: String { "\(toolName):\(label):\(status):\(detail ?? "")" }
 }
 
 enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
@@ -31,11 +31,12 @@ enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
     case valuation(ticker: String)
     case companyStream(ticker: String)
     case marketReport(researchKind: String, reportId: String, title: String?)
+    case macroStage(focusTab: String?, seriesId: String?, signalId: String?)
     case portfolio
     case threadItem(threadItemId: String)
 
     private enum CodingKeys: String, CodingKey {
-        case kind, ticker, filingKey, accessionNumber, form, title, researchKind, reportId, threadItemId
+        case kind, ticker, filingKey, accessionNumber, form, title, researchKind, reportId, focusTab, seriesId, signalId, threadItemId
     }
 
     init(from decoder: Decoder) throws {
@@ -59,6 +60,12 @@ enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
                 researchKind: try c.decodeIfPresent(String.self, forKey: .researchKind) ?? "macro",
                 reportId: try c.decode(String.self, forKey: .reportId),
                 title: try c.decodeIfPresent(String.self, forKey: .title)
+            )
+        case "macro_stage":
+            self = .macroStage(
+                focusTab: try c.decodeIfPresent(String.self, forKey: .focusTab),
+                seriesId: try c.decodeIfPresent(String.self, forKey: .seriesId),
+                signalId: try c.decodeIfPresent(String.self, forKey: .signalId)
             )
         case "thread_item":
             self = .threadItem(threadItemId: try c.decode(String.self, forKey: .threadItemId))
@@ -88,6 +95,11 @@ enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
             try c.encode(researchKind, forKey: .researchKind)
             try c.encode(reportId, forKey: .reportId)
             try c.encodeIfPresent(title, forKey: .title)
+        case .macroStage(let focusTab, let seriesId, let signalId):
+            try c.encode("macro_stage", forKey: .kind)
+            try c.encodeIfPresent(focusTab, forKey: .focusTab)
+            try c.encodeIfPresent(seriesId, forKey: .seriesId)
+            try c.encodeIfPresent(signalId, forKey: .signalId)
         case .portfolio:
             try c.encode("portfolio", forKey: .kind)
         case .threadItem(let threadItemId):
@@ -120,6 +132,7 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
         case "valuation": "估值更新"
         case "guardrail_breach": "红线预警"
         case "portfolio_risk": "仓位简报"
+        case "macro_signal": "宏观预警"
         case "market": "市场研报"
         default: "简报"
         }
@@ -246,11 +259,48 @@ struct BrokerageStatusCardDTO: Codable, Equatable, Sendable {
     let actionKind: String
 }
 
+struct MacroSignalCardMetricDTO: Codable, Equatable, Sendable {
+    let labelZh: String
+    let labelEn: String
+    let value: String
+    let seriesId: String?
+}
+
+struct MacroSignalCardHoldingImpactDTO: Codable, Equatable, Sendable, Identifiable {
+    let ticker: String
+    let weightPct: Double?
+    let pricePosition: String?
+    let gapToBasePct: Double?
+    let stressDrawdownPct: Double?
+    let note: String
+
+    var id: String { ticker }
+}
+
+struct MacroSignalCardDTO: Codable, Equatable, Sendable {
+    let cardId: String
+    let signalId: String
+    let category: String
+    let severity: String
+    let transition: String
+    let badge: String
+    let title: String
+    let asOf: String
+    let metrics: [MacroSignalCardMetricDTO]
+    let whatItMeans: String
+    let portfolioImpact: String
+    let valuationImpact: String
+    let affectedHoldings: [MacroSignalCardHoldingImpactDTO]
+    let suggestedFollowUps: [String]
+    let target: UserBriefingTargetDTO
+}
+
 enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
     case rebalanceSim(RebalanceSimCardDTO)
     case guardrailProposal(GuardrailProposalCardDTO)
     case reportLink(ReportLinkCardDTO)
     case brokerageStatus(BrokerageStatusCardDTO)
+    case macroSignal(MacroSignalCardDTO)
 
     var id: String {
         switch self {
@@ -258,6 +308,7 @@ enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
         case .guardrailProposal(let c): c.cardId
         case .reportLink(let c): c.cardId
         case .brokerageStatus(let c): c.cardId
+        case .macroSignal(let c): c.cardId
         }
     }
 
@@ -275,6 +326,8 @@ enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
             self = .reportLink(try ReportLinkCardDTO(from: decoder))
         case "brokerage_status":
             self = .brokerageStatus(try BrokerageStatusCardDTO(from: decoder))
+        case "macro_signal":
+            self = .macroSignal(try MacroSignalCardDTO(from: decoder))
         default:
             throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "Unknown card kind \(kind)")
         }
@@ -294,6 +347,9 @@ enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
             try card.encode(to: encoder)
         case .brokerageStatus(let card):
             try c.encode("brokerage_status", forKey: .kind)
+            try card.encode(to: encoder)
+        case .macroSignal(let card):
+            try c.encode("macro_signal", forKey: .kind)
             try card.encode(to: encoder)
         }
     }
@@ -334,10 +390,6 @@ struct UserAgentStateResponseDTO: Codable, Equatable, Sendable {
 struct UserAgentBriefingsResponseDTO: Codable, Equatable, Sendable {
     let briefings: [UserBriefingItemDTO]
     let unreadBriefingsCount: Int
-}
-
-struct UserAgentGuardrailsResponseDTO: Codable, Equatable, Sendable {
-    let guardrails: [UserRiskGuardrailDTO]
 }
 
 struct UserAgentUpsertGuardrailResponseDTO: Codable, Equatable, Sendable {

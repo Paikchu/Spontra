@@ -17,15 +17,26 @@ struct HomeBriefingSheetView: View {
     @State private var newRuleThreshold = "25"
     @State private var isSavingRule = false
 
-    private static let ruleKinds: [(id: String, label: String, needsTicker: Bool, placeholder: String)] = [
-        ("max_single_weight", "单票权重上限 (%)", false, "25"),
-        ("max_underlying_weight", "单底层含期权上限 (%)", false, "30"),
-        ("min_cash_pct", "现金比例下限 (%)", false, "15"),
-        ("min_margin_excess", "保证金缓冲下限 ($)", false, "50000"),
-        ("max_option_notional_pct", "期权名义杠杆上限 (%)", false, "40"),
-        ("price_below", "个股跌破警戒价 ($)", true, "150"),
-        ("price_above", "个股突破目标价 ($)", true, "220"),
+    private static let ruleKinds: [(id: String, label: String, needsTicker: Bool, isMacro: Bool, allowNegative: Bool, placeholder: String)] = [
+        ("max_single_weight", "单票权重上限 (%)", false, false, false, "25"),
+        ("max_underlying_weight", "单底层含期权上限 (%)", false, false, false, "30"),
+        ("min_cash_pct", "现金比例下限 (%)", false, false, false, "15"),
+        ("min_margin_excess", "保证金缓冲下限 ($)", false, false, false, "50000"),
+        ("max_option_notional_pct", "期权名义杠杆上限 (%)", false, false, false, "40"),
+        ("price_below", "个股跌破警戒价 ($)", true, false, false, "150"),
+        ("price_above", "个股突破目标价 ($)", true, false, false, "220"),
+        ("macro_curve_10y_2y_below", "10Y-2Y 利差跌破阈值 (bps)", false, true, true, "0"),
+        ("macro_curve_10y_3m_below", "10Y-3M 利差跌破阈值 (bps)", false, true, true, "-25"),
+        ("macro_hy_oas_above", "高收益信用利差突破 (bps)", false, true, false, "400"),
+        ("macro_real_10y_above", "10Y 实际利率突破 (%)", false, true, false, "2.3"),
     ]
+
+    private var availableRuleKinds: [(id: String, label: String, needsTicker: Bool, isMacro: Bool, allowNegative: Bool, placeholder: String)] {
+        if store.agentHasPortfolioAccess {
+            return Self.ruleKinds
+        }
+        return Self.ruleKinds.filter(\.isMacro)
+    }
 
     var body: some View {
         NavigationStack {
@@ -55,8 +66,13 @@ struct HomeBriefingSheetView: View {
                             store.markAllBriefingsRead()
                         }
                         .font(.subheadline)
-                    } else if segment == .guardrails, store.agentHasPortfolioAccess {
+                    } else if segment == .guardrails {
                         Button {
+                            if !availableRuleKinds.contains(where: { $0.id == newRuleKind }),
+                               let first = availableRuleKinds.first {
+                                newRuleKind = first.id
+                                newRuleThreshold = first.placeholder
+                            }
                             withAnimation(.easeOut(duration: 0.2)) {
                                 isAddingRule.toggle()
                             }
@@ -152,23 +168,24 @@ struct HomeBriefingSheetView: View {
         List {
             if !store.agentHasPortfolioAccess {
                 Section {
-                    Text("当前账号尚未开通 SnapTrade 只读持仓连接，风控红线监控仅对已接入持仓的账号生效。")
+                    Text("当前账号尚未接入只读持仓连接，仅可添加和监控宏观预警红线；接入持仓后可配置单票与仓位红线。")
                         .font(.footnote)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
                 .listRowBackground(DesignTokens.Colors.card)
-            } else {
-                if isAddingRule {
-                    addRuleSection
-                }
+            }
 
-                Section {
-                    if store.agentGuardrails.isEmpty {
-                        Text("尚未设定风控红线。你可以点左上角「+」手动添加，或在主页对话里直接告诉 Spontra（例如「帮我把单票上限设为 25%，现金不低于 15%」）。")
-                            .font(.footnote)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .listRowBackground(DesignTokens.Colors.card)
-                    } else {
+            if isAddingRule {
+                addRuleSection
+            }
+
+            Section {
+                if store.agentGuardrails.isEmpty {
+                    Text("尚未设定风控红线。你可以点左上角「+」手动添加，或在主页对话里直接告诉 Spontra（例如「帮我把单票上限设为 25%，或利差跌破 0 bps 提醒我」）。")
+                        .font(.footnote)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .listRowBackground(DesignTokens.Colors.card)
+                } else {
                         ForEach(store.agentGuardrails) { rule in
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 4) {
@@ -227,18 +244,20 @@ struct HomeBriefingSheetView: View {
                         }
                     }
                 } header: {
-                    Text("自动监控规则（持仓同步时零延迟评估）")
+                    Text("自动监控规则（持仓与宏观数据更新时自动评估）")
                 }
-            }
         }
         .scrollContentBackground(.hidden)
     }
 
     private var addRuleSection: some View {
-        let meta = Self.ruleKinds.first(where: { $0.id == newRuleKind }) ?? Self.ruleKinds[0]
+        let kinds = availableRuleKinds
+        let meta = kinds.first(where: { $0.id == newRuleKind }) ?? kinds[0]
+        let trimmedTicker = newRuleTicker.trimmingCharacters(in: .whitespacesAndNewlines)
+        let missingRequiredTicker = meta.needsTicker && trimmedTicker.isEmpty
         return Section("新增风控红线") {
             Picker("规则类型", selection: $newRuleKind) {
-                ForEach(Self.ruleKinds, id: \.id) { item in
+                ForEach(kinds, id: \.id) { item in
                     Text(item.label).tag(item.id)
                 }
             }
@@ -250,7 +269,7 @@ struct HomeBriefingSheetView: View {
             }
 
             TextField("阈值（如 \(meta.placeholder)）", text: $newRuleThreshold)
-                .keyboardType(.decimalPad)
+                .keyboardType(meta.allowNegative ? .numbersAndPunctuation : .decimalPad)
 
             Button {
                 submitNewRule()
@@ -263,14 +282,16 @@ struct HomeBriefingSheetView: View {
                     Spacer()
                 }
             }
-            .disabled(isSavingRule || Double(newRuleThreshold.trimmingCharacters(in: .whitespaces)) == nil)
+            .disabled(isSavingRule || missingRequiredTicker || Double(newRuleThreshold.trimmingCharacters(in: .whitespaces)) == nil)
         }
         .listRowBackground(DesignTokens.Colors.card)
     }
 
     private func submitNewRule() {
-        guard let value = Double(newRuleThreshold.trimmingCharacters(in: .whitespaces)) else { return }
+        let meta = availableRuleKinds.first(where: { $0.id == newRuleKind }) ?? availableRuleKinds[0]
         let ticker = newRuleTicker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !(meta.needsTicker && ticker.isEmpty) else { return }
+        guard let value = Double(newRuleThreshold.trimmingCharacters(in: .whitespaces)) else { return }
         isSavingRule = true
         Task {
             defer { isSavingRule = false }
@@ -306,6 +327,7 @@ struct HomeBriefingSheetView: View {
         switch unit {
         case "pct": String(format: "%.1f%%", value)
         case "usd": String(format: "$%.0f", value)
+        case "bps": String(format: "%.0f bps", value)
         default: String(format: "$%.2f", value)
         }
     }

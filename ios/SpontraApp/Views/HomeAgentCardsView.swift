@@ -15,6 +15,8 @@ struct HomeAgentCardView: View {
             ReportLinkCardView(card: report)
         case .brokerageStatus(let broker):
             BrokerageStatusCardView(card: broker)
+        case .macroSignal(let macroCard):
+            MacroSignalCardView(card: macroCard, onPromptFollowUp: onPromptFollowUp)
         }
     }
 }
@@ -263,11 +265,10 @@ private struct GuardrailProposalCardView: View {
     @Environment(SpontraStore.self) private var store
     let card: GuardrailProposalCardDTO
 
-    @State private var localDecision: String?
     @State private var isSaving = false
 
     private var effectiveDecision: String {
-        localDecision ?? card.decision
+        store.guardrailCardDecisions[card.cardId] ?? card.decision
     }
 
     var body: some View {
@@ -321,7 +322,7 @@ private struct GuardrailProposalCardView: View {
 
                     Button {
                         withAnimation(.easeOut(duration: 0.2)) {
-                            localDecision = "dismissed"
+                            store.guardrailCardDecisions[card.cardId] = "dismissed"
                         }
                     } label: {
                         Text("忽略")
@@ -351,7 +352,7 @@ private struct GuardrailProposalCardView: View {
             defer { isSaving = false }
             if await store.saveGuardrail(card.guardrail) != nil {
                 withAnimation(.easeOut(duration: 0.2)) {
-                    localDecision = "accepted"
+                    store.guardrailCardDecisions[card.cardId] = "accepted"
                 }
             }
         }
@@ -472,6 +473,138 @@ private struct BrokerageStatusCardView: View {
                 }
             } label: {
                 Text(card.actionLabel)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 42)
+                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
+        }
+    }
+}
+
+// MARK: - 5. 宏观异动与持仓传导卡片
+
+private struct MacroSignalCardView: View {
+    @Environment(SpontraStore.self) private var store
+    let card: MacroSignalCardDTO
+    let onPromptFollowUp: (String) -> Void
+
+    private var severityColor: Color {
+        switch card.severity {
+        case "high", "critical": DesignTokens.Colors.financialDown
+        case "medium", "watch": DesignTokens.Colors.financialShift
+        default: DesignTokens.Colors.techCyan
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(alignment: .top, spacing: 8) {
+                Text(card.badge)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(severityColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(severityColor.opacity(0.14), in: Capsule())
+
+                Spacer(minLength: 4)
+
+                Text(String(card.asOf.prefix(10)))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+            }
+
+            Text(card.title)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !card.metrics.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(card.metrics, id: \.labelEn) { metric in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(metric.labelZh)
+                                    .font(.caption2)
+                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                Text(metric.value)
+                                    .font(.caption.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                    }
+                }
+            }
+
+            if !card.whatItMeans.isEmpty {
+                Text(card.whatItMeans)
+                    .font(.footnote)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !card.portfolioImpact.isEmpty {
+                Text("组合传导：\(card.portfolioImpact)")
+                    .font(.caption)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !card.affectedHoldings.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(card.affectedHoldings.prefix(4))) { holding in
+                        HStack(alignment: .top, spacing: 6) {
+                            Text(holding.ticker)
+                                .font(.caption2.weight(.bold).monospacedDigit())
+                                .foregroundStyle(DesignTokens.Colors.techCyan)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(DesignTokens.Colors.techCyan.opacity(0.14), in: Capsule())
+                            Text(holding.note)
+                                .font(.caption2)
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+
+            if !card.suggestedFollowUps.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(card.suggestedFollowUps.prefix(3), id: \.self) { prompt in
+                            Button {
+                                onPromptFollowUp(prompt)
+                            } label: {
+                                Text(prompt)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(DesignTokens.Colors.techBlue)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(DesignTokens.Colors.techBlue.opacity(0.12), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            Button {
+                store.openBriefingTarget(card.target)
+            } label: {
+                Text("查看宏观与利差详情")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(maxWidth: .infinity)

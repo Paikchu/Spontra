@@ -185,13 +185,87 @@ final class SpontraAccount {
         text: String,
         attachments: [UserChatAttachmentDTO]
     ) async throws -> AsyncThrowingStream<UserAgentSseEventDTO, Error> {
-        let session = try await withAuthorizedSession { $0 }
-        return client.streamAgentMessage(
-            session: session,
-            clientMessageId: clientMessageId,
-            text: text,
-            attachments: attachments
-        )
+        let generation = sessionGeneration
+        guard var current = session else { throw ProfileLoginError.expired }
+        if current.expiresAt.timeIntervalSinceNow < 30 {
+            do {
+                current = try await refreshSession(basedOn: current, generation: generation)
+            } catch ProfileLoginError.expired {
+                if generation == sessionGeneration {
+                    expireSession()
+                }
+                throw ProfileLoginError.expired
+            }
+        }
+
+        let client = self.client
+        return AsyncThrowingStream { continuation in
+            let task = Task { @MainActor [weak self] in
+                guard let self else {
+                    continuation.finish(throwing: CancellationError())
+                    return
+                }
+                @MainActor
+                func consume(_ activeSession: ProfileSession) async throws {
+                    let stream = client.streamAgentMessage(
+                        session: activeSession,
+                        clientMessageId: clientMessageId,
+                        text: text,
+                        attachments: attachments
+                    )
+                    for try await event in stream {
+                        if Task.isCancelled { throw CancellationError() }
+                        if self.sessionGeneration != generation { throw CancellationError() }
+                        continuation.yield(event)
+                    }
+                }
+
+                var yieldedAny = false
+                do {
+                    let stream = client.streamAgentMessage(
+                        session: current,
+                        clientMessageId: clientMessageId,
+                        text: text,
+                        attachments: attachments
+                    )
+                    for try await event in stream {
+                        if Task.isCancelled { throw CancellationError() }
+                        if self.sessionGeneration != generation { throw CancellationError() }
+                        yieldedAny = true
+                        continuation.yield(event)
+                    }
+                    continuation.finish()
+                } catch ProfileLoginError.expired where !yieldedAny {
+                    do {
+                        let renewed = try await self.refreshSession(basedOn: current, generation: generation)
+                        try await consume(renewed)
+                        continuation.finish()
+                    } catch ProfileLoginError.expired {
+                        if generation == self.sessionGeneration {
+                            self.expireSession()
+                        }
+                        continuation.finish(throwing: ProfileLoginError.expired)
+                    } catch is CancellationError {
+                        continuation.finish()
+                    } catch {
+                        continuation.finish(throwing: error)
+                    }
+                } catch is CancellationError {
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
+    func abortAgentTurn(operationId: String) async {
+        _ = try? await withAuthorizedSession { session in
+            try await client.abortAgentTurn(session: session, operationId: operationId)
+        }
     }
 
     func updateAgentBriefing(

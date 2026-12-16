@@ -98,6 +98,8 @@ struct PortfolioPositionDTO: Codable, Equatable, Sendable, Identifiable {
     let estimatedBaseMarketValue: Double
     let unrealizedPnl: Double?
     let unrealizedPnlPct: Double?
+    let dayPnl: Double?
+    let dayChangePct: Double?
     let weightPct: Double
     let currency: String
     let fxRateToBase: Double
@@ -133,6 +135,8 @@ struct PortfolioExposureDTO: Codable, Equatable, Sendable {
     let top1WeightPct: Double
     let top5WeightPct: Double
     let hhi: Double
+    let dayPnl: Double?
+    let dayChangePct: Double?
     let sectorWeights: [String: Double]
     let assetClassWeights: [String: Double]
     let currencyWeights: [String: Double]
@@ -410,6 +414,8 @@ enum PortfolioPreviewFixtures {
                 top1WeightPct: 0,
                 top5WeightPct: 0,
                 hhi: 0,
+                dayPnl: 0,
+                dayChangePct: 0,
                 sectorWeights: [:],
                 assetClassWeights: ["cash": 100],
                 currencyWeights: ["USD": 100],
@@ -578,6 +584,8 @@ enum PortfolioPreviewFixtures {
                         estimatedBaseMarketValue: 59850,
                         unrealizedPnl: 14406,
                         unrealizedPnlPct: 31.7,
+                        dayPnl: 680,
+                        dayChangePct: 1.15,
                         weightPct: 29.9,
                         currency: "USD",
                         fxRateToBase: 1,
@@ -615,6 +623,8 @@ enum PortfolioPreviewFixtures {
                         estimatedBaseMarketValue: 72520,
                         unrealizedPnl: 7420,
                         unrealizedPnlPct: 11.4,
+                        dayPnl: 410,
+                        dayChangePct: 0.57,
                         weightPct: 36.2,
                         currency: "USD",
                         fxRateToBase: 1,
@@ -640,6 +650,8 @@ enum PortfolioPreviewFixtures {
                         estimatedBaseMarketValue: 4260,
                         unrealizedPnl: 810,
                         unrealizedPnlPct: 23.5,
+                        dayPnl: 185,
+                        dayChangePct: 4.54,
                         weightPct: 2.1,
                         currency: "USD",
                         fxRateToBase: 1,
@@ -669,7 +681,9 @@ enum PortfolioPreviewFixtures {
                     optionNotional: 42750,
                     top1WeightPct: 36.2,
                     top5WeightPct: 68.2,
-                    hhi: 0.22,
+                    hhi: 2200,
+                    dayPnl: 1275,
+                    dayChangePct: 0.64,
                     sectorWeights: ["Broad Tech ETF": 36.2, "Semiconductors": 32.0],
                     assetClassWeights: ["etf": 36.2, "equity": 29.9, "option": 2.1, "cash": 22.1],
                     currencyWeights: ["USD": 92.1, "CAD": 7.9],

@@ -69,10 +69,6 @@ actor SpontraAPIClient {
         )
     }
 
-    func fetchMacroValuationPack(ifNoneMatch: String? = nil) async throws -> ConditionalFetchResult<MacroValuationPackDTO> {
-        try await requestConditional("/api/business/v1/macro/valuation-pack", ifNoneMatch: ifNoneMatch)
-    }
-
     func fetchResearchDetail(
         reportId: String,
         version: String?,
@@ -204,23 +200,7 @@ actor SpontraAPIClient {
         )
     }
 
-    func fetchCompanyFlow(ticker: String) async throws -> CompanyFlowAPIResponse {
-        try await fetchCachedCompanyResource(
-            ticker: ticker,
-            resource: "",
-            cacheKey: "company_\(ticker)_publication"
-        )
-    }
-
-    func fetchCapitalStructure(ticker: String) async throws -> CapitalAPIResponse {
-        try await fetchCachedCompanyResource(
-            ticker: ticker,
-            resource: "/capital",
-            cacheKey: "company_\(ticker)_capital"
-        )
-    }
-
-    /// Disk-backed conditional GET for company views (`businessMap`, `companyFlow`, `capital`).
+    /// Disk-backed conditional GET for company views (`businessMap`).
     /// Reuses fresh local disk copy within 5 minutes and validates via `If-None-Match` afterwards.
     private func fetchCachedCompanyResource<T: Decodable>(
         ticker: String,

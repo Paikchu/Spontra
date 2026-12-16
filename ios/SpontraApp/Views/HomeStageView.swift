@@ -10,6 +10,7 @@ struct HomeStageView: View {
     @State private var pendingAttachments: [UserChatAttachmentDTO] = []
     @State private var isBriefingCollapsed: Bool = false
     @State private var activeBriefingIndex: Int = 0
+    @State private var isNearBottom: Bool = true
     @State private var dictation = SpeechDictationController()
     @FocusState private var isComposerFocused: Bool
 
@@ -339,6 +340,7 @@ struct HomeStageView: View {
         case .filing, .marketReport: "打开完整报告"
         case .valuation: "查看估值模型"
         case .companyStream: "查看个股动态"
+        case .macroStage: "查看宏观信号"
         case .portfolio: "前往持仓页"
         case .threadItem: "定位到对话"
         }
@@ -418,20 +420,34 @@ struct HomeStageView: View {
                     }
                 }
             }
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                let distance = geo.contentSize.height - (geo.contentOffset.y + geo.containerSize.height)
+                return distance <= 120
+            } action: { _, nearBottom in
+                isNearBottom = nearBottom
+            }
             .onAppear {
                 scrollToBottom(proxy: proxy, animated: false)
             }
             .onChange(of: store.agentItems.count) { _, _ in
-                scrollToBottom(proxy: proxy, animated: !reduceMotion)
+                if isNearBottom || store.isAgentStreaming {
+                    scrollToBottom(proxy: proxy, animated: !reduceMotion)
+                }
             }
             .onChange(of: store.agentItems.last?.id) { _, _ in
-                scrollToBottom(proxy: proxy, animated: !reduceMotion)
+                if isNearBottom || store.isAgentStreaming {
+                    scrollToBottom(proxy: proxy, animated: !reduceMotion)
+                }
             }
             .onChange(of: store.streamingBubbles.last?.text) { _, _ in
-                scrollToBottom(proxy: proxy, animated: false)
+                if isNearBottom {
+                    scrollToBottom(proxy: proxy, animated: false)
+                }
             }
             .onChange(of: store.streamingCards.count) { _, _ in
-                scrollToBottom(proxy: proxy, animated: !reduceMotion)
+                if isNearBottom {
+                    scrollToBottom(proxy: proxy, animated: !reduceMotion)
+                }
             }
             .onChange(of: store.scrollToThreadItemId) { _, targetId in
                 guard let targetId else { return }
@@ -628,6 +644,14 @@ struct HomeStageView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 // 左侧「+」快捷上下文菜单
                 Menu {
+                    Button {
+                        appendAttachment(
+                            UserChatAttachmentDTO(kind: "macro_monitor", ticker: nil, label: "当前宏观市场状态")
+                        )
+                    } label: {
+                        Label("附加宏观监控上下文", systemImage: "waveform.path.ecg")
+                    }
+
                     if store.agentHasPortfolioAccess {
                         Button {
                             appendAttachment(
@@ -817,18 +841,36 @@ struct HomeStageView: View {
         isoWithFractional.date(from: raw) ?? isoStandard.date(from: raw)
     }
 
+    private static let todayTimeFmt: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "'今天' HH:mm"
+        return f
+    }()
+
+    private static let yesterdayTimeFmt: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "'昨天' HH:mm"
+        return f
+    }()
+
+    private static let dateTimeFmt: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M月d日 HH:mm"
+        return f
+    }()
+
     private static func formatDotsTimestamp(_ raw: String) -> String {
         guard let date = parseISO(raw) else { return String(raw.prefix(16)) }
         let cal = Calendar.current
-        let timeFmt = DateFormatter()
-        timeFmt.locale = Locale(identifier: "zh_CN")
         if cal.isDateInToday(date) {
-            timeFmt.dateFormat = "'今天' HH:mm"
+            return todayTimeFmt.string(from: date)
         } else if cal.isDateInYesterday(date) {
-            timeFmt.dateFormat = "'昨天' HH:mm"
+            return yesterdayTimeFmt.string(from: date)
         } else {
-            timeFmt.dateFormat = "M月d日 HH:mm"
+            return dateTimeFmt.string(from: date)
         }
-        return timeFmt.string(from: date)
     }
 }

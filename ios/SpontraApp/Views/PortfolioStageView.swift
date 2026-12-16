@@ -1175,12 +1175,36 @@ struct PortfolioStageView: View {
         return pos
     }
 
+    private static var currencyFormatters: [String: NumberFormatter] = [:]
+
+    private static let isoWithFractionalParser: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    private static let isoStandardParser = ISO8601DateFormatter()
+
+    private static let shortTimestampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd HH:mm"
+        return f
+    }()
+
     private func formatCurrency(_ value: Double?, currency: String) -> String {
         guard let value, value.isFinite else { return "—" }
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        formatter.currencyCode = currency
-        formatter.maximumFractionDigits = abs(value) >= 1000 ? 0 : 2
+        let key = "\(currency):\(abs(value) >= 1000 ? 0 : 2)"
+        let formatter: NumberFormatter
+        if let cached = Self.currencyFormatters[key] {
+            formatter = cached
+        } else {
+            let f = NumberFormatter()
+            f.numberStyle = .currency
+            f.currencyCode = currency
+            f.maximumFractionDigits = abs(value) >= 1000 ? 0 : 2
+            Self.currencyFormatters[key] = f
+            formatter = f
+        }
         return formatter.string(from: NSNumber(value: value)) ?? "\(value) \(currency)"
     }
 
@@ -1199,13 +1223,9 @@ struct PortfolioStageView: View {
 
     private func formatTimestamp(_ raw: String?) -> String {
         guard let raw, !raw.isEmpty else { return "—" }
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = parser.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
+        let date = Self.isoWithFractionalParser.date(from: raw) ?? Self.isoStandardParser.date(from: raw)
         guard let date else { return String(raw.prefix(16)) }
-        let fmt = DateFormatter()
-        fmt.dateFormat = "MM-dd HH:mm"
-        return fmt.string(from: date)
+        return Self.shortTimestampFormatter.string(from: date)
     }
 
     private func macroLabel(_ raw: String) -> String {
