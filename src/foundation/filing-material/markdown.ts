@@ -148,7 +148,7 @@ export async function getMaterialMarkdown(
   range?: { offset: number; length: number },
 ) {
   const store = env.SEC_FILINGS;
-  // Older files remain readable during the migration. New slices need no file lookup.
+  // Older files remain readable during the migration. The full-text reader uses indexed passages directly.
   if (!snapshot.markdown.sourceReceipts) {
     const old = await store.get(snapshot.markdown.key, range ? { range } : undefined);
     if (old) return old;

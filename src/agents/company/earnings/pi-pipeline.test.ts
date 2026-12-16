@@ -1,6 +1,7 @@
+import { nextReading, finishReadingRequest } from "../../../ai/pi/reading.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createInMemoryWorkspace, mountWorkspaceFiles } from "../../../ai/computer/index.ts";
+import { createInMemoryWorkspace } from "../../../ai/computer/index.ts";
 import type { MaterialSnapshot } from "../../../foundation/filing-material/contract.ts";
 import type { FilingSpec } from "./filing-spec.ts";
 import {
@@ -166,109 +167,55 @@ function setupCtx(mode: "rewrite" | "evolve" = "rewrite"): FilingVerifyContext {
   };
 }
 
-async function seedValidDeliverables(ws: ReturnType<typeof createInMemoryWorkspace>) {
-  await mountWorkspaceFiles(ws.fs, [
-    {
-      path: "/workspace/out/calc.mjs",
-      content: `export default async function () {
-        return {
-          computations: [
-            {
-              id: "calc_op_margin",
-              label: "Q3 Operating Margin",
-              codeSnippet: "round((op_income / revenue) * 100, 1)",
-              value: 25,
-              unit: "percent",
-              inputs: [{ ref: "f_opinc" }, { ref: "f_rev" }],
-            },
-          ],
-        };
-      }`,
+async function seedBoundDeliverables(ws: ReturnType<typeof createInMemoryWorkspace>) {
+  const write = (path: string, raw: unknown) => ws.fs.writeFile("/workspace/out/"+path, typeof raw === "string" ? raw : JSON.stringify(raw));
+  const meta = {
+    historyChecks: [] as import("./research-review.ts").HistoryCheck[],
+    title: "Margin expansion lifts operating leverage",
+    category: "earnings_update",
+    reportCard: {
+      overallSignal: { direction: "up", strength: 2 },
+      highlights: [
+        { signal: "positive", text: "Margin reached {{calc_op_margin}}", sourceIds: ["calc_op_margin", "f_rev"] },
+      ],
     },
-    {
-      path: "/workspace/out/charts/rev-trend.json",
-      content: JSON.stringify({
-        id: "rev-trend",
-        title: "Quarterly Revenue",
-        aspect: "wide",
-        span: "quarter",
-        mark: "bar",
-        sourceIds: ["f_rev", "f_prior"],
-        series: [
-          {
-            id: "rev",
-            label: "Revenue",
-            unit: "USD",
-            currency: "USD",
-            points: [
-              { end: "2026-06-30", value: 1_100_000_000 },
-              { end: "2026-09-30", value: 1_200_000_000 },
-            ],
-          },
-        ],
-      }),
-    },
-    {
-      path: "/workspace/out/meta.json",
-      content: JSON.stringify({
-        title: "Margin expansion lifts operating leverage",
-        category: "earnings_update",
-        reportCard: {
-          overallSignal: { direction: "up", strength: 2 },
-          highlights: [
-            { signal: "positive", text: "Operating margin reached 25.0%", sourceIds: ["calc_op_margin", "f_rev"] },
-          ],
-        },
-        investmentChains: [
-          {
-            id: "chain-margin",
-            priorAssumption: "Operating margin 23%",
-            newEvidence: "Operating margin reached 25%",
-            revisedAssumption: "Operating margin sustains near 25%",
-            financialEffect: "Higher EBIT conversion",
-            valuationEffect: "Supports cash flow multiple",
-            quantificationStatus: "quantifiable",
-            sourceIds: ["f_rev", "f_opinc"],
-            computationRefs: ["calc_op_margin"],
-            missingInputs: [],
-            counterEvidence: "Input costs may rise",
-            verification: "Track Q4 margin",
-            window: "2026-Q4",
-          },
-        ],
-      }),
-    },
-    {
-      path: "/workspace/out/blocks/summary.html",
-      content: `<h2>Margin expansion lifts operating leverage</h2><p>Revenue reached <data value="1200" data-ref="f_rev" data-origin="source">$1,200M</data> with a <data value="25" data-ref="calc_op_margin" data-origin="computed">25.0%</data> margin.</p>`,
-    },
-    {
-      path: "/workspace/out/blocks/highlights.html",
-      content: `<h2>Revenue and operating income expanded</h2><p>Operating income hit <data value="300" data-ref="f_opinc" data-origin="source">$300M</data>.</p><figure data-chart="rev-trend"></figure>`,
-    },
-    {
-      path: "/workspace/out/blocks/risks.html",
-      content: `<h2>Margin durability depends on cost discipline</h2><p>Key assumptions carry execution risk (<a data-source="b_mdna">MD&amp;A</a>).</p>`,
-    },
-    {
-      path: "/workspace/out/blocks/overlooked.html",
-      content: `<h2>Footnotes highlight working capital focus</h2><p>Details documented in <a data-source="b_mdna">MD&amp;A</a>.</p>`,
-    },
-    {
-      path: "/workspace/out/blocks/versus-prior.html",
-      content: `<h2>Operating profitability tracked higher sequentially</h2><p>Margin stood at <data value="25" data-ref="calc_op_margin" data-origin="computed">25.0%</data>.</p>`,
-    },
-    {
-      path: "/workspace/out/blocks/what-to-watch.html",
-      content: `<h2>Monitor fourth quarter margin sustainability</h2><p>Watch revenue progression (<a data-source="b_mdna">MD&amp;A</a>).</p>`,
-    },
-  ]);
+    investmentChains: [
+      {
+        id: "chain-margin",
+        priorAssumption: "Lower prior margin",
+        newEvidence: "Margin reached {{calc_op_margin}}",
+        revisedAssumption: "Margin is improving",
+        financialEffect: "Higher EBIT conversion",
+        valuationEffect: "Supports cash flow multiple",
+        quantificationStatus: "quantifiable",
+        sourceIds: ["f_rev", "f_opinc"],
+        computationRefs: ["calc_op_margin"],
+        missingInputs: [],
+        counterEvidence: "Input costs may rise",
+        verification: "Track Q4 margin",
+        window: "2026-Q4",
+      },
+    ],
+  };
+  await write("meta.json",meta);
+  await write("metrics.json",[{op:"margin",id:"calc_op_margin",label:"Operating margin",refs:["f_opinc","f_rev"]}]);
+  await write("calc.js","throw Error('user script must not be run')");
+  const chart = {id:"rev-trend",title:"Revenue",mark:"bar",span:"quarter",series:[{id:"rev",label:"Sales",unit:"USD",points:[{ref:"f_prior"},{ref:"f_rev"}]}]};
+  await write("charts/rev-trend.json",chart);
+  const summary = "<h2>Margin expansion lifts operating leverage</h2><p>Revenue reached {{f_rev}} and margin was {{calc_op_margin}}.</p>";
+  await write("blocks/summary.html",summary);
+  await write("blocks/highlights.html",'<h2>Income improved</h2><p>Operating income was {{f_opinc}}.</p><figure data-chart="rev-trend"></figure>');
+  await write("blocks/versus-prior.html","<h2>Operating leverage</h2><p>Margins reached {{calc_op_margin}}.</p>");
+  await write("blocks/risks.html", '<h2>Cost discipline</h2><p>Execution risk (<a data-source="b_mdna">MD&amp;A</a>).</p>');
+  await write("blocks/overlooked.html", '<h2>Working capital</h2><p>Details in <a data-source="b_mdna">MD&amp;A</a>.</p>');
+  await write("blocks/what-to-watch.html", '<h2>Next quarter</h2><p>Watch revenue (<a data-source="b_mdna">MD&amp;A</a>).</p>');
+  return { write, chart, summary, meta };
 }
 
-test("verifyFilingDeliverables validates calc.mjs, dual-track provenance, and compiled charts", async () => {
+test("verifyFilingDeliverables validates host calculations, source provenance, and compiled charts", async () => {
   const ws = createInMemoryWorkspace();
   const ctx = setupCtx("rewrite");
-  await seedValidDeliverables(ws);
+  await seedBoundDeliverables(ws);
 
   const res = await verifyFilingDeliverables(ws, ctx);
   assert.equal(res.ok, true, res.errors.join("; "));
@@ -282,37 +229,25 @@ test("verifyFilingDeliverables validates calc.mjs, dual-track provenance, and co
   assert.equal(preview.browserAvailable, false);
 });
 
-test("verifyFilingDeliverables rejects missing calc.mjs or tampered computations.json", async () => {
+test("disabling independent review cannot switch off numeric binding or trust authored computations", async () => {
   const ws = createInMemoryWorkspace();
-  const ctx = setupCtx("rewrite");
-  await seedValidDeliverables(ws);
-
-  await ws.fs.writeFile(
-    "/workspace/out/computations.json",
-    JSON.stringify([
-      {
-        id: "calc_op_margin",
-        label: "Q3 Operating Margin",
-        codeSnippet: "round((op_income / revenue) * 100, 1)",
-        value: 31,
-        unit: "percent",
-        inputs: [{ ref: "f_opinc" }, { ref: "f_rev" }],
-      },
-    ]),
-  );
-
-  const tampered = await verifyFilingDeliverables(ws, ctx);
-  assert.equal(tampered.ok, false);
-  assert.ok(tampered.errors.some((e) => e.includes("Re-execution mismatch")));
+  const ctx = setupCtx();
+  ctx.spec.analysisReview = false;
+  const {write} = await seedBoundDeliverables(ws);
+  await write("computations.json", [{ id:"calc_op_margin",value:31 }]);
+  const checked = await verifyFilingDeliverables(ws, ctx);
+  assert.equal(checked.assembled?.periodic?.computed.calc_op_margin?.value, 25);
+  await write("metrics.json", []);
+  assert.equal((await verifyFilingDeliverables(ws,ctx)).ok, false);
 });
 
 test("verifyFilingDeliverables rejects unknown data-ref and supports evolve noRevision", async () => {
   const ws = createInMemoryWorkspace();
   const ctx = setupCtx("rewrite");
-  await seedValidDeliverables(ws);
+  await seedBoundDeliverables(ws);
   await ws.fs.writeFile(
     "/workspace/out/blocks/risks.html",
-    `<h2>Cost risk</h2><p>Bad fact <data value="99" data-ref="f_missing" data-origin="source">$99M</data>.</p>`,
+    `<h2>Cost risk</h2><p>Bad fact {{f_missing}}.</p>`,
   );
 
   const badRef = await verifyFilingDeliverables(ws, ctx);
@@ -338,7 +273,7 @@ test("verifyFilingDeliverables rejects unknown data-ref and supports evolve noRe
 test("verifyFilingDeliverables enforces missingFactors on explicit partial_data_insufficient bailout", async () => {
   const ws = createInMemoryWorkspace();
   const ctx = setupCtx("rewrite");
-  await seedValidDeliverables(ws);
+  await seedBoundDeliverables(ws);
 
   const metaObj = JSON.parse(await ws.fs.readFile("/workspace/out/meta.json", "utf8")) as Record<string, unknown>;
   await ws.fs.writeFile("/workspace/out/meta.json", JSON.stringify({ ...metaObj, status: "partial_data_insufficient", missingFactors: [] }));
@@ -362,7 +297,7 @@ test("verifyFilingDeliverables resolves dynamically mounted operator & web sourc
 
   const ws = createInMemoryWorkspace();
   const ctx = setupCtx("rewrite");
-  await seedValidDeliverables(ws);
+  await seedBoundDeliverables(ws);
 
   const sups = await prepareOperatorSupplements(
     [{ title: "IR Call Clarification", url: "https://ir.acme.test/q3-notes", content: "Tooling yield improves next quarter." }],
@@ -409,17 +344,17 @@ test("verifyFilingDeliverables resolves dynamically mounted operator & web sourc
 test("verifyFilingDeliverables enforces table-container and accordion data-slot markup", async () => {
   const ws = createInMemoryWorkspace();
   const ctx = setupCtx("rewrite");
-  await seedValidDeliverables(ws);
+  await seedBoundDeliverables(ws);
 
   await ws.fs.writeFile(
     "/workspace/out/blocks/highlights.html",
-    `<h2>Revenue and operating income expanded</h2><div class="overflow-x-auto"><table><thead><tr><th>Metric</th><th>Q3</th></tr></thead><tbody><tr><td>Revenue</td><td><data value="1200" data-ref="f_rev" data-origin="source">$1,200M</data></td></tr></tbody></table></div><figure data-chart="rev-trend"></figure>`,
+    `<h2>Revenue and operating income expanded</h2><div class="overflow-x-auto"><table><thead><tr><th>Metric</th><th>Q3</th></tr></thead><tbody><tr><td>Revenue</td><td>{{f_rev}}</td></tr></tbody></table></div><figure data-chart="rev-trend"></figure>`,
   );
   const badTable = await verifyFilingDeliverables(ws, ctx);
   assert.equal(badTable.ok, false);
   assert.ok(badTable.errors.some((e) => e.includes("table-container")));
 
-  await seedValidDeliverables(ws);
+  await seedBoundDeliverables(ws);
   await ws.fs.writeFile(
     "/workspace/out/blocks/overlooked.html",
     `<h2>Footnotes highlight working capital focus</h2><div data-slot="accordion" data-type="multiple"><div class="accordion-item"><div class="accordion-trigger">Item</div><div class="accordion-content"><p>Note (<a data-source="b_mdna">MD&amp;A</a>)</p></div></div></div>`,
@@ -438,18 +373,18 @@ test("verifyFilingDeliverables enforces table-container and accordion data-slot 
 
   await ws.fs.writeFile(
     "/workspace/out/blocks/highlights.html",
-    `<h2>Revenue and operating income expanded</h2><div data-slot="table-container" data-pattern="compare"><table data-slot="table"><thead><tr><th>Metric</th><th>Q3</th></tr></thead><tbody><tr><td>Revenue</td><td><data value="1200" data-ref="f_rev" data-origin="source">$1,200M</data></td></tr></tbody></table></div><figure data-chart="rev-trend"></figure>`,
+    `<h2>Revenue and operating income expanded</h2><div data-slot="table-container" data-pattern="compare"><table data-slot="table"><thead><tr><th>Metric</th><th>Q3</th></tr></thead><tbody><tr><td>Revenue</td><td>{{f_rev}}</td></tr></tbody></table></div><figure data-chart="rev-trend"></figure>`,
   );
   await ws.fs.writeFile(
     "/workspace/out/blocks/overlooked.html",
-    `<h2>Footnotes highlight working capital focus</h2><div data-slot="accordion" data-type="multiple" data-pattern="disclosure-list"><div data-slot="accordion-item" data-value="k1"><button data-slot="accordion-trigger"><span>Working capital</span><small>$1,200M</small></button><div data-slot="accordion-content"><p>Detail in <a data-source="b_mdna">MD&amp;A</a>.</p></div></div></div>`,
+    `<h2>Footnotes highlight working capital focus</h2><div data-slot="accordion" data-type="multiple" data-pattern="disclosure-list"><div data-slot="accordion-item" data-value="k1"><button data-slot="accordion-trigger"><span>Working capital</span><small>{{f_rev}}</small></button><div data-slot="accordion-content"><p>Detail in <a data-source="b_mdna">MD&amp;A</a>.</p></div></div></div>`,
   );
   const validSlots = await verifyFilingDeliverables(ws, ctx);
   assert.equal(validSlots.ok, true, validSlots.errors.join("; "));
 });
 
-test("verifyFilingDeliverables blocks magnitude mismatch, 3M/9M period mix, codeSnippet drift, and stripped links", async () => {
-  const { computationProvenanceIssues, sourceFactMagnitudeIssue } = await import("./pi-pipeline.ts");
+test("verifyFilingDeliverables blocks magnitude mismatch and stripped links", async () => {
+  const { sourceFactMagnitudeIssue } = await import("./pi-pipeline.ts");
 
   const magErr = sourceFactMagnitudeIssue(
     { ref: "f_rev", value: "518000", text: "$518B" },
@@ -457,38 +392,9 @@ test("verifyFilingDeliverables blocks magnitude mismatch, 3M/9M period mix, code
   );
   assert.ok(magErr && magErr.includes("does not match cited fact"));
 
-  const periodMixErr = computationProvenanceIssues(
-    {
-      id: "calc_ocf_to_ni",
-      label: "Nine-month OCF to net income",
-      codeSnippet: "round(122675 / 183297 * 100, 2)",
-      value: 66.93,
-      unit: "percent",
-      inputs: [{ ref: "f_ocf_9m" }, { ref: "f_ni_3m" }],
-    },
-    {
-      f_ocf_9m: { origin: "source", ref: "f_ocf_9m", label: "OCF", period: "9 months to 2026-10-25", url: "https://example.test" },
-      f_ni_3m: { origin: "source", ref: "f_ni_3m", label: "Net income", period: "3 months to 2026-10-25", url: "https://example.test" },
-    },
-  );
-  assert.ok(periodMixErr.some((e) => e.includes("mixes 9-month input")));
-
-  const snippetDriftErr = computationProvenanceIssues(
-    {
-      id: "calc_gross_margin_q2",
-      label: "Q2 gross margin",
-      codeSnippet: "round(72142 / 96221 * 100, 2)",
-      value: 75,
-      unit: "percent",
-      inputs: [{ ref: "f_rev" }],
-    },
-    {},
-  );
-  assert.ok(snippetDriftErr.some((e) => e.includes("74.98")));
-
   const ws = createInMemoryWorkspace();
   const ctx = setupCtx("rewrite");
-  await seedValidDeliverables(ws);
+  await seedBoundDeliverables(ws);
   await ws.fs.writeFile(
     "/workspace/out/blocks/risks.html",
     `<h2>Cost risk</h2><p>Margin risk (gross margin commentary) and controls (board investigation).</p>`,
@@ -557,20 +463,17 @@ test("chart documentHtml deduplicates figcaption, formatFigure pads decimals, an
 test("reported values, chart points and independent arithmetic must match frozen facts", async () => {
   for (const variation of ["sign","scale","shown","chart","chain","formula"]) {
     const ws = createInMemoryWorkspace();
-    await seedValidDeliverables(ws);
+    await seedBoundDeliverables(ws);
     const change = async (file:string, mutate:(s:string)=>string) => {
       const path = "/workspace/out/"+file;
       await ws.fs.writeFile(path,mutate(await ws.fs.readFile(path,"utf8")));
     };
-    if (variation === "sign") await change("blocks/summary.html",s=>s.replace('"1200"','"-1200"').replace("$1,200M","-$1,200M"));
-    if (variation === "scale") await change("blocks/summary.html",s=>s.replace("$1,200M","$1,200B"));
-    if (variation === "shown") await change("blocks/summary.html",s=>s.replace("$1,200M","$8,000M"));
-    if (variation === "chart") await change("charts/rev-trend.json",s=>s.replace("1200000000","9999999999"));
-    if (variation === "chain") await change("meta.json",s=>s.replace('["f_rev","f_opinc"]',"[]"));
-    if (variation === "formula") {
-      await change("calc.mjs",s=>s.replace("value: 25","value: 95"));
-      for (const path of ["blocks/summary.html","blocks/versus-prior.html","meta.json"]) await change(path,s=>s.replaceAll("25","95"));
-    }
+    if (variation === "sign") await change("blocks/summary.html",s=>s.replace("{{f_rev}}","-{{f_rev}}"));
+    if (variation === "scale") await change("blocks/summary.html",s=>s.replace("{{f_rev}}","{{f_rev}} billion"));
+    if (variation === "shown") await change("blocks/summary.html",s=>s.replace("{{f_rev}}","$8,000M"));
+    if (variation === "chart") await change("charts/rev-trend.json",s=>s.replace('"ref":"f_rev"','"ref":"f_rev","value":9999999999'));
+    if (variation === "chain") await change("meta.json",s=>s.replace('["f_rev","f_opinc"]','["unknown"]'));
+    if (variation === "formula") await change("metrics.json",s=>s.replace('"f_opinc","f_rev"','"f_rev"'));
     const result=await verifyFilingDeliverables(ws,setupCtx());
     assert.equal(result.ok,false,variation);
   }
@@ -588,16 +491,19 @@ test("focused facts retain period, scale, identifiers and a continuation cursor"
 });
 
 test("do not compare growth on different bases or accept a ratio with missing operands", async () => {
-  const {mixedGrowthComparison,computationProvenanceIssues}=await import("./pi-pipeline.ts");
+  const {mixedGrowthComparison}=await import("./pi-pipeline.ts");
   assert.equal(mixedGrowthComparison("Sales grew 10% sequentially against cost growth of 18% year over year."),true);
   assert.equal(mixedGrowthComparison("Sales grew 10% sequentially and 18% year over year."),false);
   const ctx=setupCtx();
-  const rec={id:"ratio",label:"Profit margin",unit:"percent",codeSnippet:"round(profit / revenue * 100, 2)",inputs:[{ref:"f_rev"}],value:25};
-  assert.match(computationProvenanceIssues(rec,ctx.sourceProvenance).join(" "),/distinct original reference/);
-  assert.deepEqual(computationProvenanceIssues({...rec,inputs:[{ref:"f_opinc"},{ref:"f_rev"}]},ctx.sourceProvenance),[]);
+  const { computeMetrics } = await import("./numeric-engine.ts");
+  const base = {id:"ratio", label:"Profit margin", op:"margin"};
+  assert.throws(()=>computeMetrics([{...base,refs:["f_rev"]}],ctx.sourceProvenance));
+  assert.equal(computeMetrics([{...base,refs:["f_opinc","f_rev"]}],ctx.sourceProvenance).ratio?.value,25);
+  ctx.sourceProvenance.f_rev!.period = "9 months to 2026-09-30";
+  assert.throws(()=>computeMetrics([{...base,refs:["f_opinc","f_rev"]}],ctx.sourceProvenance));
 });
 
-test("Pi mounts current and comparison source slices without fetching Markdown, and resolves each original by ref", async () => {
+test("Pi mounts current and comparison full texts without fetching Markdown, and resolves each original by ref", async () => {
   const { filingPiLoader } = await import("./pi-pipeline.ts");
   const { materialSnapshotKey } = await import("../../../foundation/filing-material/store.ts");
   const { sha256 } = await import("../../../lib/sha256.ts");
@@ -646,13 +552,13 @@ test("Pi mounts current and comparison source slices without fetching Markdown, 
   assert.equal([...files.keys()].some(key => key.includes("/sections/")), false);
   const host = loader.hostModules!(createInMemoryWorkspace() as unknown as Parameters<NonNullable<typeof loader.hostModules>>[0]).spontra!;
   const facts = await host.facts!([{ query: "revenue", tagged: false }], {} as never) as {
-    items: Array<{ ref: string; slice: string; tagged: boolean; shown: string }>;
+    items: Array<{ ref: string; textPath: string; tagged: boolean; shown: string }>;
   };
   assert.deepEqual(facts.items.map(f => f.ref), ["f_previous"]);
   assert.equal(facts.items[0]!.tagged, false);
   assert.equal(facts.items[0]!.shown, "$1,200M");
-  assert.ok(facts.items[0]!.slice.startsWith("/workspace/in/prior/" + prior.ref.accession + "/slices/"));
-  assert.match(String(files.get(facts.items[0]!.slice)), /\[source: b_previous\]\s*Previous quarter\./);
+  assert.ok(facts.items[0]!.textPath.startsWith("/workspace/in/prior/" + prior.ref.accession + "/fulltext.txt"));
+  assert.match(String(files.get(facts.items[0]!.textPath)), /\[b_previous\]\s*Previous quarter\./);
   const raw = await host.original!([{ ref: "b_previous", accession: prior.ref.accession }], {} as never) as { text: string };
   assert.equal(raw.text, "Previous quarter.");
   assert.equal(reads.at(-1), prior.documents[0]!.rawKey);
@@ -719,8 +625,10 @@ test("bound reports render one trusted result across prose, metadata and chart, 
   await write("blocks/summary.html",summary);
   await write("charts/rev-trend.json",{...chart,series:[{...chart.series[0],points:[{ref:"f_rev",value:1}]}]});
   assert.equal((await verifyFilingDeliverables(ws,ctx)).ok,false);
+  await write("charts/rev-trend.json",{...chart,span:"half_year"});
+  assert.match((await verifyFilingDeliverables(ws,ctx)).errors.join(" "),/table and remove/);
   await write("charts/rev-trend.json",chart);
-  meta.reportCard.highlights[0].text="Growth was 25%";
+  meta.reportCard.highlights[0]!.text="Growth was 25%";
   await write("meta.json",meta);
   assert.equal((await verifyFilingDeliverables(ws,ctx)).ok,false);
 });
@@ -816,7 +724,7 @@ test("issuer non-reliance cannot substitute for evidence of auditor withdrawal, 
 test("a token refusal after the last mobile screenshot may finish only the unchanged fully verified report", async () => {
   const ws = createInMemoryWorkspace();
   const ctx = setupCtx("evolve");
-  await seedValidDeliverables(ws);
+  await seedBoundDeliverables(ws);
   const verified = await verifyFilingDeliverables(ws, ctx);
   assert.ok(verified.ok, verified.errors.join(" / "));
   const bases = [{id:"test-article",version:2}];
@@ -856,27 +764,6 @@ test("a token refusal after the last mobile screenshot may finish only the uncha
   assert.equal((await finish()).ok,false);
 });
 
-async function seedBoundDeliverables(ws: ReturnType<typeof createInMemoryWorkspace>) {
-  await seedValidDeliverables(ws);
-  const write = (path: string, raw: unknown) => ws.fs.writeFile("/workspace/out/"+path, typeof raw === "string" ? raw : JSON.stringify(raw));
-  const meta = JSON.parse(await ws.fs.readFile("/workspace/out/meta.json","utf8") as string);
-  const chain=meta.investmentChains[0];
-  chain.priorAssumption="Lower prior margin";
-  chain.newEvidence="Margin reached {{calc_op_margin}}";
-  chain.revisedAssumption="Margin is improving";
-  meta.reportCard.highlights[0].text=chain.newEvidence;
-  await write("meta.json",meta);
-  await write("metrics.json",[{op:"margin",id:"calc_op_margin",label:"Operating margin",refs:["f_opinc","f_rev"]}]);
-  await write("calc.js","throw Error('user script must not be run')");
-  const chart = {id:"rev-trend",title:"Revenue",mark:"bar",span:"quarter",series:[{id:"rev",label:"Sales",unit:"USD",points:[{ref:"f_prior"},{ref:"f_rev"}]}]};
-  await write("charts/rev-trend.json",chart);
-  const summary = "<h2>Margin expansion lifts operating leverage</h2><p>Revenue reached {{f_rev}} and margin was {{calc_op_margin}}.</p>";
-  await write("blocks/summary.html",summary);
-  await write("blocks/highlights.html",'<h2>Income improved</h2><p>Operating income was {{f_opinc}}.</p><figure data-chart="rev-trend"></figure>');
-  await write("blocks/versus-prior.html","<h2>Operating leverage</h2><p>Margins reached {{calc_op_margin}}.</p>");
-  return { write, chart, summary, meta };
-}
-
 test("independent filing review tests prior hypotheses, blocks bad drafts and approves only the exact edition", async () => {
   const { filingPiLoader } = await import("./pi-pipeline.ts");
   const { createReviewAgent } = await import("../../../ai/analysis/index.ts");
@@ -912,6 +799,11 @@ test("independent filing review tests prior hypotheses, blocks bad drafts and ap
   const check=()=>loader.validateBeforeFinish!(run.workspace);
   assert.match(String(loader.workspaceFiles.find(f=>f.path.endsWith("history.json"))?.content),/unavailable/);
   assert.deepEqual(warnings,[]);
+  assert.match((await check()).feedback??"", /Finish reading/);
+  assert.equal((await loader.finalize(run)).ok,false);
+  assert.equal(reviews,0);
+  const reading=loader.hostState!.reading!;
+  while (nextReading(reading)) finishReadingRequest(reading,"toolUse");
   assert.match((await check()).feedback??"",/past judgment/);
   assert.equal(reviews,0);
   meta.historyChecks=[{id:"last",outcome:"confirmed",finding:"Revenue reached {{f_rev}}.",refs:["f_rev"]}];
@@ -935,6 +827,21 @@ test("independent filing review tests prior hypotheses, blocks bad drafts and ap
   assert.equal(final.review.verdict,"approve");
   assert.equal(final.review.rounds.length,2);
   assert.equal(final.history.checks[0].outcome,"confirmed");
-  assert.equal(final.doc.researchMemory[0].test,meta.investmentChains[0].verification);
+  assert.equal(final.doc.researchMemory[0].test,meta.investmentChains[0]!.verification);
   assert.equal(reviews,2);
+});
+
+test("guidance indexes both ends in the same currency and respects an explicit negative outlook", async () => {
+  const { indexProseAmounts, bindText } = await import("./bound-figures.ts");
+  const sources: FilingVerifyContext["sourceProvenance"] = {b_mdna:setupCtx().sourceProvenance.b_mdna!};
+  const disclosure = "Capex of $90 to $95 billion. Cash outlay approximately $70 billion. FCF approximately negative $5 billion.";
+  const rows = indexProseAmounts(sources, [["b_mdna", disclosure]]).map(line => JSON.parse(line));
+  assert.deepEqual(rows.map(r=>r.valueBase), [90e9,95e9,70e9,-5e9]);
+  assert.equal(bindText(rows.map(r=>"{{"+r.ref+"}}").join(" "),sources,{},"guide"),"$90B $95B $70B -$5B");
+  const legacy = "n_b_mdna_" + disclosure.indexOf("$5 billion");
+  assert.equal(Object.hasOwn(sources, legacy),false);
+  indexProseAmounts(sources,[["b_mdna",disclosure]],{replayLegacyMagnitudes:true});
+  assert.equal(sources[legacy]?.valueBase,5e9);
+  const fx = indexProseAmounts({b_mdna:sources.b_mdna!}, [["b_mdna", "€1 to $2 billion, $4.1 to $4.4 million."]]);
+  assert.deepEqual(fx.map(line=>JSON.parse(line).valueBase), [2e9,4.1e6,4.4e6]);
 });

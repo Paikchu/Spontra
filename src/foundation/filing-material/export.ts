@@ -1,16 +1,16 @@
 import { arithmeticUnit } from "../../lib/computed-units.ts";
 import type { WorkspaceFile } from "../../ai/computer/contract.ts";
 import type { DataProvenanceSourceEntry } from "../publishing/artifact-contract.ts";
-import { MATERIAL_LAYOUT_VERSION, type MaterialIndexedBlock, type MaterialSnapshot, type MaterialTable } from "./contract.ts";
+import { type MaterialIndexedBlock, type MaterialSnapshot, type MaterialTable } from "./contract.ts";
 import type { FilingFactRow } from "./filing-content-contract.ts";
 import { periodText } from "./filing-facts.ts";
-import { buildSourceSlices } from "./slices.ts";
+import { filingFullText, FULL_TEXT_FORMAT } from "./fulltext.ts";
 
 export type ExportedMaterialWorkspace = {
   files: WorkspaceFile[];
   sourceProvenance: Record<string, DataProvenanceSourceEntry>;
   validSourceRefs: string[];
-  slicePaths: Map<string, string>;
+  textPaths: Map<string, string>;
 };
 
 const DEFAULT_PREFIX = "/workspace/in/filing";
@@ -128,7 +128,7 @@ export function buildSourceProvenance(snapshot: MaterialSnapshot): Record<string
   return out;
 }
 
-/** Mount source slices and the companion numeric indexes. No Markdown body is required. */
+/** Mount the complete disclosure and independently addressable numeric indexes. */
 export function exportMaterialWorkspaceFiles(
   snapshot: MaterialSnapshot,
   options?: { prefix?: string },
@@ -140,15 +140,11 @@ export function exportMaterialWorkspaceFiles(
 
   const files: WorkspaceFile[] = [];
 
-  const slicePaths = new Map<string, string>();
-  const slices = buildSourceSlices(snapshot).map(({ content, ...info }, index) => {
-    const path = `${prefix}/slices/${String(index + 1).padStart(4, "0")}-${info.kind}.txt`;
-    files.push({ path, content, readOnly: true });
-    for (const ref of info.refs) if (!slicePaths.has(ref)) slicePaths.set(ref, path);
-    return { ...info, path };
-  });
+  const fullText = filingFullText(snapshot);
+  const textPath = prefix + "/fulltext.txt";
+  const textPaths = new Map([...fullText.refs].map(ref => [ref, textPath]));
+  files.push({ path: textPath, content: fullText.content, readOnly: true });
 
-  // Numeric indexes reference the owning slice, never a copy of a nearby paragraph.
   const seen = new Set<string>();
   const factLines = snapshot.facts.map((fact, idx) => {
     const ref = uniqueFactRef(fact, idx, seen);
@@ -160,7 +156,7 @@ export function exportMaterialWorkspaceFiles(
       ref,
       factId: fact.factId,
       passageId: fact.passageId,
-      slice: slicePaths.get(fact.passageId) ?? null,
+      textPath: textPaths.get(fact.passageId) ?? null,
       tableId: table?.tableId ?? null,
       row: fact.row,
       col: fact.col,
@@ -196,10 +192,9 @@ export function exportMaterialWorkspaceFiles(
   });
 
   // Retain structured tables for arithmetic and trace each one to the physical grid.
-  const tableIndex: Array<{ tableId: string; title: string; csvPath: string; metaPath: string; slice: string; sourceUrl: string }> = [];
+  const tableIndex: Array<{ tableId: string; title: string; csvPath: string; metaPath: string; textPath: string; sourceUrl: string }> = [];
   snapshot.tables.forEach((table, idx) => {
-    const slice = slicePaths.get(table.tableId);
-    if (!slice) throw new Error("MISSING_TABLE_SLICE:" + table.tableId);
+    if (!textPaths.has(table.tableId)) throw new Error("MISSING_TABLE_TEXT:" + table.tableId);
     const slug = `${String(idx + 1).padStart(3, "0")}-${slugify(table.title || table.tableId, `table-${idx + 1}`)}`;
     const csvPath = `${prefix}/tables/${slug}.csv`;
     const metaPath = `${prefix}/tables/${slug}.meta.json`;
@@ -209,7 +204,7 @@ export function exportMaterialWorkspaceFiles(
       content: JSON.stringify(
         {
           tableId: table.tableId,
-          slice,
+          textPath,
           documentId: table.documentId,
           title: table.title,
           description: table.description,
@@ -233,7 +228,7 @@ export function exportMaterialWorkspaceFiles(
       title: table.title,
       csvPath,
       metaPath,
-      slice,
+      textPath,
       sourceUrl: table.sourceUrl,
     });
   });
@@ -250,14 +245,14 @@ export function exportMaterialWorkspaceFiles(
         counts: {
           facts: snapshot.facts.length,
           tables: snapshot.tables.length,
-          slices: slices.length,
+          passages: fullText.refs.size,
           documents: snapshot.documents.filter(d => d.type !== "SUBMISSION").length,
           attachments: snapshot.attachments?.length ?? 0,
         },
-        reading: MATERIAL_LAYOUT_VERSION,
+        reading: FULL_TEXT_FORMAT,
         documents: snapshot.documents.filter(d => d.type !== "SUBMISSION").map(({ id, filename, type, url, sha256 }) =>
           ({ id, filename, type, url, sha256 })),
-        slices,
+        textPath,
         tables: tableIndex,
         ...(snapshot.attachments?.length ? { attachments: snapshot.attachments } : {}),
       },
@@ -267,5 +262,5 @@ export function exportMaterialWorkspaceFiles(
     readOnly: true,
   });
 
-  return { files, sourceProvenance, validSourceRefs, slicePaths };
+  return { files, sourceProvenance, validSourceRefs, textPaths };
 }

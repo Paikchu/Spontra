@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { classifyFilingEntry, isSecDerivedNoise } from "./classify.ts";
-import { readFilingReadable } from "./readable.ts";
-import { listFilingAttachments, readCachedAttachmentSource, readFilingAttachment } from "./attachment.ts";
+import { readCachedAttachmentSource, readFilingAttachment } from "./attachment.ts";
 import type { MaterialSnapshot } from "./contract.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 
@@ -59,42 +58,6 @@ test("classifyFilingEntry & isSecDerivedNoise separate 10-Q/8-K hot files, lazy 
   assert.equal(classifyFilingEntry(eightK, { filename: "acme-ex99_1.htm", type: "EX-99.1" }), "eager");
   assert.equal(classifyFilingEntry(eightK, { filename: "acme-ex99_2.pdf", type: "EX-99.2" }), "lazy-pdf");
   assert.equal(classifyFilingEntry(eightK, { filename: "acme-ex10_1.htm", type: "EX-10.1" }), "lazy-exhibit");
-});
-
-test("readFilingReadable opens with primary content and compact attachments-index (no archive-file spam)", async () => {
-  const r2 = mockR2();
-  const snapshot: MaterialSnapshot = {
-    format: "filing-material.index.v2",
-    ref: { ticker: "ACME", accession: "0001-26-000001", version: "v1" },
-    filing: {
-      ticker: "ACME", accession: "0001-26-000001", cik: "0000000001", form: "10-Q",
-      filedAt: "2026-09-11", reportDate: "2026-08-31", companyName: "Acme Corp",
-      primaryDocument: "acme-20260831.htm", documentUrl: "https://example.sec/acme.htm", indexUrl: "https://example.sec/index.htm",
-    },
-    createdAt: "2026-09-11T00:00:00.000Z",
-    documents: [
-      { id: "dsub", filename: "0001-26-000001.txt", type: "SUBMISSION", url: "https://example.sec/sub.txt", contentType: "text/plain", rawKey: "sec-materials/v1/sources/sub", sha256: "subsha", bytes: 500, container: null },
-      { id: "dprim", filename: "acme-20260831.htm", type: "10-Q", url: "https://example.sec/acme.htm", contentType: "text/html", rawKey: "sec-materials/v1/sources/prim", sha256: "primsha", bytes: 200, container: null },
-    ],
-    blocks: [
-      { id: "bprim1", documentId: "dprim", filename: "acme-20260831.htm", sourceUrl: "https://example.sec/acme.htm", title: "Revenue Overview", path: ["MD&A"], kind: "paragraph", storage: "inline", text: "Total revenue increased 18% YoY to $12.4 billion.", tableId: null, locator: { start: 0, end: 48, page: null }, range: null },
-    ],
-    tables: [],
-    facts: [],
-    markdown: { key: "sec-materials/v1/ACME/0001-26-000001/v1/filing.md", bytes: 48, chars: 48 },
-    toc: [{ anchor: "bprim1", title: "Revenue Overview", chars: 48, offset: 0, kind: "primary" }],
-    coverage: { expectedDocuments: 2, archivedDocuments: 2, documents: [], sourceBlocks: 1, retainedBlocks: 1, duplicates: [], excluded: [], tableCells: 0, checkedCells: 0, issues: [] },
-    attachments: [
-      { id: "att_1234567890abcdef", filename: "acme-ex10_07.htm", type: "EX-10.07", description: "Revolving Credit Agreement", contentType: "text/html", url: "https://example.sec/ex10.htm", bytes: 2048, start: 100, end: 500, container: null, tier: "lazy-exhibit" },
-    ],
-  };
-
-  const page = await readFilingReadable({ SEC_FILINGS: r2.bucket }, snapshot);
-  const kinds = page.entries.map(e => ("kind" in e ? e.kind : "text"));
-  assert.equal(kinds.includes("archive-file"), false);
-  assert.equal(kinds.includes("attachments-index"), true);
-  assert.equal(page.entries.some(e => e.kind === "paragraph" && e.text.includes("$12.4 billion")), true);
-  assert.equal(listFilingAttachments(snapshot).length, 1);
 });
 
 test("readFilingAttachment slices submission R2 range lazily, extracts HTML/tables, caches result, and supports source reconstruction", async () => {

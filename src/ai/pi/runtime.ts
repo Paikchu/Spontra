@@ -1,3 +1,4 @@
+import { finishReadingRequest, nextReading, restoreReading, type ReadingPass } from "./reading.ts";
 import { bindReviewStorage, reviewBudgetSpent } from "../analysis/review.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
@@ -80,6 +81,7 @@ export type PiAgentSpec<TResult = unknown> = {
     web: import("../computer/contract.ts").WorkspaceWebState;
     evidence?: Map<string, unknown>;
     review?: import("../analysis/index.ts").ReviewState;
+    reading?: ReadingPass;
     preview?: { digest: string | null; mobileShots: string[] };
   };
   /** Optional host module handlers scoped to the workspace for this run. */
@@ -434,6 +436,8 @@ export class PiRuntime {
             const gs = this.loadGuardrailState(row);
             const monotonicTurn = recordModelRequest(gs);
             const turnInSlice = gs.resumeRequests ?? monotonicTurn;
+            const reading = loaded?.hostState?.reading;
+            if (reading && reading.completed < reading.pages.length) gs.newInfoSinceCheck = true;
             const progress = evaluateTurnProgress(gs, outDigest, turnInSlice, {
               ...DEFAULT_GUARDRAIL_CONFIG,
               ...(loaded?.bailoutHint ? { bailoutHint: loaded.bailoutHint } : {}),
@@ -460,6 +464,9 @@ export class PiRuntime {
             const reviewState=loaded?.hostState?.review;
             if(reviewState){
               const lastReview=reviewState.rounds.at(-1);
+              if (reading && !lastReview && turnInSlice === Math.floor(row.max_turns / 3)) {
+                progress.steerMessage = "One third of your turns used. Write out/metrics.json and start the report now. Save enough time for preview and independent corrections.";
+              }
               if (lastReview?.verdict==="approve")progress.steerMessage="Independent review passed. Submit the exact approved draft immediately.";
               else if(remaining===30 || remaining===16 || remaining===8) progress.steerMessage="Reserve time for independent review. Stop broad exploration and submit a technically checked draft. Resolve objections with evidence.";
               else if(gs.zeroDeltaTurns>=4 && gs.zeroDeltaTurns<6)progress.steerMessage="Recent searches added little new evidence. Test a competing explanation, or move to verification.";
@@ -468,13 +475,18 @@ export class PiRuntime {
               const notice = filingBudgetNotice(this.db(),row.operation_id,loaded?.maxTokens ?? DEFAULT_REQUEST_TOKEN_LIMIT);
               if (notice) progress.steerMessage = [progress.steerMessage,notice].filter(Boolean).join("\n");
             }
+            const images = await reading?.pages[reading.completed]?.images?.() ?? [];
+            if (reading && reading.completed < reading.pages.length) {
+              progress.steerMessage = nextReading(reading) ?? progress.steerMessage;
+              this.persistHostState(row.operation_id, this.activeOpIdOf(row));
+            }
             if (progress.steerMessage) {
               return {
                 messages: [
                   ...req.messages,
                   {
                     role: "user",
-                    content: [{ type: "text", text: progress.steerMessage }],
+                    content: [{ type: "text", text: progress.steerMessage }, ...images],
                     timestamp: Date.now(),
                   },
                 ] as Message[],
@@ -487,6 +499,11 @@ export class PiRuntime {
             const row = this.rowByConversation(convId);
             if (!row) return;
             const loaded = await this.ensureLoaded(row);
+            const reading = loaded?.hostState?.reading;
+            if (reading?.pending !== undefined) {
+              finishReadingRequest(reading, message.stopReason);
+              this.persistHostState(row.operation_id, this.activeOpIdOf(row));
+            }
             const u = message.usage;
             const inputTokens = (u?.input ?? 0) + (u?.cacheRead ?? 0) + (u?.cacheWrite ?? 0);
             const outputTokens = u?.output ?? 0;
@@ -533,6 +550,10 @@ export class PiRuntime {
             const row = this.rowByConversation(convId);
             if (!row) return undefined;
             const loaded = await this.ensureLoaded(row);
+            const reading = loaded?.hostState?.reading;
+            if (reading && reading.completed < reading.pages.length) {
+              return { kind: "continue" as const, continue: "Continue the required reading and save your research notes." };
+            }
             if (!loaded?.validateBeforeFinish) return undefined;
             const limit = loaded.hostState?.review ? 4 : DEFAULT_GUARDRAIL_CONFIG.maxYieldRepairs;
             if (row.repairs >= limit && !loaded.hostState?.review) return undefined;
@@ -633,6 +654,7 @@ export class PiRuntime {
       if (row.section === "usage") Object.assign(state.web, value);
       if (row.section === "page") state.web.fetched[row.item] = value;
       if (row.section === "evidence") state.evidence?.set(row.item, value);
+      if (row.section === "reading" && state.reading) restoreReading(state.reading, value);
       if (row.section === "review" && state.review) Object.assign(state.review,value);
       if (row.section === "preview" && attempt === row.item && state.preview) {
         state.preview.digest = value.digest;
@@ -659,6 +681,10 @@ export class PiRuntime {
     for (const [id,page] of Object.entries(fetched)) save("page", id, page);
     for (const [id,item] of state.evidence ?? []) save("evidence", id, item);
 
+    if (state.reading) {
+      const { digest, completed, pending } = state.reading;
+      save("reading", "", { digest, completed, pending });
+    }
     if (state.preview) save("preview",attempt,state.preview);
   }
 

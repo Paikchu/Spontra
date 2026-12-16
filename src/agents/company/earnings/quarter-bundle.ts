@@ -4,7 +4,8 @@ import type { MaterialRef, MaterialSnapshot } from "../../../foundation/filing-m
 
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { SecFiling } from "./sec/sec.ts";
-import { dateOnly } from "./history.ts";
+import { dateOnly, earlierHistoryMaterial } from "./history.ts";
+import { isPilotMaterial, listFilingMaterials, readMaterialSnapshot } from "../../../foundation/filing-material/store.ts";
 import { resolveEarningsReleasePeriod } from "./earnings-handoff.ts";
 import { ensureEarningsTranscriptQueued, readyTranscripts } from "./transcripts/library.ts";
 
@@ -240,6 +241,31 @@ async function findPublishedTopicArtifact(
   return row ? { subject: row.subject, version: row.publishedVersion } : null;
 }
 
+/** An earlier release is evidence even when it has no published report.
+ * Match the issuer, cutoff and explicitly disclosed period, never a cover date.
+ * Keep it out of the statutory filing's publication identity and source list. */
+async function earningsCompanion(env: AnalysisEnv, filing: SecFiling, end: string): Promise<MaterialRef | null> {
+  const states = await listFilingMaterials(env, filing.ticker);
+  const candidates = states.filter(state => EARNINGS_FORM.test(state.filing.form) && state.filing.filedAt >= end)
+    .sort((a, b) => (b.filing.acceptedAt || b.filing.filedAt).localeCompare(a.filing.acceptedAt || a.filing.filedAt));
+  for (const state of candidates) {
+    if (!earlierHistoryMaterial(state, filing) || Number(state.filing.cik) !== Number(filing.cik)) continue;
+    const m = state.filing;
+    if (/^8-K/i.test(m.form) && m.items?.trim() && !/(?:^|[^\d.])2\.02(?:$|[^\d.])/.test(m.items)) continue;
+    if (await isPilotMaterial(env, filing.ticker, m.accession)) continue;
+    const release = await readMaterialSnapshot(env, state.ref);
+    if (Number(release.filing.cik) !== Number(filing.cik) || release.filing.accession !== m.accession ||
+        release.filing.form !== m.form || release.filing.ticker !== filing.ticker ||
+        !earlierHistoryMaterial({ ...state, filing: release.filing }, filing)) continue;
+    const period = await resolveEarningsReleasePeriod(env, {
+      ...m, cikNumber: Number(m.cik), filingDate: m.filedAt, accessionNumber: m.accession,
+      description: m.form, items: m.items ?? "",
+    }, release);
+    if (period === end) return state.ref;
+  }
+  return null;
+}
+
 /** Only a repeated delivery of the SAME accession may evolve its earnings report. */
 export async function buildQuarterBundle(
   env: AnalysisEnv,
@@ -290,7 +316,8 @@ export async function buildQuarterBundle(
 
   if (!dateOnly(periodEnd) || periodEnd > filing.filingDate.slice(0, 10)) throw Error("Invalid earnings period");
   const discoveredSources: FilingReportSourceRef[] = [];
-  const companionMaterials: MaterialRef[] = [];
+  const companion = isPeriodic ? await earningsCompanion(env, filing, periodEnd) : null;
+  const companionMaterials: MaterialRef[] = companion ? [companion] : [];
 
   const primaryKind = classifyDisclosure(filing.form, primaryIsEarnings);
   discoveredSources.push({

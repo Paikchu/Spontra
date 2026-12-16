@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import spontraIcon from "./spontra-icon.png";
 import { useState } from "react";
-import { Activity, Bell, BriefcaseDollar, Building, ChartLine, ChevronDown, Cpu, FolderFiles, Globe, Grid2, Layers, Menu, Moon, Search, Settings, SidebarLeft, Sun, TagPrice } from "reicon-react";
+import { Activity, Bell, BriefcaseDollar, Building, ChartLine, ChevronDown, Cpu, Globe, Grid2, Layers, Menu, Moon, Search, Settings, SidebarLeft, Sun, TagPrice } from "reicon-react";
 import { cn } from "cn";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from "@/web/shared/ui/sidebar";
 import { Button } from "@/web/shared/ui/button";
@@ -25,7 +25,6 @@ const COMPANY_TABS = [
 const COMPANY_TOOLS = [
   ["business-map", Layers],
   ["company", Building],
-  ["l1", FolderFiles],
 ] as const;
 
 const GLOBAL_ITEMS = [

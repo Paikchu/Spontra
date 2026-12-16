@@ -26,7 +26,6 @@ const FinancialMaintenance = lazy(() => import("./financial-maintenance").then(m
 const CompanyReports = lazy(() => import("./company-reports").then(m => ({ default: m.CompanyReports })));
 const BusinessSegments = lazy(() => import("./business-segments").then(m => ({ default: m.BusinessSegments })));
 const BusinessMapCompanies = lazy(() => import("./business-map-companies").then(m => ({ default: m.BusinessMapCompanies })));
-const FilingMaterials = lazy(() => import("./filing-materials").then(m => ({ default: m.FilingMaterials })));
 const AiModels = lazy(() => import("./ai-models").then(m => ({ default: m.AiModels })));
 
 export type Section =
@@ -38,7 +37,6 @@ export type Section =
   | "business"
   | "business-map"
   | "company"
-  | "l1"
   | "directory"
   | "models"
   | "messages";
@@ -52,7 +50,6 @@ const PAGES: Record<Section, Page> = {
   business: { path: "/admin/business", title: "公司业务" },
   "business-map": { path: "/admin/business-segments", title: "业务地图" },
   company: { path: "/admin/company", title: "公司设置" },
-  l1: { path: "/admin/l1", title: "原始文件" },
   directory: { path: "/admin/directory", title: "数据与生成", global: true },
   models: { path: "/admin/models", title: "模型配置", global: true },
   messages: { path: "/admin/messages", title: "消息与运维", global: true },
@@ -64,9 +61,10 @@ const legacy: Record<string, Section> = {
   "/admin/business-map": "business-map",
   "/admin/whitelist": "directory",
   "/admin/companies": "company",
-  "/admin/library": "l1",
-  "/admin/filings": "l1",
-  "/admin/l2": "l1",
+  "/admin/l1": "stream",
+  "/admin/library": "stream",
+  "/admin/filings": "stream",
+  "/admin/l2": "stream",
   "/admin/findings": "valuation",
   "/admin/financials": "stream",
   "/admin/benchmark": "stream",
@@ -206,7 +204,6 @@ export function BusinessViewAdmin() {
       : section === "business" ? <AppBusiness ticker={ticker} refreshKey={stageRefresh} onUnauthorized={onUnauthorized}/>
       : section === "business-map" ? <BusinessSegments {...auth} onMutated={bumpStage} companyTicker={ticker}/>
       : section === "company" ? <BusinessMapCompanies {...auth} companyTicker={ticker}/>
-      : section === "l1" ? <FilingMaterials {...auth} title={page.title} ticker={ticker} accession={params.get("accession") ?? ""} source={params.get("source") ?? undefined}/>
       : section === "directory" ? <BusinessMapCompanies {...auth} onOpenCompany={symbol => go("company", symbol)}/>
       : section === "models" ? <AiModels {...auth} activeTab={modelsTab}/>
       : <AdminInbox inbox={inbox} read={read} onOpen={symbol => go("company", symbol)} onOpenMarket={target => go(target)}/>;
@@ -268,7 +265,7 @@ export function BusinessViewAdmin() {
         </AdminPageHeader>}
         {error && <p role="alert" className="mb-4 text-sm">{error}</p>}
         <div
-          key={`${section}:${page.global ? "" : ticker}:${section === "l1" ? search : section === "stream" ? params.get("tab") ?? "" : ""}`}
+          key={`${section}:${page.global ? "" : ticker}:${section === "stream" ? params.get("tab") ?? "" : ""}`}
           className="ra-main"
           data-section={section}
         >

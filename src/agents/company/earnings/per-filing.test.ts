@@ -1,3 +1,4 @@
+import { nextReading, finishReadingRequest } from "../../../ai/pi/reading.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerHooks } from "node:module";
@@ -256,7 +257,8 @@ test("new SEC filings never select or evolve the old shared report for the same 
     assert.equal(b.meta.artifactSubject, f.accessionNumber);
     assert.equal(b.priorArtifactSubject, null);
     assert.deepEqual(b.incomingSourceIds, [f.accessionNumber]);
-    assert.deepEqual(b.companionMaterials, []);
+    assert.deepEqual(b.companionMaterials, f === amendment ? [snapshot(r).ref] : []);
+    assert.deepEqual(b.meta.sources.map(source => source.accessionNumber), [f.accessionNumber]);
     assert.throws(
       () =>
         topicRecordStatements(
@@ -591,6 +593,8 @@ test("the publication path stores distinct reviewed editions, fiscal periods, re
       ws.fs,
       filesToMount.map((x) => ({ ...x, path: "/workspace/out/" + x.path })),
     );
+    const reading = loader.hostState!.reading!;
+    while (nextReading(reading)) finishReadingRequest(reading, "toolUse");
     const result = await loader.validateBeforeFinish!(ws as Parameters<typeof loader.finalize>[0]["workspace"]);
     assert.equal(result.ok, true, result.feedback);
     const now = new Date().toISOString();
@@ -618,6 +622,10 @@ test("the publication path stores distinct reviewed editions, fiscal periods, re
     assert.equal(impact?.financialPeriodEnd, end);
     assert.equal(impact?.artifact.accession, key);
     const proof = JSON.parse(files.get(impact!.validation.semanticReceipt)!);
+    assert.equal(proof.reading.completed, proof.reading.total);
+    assert.ok(proof.reading.deliveredChars > 0);
+    assert.equal(proof.reading.inputs[0].version, spec.material.version);
+    assert.deepEqual(proof.materials[0], spec.material);
     assert.equal(proof.independentSemanticReview, true);
     assert.equal(proof.review.verdict, "approve");
     const entry = await getPublicFiling(repo, ticker, key);
@@ -670,4 +678,31 @@ test("filing identity must agree across the pinned snapshot, original filing and
     Object.assign(input.filing, change);
     await assert.rejects(buildQuarterBundle(env, ticker, r, input), /does not belong/);
   }
+});
+
+test("auto-read only the earlier same-issuer, same-period release without attaching its article", async t => {
+  const {env, add, cutover, files, sql} = fixture(t);
+  cutover();
+  const q = filing(10, "10-Q");
+  const eligible = { ...filing(1), acceptedAt:"2026-10-15T15:30:00Z" };
+  const wrongPeriod = { ...filing(2), acceptedAt:"2026-10-15T16:30:00Z" };
+  add({...filing(3), acceptedAt:"2026-10-15T18:01:00Z"});
+  add({...filing(4), acceptedAt:undefined});
+  add({...filing(5), acceptedAt:"2026-10-15T17:00:00Z", cik:"10101", cikNumber:10101});
+  add({...filing(6), acceptedAt:"2026-10-15T17:30:00Z", items:"5.02,9.01"});
+  add(wrongPeriod);
+  const data = snapshot(wrongPeriod);
+  data.blocks[0]!.text = "Reported results for the quarter ended August 31, 2026.";
+  files.set(materialSnapshotKey(data.ref), JSON.stringify(data));
+  assert.deepEqual((await buildQuarterBundle(env, ticker, q, snapshot(q)))?.companionMaterials, []);
+  add(eligible);
+  const bundle = await buildQuarterBundle(env, ticker, q, snapshot(q));
+  assert.deepEqual(bundle?.companionMaterials,[snapshot(eligible).ref]);
+  assert.deepEqual(bundle?.incomingSourceIds,[q.accessionNumber]);
+  assert.equal(bundle?.meta.artifactSubject,q.accessionNumber);
+  assert.deepEqual(bundle?.meta.sources.map(s=>s.accessionNumber),[q.accessionNumber]);
+  sql.prepare("INSERT INTO sec_cache(cache_key,payload,fetched_at) VALUES(?,?,?)")
+    .run("filing-material:pilot:v1:"+ticker+":"+eligible.accessionNumber,"{}",eligible.filingDate);
+  assert.deepEqual((await buildQuarterBundle(env, ticker, q, snapshot(q)))?.companionMaterials, []);
+
 });

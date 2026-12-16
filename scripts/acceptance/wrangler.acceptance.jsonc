@@ -10,6 +10,7 @@
   "vars": {
     "SEC_USER_AGENT": "Spontra SEC acceptance max.zhangyuchen@gmail.com",
     "SEC_AI_ENABLED": "true",
+    "ANALYSIS_REVIEW_ENABLED": "true",
     "SEC_ANALYSIS_MODEL": "deepseek-flash",
     "SEC_REASONING_MODEL": "deepseek-flash",
     "SPONTRA_PUBLIC_ORIGIN": "http://127.0.0.1:8799"
@@ -17,6 +18,7 @@
   "d1_databases": [{ "binding": "DB", "database_name": "sec-material-acceptance-local", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "../../migrations" }],
   "r2_buckets": [{ "binding": "SEC_FILINGS", "bucket_name": "sec-material-acceptance-local" }],
   "ai": { "binding": "AI", "remote": true },
+  "worker_loaders": [{ "binding": "LOADER" }],
   "browser": { "binding": "BROWSER", "remote": true },
   "durable_objects": { "bindings": [{ "name": "TASK_RUNS", "class_name": "TaskRunner" }] },
   "migrations": [{ "tag": "acceptance-v1", "new_sqlite_classes": ["TaskRunner"] }],

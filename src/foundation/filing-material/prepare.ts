@@ -1,19 +1,17 @@
 import { aiToolEnvironment } from "../../ai/config.ts";
 import { MATERIAL_VERSION, MATERIAL_LAYOUT_VERSION, type MaterialAttachmentEntry, type MaterialAttachmentTier, type MaterialBlock, type MaterialCoverage, type MaterialExtractFile, type MaterialFiling, type MaterialSnapshot, type MaterialSource, type MaterialState, type MaterialTable, type ParsedMaterialDocument } from "./contract.ts";
 import { classifyFilingEntry } from "./classify.ts";
-import { MATERIAL_PARSER_VERSION, documentCoverage, tableCatalogEntry, verifyTableCsv } from "./runtime.ts";
+import { MATERIAL_PARSER_VERSION, documentCoverage, verifyTableCsv } from "./runtime.ts";
 import type { MaterialKeptBlock } from "./document.ts";
 import type { AnalysisEnv } from "../../operations.ts";
-import { archiveMaterialEntry, archiveZipEntries, loadCachedSources, loadMaterialManifest, manifestKey, readSourceBytes, readSubmissionHeaderBytes, referencedMaterialEntries, saveMaterialManifest, sourceMimeType, type MaterialManifest } from "./archive.ts";
+import { archiveMaterialEntry, archiveZipEntries, loadCachedSources, loadMaterialManifest, readSourceBytes, readSubmissionHeaderBytes, referencedMaterialEntries, saveMaterialManifest, sourceMimeType } from "./archive.ts";
 import { extractMaterialDocument } from "./formats.ts";
 import { MATERIAL_PREFIX, MATERIAL_PREPARATION_VERSION, materialRecoveryKey, materialReconciliationKey, claimMaterialLease, getFilingMaterial, materialBase, materialDigest, materialSnapshotKey, ownsMaterialLease, publishMaterialState, releaseMaterialLease, requestFilingMaterial, writeMaterialState } from "./store.ts";
 import { indexMaterialBlocks } from "./markdown.ts";
 
 const LAYOUT_VERSION = MATERIAL_LAYOUT_VERSION;
 const EXTRACTOR_VERSION = MATERIAL_PARSER_VERSION;
-const MAX_CSV_PUTS_PER_STEP = 200;
-const CSV_PUT_CONCURRENCY = 16;
-export const ASSEMBLE_STEP_FILENAME = "SEC 原文切片、表格与索引";
+const ASSEMBLE_STEP_FILENAME = "SEC 全文与表格";
 
 export type PrepareMaterialOptions = { fetcher?: typeof fetch; causeId?: string; maxDocuments?: number; recoveryRequestId?: string; recoverySources?: Record<string, string>; accessionOnly?: boolean };
 
@@ -60,56 +58,6 @@ async function loadReconciliations(env: Pick<AnalysisEnv, "DB">, filing: Materia
   const rows = await env.DB!.prepare("SELECT cache_key, payload FROM sec_cache WHERE cache_key >= ? AND cache_key < ?")
     .bind(prefix, `${prefix}\uffff`).all<{ cache_key: string; payload: string }>();
   return new Map(rows.results.map(r => [r.cache_key, r.payload]));
-}
-
-export async function readExtractionFiles(
-  env: Pick<AnalysisEnv, "SEC_FILINGS" | "DB">,
-  filing: MaterialFiling,
-  options?: { stalled?: boolean },
-): Promise<MaterialExtractFile[]> {
-  const stored = await env.SEC_FILINGS.get(manifestKey(filing));
-  if (!stored) return [];
-  const manifest: MaterialManifest = JSON.parse(await stored.text());
-  const [receipts, cachedSources] = await Promise.all([
-    listExtractedReceipts(env, filing),
-    env.DB ? loadCachedSources(env, filing).catch(() => []) : Promise.resolve([]),
-  ]);
-  const sourceById = new Map(cachedSources.map(s => [s.id, s]));
-  const eagerEntries = manifest.entries.filter(entry => classifyFilingEntry(filing, { filename: entry.filename, type: entry.type, contentType: sourceMimeType(entry.filename) }) === "eager");
-  const items: MaterialExtractFile[] = await Promise.all(eagerEntries.map(async entry => {
-    const id = `d${(await materialDigest(entry.url)).slice(0, 24)}`;
-    return {
-      filename: entry.filename,
-      type: entry.type,
-      status: hasCompletedReceiptKey(receipts.get(id)) ? "done" : "pending",
-      ...(entry.container ? { container: entry.container } : {}),
-    } satisfies MaterialExtractFile;
-  }));
-  const seenKeys = new Set(items.map(i => `${i.container ?? ""}::${i.filename}`));
-  for (const src of cachedSources) {
-    if (!src.container) continue;
-    const containerName = sourceById.get(src.container)?.filename ?? src.container;
-    const k = `${containerName}::${src.filename}`;
-    if (seenKeys.has(k)) continue;
-    seenKeys.add(k);
-    items.push({
-      filename: src.filename,
-      type: src.type,
-      status: hasCompletedReceiptKey(receipts.get(src.id)) ? "done" : "pending",
-      container: containerName,
-    });
-  }
-  const allSourcesDone = items.length > 0 && items.every(i => i.status === "done");
-  if (options?.stalled && !allSourcesDone) {
-    const firstPending = items.find(i => i.status === "pending" || i.status === "extracting");
-    if (firstPending) firstPending.status = "failed";
-  }
-  items.push({
-    filename: ASSEMBLE_STEP_FILENAME,
-    type: "ASSEMBLE",
-    status: options?.stalled && allSourcesDone ? "failed" : allSourcesDone ? "extracting" : "pending",
-  });
-  return items;
 }
 
 const completeExtraction = (document: ParsedMaterialDocument) => {
@@ -247,17 +195,6 @@ export async function prepareFilingMaterial(env: AnalysisEnv, filing: MaterialFi
   if (!await claimMaterialLease(env, filing, owner)) return existing ?? (options.accessionOnly ? { status: "preparing", filing, progress: "awaiting active material preparation" } : requestFilingMaterial(env, filing));
   try { return await prepareOwnedMaterial(env, filing, owner, options); }
   finally { await releaseMaterialLease(env, filing, owner); }
-}
-
-async function listExistingKeys(env: Pick<AnalysisEnv, "SEC_FILINGS">, prefix: string): Promise<Set<string>> {
-  const keys = new Set<string>();
-  let cursor: string | undefined;
-  do {
-    const listed = await env.SEC_FILINGS.list({ prefix, ...(cursor ? { cursor } : {}) });
-    for (const obj of listed.objects) keys.add(obj.key);
-    cursor = listed.truncated ? listed.cursor : undefined;
-  } while (cursor);
-  return keys;
 }
 
 async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, owner: string, options: PrepareMaterialOptions): Promise<MaterialState> {
@@ -429,7 +366,7 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
     }
     // Release submission buffer before assembly to keep peak Worker memory low.
     cachedSubmissionBytes = null;
-    await progress("所有文件已提取，正在校验原文切片和数据表…", "extracting");
+    await progress("所有文件已提取，正在校验 SEC 全文和数据表…", "extracting");
     const blocks = parsed.flatMap(document => document.blocks), tables = parsed.flatMap(document => document.tables), facts = parsed.flatMap(document => document.facts);
     const docCoverages = parsed.map(document => document.coverage);
     const reconciliationsList = parsed.flatMap(document => document.coverage.reconciliation ? [document.coverage.reconciliation] : []);
@@ -452,7 +389,7 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
       const check = verifyTableCsv(table.table, table.csv);
       checkedCells += check.checkedCells;
       issues.push(...check.issues.map(issue => `${table.tableId}:${issue}`));
-      table.csvKey = `${base}/tables/${table.tableId}/${table.filename}`;
+      delete table.csvKey;
       const sha = await materialDigest(table.csv);
       if (table.sha256 && table.sha256 !== sha) throw new Error(`CSV_HASH_MISMATCH:${table.tableId}`);
       table.sha256 = sha;
@@ -460,21 +397,8 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
     if (issues.length) { const state: MaterialState = { status: "blocked", filing, issues, ...(files.length ? { files: withAssemble("failed") } : {}) }; await writeMaterialState(env, state); return state; }
     if (!await ownsMaterialLease(env, filing, owner)) return progress("awaiting active material preparation", "extracting");
 
-    // Upload CSV tables in concurrent batches, chunked across workflow steps to stay well below Worker subrequest limits.
-    const existingCsvKeys = await listExistingKeys(env, `${base}/tables/`);
-    const pendingTables = tables.filter(table => !existingCsvKeys.has(table.csvKey));
-    const stepTables = pendingTables.slice(0, MAX_CSV_PUTS_PER_STEP);
-    for (let i = 0; i < stepTables.length; i += CSV_PUT_CONCURRENCY) {
-      await Promise.all(stepTables.slice(i, i + CSV_PUT_CONCURRENCY).map(table =>
-        env.SEC_FILINGS.put(table.csvKey, table.csv, { httpMetadata: { contentType: "text/csv; charset=utf-8" } }),
-      ));
-    }
-    if (pendingTables.length > MAX_CSV_PUTS_PER_STEP) {
-      const uploadedSoFar = tables.length - pendingTables.length + stepTables.length;
-      return progress(`正在上传结构化表格 (${uploadedSoFar}/${tables.length})...`, "extracting");
-    }
-
-    await progress("正在建立原文切片和来源索引...", "extracting");
+    // The immutable snapshot already embeds the checked CSVs and coverage.
+    await progress("正在建立 SEC 全文和来源索引…", "extracting");
     const organized = organizeDeterministic(filing, sources, blocks, tables);
     const coverage: MaterialCoverage = { expectedDocuments: sources.length, archivedDocuments: sources.length, documents: docCoverages,
       sourceBlocks: blocks.length, retainedBlocks: organized.kept.length, duplicates: organized.duplicates, excluded: organized.excluded,
@@ -483,12 +407,6 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
     const snapshotKey = materialSnapshotKey(ref), markdownKey = `${base}/filing.md`;
     const document = await indexMaterialBlocks(markdownKey, filing, sources, tables, blocks, organized.kept, coverage, sourceReceipts);
     const snapshot: MaterialSnapshot = { format: "filing-material.index.v2", ref, filing, createdAt: new Date().toISOString(), documents: sources, tables, facts, ...document, coverage, ...(lazyAttachments.length ? { attachments: lazyAttachments } : {}) };
-    const catalogSources = new Map(document.blocks.map(block => [block.id, block]));
-    const tableCatalog = tables.map(table => tableCatalogEntry(table, catalogSources.get(table.anchor)));
-    await Promise.all([
-      env.SEC_FILINGS.put(`${base}/coverage.json`, JSON.stringify(coverage), { httpMetadata: { contentType: "application/json" } }),
-      env.SEC_FILINGS.put(`${base}/tables.json`, JSON.stringify(tableCatalog), { httpMetadata: { contentType: "application/json" } }),
-    ]);
     const written = await env.SEC_FILINGS.put(snapshotKey, JSON.stringify(snapshot), { httpMetadata: { contentType: "application/json" }, onlyIf: { etagDoesNotMatch: "*" } });
     if (written === null) {
       const prior = await env.SEC_FILINGS.get(snapshotKey);

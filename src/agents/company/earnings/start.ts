@@ -98,12 +98,12 @@ export function filingOpening(
       contract: "/workspace/CONTRACT.md",
       inDir: "/workspace/in/filing/",
       manifest: "/workspace/in/filing/manifest.json",
-      slices: "/workspace/in/filing/slices/",
+      fullText: "/workspace/in/filing/fulltext.txt",
       facts: "/workspace/in/filing/facts.jsonl",
       sources: "/workspace/in/filing/sources.json",
       outDir: "/workspace/out/",
     },
-    first: "Read /workspace/CONTRACT.md and the first 40 lines of /workspace/in/filing/manifest.json in parallel. Search the original slices, follow codemode:spontra.facts results to their source tables and use codemode:spontra.original for ambiguous cells. Follow the numeric contract in /workspace/CONTRACT.md for your calculations, blocks and charts, validate and inspect rendered screenshots via codemode:spontra (verify() and preview()), then end your turn concisely to submit.",
+    first: "Read the full disclosure and earnings exhibits supplied automatically at the start. Then read /workspace/CONTRACT.md, test your own hypotheses, follow codemode:spontra.facts results to their source tables and use codemode:spontra.original for ambiguous cells. Follow the numeric contract in /workspace/CONTRACT.md for your calculations, blocks and charts, validate and inspect rendered screenshots via codemode:spontra (verify() and preview()), then end your turn concisely to submit.",
   });
 }
 

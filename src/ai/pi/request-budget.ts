@@ -17,7 +17,14 @@ export function filingBudgetNotice(sql: SqlStorage, operation: string, limit: nu
   ).toArray()[0];
   if (!usage?.last || usage.last <= 0) return;
   const remaining = Math.floor((limit - usage.spent) / usage.last);
-  if (remaining > 12) return;
+  // Long inputs can exhaust the budget well before the turn cap. Keep room
+  // for verification, mobile preview and independent revision.
+  if (remaining > 12) {
+    if (remaining > 45 || usage.spent < limit * 0.35) return;
+    const step = remaining <= 24 ? "Complete and verify the draft now. Resolve any concrete review objections." :
+      "Move from broad research to writing out/metrics.json, blocks and meta now. Use short targeted checks only.";
+    return "At the latest request size about " + remaining + " calls remain. " + step;
+  }
   if (remaining <= 3) return "The token budget is nearly exhausted. If verification, preview and visual review are clean, finish immediately. Avoid further file reads or cosmetic edits. Do not skip required checks.";
   return `The current context leaves about ${remaining} model requests in the token budget. Stop exploring. Complete the report, verify, preview, inspect the screenshots and finish. Fix blocking issues only.`;
 }

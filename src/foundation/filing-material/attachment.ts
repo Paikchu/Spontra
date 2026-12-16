@@ -127,6 +127,25 @@ function parsePageSelection(spec: string | undefined, totalPages: number): numbe
   return [...pages].sort((a, b) => a - b);
 }
 
+/** Read only the indexed range in this filing's archived submission. A model
+ * cannot choose a network URL, object key or arbitrary offset. */
+export async function embeddedBytes(
+  env: Pick<AnalysisEnv, "SEC_FILINGS">,
+  snapshot: MaterialSnapshot,
+  attachment: MaterialAttachmentEntry,
+): Promise<Uint8Array | null> {
+  const { start, end } = attachment;
+  const submission = snapshot.documents.find(d => d.type === "SUBMISSION");
+  if (!submission?.rawKey || start === null || end === null) return null;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > submission.bytes)
+    throw new Error("INVALID_ATTACHMENT_RANGE:" + attachment.id);
+  const ranged = await env.SEC_FILINGS.get(submission.rawKey, { range: { offset: start, length: end - start } });
+  if (!ranged) return null;
+  const slice = new Uint8Array(await ranged.arrayBuffer());
+  if (slice.byteLength !== end - start) throw new Error("INCOMPLETE_ATTACHMENT_RANGE:" + attachment.id);
+  return decodeUuencoded(slice);
+}
+
 async function loadAttachmentBytes(
   env: AnalysisEnv,
   snapshot: MaterialSnapshot,
@@ -146,20 +165,7 @@ async function loadAttachmentBytes(
     }
   }
 
-  let bytes: Uint8Array | null = null;
-  if (attachment.start !== null && attachment.end !== null && attachment.end > attachment.start) {
-    const submission = snapshot.documents.find(d => d.type === "SUBMISSION");
-    if (submission?.rawKey) {
-      const ranged = await env.SEC_FILINGS.get(submission.rawKey, {
-        range: { offset: attachment.start, length: attachment.end - attachment.start },
-      });
-      if (ranged) {
-        const slice = new Uint8Array(await ranged.arrayBuffer());
-        bytes = decodeUuencoded(slice);
-      }
-    }
-  }
-
+  let bytes = await embeddedBytes(env, snapshot, attachment);
   if (!bytes) {
     const { materialEdgarReader } = await import("../sec-archive/index.ts");
     const response = await materialEdgarReader(env.SEC_USER_AGENT, { ...(fetcher ? { fetcher } : {}), delayMs: 250 }).document(attachment.url);

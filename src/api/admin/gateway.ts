@@ -66,7 +66,7 @@ async function dispatchAdminApi(
   env: AnalysisEnv,
   dispatchBackend: (request: Request, env: AnalysisEnv) => Promise<Response>,
 ): Promise<Response> {
-  if (!path.length || !/^(financials|business-map|ai|library|reports|public-research|macro|traces|portfolio)$/.test(path[0]!) || path.length > (path[0] === "financials" || path[0] === "ai" || path[0] === "library" || path[0] === "reports" ? 6 : path[0] === "business-map" ? 5 : 4)) return json({ error: "Not found" }, 404);
+  if (!path.length || !/^(financials|business-map|ai|reports|public-research|macro|traces|portfolio)$/.test(path[0]!) || path.length > (path[0] === "financials" || path[0] === "ai" || path[0] === "reports" ? 6 : path[0] === "business-map" ? 5 : 4)) return json({ error: "Not found" }, 404);
   if (path[0] === "portfolio") {
     const route = path.slice(1).join("/");
     const read = request.method === "GET" && route === "dashboard";
@@ -100,12 +100,6 @@ async function dispatchAdminApi(
     const route = path.slice(1).join("/");
     const read = request.method === "GET" && (route === "models" || /^companies\/[A-Z][A-Z0-9.-]{0,11}\/(?:explainer|tree|valuation)(?:\/versions\/[0-9T:.Z-]{10,40})?$/.test(route) || /^companies\/[A-Z][A-Z0-9.-]{0,11}\/translations$/.test(route));
     const write = request.method === "POST" && (/^companies\/[A-Z][A-Z0-9.-]{0,11}\/(?:explainer|tree|valuation)\/runs$/.test(route) || /^companies\/[A-Z][A-Z0-9.-]{0,11}\/translations(?:\/(?:preference|runs))?$/.test(route) || /^models\/[a-z-]{2,40}$/.test(route) || route === "providers" || route === "providers/activate" || route === "providers/verify" || route === "providers/delete" || route === "providers/refresh");
-    if (!read && !write) return json({ error: "Not found" }, 404);
-  }
-  if (path[0] === "library") {
-    const route = path.slice(1).join("/");
-    const read = request.method === "GET" && /^(?:companies\/[A-Z][A-Z0-9.-]{0,11}|materials\/[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}(?:\/(?:index|markdown|slices))?)$/.test(route);
-    const write = request.method === "POST" && /^(?:companies\/[A-Z][A-Z0-9.-]{0,11}\/sync|materials\/[A-Z][A-Z0-9.-]{0,11}\/\d{10}-\d{2}-\d{6}\/(?:prepare|prepare-pilot))$/.test(route);
     if (!read && !write) return json({ error: "Not found" }, 404);
   }
   if (path[0] === "reports") {

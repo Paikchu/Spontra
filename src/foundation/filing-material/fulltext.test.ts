@@ -8,7 +8,7 @@ import { decodeSourceText } from "./codec.ts";
 import { exportMaterialWorkspaceFiles } from "./export.ts";
 import { readFilingOriginal, withSourceReadings } from "./original.ts";
 import { parseMaterialHtml } from "./runtime.ts";
-import { buildSourceSlices } from "./slices.ts";
+import { filingFullText } from "./fulltext.ts";
 
 const filing: MaterialFiling = {
   ticker: "ACME", accession: "0001-26-001", cik: "0000000001", form: "10-Q",
@@ -66,8 +66,8 @@ test("a physical merged cell renders once and cannot create duplicate inferred d
   assert.equal(own.csv.match(/15,000/g)?.length, 1);
   assert.deepEqual(snapshot.facts.filter(f => f.label === "One to five years").map(f => f.value), [15e9]);
   assert.equal(snapshot.facts.find(f => f.label === "Discount")?.value, -130e6);
-  const view = buildSourceSlices(snapshot).find(s => s.kind === "table")!;
-  assert.deepEqual(view.refs, [own.tableId]);
+  const view = filingFullText(snapshot);
+  assert.ok(view.refs.has(own.tableId));
   assert.equal(view.content.match(/15,000/g)?.length, 1);
   assert.match(view.content, /Debt maturities[\s\S]+\[B:C\] 15,000[\s\S]+\(a\) Includes a discount\./);
   assert.doesNotMatch(view.content, /<td|<table/);
@@ -95,9 +95,9 @@ test("raw numeric tags, signs, units and Unicode survive without injecting hidde
   const out = exportMaterialWorkspaceFiles(await withSourceReadings(env, snapshot));
   assert.deepEqual(reads, []);
   const manifest = JSON.parse(String(out.files[0]!.content));
-  assert.equal(manifest.reading, "source-slices.v1");
-  const path = out.slicePaths.get(fact.passageId);
-  assert.equal(path, manifest.tables[0].slice);
+  assert.equal(manifest.reading, "sec-fulltext.v1");
+  const path = out.textPaths.get(fact.passageId);
+  assert.equal(path, manifest.tables[0].textPath);
   const view = String(out.files.find(file => file.path === path)!.content);
   assert.match(view, /公司 🧭 & income after tax/);
   assert.match(view, /\(in millions\)[\s\S]+\(\$120\)[\s\S]+No restatement/);
@@ -119,7 +119,7 @@ test("old pinned HTML material reads its verified original once per document and
   const hydrated = await withSourceReadings(env, snapshot);
   assert.deepEqual(reads, ["original"]);
   assert.equal(snapshot.blocks[1]!.readingText, undefined);
-  assert.equal(buildSourceSlices(hydrated).filter(s => s.content.includes("15,000")).length, 2);
+  assert.equal(filingFullText(hydrated).content.match(/15,000/g)?.length, 2);
   bytes[0] = 0;
   await assert.rejects(withSourceReadings(env, snapshot), /HASH_MISMATCH/);
   await assert.rejects(readFilingOriginal(env, [snapshot], { ref: snapshot.blocks[0]!.id }), /HASH_MISMATCH/);
@@ -147,11 +147,11 @@ test("do not leak context across documents or pages, or truncate a long TXT pass
   snapshot.blocks[2]!.locator.page = 7;
   const payload = "🌱".repeat(20_000) + "END";
   snapshot.blocks.push({ ...snapshot.blocks[0]!, id: "txt", storage: "inline", text: payload });
-  const slices = buildSourceSlices(snapshot);
-  assert.doesNotMatch(slices.find(s => s.kind === "table")!.content, /Other report|Next page/);
-  const pieces = slices.filter(s => s.refs.includes("txt"));
-  assert.ok(pieces.length > 1);
-  assert.equal(pieces.map(s => s.content.split("[source: txt]\n")[1]!.slice(0,-1)).join(""), payload);
+  const view = filingFullText(snapshot);
+  assert.match(view.content, /Other report[\s\S]*15,000[\s\S]*\[page 7\][\s\S]+Next page/);
+  assert.ok(view.content.endsWith(payload));
+  assert.equal(view.content.match(/Other report/g)?.length, 1);
+  assert.equal(view.content.match(/Next page/g)?.length, 1);
 });
 
 test("mixed scales and EPS abbreviations do not turn share counts or per-share amounts into dollars", async () => {
@@ -187,7 +187,7 @@ test("compatibility export replays pinned receipt bytes on demand, rejects corru
     return null;
   } } };
   const native = exportMaterialWorkspaceFiles(pinned);
-  assert.ok(native.files.some(file => file.path.includes("/slices/") && String(file.content).includes("Long paragraph")));
+  assert.ok(native.files.some(file => file.path.endsWith("/fulltext.txt") && String(file.content).includes("Long paragraph")));
   assert.deepEqual(seen, []);
   const file = await getMaterialMarkdown(env, pinned);
   assert.equal(await file!.text(), expected);
@@ -203,7 +203,7 @@ test("compatibility export replays pinned receipt bytes on demand, rejects corru
 test("superscript footnotes cannot turn a fiscal year into a different number", async () => {
   const { snapshot } = await fixture(`<p>FY2026<font style="vertical-align:super">1</font>. FY2025<sup>2</sup>.</p>
     <table><tr><td>Sales</td><td><span style="display:none">999</span>45</td></tr></table>`);
-  const all = buildSourceSlices(snapshot).map(s => s.content).join("\n");
+  const all = filingFullText(snapshot).content;
   assert.match(all, /FY2026\[1\]\. FY2025\[2\]\./);
   assert.match(all, /\[B\] 45/);
   assert.doesNotMatch(all, /FY20261|999/);
@@ -225,7 +225,7 @@ test("only a declared numeric transformation can map SEC words and formatted tho
   </body></html>`;
   const { snapshot } = await fixture(html);
   assert.deepEqual(snapshot.facts.map(f => [f.shown, f.value]), [["No", 0], ["none", 0], ["three", 3], ["3,500,", 3.5e9]]);
-  assert.match(buildSourceSlices(snapshot)[0]!.content, /unknown/);
+  assert.match(filingFullText(snapshot).content, /unknown/);
 });
 
 test("markup locators retain the visible page number after comments and processing instructions", async () => {

@@ -1,6 +1,7 @@
 import type { FilingTable, FilingFactRow } from "./filing-content-contract.ts";
 
 export const MATERIAL_VERSION = "filing-material.v1";
+// Frozen identity of the archived source grids. Independent of how an agent reads them.
 export const MATERIAL_LAYOUT_VERSION = "source-slices.v1";
 export const MATERIAL_READ_BYTES = 64_000;
 export const MATERIAL_ARCHIVE_INVENTORY_VERSION = "sec-primary-lazy-attachments.v2";
@@ -48,7 +49,8 @@ export type MaterialMarkdown = {
 };
 export type MaterialTable = {
   tableId: string; documentId: string; title: string; description: string; filename: string;
-  csvKey: string; csv: string; sha256: string; sourceUrl: string; anchor: string;
+  /** Legacy snapshots may name a redundant object. The verified CSV is inline. */
+  csvKey?: string; csv: string; sha256: string; sourceUrl: string; anchor: string;
   form: string; filedAt: string; reportDate: string; table: FilingTable;
 };
 export type MaterialDocumentCoverage = {

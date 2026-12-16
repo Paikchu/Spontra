@@ -75,14 +75,10 @@ export type PeriodicState = {
     { accession: string; attachmentId: string; filename: string; type: string; cacheKey: string; sourceUrl: string; sourceId?: string }
   >;
   materials: MaterialRef[];
-  markdownRead: boolean;
-  incomingRead?: boolean;
-  incomingReadIds?: string[];
-  tablesFound: boolean;
-  tablesRead: string[];
-  charted?: string[];
+  reading?: ReturnType<typeof import("../../../ai/pi/reading.ts").readingReceipt>;
   chartRefs?: Record<string, string[]>;
   numericVersion?: "bound-metric.v1";
+  proseVersion?: "signed-ranges.v1";
   chartPointRefs?: Record<string, Record<string, string[]>>;
   semanticAuditReceipt?: { digest: string | null; key: string | null; verdict: "pass" | "fail" | "unavailable"; complete: boolean };
 };
@@ -94,10 +90,6 @@ export const openPeriodic = (): PeriodicState => ({
   facts: {},
   texts: {},
   materials: [],
-  markdownRead: false,
-  incomingRead: false,
-  tablesFound: false,
-  tablesRead: [],
 });
 
 export type FilingMode =

@@ -1,4 +1,5 @@
-import { getMaterialMarkdown } from "../../foundation/filing-material/markdown.ts";
+import { filingFullText } from "../../foundation/filing-material/fulltext.ts";
+import { withSourceReadings } from "../../foundation/filing-material/original.ts";
 import { z } from "zod";
 import { getAgentByName } from "agents";
 import { edgarListings } from "../../foundation/sec-archive";
@@ -10,9 +11,9 @@ import { D1SecRepository } from "../../agents/company/earnings/sec/d1.ts";
 import type { SecFiling } from "../../agents/company/earnings/sec/sec.ts";
 import type { MaterialRef, MaterialSnapshot } from "../../foundation/filing-material/contract.ts";
 import { requestFilingMaterial, prepareFilingMaterial, getFilingMaterial, readMaterialSnapshot } from "../../foundation/filing-material";
-import { filingMaterialMeta, materialBlockId, readFilingMarkdown } from "../../foundation/filing-material/read.ts";
+import { filingMaterialMeta, materialBlockId } from "../../foundation/filing-material/read.ts";
 import { readSourceBytes } from "../../foundation/filing-material/archive.ts";
-import { materialBase } from "../../foundation/filing-material/store.ts";
+import { materialDigest } from "../../foundation/filing-material/store.ts";
 import { tableCatalogEntry, verifyTableCsv } from "../../foundation/filing-material/runtime.ts";
 import { startFilingRuns } from "../../agents/company/earnings/start.ts";
 import { readFilingCheckpoint, type FilingWork } from "../../agents/company/earnings/filing-spec.ts";
@@ -41,7 +42,7 @@ type Summary = { run_id: string; status: string; settled_by: string | null; tool
 type Turn = { turn: number; action: string; input: string; failed: number; at: string };
 type ModelCall = Pick<AiUsageRow, "at" | "runId" | "stage" | "provider" | "model" | "reasoning" | "inputTokens" | "cachedTokens" | "outputTokens" | "reasoningTokens" | "durationMs" | "outcome">;
 const semanticAuditPointerSchema = z.object({ digest: z.string().regex(/^[a-f0-9]{64}$/), key: z.string().min(1), verdict: z.literal("pass"), complete: z.literal(true) });
-const requestSchema = z.object({ runId: z.string().min(1), accession: z.string().optional(), maxDocuments: z.number().int().positive().optional(), cursor: z.string().optional(), checkpoint: z.string().min(1).optional() });
+const requestSchema = z.object({ runId: z.string().min(1), accession: z.string().optional(), maxDocuments: z.number().int().positive().optional(), checkpoint: z.string().min(1).optional() });
 const discoverSchema = z.object({ tickers: z.array(z.string().regex(TICKER_PATTERN)).nonempty(), forms: z.array(z.enum(["10-K", "10-Q", "20-F", "40-F", "8-K", "6-K"])).nonempty().default(["10-Q"]) });
 const submissionsSchema = z.object({ name: z.string(), filings: z.object({ recent: z.object({
   accessionNumber: z.array(z.string()), form: z.array(z.string()), filingDate: z.array(z.string()),
@@ -50,7 +51,6 @@ const submissionsSchema = z.object({ name: z.string(), filings: z.object({ recen
 }) }) });
 const runKey = (id: string) => `acceptance:material:run:${id}`;
 const forbidden = new Set(["research_pack", "read_section", "read_sections", "read_filing_section", "find_sections", "find_filing_sections", "read_report"]);
-const observedTools = ["read_filing_markdown", "find_filing_tables", "read_filing_table", "compute", "finish"];
 const sameMaterial = (a: MaterialRef, b: MaterialRef) => a.ticker === b.ticker && a.accession === b.accession && a.version === b.version;
 
 async function loadRun(env: Env, id: string): Promise<Run> {
@@ -66,12 +66,15 @@ async function saveRun(env: Env, run: Run): Promise<void> {
 function acceptedSemanticAudit(work: FilingWork | null, entry: Entry) {
   if (!entry.material || !work || !sameMaterial(work.material, entry.material)) throw new Error("Report work does not use the run's pinned material version");
   const pointer = semanticAuditPointerSchema.parse(work.periodic?.semanticAuditReceipt);
-  if (pointer.key !== `filing-semantic-audits/${entry.material.ticker}/${entry.material.accession}/${pointer.digest}.json`) throw new Error("Semantic audit receipt key differs from the accepted filing and digest");
+  const path = `filing-impacts/receipts/${entry.material.ticker}/${entry.sessionId}/v`;
+  const version = pointer.key.slice(path.length).split("-")[0];
+  if (!version || !/^[1-9]\d*$/.test(version) || pointer.key !== path + version + "-" + pointer.digest.slice(0,12) + ".json")
+    throw new Error("Review receipt does not match the pinned run");
   return pointer;
 }
 
 async function sessionChecks(env: Env, entry: Entry) {
-  return (await env.DB!.prepare("SELECT version, stage, round, result, created_at FROM analysis_artifact_checks WHERE artifact_id = ? AND created_at >= (SELECT MIN(at) FROM filing_run_turns WHERE run_id = ?) ORDER BY created_at, version, stage, round")
+  return (await env.DB!.prepare("SELECT version, stage, round, result, created_at FROM analysis_artifact_checks WHERE artifact_id = ? AND created_at >= (SELECT MIN(at) FROM ai_usage WHERE run_id = ?) ORDER BY created_at, version, stage, round")
     .bind(`filing-report:${entry.filing.ticker}:${entry.filing.accessionNumber}`, entry.sessionId).all()).results;
 }
 
@@ -97,7 +100,7 @@ async function discover(env: Env, input: z.infer<typeof discoverSchema>): Promis
       for (const [position, { index: i }] of selected.entries()) {
         const accession = recent.accessionNumber[i]!, root = secArchiveRoot(cikNumber, accession), primary = recent.primaryDocument[i]!;
         const filing: SecFiling = { ticker, cik, cikNumber, companyName: data.name,
-          form, filingDate: recent.filingDate[i]!, reportDate: recent.reportDate[i]!, accessionNumber: accession,
+          form, filingDate: recent.filingDate[i]!, acceptedAt: recent.acceptanceDateTime[i], reportDate: recent.reportDate[i]!, accessionNumber: accession,
           primaryDocument: primary, description: recent.primaryDocDescription?.[i] ?? form, items: recent.items?.[i] ?? "",
           documentUrl: secArchiveDocumentUrl(root, primary), indexUrl: secArchiveDocumentUrl(root, `${accession}-index.htm`) };
         await new D1SecRepository(env.DB!).upsertFilingIndex(filing);
@@ -176,8 +179,8 @@ async function preprocessingRecords(snapshot: MaterialSnapshot) {
   return {
     material: snapshot.ref,
     currentMaterialRunId,
-    l1Layout: { sourceBlocks: snapshot.coverage.sourceBlocks, retainedBlocks: snapshot.coverage.retainedBlocks, duplicates: snapshot.coverage.duplicates.length },
-    ledgerMeaning: "Source slicing uses zero LLM calls (deterministic native layout).",
+    sourceLayout: { sourceBlocks: snapshot.coverage.sourceBlocks, retainedBlocks: snapshot.coverage.retainedBlocks, duplicates: snapshot.coverage.duplicates.length },
+    ledgerMeaning: "The full-text layout is deterministic. Image transcription is metered separately.",
   };
 }
 
@@ -187,8 +190,6 @@ async function materialPackage(env: Env, entry: Entry) {
   if (snapshot.coverage.issues.length || snapshot.coverage.tableCells !== snapshot.coverage.checkedCells) throw new Error("Material coverage did not pass");
   const catalogSources = new Map(snapshot.blocks.map(block => [block.id, block]));
   const tableCatalog = snapshot.tables.map(table => tableCatalogEntry(table, catalogSources.get(table.anchor)));
-  const storedCatalog = await env.SEC_FILINGS.get(`${materialBase(snapshot.ref)}/tables.json`);
-  if (!storedCatalog || await storedCatalog.text() !== JSON.stringify(tableCatalog)) throw new Error("Stored table catalog differs from the pinned material");
   const originals = [];
   for (const source of snapshot.documents) {
     const bytes = await readSourceBytes(env, source);
@@ -196,18 +197,19 @@ async function materialPackage(env: Env, entry: Entry) {
   }
   const csvFiles = [];
   for (const table of snapshot.tables) {
-    const object = await env.SEC_FILINGS.get(table.csvKey);
-    if (!object) throw new Error(`CSV object missing: ${table.tableId}`);
-    const csv = await object.text(), check = verifyTableCsv(table.table, csv);
-    if (check.issues.length || csv !== table.csv) throw new Error(`Stored CSV differs from source table: ${table.tableId}`);
+    const csv = table.csv;
+    const check = verifyTableCsv(table.table, csv);
+    if (check.issues.length || await materialDigest(csv) !== table.sha256)
+      throw new Error(`Inline CSV differs from source table: ${table.tableId}`);
     csvFiles.push({ tableId: table.tableId, filename: table.filename, csv, sha256: table.sha256 });
   }
-  return { snapshot, tableCatalog, csvFiles, originals };
+  const fullText = filingFullText(await withSourceReadings(env, snapshot)).content;
+  return { snapshot, fullText, tableCatalog, csvFiles, originals };
 }
 
 async function exported(env: Env, run: Run, entry: Entry) {
   const accession = entry.filing.accessionNumber;
-  const { snapshot, tableCatalog, csvFiles, originals } = await materialPackage(env, entry);
+  const { snapshot, fullText, tableCatalog, csvFiles, originals } = await materialPackage(env, entry);
   const api = await handlePublicGatewayRequest(new Request(`https://acceptance.invalid/api/business/v1/companies/${entry.filing.ticker}/filings/${accession}`), env);
   if (!api.ok) throw new Error(`Formal report read failed HTTP ${api.status}`);
   const formalRead: unknown = await api.json();
@@ -228,10 +230,10 @@ async function exported(env: Env, run: Run, entry: Entry) {
   if (!recheck || recheck.checked === 0 || recheck.differs || recheck.unreadable) status.issues.push("Final source recheck did not pass");
   if (snapshot.coverage.issues.length || snapshot.coverage.tableCells !== snapshot.coverage.checkedCells) status.issues.push("Material coverage did not pass");
   if (!work || !sameMaterial(work.material, snapshot.ref)) status.issues.push("Report work does not use the run's pinned material version");
-  if (!work?.periodic?.markdownRead) status.issues.push("Report work has no successful Markdown read");
-  if (snapshot.tables.length && !work?.periodic?.tablesRead.length) status.issues.push("Report work has no successful CSV table read");
-  const readTables = work?.periodic?.tablesRead ?? [];
-  for (const tableId of readTables) if (!snapshot.tables.some(table => table.tableId === tableId)) status.issues.push(`Read table is outside the pinned material: ${tableId}`);
+  const reading = work?.periodic?.reading;
+  if (!reading?.total || reading.completed !== reading.total || reading.inputs[0]?.version !== snapshot.ref.version ||
+      reading.inputs[0]?.sha256 !== await materialDigest(fullText)) status.issues.push("Incomplete full-text reading or source mismatch");
+  if (work?.periodic?.numericVersion !== "bound-metric.v1") status.issues.push("Missing host-bound numeric evidence");
   const pinnedMaterials = [...new Map([snapshot.ref, ...(work?.periodic?.materials ?? [])].map(ref => [`${ref.ticker}:${ref.accession}:${ref.version}`, ref])).values()];
   for (const ref of pinnedMaterials) if (ref.accession === accession && !sameMaterial(ref, snapshot.ref)) status.issues.push("Report mixes versions of the accepted filing");
   const sourceIds = new Set([...document.sources.map(source => source.id), ...(recheck?.items.map(item => item.ref) ?? []),
@@ -239,16 +241,15 @@ async function exported(env: Env, run: Run, entry: Entry) {
   const sources = materialSourceChecks(snapshot, sourceIds);
   for (const ref of pinnedMaterials) if (!sameMaterial(ref, snapshot.ref)) sources.push(...materialSourceChecks(await readMaterialSnapshot(env, ref), sourceIds));
   const sourceCheck = { expectedMaterial: snapshot.ref, workMaterial: work?.material ?? null, pinnedMaterials, originals,
-    markdownRead: work?.periodic?.markdownRead ?? false, tablesRead: readTables,
-    successfulTools: Object.fromEntries(observedTools.map(name => [name, turns.results.filter(turn => turn.action === name && turn.failed === 0).length])),
-    tables: snapshot.tables.filter(table => readTables.includes(table.tableId)).map(table => ({ tableId: table.tableId, filename: table.filename,
+    reading, tools: status.tools,
+    tables: snapshot.tables.map(table => ({ tableId: table.tableId, filename: table.filename,
       description: table.description, sha256: table.sha256, anchor: table.anchor, unit: table.table.unit, columns: table.table.columns, notes: table.table.notes, source: table.sourceUrl })),
     citations: document.sources.map(source => ({ ...source, materials: sources.filter(item => item.id === source.id),
       computation: work?.periodic?.computed[source.id] ?? null, web: work?.web[source.id] === undefined ? null : { url: source.url } })),
     claims: recheck?.items.map(item => ({ ...item, materials: sources.filter(source => source.id === item.ref), computation: work?.periodic?.computed[item.ref] ?? null })) ?? [],
     computationInputs: sources.filter(source => Object.values(work?.periodic?.computed ?? {}).some(computed => source.id in computed.inputs)) };
   const preprocessing = await preprocessingRecords(snapshot);
-  return { run, filing: entry.filing, snapshot, tableCatalog, csvFiles, artifact, document, work, formalRead, turns: turns.results,
+  return { run, filing: entry.filing, snapshot, fullText, tableCatalog, csvFiles, artifact, document, work, formalRead, turns: turns.results,
     checks, modelCalls, semanticAuditReceipt, recheck, sourceCheck, preprocessing, status: { ...status, passed: status.passed && !status.issues.length } };
 }
 
@@ -268,7 +269,7 @@ export async function handleMaterialAcceptance(request: Request, env: Env): Prom
       return json({ retired });
     }
     if (url.pathname === "/acceptance/discover" && request.method === "POST") return json(await discover(env, discoverSchema.parse(await request.json())));
-    const args = request.method === "GET" ? requestSchema.parse({ runId: url.searchParams.get("runId"), accession: url.searchParams.get("accession") ?? undefined, cursor: url.searchParams.get("cursor") ?? undefined }) : requestSchema.parse(await request.json());
+    const args = request.method === "GET" ? requestSchema.parse({ runId: url.searchParams.get("runId"), accession: url.searchParams.get("accession") ?? undefined }) : requestSchema.parse(await request.json());
     const run = await loadRun(env, args.runId), entries = chosen(run, args.accession);
     if (url.pathname === "/acceptance/business" && request.method === "POST") {
       const results = [];
@@ -297,24 +298,6 @@ export async function handleMaterialAcceptance(request: Request, env: Env): Prom
     if (url.pathname === "/acceptance/material" && request.method === "GET") {
       if (entries.length !== 1) throw new Error("Choose one material to read");
       return json(await materialPackage(env, entries[0]!));
-    }
-    if (url.pathname === "/acceptance/read-markdown" && request.method === "GET") {
-      if (entries.length !== 1 || !entries[0]!.material) throw new Error("Choose one pinned material to read");
-      const snapshot = await readMaterialSnapshot(env, entries[0]!.material);
-      return json(await readFilingMarkdown(env, snapshot, { cursor: args.cursor, maxChars: 64_000 }));
-    }
-    if (url.pathname === "/acceptance/read-markdown-pages" && request.method === "GET") {
-      if (entries.length !== 1 || !entries[0]!.material) throw new Error("Choose one pinned material to read");
-      const snapshot = await readMaterialSnapshot(env, entries[0]!.material);
-      const pages: Awaited<ReturnType<typeof readFilingMarkdown>>[] = [];
-      let cursor = args.cursor;
-      for (let index = 0; index < 20; index++) {
-        const page = await readFilingMarkdown(env, snapshot, { cursor, maxChars: 64_000 });
-        pages.push(page);
-        if (page.nextCursor === null) break;
-        cursor = page.nextCursor;
-      }
-      return json(pages);
     }
     if (url.pathname === "/acceptance/resume" && request.method === "POST") {
       if (entries.length !== 1 || !entries[0]!.material) throw new Error("Choose one pinned material to resume");
@@ -365,15 +348,7 @@ export async function handleMaterialAcceptance(request: Request, env: Env): Prom
         return new Response(object.body, { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
           "content-disposition": `attachment; filename="${entry.filing.ticker}_${entry.filing.filingDate}_${entry.filing.form}_semantic-audit.json"` } });
       }
-      if (url.searchParams.get("kind") !== "markdown") throw new Error("Unknown acceptance file kind");
-      const snapshot = await readMaterialSnapshot(env, entry.material);
-      const object = await getMaterialMarkdown(env, snapshot);
-      if (!object) throw new Error("Prepared Markdown object is missing");
-      if (!("body" in object) || !(object.body instanceof ReadableStream)) throw new Error("Prepared Markdown streaming body is unavailable");
-      return new Response(object.body, { headers: {
-        "content-type": "text/markdown; charset=utf-8", "cache-control": "no-store",
-        "content-disposition": `attachment; filename="${entry.filing.ticker}_${entry.filing.filingDate}_${entry.filing.form}.md"`,
-      } });
+      throw new Error("Unknown acceptance file kind");
     }
     if (url.pathname === "/acceptance/export") {
       if (entries.length !== 1) throw new Error("Choose one accession to export");

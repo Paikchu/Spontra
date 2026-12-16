@@ -38,7 +38,7 @@ function replayNumbers(snapshots: MaterialSnapshot[], periodic: PeriodicState) {
     sources[ref] = { ref, origin: "source", label: ref, url: "" };
     passages.push([ref, text]);
   }
-  indexProseAmounts(sources, passages);
+  indexProseAmounts(sources, passages, { replayLegacyMagnitudes: !periodic.proseVersion });
   for (const material of snapshots) indexReconciliationRows(material, sources);
   type Value = { value: number; unit: string; period?: string | null; origin: "source" | "computed" };
   const cache = new Map<string, Value>();

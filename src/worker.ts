@@ -94,9 +94,6 @@ async function dispatchBackendAdmin(
   } else if (path.startsWith("/admin/ai/")) {
     const { handleAiRunsAdminRequest } = await import("./api/admin/ai-runs.ts");
     response = await handleAiRunsAdminRequest(request, env);
-  } else if (path === "/admin/library" || path.startsWith("/admin/library/")) {
-    const { handleLibraryAdminRequest } = await import("./api/admin/library.ts");
-    response = await handleLibraryAdminRequest(request, env);
   } else if (path === "/admin/financials" || path.startsWith("/admin/financials/")) {
     const { handleFinancialAdminRequest } = await import("./api/admin/financials.ts");
     response = await handleFinancialAdminRequest(request, env);

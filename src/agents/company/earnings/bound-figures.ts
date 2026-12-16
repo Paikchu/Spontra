@@ -5,16 +5,9 @@ import { parseHtml, serializeHtml, type HtmlNode } from "../../../foundation/pub
 import type { DataProvenanceSourceEntry } from "../../../foundation/publishing/artifact-contract.ts";
 import type { WorkspaceComputationRecord } from "../../../ai/computer/contract.ts";
 import type { MaterialSnapshot } from "../../../foundation/filing-material/contract.ts";
-import type { FilingSpec } from "./filing-spec.ts";
 
 type Sources = Record<string, DataProvenanceSourceEntry & { concept?: string | null; dimensions?: string }>;
 type Computations = Record<string, WorkspaceComputationRecord>;
-
-// Selected by the session, never by the agent's workspace. A missing plan must not
-// downgrade a session to authored JavaScript.
-export function usesBoundFigures(spec: FilingSpec): boolean {
-  return spec.analysisReview === true || (spec.shadow === true && spec.isolatedEvaluation === true);
-}
 
 // The prose index only admits explicit magnitudes. Under-specified amounts in a
 // table must go through the table parser, which has the row and header context.
@@ -33,15 +26,25 @@ const scales: Record<string, number> = {
   thousand: 1e3,
 };
 
-export function indexProseAmounts(sources: Sources, passages: Iterable<[string, string]>) {
+function scaledAmount(digits: string, scale: string, legacy = false) {
+  const raw = digits.replaceAll(",", "");
+  const multiplier = scales[scale.toLowerCase()]!;
+  // Parse the decimal and magnitude together to avoid rounding a scaled
+  // dollar amount twice. Historical formula receipts retain the old operation.
+  return legacy ? Number(raw) * multiplier : Number(raw + "e" + Math.log10(multiplier));
+}
+
+export function indexProseAmounts(
+  sources: Sources,
+  passages: Iterable<[string, string]>,
+  options?: { replayLegacyMagnitudes?: boolean },
+) {
   const lines: string[] = [];
   for (const [id, text] of passages) {
     const owner = sources[id];
     if (!owner || !Object.hasOwn(sources, id)) continue;
     for (const m of text.matchAll(AMOUNT)) {
       const start = m.index! + m[0].length - m[0].trimStart().length;
-      const ref = "n_" + id + "_" + start;
-      if (Object.hasOwn(sources, ref)) continue;
       const label = text
         .slice(Math.max(0, start - 82), start + m[0].length + 78)
         .replace(/\s+/g, " ")
@@ -61,7 +64,7 @@ export function indexProseAmounts(sources: Sources, passages: Iterable<[string, 
               : /^GW$/i.test(m[7]!)
                 ? "GW"
                 : "percent";
-      const value = m[2] ? Number(m[3]!.replaceAll(",", "") + (m[4] ?? "")) * scales[m[5]!.toLowerCase()]! : Number(m[6]);
+      const value = m[2] ? scaledAmount(m[3]! + (m[4] ?? ""), m[5]!, options?.replayLegacyMagnitudes) : Number(m[6]);
       if (!Number.isFinite(value)) continue;
       const before = text.slice(Math.max(0, start - 45), start);
       const after = text.slice(start + m[0].length);
@@ -69,19 +72,32 @@ export function indexProseAmounts(sources: Sources, passages: Iterable<[string, 
       // explanatory restatements. Never guess their sign.
       if (/\(\s*$/.test(before) && /^\s*\)/.test(after)) continue;
       const range = m[1] && /(?:%|\b(?:million|billion|percent|bps)|\d[BMT])\s*$/i.test(before);
+      const add = (offset: number, shown: string, valueBase: number, replayOnly = false) => {
+        const ref = "n_" + id + "_" + offset;
+        if (!Number.isFinite(valueBase) || Object.hasOwn(sources, ref)) return;
+        sources[ref] = { ...owner, ref, label, shown, unit, valueBase, period: "period not stated", locator: id + " @" + offset };
+        if (!replayOnly) lines.push(JSON.stringify({ ref, source: id, shown, label, unit, valueBase }));
+      };
+      // In "$90 to $95 billion" the unit printed at the right applies to both
+      // endpoints. Require two matching currency symbols and a range delimiter.
+      if (m[2] && !m[1]) {
+        const left = /(?<![\w.,$€£+−-])((US\$|\$|€|£)\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:to|through|[–—])\s*$/i.exec(before);
+        if (left && left[2]!.toUpperCase() === m[2].toUpperCase() && !/\bnegative\s*$/i.test(before.slice(0,left.index))) {
+          const low = scaledAmount(left[1]!.replace(/^(?:US)?[$€£]\s*/i, ""), m[5]!);
+          add(start - left[0].length, left[1]!, low * arithmeticUnit(unit).scale);
+        }
+      }
       const shown = range ? m[0].slice(1).trim() : m[0].trim();
       const valueBase = (m[1] && !range ? -1 : 1) * value * arithmeticUnit(unit).scale;
-      sources[ref] = {
-        ...owner,
-        ref,
-        label,
-        shown,
-        unit,
-        valueBase,
-        period: "period not stated",
-        locator: id + " @" + start,
-      };
-      lines.push(JSON.stringify({ ref, source: id, shown, label, unit, valueBase }));
+      const negative = !m[1] && /\bnegative\s+$/i.exec(before);
+      if (negative) {
+        // New references start at the explicit sign. Only a historical replay
+        // may resolve the older unsigned operand at the currency symbol.
+        add(start - negative[0].length, negative[0] + shown, -valueBase);
+        if (options?.replayLegacyMagnitudes) add(start, shown, valueBase, true);
+      } else {
+        add(start, shown, valueBase);
+      }
     }
   }
   return lines;
@@ -334,6 +350,9 @@ const chartInput = z
   .strict();
 
 export function bindChart(raw: unknown, sources: Sources, computed: Computations) {
+  if (raw && typeof raw === "object" && "span" in raw && raw.span !== "quarter" && raw.span !== "fiscal_year") {
+    throw Error("Charts support only quarter (3M) or fiscal_year (12M). Show other intervals in a table and remove the unsupported chart file and figure.");
+  }
   const chart = chartInput.parse(raw);
   const sourceIds = new Set<string>();
   const ids = new Set<string>();
@@ -359,7 +378,7 @@ export function bindChart(raw: unknown, sources: Sources, computed: Computations
       if (f.unit === "number" && (s.unit === "ratio" || s.unit === "percent"))
         throw Error("Chart cannot convert an untyped count into a rate");
       if (months && Number(months) !== (chart.span === "quarter" ? 3 : 12))
-        throw Error("Chart duration mismatch for " + ref);
+        throw Error("Chart duration mismatch for " + ref + ". Show 6M/9M figures in a table and delete the unsupported chart and figure.");
       if (s.unit === "USD" && s.currency && s.currency !== "USD") throw Error("Inconsistent chart currency");
       dates.add(end);
       sourceIds.add(ref);

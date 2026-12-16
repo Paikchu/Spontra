@@ -1,4 +1,4 @@
-export { prepareFilingMaterial, readExtractionFiles, ASSEMBLE_STEP_FILENAME, type PrepareMaterialOptions } from "./prepare.ts";
+export { prepareFilingMaterial, type PrepareMaterialOptions } from "./prepare.ts";
 export {
   classifyFilingEntry,
   isSecDerivedNoise,

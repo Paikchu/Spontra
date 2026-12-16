@@ -125,7 +125,7 @@ ${strategy.reviewerNote}
 - \`/workspace/in/sources.json\`: pre-registered \`SourceSnapshot\` records.
 - \`/workspace/in/frozen-context.json\`: frozen upstream public research claims & observations.
 - \`/workspace/in/seed-sources.json\`: curated primary source URLs.
-${run.frozenFilings.length ? "- `/workspace/in/filings/{i}/`: prepared frozen SEC filing materials (`manifest.json`, `slices/*.txt`, `tables/*.csv`).\n" : ""}${
+${run.frozenFilings.length ? "- `/workspace/in/filings/{i}/`: prepared frozen SEC filing materials (`manifest.json`, `fulltext.txt`, `tables/*.csv`).\n" : ""}${
     spec.draft ? "- `/workspace/in/draft.json` & `/workspace/in/notes.json`: enrichment baseline draft and prior evidence notes.\n" : ""
   }${spec.previousReview ? "- `/workspace/in/previous-review.json`: prior review issues to resolve.\n" : ""}
 ## 2. Host Modules inside \`exec\`

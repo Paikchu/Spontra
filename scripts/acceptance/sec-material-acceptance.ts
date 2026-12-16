@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { resolve, join } from "node:path";
 import { z } from "zod";
 import { documentHtml } from "../../src/foundation/publishing/artifact/document.ts";
-import { filingReportSemantics } from "../../src/agents/company/earnings/semantic-contract.ts";
+import { filingFullText } from "../../src/foundation/filing-material/fulltext.ts";
+import type { MaterialSnapshot } from "../../src/foundation/filing-material/contract.ts";
 
 const args = process.argv.slice(2);
 const option = (name: string) => { const at = args.indexOf(name); return at < 0 ? undefined : args[at + 1]; };
@@ -23,11 +24,17 @@ const documentSchema = z.object({ schema: z.literal("analysis-artifact.v1"), kin
   sources: z.array(z.object({ id: z.string(), title: z.string(), url: z.string().nullable(), kind: z.enum(["sec", "web", "data"]) }).passthrough()) }).passthrough();
 const modelCallSchema = z.object({ at: z.string(), runId: z.string().nullable(), stage: z.string(), provider: z.string(), model: z.string(), reasoning: z.string().nullable(),
   inputTokens: z.number().int().nonnegative(), cachedTokens: z.number().int().nonnegative(), outputTokens: z.number().int().nonnegative(), reasoningTokens: z.number().int().nonnegative().nullable(), durationMs: z.number().int().nonnegative(), outcome: z.enum(["ok", "error", "timeout"]) }).strict();
-const semanticReportSchema = z.array(z.object({ id: z.string(), title: z.string(), text: z.string(), attributes: z.array(z.unknown()), sources: z.array(z.string()), bindings: z.array(z.unknown()), charts: z.array(z.string()) }).passthrough());
-const semanticReceiptSchema = z.object({ digest: z.string(), model: z.string().nullable(), policy: z.string(), policyHash: z.string(), evidenceHash: z.string(), requestHash: z.string(), at: z.string(),
-  input: z.object({ materials: z.array(materialRefSchema), report: semanticReportSchema, computations: z.array(z.object({ id: z.string() }).passthrough()), evidence: z.unknown(), aliases: z.record(z.string(), z.string()) }).passthrough(),
-  answer: z.object({ verdict: z.literal("pass"), complete: z.literal(true), summary: z.string(), issues: z.array(z.unknown()).length(0),
-    computations: z.array(z.object({ id: z.string(), status: z.literal("holds"), problem: z.string().min(1), sources: z.array(z.string()).min(1) }).passthrough()) }).passthrough() }).passthrough();
+const readingSchema = z.object({
+  digest: z.string().regex(/^[a-f0-9]{64}$/), completed: z.number().int().positive(), total: z.number().int().positive(),
+  deliveredChars: z.number().int().positive(),
+  inputs: z.array(z.object({id: z.string(), version: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/), chars: z.number().int().positive(), files: z.array(z.string()), visual: z.boolean()})).nonempty(),
+});
+const semanticReceiptSchema = z.object({
+  mode: z.literal("independent-review.v1"), independentSemanticReview: z.literal(true),
+  review: z.object({ verdict: z.literal("approve"), runId: z.string(), rounds: z.array(z.object({ verdict:z.string() })).nonempty() }),
+  runId: z.string(), version: z.number(), hash: z.string(), computations: z.array(z.string()),
+  reading: readingSchema, materials: z.array(materialRefSchema),
+});
 const entrySchema = z.object({ role: z.enum(["subject", "comparison"]), filing: z.object({ ticker: z.string(), form: z.string(), filingDate: z.string(), accessionNumber: z.string() }).passthrough(), sessionId: z.string(), material: z.unknown() }).passthrough();
 const runSchema = z.object({ id: z.string(), discoveredAt: z.string(), entries: z.array(entrySchema) }).passthrough();
 const statusSchema = z.array(z.object({ filing: z.object({ accessionNumber: z.string(), form: z.string() }).passthrough(), sessionId: z.string(),
@@ -36,23 +43,22 @@ const statusSchema = z.array(z.object({ filing: z.object({ accessionNumber: z.st
 const markdownSchema = z.object({ key: z.string(), bytes: z.number().int().nonnegative(), chars: z.number().int().nonnegative() });
 const textRangeSchema = z.object({ anchorOffset: z.number().int().nonnegative(), offset: z.number().int().nonnegative(), length: z.number().int().nonnegative(), chars: z.number().int().nonnegative(), sha256: z.string() });
 const tableCatalogSchema = z.array(z.object({ tableId: z.string(), documentId: z.string(), title: z.string(), description: z.string(), filename: z.string(),
-  csvKey: z.string(), sha256: z.string(), sourceUrl: z.string(), anchor: z.string(), form: z.string(), filedAt: z.string(), reportDate: z.string(),
+  csvKey: z.string().optional(), sha256: z.string(), sourceUrl: z.string(), anchor: z.string(), form: z.string(), filedAt: z.string(), reportDate: z.string(),
   unit: z.string().nullable(), notes: z.array(z.string()), rowHeader: z.string(), columns: z.array(z.string()), rowCount: z.number().int().nonnegative(), columnCount: z.number().int().positive(),
   locator: z.object({ start: z.number().nullable(), end: z.number().nullable(), page: z.number().nullable() }), markdownRange: textRangeSchema.nullable() }).passthrough());
-const exportSchema = z.object({ filing: entrySchema.shape.filing,
+const exportSchema = z.object({ filing: entrySchema.shape.filing, fullText:z.string().min(1),
   snapshot: z.object({ format: z.literal("filing-material.index.v2"), ref: materialRefSchema, markdown: markdownSchema,
     blocks: z.array(z.object({ id: z.string(), range: textRangeSchema.nullable() }).passthrough()),
     coverage: z.unknown(), documents: z.array(z.unknown()), tables: z.array(z.object({ tableId: z.string(), filename: z.string(), description: z.string() }).passthrough()) }).passthrough(),
   csvFiles: z.array(z.object({ tableId: z.string(), filename: z.string(), csv: z.string(), sha256: z.string() })),
   tableCatalog: tableCatalogSchema,
   artifact: z.object({ title: z.string(), html: z.string(), css: z.string(), hash: z.string() }).passthrough(),
-  document: documentSchema, work: z.object({ material: materialRefSchema, periodic: z.object({ materials: z.array(materialRefSchema), semanticAuditReceipt: semanticAuditPointerSchema }).passthrough() }).passthrough(),
+  document: documentSchema, work: z.object({ material: materialRefSchema, periodic: z.object({ materials: z.array(materialRefSchema), numericVersion:z.literal("bound-metric.v1"), computed:z.record(z.string(), z.unknown()), reading:readingSchema, semanticAuditReceipt: semanticAuditPointerSchema }).passthrough() }).passthrough(),
   semanticAuditReceipt: semanticAuditPointerSchema, modelCalls: z.array(modelCallSchema),
   formalRead: z.unknown(), turns: z.array(z.unknown()), checks: z.array(z.unknown()), recheck: z.unknown(),
-  sourceCheck: z.object({ markdownRead: z.boolean(), tablesRead: z.array(z.string()), successfulTools: z.record(z.string(), z.number().int().nonnegative()), citations: z.array(z.unknown()), claims: z.array(z.unknown()) }).passthrough(),
-  preprocessing: z.object({ currentMaterialRunId: z.string(), receipts: z.array(z.object({ index: z.number().int(), key: z.string(), inputHash: z.string(), decisions: z.array(z.unknown()), tableDescriptions: z.array(z.unknown()) }).passthrough()),
-    modelCalls: z.array(z.unknown()), currentMaterialModelCalls: z.number().int().nonnegative() }).passthrough(),
-  status: z.object({ passed: z.boolean(), issues: z.array(z.string()) }).passthrough(),
+  sourceCheck: z.object({ reading:readingSchema, tools: z.record(z.string(), z.number().int().nonnegative()), citations: z.array(z.unknown()), claims: z.array(z.unknown()) }).passthrough(),
+  preprocessing: z.object({ currentMaterialRunId: z.string(), sourceLayout: z.unknown(), ledgerMeaning:z.string() }).passthrough(),
+  status: z.object({ sessionId:z.string(), passed: z.boolean(), issues: z.array(z.string()) }).passthrough(),
 }).passthrough();
 
 async function request(path: string, body?: unknown): Promise<unknown> {
@@ -81,61 +87,15 @@ async function saveJson(path: string, data: unknown): Promise<void> {
   await writeFile(path, `${JSON.stringify(data, null, 2)}\n`);
 }
 
-async function downloadMarkdown(runId: string, accession: string, snapshot: z.infer<typeof exportSchema>["snapshot"], directory: string): Promise<void> {
-  const path = `/acceptance/file?runId=${encodeURIComponent(runId)}&accession=${encodeURIComponent(accession)}&kind=markdown`;
-  const headers = new Headers();
-  if (key) headers.set("x-acceptance-key", key);
-  const response = await fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(10 * 60_000) });
-  const type = response.headers.get("content-type") ?? "unknown";
-  if (!response.ok || !type.toLowerCase().startsWith("text/markdown")) throw new Error(`Acceptance ${path} HTTP ${response.status}, expected Markdown but received ${type}`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  const text = decoder.decode(bytes);
-  if (bytes.byteLength !== snapshot.markdown.bytes || text.length !== snapshot.markdown.chars) throw new Error(`Downloaded Markdown length differs from material index for ${accession}`);
-  let checkedRanges = 0;
-  for (const block of snapshot.blocks) {
-    const range = block.range;
-    if (!range) continue;
-    if (range.anchorOffset > range.offset || range.offset + range.length > bytes.byteLength) throw new Error(`Markdown source range is outside the file: ${block.id}`);
-    const body = bytes.subarray(range.offset, range.offset + range.length);
-    if (createHash("sha256").update(body).digest("hex") !== range.sha256 || decoder.decode(body).length !== range.chars) throw new Error(`Markdown source range differs from material index: ${block.id}`);
-    checkedRanges++;
-  }
-  await writeFile(join(directory, "filing.md"), bytes);
-  await saveJson(join(directory, "markdown-check.json"), { bytes: bytes.byteLength, chars: text.length, checkedRanges, sha256: createHash("sha256").update(bytes).digest("hex") });
-}
-
 const entryDirectory = (entry: z.infer<typeof entrySchema>) => join(output, `${entry.filing.ticker}_${entry.filing.filingDate}_${entry.filing.form}_${entry.filing.accessionNumber}`);
-const materialPackageSchema = exportSchema.pick({ snapshot: true, csvFiles: true, tableCatalog: true }).extend({ originals: z.array(z.unknown()) });
-const markdownPageSchema = z.object({ ref: materialRefSchema, text: z.string(), blockIds: z.array(z.string()), nextCursor: z.string().nullable() });
-
-async function verifyContinuousMarkdown(runId: string, accession: string, snapshot: z.infer<typeof exportSchema>["snapshot"], directory: string): Promise<void> {
-  const hash = createHash("sha256"), pages = [];
-  let cursor: string | null = null, bytes = 0, chars = 0;
-  do {
-    assertTime();
-    const path = `/acceptance/read-markdown-pages?runId=${encodeURIComponent(runId)}&accession=${encodeURIComponent(accession)}${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
-    const batch = z.array(markdownPageSchema).parse(await request(path));
-    for (const page of batch) {
-      if (stable(page.ref) !== stable(snapshot.ref)) throw new Error(`Markdown read changed the pinned version: ${accession}`);
-      const body = new TextEncoder().encode(page.text);
-      hash.update(body); bytes += body.byteLength; chars += page.text.length;
-      pages.push({ cursor, nextCursor: page.nextCursor, bytes: body.byteLength, blockIds: page.blockIds });
-      if (page.nextCursor !== null && Number(page.nextCursor) !== bytes) throw new Error(`Markdown read skipped or repeated bytes: ${accession}`);
-      cursor = page.nextCursor;
-    }
-  } while (cursor !== null);
-  const sha256 = hash.digest("hex"), storedHash = digest(await readFile(join(directory, "filing.md")));
-  if (bytes !== snapshot.markdown.bytes || chars !== snapshot.markdown.chars || sha256 !== storedHash) throw new Error(`Continuous Markdown read differs from the complete archived file: ${accession}`);
-  await saveJson(join(directory, "markdown-read.json"), { passed: true, ref: snapshot.ref, bytes, chars, sha256, pages });
-}
-
+const materialPackageSchema = exportSchema.pick({ snapshot: true, fullText: true, csvFiles: true, tableCatalog: true }).extend({ originals: z.array(z.unknown()) });
 async function saveMaterialPackage(runId: string, entry: z.infer<typeof entrySchema>): Promise<void> {
   const payload = materialPackageSchema.parse(await request(`/acceptance/material?runId=${encodeURIComponent(runId)}&accession=${encodeURIComponent(entry.filing.accessionNumber)}`));
   const directory = entryDirectory(entry);
   await mkdir(directory, { recursive: true });
-  await downloadMarkdown(runId, entry.filing.accessionNumber, payload.snapshot, directory);
-  await verifyContinuousMarkdown(runId, entry.filing.accessionNumber, payload.snapshot, directory);
+  const reconstructed = filingFullText(payload.snapshot as unknown as MaterialSnapshot);
+  if (reconstructed.content !== payload.fullText) throw Error("Full text differs from pinned passages");
+  await writeFile(join(directory,"fulltext.txt"),payload.fullText);
   await saveJson(join(directory, "snapshot.json"), payload.snapshot);
   await saveJson(join(directory, "manifest.json"), payload.snapshot.documents);
   await saveJson(join(directory, "coverage.json"), payload.snapshot.coverage);
@@ -148,9 +108,9 @@ async function saveMaterialPackage(runId: string, entry: z.infer<typeof entrySch
     await writeFile(join(folder, table.filename.replace(/[\\/]/g, "_")), table.csv);
   }
   await saveJson(join(directory, "material-verdict.json"), { passed: true, role: entry.role, ref: payload.snapshot.ref, tables: payload.csvFiles.length,
-    checks: ["original-source-hashes", "coverage", "table-catalog", "csv-cell-equality", "csv-hashes", "complete-markdown-file", "continuous-markdown-cursors"] });
+    checks: ["original-source-hashes", "coverage", "table-catalog", "csv-cell-equality", "csv-hashes", "full-text-identity"] });
   console.log(JSON.stringify({ event: "material-verified", ticker: entry.filing.ticker, accession: entry.filing.accessionNumber, role: entry.role,
-    bytes: payload.snapshot.markdown.bytes, tables: payload.csvFiles.length, directory }));
+    bytes: new TextEncoder().encode(payload.fullText).length, tables: payload.csvFiles.length, directory }));
 }
 
 const digest = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
@@ -169,26 +129,30 @@ async function downloadSemanticAudit(runId: string, payload: z.infer<typeof expo
   await writeFile(join(directory, "semantic-audit.json"), bytes);
   const receipt = semanticReceiptSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
   const pointer = payload.work.periodic.semanticAuditReceipt;
-  if (stable(pointer) !== stable(payload.semanticAuditReceipt) || receipt.digest !== pointer.digest
-    || pointer.key !== `filing-semantic-audits/${payload.work.material.ticker}/${accession}/${receipt.digest}.json`) throw new Error(`Semantic audit pointer differs from accepted work: ${accession}`);
-  if (digest(JSON.stringify({ model: receipt.model, policyHash: receipt.policyHash, evidenceHash: receipt.evidenceHash, requestHash: receipt.requestHash })) !== receipt.digest) throw new Error(`Semantic audit digest differs from recorded hashes: ${accession}`);
-  if (digest(JSON.stringify({ evidence: receipt.input.evidence, aliases: receipt.input.aliases })) !== receipt.evidenceHash) throw new Error(`Semantic audit evidence differs from its recorded hash: ${accession}`);
   const material = payload.work.material;
-  if (stable(material) !== stable(payload.snapshot.ref) || material.accession !== accession || material.ticker !== payload.filing.ticker) throw new Error(`Semantic audit work material differs from accepted filing: ${accession}`);
-  const pinned = new Set([material, ...payload.work.periodic.materials].map(stable));
-  if (!receipt.input.materials.some(ref => stable(ref) === stable(material)) || receipt.input.materials.some(ref => !pinned.has(stable(ref)) || ref.accession === accession && stable(ref) !== stable(material))) throw new Error(`Semantic audit uses material outside accepted work: ${accession}`);
   const document = payload.document;
-  if (document.ticker !== material.ticker || document.subject !== accession || documentHtml(document) !== payload.artifact.html
-    || digest(`${payload.artifact.html}\n${payload.artifact.css}`) !== payload.artifact.hash) throw new Error(`Published report differs from exported document: ${accession}`);
-  const report = filingReportSemantics({ composer: { blocks: document.blocks } });
-  if (stable(report) !== stable(receipt.input.report)) throw new Error(`Semantic audit report differs from published report: ${accession}`);
-  const inputIds = receipt.input.computations.map(computation => computation.id).sort();
-  const reviewIds = receipt.answer.computations.map(computation => computation.id).sort();
-  if (new Set(inputIds).size !== inputIds.length || new Set(reviewIds).size !== reviewIds.length || stable(inputIds) !== stable(reviewIds)) throw new Error(`Semantic audit did not review every used computation exactly once: ${accession}`);
-  await saveJson(join(directory, "semantic-audit-check.json"), { passed: true, pointer, bytes: bytes.byteLength, sha256: digest(bytes), evidenceHash: receipt.evidenceHash,
-    requestHash: receipt.requestHash, policyHash: receipt.policyHash, reportBlocks: report.length, computations: inputIds.length,
-    checks: ["work-pointer", "digest", "evidence-hash", "pinned-materials", "published-html-hash", "published-report-semantics", "complete-pass", "zero-issues", "exact-computation-coverage", "all-computations-hold"],
-    hashMeaning: "The evidence hash and receipt digest were independently recomputed. Request and policy hashes are recorded from the immutable receipt." });
+  const session = payload.status.sessionId;
+  if (receipt.runId !== session || receipt.review.runId !== session || receipt.review.rounds.at(-1)?.verdict !== "approve" ||
+      stable(pointer) !== stable(payload.semanticAuditReceipt) || digest(bytes) !== pointer.digest ||
+      pointer.key !== `filing-impacts/receipts/${material.ticker}/${session}/v${document.version}-${pointer.digest.slice(0,12)}.json`)
+    throw new Error("Independent review receipt mismatch");
+  if (stable(material) !== stable(payload.snapshot.ref) || material.accession !== accession || material.ticker !== payload.filing.ticker ||
+      stable(receipt.materials) !== stable(payload.work.periodic.materials) || stable(receipt.materials[0]) !== stable(material))
+    throw new Error("Material version mismatch");
+  if (document.ticker !== material.ticker || document.subject !== accession || documentHtml(document) !== payload.artifact.html ||
+      digest(`${payload.artifact.html}\n${payload.artifact.css}`) !== payload.artifact.hash ||
+      receipt.hash !== payload.artifact.hash || receipt.version !== document.version)
+    throw new Error("Report differs from the reviewed version");
+  const reading = receipt.reading;
+  if (reading.completed !== reading.total || reading.deliveredChars !== reading.inputs.reduce((n,r)=>n+r.chars,0) ||
+      reading.inputs[0]!.sha256 !== digest(payload.fullText) || reading.inputs[0]!.version !== material.version ||
+      reading.inputs.some(i=>!receipt.materials.some(m=>m.version === i.version)) ||
+      stable(reading) !== stable(payload.work.periodic.reading) || stable(reading) !== stable(payload.sourceCheck.reading))
+    throw new Error("Full-text reading proof mismatch");
+  if (stable(receipt.computations) !== stable(Object.keys(payload.work.periodic.computed).sort()))
+    throw new Error("Calculation list differs from the verified plan");
+  await saveJson(join(directory,"semantic-audit-check.json"), { passed:true, pointer, reading, version:document.version,
+    computations:receipt.computations.length, rounds:receipt.review.rounds.length, hash:receipt.hash });
 }
 
 await mkdir(output, { recursive: true });
@@ -257,7 +221,8 @@ for (const entry of subjects) {
   const payload = exportSchema.parse(await request(`/acceptance/export?runId=${encodeURIComponent(run.id)}&accession=${encodeURIComponent(entry.filing.accessionNumber)}`));
   const directory = entryDirectory(entry);
   await mkdir(directory, { recursive: true });
-  await downloadMarkdown(run.id, entry.filing.accessionNumber, payload.snapshot, directory);
+  if (payload.status.sessionId !== entry.sessionId || await readFile(join(directory, "fulltext.txt"), "utf8") !== payload.fullText)
+    throw Error("The run or its full text changed after preparation");
   await downloadSemanticAudit(run.id, payload, directory);
   await saveJson(join(directory, "manifest.json"), payload.snapshot.documents);
   await saveJson(join(directory, "coverage.json"), payload.snapshot.coverage);

@@ -272,7 +272,7 @@ export function createMaterialTable(filing: MaterialFiling, source: MaterialSour
   const csv = csvFromTable(table);
   return { tableId, documentId: source.id, title, description: `${title}. ${table.rows.length} disclosed rows and ${table.columns.length + 1} columns.${table.unit ? ` Unit: ${table.unit}.` : ""}`,
     filename: `${filenamePart(filing.ticker)}_${filing.filedAt.slice(0, 10)}_${filenamePart(filing.form)}_${filenamePart(title)}.csv`,
-    csvKey: "", csv, sha256: "", sourceUrl: source.url, anchor: tableId, form: filing.form, filedAt: filing.filedAt, reportDate: filing.reportDate, table };
+    csv, sha256: "", sourceUrl: source.url, anchor: tableId, form: filing.form, filedAt: filing.filedAt, reportDate: filing.reportDate, table };
 }
 
 export function parseMaterialHtml(filing: MaterialFiling, source: MaterialSource, html: string, options: { readingEdition?: boolean } = {}): ParsedMaterialDocument {

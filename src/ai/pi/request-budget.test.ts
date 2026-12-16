@@ -104,3 +104,15 @@ test("installProviderRequestGate enforces maxTokens window bounds and releases r
   assert.ok(reserveRequest(sql, "retry-op", "attempt2", 100, 100));
   db.close();
 });
+
+test("large full-text investigations receive a writing and revision reminder before the last calls",async()=>{
+  const {filingBudgetNotice} = await import("./request-budget.ts");
+  const estimate = (spent:number,last:number) => {
+    const sql = {exec:()=>({toArray:()=>[{spent,last}]})} as unknown as SqlStorage;
+    return filingBudgetNotice(sql, "filing", 10_000);
+  };
+  assert.equal(estimate(2_000,200), undefined);
+  assert.match(estimate(4_000,160)!,/writing out\/metrics/);
+  assert.match(estimate(6_000,200)!,/verify the draft/);
+  assert.match(estimate(9_800,200)!,/nearly exhausted/);
+});
