@@ -13,11 +13,13 @@ export {
   adaptUserAgentCardForLegacyClient,
   adaptUserAgentSseEventForLegacyClient,
   adaptUserAgentStateForLegacyClient,
+  adaptUserBriefingsForLegacyClient,
   buildMacroSignalDedupKeys,
   buildPersonalizedMacroSignalDelivery,
   formatCompactMacroSystemContext,
   type PersonalizedMacroDelivery,
 } from "./macro-impact.ts";
+export { sanitizeUserChatAttachments } from "./guard.ts";
 export {
   getUserAgentStub,
   type UserAgentNamespace,

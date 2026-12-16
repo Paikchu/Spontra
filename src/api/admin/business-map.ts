@@ -53,7 +53,7 @@ function retryReason(task: string, reason: string) {
   return label + "上次未完成。";
 }
 
-async function featureRuns(db: D1Database, now = Date.now()): Promise<Map<string,FeatureWork>> {
+export async function featureRuns(db: D1Database, now = Date.now()): Promise<Map<string,FeatureWork>> {
   const rank = { running:2, queued:1 } as const;
   const found = new Map<string,FeatureWork>();
   const note = (feature: Feature, ticker: string, state: 'running'|'queued', at: string, progress?: FeatureRunProgress) => {
@@ -65,12 +65,17 @@ async function featureRuns(db: D1Database, now = Date.now()): Promise<Map<string
   const store = new AiRunStore(db);
   const [jobs, runs, due] = await Promise.all([
     db.prepare("SELECT ticker, status, current_stage stage, created_at startedAt, updated_at at FROM sec_analysis_jobs WHERE status IN ('queued','running') AND updated_at >= ?").bind(new Date(now-2*3600_000).toISOString()).all<{ticker:string;status:string;stage:string;startedAt:string;at:string}>().catch(()=>({results:[]})),
-    store.latestRuns().catch(()=>new Map<string,{runId:string;status:string;stage:string|null;startedAt:string;updatedAt:string}>()),
+    store.latestRuns().catch(()=>new Map<string,never>()),
     db.prepare(`SELECT d.ticker, d.task, d.due_at, json_extract(f.payload,'$.instanceId') AS instance,
+      CASE WHEN p.fetched_at > f.fetched_at AND p.fetched_at >= d.first_requested_at
+        AND json_extract(p.payload,'$.fingerprint')=json_extract(f.payload,'$.fingerprint')
+        THEN p.fetched_at END AS matchingPublication,
       json_extract(f.payload,'$.attempts') AS attempts, json_extract(f.payload,'$.failure') AS failure, json_extract(f.payload,'$.retryAt') AS retryAt
       FROM pipeline_due d LEFT JOIN sec_cache f ON f.cache_key='pipeline:workflow-failed:'||d.task||':'||d.ticker AND json_valid(f.payload)
+      LEFT JOIN sec_cache p ON d.task IN ('tree','explainer') AND f.cache_key IS NOT NULL
+        AND p.cache_key='business-'||d.task||':v1:'||d.ticker AND json_valid(p.payload)
       WHERE d.held_at IS NULL AND d.due_at > ? ORDER BY d.due_at`)
-      .bind(new Date(now).toISOString()).all<{ticker:string;task:string;due_at:string;instance:string|null;attempts:number|null;failure:string|null;retryAt:string|null}>(),
+      .bind(new Date(now).toISOString()).all<{ticker:string;task:string;due_at:string;instance:string|null;attempts:number|null;failure:string|null;retryAt:string|null;matchingPublication:string|null}>(),
   ]);
   for (const job of jobs.results) {
     const running = job.status === 'running';
@@ -90,12 +95,16 @@ async function featureRuns(db: D1Database, now = Date.now()): Promise<Map<string
   for (const row of due.results) {
     const feature = TASK_FEATURE[row.task];
     if (!feature || row.ticker === '*') continue;
+    const latest = runs.get(row.task + ":" + row.ticker);
+    const retry = row.retryAt && Math.abs(Date.parse(row.due_at) - Date.parse(row.retryAt)) <= 60_000;
+    // A manual publication of the failed input has already satisfied this retry.
+    // Keep the timer intact so the scheduler can check for changed inputs later.
+    if (retry && row.matchingPublication && latest?.trigger === 'manual' && latest.status === 'succeeded'
+      && latest.startedAt <= row.matchingPublication && row.matchingPublication <= latest.updatedAt) continue;
     note(feature, row.ticker, 'queued', row.due_at);
     const work = found.get(feature + ":" + row.ticker)!;
-    const latest = runs.get(row.task + ":" + row.ticker);
-    if (!row.retryAt || !Number.isFinite(Date.parse(row.retryAt)) || !row.attempts || !row.failure || !row.instance
-      || !latest || latest.runId !== row.instance || latest.status !== 'failed'
-      || Math.abs(Date.parse(row.due_at) - Date.parse(row.retryAt)) > 60_000) continue;
+    if (!retry || !row.attempts || !row.failure || !row.instance
+      || !latest || latest.runId !== row.instance || latest.status !== 'failed') continue;
     (work.retries ??= []).push({ task:row.task, at:row.due_at, attempts:row.attempts, reason:retryReason(row.task, row.failure) });
   }
   return found;

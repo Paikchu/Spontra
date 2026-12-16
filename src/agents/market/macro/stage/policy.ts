@@ -8,7 +8,7 @@ export function validateMacroStageSpec(
   rawSpec: unknown,
   ledger: MacroFrozenLedger,
   allowedDomains: string[],
-  reportClaimIds?: Set<string>,
+  reportClaimIds?: ReadonlySet<string>,
 ): { ok: true; spec: MacroStageSpec } | { ok: false; errors: string[] } {
   const parsed = macroStageSpecSchema.safeParse(rawSpec);
   if (!parsed.success) {
@@ -24,7 +24,7 @@ export function validateMacroStageSpec(
     errors.push(`stageSpec.snapshotId (${spec.snapshotId}) must equal frozen snapshotId (${ledger.snapshotId})`);
   }
 
-  const validClaims = reportClaimIds ?? new Set<string>(MACRO_CANONICAL_CLAIM_IDS);
+  const validClaims: ReadonlySet<string> = reportClaimIds ?? new Set<string>(MACRO_CANONICAL_CLAIM_IDS);
   const validSeries = new Set(ledger.series.map(s => s.seriesId));
 
   for (const tab of spec.tabs) {

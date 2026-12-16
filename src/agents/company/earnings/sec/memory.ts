@@ -60,7 +60,7 @@ export function normalizeMemoryExtraction(value: unknown, validEvidenceIds: Set<
       topicKey: topicKey.slice(0, 160),
       statement: statement.slice(0, 800),
       evidenceIds,
-      materialityScore: Math.max(0, Math.min(100, Number(item?.materialityScore ?? 0))),
+      materialityScore: Number.isFinite(Number(item?.materialityScore)) ? Math.max(0, Math.min(100, Number(item?.materialityScore))) : 0,
       confidence: item?.confidence === "high" || item?.confidence === "low" ? item.confidence : "medium",
       horizon,
       nextTest,
@@ -97,6 +97,9 @@ export function consolidateMemoryCandidates(
     touched.add(memoryId);
     if (existing?.sourceJobIds?.includes(jobId)) continue;
     const status = normalizeDisposition(candidate.disposition);
+    const mergedEvidenceIds = [...new Set([...(existing?.evidenceIds ?? []), ...candidate.evidenceIds])].slice(-12);
+    const mergedJobIds = [...new Set([...(existing?.sourceJobIds ?? []), jobId])].slice(-12);
+    const nextScore = Number.isFinite(candidate.materialityScore) ? Math.max(0, Math.min(100, candidate.materialityScore)) : 0;
     const next: CompanyMemoryItem = {
       memoryId,
       ticker: state.ticker,
@@ -104,16 +107,16 @@ export function consolidateMemoryCandidates(
       topicKey: candidate.topicKey,
       statement: candidate.statement,
       status,
-      materialityScore: Math.max(0, Math.min(100, candidate.materialityScore)),
+      materialityScore: nextScore,
       confidence: candidate.confidence,
-      evidenceIds: [...new Set([...(existing?.evidenceIds ?? []), ...candidate.evidenceIds])],
+      evidenceIds: mergedEvidenceIds,
       firstSeenPeriod: existing?.firstSeenPeriod ?? state.periodId,
       lastConfirmedPeriod: state.periodId,
       horizon: candidate.horizon,
       nextTest: candidate.nextTest,
       falsifier: candidate.falsifier,
       duePeriod: candidate.horizon,
-      sourceJobIds: [...new Set([...(existing?.sourceJobIds ?? []), jobId])],
+      sourceJobIds: mergedJobIds,
     };
     if (existing) items.splice(items.indexOf(existing), 1, next);
     else items.push(next);
@@ -126,21 +129,6 @@ export function consolidateMemoryCandidates(
       priorStatement: existing?.statement,
       evidenceIds: candidate.evidenceIds,
     });
-  }
-  for (const item of items) {
-    if (!touched.has(item.memoryId) && (item.status === "active" || item.status === "provisional")) {
-      item.status = "stale";
-      item.sourceJobIds = [...new Set([...(item.sourceJobIds ?? []), jobId])];
-      events.push({
-        eventId: `memory-event:${hashString(`${item.memoryId}:${jobId}:stale`)}`,
-        memoryId: item.memoryId,
-        jobId,
-        eventType: "stale",
-        currentStatement: item.statement,
-        priorStatement: item.statement,
-        evidenceIds: item.evidenceIds,
-      });
-    }
   }
   return { items, events, noOp: events.length === 0 };
 }

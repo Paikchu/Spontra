@@ -160,7 +160,7 @@ export async function freezeFilingExpectations(env: AnalysisEnv, filing: SecFili
           FROM sec_memory_items
           WHERE ticker=? AND (status IN ('active','provisional') OR (status='stale' AND due_period IS NOT NULL))
             AND ${beforeCutoff}
-          ORDER BY CASE WHEN due_period IS NOT NULL THEN 0 ELSE 1 END, materiality_score DESC LIMIT 15`)
+          ORDER BY CASE WHEN status = 'stale' THEN 1 ELSE 0 END, CASE WHEN due_period IS NOT NULL THEN 0 ELSE 1 END, materiality_score DESC LIMIT 15`)
           .bind(filing.ticker, asOf).all<HistoryMemoryRow>().catch(() => ({results:[]})),
         env.DB!.prepare(`SELECT summary FROM sec_company_memory_threads WHERE ticker=? AND ${beforeCutoff} LIMIT 1`)
           .bind(filing.ticker, asOf).first<{ summary: string }>().catch(() => null),
@@ -180,7 +180,7 @@ export async function freezeFilingExpectations(env: AnalysisEnv, filing: SecFili
     }> = [];
     // The freshest completed earnings release with actual forward guidance. A later event-only 8-K cannot displace it.
     let oldest = basePeriods[3];
-    for (const release of prior.filter(m => /^(?:8-K|6-K)(?:\/A)?$/.test(m.filing.form))) {
+    for (const release of prior.filter(m => /^(?:8-K|6-K)(?:\/A)?$/.test(m.filing.form)).slice(0, 12)) {
         if (enabled) {
             if (!periodEnd) break;
             if (guidance.length && oldest && release.filing.filedAt < oldest.periodEnd) break;

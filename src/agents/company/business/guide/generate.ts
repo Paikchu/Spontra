@@ -31,7 +31,7 @@ import { assembleGuide, guideDraft, renderBusiness, type DrawnBusiness, type Gui
 import {
   classifySourceCategory,
   extractDynamicLensEvidence,
-  loadGuideFactsWithArchive,
+  loadGuideFactsStatus,
   type BusinessFacts,
   type GuideFilingArchive,
   type GuideFacts,
@@ -216,7 +216,7 @@ const GUIDE_STAGE_RULES: Record<string, Array<{ label: string; value: string }>>
   ],
 };
 
-export const GUIDE_BLUEPRINT_TASK = (periodEnd: string) => `You are planning a tailored institutional business decomposition for ONE disclosed public-company business segment as of period ending ${periodEnd}.
+export const GUIDE_BLUEPRINT_TASK = () => `You are planning a tailored institutional business decomposition for ONE disclosed public-company business segment as of the periodEnd specified in the payload.
 Read the lightweight company/segment snapshot and the lensManifest carefully, then output an adaptive research blueprint:
 1. Classify the segment along 3 public-company dimensions:
    - archetypes (1–2 from: subscription-software, infra-capex, marketplace-network, consumer-retail, hardtech-mfg, financial-credit, pharma-biotech, cyclical-resource);
@@ -305,7 +305,7 @@ export function buildGuidePromptContextsTemplate(
     return [make("company-synthesis", GUIDE_SYNTHESIS_TASK)];
   }
   return [
-    make("blueprint", GUIDE_BLUEPRINT_TASK("<periodEnd>")),
+    make("blueprint", GUIDE_BLUEPRINT_TASK()),
     make("compose", GUIDE_WRITING_TASK),
     make("review", GUIDE_REVIEW_TASK),
   ];
@@ -547,11 +547,9 @@ export function verifyDraftAgainstBlueprint(draft: GuideDraft, blueprint: Segmen
       }
     }
   }
-  if (coveredLenses.size > 0) {
-    const minRequired = Math.max(2, Math.ceil(blueprint.selectedLenses.length * 0.6));
-    if (coveredLenses.size < minRequired) {
-      issues.push(`Draft covers only ${coveredLenses.size}/${blueprint.selectedLenses.length} blueprint lenses; cover at least ${minRequired}.`);
-    }
+  const minRequired = Math.max(2, Math.ceil(blueprint.selectedLenses.length * 0.6));
+  if (coveredLenses.size < minRequired) {
+    issues.push(`Draft covers only ${coveredLenses.size}/${blueprint.selectedLenses.length} blueprint lenses; cover at least ${minRequired}.`);
   }
   return issues;
 }
@@ -599,7 +597,7 @@ async function readResearch(
   const policy = { scope: "business-guide:" + facts.ticker, maxAgeMs: WEEK };
   const blueprint = segmentBlueprintSchema.parse(await model(
     "blueprint",
-    GUIDE_BLUEPRINT_TASK(facts.periodEnd),
+    GUIDE_BLUEPRINT_TASK(),
     {
       company: facts.company,
       periodEnd: facts.periodEnd,
@@ -1089,6 +1087,9 @@ async function prepareBusiness(
   const repair = savedRepair && (!prior || Date.parse(savedRepair.fetchedAt) > prior.checkedAt) && savedRepair.payload.researchDigest === researchDigest
     ? savedRepair.payload
     : null;
+  if ((repair?.repairRound ?? 0) >= 2) {
+    throw Error(`Business guide exceeded maximum repair rounds (2) for ${business.businessId}: ${repair!.issues.join("; ").slice(0, 500)}`);
+  }
   if (repair?.fromReview && repair.priorSteps?.length) {
     for (const s of repair.priorSteps) {
       traceSteps.push({ ...s, step: traceSteps.length + 1 });
@@ -1098,12 +1099,12 @@ async function prepareBusiness(
   const acceptedDraft = priorIssue ? (await repository.getCache<{ draft: unknown }>(key + ":evidence"))?.payload.draft : null;
 
   const jitPlaybooks = renderSelectedLensPlaybooks(blueprint.selectedLenses);
-  const composeTask = `${GUIDE_WRITING_TASK}\n\n${jitPlaybooks}`;
   const latestFilingPeriodEnd = archive.snapshots[0]?.filing.reportDate || null;
   const newerFilingPeriod = latestFilingPeriodEnd && latestFilingPeriodEnd > facts.periodEnd ? { latestFilingPeriodEnd } : {};
 
   let raw: Record<string, unknown> = {};
   let reviewRejected = false;
+  let infraFailure = false;
   try {
     const payload = {
       company: facts.company,
@@ -1119,6 +1120,7 @@ async function prepareBusiness(
         omittedLensesNote: blueprint.omittedLensesNote,
         keyDebates: blueprint.keyDebates,
       },
+      selectedLensPlaybooks: jitPlaybooks,
       business: business.title,
       revenueSharePct: business.revenueSharePct,
       yoyGrowthPct: business.yoyGrowthPct,
@@ -1144,7 +1146,7 @@ async function prepareBusiness(
           }
         : {}),
     };
-    raw = normalizeDraftEnvelope(await model("compose", composeTask, payload), blueprint.profile);
+    raw = normalizeDraftEnvelope(await model("compose", GUIDE_WRITING_TASK, payload), blueprint.profile);
     const draft = guideDraft.parse(raw);
     const knownIds = new Set(research.evidence.map(e => e.id));
     const figureByPeriod = new Map<string, string>();
@@ -1217,7 +1219,7 @@ async function prepareBusiness(
 
     const reviewed = conformance.parse(await model(
       "review",
-      `${GUIDE_REVIEW_TASK}\n\n${jitPlaybooks}`,
+      GUIDE_REVIEW_TASK,
       {
         business: business.title,
         periodEnd: facts.periodEnd,
@@ -1228,6 +1230,7 @@ async function prepareBusiness(
           omittedLensesNote: blueprint.omittedLensesNote,
           keyDebates: blueprint.keyDebates,
         },
+        selectedLensPlaybooks: jitPlaybooks,
         peerBenchmarks: business.peerBenchmarks ?? [],
         evidence: reviewEvidence,
         draft,
@@ -1238,7 +1241,10 @@ async function prepareBusiness(
       reviewRejected = true;
       throw Error(reviewed.issues.join("; ") || "Evidence review rejected this business");
     }
-    if (!env.BROWSER) throw Error("Business guide requires browser QA before publication");
+    if (!env.BROWSER) {
+      infraFailure = true;
+      throw Error("Business guide requires browser QA before publication");
+    }
     const qaStartMs = Date.now();
     try {
       await inspectGuide(env.BROWSER, accepted.document);
@@ -1251,10 +1257,14 @@ async function prepareBusiness(
         error: false,
       });
     } catch (qaErr) {
+      const qaMsg = qaErr instanceof Error ? qaErr.message : String(qaErr);
+      if (/browser|puppeteer|timeout|network|connection|session|target closed/i.test(qaMsg) && !/overflow|anchor|switch|invalid chart|Missing business/.test(qaMsg)) {
+        infraFailure = true;
+      }
       qaTools.push({
         name: "browser_qa",
         args: JSON.stringify({ documentId: accepted.document.documentId }),
-        observation: (qaErr instanceof Error ? qaErr.message : String(qaErr)).slice(0, 1000),
+        observation: qaMsg.slice(0, 1000),
         durationMs: Math.max(0, Date.now() - qaStartMs),
         startedAt: new Date(qaStartMs).toISOString(),
         error: true,
@@ -1320,6 +1330,12 @@ async function prepareBusiness(
     return { drawn: accepted, checkedAt: now.getTime(), researchDigest, blueprint, draft };
   } catch (error) {
     const msg = String(error);
+    const isTransientInfra =
+      infraFailure ||
+      /D1_ERROR|R2_|MODEL_REQUEST_GATE|rate limit|HTTP 429|HTTP 5\d\d|model-timeout|timed? out|ECONNRESET|network/i.test(msg);
+    if (isTransientInfra) {
+      throw error;
+    }
     const issueMsg = msg.includes("Unknown evidence:")
       ? `${msg} | Valid evidence IDs: ${research.evidence.map(e => e.id).join(", ")}`
       : msg;
@@ -1354,10 +1370,15 @@ async function prepareBusiness(
 export async function generateBusinessGuide(env: AnalysisEnv, ticker: string, context: TaskContext): Promise<TaskOutcome> {
   const db = env.DB!;
   const [loaded, current] = await Promise.all([
-    loadGuideFactsWithArchive(env, ticker, context.now),
+    loadGuideFactsStatus(env, ticker, context.now),
     readBusinessMapDirectory(db, ticker),
   ]);
-  if (!loaded) return { status: "done", detail: { skipped: "waiting for matching published business research" } };
+  if (loaded.status === "later") {
+    return { status: "later", afterMs: 30_000, detail: { waiting: loaded.reason } };
+  }
+  if (loaded.status === "skip") {
+    return { status: "done", detail: { skipped: "waiting for matching published business research" } };
+  }
   const { facts, archive } = loaded;
 
   const repository = new D1CacheStore(db);

@@ -311,18 +311,20 @@ export function buildDiagnostics(facts: ValuationFact[], snapshot: SecHistorySna
   const years = first && last && first !== last ? (Date.parse(last.endDate) - Date.parse(first.endDate)) / (365.25 * DAY) : 0;
   const dilution = first && last && years >= 1 && num(first.value) && num(last.value) ? (num(last.value)! / num(first.value)!) ** (1 / years) - 1 : null;
   const fcf = cfo != null && capex != null ? cfo - capex : null;
+  const cash = by("cash");
+  const debtDue12m = by("debt_due_12m");
   return [
     metric("revenueGrowthTtm", "Revenue growth, trailing twelve months year on year", revenue != null && priorRevenue ? revenue / priorRevenue - 1 : null, "percent", periodEnd),
-    metric("roic", "Return on invested capital (NOPAT / invested capital)", nopat != null && invested ? nopat / invested : null, "percent", periodEnd),
+    metric("roic", "Return on invested capital (NOPAT / invested capital)", nopat != null && invested != null && invested > 0 ? nopat / invested : null, "percent", periodEnd, invested != null && invested <= 0 ? "invested capital is not positive" : null),
     metric("accrualRatio", "Accrual ratio ((net income − CFO) / total assets)", net != null && cfo != null && assets ? (net - cfo) / assets : null, "percent", periodEnd),
     metric("fcfConversion", "Free cash flow conversion (FCF / net income)", fcf != null && net && net > 0 ? fcf / net : null, "x", periodEnd, net != null && net <= 0 ? "not computed: net income is not positive" : null),
     metric("sbcToRevenue", "Stock-based compensation / revenue", sbc != null && revenue ? sbc / revenue : null, "percent", periodEnd),
     metric("capexToDa", "Capex / depreciation and amortization", capex != null && da ? capex / da : null, "x", periodEnd),
-    metric("netDebtToEbitda", "Net debt excluding operating leases / EBITDA", netDebt != null && ebitda ? netDebt / ebitda : null, "x", periodEnd, ebitda != null && ebitda <= 0 ? "EBITDA not positive" : null),
+    metric("netDebtToEbitda", "Net debt excluding operating leases / EBITDA", netDebt != null && ebitda != null && ebitda > 0 ? netDebt / ebitda : null, "x", periodEnd, ebitda != null && ebitda <= 0 ? "EBITDA not positive" : null),
     metric("interestCoverage", "Interest coverage (operating income / interest expense)", operating != null && interest ? operating / interest : null, "x", periodEnd, interest === 0 ? "no interest expense reported" : null),
     metric("dilutionCagr", "Shares outstanding, annual change", dilution, "percent", last?.endDate ?? null, first && last ? `${first.endDate} to ${last.endDate}` : "fewer than two annual share counts"),
-    metric("cashRunwayYears", "Cash runway at the trailing cash burn", fcf != null && fcf < 0 && by("cash") != null ? by("cash")! / -fcf : null, "years", periodEnd, fcf != null && fcf >= 0 ? "not computed: free cash flow is positive" : null),
-    metric("debtDueCoverage", "Cash / debt due within twelve months", by("debt_due_12m") ? by("cash")! / by("debt_due_12m")! : null, "x", periodEnd),
+    metric("cashRunwayYears", "Cash runway at the trailing cash burn", fcf != null && fcf < 0 && cash != null ? cash / -fcf : null, "years", periodEnd, fcf != null && fcf >= 0 ? "not computed: free cash flow is positive" : null),
+    metric("debtDueCoverage", "Cash / debt due within twelve months", cash != null && debtDue12m != null && debtDue12m > 0 ? cash / debtDue12m : null, "x", periodEnd),
   ];
 }
 
@@ -469,7 +471,8 @@ export async function buildValuationInput(env: AnalysisEnv, ticker: string, rese
     db.prepare(`SELECT topic_key AS topicKey, memory_type AS memoryType, statement, horizon, next_test AS nextTest, falsifier, updated_at AS updatedAt
       FROM sec_memory_items
       WHERE ticker = ? AND status IN ('active', 'provisional')
-      ORDER BY updated_at DESC LIMIT 20`).bind(ticker).all<ValuationMemoryItem>().then(result => result.results).catch(() => [] as ValuationMemoryItem[]),
+        AND (last_confirmed_period <= ? OR updated_at <= ?)
+      ORDER BY updated_at DESC LIMIT 20`).bind(ticker, newest.periodEnd, researchAsOf).all<ValuationMemoryItem>().then(result => result.results).catch(() => [] as ValuationMemoryItem[]),
     getMergedEarningsContext(new D1SecRepository(db), ticker).catch(() => null),
     readPriorReadyPublications(db, ticker, researchAsOf).catch(() => [] as ValuationPublication[]),
   ]);

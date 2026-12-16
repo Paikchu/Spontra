@@ -4,7 +4,7 @@ import {
   TREE_DESCRIBE_PROMPT,
   TREE_DESCRIBE_REVIEW_PROMPT,
   TREE_REVIEW_PROMPT,
-  TREE_SYSTEM_PROMPT,
+  PURE_PI_TREE_SYSTEM,
 } from "../../agents/company/business/index.ts";
 import { PURE_PI_FILING_SYSTEM } from "../../agents/company/earnings/index.ts";
 import {
@@ -30,8 +30,8 @@ function buildTreeTemplateContext(doc: ArticleTraceDocument): TracePromptContext
     label: "业务脑图拆解会话",
     model: doc.summary.model,
     effort: doc.summary.effort,
-    systemPrompt: TREE_SYSTEM_PROMPT,
-    systemPromptChars: TREE_SYSTEM_PROMPT.length,
+    systemPrompt: PURE_PI_TREE_SYSTEM,
+    systemPromptChars: PURE_PI_TREE_SYSTEM.length,
     nudgePrompt: "Continue the breakdown by calling the tools; call finish when it is complete.",
     limits: {
       maxTurns: TREE_BUDGET.turns,

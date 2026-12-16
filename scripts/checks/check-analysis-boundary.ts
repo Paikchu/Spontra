@@ -75,6 +75,10 @@ export function checkSourceBoundary(file: string, source: string): string[] {
         errors.push(`${file}: agent module must not depend on ${specifier}`);
       }
 
+      if (file.startsWith("src/ai/") && target.startsWith("src/api/") && !typeOnly) {
+        errors.push(`${file}: AI layer must not value-import ${specifier}`);
+      }
+
       const targetAgent = parseAgentPath(target);
       if (file.startsWith("src/interface/")) {
         if (target.startsWith("src/api/admin/") || target.startsWith("src/ai/")) {

@@ -266,7 +266,7 @@ export async function syncTranscript(
   if (!row) return { status: 'idle', ...(targetTicker ? { ticker: targetTicker, ...(targetPeriod ? { period: targetPeriod } : {}) } : {}) };
 
   const finish = async (status: string, code: string | null, next = stamp, uncount = false) => {
-    await env.DB!.prepare(`UPDATE company_transcripts SET status=?,error_code=?,next_attempt_at=?,attempts=attempts-?,lease_until=NULL,updated_at=? WHERE id=? AND lease_until=?`)
+    await env.DB!.prepare(`UPDATE company_transcripts SET status=?,error_code=?,next_attempt_at=?,attempts=MAX(0, attempts-?),lease_until=NULL,updated_at=? WHERE id=? AND lease_until=?`)
       .bind(status, code, next, uncount ? 1 : 0, stamp, row.id, lease).run();
     return { status, ticker: row.ticker, period: row.periodEnd, ...(code ? { code } : {}) };
   };
@@ -346,10 +346,10 @@ export async function syncTranscript(
     }
 
     if (!material?.text) {
-      if (burstOnly) {
+      if (burstOnly && row.attempts < 10) {
         return await finish('retry', 'PROVIDER_THROTTLED', new Date(now.getTime() + THROTTLE_WAIT_MS).toISOString(), true);
       }
-      if (lastCode === 'PROVIDER_DAILY_LIMIT' && !webAvailable) {
+      if (lastCode === 'PROVIDER_DAILY_LIMIT' && !webAvailable && row.attempts < 10) {
         return await finish('retry', 'PROVIDER_DAILY_LIMIT', tomorrow.toISOString(), true);
       }
       await env.DB.prepare('UPDATE company_transcripts SET attempts=attempts+1 WHERE id=? AND lease_until=?').bind(row.id, lease).run();

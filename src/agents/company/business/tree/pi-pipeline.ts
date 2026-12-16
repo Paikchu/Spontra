@@ -16,11 +16,12 @@ import { createReviewAgent, reviewEnabled } from "../../../../ai/analysis/index.
 import { isSecUrl } from "../../../../foundation/sec-archive/sec-sources.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
 import { REVENUE_MODEL_TYPES, type TreeClaim, type TreeRevenueModel } from "../tree-contract.ts";
-import { branchAncestors, businessHint, issuerNames, lineAliases, namedIn, namesAncestor, plainText, properName, quoteProblem, TREE_LIMITS, withoutCitations } from "../tree-runtime.ts";
+import { branchAncestors, businessHint, compactName, issuerNames, lineAliases, namedIn, namesAncestor, plainText, properName, quoteProblem, TREE_LIMITS, withoutCitations } from "../tree-runtime.ts";
 import type { TreeSpec, TreeState } from "./agent.ts";
 import { businessAnalysisPlan, treeReviewDraft, treeReviewEvidence } from "./independent-review.ts";
 
 export const PURE_PI_TREE_BUDGET = { turns: 40, searches: 6, reads: 6 } as const;
+const TREE_MAX_TOKENS = 1_500_000;
 
 const REVIEW_ISSUES_PATH = `${WORKSPACE_REVIEW}/issues.json`;
 const REPLY_PATH = `${WORKSPACE_OUT}/review-reply.json`;
@@ -81,16 +82,16 @@ export const PURE_PI_TREE_SYSTEM = `You are an autonomous business-structure res
 
 Available tools:
 - Workspace file tools: read, write, edit, ls, find, grep.
-- execute: runs an async ESM function inside the Dynamic Worker runtime with:
+- exec: runs an async ESM function inside the Dynamic Worker runtime with:
   - codemode:web (search, read for non-SEC company product/pricing pages up to budget)
   - codemode:utils (round, safeDiv, pctChange, parseCsv)
   - codemode:spontra (verify() to deterministically validate /workspace/out/tree.json)
 
 Rules:
-1. Read /workspace/CONTRACT.md and /workspace/in/* first. Use /workspace/in/annual-report-section.md ("own-section") for the provided filing passage. Do not redefine own-section. Each anchor must name the node and its parent or business in the same passage.
+1. Read /workspace/CONTRACT.md and /workspace/in/* first. Use /workspace/in/annual-report-section.md ("own-section") for the provided filing passage; SEC EDGAR URLs outside pinned filings are blocked on the web proxy. Do not redefine own-section. Each anchor must name the node and its parent or business in the same passage.
 2. A product must have a proper name. Every non-disclosed node (flowNodeId == null) MUST include a word-for-word verbatim anchor (<= ${TREE_LIMITS.anchor} chars) present in its cited source(s).
 3. No dollar amounts, percentages, or growth rates in gloss, summary, or revenue descriptions.
-4. Always run codemode:spontra.verify() inside execute and resolve all issues before ending your turn.`;
+4. Always run codemode:spontra.verify() inside exec and resolve all issues before ending your turn.`;
 
 function isExcludedUrl(rawUrl: string): boolean {
   try {
@@ -144,7 +145,7 @@ Rules:
 - Max depth = ${TREE_LIMITS.depth}. No dollar/percentage/growth figures in \`gloss\`, \`summary\`, or \`revenue\`.
 
 ## 3. Verification
-Call \`spontra.verify()\` inside \`execute\` before stopping. Validation failures are written to \`${REVIEW_ISSUES_PATH}\`.
+Call \`spontra.verify()\` inside \`exec\` before stopping. Validation failures are written to \`${REVIEW_ISSUES_PATH}\`.
 ${spec.reviewRequired ? `
 An independent reviewer checks the final draft against the issuer's own section, disclosed structure and pages fetched by the host. Include only the exact web.read IDs in sources. Supply summaries for products you can substantiate, preserve differing pricing models, and explain changes to prior views in the supported descriptions. Test competing explanations and alternate parent segments where they matter. For one focused second opinion during research, import {challenge} from "codemode:spontra" and call await challenge({query:"Which evidence challenges this placement?",refs:["own-section"]}).
 If the reviewer raises issues, revise tree.json or contest findings with evidence. In ${REPLY_PATH}, write {"responses":[{"id":"<issue ID>","action":"accept","message":"What changed and why","refs":["own-section"]}]}. Actions are accept, partial and contest. Only the approved draft may be published.
@@ -254,6 +255,7 @@ export async function verifyTreeDeliverables(
     });
   }
 
+  const fetchedPages = web ? Object.values(web.fetched) : null;
   for (const s of parsed.sources) {
     if (s.id === "own-section" || sourceById.has(s.id)) {
       errors.push(`Source "${s.id}" is reserved or duplicated. Cite own-section directly without redefining it.`);
@@ -266,6 +268,15 @@ export async function verifyTreeDeliverables(
     if (!isSecUrl(s.url) && isExcludedUrl(s.url)) {
       errors.push(`Source "${s.id}": excluded forum/quote host ${s.url}`);
       continue;
+    }
+    if (fetchedPages && !isSecUrl(s.url)) {
+      const matchedPage = fetchedPages.find(
+        (p) => p.url === s.url && s.text.split(/\n\n+/).filter(Boolean).every((part) => p.text.includes(part)),
+      );
+      if (!matchedPage) {
+        errors.push(`Source "${s.id}": web text must be copied verbatim from a codemode:web.read() fetched page (${s.url})`);
+        continue;
+      }
     }
     sourceById.set(s.id, {
       id: s.id,
@@ -288,8 +299,23 @@ export async function verifyTreeDeliverables(
     }
   }
 
-  const byId = new Map(parsed.nodes.map((n) => [n.id, n]));
-  if (byId.size !== parsed.nodes.length) errors.push("Node identifiers must be unique within this branch.");
+  const byId = new Map<string, (typeof parsed.nodes)[number]>();
+  for (const n of parsed.nodes) {
+    if (byId.has(n.id)) {
+      errors.push(`Duplicate node id "${n.id}" in out/tree.json`);
+    } else {
+      byId.set(n.id, n);
+    }
+  }
+  const childCounts = new Map<string | null, number>();
+  for (const n of parsed.nodes) {
+    childCounts.set(n.parentId ?? null, (childCounts.get(n.parentId ?? null) ?? 0) + 1);
+  }
+  for (const [parentId, count] of childCounts) {
+    if (count > TREE_LIMITS.children) {
+      errors.push(`Parent "${parentId ?? "root"}" has ${count} children (max ${TREE_LIMITS.children})`);
+    }
+  }
   const roots = branchAncestors(spec.business, spec.companyName, spec.single);
   for (const child of spec.business.children) {
     if (!parsed.nodes.some((n) => n.flowNodeId === child.flowNodeId)) {
@@ -307,6 +333,10 @@ export async function verifyTreeDeliverables(
     seen.add(id);
     return 1 + depthOf(node.parentId, seen);
   };
+
+  const normalizedNameMap = new Map(
+    parsed.nodes.map((n) => [n.id, n.flowNodeId ? businessHint(n.flowNodeId, n.name) : n.name]),
+  );
 
   for (const node of parsed.nodes) {
     if (parsed.nodes.filter(n => n.parentId === node.parentId).length > TREE_LIMITS.children) {
@@ -342,6 +372,10 @@ export async function verifyTreeDeliverables(
       errors.push("Unknown disclosed segment or changed name: "+node.flowNodeId);
     }
     if (!node.flowNodeId) {
+      const normalizedName = compactName(node.name);
+      if (!normalizedName || normalizedName.length < 2) {
+        errors.push(`Node "${node.id}": invalid name "${node.name}"`);
+      }
       if (!node.anchor) {
         errors.push(`Node "${node.id}" (${node.name}) requires a verbatim anchor`);
       } else {
@@ -363,10 +397,11 @@ export async function verifyTreeDeliverables(
           parents.push(p.name, ...(p.flowNodeId ? [] : lineAliases(p.name)));
           parent = p.parentId;
         }
-        if (!namedIn(node.name, passage) || !namesAncestor(node.name, parents, passage, source.own ? issuerNames(spec.companyName) : [])) {
-          errors.push(`Node "${node.id}": the passage must name "${node.name}" and a parent (${parents.join(", ")}). For a list use its exact opening sentence, then … and the exact item.`);
+        const nodeName = normalizedNameMap.get(node.id) ?? node.name;
+        if (!namedIn(nodeName, passage) || !namesAncestor(nodeName, parents, passage, source.own ? issuerNames(spec.companyName) : [])) {
+          errors.push(`Node "${node.id}": the passage must name "${nodeName}" and a parent (${parents.join(", ")}). For a list use its exact opening sentence, then … and the exact item.`);
         }
-        if (node.kind === "product" && !properName(node.name)) errors.push(`Node "${node.id}": use the product's proper name, or classify a generic product line as line.`);
+        if (node.kind === "product" && !properName(nodeName)) errors.push(`Node "${node.id}": use the product's proper name, or classify a generic product line as line.`);
         node.anchor.sourceIds = [source.id];
       }
     }
@@ -392,7 +427,10 @@ export async function verifyTreeDeliverables(
       ? { text: withoutCitations(parsed.rootSummary.text), sourceIds: parsed.rootSummary.sourceIds }
       : null,
     counter: parsed.nodes.length,
-    used: { searches: 0, reads: 0 },
+    used: {
+      searches: web?.used.searches ?? 0,
+      reads: web?.used.webReads ?? 0,
+    },
     refused: new Map(),
     refusedFinish: false,
     askedDepth: false,
@@ -424,10 +462,12 @@ export async function verifyTreeDeliverables(
 export async function treePiLoader(
   input: TreeSpec,
   env: AnalysisEnv,
-  createReviewer: typeof createReviewAgent = createReviewAgent,
+  options?: { skipWorkspaceFiles?: boolean } | typeof createReviewAgent,
 ): Promise<PiAgentSpec<TreeState>> {
   const { effectiveProviderFor, modelFor, reasoningFor } = await import("../../../../ai/config.ts");
   const { openTree } = await import("./agent.ts");
+  const createReviewer = typeof options === "function" ? options : createReviewAgent;
+  const loaderOptions = typeof options === "function" ? undefined : options;
   const spec = { ...input, reviewRequired: input.reviewRequired ?? reviewEnabled(env) };
   const operationId = `${spec.runId ?? spec.fingerprint.slice(0, 16)}:tree-b${spec.index + 1}`;
   const webState: WorkspaceWebState = emptyWorkspaceWebState();
@@ -449,11 +489,12 @@ export async function treePiLoader(
     model: modelFor(env, "tree"),
     effort: reasoningFor(env, "tree"),
     maxTurns: plan?.maxTurns ?? PURE_PI_TREE_BUDGET.turns,
-    ...(plan ? { maxTokens: plan.maxTokens } : {}),
     wallMs: 60 * 60_000,
+    maxTokens: Math.min(TREE_MAX_TOKENS,plan?.maxTokens ?? TREE_MAX_TOKENS),
     systemPrompt: PURE_PI_TREE_SYSTEM,
-    workspaceFiles: buildTreeWorkspaceFiles(spec),
+    workspaceFiles: loaderOptions?.skipWorkspaceFiles ? [] : buildTreeWorkspaceFiles(spec),
     enableExec: true,
+    bailoutHint: "finish with only verified disclosed/anchored nodes in /workspace/out/tree.json.",
     ledger: {
       kind: "tree",
       ticker: spec.ticker,

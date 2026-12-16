@@ -4,7 +4,7 @@ import type { MaterialRef, MaterialSnapshot } from "../../../foundation/filing-m
 import { listFilingMaterials, readMaterialSnapshot } from "../../../foundation/filing-material/index.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { SecFiling } from "./sec/sec.ts";
-import { earningsReleasePeriod, resolveEarningsReleasePeriod } from "./earnings-handoff.ts";
+import { resolveEarningsReleasePeriod } from "./earnings-handoff.ts";
 import { ensureEarningsTranscriptQueued, readyTranscripts } from "./transcripts/library.ts";
 
 const PERIODIC_FORM = /^(?:10-Q|10-K|20-F|40-F)(?:\/A)?$/i;
@@ -297,7 +297,7 @@ export async function buildQuarterBundle(
           documentUrl: mat.filing.documentUrl,
           indexUrl: mat.filing.indexUrl,
         };
-        matPeriodEnd = earningsReleasePeriod(fakeFiling, matSnap);
+        matPeriodEnd = await resolveEarningsReleasePeriod(env, fakeFiling, matSnap);
         matIsEarnings = Boolean(matPeriodEnd);
       }
     }
@@ -327,12 +327,14 @@ export async function buildQuarterBundle(
     if (!sameQuarterEnd(call.periodEnd, canonicalPeriodEnd)) continue;
     const sourceId = `transcript:${call.id}`;
     const callDate = (call.fetchedAt ?? call.filedAt).slice(0, 10);
+    const contentHash = await sha256(call.content);
     discoveredSources.push({
       sourceId,
       form: "TRANSCRIPT",
       filingDate: callDate,
       disclosureKind: "transcript",
       title: call.title,
+      contentHash,
       ...(call.sourceUrl ? { url: call.sourceUrl } : {}),
     });
     externalSources.push({

@@ -73,6 +73,8 @@ export type PiAgentSpec<TResult = unknown> = {
   systemPrompt: string;
   workspaceFiles: WorkspaceFile[];
   enableExec?: boolean;
+  resumePrompt?: string;
+  bailoutHint?: string;
   /** Private host data, persisted outside the model-writable filesystem. */
   hostState?: {
     web: import("../computer/contract.ts").WorkspaceWebState;
@@ -116,7 +118,7 @@ export type EndedPiSession = {
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type PiAgentLoader = (spec: any) => Promise<PiAgentSpec<any>>;
+export type PiAgentLoader = (spec: any, options?: { skipWorkspaceFiles?: boolean }) => Promise<PiAgentSpec<any>>;
 
 export type PiResumeRequest = {
   /** Unique idempotency operationId for this resumed run (e.g. `${baseOpId}:resume:${resumeId}`). */
@@ -175,6 +177,7 @@ type RunRow = {
   outcome: string | null;
   guardrail_state?: string | null;
   active_operation_id?: string | null;
+  opening_prompt?: string | null;
 };
 
 const POLL_WAIT_MS = 20_000;
@@ -195,6 +198,8 @@ export class PiRuntime {
   private readonly hostModulesByOp = new Map<string, HostModuleDispatch>();
   private readonly providerSessions = new Map<string, string>();
   private readonly finishing = new Set<string>();
+  private readonly activeToolStarts = new Map<string, number>();
+  private readonly hostStateDigests = new Map<string, string>();
 
   private piRegistry: ReturnType<typeof piModels> | null = null;
   private tablesReady = false;
@@ -314,6 +319,11 @@ export class PiRuntime {
       } catch {
         // Column already exists on initialized tables.
       }
+      try {
+        sql.exec("ALTER TABLE pi_runtime_runs ADD COLUMN opening_prompt TEXT");
+      } catch {
+        // Column already exists on initialized tables.
+      }
       sql.exec("CREATE TABLE IF NOT EXISTS pi_trace_queue (seq INTEGER PRIMARY KEY AUTOINCREMENT, turn TEXT NOT NULL)");
       sql.exec("CREATE TABLE IF NOT EXISTS pi_host_state (operation_id TEXT, section TEXT, item TEXT, payload TEXT, PRIMARY KEY(operation_id,section,item))");
       initializeRequestMeter(sql);
@@ -353,20 +363,40 @@ export class PiRuntime {
         hook(ToolTask, {
           beforeTool: async (call: ToolHookCall, api: HookApi) => {
             if (call.parent) return undefined;
-            const row = this.rowByConversation(String(api.conversationId));
+            const convId = String(api.conversationId);
+            const row = this.rowByConversation(convId);
             if (!row) return undefined;
-            const gs = this.loadGuardrailState(row);
+            this.activeToolStarts.set(`${convId}:${call.id || call.name}`, Date.now());
+            const loaded = await this.ensureLoaded(row);
+            if (call.name === "exec" && loaded?.enableExec === false) {
+              return { block: "exec is disabled for this task; use direct file tools or conclude directly." };
+            }
+            const gs = this.loadGuardrailState(this.rowByConversation(convId) ?? row);
             const verdict = evaluateBeforeTool(gs, call);
             this.saveGuardrailState(row.operation_id, gs);
             return verdict.block ? { block: verdict.block } : undefined;
           },
           afterTool: async (call: ToolHookCall, result: ToolExecutionResult, api: HookApi) => {
             if (call.parent) return undefined;
-            const row = this.rowByConversation(String(api.conversationId));
+            const convId = String(api.conversationId);
+            const row = this.rowByConversation(convId);
             if (!row) return undefined;
-            const gs = this.loadGuardrailState(row);
-            if (call.name === "exec") this.persistHostState(row.operation_id,this.activeOpIdOf(row));
-            const verdict = evaluateAfterTool(gs, call, result);
+            const toolKey = `${convId}:${call.id || call.name}`;
+            const toolStartedAt = this.activeToolStarts.get(toolKey);
+            this.activeToolStarts.delete(toolKey);
+            this.traces.recordTool(convId, {
+              name: call.name,
+              callId: call.id || call.name,
+              durationMs: toolStartedAt ? Math.max(0, Date.now() - toolStartedAt) : 0,
+              error: Boolean(result.isError),
+            });
+            const loaded = await this.ensureLoaded(row);
+            const gs = this.loadGuardrailState(this.rowByConversation(convId) ?? row);
+            if (call.name === "exec") this.persistHostState(row.operation_id, this.activeOpIdOf(row));
+            const verdict = evaluateAfterTool(gs, call, result, {
+              ...DEFAULT_GUARDRAIL_CONFIG,
+              ...(loaded?.bailoutHint ? { bailoutHint: loaded.bailoutHint } : {}),
+            });
             this.saveGuardrailState(row.operation_id, gs);
             if (verdict.tripCircuit) {
               this.db().exec("UPDATE pi_runtime_runs SET capped = 1 WHERE operation_id = ?", row.operation_id);
@@ -390,19 +420,24 @@ export class PiRuntime {
             const convId = String(api.conversationId);
             const provider = await api.snapshot(ProviderDoc, api.conversationId, context).catch(() => null);
             if (provider) this.providerSessions.set(provider.sessionId, convId);
-            const row = this.rowByConversation(convId);
-            if (!row) return undefined;
-            this.env.PI_ACTIVE_MODEL = row.model;
-            if (Date.now() - row.started_at > row.wall_ms || this.options.isStopped?.()) {
-              this.db().exec("UPDATE pi_runtime_runs SET capped = 1 WHERE operation_id = ?", row.operation_id);
-              await this.harness.sessions.get(row.session_id).abort(this.activeOpIdOf(row)).catch(() => undefined);
+            const initialRow = this.rowByConversation(convId);
+            if (!initialRow) return undefined;
+            this.env.PI_ACTIVE_MODEL = initialRow.model;
+            if (Date.now() - initialRow.started_at > initialRow.wall_ms || this.options.isStopped?.()) {
+              this.db().exec("UPDATE pi_runtime_runs SET capped = 1 WHERE operation_id = ?", initialRow.operation_id);
+              await this.harness.sessions.get(initialRow.session_id).abort(this.activeOpIdOf(initialRow)).catch(() => undefined);
               return undefined;
             }
-            const loaded = await this.ensureLoaded(row);
+            const loaded = await this.ensureLoaded(initialRow);
             const outDigest = await computeWorkspaceOutDigest(this.workspace.fs);
+            const row = this.rowByConversation(convId) ?? initialRow;
             const gs = this.loadGuardrailState(row);
             const monotonicTurn = recordModelRequest(gs);
-            const progress = evaluateTurnProgress(gs, outDigest, monotonicTurn);
+            const turnInSlice = gs.resumeRequests ?? monotonicTurn;
+            const progress = evaluateTurnProgress(gs, outDigest, turnInSlice, {
+              ...DEFAULT_GUARDRAIL_CONFIG,
+              ...(loaded?.bailoutHint ? { bailoutHint: loaded.bailoutHint } : {}),
+            });
             this.saveGuardrailState(row.operation_id, gs);
             if (progress.earlyExit) {
               this.db().exec("UPDATE pi_runtime_runs SET capped = 1 WHERE operation_id = ?", row.operation_id);
@@ -418,8 +453,8 @@ export class PiRuntime {
                 return undefined;
               }
             }
-            const remaining = row.max_turns - monotonicTurn;
-            if (remaining === 8 || remaining === 4) {
+            const remaining = row.max_turns - turnInSlice;
+            if (!progress.steerMessage && (remaining === 8 || remaining === 4)) {
               progress.steerMessage = "Only "+remaining+" turns remain. Stop exploration, verify and finish now. State unresolved gaps explicitly.";
             }
             const reviewState=loaded?.hostState?.review;
@@ -458,7 +493,7 @@ export class PiRuntime {
             const failed = message.stopReason === "error" || message.stopReason === "aborted";
             const startedAt = new Date(typeof message.timestamp === "number" ? message.timestamp : Date.now()).toISOString();
             const durationMs = typeof message.durationMs === "number" ? Math.max(0, Math.round(message.durationMs)) : 0;
-            const gsAfter = this.loadGuardrailState(row);
+            const gsAfter = this.loadGuardrailState(this.rowByConversation(convId) ?? row);
             const turnCount = Math.max(1, gsAfter.totalRequests ?? gsAfter.lastCheckedTurn ?? 1);
             this.traces.endChat(convId, {
               inputTokens,
@@ -468,7 +503,6 @@ export class PiRuntime {
               finishReason: String(message.stopReason),
               error: failed,
             });
-            this.traces.endTurn(convId);
             await recordAiUsage(
               this.env,
               aiUsageFromMetrics(
@@ -516,6 +550,7 @@ export class PiRuntime {
           },
           afterRun: async (runSummary, api: HookApi) => {
             const convId = String(api.conversationId);
+            this.traces.endTurn(convId);
             const row = this.rowByConversation(convId);
             if (!row) return undefined;
             await this.finalizeRun(row, "done", runSummary.reason);
@@ -593,6 +628,7 @@ export class PiRuntime {
     if (!state) return;
     for (const row of this.db().exec<{section:string; item:string; payload:string}>(
       "SELECT section,item,payload FROM pi_host_state WHERE operation_id=?",op).toArray()) {
+      this.hostStateDigests.set(`${op}\0${row.section}\0${row.item}`, row.payload);
       const value = JSON.parse(row.payload);
       if (row.section === "usage") Object.assign(state.web, value);
       if (row.section === "page") state.web.fetched[row.item] = value;
@@ -608,9 +644,16 @@ export class PiRuntime {
   private persistHostState(op: string, attempt: string) {
     const state = this.loadedByOp.get(op)?.hostState;
     if (!state) return;
-    const save = (section: string, key: string, data: unknown) => this.db().exec(
-      "INSERT INTO pi_host_state VALUES (?,?,?,?) ON CONFLICT(operation_id,section,item) DO UPDATE SET payload=excluded.payload WHERE payload<>excluded.payload",
-      op, section, key, JSON.stringify(data));
+    const save = (section: string, key: string, data: unknown) => {
+      const json = JSON.stringify(data);
+      const cacheKey = `${op}\0${section}\0${key}`;
+      if (this.hostStateDigests.get(cacheKey) === json) return;
+      this.db().exec(
+        "INSERT INTO pi_host_state VALUES (?,?,?,?) ON CONFLICT(operation_id,section,item) DO UPDATE SET payload=excluded.payload WHERE payload<>excluded.payload",
+        op, section, key, json,
+      );
+      this.hostStateDigests.set(cacheKey, json);
+    };
     const { used, hits, fetched } = state.web;
     save("usage", "", {used, hits});
     for (const [id,page] of Object.entries(fetched)) save("page", id, page);
@@ -629,7 +672,7 @@ export class PiRuntime {
     }
     const loader = this.loaders[row.kind];
     if (!loader) return null;
-    const loaded = await loader(JSON.parse(row.spec));
+    const loaded = await loader(JSON.parse(row.spec), { skipWorkspaceFiles: true });
     this.restoreHostState(row.operation_id, loaded, this.activeOpIdOf(row));
     this.loadedByOp.set(row.operation_id, loaded);
     this.bindReview(row.operation_id,loaded);
@@ -654,6 +697,18 @@ export class PiRuntime {
         session: existing.session_id,
         ...(existing.capped && !existing.session_id ? { refused: "capped" as const } : {}),
       };
+    }
+
+    const activeOther = this.db()
+      .exec<{ operation_id: string }>(
+        "SELECT operation_id FROM pi_runtime_runs WHERE status = 'running' AND operation_id <> ? LIMIT 1",
+        options.operationId,
+      )
+      .toArray()[0];
+    if (activeOther) {
+      throw new Error(
+        `Cannot start Pi session "${options.operationId}" while "${activeOther.operation_id}" is still running on this shared DO workspace.`,
+      );
     }
 
     const loader = this.loaders[kind];
@@ -724,8 +779,8 @@ export class PiRuntime {
     this.db().exec(
       `INSERT OR REPLACE INTO pi_runtime_runs (
         operation_id, session_id, conversation_id, kind, phase, label, model, provider, effort,
-        max_turns, wall_ms, strict_budget, spec, started_at, status, active_operation_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)`,
+        max_turns, wall_ms, strict_budget, spec, started_at, status, active_operation_id, opening_prompt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)`,
       options.operationId,
       session.id,
       convId,
@@ -741,6 +796,7 @@ export class PiRuntime {
       JSON.stringify(spec ?? null),
       Date.now(),
       options.operationId,
+      opening,
     );
 
     await session.submit(opening, { operationId: options.operationId });
@@ -819,7 +875,7 @@ export class PiRuntime {
 
     this.loadedByOp.delete(row.operation_id);
     this.hostModulesByOp.delete(row.operation_id);
-    const loaded = await loader(nextSpec);
+    const loaded = await loader(nextSpec, { skipWorkspaceFiles: true });
     this.restoreHostState(row.operation_id, loaded);
 
     const target = resolveModelTarget(this.env, loaded.model, { providerId: loaded.providerId });
@@ -874,7 +930,8 @@ export class PiRuntime {
       );
       if (endsInCompletedAnswer) {
         await session.submit(
-          "Continue from the current workspace state, run codemode:spontra.verify() and codemode:spontra.preview() if needed, inspect screenshots, and submit the report.",
+          loaded.resumePrompt ??
+            "Continue from the current workspace state, verify your deliverables according to /workspace/CONTRACT.md, and complete the task.",
           { operationId: opts.resumeOperationId },
         );
         dispatchMode = "submit";
@@ -979,6 +1036,7 @@ export class PiRuntime {
             model: loaded.model,
             effort: loaded.effort,
             systemPrompt: loaded.systemPrompt,
+            openingPrompt: latest.opening_prompt ?? undefined,
             maxTurns: loaded.maxTurns,
             wallMs: loaded.wallMs,
             maxTokens: loaded.maxTokens ?? DEFAULT_REQUEST_TOKEN_LIMIT,
@@ -1121,7 +1179,18 @@ export class PiRuntime {
     this.traceFlushPending = false;
     const rows = this.db().exec<{ seq: number; turn: string }>("SELECT seq, turn FROM pi_trace_queue ORDER BY seq LIMIT 200").toArray();
     for (const row of rows) emitTurnSpans(currentPiTracer(), JSON.parse(row.turn) as TurnTrace);
-    if (rows.length) this.db().exec("DELETE FROM pi_trace_queue WHERE seq <= ?", rows.at(-1)!.seq);
+    if (rows.length) {
+      this.db().exec("DELETE FROM pi_trace_queue WHERE seq <= ?", rows.at(-1)!.seq);
+      if (rows.length === 200 && this.options.scheduleTraceFlush) {
+        const more = this.db().exec<{ n: number }>("SELECT COUNT(*) n FROM pi_trace_queue").toArray()[0]?.n ?? 0;
+        if (more > 0) {
+          this.traceFlushPending = true;
+          void this.options.scheduleTraceFlush().catch(() => {
+            this.traceFlushPending = false;
+          });
+        }
+      }
+    }
   }
 
   sessionsReport() {

@@ -131,7 +131,7 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   DEEPSEEK_API_KEY?: string;
   /** Optional OpenRouter key (can also be configured in D1 via Admin). */
   OPENROUTER_API_KEY?: string;
-  /** OpenAI's independent artifact arbiter and visual review (artifact/openai.ts). */
+  /** Optional OpenAI key (can also be configured in D1 via Admin). */
   OPENAI_API_KEY?: string;
   OPENAI_REVIEW_MODEL?: string;
   /** The business map's public origin, where the visual review loads an artifact draft in the real stage. */

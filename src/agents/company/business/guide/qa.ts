@@ -1,4 +1,5 @@
-import puppeteer, { type BrowserWorker } from "@cloudflare/puppeteer";
+import type { BrowserWorker } from "@cloudflare/puppeteer";
+import { openBrowser } from "../../../../foundation/visual-qa/browser-probe.ts";
 import type { BusinessMapDocument } from "../publication/contract.ts";
 
 export const guideFrame = (doc: BusinessMapDocument) => `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html{color-scheme:light dark}body{margin:0;padding:12px 18px 32px;font:1rem system-ui}${doc.css}</style><body>${doc.html}</body></html>`;
@@ -31,17 +32,21 @@ export const measureGuide = `(async () => {
 })()`;
 
 export async function inspectGuides(binding:BrowserWorker,documents:readonly BusinessMapDocument[]){
-  const browser=await puppeteer.launch(binding);
+  const browser=await openBrowser(binding);
+  const page=await browser.newPage();
+  page.setDefaultTimeout(30_000);
   try{
-    const page=await browser.newPage();
     for(const doc of documents) for(const dark of [false,true]){
       await page.setViewport({width:dark?375:402,height:812});
       await page.emulateMediaFeatures([{name:"prefers-color-scheme",value:dark?"dark":"light"}]);
-      await page.setContent(guideFrame(doc));
+      await page.setContent(guideFrame(doc),{timeout:30_000});
       if(dark) await page.addStyleTag({content:"html{font-size:22px}"});
       await page.evaluate(measureGuide);
     }
-  }finally{await browser.close();}
+  }finally{
+    await page.close().catch(()=>undefined);
+    browser.disconnect();
+  }
 }
 
 export function inspectGuide(binding: BrowserWorker, doc: BusinessMapDocument) {

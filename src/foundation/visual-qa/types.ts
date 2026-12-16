@@ -1,5 +1,6 @@
-import type { ImageInput } from "../publishing/artifact/openai.ts";
 import type { TrackedIssue } from "../publishing/artifact/document.ts";
+
+export type ImageInput = { mediaType: "image/jpeg" | "image/png"; base64: string };
 
 /** `parts`: how many screenshots a tall block may take at this width, each `SLICE` pixels at most. */
 export type QaViewport = {

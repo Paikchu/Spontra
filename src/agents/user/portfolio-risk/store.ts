@@ -105,18 +105,22 @@ export async function readPortfolioCache(
   db: D1Database,
   portfolioKey = OWNER_PORTFOLIO_KEY,
 ): Promise<PortfolioCacheRecord | null> {
-  const row = await db
-    .prepare(
-      `SELECT portfolio_key, schema_version, payload_json, payload_hash, retrieved_at, synced_at, expires_at,
-              accounts_count, positions_count, partial_failures_count, sync_in_progress_until,
-              last_sync_attempt_at, last_sync_error, updated_at
-       FROM portfolio_cache
-       WHERE portfolio_key = ?`,
-    )
-    .bind(portfolioKey)
-    .first<PortfolioCacheRow>()
-    .catch(() => null);
-  return parsePortfolioCacheRow(row);
+  try {
+    const row = await db
+      .prepare(
+        `SELECT portfolio_key, schema_version, payload_json, payload_hash, retrieved_at, synced_at, expires_at,
+                accounts_count, positions_count, partial_failures_count, sync_in_progress_until,
+                last_sync_attempt_at, last_sync_error, updated_at
+         FROM portfolio_cache
+         WHERE portfolio_key = ?`,
+      )
+      .bind(portfolioKey)
+      .first<PortfolioCacheRow>();
+    return parsePortfolioCacheRow(row);
+  } catch (error) {
+    console.error(JSON.stringify({ event: "portfolio-cache-read-error", error: error instanceof Error ? error.message : String(error) }));
+    throw error;
+  }
 }
 
 export async function tryClaimPortfolioSyncLease(
@@ -136,8 +140,9 @@ export async function tryClaimPortfolioSyncLease(
       .bind(leaseUntilIso, nowIso, nowIso, portfolioKey, nowIso)
       .run();
     return (res.meta?.changes ?? 0) > 0;
-  } catch {
-    return false;
+  } catch (error) {
+    console.error(JSON.stringify({ event: "portfolio-sync-lease-error", error: error instanceof Error ? error.message : String(error) }));
+    throw error;
   }
 }
 
@@ -198,6 +203,7 @@ export async function savePortfolioCache(
       event: "portfolio-cache-save-error",
       error: error instanceof Error ? error.message : String(error),
     }));
+    throw error;
   }
 }
 
@@ -219,8 +225,9 @@ export async function recordPortfolioSyncError(
       )
       .bind(nowIso, errorMessage.slice(0, 240), nowIso, portfolioKey)
       .run();
-  } catch {
-    // Ignore pre-migration or transient write failures
+  } catch (error) {
+    console.error(JSON.stringify({ event: "portfolio-sync-error-write-failed", error: error instanceof Error ? error.message : String(error) }));
+    throw error;
   }
 }
 
@@ -326,16 +333,20 @@ export async function readLatestPortfolioDiagnosis(
   db: D1Database,
   portfolioKey = OWNER_PORTFOLIO_KEY,
 ): Promise<PortfolioAiDiagnosis | null> {
-  const row = await db
-    .prepare("SELECT payload_json FROM portfolio_diagnoses WHERE portfolio_key = ? ORDER BY created_at DESC LIMIT 1")
-    .bind(portfolioKey)
-    .first<{ payload_json: string }>()
-    .catch(() => null);
-  if (!row?.payload_json) return null;
   try {
-    return JSON.parse(row.payload_json) as PortfolioAiDiagnosis;
-  } catch {
-    return null;
+    const row = await db
+      .prepare("SELECT payload_json FROM portfolio_diagnoses WHERE portfolio_key = ? ORDER BY created_at DESC LIMIT 1")
+      .bind(portfolioKey)
+      .first<{ payload_json: string }>();
+    if (!row?.payload_json) return null;
+    try {
+      return JSON.parse(row.payload_json) as PortfolioAiDiagnosis;
+    } catch {
+      return null;
+    }
+  } catch (error) {
+    console.error(JSON.stringify({ event: "portfolio-diagnosis-read-error", error: error instanceof Error ? error.message : String(error) }));
+    throw error;
   }
 }
 
@@ -344,16 +355,20 @@ export async function readPortfolioDiagnosisById(
   diagnosisId: string,
   portfolioKey = OWNER_PORTFOLIO_KEY,
 ): Promise<PortfolioAiDiagnosis | null> {
-  const row = await db
-    .prepare("SELECT payload_json FROM portfolio_diagnoses WHERE portfolio_key = ? AND diagnosis_id = ?")
-    .bind(portfolioKey, diagnosisId)
-    .first<{ payload_json: string }>()
-    .catch(() => null);
-  if (!row?.payload_json) return null;
   try {
-    return JSON.parse(row.payload_json) as PortfolioAiDiagnosis;
-  } catch {
-    return null;
+    const row = await db
+      .prepare("SELECT payload_json FROM portfolio_diagnoses WHERE portfolio_key = ? AND diagnosis_id = ?")
+      .bind(portfolioKey, diagnosisId)
+      .first<{ payload_json: string }>();
+    if (!row?.payload_json) return null;
+    try {
+      return JSON.parse(row.payload_json) as PortfolioAiDiagnosis;
+    } catch {
+      return null;
+    }
+  } catch (error) {
+    console.error(JSON.stringify({ event: "portfolio-diagnosis-read-error", diagnosisId, error: error instanceof Error ? error.message : String(error) }));
+    throw error;
   }
 }
 
@@ -362,24 +377,28 @@ export async function listPortfolioDiagnosisHistory(
   limit = 10,
   portfolioKey = OWNER_PORTFOLIO_KEY,
 ): Promise<PortfolioDiagnosisSummary[]> {
-  const res = await db
-    .prepare(
-      `SELECT diagnosis_id, as_of, model, risk_rating, headline, created_at
-       FROM portfolio_diagnoses
-       WHERE portfolio_key = ?
-       ORDER BY created_at DESC
-       LIMIT ?`,
-    )
-    .bind(portfolioKey, limit)
-    .all<DiagnosisRow>()
-    .catch(() => ({ results: [] as DiagnosisRow[] }));
+  try {
+    const res = await db
+      .prepare(
+        `SELECT diagnosis_id, as_of, model, risk_rating, headline, created_at
+         FROM portfolio_diagnoses
+         WHERE portfolio_key = ?
+         ORDER BY created_at DESC
+         LIMIT ?`,
+      )
+      .bind(portfolioKey, limit)
+      .all<DiagnosisRow>();
 
-  return res.results.map((row) => ({
-    diagnosisId: row.diagnosis_id,
-    asOf: row.as_of,
-    riskRating: row.risk_rating,
-    headline: row.headline,
-    model: row.model,
-    createdAt: row.created_at,
-  }));
+    return res.results.map((row) => ({
+      diagnosisId: row.diagnosis_id,
+      asOf: row.as_of,
+      riskRating: row.risk_rating,
+      headline: row.headline,
+      model: row.model,
+      createdAt: row.created_at,
+    }));
+  } catch (error) {
+    console.error(JSON.stringify({ event: "portfolio-diagnosis-history-error", error: error instanceof Error ? error.message : String(error) }));
+    throw error;
+  }
 }

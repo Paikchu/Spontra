@@ -395,7 +395,8 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
 
       if (assetType === "cash") {
         const unitPrice = parseDecimal(raw.price) ?? 1;
-        if (!cashBalances.length) {
+        const alreadyReported = cashBalances.some((b) => b.currency === posCurrency);
+        if (!alreadyReported) {
           accountCashBase += units * unitPrice * rate;
           cashBalances.push({ currency: posCurrency, amount: roundMoney(units * unitPrice) });
         }
@@ -460,9 +461,7 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
         }
       }
 
-      if (!raw.cash_equivalent) {
-        positionsMarketValueBaseSum += estimatedBaseMarketValue;
-      }
+      positionsMarketValueBaseSum += estimatedBaseMarketValue;
       nonCashPositionsCount += 1;
 
       positions.push({
@@ -761,7 +760,12 @@ export function computeExposureBreakdown(input: {
     longExposure: roundMoney(longExposure),
     shortExposure: roundMoney(shortExposure),
     cashTotal: roundMoney(input.cashTotal),
-    cashWeightPct: roundPct((input.cashTotal / denom) * 100),
+    cashWeightPct:
+      input.netEquity > 0
+        ? roundPct((input.cashTotal / input.netEquity) * 100)
+        : input.cashTotal <= 0
+          ? 0
+          : roundPct((input.cashTotal / Math.max(1, grossExposure + Math.max(0, input.cashTotal))) * 100),
     dayPnl,
     dayChangePct,
     optionPremiumValue: roundMoney(optionPremiumValue),
@@ -793,13 +797,16 @@ export function computeMarginBuffer(input: {
   const marginDebt = roundMoney(Math.max(0, input.marginDebt));
 
   if (!input.hasMarginAccount && marginDebt <= 0) {
+    const grossCashOnly = input.positions
+      .filter((p) => !p.cashEquivalent)
+      .reduce((s, p) => s + Math.abs(p.estimatedBaseMarketValue), 0);
     return {
       equity,
       marginDebt: 0,
       buyingPower: input.buyingPower,
       maintenanceRequirement: 0,
       excessLiquidity: equity,
-      leverageRatio: 1,
+      leverageRatio: equity > 0 ? roundMoney(grossCashOnly / equity) : 0,
       basis: "cash_only",
       status: "healthy",
     };

@@ -121,8 +121,27 @@ export class SecMemoryRepository {
       JOIN sec_company_memory_threads t ON t.ticker = j.ticker
       WHERE j.job_id = ? AND j.status = 'running' AND j.owner_token = ? AND t.lease_owner = ?
     `;
+    const currentById = new Map(currentItems.map((i) => [i.memoryId, i]));
+    const itemChanged = (prev: CompanyMemoryItem | undefined, next: CompanyMemoryItem): boolean => {
+      if (!prev) return true;
+      return (
+        prev.statement !== next.statement ||
+        prev.status !== next.status ||
+        prev.materialityScore !== next.materialityScore ||
+        prev.confidence !== next.confidence ||
+        prev.lastConfirmedPeriod !== next.lastConfirmedPeriod ||
+        prev.horizon !== next.horizon ||
+        prev.nextTest !== next.nextTest ||
+        prev.falsifier !== next.falsifier ||
+        prev.duePeriod !== next.duePeriod ||
+        JSON.stringify(prev.evidenceIds) !== JSON.stringify(next.evidenceIds) ||
+        JSON.stringify(prev.sourceJobIds ?? []) !== JSON.stringify(next.sourceJobIds ?? [])
+      );
+    };
     const statements: D1ResultStatement[] = [];
-    for (const item of consolidated.items) statements.push(this.database.prepare(`
+    for (const item of consolidated.items) {
+      if (!itemChanged(currentById.get(item.memoryId), item)) continue;
+      statements.push(this.database.prepare(`
       INSERT INTO sec_memory_items (
         memory_id, ticker, module_key, topic_key, memory_type, statement, normalized_value,
         first_seen_period, last_confirmed_period, expected_resolution_period, status,
@@ -140,14 +159,15 @@ export class SecMemoryRepository {
         version = sec_memory_items.version + 1, updated_at = excluded.updated_at
       WHERE EXISTS (${ownershipGuard})
     `).bind(
-      item.memoryId, item.ticker, item.topicKey, item.kind, item.statement,
-      item.firstSeenPeriod, item.lastConfirmedPeriod, item.horizon ?? null, item.status,
-      item.materialityScore, item.confidence, JSON.stringify(item.evidenceIds), item.kind,
-      item.horizon ?? null, item.nextTest ?? null, item.falsifier ?? null, item.duePeriod ?? null,
-      JSON.stringify(item.sourceJobIds ?? []), `${item.kind}:${item.topicKey.toLowerCase()}`, now,
-      claim.jobId, claim.ownerToken, claim.ownerToken,
-      claim.jobId, claim.ownerToken, claim.ownerToken,
-    ));
+        item.memoryId, item.ticker, item.topicKey, item.kind, item.statement,
+        item.firstSeenPeriod, item.lastConfirmedPeriod, item.horizon ?? null, item.status,
+        item.materialityScore, item.confidence, JSON.stringify(item.evidenceIds), item.kind,
+        item.horizon ?? null, item.nextTest ?? null, item.falsifier ?? null, item.duePeriod ?? null,
+        JSON.stringify(item.sourceJobIds ?? []), `${item.kind}:${item.topicKey.toLowerCase()}`, now,
+        claim.jobId, claim.ownerToken, claim.ownerToken,
+        claim.jobId, claim.ownerToken, claim.ownerToken,
+      ));
+    }
     const summary = buildCompanyMemorySummary(consolidated.items);
     statements.push(this.database.prepare(`
       UPDATE sec_company_memory_threads

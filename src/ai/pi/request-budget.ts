@@ -1,7 +1,10 @@
 import type { AssistantMessage, Models } from "@earendil-works/pi-ai";
 import { estimateContextTokens, estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 
-export type ProviderRequestGate = (estimate: number) => Promise<(message: AssistantMessage) => void>;
+const MIN_COMPLETION_TOKENS = 256;
+const OUTPUT_HEADROOM_TOKENS = 512;
+
+export type ProviderRequestGate = (estimate: number) => Promise<(message: Pick<AssistantMessage, "usage" | "stopReason">) => void>;
 export const DEFAULT_REQUEST_TOKEN_LIMIT = 16_000_000;
 
 /** Same accounting as reserveRequest, including cached input and unsettled
@@ -20,27 +23,58 @@ export function filingBudgetNotice(sql: SqlStorage, operation: string, limit: nu
 }
 
 // Reserve at the HTTP boundary, including SDK retries and background compaction.
-// A request with no reported usage keeps its reservation rather than becoming free.
+// A request with no reported usage keeps its reservation rather than becoming free,
+// while internal SDK retries release earlier unsettled attempts before applying final usage.
 export function installProviderRequestGate(models: Models, resolve: (sessionId: string | undefined) => Promise<ProviderRequestGate>) {
   const stream = models.streamSimple.bind(models);
   models.streamSimple = (model, context, options) => {
     const send = options?.fetch ?? globalThis.fetch;
     const estimate = estimateContextTokens(context.messages);
-    const input = estimate.tokens + (estimate.lastUsageIndex === null
-      ? estimateTextTokens(JSON.stringify([context.systemPrompt, context.tools])) : 0);
-    const maxTokens = Math.max(1, Math.min(options?.maxTokens ?? model.maxTokens, model.maxTokens, 16384, model.contextWindow - input - 2048));
-    let settle: ((msg: AssistantMessage) => void) | undefined;
+    const input = Math.ceil(
+      estimate.tokens + (estimate.lastUsageIndex === null
+        ? estimateTextTokens(JSON.stringify([context.systemPrompt, context.tools]))
+        : 0),
+    );
+    const remainingWindow = model.contextWindow - input - OUTPUT_HEADROOM_TOKENS;
+    const desiredMax = Math.min(options?.maxTokens ?? model.maxTokens, model.maxTokens, 16384);
+    const maxTokens = remainingWindow >= MIN_COMPLETION_TOKENS
+      ? Math.max(MIN_COMPLETION_TOKENS, Math.min(desiredMax, remainingWindow))
+      : 0;
+    const settlements: Array<(msg: Pick<AssistantMessage, "usage" | "stopReason">) => void> = [];
     const result = stream(model, context, {
       ...options,
-      maxTokens,
+      maxTokens: Math.max(MIN_COMPLETION_TOKENS, maxTokens),
       transport: "sse",
       fetch: async (request, init) => {
+        if (maxTokens < MIN_COMPLETION_TOKENS) {
+          throw new Error(
+            `Context window exhausted: estimated input (${input}) exceeds safe limit for ${model.id} (${model.contextWindow})`,
+          );
+        }
         const gate = await resolve(options?.sessionId);
-        settle = await gate(Math.ceil(input) + maxTokens);
+        const settle = await gate(input + maxTokens);
+        settlements.push(settle);
         return send(request, init);
       },
     });
-    void result.result().then(message => settle?.(message)).catch(error => console.warn("pi-meter", String(error)));
+    const zeroUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } as AssistantMessage["usage"];
+    void result.result()
+      .then((message) => {
+        for (let i = 0; i < settlements.length - 1; i += 1) {
+          settlements[i]?.({ stopReason: "retry_superseded" as AssistantMessage["stopReason"], usage: zeroUsage });
+        }
+        settlements.at(-1)?.(message);
+      })
+      .catch((error) => {
+        const lastIdx = settlements.length - 1;
+        for (let i = 0; i < lastIdx; i += 1) {
+          settlements[i]?.({ stopReason: "retry_superseded" as AssistantMessage["stopReason"], usage: zeroUsage });
+        }
+        if (lastIdx >= 0) {
+          settlements[lastIdx]?.({ stopReason: "error", usage: zeroUsage });
+        }
+        console.warn("pi-meter", String(error));
+      });
     return result;
   };
 }
@@ -57,6 +91,13 @@ export function reserveRequest(sql: SqlStorage, op: string, attempt: string, est
   ).toArray()[0]?.id;
   if (!id) return null;
   return (message: Pick<AssistantMessage,"usage"|"stopReason">) => {
+    if (String(message.stopReason) === "retry_superseded") {
+      sql.exec(
+        "UPDATE pi_request_meter SET input=0,cached=0,output=0,reason='retry_superseded' WHERE id=? AND reason IS NULL",
+        id,
+      );
+      return;
+    }
     const u = message.usage;
     const input = (u?.input ?? 0) + (u?.cacheRead ?? 0) + (u?.cacheWrite ?? 0);
     const output = u?.output ?? 0;

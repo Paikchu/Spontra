@@ -189,6 +189,29 @@ export async function verifyWorkspaceComputations(
     }
   }
 
+  // Detect circular computation dependencies (A -> B -> A or self-cycles).
+  const visitState = new Map<string, "visiting" | "visited">();
+  const detectCycle = (id: string, trail: string[]): boolean => {
+    const state = visitState.get(id);
+    if (state === "visiting") {
+      errors.push(`Circular dependency detected among computations: ${[...trail, id].join(" -> ")}`);
+      return true;
+    }
+    if (state === "visited") return false;
+    visitState.set(id, "visiting");
+    for (const inp of verified[id]?.inputs ?? []) {
+      if (verified[inp.ref] && detectCycle(inp.ref, [...trail, id])) {
+        visitState.set(id, "visited");
+        return true;
+      }
+    }
+    visitState.set(id, "visited");
+    return false;
+  };
+  for (const id of Object.keys(verified)) {
+    if (!visitState.has(id)) detectCycle(id, []);
+  }
+
   if (submittedText !== null) {
     const submittedById = new Map<string, WorkspaceComputationRecord>();
     for (const item of submittedItems) {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { buildInlinePreviewDocument, computeInlineBlockClips } from "./browser-probe.ts";
+import { buildInlinePreviewDocument, computeInlineBlockClips, summarizeProbePasses } from "./browser-probe.ts";
 import { INLINE_FRAME_CSS, INLINE_TOKENS_CSS } from "./inline-frame-styles.ts";
 
 const normalizeCss = (css: string) => css.replace(/\r\n/g, "\n").replace(/\n{2,}/g, "\n\n").trim();
@@ -46,4 +46,49 @@ test("buildInlinePreviewDocument embeds artifact-frame typography, link, button,
   assert.ok(doc.includes(`[data-slot="table-container"]`));
   assert.ok(doc.includes(`[data-slot="accordion-trigger"]`));
   assert.ok(doc.includes(":root.light"));
+});
+
+test("summarizeProbePasses preserves measured geometry without shots and sorts shots round-robin across viewports", () => {
+  const noShots = summarizeProbePasses(
+    [
+      {
+        viewport: { name: "desktop", width: 1440, height: 900, dark: false, parts: 3 },
+        measured: { stageWidth: 756, blocks: [{ id: "summary", x: 0, y: 0, width: 756, height: 240 }], problems: [] },
+        frameRect: { x: 0, y: 0, width: 756, height: 240 },
+        shots: [],
+      },
+    ],
+    ["summary"],
+    [],
+  );
+  assert.deepEqual(noShots.measured.desktop, ["summary"]);
+  assert.equal(noShots.shots.length, 0);
+
+  const img = { mediaType: "image/png" as const, base64: "AA==" };
+  const sorted = summarizeProbePasses(
+    [
+      {
+        viewport: { name: "desktop", width: 1440, height: 900, dark: false, parts: 3 },
+        measured: { stageWidth: 756, blocks: [{ id: "summary", x: 0, y: 0, width: 756, height: 240 }, { id: "risks", x: 0, y: 260, width: 756, height: 240 }], problems: [] },
+        frameRect: { x: 0, y: 0, width: 756, height: 500 },
+        shots: [
+          { block: "summary", part: 1, height: 240, image: img },
+          { block: "summary", part: 2, height: 240, image: img },
+          { block: "risks", part: 1, height: 240, image: img },
+        ],
+      },
+      {
+        viewport: { name: "mobile", width: 390, height: 844, dark: false, mobile: true, parts: 3 },
+        measured: { stageWidth: 358, blocks: [{ id: "summary", x: 0, y: 0, width: 358, height: 240 }], problems: [] },
+        frameRect: { x: 0, y: 0, width: 358, height: 240 },
+        shots: [{ block: "summary", part: 1, height: 240, image: img }],
+      },
+    ],
+    ["summary", "risks"],
+    [],
+  );
+  assert.deepEqual(
+    sorted.shots.map((s) => `${s.viewport}:${s.block}:${s.part}`),
+    ["desktop:summary:1", "mobile:summary:1", "desktop:risks:1", "desktop:summary:2"],
+  );
 });

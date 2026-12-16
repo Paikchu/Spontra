@@ -5,7 +5,7 @@ import { OPENROUTER_BASE_URL, type StoredProvider } from "../../../ai/providers/
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { PortfolioRiskSnapshot } from "../portfolio-risk/index.ts";
 import { splitIntoDotsBubbles } from "./bubbles.ts";
-import { evaluateFinancialDomainGuard } from "./guard.ts";
+import { evaluateFinancialDomainGuard, sanitizeUserChatAttachments } from "./guard.ts";
 import {
   evaluateRiskGuardrails,
   normalizeGuardrailInput,
@@ -192,6 +192,46 @@ describe("user/chat simulator and guardrails", () => {
     assert.equal(results[0]?.newlyBreached, true);
     assert.equal(results[1]?.nextState, "breached");
     assert.equal(results[2]?.nextState, "ok");
+  });
+
+  it("simulates short positions cleanly for delta_amount and set_target_weight_pct and sanitizes chat attachments", () => {
+    const base = sampleSnapshot();
+    const shortSnap: PortfolioRiskSnapshot = {
+      ...base,
+      positions: [
+        base.positions[0]!,
+        {
+          ...base.positions[1]!,
+          quantity: -100,
+          price: 200,
+          marketValue: -20_000,
+          estimatedBaseMarketValue: -20_000,
+          weightPct: -20,
+        },
+      ],
+      exposure: {
+        ...base.exposure,
+        netEquity: 100_000,
+        cashTotal: 80_000,
+        cashWeightPct: 80,
+      },
+    };
+    // Reducing short magnitude via positive delta_amount buys back shares and consumes cash
+    const coverSim = simulatePortfolioRebalance(shortSnap, [{ ticker: "BETA", action: "delta_amount", value: 10_000 }]);
+    assert.equal(coverSim.after.cashTotal, 70_000);
+    // Setting target weight 0 closes the short position cleanly (deltaAmountBase = +20,000 buyback -> cash drops by 20,000)
+    const closeShortSim = simulatePortfolioRebalance(shortSnap, [{ ticker: "BETA", action: "set_target_weight_pct", value: 0 }]);
+    assert.equal(closeShortSim.after.cashTotal, 60_000);
+
+    const sanitized = sanitizeUserChatAttachments([
+      { kind: "ticker", ticker: " alpha ", label: "Alpha\n<script>" },
+      { kind: "ticker", ticker: "", label: "missing ticker" },
+      { kind: "unknown_kind", ticker: "BETA", label: "bad" },
+      { kind: "macro_monitor", label: "宏观[实时]\t" },
+    ]);
+    assert.equal(sanitized.length, 2);
+    assert.deepEqual(sanitized[0], { kind: "ticker", ticker: "ALPHA", label: "Alpha script" });
+    assert.deepEqual(sanitized[1], { kind: "macro_monitor", label: "宏观 实时" });
   });
 });
 

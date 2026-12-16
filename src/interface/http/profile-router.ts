@@ -1,10 +1,11 @@
 import {
   adaptUserAgentStateForLegacyClient,
+  adaptUserBriefingsForLegacyClient,
   getUserAgentStub,
   registerUserAgentSubscriber,
+  sanitizeUserChatAttachments,
   type RebalanceActionInput,
   type UserAgentCallerContext,
-  type UserChatAttachment,
   type UserRiskGuardrailInput,
 } from "../../agents/user/chat/index.ts";
 import {
@@ -62,6 +63,7 @@ export async function handleProfileRequest(
   const isPortfolioDiagnose = pathname === `${root}/portfolio/diagnose`;
   const isAgentState = pathname === `${root}/agent/state`;
   const isAgentMessages = pathname === `${root}/agent/messages`;
+  const isAgentAbort = pathname === `${root}/agent/abort`;
   const isAgentBriefingsReadAll = pathname === `${root}/agent/briefings/read-all`;
   const agentBriefingItem = /^\/api\/profile\/v1\/agent\/briefings\/([A-Za-z0-9_-]{4,64})$/.exec(pathname);
   const isAgentGuardrails = pathname === `${root}/agent/guardrails`;
@@ -71,6 +73,7 @@ export async function handleProfileRequest(
   const isAgentRoute =
     isAgentState ||
     isAgentMessages ||
+    isAgentAbort ||
     isAgentBriefingsReadAll ||
     Boolean(agentBriefingItem) ||
     isAgentGuardrails ||
@@ -84,7 +87,7 @@ export async function handleProfileRequest(
   const method = request.method;
   if (isPortfolioGet || isAgentState) {
     if (method !== "GET") return json({ error: "Method not allowed" }, 405);
-  } else if (isPortfolioDiagnose || isAgentMessages || isAgentBriefingsReadAll || isAgentSimulate) {
+  } else if (isPortfolioDiagnose || isAgentMessages || isAgentAbort || isAgentBriefingsReadAll || isAgentSimulate) {
     if (method !== "POST") return json({ error: "Method not allowed" }, 405);
   } else if (agentBriefingItem) {
     if (method !== "PATCH") return json({ error: "Method not allowed" }, 405);
@@ -120,6 +123,7 @@ export async function handleProfileRequest(
       identity,
       isAgentState,
       isAgentMessages,
+      isAgentAbort,
       isAgentBriefingsReadAll,
       briefingId: agentBriefingItem?.[1] ?? null,
       isAgentGuardrails,
@@ -133,6 +137,12 @@ export async function handleProfileRequest(
     if (!access.allowed) return json({ error: access.reason }, 403);
     try {
       const forceRefresh = url.searchParams.get("refresh") === "1" || url.searchParams.get("refresh") === "true";
+      if ((isPortfolioDiagnose || forceRefresh) && env.PUBLIC_READ_LIMIT) {
+        const rateKey = `profile:${isPortfolioDiagnose ? "portfolio-diagnose" : "portfolio-refresh"}:${identity.id}`;
+        if (!(await env.PUBLIC_READ_LIMIT.limit({ key: rateKey })).success) {
+          return json({ error: "请求过于频繁，请稍后重试。" }, 429);
+        }
+      }
       if (isPortfolioGet) {
         const diagnosisId = url.searchParams.get("diagnosisId")?.trim() || undefined;
         const { dashboard, etag } = await readPortfolioDashboard(env, {
@@ -155,7 +165,9 @@ export async function handleProfileRequest(
       }
       return json(await diagnoseLivePortfolio(env, { forceRefresh }));
     } catch (error) {
-      return json({ error: error instanceof Error ? error.message : String(error) }, 400);
+      const message = error instanceof Error ? error.message : String(error);
+      const isClientErr = /请先配置|没有可供/.test(message);
+      return json({ error: message }, isClientErr ? 400 : 502);
     }
   }
 
@@ -187,6 +199,7 @@ async function handleAgentRoute(input: {
   identity: { id: string; email: string };
   isAgentState: boolean;
   isAgentMessages: boolean;
+  isAgentAbort: boolean;
   isAgentBriefingsReadAll: boolean;
   briefingId: string | null;
   isAgentGuardrails: boolean;
@@ -226,6 +239,11 @@ async function handleAgentRoute(input: {
     }
 
     if (input.isAgentMessages) {
+      if (input.env.PUBLIC_READ_LIMIT) {
+        if (!(await input.env.PUBLIC_READ_LIMIT.limit({ key: `profile:agent-messages:${input.identity.id}` })).success) {
+          return json({ error: "请求过于频繁，请稍后重试。" }, 429);
+        }
+      }
       const raw = await input.request.text();
       if (raw.length > 32_768) return json({ error: "消息体过大。" }, 400);
       let body: { clientMessageId?: unknown; text?: unknown; attachments?: unknown };
@@ -239,14 +257,7 @@ async function handleAgentRoute(input: {
           ? body.clientMessageId.trim().slice(0, 96)
           : `msg_${crypto.randomUUID()}`;
       const text = typeof body.text === "string" ? body.text.trim().slice(0, 6000) : "";
-      const attachments: UserChatAttachment[] = Array.isArray(body.attachments)
-        ? body.attachments
-            .filter(
-              (a): a is UserChatAttachment =>
-                Boolean(a && typeof a === "object" && typeof (a as { kind?: unknown }).kind === "string"),
-            )
-            .slice(0, 6)
-        : [];
+      const attachments = sanitizeUserChatAttachments(body.attachments);
       if (!text && attachments.length === 0) {
         return json({ error: "请输入消息内容或选择快捷上下文。" }, 400);
       }
@@ -259,18 +270,24 @@ async function handleAgentRoute(input: {
       return stub.fetch(doReq);
     }
 
+    if (input.isAgentAbort) {
+      const body = (await input.request.json().catch(() => ({}))) as { operationId?: unknown };
+      const operationId = typeof body.operationId === "string" && body.operationId.trim() ? body.operationId.trim().slice(0, 96) : undefined;
+      return json(await stub.abortTurn(operationId));
+    }
+
     if (input.isAgentBriefingsReadAll) {
-      return json(await stub.markAllBriefingsRead());
+      const res = await stub.markAllBriefingsRead();
+      return json(supportsMacroSignalCard ? res : { ...res, briefings: adaptUserBriefingsForLegacyClient(res.briefings) });
     }
 
     if (input.briefingId) {
       const body = (await input.request.json().catch(() => ({}))) as { read?: unknown; dismiss?: unknown };
-      return json(
-        await stub.updateBriefing(input.briefingId, {
-          read: body.read === true || body.dismiss !== true,
-          dismiss: body.dismiss === true,
-        }),
-      );
+      const res = await stub.updateBriefing(input.briefingId, {
+        read: body.read === true || body.dismiss !== true,
+        dismiss: body.dismiss === true,
+      });
+      return json(supportsMacroSignalCard ? res : { ...res, briefings: adaptUserBriefingsForLegacyClient(res.briefings) });
     }
 
     if (input.isAgentGuardrails) {
@@ -331,6 +348,8 @@ async function handleAgentRoute(input: {
 
     return json({ error: "Not found" }, 404);
   } catch (error) {
-    return json({ error: error instanceof Error ? error.message : String(error) }, 400);
+    const message = error instanceof Error ? error.message : String(error);
+    const isClientErr = /未接入|没有可供|Invalid|参数无效/.test(message);
+    return json({ error: message }, isClientErr ? 400 : 502);
   }
 }

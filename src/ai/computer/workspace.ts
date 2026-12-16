@@ -132,7 +132,7 @@ export function createComputerPiTools(
             backends: {
               codemode: {
                 description:
-                  "Execute an async default-exported ESM JavaScript module inside an isolated Dynamic Worker with node:fs/promises access to /workspace and host modules codemode:utils, codemode:spontra, codemode:web, and codemode:valuation.",
+                  "Execute an async default-exported ESM JavaScript module inside an isolated Dynamic Worker with node:fs/promises access to /workspace and task-scoped host modules (see /workspace/CONTRACT.md for the exact codemode:* modules available in this session).",
               },
             },
           },

@@ -18,6 +18,7 @@ import type {
   UserAgentCard,
   UserAgentSseEvent,
   UserAgentStateResponse,
+  UserBriefingItem,
   UserBriefingSeverity,
   UserBriefingTarget,
 } from "./contract.ts";
@@ -452,6 +453,10 @@ export function adaptBriefingTargetForLegacyClient(
  * The 3 Dots bubbles still carry the full Chinese 3-part analysis natively.
  */
 export function adaptUserAgentCardForLegacyClient(card: UserAgentCard): UserAgentCard {
+  if (card.kind === "report_link") {
+    const adaptedTarget = adaptBriefingTargetForLegacyClient(card.target, card.title);
+    return adaptedTarget === card.target ? card : { ...card, target: adaptedTarget };
+  }
   if (card.kind !== "macro_signal") return card;
   const fallbackCard: ReportLinkCard = {
     kind: "report_link",
@@ -466,6 +471,13 @@ export function adaptUserAgentCardForLegacyClient(card: UserAgentCard): UserAgen
   return fallbackCard;
 }
 
+export function adaptUserBriefingsForLegacyClient(briefings: readonly UserBriefingItem[]): UserBriefingItem[] {
+  return briefings.map((briefing) => ({
+    ...briefing,
+    target: adaptBriefingTargetForLegacyClient(briefing.target, briefing.title),
+  }));
+}
+
 export function adaptUserAgentStateForLegacyClient(state: UserAgentStateResponse): UserAgentStateResponse {
   return {
     ...state,
@@ -473,10 +485,7 @@ export function adaptUserAgentStateForLegacyClient(state: UserAgentStateResponse
       ...item,
       cards: item.cards.map(adaptUserAgentCardForLegacyClient),
     })),
-    briefings: state.briefings.map((briefing) => ({
-      ...briefing,
-      target: adaptBriefingTargetForLegacyClient(briefing.target, briefing.title),
-    })),
+    briefings: adaptUserBriefingsForLegacyClient(state.briefings),
   };
 }
 

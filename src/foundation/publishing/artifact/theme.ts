@@ -1,4 +1,4 @@
-import { __unstable__loadDesignSystem as loadDesignSystem, compile } from "tailwindcss";
+import { compile } from "tailwindcss";
 import themeCss from "tailwindcss/theme.css";
 import utilitiesCss from "tailwindcss/utilities.css";
 import shadcnCss from "shadcn/tailwind.css";
@@ -7,8 +7,7 @@ import siteTheme from "../artifact-theme.css";
 /**
  * Artifact classes are compiled with the business site's own Tailwind theme:
  * the same `@theme` file the site imports, Tailwind's theme and utilities layers and shadcn's variants, and no
- * preflight, since the frame already loads the site's base styles. A class that compiles to nothing is not a class
- * of this design and is rejected when it is written.
+ * preflight, since the frame already loads the site's base styles.
  */
 const ENTRY = `@import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
@@ -32,19 +31,25 @@ const options = {
   loadModule: async (id: string): Promise<never> => { throw new Error(`artifact theme: no module ${id}`); },
 };
 
-type DesignSystem = Awaited<ReturnType<typeof loadDesignSystem>>;
-let system: Promise<DesignSystem> | null = null;
-const designSystem = () => (system ??= loadDesignSystem(ENTRY, options as never));
+type CompiledTheme = Awaited<ReturnType<typeof compile>>;
+let compiledCompiler: Promise<CompiledTheme> | null = null;
+const compiledCssCache = new Map<string, string>();
+const MAX_CSS_CACHE_ENTRIES = 32;
 
-/** The classes that compile to no CSS in the site theme, each with a line saying so. */
-export async function unknownClasses(classes: readonly string[]): Promise<string[]> {
-  if (!classes.length) return [];
-  const css = (await designSystem()).candidatesToCss([...classes]);
-  return classes.flatMap((cls, i) => css[i] ? [] : [`${cls}: not a class of the site's design (no such utility or theme value)`]);
-}
+const getCompiler = () => (compiledCompiler ??= compile(ENTRY, options as never));
 
-/** The CSS for exactly these classes, to ship beside the artifact's HTML. */
+/** The CSS for exactly these classes, cached at module level across renders. */
 export async function compileArtifactCss(classes: readonly string[]): Promise<string> {
-  const compiler = await compile(ENTRY, options as never);
-  return compiler.build([...new Set(classes)].sort());
+  const sorted = [...new Set(classes)].sort();
+  const key = sorted.join(" ");
+  const cached = compiledCssCache.get(key);
+  if (cached !== undefined) return cached;
+  const compiler = await getCompiler();
+  const css = compiler.build(sorted);
+  if (compiledCssCache.size >= MAX_CSS_CACHE_ENTRIES) {
+    const oldest = compiledCssCache.keys().next().value;
+    if (oldest !== undefined) compiledCssCache.delete(oldest);
+  }
+  compiledCssCache.set(key, css);
+  return css;
 }

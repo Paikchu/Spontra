@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { promisify } from "node:util";
+import ts from "typescript";
 
 const ANALYSIS_WORKER_CONFIG_PATH = "wrangler.jsonc";
 
@@ -22,8 +23,8 @@ const configPath = process.env.SEC_WRANGLER_CONFIG ?? ANALYSIS_WORKER_CONFIG_PAT
 // `npx` resolves the pinned devDependency; the override lets a test stand in for the real CLI.
 const [wranglerCommand, ...wranglerArgs] = (process.env.SEC_WRANGLER_BIN ?? "npx wrangler").split(" ");
 
-// Wrangler's JSONC allows whole-line comments, while value strings such as URLs keep their slashes.
-const config = JSON.parse((await readFile(configPath, "utf8")).replace(/^\s*\/\/.*$/gm, "")) as {
+// Wrangler's JSONC supports comments and trailing commas.
+const config = ts.parseConfigFileTextToJson(configPath, await readFile(configPath, "utf8")).config as {
   d1_databases?: Array<{
     binding: string;
     database_name?: string;

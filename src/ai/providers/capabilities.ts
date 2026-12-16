@@ -24,6 +24,7 @@ type CatalogEntry = {
   id: string;
   reasoning: boolean;
   supportsImage: boolean;
+  contextWindow?: number;
   map?: ThinkingLevelMap;
 };
 
@@ -46,6 +47,7 @@ function catalogEntries(): CatalogEntry[] {
     id: model.id,
     reasoning: Boolean(model.reasoning),
     supportsImage: Array.isArray(model.input) && model.input.includes("image"),
+    ...(typeof model.contextWindow === "number" && model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}),
     ...(model.thinkingLevelMap ? { map: model.thinkingLevelMap } : {}),
   }));
   return catalogCache;
@@ -112,6 +114,11 @@ function pickDefaultEffort(supported: readonly AiEffort[], preferred?: AiEffort 
 /** Returns the bundled Pi SDK thinking-level map for a model id (exact or closest family match). */
 export function catalogThinkingMap(modelId: string): ThinkingLevelMap | undefined {
   return findCatalogEntry(modelId, false)?.map;
+}
+
+/** Returns the bundled Pi SDK context window size for an exact model id when known. */
+export function catalogContextWindow(modelId: string): number | undefined {
+  return findCatalogEntry(modelId, true)?.contextWindow;
 }
 
 /** Returns whether a model supports image/vision inputs based on bundled Pi catalogs and provider rules. */

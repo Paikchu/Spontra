@@ -1,4 +1,4 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import {
   CompactionTask,
   createRegistry,
@@ -6,6 +6,8 @@ import {
   Harness,
   hook,
   type ConversationId,
+  type HookApi,
+  type RunSummary,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { Agent } from "agents";
@@ -24,6 +26,11 @@ import {
   piModels,
   piThinkingLevel,
 } from "../../../ai/pi/model.ts";
+import {
+  initializeRequestMeter,
+  installProviderRequestGate,
+  reserveRequest,
+} from "../../../ai/pi/request-budget.ts";
 import {
   knownModelChoices,
   listStoredProviders,
@@ -140,6 +147,8 @@ type ActiveRunContext = {
   compactions: number;
   portfolioPromise?: Promise<PortfolioDashboardResponse | null>;
   emit?: (event: UserAgentSseEvent) => void;
+  completionPromise?: Promise<UserThreadItem | null>;
+  resolveCompletion?: (item: UserThreadItem | null) => void;
 };
 
 type PiAssistantLike = {
@@ -150,6 +159,9 @@ type PiAssistantLike = {
 const GUARDRAIL_COOLDOWN_MS = 6 * 60 * 60_000;
 const PROACTIVE_REPORT_COOLDOWN_MS = 12 * 60 * 60_000;
 const MACRO_SIGNAL_PERSIST_COOLDOWN_MS = 72 * 60 * 60_000;
+const TURN_TIMEOUT_MS = 120_000;
+const USER_AGENT_TURN_MAX_TOKENS = 250_000;
+const MAINTENANCE_INTERVAL_MS = 60 * 60_000;
 const SSE_HEADERS = {
   "content-type": "text/event-stream; charset=utf-8",
   "cache-control": "private, no-store, no-transform",
@@ -201,10 +213,14 @@ function encodeSse(event: UserAgentSseEvent): string {
 export class UserAgent extends Agent<Env> {
   private readonly registry = createRegistry();
   private piRegistry: ReturnType<typeof piModels> | null = null;
+  private readonly gatedModels = new WeakSet<object>();
   private tablesReady = false;
   private extensionInstalled = false;
-  private activeRun: ActiveRunContext | null = null;
+  private activeRuns = new Map<string, ActiveRunContext>();
+  private currentTurnOpId: string | null = null;
+  private turnQueue: Promise<void> = Promise.resolve();
   private cachedUserHash: string | null = null;
+  private lastMaintenanceMs = 0;
 
   private get analysisEnv(): AnalysisEnv {
     return this.env as unknown as AnalysisEnv;
@@ -212,6 +228,7 @@ export class UserAgent extends Agent<Env> {
 
   private readonly piHarness = new PiHarness({
     harness: async ({ storage, context, onWake }) => {
+      await this.prewarmUserHash();
       await this.mountModels();
       await this.installExtension();
       return Harness.open(
@@ -220,7 +237,16 @@ export class UserAgent extends Agent<Env> {
           models: this.piRegistry!,
           registry: this.registry,
           onWake,
-          settings: { toolExecution: "sequential", afterFailedRun: "withdraw" },
+          settings: {
+            toolExecution: "parallel",
+            afterFailedRun: "withdraw",
+            compaction: {
+              enabled: true,
+              reserveTokens: 48_000,
+              keepRecentTokens: 16_000,
+              backgroundTokens: 24_000,
+            },
+          },
         },
         context,
       );
@@ -343,6 +369,67 @@ export class UserAgent extends Agent<Env> {
       this.cachedUserHash = (await sha256(userId)).slice(0, 24);
     }
     return this.cachedUserHash;
+  }
+
+  private async prewarmUserHash(): Promise<void> {
+    if (this.cachedUserHash) return;
+    const meta = this.readMeta();
+    if (meta?.user_sub) {
+      await this.userHashFor(meta.user_sub);
+    }
+  }
+
+  private pruneOldRowsIfDue(nowMs = Date.now()): void {
+    if (nowMs - this.lastMaintenanceMs < MAINTENANCE_INTERVAL_MS) return;
+    this.lastMaintenanceMs = nowMs;
+    const cutoff14d = new Date(nowMs - 14 * 24 * 60 * 60_000).toISOString();
+    const cutoff30d = new Date(nowMs - 30 * 24 * 60 * 60_000).toISOString();
+    this.db().exec("DELETE FROM user_event_cooldowns WHERE last_fired_at < ?", cutoff14d);
+    this.db().exec(
+      "DELETE FROM user_briefings WHERE dismissed_at IS NOT NULL AND dismissed_at < ?",
+      cutoff30d,
+    );
+  }
+
+  private persistAssistantTurnIdempotent(input: {
+    clientMessageId: string;
+    status: "completed" | "failed";
+    text: string;
+    cards: UserAgentCard[];
+    toolSteps: UserToolStepSummary[];
+    error?: string;
+  }): UserThreadItem {
+    const existing = this.db()
+      .exec<ThreadItemRow>(
+        "SELECT * FROM user_thread_items WHERE client_message_id = ? AND role = 'assistant' LIMIT 1",
+        input.clientMessageId,
+      )
+      .toArray()[0];
+    if (existing) {
+      return this.rowToItem(existing);
+    }
+    const bubbles =
+      input.status === "completed" && input.text
+        ? splitIntoDotsBubbles(input.text, `ab_${input.clientMessageId.slice(0, 6)}`)
+        : [
+            {
+              bubbleId: `err_${crypto.randomUUID().slice(0, 8)}`,
+              text: input.text || `本轮分析暂未完成：${input.error || "请稍后重试。"}`,
+              emphasis: "muted" as const,
+            },
+          ];
+    return this.insertItem({
+      itemId: `ast_${crypto.randomUUID().slice(0, 12)}`,
+      clientMessageId: input.clientMessageId,
+      role: "assistant",
+      origin: "chat",
+      status: input.status,
+      bubbles,
+      cards: input.cards,
+      toolSteps: input.toolSteps,
+      attachments: [],
+      createdAt: new Date().toISOString(),
+    });
   }
 
   private nextSeq(): number {
@@ -583,31 +670,25 @@ export class UserAgent extends Agent<Env> {
     } else {
       this.piRegistry = piModels(aEnv, ids, endpoints, providers);
     }
+    if (!this.gatedModels.has(this.piRegistry)) {
+      this.gatedModels.add(this.piRegistry);
+      initializeRequestMeter(this.db());
+      installProviderRequestGate(this.piRegistry, async () => {
+        const opId = this.currentTurnOpId ?? this.readMeta()?.active_operation_id ?? `ua_${Date.now()}`;
+        const attempt = `${opId}:${Date.now()}:${crypto.randomUUID().slice(0, 6)}`;
+        return (estimate) => {
+          const settle = reserveRequest(this.db(), opId, attempt, estimate, USER_AGENT_TURN_MAX_TOKENS);
+          if (!settle) {
+            throw new Error(`Token budget exceeded for UserAgent operation ${opId}`);
+          }
+          return Promise.resolve(settle);
+        };
+      });
+    }
   }
 
-  private async buildSystemPrompt(): Promise<string> {
-    const meta = this.readMeta();
-    const watchlist = parseJsonSafe<string[]>(meta?.watchlist_json, []);
-    const hasPortfolio = Boolean(meta?.has_portfolio_access);
-    const guardrails = this.listGuardrails().filter((g) => g.enabled);
-    const nowDate = new Date().toISOString().slice(0, 10);
-    const macroSnap = this.analysisEnv.DB
-      ? await (await import("../../market/macro/index.ts")).readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null)
-      : null;
-    const { formatCompactMacroSystemContext } = await import("./macro-impact.ts");
-    const macroContextBlock = formatCompactMacroSystemContext(macroSnap?.summary, macroSnap?.valuationPack);
-
-    const guardrailBlock = guardrails.length
-      ? guardrails
-          .map(
-            (g) =>
-              `- [${g.ruleId}] ${g.label}（当前状态: ${g.lastState}${g.lastObservedValue !== null ? `, 观测值: ${g.lastObservedValue}` : ""}）`,
-          )
-          .join("\n")
-      : "- 尚未设置个人风控红线";
-
+  private buildSystemPrompt(): string {
     return `你是 Spontra，用户的专属机构级金融投研与主动仓位风控智能体（单用户长期记忆线程）。
-当前 UTC 日期：${nowDate}。
 
 ## 一、严格的金融领域边界（Layer-2 兜底）
 - 你只讨论与金融、投资研究、公司基本面/财报/估值、宏观/行业/资金面、期权/衍生品、组合风控以及与资产配置直接相关的个人现金流规划。
@@ -625,26 +706,70 @@ export class UserAgent extends Agent<Env> {
 - 涉及减/加仓、平仓或目标权重调整时，主动调用 \`simulate_position_change\` 生成调仓前后对比交互卡片。
 - 当用户同意或你建议新增/修改仓位或宏观风控红线（含 10Y-2Y / 10Y-3M 倒挂、HY OAS、10Y 实际利率）时，调用 \`manage_risk_guardrails\`（建议用 \`propose\` 生成确认卡，明确指令用 \`apply\` 直接生效）。
 - 涉及个股基本面/估值/财报时，优先用 \`read_company_research\` 查站内深度数据，并用 \`attach_report_card\` 挂载直达报告卡片；需要最新市场动态/新闻/外部信息时，使用 DeepSeek 官方 \`web_search\` / \`web_fetch\`。
+- 长对话压缩摘要时，必须完整保留已确认的持仓 ticker 与成本基线、生效中的风控红线阈值、调仓推演结论以及最新宏观估值锚（10Y Rf / ERP / HY OAS）。`;
+  }
 
-## 四、当前实时宏观监控态势
-${macroContextBlock}
+  private async buildTurnContextPrefix(caller: UserAgentCallerContext): Promise<string> {
+    const guardrails = this.listGuardrails().filter((g) => g.enabled);
+    const nowDate = new Date().toISOString().slice(0, 10);
+    const [{ formatCompactMacroSystemContext }, macroSnap] = await Promise.all([
+      import("./macro-impact.ts"),
+      this.analysisEnv.DB
+        ? (await import("../../market/macro/index.ts")).readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    const macroContextBlock = formatCompactMacroSystemContext(macroSnap?.summary, macroSnap?.valuationPack);
 
-## 五、当前用户上下文
-- 持仓通道权限：${hasPortfolio ? "已开通 SnapTrade 只读持仓" : "未绑定券商（纯投研与自选股模式）"}
-- 自选标的：${watchlist.length ? watchlist.join(", ") : "暂无"}
-- 已启用风控红线：
-${guardrailBlock}`;
+    const guardrailBlock = guardrails.length
+      ? guardrails
+          .map(
+            (g) =>
+              `- [${g.ruleId}] ${g.label}（当前状态: ${g.lastState}${g.lastObservedValue !== null ? `, 观测值: ${g.lastObservedValue}` : ""}）`,
+          )
+          .join("\n")
+      : "- 尚未设置个人风控红线";
+
+    const latestUserRow = this.db()
+      .exec<{ seq: number }>("SELECT COALESCE(MAX(seq), 0) AS seq FROM user_thread_items WHERE role = 'user'")
+      .toArray()[0];
+    const lastUserSeq = latestUserRow?.seq ?? 0;
+    const proactiveRows = this.db()
+      .exec<ThreadItemRow>(
+        "SELECT * FROM user_thread_items WHERE origin = 'proactive_event' AND seq > ? ORDER BY seq DESC LIMIT 5",
+        lastUserSeq,
+      )
+      .toArray()
+      .reverse();
+    const proactiveBlock = proactiveRows.length
+      ? `\n<recent_proactive_updates>\n${proactiveRows
+          .map((row) => {
+            const text = parseJsonSafe<UserAgentBubble[]>(row.bubbles_json, [])
+              .map((b) => b.text)
+              .join(" ")
+              .slice(0, 220);
+            return `- [${row.created_at.slice(0, 16)}] ${text}`;
+          })
+          .join("\n")}\n</recent_proactive_updates>`
+      : "";
+
+    return `<turn_context>
+当前 UTC 日期：${nowDate}
+持仓通道权限：${caller.hasPortfolioAccess ? "已开通 SnapTrade 只读持仓" : "未绑定券商（纯投研与自选股模式）"}
+自选标的：${caller.watchlist.length ? caller.watchlist.join(", ") : "暂无"}
+已启用风控红线：
+${guardrailBlock}
+当前实时宏观监控态势：
+${macroContextBlock}${proactiveBlock}
+</turn_context>`;
   }
 
   private async createActiveTools(): Promise<UserAgentToolDef[]> {
     const { buildUserAgentTools } = await import("./tools.ts");
-    const readUserHash = () => {
-      const meta = this.readMeta();
-      return this.cachedUserHash ?? (meta?.user_sub ?? "anonymous").slice(0, 16);
-    };
+    const getRun = () => (this.currentTurnOpId ? this.activeRuns.get(this.currentTurnOpId) : undefined);
+    const readUserHash = () => this.cachedUserHash ?? "anonymous";
     const readHasPortfolioAccess = () => Boolean(this.readMeta()?.has_portfolio_access);
     const readWatchlist = () => parseJsonSafe<string[]>(this.readMeta()?.watchlist_json, []);
-    const readOperationId = () => this.activeRun?.operationId ?? `op_${Date.now()}`;
+    const readOperationId = () => this.currentTurnOpId ?? `op_${Date.now()}`;
     return buildUserAgentTools({
       env: this.analysisEnv,
       get userHash() {
@@ -663,18 +788,20 @@ ${guardrailBlock}`;
       upsertGuardrail: (rule) => this.upsertGuardrail(rule),
       deleteGuardrail: (ruleId) => this.deleteGuardrail(ruleId),
       emitCard: (card) => {
-        if (!this.activeRun) return;
-        this.activeRun.cards.push(card);
-        this.activeRun.emit?.({
+        const run = getRun();
+        if (!run) return;
+        run.cards.push(card);
+        run.emit?.({
           type: "card",
-          operationId: this.activeRun.operationId,
+          operationId: run.operationId,
           card,
         });
       },
       onToolProgress: (toolName, label, status, detail) => {
-        if (!this.activeRun) return;
-        if (status === "running" && !this.activeRun.toolsInvoked.includes(toolName)) {
-          this.activeRun.toolsInvoked.push(toolName);
+        const run = getRun();
+        if (!run) return;
+        if (status === "running" && !run.toolsInvoked.includes(toolName)) {
+          run.toolsInvoked.push(toolName);
         }
         const step: UserToolStepSummary = {
           toolName,
@@ -682,28 +809,29 @@ ${guardrailBlock}`;
           status,
           ...(detail ? { detail } : {}),
         };
-        const idx = this.activeRun.toolSteps.findIndex((s) => s.toolName === toolName && s.status === "running");
+        const idx = run.toolSteps.findIndex((s) => s.toolName === toolName && s.status === "running");
         if (idx >= 0) {
-          this.activeRun.toolSteps[idx] = step;
+          run.toolSteps[idx] = step;
         } else {
-          this.activeRun.toolSteps.push(step);
+          run.toolSteps.push(step);
         }
-        this.activeRun.emit?.({
+        run.emit?.({
           type: "tool_status",
-          operationId: this.activeRun.operationId,
+          operationId: run.operationId,
           step,
         });
       },
       getCachedPortfolio: async () => {
         if (!this.readMeta()?.has_portfolio_access) return null;
-        if (this.activeRun?.portfolioPromise) return this.activeRun.portfolioPromise;
+        const run = getRun();
+        if (run?.portfolioPromise) return run.portfolioPromise;
         const { readPortfolioDashboard } = await import("../portfolio-risk/index.ts");
         const promise = readPortfolioDashboard(this.analysisEnv, {
           waitUntil: (p) => this.ctx.waitUntil(p),
         })
           .then((res) => res.dashboard)
           .catch(() => null);
-        if (this.activeRun) this.activeRun.portfolioPromise = promise;
+        if (run) run.portfolioPromise = promise;
         return promise;
       },
     });
@@ -717,7 +845,8 @@ ${guardrailBlock}`;
       name: toolDef.name,
       description: toolDef.description,
       parameters: toolDef.parameters as never,
-      replay: "safe",
+      replay: toolDef.replay,
+      executionMode: toolDef.executionMode,
       prepareArguments: parseToolArgs as never,
       execute: async (
         args: unknown,
@@ -735,14 +864,14 @@ ${guardrailBlock}`;
         {
           key: "spontra_user_chat",
           tag: false,
-          render: async () => this.buildSystemPrompt(),
+          render: () => this.buildSystemPrompt(),
         },
       ],
       tools: piTools,
       hooks: [
         hook(GenerationTask, {
           afterResponse: async (message: PiAssistantLike) => {
-            const run = this.activeRun;
+            const run = this.currentTurnOpId ? this.activeRuns.get(this.currentTurnOpId) : undefined;
             if (!run) return;
             const u = message?.usage ?? {};
             const input = u.input ?? 0;
@@ -774,10 +903,45 @@ ${guardrailBlock}`;
               ),
             ).catch(() => undefined);
           },
+          afterRun: async (runSummary: RunSummary, api: HookApi, context: Context) => {
+            const opId = this.currentTurnOpId ?? this.readMeta()?.active_operation_id ?? null;
+            if (!opId) return undefined;
+            const active = this.activeRuns.get(opId);
+            if (active?.resolveCompletion) return undefined;
+            if (runSummary.reason !== "answer") return undefined;
+            const page = await api.entries(
+              { minEntryId: runSummary.answer, maxEntryId: runSummary.last },
+              20,
+              undefined,
+              context,
+            );
+            const finalText = page.items
+              .flatMap((entry) => entry.model ?? [])
+              .filter((msg) => (msg as { role?: string }).role === "assistant")
+              .map((msg) => extractAssistantText(msg))
+              .filter(Boolean)
+              .join("\n")
+              .trim();
+            if (finalText) {
+              this.persistAssistantTurnIdempotent({
+                clientMessageId: opId,
+                status: "completed",
+                text: finalText,
+                cards: active?.cards ?? [],
+                toolSteps: active?.toolSteps ?? [],
+              });
+            }
+            this.db().exec(
+              "UPDATE user_thread_meta SET active_operation_id = NULL WHERE k = 1 AND active_operation_id = ?",
+              opId,
+            );
+            return undefined;
+          },
         } as never),
         hook(CompactionTask, {
           beforeCompact: async () => {
-            if (this.activeRun) this.activeRun.compactions += 1;
+            const run = this.currentTurnOpId ? this.activeRuns.get(this.currentTurnOpId) : undefined;
+            if (run) run.compactions += 1;
             return undefined;
           },
         } as never),
@@ -913,7 +1077,17 @@ ${guardrailBlock}`;
     });
   }
 
+  private enqueueTurn<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.turnQueue.then(fn, fn);
+    this.turnQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
   private async runPiTurn(input: {
+    caller?: UserAgentCallerContext;
     operationId: string;
     kind: "user-chat" | "user-briefing";
     prompt: string;
@@ -921,6 +1095,8 @@ ${guardrailBlock}`;
     entryData?: Record<string, unknown>;
     emit?: (event: UserAgentSseEvent) => void;
     signal?: AbortSignal;
+    resolveCompletion?: (item: UserThreadItem | null) => void;
+    completionPromise?: Promise<UserThreadItem | null>;
   }): Promise<{
     text: string;
     cards: UserAgentCard[];
@@ -929,6 +1105,22 @@ ${guardrailBlock}`;
     error?: string;
   }> {
     const { providerId, model, effort } = await this.configureRootModel(input.kind);
+    await this.prewarmUserHash();
+    const callerMeta = input.caller ?? (() => {
+      const m = this.readMeta();
+      return m
+        ? {
+            userId: m.user_sub,
+            email: m.email,
+            displayName: m.display_name,
+            watchlist: parseJsonSafe<string[]>(m.watchlist_json, []),
+            hasPortfolioAccess: Boolean(m.has_portfolio_access),
+          }
+        : undefined;
+    })();
+    const turnContextPrefix = callerMeta ? await this.buildTurnContextPrefix(callerMeta) : "";
+    const fullPrompt = turnContextPrefix ? `${turnContextPrefix}\n\n${input.prompt}` : input.prompt;
+
     const runCtx: ActiveRunContext = {
       operationId: input.operationId,
       kind: input.kind,
@@ -941,8 +1133,11 @@ ${guardrailBlock}`;
       toolsInvoked: [],
       compactions: 0,
       emit: input.emit,
+      completionPromise: input.completionPromise,
+      resolveCompletion: input.resolveCompletion,
     };
-    this.activeRun = runCtx;
+    this.activeRuns.set(input.operationId, runCtx);
+    this.currentTurnOpId = input.operationId;
     this.db().exec("UPDATE user_thread_meta SET active_operation_id = ? WHERE k = 1", input.operationId);
 
     const session = this.piHarness.session(ROOT_SESSION);
@@ -956,9 +1151,13 @@ ${guardrailBlock}`;
         activeWatch = watch;
         watch.start(async (call) => {
           if (call.kind !== "value") return;
+          if (this.currentTurnOpId !== input.operationId) return;
           const liveDoc = call.value.docs?.["pi.live"] as
-            | { generation?: { message?: unknown } }
+            | { generation?: { operationId?: string; message?: unknown } }
             | undefined;
+          if (liveDoc?.generation?.operationId && liveDoc.generation.operationId !== input.operationId) {
+            return;
+          }
           const liveText = extractAssistantText(liveDoc?.generation?.message);
           if (liveText && liveText !== lastDraft) {
             lastDraft = liveText;
@@ -988,15 +1187,26 @@ ${guardrailBlock}`;
       }
     }
 
+    const timeoutCtrl = new AbortController();
+    const timer = setTimeout(() => {
+      timeoutCtrl.abort(new Error("UserAgent turn timed out after 120s"));
+      void session.abort(input.operationId).catch(() => undefined);
+    }, TURN_TIMEOUT_MS);
+    const onExternalAbort = () => timeoutCtrl.abort(input.signal?.reason);
+    if (input.signal) {
+      if (input.signal.aborted) timeoutCtrl.abort(input.signal.reason);
+      else input.signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+
     try {
-      await session.submit(input.prompt, {
+      await session.submit(fullPrompt, {
         operationId: input.operationId,
         whenBusy: "followUp",
         ...(input.entryKind
           ? { entry: { kind: input.entryKind, data: (input.entryData ?? {}) as never } }
           : {}),
       });
-      const result = await session.wait(input.operationId, input.signal);
+      const result = await session.wait(input.operationId, timeoutCtrl.signal);
       if (result.status !== "done") {
         return {
           text: result.text?.trim() || "",
@@ -1021,9 +1231,25 @@ ${guardrailBlock}`;
         error: err instanceof Error ? err.message : String(err),
       };
     } finally {
+      clearTimeout(timer);
+      input.signal?.removeEventListener("abort", onExternalAbort);
       await activeWatch?.stop().catch(() => undefined);
-      this.activeRun = null;
-      this.db().exec("UPDATE user_thread_meta SET active_operation_id = NULL WHERE k = 1");
+      this.activeRuns.delete(input.operationId);
+      if (this.currentTurnOpId === input.operationId) {
+        this.currentTurnOpId = null;
+      }
+      this.db().exec(
+        "UPDATE user_thread_meta SET active_operation_id = NULL WHERE k = 1 AND active_operation_id = ?",
+        input.operationId,
+      );
+      console.info(
+        JSON.stringify({
+          event: "user-agent-turn-complete",
+          operationId: input.operationId,
+          toolsInvoked: runCtx.toolsInvoked,
+          compactions: runCtx.compactions,
+        }),
+      );
     }
   }
 
@@ -1159,6 +1385,7 @@ ${guardrailBlock}`;
     options: { afterSeq?: number; limit?: number } = {},
   ): Promise<UserAgentStateResponse> {
     this.syncMeta(caller);
+    this.pruneOldRowsIfDue();
     await this.userHashFor(caller.userId);
     await this.seedInitialStateIfNeeded(caller);
     await this.syncActiveMacroSignalsIfNeeded(caller);
@@ -1180,7 +1407,17 @@ ${guardrailBlock}`;
             .toArray()
             .reverse();
 
-    const meta = this.readMeta()!;
+    let meta = this.readMeta()!;
+    if (meta.active_operation_id && !this.activeRuns.has(meta.active_operation_id)) {
+      const busy = await this.piHarness.session(ROOT_SESSION).busy().catch(() => false);
+      if (!busy) {
+        this.db().exec(
+          "UPDATE user_thread_meta SET active_operation_id = NULL WHERE k = 1 AND active_operation_id = ?",
+          meta.active_operation_id,
+        );
+        meta = this.readMeta()!;
+      }
+    }
     const briefings = this.listBriefings(30);
     const unreadBriefingsCount = briefings.filter((b) => !b.readAt).length;
 
@@ -1197,6 +1434,18 @@ ${guardrailBlock}`;
       guardrails: this.listGuardrails(),
       syncedAt: new Date().toISOString(),
     };
+  }
+
+  async abortTurn(operationId?: string): Promise<{ aborted: boolean; operationId: string | null }> {
+    const meta = this.readMeta();
+    const targetOpId = operationId || this.currentTurnOpId || meta?.active_operation_id || null;
+    if (!targetOpId) return { aborted: false, operationId: null };
+    await this.piHarness.session(ROOT_SESSION).abort(targetOpId).catch(() => undefined);
+    this.db().exec(
+      "UPDATE user_thread_meta SET active_operation_id = NULL WHERE k = 1 AND active_operation_id = ?",
+      targetOpId,
+    );
+    return { aborted: true, operationId: targetOpId };
   }
 
   async updateBriefing(
@@ -1729,7 +1978,10 @@ ${breachSummary}
   }
 
   private async handleSendMessageStream(request: Request): Promise<Response> {
-    const { adaptUserAgentSseEventForLegacyClient } = await import("./macro-impact.ts");
+    const [{ adaptUserAgentSseEventForLegacyClient }, { sanitizeUserChatAttachments }] = await Promise.all([
+      import("./macro-impact.ts"),
+      import("./guard.ts"),
+    ]);
     let body: {
       caller?: UserAgentCallerContext;
       clientMessageId?: string;
@@ -1746,17 +1998,18 @@ ${breachSummary}
     const caller = body.caller;
     const clientMessageId = (body.clientMessageId || "").trim().slice(0, 96);
     const text = (body.text || "").trim().slice(0, 6000);
-    const attachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 6) : [];
+    const attachments = sanitizeUserChatAttachments(body.attachments);
     const supportsMacroSignalCard = body.supportsMacroSignalCard !== false;
     if (!caller?.userId || !clientMessageId || (!text && attachments.length === 0)) {
       return Response.json({ error: "Missing caller, clientMessageId, or message content" }, { status: 400 });
     }
 
     this.syncMeta(caller);
+    this.pruneOldRowsIfDue();
     const userHash = await this.userHashFor(caller.userId);
     await this.seedInitialStateIfNeeded(caller);
 
-    // Idempotency check: if already completed, replay deterministically without double-running model.
+    // Idempotency check: if already completed or already running in-flight, replay or attach without duplicating a turn.
     const existingUser = this.db()
       .exec<ThreadItemRow>(
         "SELECT * FROM user_thread_items WHERE client_message_id = ? AND role = 'user' LIMIT 1",
@@ -1784,6 +2037,21 @@ ${breachSummary}
         ];
         return new Response(chunks.join(""), { status: 200, headers: SSE_HEADERS });
       }
+      const inFlight = this.activeRuns.get(clientMessageId);
+      if (inFlight?.completionPromise) {
+        const userItem = this.rowToItem(existingUser);
+        const completed = await inFlight.completionPromise;
+        const meta = this.readMeta()!;
+        const formatEvent = (ev: UserAgentSseEvent) =>
+          encodeSse(supportsMacroSignalCard ? ev : adaptUserAgentSseEventForLegacyClient(ev));
+        const chunks = [
+          formatEvent({ type: "ack", userItem, operationId: clientMessageId }),
+          ...(completed
+            ? [formatEvent({ type: "done", operationId: clientMessageId, assistantItem: completed, lastSeq: meta.last_seq })]
+            : [formatEvent({ type: "error", operationId: clientMessageId, message: "处理已结束，请刷新会话获取最新消息。" })]),
+        ];
+        return new Response(chunks.join(""), { status: 200, headers: SSE_HEADERS });
+      }
     }
 
     const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
@@ -1807,6 +2075,7 @@ ${breachSummary}
 
     const nowIso = new Date().toISOString();
     const displayText = text || attachments.map((a) => a.label).join(" · ");
+    const insertedUserHere = !existingUser;
     const userItem =
       existingUser
         ? this.rowToItem(existingUser)
@@ -1822,6 +2091,11 @@ ${breachSummary}
             attachments,
             createdAt: nowIso,
           });
+
+    let resolveCompletion!: (item: UserThreadItem | null) => void;
+    const completionPromise = new Promise<UserThreadItem | null>((res) => {
+      resolveCompletion = res;
+    });
 
     const work = (async () => {
       try {
@@ -1848,12 +2122,28 @@ ${breachSummary}
           operationId: clientMessageId,
           step: {
             toolName: "financial_guard",
-            label: verdict.allowed ? "金融合规校验通过" : "非金融话题已拦截",
-            status: "done",
+            label: verdict.allowed
+              ? "金融合规校验通过"
+              : verdict.transient
+                ? "风控网关繁忙"
+                : "非金融话题已拦截",
+            status: verdict.transient ? "error" : "done",
           },
         });
 
         if (!verdict.allowed) {
+          if (verdict.transient) {
+            if (insertedUserHere) {
+              this.db().exec("DELETE FROM user_thread_items WHERE item_id = ?", userItem.itemId);
+            }
+            sendEvent({
+              type: "error",
+              operationId: clientMessageId,
+              message: "安全风控网关暂时繁忙，请稍后重发。",
+            });
+            resolveCompletion(null);
+            return;
+          }
           const blockedItem = this.insertItem({
             itemId: `grd_${crypto.randomUUID().slice(0, 12)}`,
             clientMessageId,
@@ -1878,47 +2168,33 @@ ${breachSummary}
             category: verdict.category,
             assistantItem: blockedItem,
           });
-          sendEvent({
-            type: "done",
-            operationId: clientMessageId,
-            assistantItem: blockedItem,
-            lastSeq: blockedItem.seq,
-          });
+          resolveCompletion(blockedItem);
           return;
         }
 
-        // Layer 2: Financial prompt enters durable PiHarness ROOT_SESSION (DeepSeek official API + Web Search + Tools).
+        // Layer 2: Financial prompt enters durable PiHarness ROOT_SESSION (serialized across overlapping messages).
         const prompt = this.formatUserPromptWithAttachments(text, attachments);
-        const run = await this.runPiTurn({
-          operationId: clientMessageId,
-          kind: "user-chat",
-          prompt,
-          emit: sendEvent,
-        });
+        const run = await this.enqueueTurn(() =>
+          this.runPiTurn({
+            caller,
+            operationId: clientMessageId,
+            kind: "user-chat",
+            prompt,
+            emit: sendEvent,
+            resolveCompletion,
+            completionPromise,
+          }),
+        );
 
-        const bubbles =
-          run.status === "completed" && run.text
-            ? splitIntoDotsBubbles(run.text, `ab_${clientMessageId.slice(0, 6)}`)
-            : [
-                {
-                  bubbleId: `err_${crypto.randomUUID().slice(0, 8)}`,
-                  text: run.text || `本轮分析暂未完成：${run.error || "请稍后重试。"}`,
-                  emphasis: "muted" as const,
-                },
-              ];
-
-        const assistantItem = this.insertItem({
-          itemId: `ast_${crypto.randomUUID().slice(0, 12)}`,
+        const assistantItem = this.persistAssistantTurnIdempotent({
           clientMessageId,
-          role: "assistant",
-          origin: "chat",
           status: run.status,
-          bubbles,
+          text: run.text,
           cards: run.cards,
           toolSteps: run.toolSteps,
-          attachments: [],
-          createdAt: new Date().toISOString(),
+          error: run.error,
         });
+        resolveCompletion(assistantItem);
 
         for (const [idx, bubble] of assistantItem.bubbles.entries()) {
           sendEvent({
@@ -1945,6 +2221,7 @@ ${breachSummary}
           });
         }
       } catch (err) {
+        resolveCompletion(null);
         const message = err instanceof Error ? err.message : String(err);
         sendEvent({
           type: "error",
@@ -1952,6 +2229,7 @@ ${breachSummary}
           message: message.slice(0, 300),
         });
       } finally {
+        resolveCompletion(null);
         await closeStream();
       }
     })();

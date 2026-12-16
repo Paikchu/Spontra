@@ -235,9 +235,14 @@ export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Databas
     const provider = row.provider_id ? providerById.get(row.provider_id) : undefined;
     let resolvedModel: string | undefined;
     if (provider) {
-      resolvedModel = requiresVision && row.model && catalogSupportsVision(row.model, provider.protocol)
-        ? row.model
-        : provider.modelName;
+      const explicitValid = row.model && (names.has(row.model) || (row.model.includes("/") && isValidModelId(row.model)));
+      if (explicitValid && row.model) {
+        resolvedModel = requiresVision && !catalogSupportsVision(row.model, provider.protocol)
+          ? provider.modelName
+          : row.model;
+      } else {
+        resolvedModel = provider.modelName;
+      }
       if (requiresVision && !catalogSupportsVision(resolvedModel, provider.protocol)) continue;
     } else if (
       row.model &&

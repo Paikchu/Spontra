@@ -1,5 +1,5 @@
 import type { ThinkingLevelMap } from "@earendil-works/pi-ai";
-import { AI_EFFORTS, type AiEffort } from "../../api/admin/types/ai-models-admin.ts";
+import { AI_EFFORTS, type AiEffort } from "../models.ts";
 
 /** A model the admin connected. The key stays on the server. */
 export type StoredEndpoint = { name: string; url: string; apiKey: string; thinkingLevel: AiEffort };

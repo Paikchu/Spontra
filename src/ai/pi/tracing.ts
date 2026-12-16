@@ -57,6 +57,10 @@ export class PiTurnTraces {
     quietly(() => this.sink(turn), undefined);
   }
 
+  recordTool(conversation: string, tool: ToolTrace) {
+    this.open.get(conversation)?.tools.push(tool);
+  }
+
   /** One tool run, timed; the outcome's error flag is recorded, its content is not. */
   async tool<R extends { error?: boolean }>(who: Identity, name: string, callId: string, work: () => Promise<R>): Promise<R> {
     const startedAt = Date.now();

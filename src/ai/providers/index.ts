@@ -21,6 +21,7 @@ import {
 
 export * from "./types.ts";
 export {
+  catalogContextWindow,
   catalogReasoningProfile,
   catalogSupportsVision,
   discoverModelCapabilities,

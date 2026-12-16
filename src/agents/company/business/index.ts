@@ -47,8 +47,8 @@ export {
   TREE_DESCRIBE_PROMPT,
   TREE_DESCRIBE_REVIEW_PROMPT,
   TREE_REVIEW_PROMPT,
-  TREE_SYSTEM_PROMPT,
 } from "./tree/agent.ts";
+export { PURE_PI_TREE_SYSTEM } from "./tree/pi-pipeline.ts";
 export { PEERS_VERSION, publishPeers } from "./peers/projection.ts";
 export { PEERS_CACHE_KEY, readPeersResponse } from "./peers/read.ts";
 export {

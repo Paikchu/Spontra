@@ -23,6 +23,7 @@ import { dispatchMacroSignalEvents } from "./events.ts";
 import {
   adaptUserAgentSseEventForLegacyClient,
   adaptUserAgentStateForLegacyClient,
+  adaptUserBriefingsForLegacyClient,
   buildMacroSignalDedupKeys,
   buildPersonalizedMacroSignalDelivery,
   formatCompactMacroSystemContext,
@@ -990,5 +991,81 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     const gr3m = evaluateMacroGuardrails(hydratedForGuardrail, [rule3m]);
     assert.equal(gr3m[0]?.newlyBreached, true);
     assert.equal(gr3m[0]?.observedValue, -70);
+
+    // 7. Legacy client adaptation rewrites macro_stage report_link cards and standalone briefings
+    const adaptedState = adaptUserAgentStateForLegacyClient({
+      schemaVersion: "user-agent-state.v1",
+      userId: "u1",
+      displayName: "U1",
+      hasPortfolioAccess: false,
+      lastSeq: 1,
+      activeOperationId: null,
+      items: [
+        {
+          seq: 1,
+          itemId: "i1",
+          clientMessageId: null,
+          role: "assistant",
+          origin: "proactive_event",
+          status: "completed",
+          bubbles: [],
+          cards: [
+            {
+              kind: "report_link",
+              cardId: "rl1",
+              badge: "宏观",
+              title: "利差预警",
+              summary: "摘要",
+              ticker: null,
+              publishedAt: "2026-11-12",
+              target: { kind: "macro_stage", focusTab: "yield_curve", seriesId: "macro_us_curve_10y_2y", signalId: "sig1" },
+            },
+          ],
+          toolSteps: [],
+          attachments: [],
+          createdAt: "2026-11-12T00:00:00Z",
+        },
+      ],
+      briefings: [
+        {
+          briefingId: "b1",
+          eventKey: "e1",
+          category: "macro_signal",
+          severity: "high",
+          title: "曲线倒挂",
+          summary: "摘要",
+          ticker: null,
+          target: { kind: "macro_stage", focusTab: "yield_curve", seriesId: null, signalId: "sig1" },
+          threadItemId: "i1",
+          readAt: null,
+          dismissedAt: null,
+          createdAt: "2026-11-12T00:00:00Z",
+        },
+      ],
+      unreadBriefingsCount: 1,
+      guardrails: [],
+      syncedAt: "2026-11-12T00:00:00Z",
+    });
+    const adaptedCard = adaptedState.items[0]!.cards[0]!;
+    assert.equal(adaptedCard.kind, "report_link");
+    assert.equal(adaptedCard.target.kind, "market_report");
+    assert.equal(adaptedState.briefings[0]!.target.kind, "market_report");
+    const soloBriefings = adaptUserBriefingsForLegacyClient([
+      {
+        briefingId: "b2",
+        eventKey: "e2",
+        category: "macro_signal",
+        severity: "high",
+        title: "信用利差",
+        summary: "摘要",
+        ticker: null,
+        target: { kind: "macro_stage", signalId: "hy_oas" },
+        threadItemId: null,
+        readAt: null,
+        dismissedAt: null,
+        createdAt: "2026-11-12T00:00:00Z",
+      },
+    ]);
+    assert.equal(soloBriefings[0]!.target.kind, "market_report");
   });
 });

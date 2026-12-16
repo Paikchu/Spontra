@@ -17,6 +17,7 @@ export type InterfaceReadEnv = AnalysisReadEnv & Partial<ArtifactStoreEnv> & {
   OPENROUTER_API_KEY?: string;
   OPENAI_API_KEY?: string;
   USER_AGENTS?: import("../agents/user/chat/index.ts").UserAgentNamespace;
+  PUBLIC_READ_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 };
 
 export type SiteEnv = InterfaceReadEnv & {

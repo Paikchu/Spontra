@@ -1,5 +1,5 @@
 import type { BusinessExplainer, BusinessExplanation, ExplainerClaim, ExplainerSource } from "../explainer-contract.ts";
-import { completeProductName, harnessSections, SECTION_LIMITS } from "../explainer-runtime.ts";
+import { completeProductName, FIGURE, harnessSections, SECTION_LIMITS } from "../explainer-runtime.ts";
 import { compactName, issuerNames } from "../tree-runtime.ts";
 import type { WebSearchService } from "../../../../ai/web-search/service.ts";
 import type { SearchHit } from "../../../../ai/web-search/types.ts";
@@ -16,6 +16,8 @@ type Stage = <T>(name: string, callback: () => Promise<T>) => Promise<T>;
 
 const STOP = new Set(["revenue", "revenues", "sales", "net", "total", "other", "and", "the", "of", "segment", "member"]);
 const MAX_GROUPS = 8;
+const MAX_EXPLAINER_SOURCES = 40;
+const EXPLAINER_CONCURRENCY = 3;
 const MAX_CHILD_SEARCHES = 3;
 const READS_PER_GROUP = 2;
 const SNIPPETS_PER_GROUP = 4;
@@ -75,14 +77,30 @@ export async function runBusinessExplainer(input: {
   const filings = await stage("evidence-filing", () => collectFilings(input, allTerms));
   const filingUrls = new Set(filings.map(f => f.url));
 
-  const evidence: Array<{ group: Group; documents: EvidenceDocument[] }> = [];
-  for (const [index, group] of groups.entries()) {
-    const first = [...filings, ...await stage(`evidence-${index}`, () => collectGroup(input, group, scope, filingUrls))];
+  const runPool = async <T, R>(items: readonly T[], worker: (item: T, index: number) => Promise<R>): Promise<R[]> => {
+    const results = new Array<R>(items.length);
+    let next = 0;
+    const workers = Array.from({ length: Math.min(EXPLAINER_CONCURRENCY, items.length) }, async () => {
+      while (next < items.length) {
+        const idx = next++;
+        results[idx] = await worker(items[idx]!, idx);
+      }
+    });
+    await Promise.all(workers);
+    return results;
+  };
+
+  const evidence = await runPool(groups, async (group, index) => {
+    const extra = await stage(`evidence-${index}`, () => collectGroup(input, group, scope, filingUrls));
+    const first = [...filings, ...extra];
     const queries = await stage(`plan-${index}`, () => planFollowUps(input, group, first, index));
     const more = queries.length ? await stage(`follow-up-${index}`, () => collectFollowUps(input, group, queries, scope, new Set(first.map(d => d.url)))) : [];
-    evidence.push({ group, documents: [...first, ...more] });
-  }
-  // Source ids are a pure function of the evidence step results, so a replayed Workflow reuses them.
+    return { group, documents: [...filings, ...extra, ...more] };
+  });
+
+  // Cap distinct non-filing web documents so the total source pool stays within MAX_EXPLAINER_SOURCES (40)
+  // while placing static filings before group-specific pages for prompt-cache prefix stability.
+  const perGroupWebBudget = Math.max(1, Math.floor(Math.max(1, MAX_EXPLAINER_SOURCES - filings.length) / groups.length));
   const sources = new Map<string, ExplainerSource>();
   const sourceFor = (doc: EvidenceDocument) => {
     let source = [...sources.values()].find(s => s.url === doc.url);
@@ -92,29 +110,75 @@ export async function runBusinessExplainer(input: {
     }
     return source;
   };
+  for (const doc of filings) sourceFor(doc);
 
-  const businesses: BusinessExplanation[] = [];
-  for (const [index, { group, documents }] of evidence.entries()) {
-    if (!documents.length) continue;
-    const materials = documents.map(doc => ({ sourceId: sourceFor(doc).id, title: doc.title, url: doc.url, snippet: doc.snippet, excerpt: doc.excerpt }));
-    const allowed = new Set(materials.map(m => m.sourceId));
-    const corpus = documents.map(doc => `${doc.title}\n${doc.snippet}\n${doc.excerpt ?? ""}`).join("\n").toLowerCase();
+  const staticMaterials = filings.map(doc => ({ sourceId: sourceFor(doc).id, title: doc.title, url: doc.url, snippet: doc.snippet, excerpt: doc.excerpt }));
+  const groupOutputs = await runPool(evidence, async ({ group, documents }, index) => {
+    if (!documents.length) return [] as BusinessExplanation[];
+    const groupWebDocs = documents
+      .filter(doc => !filingUrls.has(doc.url))
+      .slice(0, Math.max(perGroupWebBudget, MAX_EXPLAINER_SOURCES));
+    const cappedDocs = [...filings, ...groupWebDocs];
+    const groupMaterials = [
+      ...staticMaterials,
+      ...groupWebDocs.map(doc => ({ sourceId: sourceFor(doc).id, title: doc.title, url: doc.url, snippet: doc.snippet, excerpt: doc.excerpt })),
+    ];
+    const allowed = new Set(groupMaterials.map(m => m.sourceId));
+    const corpus = cappedDocs.map(doc => `${doc.title}\n${doc.snippet}\n${doc.excerpt ?? ""}`).join("\n").toLowerCase();
     const targets = [group.root, ...group.children].map(n => ({ nodeId: n.nodeId, name: n.name, englishName: n.hint, parent: n.parentId ? group.root.name : null }));
     const draft = await stage(`write-${index}`, () => input.model(`business-explainer-write-${index}`, `${SYSTEM}\nReturn JSON {businesses:[{nodeId,summary:{text,sourceIds},products:[string],offerings:[{id,name,line,description:{text,sourceIds},charging:{text,sourceIds}|null,membership:{text,sourceIds},sourceIds}],sections:[{kind,title,layout,items:[{label,text,sourceIds}]}]}]}, one entry for each given business.`, {
-      company: input.companyName, ticker: input.ticker, businesses: targets, materials,
+      company: input.companyName, ticker: input.ticker, materials: groupMaterials, businesses: targets,
     }));
-    const written = normalizeDraft(draft, targets, allowed, corpus, materials);
-    if (!written.length) continue;
+    const written = normalizeDraft(draft, targets, allowed, corpus, groupMaterials);
+    if (!written.length) return [] as BusinessExplanation[];
     const review = await stage(`review-${index}`, () => input.model(`business-explainer-review-${index}`, `${REVIEW}\nReturn JSON {issues:[{nodeId,field,productId?,sectionId?,item?,problem}]}. field is summary, products, offerings or sections. An offerings problem must name, in productId, the id of that specific product in the current explanations; a sections problem must name the section in sectionId, with item the 0-based index of the entry within that section, leaving item out when the whole section does not hold. Remove only the item that has the problem, never other content that has evidence. Write problem in English. With no problems, return {issues:[]}.`, {
-      company: input.companyName, explanations: written, materials,
+      company: input.companyName, materials: groupMaterials, explanations: written,
     }));
-    businesses.push(...applyReview(written, review));
-  }
+    return applyReview(written, review);
+  });
+  const businesses: BusinessExplanation[] = groupOutputs.flat();
   if (!businesses.length) throw new Error("Business explainer produced no supported explanation.");
-  const cited = new Set(businesses.flatMap(b => [...b.summary?.sourceIds ?? [], ...b.sections.flatMap(s => s.items.flatMap(i => i.claim.sourceIds)), ...(b.offerings ?? []).flatMap(p => [...p.sourceIds, ...p.description.sourceIds, ...(p.membership?.sourceIds ?? []), ...(p.charging?.sourceIds ?? [])])]));
+  const citedIds = (b: BusinessExplanation) => [
+    ...(b.summary?.sourceIds ?? []),
+    ...b.sections.flatMap(s => s.items.flatMap(i => i.claim.sourceIds)),
+    ...(b.offerings ?? []).flatMap(p => [...p.sourceIds, ...p.description.sourceIds, ...(p.membership?.sourceIds ?? []), ...(p.charging?.sourceIds ?? [])]),
+  ];
+  const citationCounts = new Map<string, number>();
+  for (const b of businesses) for (const id of citedIds(b)) citationCounts.set(id, (citationCounts.get(id) ?? 0) + 1);
+  const keptSources = [...sources.values()]
+    .filter(s => (citationCounts.get(s.id) ?? 0) > 0)
+    .sort((a, b) => (a.kind === "sec" ? 0 : 1) - (b.kind === "sec" ? 0 : 1) || (citationCounts.get(b.id) ?? 0) - (citationCounts.get(a.id) ?? 0))
+    .slice(0, MAX_EXPLAINER_SOURCES);
+  const keptSourceSet = new Set(keptSources.map(s => s.id));
+  const filterClaim = (c: ExplainerClaim | null): ExplainerClaim | null => {
+    if (!c) return null;
+    const ids = c.sourceIds.filter(id => keptSourceSet.has(id));
+    return ids.length ? { ...c, sourceIds: ids } : null;
+  };
+  const filteredBusinesses = keptSources.length === [...citationCounts.keys()].length
+    ? businesses
+    : businesses.map(b => ({
+        ...b,
+        summary: filterClaim(b.summary),
+        offerings: b.offerings?.flatMap(p => {
+          const description = filterClaim(p.description);
+          const membership = p.membership ? filterClaim(p.membership) : undefined;
+          const charging = p.charging ? filterClaim(p.charging) : null;
+          const ids = p.sourceIds.filter(id => keptSourceSet.has(id));
+          if (!description || !ids.length || (p.membership && !membership)) return [];
+          return [{ ...p, description, ...(membership ? { membership } : {}), charging, sourceIds: ids }];
+        }),
+        sections: b.sections.flatMap(s => {
+          const items = s.items.flatMap(i => {
+            const claim = filterClaim(i.claim);
+            return claim ? [{ ...i, claim }] : [];
+          });
+          return items.length ? [{ ...s, items }] : [];
+        }),
+      })).filter(b => b.summary || b.sections.length || b.offerings?.length);
   return {
     schemaVersion: "business-explainer.v1", ticker: input.ticker, companyName: input.companyName, generatedAt: input.now,
-    model: input.modelVersion, fingerprint: input.fingerprint, businesses, sources: [...sources.values()].filter(s => cited.has(s.id)),
+    model: input.modelVersion, fingerprint: input.fingerprint, businesses: filteredBusinesses, sources: keptSources,
   };
 }
 
@@ -231,7 +295,8 @@ function normalizeDraft(draft: Record<string, unknown>, targets: Array<{ nodeId:
   return targets.flatMap(target => {
     const item = items.find(i => i && i.nodeId === target.nodeId);
     if (!item) return [];
-    const summary = claimOf(item.summary, allowed);
+    const rawSummary = claimOf(item.summary, allowed);
+    const summary = rawSummary && !FIGURE.test(rawSummary.text) ? rawSummary : null;
     // A product name is kept only when it literally appears in the fetched material.
     const products = (Array.isArray(item.products) ? item.products : []).filter((p): p is string => typeof p === "string")
       .map(p => p.trim()).filter(p => p.length >= 2 && p.length <= 80 && corpus.includes(p.toLowerCase())).slice(0, 6);
@@ -239,12 +304,13 @@ function normalizeDraft(draft: Record<string, unknown>, targets: Array<{ nodeId:
       if (!raw || typeof raw !== "object") return [];
       const p = raw as Record<string, unknown>;
       const description = claimOf(p.description, allowed);
+      if (!description || FIGURE.test(description.text)) return [];
       let membership = claimOf(p.membership, allowed, MEMBERSHIP_CHARS);
       const name = typeof p.name === "string" && p.name.trim().length <= 80 ? p.name.trim() : "";
       const rawLine = typeof p.line === "string" ? p.line.trim().slice(0, 80) : null;
       const line = rawLine && rawLine.toLowerCase() !== name.toLowerCase() && corpus.includes(rawLine.toLowerCase()) ? rawLine : null;
       const ids = Array.isArray(p.sourceIds) ? p.sourceIds.filter((id): id is string => typeof id === "string" && allowed.has(id)) : [];
-      if (!description || !name || !corpus.includes(name.toLowerCase()) || !ids.length) return [];
+      if (!name || !corpus.includes(name.toLowerCase()) || !ids.length) return [];
       membership ??= ownershipPassage(name, target, materials, ids);
       if (!membership) return [];
       // A whole-company list proves existence, not ownership. Require a short, real passage
@@ -253,7 +319,9 @@ function normalizeDraft(draft: Record<string, unknown>, targets: Array<{ nodeId:
       const quote = compact(membership.text);
       if (!completeProductName(name, membership.text) || ![target.name, target.englishName].some(n => quote.includes(compact(n)))) return [];
       if (!membership.sourceIds.some(id => materials.some(m => m.sourceId === id && compact(`${m.snippet}\n${m.excerpt ?? ""}`).includes(quote)))) return [];
-      return [{ id: `product-${index}`, name, line, description, membership, charging: claimOf(p.charging, allowed, CHARGING_CHARS + 60), sourceIds: [...new Set(ids)].slice(0, 6) }];
+      const rawCharging = claimOf(p.charging, allowed, CHARGING_CHARS + 60);
+      const charging = rawCharging && !FIGURE.test(rawCharging.text) ? rawCharging : null;
+      return [{ id: `product-${index}`, name, line, description, membership, charging, sourceIds: [...new Set(ids)].slice(0, 6) }];
     }).slice(0, 8);
     const sections = harnessSections((Array.isArray(item.sections) ? item.sections : []).flatMap(raw => {
       if (!raw || typeof raw !== "object") return [];

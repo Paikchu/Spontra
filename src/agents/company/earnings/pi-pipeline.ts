@@ -10,10 +10,10 @@ import {
   WORKSPACE_OPERATOR_DIR,
   WORKSPACE_OPERATOR_SOURCES_PATH,
   appendOperatorSources,
+  readOperatorSources,
   createWebHostModule,
   emptyWorkspaceWebState,
   listWorkspaceJsonFiles,
-  readOperatorSources,
   readWorkspaceTextOptional,
   verifyWorkspaceComputations,
   WORKSPACE_OUT,
@@ -24,6 +24,7 @@ import {
   type WorkspaceComputationRecord,
   type WorkspaceFile,
 } from "../../../ai/computer/index.ts";
+import { round } from "../../../ai/computer/utils-source.ts";
 import type { PiAgentSpec } from "../../../ai/pi/runtime.ts";
 import type { PiSessionTrace } from "../../../ai/pi/trace-export.ts";
 import type { TracePromptContext } from "../../../ai/runs/article-trace-contract.ts";
@@ -41,7 +42,6 @@ import { blockText, openComposer, toDocument, type ComposerState } from "../../.
 import {
   isArtifactPublicationConflict,
   publishStatements,
-  readPublishedDocument,
   recordCheck,
   saveVersion,
   saveWorkState,
@@ -84,7 +84,7 @@ const overallSignalSchema = z.object({
 
 const highlightSchema = z.object({
   signal: z.enum(["positive", "negative", "risk", "neutral"]),
-  text: z.string().min(1),
+  text: z.string().trim().min(1).max(160),
   sourceIds: z.array(z.string()).optional(),
 });
 
@@ -112,7 +112,7 @@ const metaJsonSchema = z.object({
   reportCard: z
     .object({
       overallSignal: overallSignalSchema.nullable().default(null),
-      highlights: z.array(highlightSchema).default([]),
+      highlights: z.array(highlightSchema).max(5).default([]),
     })
     .optional(),
   investmentChains: z.array(investmentChainSchema).optional(),
@@ -132,7 +132,7 @@ const metaJsonSchema = z.object({
 const pointSeriesSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),
-  unit: z.enum(["USD", "percent", "per_share", "shares", "ratio", "points"]),
+  unit: z.enum(["USD", "currency", "percent", "per_share", "shares", "ratio", "points"]),
   currency: z.string().nullable().default(null),
   points: z.array(z.object({ end: z.string().min(1), label: z.string().optional(), value: z.number().finite() })).min(1),
 });
@@ -321,9 +321,10 @@ ${options.bound ? "   - Use {{ref}} tokens even inside tables, cards and accordi
      - \`risks\`, \`versus-prior\`, \`what-to-watch\`: \`<h2>\` + tight buy-side prose; wrap any \`<table>\` in \`<div data-slot="table-container" data-pattern="compare">\` and state gaps honestly.
 3. **Charts** (\`/workspace/out/charts/<chartId>.json\`, optional):
 ${options.bound ? `   - Chart format: {"id":"sales","title":"Revenue by period","span":"quarter","mark":"bar","series":[{"id":"rev","label":"Revenue","unit":"USD","points":[{"ref":"f_prior"},{"ref":"f_current"}]}]}. Each point has ONLY ref. Host derives value, date and sourceIds. Use distinct dates in a series, same duration, no custom dates or labels. Prefer two useful charts with clear labels and comparable periods. Units USD, percent, per_share, shares or ratio. Include every chart in a figure.
-` : `   - \`{ id, title, aspect: "wide"|"square"|"tall", span: "quarter"|"fiscal_year", mark: "bar"|"line"|"stacked_bar"|"waterfall"|"diverging_bar", series: [{ id, label, unit: "USD"|"percent"|"per_share"|"shares"|"ratio"|"points", currency, points: [{ end, label?, value }] }], sourceIds }\`.
+` : `   - \`{ id, title, aspect: "wide"|"square"|"tall", span: "quarter"|"fiscal_year", mark: "bar"|"line"|"stacked_bar"|"waterfall"|"diverging_bar", series: [{ id, label, unit: "USD"|"currency"|"percent"|"per_share"|"shares"|"ratio"|"points", currency, points: [{ end, label?, value }] }], sourceIds }\`. Set \`currency\` (e.g., \`"EUR"\`, \`"JPY"\`, \`"USD"\`) matching the filing's currency.
 `}4. **Metadata** (\`/workspace/out/meta.json\`):
    - \`{ status?: "complete"|"partial_data_insufficient", missingFactors?: string[], title, category: "earnings_update"|"guidance"|"m&a"|"executive"|"legal"|"other", reportCard: { overallSignal: { direction: "up"|"down", strength: 1|2|3 }|null, highlights: [{ signal: "positive"|"negative"|"risk"|"neutral", text, sourceIds }] }, investmentChains: [{ id, priorAssumption, newEvidence, revisedAssumption, financialEffect, valuationEffect, quantificationStatus: "quantifiable"|"sensitivity_only"|"not_quantifiable", sourceIds, computationRefs, missingInputs, counterEvidence, verification, window }]${options.releasePeriod ? ", earningsQuestions: [{ question, disclosure, source }]" : ""} }\`${options.mode === "evolve" ? `\n   - Or write \`{ "noRevision": { "reason": "...", "checkedSources": [...] } }\` if new source requires no update.` : ""}
+   - **Feed Card Rubric (\`reportCard\`)**: Provide 2–4 concise, filing-specific \`highlights\` (max 5, \`<= 120\` chars target, hard max 160 chars) in "Conclusion · Verified quantitative anchor" cadence, NO ticker/company/form/date, ordered by thesis materiality; calibrate 7-tier \`overallSignal\` by net operating earnings & cash-conversion inflection rather than PR framing.
    - **Honest bailout when source data is incomplete**: If the filing lacks specific tables, guidance, or comparables needed to compute a figure, do NOT loop or fabricate numbers; set \`"status": "partial_data_insufficient"\`, list concrete gaps in \`"missingFactors"\`, mark affected chains \`"not_quantifiable"\` with \`missingInputs\`, verify cleanly, and submit.
 
 ## 3. Single-Agent Verification, Visual Self-Inspection & Audit Workflow
@@ -398,6 +399,7 @@ const PAREN_CITATION_STUB_RE =
 export function computationProvenanceIssues(
   rec: WorkspaceComputationRecord,
   sourceProvenance: Record<string, DataProvenanceSourceEntry>,
+  verifiedComputations: Record<string, WorkspaceComputationRecord> = {},
 ): string[] {
   const issues: string[] = [];
   const byEndDate = new Map<string, Array<{ ref: string; months: number }>>();
@@ -432,7 +434,7 @@ export function computationProvenanceIssues(
   if (/^[0-9+\-*/().\s]+$/.test(expr) && /[+\-*/]/.test(expr)) {
     try {
       const raw = evaluateArithmetic(expr, {});
-      const evalResult = digits !== null ? Number(raw.toFixed(digits)) : raw;
+      const evalResult = digits !== null ? round(raw, digits) : raw;
       if (Number.isFinite(evalResult) && Math.abs(evalResult - rec.value) > Math.max(0.005, Math.abs(rec.value) * 1e-4)) {
         issues.push(
           `Computation "${rec.id}" codeSnippet "${rec.codeSnippet}" evaluates to ${evalResult}, which disagrees with returned value ${rec.value}; keep codeSnippet and computed value identical.`,
@@ -443,9 +445,9 @@ export function computationProvenanceIssues(
     }
   }
 
-  // Evaluate named arithmetic from the frozen facts. Variables follow the first-use order.
-  if (/[a-z_]/i.test(expr) && rec.inputs.length && !/\b(?:Math|utils)\./.test(expr)) {
-    const values = rec.inputs.map(input => sourceProvenance[input.ref]?.valueBase);
+  // Evaluate named arithmetic from frozen facts or chained computations. Variables follow the first-use order.
+  if (/[a-z_]/i.test(expr) && rec.inputs.length && !/\b(?:Math|utils)\./.test(expr) && !/\b(?:safeDiv|pctChange|bpsDiff|cagr)\s*\(/.test(expr)) {
+    const values = rec.inputs.map(input => sourceProvenance[input.ref]?.valueBase ?? verifiedComputations[input.ref]?.value);
     try {
       const names = arithmeticNames(expr);
       if (names.length > new Set(rec.inputs.map(input => input.ref)).size) {
@@ -454,7 +456,7 @@ export function computationProvenanceIssues(
       if (names.length === values.length && values.every((x): x is number => typeof x === "number" && Number.isFinite(x))) {
         const vars = Object.fromEntries(names.map((name,i) => [name, values[i]!]));
         const raw = evaluateArithmetic(expr, vars);
-        const exact = digits === null ? raw : Number(raw.toFixed(digits));
+        const exact = digits === null ? raw : round(raw, digits);
         if (!Number.isFinite(exact) || Math.abs(exact - rec.value) > Math.max(1e-8, Math.abs(exact) * 1e-9)) {
           issues.push('Computation '+rec.id+' expected '+exact+' from original facts. Use valueBase and list inputs in variable order.');
         }
@@ -554,6 +556,8 @@ export type FilingVerifyContext = {
   priorRefs: readonly MaterialSnapshot["ref"][];
   sourceProvenance: Record<string, DataProvenanceSourceEntry>;
   validSourceSet: ReadonlySet<string>;
+  hostOperatorSources?: Map<string, OperatorSourceRecord>;
+  sourceRefToAccession?: ReadonlyMap<string, string>;
   exhibits?: ReadonlyMap<string, ExhibitEvidence>;
   currentRefs?: ReadonlySet<string>;
   auditorWithdrawals?: ReadonlySet<string>;
@@ -569,6 +573,7 @@ export type VerifiedFilingDeliverables = {
   doc?: ArtifactDocument;
   allClasses?: string[];
   reportText?: string;
+  annotatedReportText?: string;
   metaStatus?: "complete" | "partial_data_insufficient";
   missingFactors?: string[];
 };
@@ -598,7 +603,9 @@ export async function verifyFilingDeliverables(
     };
     validSourceSet.add(ref);
   }
-  const dynamicSources = await readOperatorSources(workspace.fs);
+  const dynamicSources = ctx.hostOperatorSources
+    ? [...ctx.hostOperatorSources.values()]
+    : await readOperatorSources(workspace.fs);
   for (const src of dynamicSources) {
     if (!sourceProvenance[src.ref]) {
       sourceProvenance[src.ref] = {
@@ -786,8 +793,11 @@ export async function verifyFilingDeliverables(
           const match = parsedChart.sourceIds.some(ref => {
             const source = sourceProvenance[ref];
             const calc = reexec.verified[ref];
-            const unit = series.unit === "per_share" ? (series.currency ?? "USD")+"/shares"
-              : series.unit === "points" ? "number" : series.unit;
+            const resolvedCurrency = series.currency?.trim() || "USD";
+            const unit = series.unit === "per_share" ? `${resolvedCurrency}/shares`
+              : series.unit === "points" ? "number"
+              : series.unit === "currency" || (series.unit === "USD" && resolvedCurrency !== "USD") ? resolvedCurrency
+              : series.unit;
             if (calc) {
               try {
                 return arithmeticUnit(calc.unit).baseUnit === arithmeticUnit(unit).baseUnit &&
@@ -888,7 +898,7 @@ export async function verifyFilingDeliverables(
     if (bound) {
       dataProvenance[rec.id] = buildComputedProvenanceEntry(rec, sourceProvenance);
       for (const input of rec.inputs) if (sourceProvenance[input.ref]) dataProvenance[input.ref] = sourceProvenance[input.ref]!;
-    } else checkErrors.push(...computationProvenanceIssues(rec, sourceProvenance));
+    } else checkErrors.push(...computationProvenanceIssues(rec, sourceProvenance, reexec.verified));
   }
   let totalAnchorLinks = 0;
   let combinedBlockText = "";
@@ -1037,6 +1047,13 @@ export async function verifyFilingDeliverables(
       return `## ${b.title}\n${body.startsWith(b.title) ? body.slice(b.title.length).trim() : body}`;
     })
     .join("\n\n");
+  const annotateHtml = (html: string) =>
+    html
+      .replace(/<(a|blockquote)\b[^>]*\bdata-source=["']([^"']+)["'][^>]*>([\s\S]*?)<\/\1>/gi, (_m, _t, ref, inner) => `${blockText(inner)} [source: ${ref}]`)
+      .replace(/<data\b[^>]*\bdata-ref=["']([^"']+)["'][^>]*>([\s\S]*?)<\/data>/gi, (_m, ref, inner) => `${blockText(inner)} [ref: ${ref}]`);
+  const annotatedReportText = composer.blocks
+    .map((b) => `## ${b.title}\n${blockText(annotateHtml(b.html)).trim()}`)
+    .join("\n\n");
 
   return {
     ok: true,
@@ -1050,6 +1067,7 @@ export async function verifyFilingDeliverables(
       doc,
       allClasses: [...allClasses],
       reportText,
+      annotatedReportText,
       metaStatus: metaParsed.status,
       missingFactors: metaParsed.missingFactors,
     },
@@ -1194,40 +1212,46 @@ export function buildFilingWorkspaceFiles(deps: {
   priorSnapshots?: readonly MaterialSnapshot[];
   externalSources?: ReadonlyArray<TopicSourceInput>;
   baseDocument?: ArtifactDocument | null;
+  skipFiles?: boolean;
 }): {
   files: WorkspaceFile[];
   sourceProvenance: Record<string, DataProvenanceSourceEntry>;
   validSourceRefs: string[];
   contractMarkdown: string;
   currentRefs: Set<string>;
+  hostOperatorSources: Map<string, OperatorSourceRecord>;
+  sourceRefToAccession: Map<string, string>;
   auditorWithdrawals: Set<string>;
   slicePaths: Map<string, string>;
 } {
-  const { spec, profile, snapshot } = deps;
+  const { spec, profile, snapshot, skipFiles = false } = deps;
   const isEvolution = spec.mode === "evolve" && Boolean(deps.baseDocument);
   const primaryExport = exportMaterialWorkspaceFiles(snapshot);
   const slicePaths = new Map(primaryExport.slicePaths);
   const sourceProvenance: Record<string, DataProvenanceSourceEntry> = { ...primaryExport.sourceProvenance };
   const validSourceSet = new Set<string>(primaryExport.validSourceRefs);
   const currentRefs = new Set(primaryExport.validSourceRefs);
-  const files: WorkspaceFile[] = [...primaryExport.files];
+  const sourceRefToAccession = new Map<string, string>();
+  for (const ref of primaryExport.validSourceRefs) sourceRefToAccession.set(ref, snapshot.ref.accession);
+  const files: WorkspaceFile[] = skipFiles ? [] : [...primaryExport.files];
 
   const priors = deps.priorSnapshots ?? [];
   for (const prior of priors) {
     const safeAcc = prior.ref.accession.replace(/[^A-Za-z0-9._-]/g, "_");
     const priorExport = exportMaterialWorkspaceFiles(prior, { prefix: `/workspace/in/prior/${safeAcc}` });
     for (const [ref, path] of priorExport.slicePaths) if (!slicePaths.has(ref)) slicePaths.set(ref, path);
-    files.push(...priorExport.files);
+    if (!skipFiles) files.push(...priorExport.files);
     for (const [ref, entry] of Object.entries(priorExport.sourceProvenance)) {
       if (!sourceProvenance[ref]) sourceProvenance[ref] = entry;
       validSourceSet.add(ref);
+      if (!sourceRefToAccession.has(ref)) sourceRefToAccession.set(ref, prior.ref.accession);
     }
   }
 
   for (const ext of deps.externalSources ?? []) {
     if (typeof ext.text !== "string") continue;
     const safeId = ext.sourceId.replace(/[^A-Za-z0-9._-]/g, "_");
-    files.push({ path: `/workspace/in/sources/${safeId}.md`, content: ext.text, readOnly: true });
+    if (!skipFiles) files.push({ path: `/workspace/in/sources/${safeId}.md`, content: ext.text, readOnly: true });
     if (!sourceProvenance[ext.sourceId]) {
       sourceProvenance[ext.sourceId] = {
         origin: "source",
@@ -1242,27 +1266,82 @@ export function buildFilingWorkspaceFiles(deps: {
   }
 
   if (spec.expectations) {
-    files.push({ path: "/workspace/in/expectations.json", content: JSON.stringify(spec.expectations, null, 2), readOnly: true });
+    if (!skipFiles) files.push({ path: "/workspace/in/expectations.json", content: JSON.stringify(spec.expectations, null, 2), readOnly: true });
+    if (spec.expectations.watch?.ref && !sourceProvenance[spec.expectations.watch.ref]) {
+      const w = spec.expectations.watch;
+      sourceProvenance[w.ref] = {
+        origin: "source",
+        ref: w.ref,
+        label: `Prior report watch checklist (v${w.version})`,
+        filingLabel: `Prior Watch v${w.version}`,
+        url: snapshot.filing.indexUrl,
+        locator: "#what-to-watch",
+      };
+      validSourceSet.add(w.ref);
+    }
+    if (spec.expectations.model?.ref && !sourceProvenance[spec.expectations.model.ref]) {
+      const m = spec.expectations.model;
+      sourceProvenance[m.ref] = {
+        origin: "source",
+        ref: m.ref,
+        label: `${m.source} (${m.anchorPeriod})`,
+        filingLabel: "Prior Valuation Model",
+        url: snapshot.filing.indexUrl,
+        locator: m.version,
+      };
+      validSourceSet.add(m.ref);
+    }
+    for (const g of spec.expectations.guidance ?? []) {
+      if (!sourceProvenance[g.anchor]) {
+        sourceProvenance[g.anchor] = {
+          origin: "source",
+          ref: g.anchor,
+          label: `Prior guidance (${g.material.accession})`,
+          filingLabel: `Guidance ${g.material.accession}`,
+          url: g.url || snapshot.filing.indexUrl,
+          locator: g.anchor,
+        };
+        validSourceSet.add(g.anchor);
+      }
+    }
   }
   if (spec.publicResearch) {
-    files.push({ path: "/workspace/in/public-research.json", content: JSON.stringify(spec.publicResearch, null, 2), readOnly: true });
+    if (!skipFiles) files.push({ path: "/workspace/in/public-research.json", content: JSON.stringify(spec.publicResearch, null, 2), readOnly: true });
+    for (const entry of spec.publicResearch.reports ?? []) {
+      for (const s of entry.report.sources ?? []) {
+        if (!sourceProvenance[s.id]) {
+          sourceProvenance[s.id] = {
+            origin: "source",
+            ref: s.id,
+            label: s.title,
+            filingLabel: entry.report.title,
+            url: s.uri,
+            locator: s.locator,
+          };
+          validSourceSet.add(s.id);
+        }
+      }
+    }
   }
-  if (deps.baseDocument) {
+  if (deps.baseDocument && !skipFiles) {
     files.push({ path: "/workspace/in/prior-report/document.json", content: JSON.stringify(deps.baseDocument, null, 2), readOnly: true });
   }
+  const hostOperatorSources = new Map<string, OperatorSourceRecord>();
   const operatorSupplements = spec.operatorContext?.supplements ?? [];
   if (operatorSupplements.length) {
     const manifest: OperatorSourceRecord[] = [];
     for (const sup of operatorSupplements) {
-      files.push({ path: sup.path, content: sup.content, readOnly: true });
-      manifest.push({
+      if (!skipFiles) files.push({ path: sup.path, content: sup.content, readOnly: true });
+      const record: OperatorSourceRecord = {
         ref: sup.ref,
         kind: "operator",
         title: sup.title,
         url: sup.url ?? null,
         path: sup.path,
         addedAt: sup.addedAt,
-      });
+      };
+      manifest.push(record);
+      hostOperatorSources.set(record.ref, record);
       if (!sourceProvenance[sup.ref]) {
         sourceProvenance[sup.ref] = {
           origin: "source",
@@ -1275,7 +1354,9 @@ export function buildFilingWorkspaceFiles(deps: {
       }
       validSourceSet.add(sup.ref);
     }
-    files.push({ path: WORKSPACE_OPERATOR_SOURCES_PATH, content: `${JSON.stringify(manifest, null, 2)}\n`, readOnly: true });
+    if (!skipFiles) {
+      files.push({ path: WORKSPACE_OPERATOR_SOURCES_PATH, content: `${JSON.stringify(manifest, null, 2)}\n`, readOnly: true });
+    }
   }
 
   const requiredBlocks = profile.id === "periodic" ? PERIODIC_BLOCKS : ["summary"];
@@ -1334,18 +1415,34 @@ export function buildFilingWorkspaceFiles(deps: {
     releasePeriod: spec.copyFlow?.releasePeriod,
   }) + (spec.analysisReview ? researchContract : "");
 
-  files.push({ path: "/workspace/CONTRACT.md", content: contractMarkdown, readOnly: true });
-  return { files, sourceProvenance, validSourceRefs: [...validSourceSet], contractMarkdown, currentRefs, auditorWithdrawals, slicePaths };
+  if (!skipFiles) files.push({ path: "/workspace/CONTRACT.md", content: contractMarkdown, readOnly: true });
+  return {
+    files,
+    sourceProvenance,
+    validSourceRefs: [...validSourceSet],
+    contractMarkdown,
+    currentRefs,
+    hostOperatorSources,
+    sourceRefToAccession,
+    auditorWithdrawals,
+    slicePaths,
+  };
 }
 
 /**
  * Pure single-agent PiHarness loader for SEC filing analysis (`filingPiLoader`).
  */
-export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv, createReviewer = createReviewAgent): Promise<PiAgentSpec<boolean>> {
+export async function filingPiLoader(
+  spec: FilingSpec,
+  env: AnalysisEnv,
+  options?: { skipWorkspaceFiles?: boolean } | typeof createReviewAgent,
+): Promise<PiAgentSpec<boolean>> {
+  const createReviewer = typeof options === "function" ? options : createReviewAgent;
+  const loaderOptions = typeof options === "function" ? undefined : options;
   const [
     { effectiveProviderFor, modelFor, reasoningFor },
     { readMaterialSnapshot },
-    { readArtifactHead, readArtifactVersion, readWorkState, artifactId },
+    { readArtifactHead, readArtifactVersion, artifactId },
     { profileById },
     { isPilotMaterial },
   ] = await Promise.all([
@@ -1422,6 +1519,7 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv, createR
     priorSnapshots,
     externalSources,
     baseDocument,
+    skipFiles: loaderOptions?.skipWorkspaceFiles,
   });
 
   const exhibits = new Map<string, ExhibitEvidence>();
@@ -1436,6 +1534,22 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv, createR
     licenseRules: enabled ? licensingConditions(snapshot) : [],
     sourceProvenance: built.sourceProvenance,
     validSourceSet: new Set(built.validSourceRefs),
+    hostOperatorSources: built.hostOperatorSources,
+    sourceRefToAccession: built.sourceRefToAccession,
+  };
+  const syncWebSources = () => {
+    for (const p of Object.values(webState.fetched)) {
+      if (!built.hostOperatorSources.has(p.id)) {
+        built.hostOperatorSources.set(p.id, {
+          ref: p.id,
+          kind: "web",
+          title: p.title || p.url,
+          url: p.url,
+          path: `${WORKSPACE_OPERATOR_DIR}/web_${p.id}.md`,
+          addedAt: new Date().toISOString(),
+        });
+      }
+    }
   };
 
   const webState = emptyWorkspaceWebState();
@@ -1511,7 +1625,6 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv, createR
     }
     return reviewer.review(filingReviewDraft(assembled,spec,baseDocument,materials),reply);
   };
-  void readWorkState;
 
   return {
     kind: "filing",
@@ -1526,6 +1639,8 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv, createR
     systemPrompt: filingSystem(usesBoundFigures(spec))+(reviewer ? "\nYou own the analysis. Independently explore multiple periods and opposing evidence. Leave testable predictions. An independent reviewer must accept the final draft. Follow the research contract. Aim to finish your first draft before using two thirds of your budget." : ""),
     hostState: { web: webState, evidence: exhibits, preview:receipt, review:reviewer?.state },
     workspaceFiles: built.files,
+    resumePrompt:
+      "Continue from the current workspace state, run codemode:spontra.verify() and codemode:spontra.preview() if needed, inspect screenshots, and finish once clean.",
     ledger: { kind: "filing", ticker: spec.ticker, runId: spec.sessionId },
     ...(shadowReserve ? { strictBudget: true as const, reserve: shadowReserve } : {}),
     hostModules: (workspace) => {
@@ -1541,14 +1656,18 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv, createR
               text: string;
             };
             const fullText = webState.fetched[page.id]?.text ?? page.text;
+            const opRecord: OperatorSourceRecord = {
+              ref: page.id,
+              kind: "web",
+              title: page.title || page.url,
+              url: page.url,
+              path: `${WORKSPACE_OPERATOR_DIR}/web_${page.id}.md`,
+              addedAt: new Date().toISOString(),
+            };
+            built.hostOperatorSources.set(opRecord.ref, opRecord);
             await appendOperatorSources(workspace.fs, [
               {
-                ref: page.id,
-                kind: "web",
-                title: page.title || page.url,
-                url: page.url,
-                path: `${WORKSPACE_OPERATOR_DIR}/web_${page.id}.md`,
-                addedAt: new Date().toISOString(),
+                ...opRecord,
                 content: `# ${page.title || page.url}\nSource URL: ${page.url}\nRef ID: ${page.id}\n\n${fullText}\n`,
               },
             ]);
@@ -1558,6 +1677,7 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv, createR
         spontra: {
           challenge:async args=> reviewer ? reviewer.challenge(args[0]) : {ok:false,error:"Independent review is disabled."},
           review:async ()=>{
+            syncWebSources();
             if(!reviewer)return {ok:false,error:"Independent review is disabled."};
             const checked=await verifyFilingDeliverables(workspace,verifyCtx);
             if(!checked.ok||!checked.assembled)return {ok:false,errors:checked.errors};
@@ -1578,14 +1698,19 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv, createR
           original: async args => readFilingOriginal(env, materials, originalRequest.parse(args[0])),
           attachment: async args => readExhibit(exhibitEnv, materials, exhibits, args[0]),
           verify: async () => {
+            syncWebSources();
             const res = await verifyFilingDeliverables(workspace, verifyCtx);
             return { ok: res.ok, errors: res.errors, warnings: res.warnings };
           },
-          preview: async () => previewFilingDeliverables(workspace, env, verifyCtx, { receipt, bases:publicationBases }),
+          preview: async () => {
+            syncWebSources();
+            return previewFilingDeliverables(workspace, env, verifyCtx, { receipt, bases: publicationBases });
+          },
         },
       };
     },
     validateBeforeFinish: async (workspace) => {
+      syncWebSources();
       const res = await verifyFilingDeliverables(workspace, verifyCtx);
       if (res.ok && res.assembled) return requestReview(workspace,res.assembled);
       const bulletList = res.errors.slice(0, 10).map((e) => `- ${e}`).join("\n");
@@ -1595,8 +1720,12 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv, createR
       };
     },
     finalize: async (run) => {
-      const { workspace, sessionTrace } = run;
-      let verified = await verifyFilingAtFinish(workspace,verifyCtx,publicationBases,receipt,run);
+      syncWebSources();
+      const { workspace, status, reason, sessionTrace } = run;
+      const hardFailure = status !== "done" || ["model_error", "aborted"].includes(reason ?? "");
+      let verified: VerifyDeliverablesResult = hardFailure
+        ? { ok: false, errors: [`Session did not finish (${reason ?? status})`], warnings: [], assembled: undefined }
+        : await verifyFilingAtFinish(workspace, verifyCtx, publicationBases, receipt, run);
       if(reviewer && verified.ok && (!verified.assembled || !(await reviewer.approved(filingReviewDraft(verified.assembled,spec,baseDocument,materials))))) {
         verified={ok:false,errors:["Independent review did not approve this exact version. "+(reviewer.state.error ?? "Resolve the outstanding issues before publishing.")],warnings:[]};
       }
@@ -1608,10 +1737,10 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv, createR
         for (const head of publicationBases) {
           const current = await readArtifactHead(env.DB!,head.id);
           if (current.version !== head.version) {
-            const reason = "The report has changed. Restart from its current published version.";
-            await finalizeFailure({env, spec, profile, reason});
+            const conflictReason = "The report has changed. Restart from its current published version.";
+            await finalizeFailure({env, spec, profile, reason: conflictReason});
             await archiveTrace(env, spec, sessionTrace, "failed", null, 0, reviewer?.receipt());
-            return {ok:false,output:false,state:{errors:[reason]}};
+            return {ok:false,output:false,state:{errors:[conflictReason]}};
           }
         }
       }
@@ -1658,6 +1787,8 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv, createR
           doc: assembled.doc,
           css,
           reportText: assembled.reportText ?? "",
+          annotatedReportText: assembled.annotatedReportText ?? assembled.reportText ?? "",
+          sourceRefToAccession: built.sourceRefToAccession,
           webRecord,
           metaStatus: assembled.metaStatus,
           missingFactors: assembled.missingFactors,
@@ -1761,6 +1892,8 @@ async function publishFilingDoc(opts: {
   doc: ArtifactDocument;
   css: string;
   reportText: string;
+  annotatedReportText?: string;
+  sourceRefToAccession?: ReadonlyMap<string, string>;
   webRecord: Record<string, string>;
   metaStatus?: "complete" | "partial_data_insufficient";
   missingFactors?: string[];
@@ -1830,8 +1963,6 @@ async function publishFilingDoc(opts: {
   const db = env.DB!;
   const accession = spec.filing.accessionNumber;
   const now = new Date().toISOString();
-  const prior = await readPublishedDocument(env, "filing-report", spec.ticker, subject).catch(() => null);
-  void prior;
 
   await saveFilingImpact(env, { spec, version: saved.version, hash: saved.hash, work });
   const headline = doc.blocks.find((b) => b.id === "summary")?.title || doc.title;
@@ -1855,7 +1986,14 @@ async function publishFilingDoc(opts: {
 
   const memory =
     spec.profile === "periodic"
-      ? await filingMemoryStatements(env, { filing: spec.filing, summary, sessionId: spec.sessionId, readSectionIds: Object.keys(composer.sources), material: snapshot })
+      ? await filingMemoryStatements(env, {
+          filing: spec.filing,
+          summary,
+          sessionId: spec.sessionId,
+          readSectionIds: Object.keys(composer.sources),
+          material: snapshot,
+          annotatedMarkdown: opts.annotatedReportText,
+        })
       : [];
   const dependencies = await companyResearchDependencyStatements(env, {
     ticker: spec.ticker,
@@ -1863,6 +2001,11 @@ async function publishFilingDoc(opts: {
     dependencies: [],
     mappingVersions: spec.publicResearch?.mappingVersions ?? [],
   });
+  const citedCompanionAccessions = new Set<string>();
+  for (const ref of Object.keys(composer.sources)) {
+    const ownerAcc = opts.sourceRefToAccession?.get(ref);
+    if (ownerAcc) citedCompanionAccessions.add(ownerAcc);
+  }
   const bundleStmts = spec.quarterBundle
     ? topicRecordStatements(
         db,
@@ -1879,7 +2022,9 @@ async function publishFilingDoc(opts: {
           reportText,
           sources: spec.quarterBundle.meta.sources.map(s => {
             const id = s.sourceId ?? s.accessionNumber ?? "";
-            if (s.accessionNumber !== accession && !Object.hasOwn(composer.sources,id)) return s;
+            const citedDirect = Object.hasOwn(composer.sources, id);
+            const citedViaRef = Boolean(s.accessionNumber && citedCompanionAccessions.has(s.accessionNumber));
+            if (s.accessionNumber !== accession && !citedDirect && !citedViaRef) return s;
             return {...s, checkedAt: now, incorporatedInVersion: s.incorporatedInVersion ?? saved.version};
           }),
         },

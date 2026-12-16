@@ -358,7 +358,7 @@ export async function routeIncomingSource(
     modelFor(env, "topic-router"),
     30_000,
     {
-      maxTokens: 600,
+      maxTokens: 2048,
       providerId: effectiveProviderFor(env, "topic-router"),
       reasoning: reasoningFor(env, "topic-router"),
       ticker,

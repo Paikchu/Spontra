@@ -2,9 +2,10 @@ import { dataTickers } from "../foundation/financials/runtime/policy.ts";
 import { companyPolicyEnvironment, featureTickersFor } from "../foundation/financials/data/company-policy.ts";
 import type { AnalysisEnv } from "../operations.ts";
 import type { EventMessage, TaskMessage } from "./messages.ts";
-import { SUBSCRIPTIONS, TASKS, type TaskName, type TaskScope } from "./registry.ts";
+import { SUBSCRIPTIONS, TASKS, type EventType, type TaskName, type TaskScope } from "./registry.ts";
 import { revisionStatements } from "./revisions.ts";
-import { messageStatements } from "../api/admin/messages.ts";
+import { noteAdminMessageStatements } from "../foundation/admin-messages.ts";
+import type { Feature } from "../foundation/policy/features-contract.ts";
 import { manualTranslationRequest, hasManualTranslationReceipt } from "./translation/scheduling.ts";
 import { manualFilingFromEvent } from "./manual-filing.ts";
 import { beforePause, scheduledAnalysisPauses } from "./scheduled-analysis.ts";
@@ -127,7 +128,18 @@ export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now 
   // The map's revisions move with the events that publish into it, so a reader learns of newer data without polling a table.
   statements.push(...revisionStatements(db, events));
   // A feature's publication is a success in the admin's inbox.
-  statements.push(...messageStatements(db, events, at));
+  const publishedFeature: Partial<Record<EventType, Feature>> = {
+    "report.published": "filings",
+    "explainer.published": "tree",
+    "tree.published": "tree",
+    "valuation.published": "valuation",
+  };
+  for (const event of events) {
+    const feature = publishedFeature[event.type];
+    if (!feature || event.ticker === "*") continue;
+    const detail = [event.type, event.detail?.form, event.detail?.accession].filter(Boolean).join(" · ");
+    statements.push(...noteAdminMessageStatements(db, event.ticker, feature, "succeeded", detail, at));
+  }
   for (let i = 0; i < statements.length; i += 50) await db.batch(statements.slice(i, i + 50));
   if ((messages.length || manualFilings.size) && !env.PIPELINE_TASKS) throw new Error("PIPELINE_TASKS binding is not configured");
   for (let i = 0; i < messages.length; i += 100) {

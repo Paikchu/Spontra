@@ -49,7 +49,7 @@ export const openrouterAdapter: LlmProviderAdapter = {
       ...(options?.headers ? { headers: options.headers } : {}),
       reasoning: config.supportedEfforts.length > 0,
       input: catalog?.input ?? (catalogSupportsVision(modelId, "openrouter") ? ["text", "image"] : ["text"]),
-      contextWindow: CONTEXT_WINDOW,
+      contextWindow: catalog?.contextWindow && catalog.contextWindow > 0 ? catalog.contextWindow : CONTEXT_WINDOW,
       maxTokens: SEC_MODEL_OUTPUT_TOKENS,
       thinkingLevelMap,
       compat: {
