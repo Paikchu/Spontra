@@ -28,7 +28,7 @@ import { aiUsageFromMetrics, recordAiUsage } from "../runs/usage.ts";
 import { listEndpoints } from "./endpoints.ts";
 import { installPiModels, PI_PROVIDER, piModels, piThinkingLevel } from "./model.ts";
 import { listStoredProviders } from "../providers/index.ts";
-import { installProviderRequestGate, reserveRequest, initializeRequestMeter } from "./request-budget.ts";
+import { DEFAULT_REQUEST_TOKEN_LIMIT, filingBudgetNotice, installProviderRequestGate, reserveRequest, initializeRequestMeter } from "./request-budget.ts";
 import {
   computeWorkspaceOutDigest,
   DEFAULT_GUARDRAIL_CONFIG,
@@ -73,7 +73,11 @@ export type PiAgentSpec<TResult = unknown> = {
   workspaceFiles: WorkspaceFile[];
   enableExec?: boolean;
   /** Private host data, persisted outside the model-writable filesystem. */
-  hostState?: { web: import("../computer/contract.ts").WorkspaceWebState; evidence?: Map<string, unknown> };
+  hostState?: {
+    web: import("../computer/contract.ts").WorkspaceWebState;
+    evidence?: Map<string, unknown>;
+    preview?: { digest: string | null; mobileShots: string[] };
+  };
   /** Optional host module handlers scoped to the workspace for this run. */
   hostModules?(workspace: ReturnType<typeof createTaskWorkspace>): HostModuleDispatch;
   ledger: { kind: string; ticker?: string; runId?: string; userHash?: string; conversationId?: string };
@@ -89,6 +93,9 @@ export type PiAgentSpec<TResult = unknown> = {
     answerText: string;
     sessionTrace: PiSessionTrace;
     capped: boolean;
+    /** Only a refusal by this attempt's cumulative token meter, never a stop or an account failure. */
+    tokenLimitReached?: boolean;
+    isStopped?: () => boolean;
   }): Promise<{ output: TResult; state: unknown; ok: boolean }>;
 };
 
@@ -356,7 +363,7 @@ export class PiRuntime {
             const row = this.rowByConversation(String(api.conversationId));
             if (!row) return undefined;
             const gs = this.loadGuardrailState(row);
-            if (call.name === "exec") this.persistHostState(row.operation_id);
+            if (call.name === "exec") this.persistHostState(row.operation_id,this.activeOpIdOf(row));
             const verdict = evaluateAfterTool(gs, call, result);
             this.saveGuardrailState(row.operation_id, gs);
             if (verdict.tripCircuit) {
@@ -412,6 +419,10 @@ export class PiRuntime {
             const remaining = row.max_turns - monotonicTurn;
             if (remaining === 8 || remaining === 4) {
               progress.steerMessage = "Only "+remaining+" turns remain. Stop exploration, verify and finish now. State unresolved gaps explicitly.";
+            }
+            if (row.kind === "filing" && !row.strict_budget) {
+              const notice = filingBudgetNotice(this.db(),row.operation_id,loaded?.maxTokens ?? DEFAULT_REQUEST_TOKEN_LIMIT);
+              if (notice) progress.steerMessage = [progress.steerMessage,notice].filter(Boolean).join("\n");
             }
             if (progress.steerMessage) {
               return {
@@ -539,14 +550,21 @@ export class PiRuntime {
         };
         if (row.capped || this.options.isStopped?.() || Date.now() - row.started_at > row.wall_ms) return cap();
         if (row.strict_budget && !(await spec.reserve?.(Date.now()))) return cap();
-        const settle = reserveRequest(this.db(),op,this.activeOpIdOf(row),estimate,spec.maxTokens ?? 16_000_000);
-        if (!settle) return cap();
+        const limit = spec.maxTokens ?? DEFAULT_REQUEST_TOKEN_LIMIT;
+        const attempt = this.activeOpIdOf(row);
+        const settle = reserveRequest(this.db(),op,attempt,estimate,limit);
+        if (!settle) {
+          if (row.kind === "filing" && !row.strict_budget && Number.isSafeInteger(estimate) && estimate > 0 && Number.isSafeInteger(limit) && limit > 0) {
+            this.db().exec("INSERT OR IGNORE INTO pi_host_state VALUES (?, 'token-limit', ?, 'true')",op,attempt);
+          }
+          return cap();
+        }
         return settle;
       };
     });
   }
 
-  private restoreHostState(op: string, spec: PiAgentSpec) {
+  private restoreHostState(op: string, spec: PiAgentSpec, attempt?: string) {
     const state = spec.hostState;
     if (!state) return;
     for (const row of this.db().exec<{section:string; item:string; payload:string}>(
@@ -555,10 +573,14 @@ export class PiRuntime {
       if (row.section === "usage") Object.assign(state.web, value);
       if (row.section === "page") state.web.fetched[row.item] = value;
       if (row.section === "evidence") state.evidence?.set(row.item, value);
+      if (row.section === "preview" && attempt === row.item && state.preview) {
+        state.preview.digest = value.digest;
+        state.preview.mobileShots = value.mobileShots;
+      }
     }
   }
 
-  private persistHostState(op: string) {
+  private persistHostState(op: string, attempt: string) {
     const state = this.loadedByOp.get(op)?.hostState;
     if (!state) return;
     const save = (section: string, key: string, data: unknown) => this.db().exec(
@@ -568,6 +590,7 @@ export class PiRuntime {
     save("usage", "", {used, hits});
     for (const [id,page] of Object.entries(fetched)) save("page", id, page);
     for (const [id,item] of state.evidence ?? []) save("evidence", id, item);
+    if (state.preview) save("preview",attempt,state.preview);
   }
 
   private async ensureLoaded(row: RunRow): Promise<PiAgentSpec<unknown> | null> {
@@ -581,7 +604,7 @@ export class PiRuntime {
     const loader = this.loaders[row.kind];
     if (!loader) return null;
     const loaded = await loader(JSON.parse(row.spec));
-    this.restoreHostState(row.operation_id, loaded);
+    this.restoreHostState(row.operation_id, loaded, this.activeOpIdOf(row));
     this.loadedByOp.set(row.operation_id, loaded);
     this.opByConversation.set(row.conversation_id, row.operation_id);
     if (loaded.hostModules) {
@@ -923,7 +946,7 @@ export class PiRuntime {
             systemPrompt: loaded.systemPrompt,
             maxTurns: loaded.maxTurns,
             wallMs: loaded.wallMs,
-            maxTokens: loaded.maxTokens ?? 16_000_000,
+            maxTokens: loaded.maxTokens ?? DEFAULT_REQUEST_TOKEN_LIMIT,
             strictBudget: loaded.strictBudget,
             tools: toolsSpec,
           })
@@ -944,6 +967,10 @@ export class PiRuntime {
       };
 
       let finalized: { output: unknown; state: unknown; ok: boolean };
+      const tokenLimitReached = latest.kind === "filing" && !!latest.capped && !latest.strict_budget
+        && reason === "model_error" && !this.options.isStopped?.() && Date.now() - latest.started_at <= latest.wall_ms
+        && this.db().exec("SELECT 1 FROM pi_host_state WHERE operation_id=? AND section='token-limit' AND item=?",
+          latest.operation_id,this.activeOpIdOf(latest)).toArray().length === 1;
       if (loaded) {
         try {
           finalized = await loaded.finalize({
@@ -953,6 +980,8 @@ export class PiRuntime {
             answerText,
             sessionTrace,
             capped: Boolean(latest.capped),
+            tokenLimitReached,
+            isStopped: this.options.isStopped,
           });
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
@@ -963,7 +992,7 @@ export class PiRuntime {
         finalized = { output: null, state: null, ok: status === "done" };
       }
 
-      const outcomeReason: PiRuntimeOutcome["reason"] = latest.capped
+      const outcomeReason: PiRuntimeOutcome["reason"] = tokenLimitReached && finalized.ok ? "finished" : latest.capped
         ? "budget"
         : reason === "turn_limit"
           ? "budget"

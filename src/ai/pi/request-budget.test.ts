@@ -26,3 +26,23 @@ test("a retry and a continuation share the first attempt's token allowance", () 
   assert.ok(reserveRequest(sql,"other","first",100,100));
   db.close();
 });
+
+test("filing prompts see the request limit before the turn limit, including cached input, without spending a reservation",async () => {
+  const {filingBudgetNotice} = await import("./request-budget.ts");
+  const db = new DatabaseSync(":memory:");
+  const sql = {exec(query:string, ...params:(string|number|null)[]) {
+    const rows = db.prepare(query).all(...params);
+    return {toArray:()=>rows};
+  }} as unknown as SqlStorage;
+  initializeRequestMeter(sql);
+  assert.equal(filingBudgetNotice(sql,"run",1000),undefined);
+  const first = reserveRequest(sql,"run","a",100,1000)!;
+  first({stopReason:"toolUse",usage:{input:10,cacheRead:80,cacheWrite:0,output:10} as AssistantMessage["usage"]});
+  assert.match(filingBudgetNotice(sql,"run",1000)!,/9 model requests/);
+  assert.ok(reserveRequest(sql,"run","b",650,1000));
+  assert.match(filingBudgetNotice(sql,"run",1000)!,/nearly exhausted/);
+  assert.equal(filingBudgetNotice(sql,"unrelated",1000),undefined);
+  assert.ok(reserveRequest(sql,"run","b",250,1000));
+  assert.equal(reserveRequest(sql,"run","b",1,1000),null);
+  db.close();
+});

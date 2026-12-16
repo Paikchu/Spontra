@@ -162,6 +162,8 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
             AND sf.report_date=json_extract(v.payload_json,'$.quarters[0].periodEnd')
             AND json_extract(v.payload_json,'$.quarters[0].sources[0].title') LIKE 'Earnings release%'
           ORDER BY sf.filing_date DESC LIMIT 1) unverifiedForm,
+        fa.form AS failedDisclosure, fa.filed_at AS failedDisclosureDate,
+        CASE WHEN fa.reason LIKE 'Token budget exhausted%' THEN 1 ELSE 0 END AS filingBudgetExhausted,
         json_extract(vv.payload_json,'$.financialPeriodEnd') valuationPeriod, vv.report_status valuationStatus,
         (SELECT group_concat(DISTINCT json_extract(g.value,'$.field')) FROM json_each(vv.payload_json,'$.gaps') g
           WHERE json_extract(g.value,'$.code')='missing_inputs' AND json_extract(g.value,'$.field') IN
@@ -173,6 +175,9 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
       LEFT JOIN financial_collection_jobs j ON j.job_id=(SELECT job_id FROM financial_collection_jobs WHERE ticker=c.ticker ORDER BY generation DESC LIMIT 1)
       LEFT JOIN financial_complete_current p ON p.cik=c.cik
       LEFT JOIN financial_complete_versions v ON v.version_id=p.version_id
+      LEFT JOIN filing_analyses fa ON fa.ticker=c.ticker
+        AND fa.accession_number=json_extract(v.payload_json,'$.quarters[0].sources[0].id')
+        AND fa.status='failed' AND COALESCE(fa.reason,'') NOT LIKE 'Cancelled by user%'
       LEFT JOIN sec_cache h ON h.cache_key='sec:revenue-history-cursor:v1:'||c.cik
       LEFT JOIN sec_cache d ON d.cache_key='sec:financial-discovery-failure:v1:'||c.ticker
       LEFT JOIN valuation_current vc ON vc.ticker=c.ticker

@@ -1030,10 +1030,60 @@ export async function verifyFilingDeliverables(
  * Compiles verified deliverables into inline HTML+CSS, runs Cloudflare Browser Rendering geometry probe,
  * and saves viewport screenshots to `/workspace/review/screenshots/` for the Author agent to `read`.
  */
+type PreviewReceipt = { digest: string | null; mobileShots: string[] };
+const reviewDigest = (assembled: VerifiedFilingDeliverables, bases: readonly ArtifactHead[]) =>
+  sha256(JSON.stringify({ assembled, bases }));
+
+/** Only the browser host records a clean preview. Files or text written by
+ * the model, including a tool's return value, cannot issue a receipt. */
+export async function recordFilingPreview(receipt: PreviewReceipt, verified: VerifyDeliverablesResult,
+  bases: readonly ArtifactHead[], preview: { ok: boolean; browserAvailable: boolean; screenshots: string[]; geometryIssues: string[] }) {
+  receipt.digest = null;
+  receipt.mobileShots = [];
+  if (!verified.ok || !verified.assembled?.doc || verified.assembled.metaStatus === "partial_data_insufficient"
+    || !preview.ok || !preview.browserAvailable || preview.geometryIssues.length) return;
+  const shots = (mobile: boolean) => preview.screenshots.filter(path => DEFAULT_VIEWPORTS.some(view =>
+    !!view.mobile === mobile && path.startsWith(REVIEW_SCREENSHOTS_DIR + "/" + view.name + "_")));
+  const mobile = shots(true);
+  if (!mobile.length || !shots(false).length) return;
+  receipt.digest = await reviewDigest(verified.assembled,bases);
+  receipt.mobileShots = mobile;
+}
+
+/** A final read can spend the remaining allowance after every deliverable
+ * already passed. Recheck exactly that rendered document and its sources. */
+export async function verifyFilingAtFinish(workspace: ComputerWorkspaceLike, ctx: FilingVerifyContext,
+  bases: readonly ArtifactHead[], receipt: PreviewReceipt,
+  run: Pick<Parameters<PiAgentSpec<boolean>["finalize"]>[0],"status"|"reason"|"capped"|"tokenLimitReached"|"isStopped"|"sessionTrace">,
+): Promise<VerifyDeliverablesResult> {
+  const reject = (message: string) => ({ ok:false, errors:[message], warnings:[] });
+  if (run.isStopped?.() || run.reason === "aborted") return reject("The analysis was stopped.");
+  if (run.status === "done" && !run.capped && !["model_error","turn_limit","no_model"].includes(run.reason ?? "")) {
+    return verifyFilingDeliverables(workspace,ctx);
+  }
+  if (!run.tokenLimitReached || !run.capped || run.reason !== "model_error" || ctx.spec.shadow) {
+    return reject(`Session did not finish (${run.reason ?? run.status})`);
+  }
+  const tools = run.sessionTrace.steps.flatMap(step => step.tools);
+  const lastExec = tools.findLastIndex(tool => tool.name === "exec");
+  const reviewed = lastExec >= 0 && !tools[lastExec]!.error && tools.slice(lastExec+1).some(tool => {
+    if (tool.name !== "read" || tool.error) return false;
+    try { return receipt.mobileShots.includes(JSON.parse(tool.args).path); } catch { return false; }
+  });
+  if (!receipt.digest || !reviewed) return reject("Token budget exhausted before a clean report preview was reviewed.");
+  const verified = await verifyFilingDeliverables(workspace,ctx);
+  if (!verified.ok) return verified;
+  if (!verified.assembled?.doc || receipt.digest !== await reviewDigest(verified.assembled,bases) || run.isStopped?.()) {
+    return reject("Token budget exhausted and the current report differs from its verified preview.");
+  }
+  return verified;
+}
+
 export async function previewFilingDeliverables(
   workspace: ComputerWorkspaceLike,
   env: Pick<AnalysisEnv, "BROWSER">,
   ctx: FilingVerifyContext,
+  review?: { receipt: PreviewReceipt; bases: readonly ArtifactHead[] },
 ): Promise<{
   ok: boolean;
   browserAvailable: boolean;
@@ -1041,6 +1091,10 @@ export async function previewFilingDeliverables(
   geometryIssues: string[];
   screenshots: string[];
 }> {
+  if (review) {
+    review.receipt.digest = null;
+    review.receipt.mobileShots = [];
+  }
   const verified = await verifyFilingDeliverables(workspace, ctx);
   if (verified.ok && verified.assembled?.noRevision) {
     return { ok: true, browserAvailable: Boolean(env.BROWSER), errors: [], geometryIssues: [], screenshots: [] };
@@ -1092,13 +1146,15 @@ export async function previewFilingDeliverables(
   );
   const blocking = probe.issues.filter((i) => i.severity === "blocker" || i.severity === "major").map((i) => i.problem);
 
-  return {
+  const preview = {
     ok: probe.errors.length === 0 && blocking.length === 0,
     browserAvailable: true,
     errors: probe.errors,
     geometryIssues,
     screenshots: savedShots,
   };
+  if (review) await recordFilingPreview(review.receipt,verified,review.bases,preview);
+  return preview;
 }
 
 export function buildFilingWorkspaceFiles(deps: {
@@ -1271,6 +1327,7 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv): Promis
   const targetHead =
     spec.targetVersion === undefined ? await readArtifactHead(env.DB!, targetId) : { id: targetId, version: spec.targetVersion };
   const publicationBases: ArtifactHead[] = [targetHead];
+  const receipt: PreviewReceipt = { digest:null, mobileShots:[] };
   const priorVersion = spec.mode === "evolve" ? (spec.priorVersion ?? targetHead.version) : targetHead.version;
   if (shouldLoadBase && (priorId !== targetId || priorVersion !== targetHead.version)) {
     publicationBases.push({ id: priorId, version: priorVersion });
@@ -1377,7 +1434,7 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv): Promis
     maxTurns,
     wallMs: profile.wallMs,
     systemPrompt: filingSystem(usesBoundFigures(spec)),
-    hostState: { web: webState, evidence: exhibits },
+    hostState: { web: webState, evidence: exhibits, preview:receipt },
     workspaceFiles: built.files,
     ledger: { kind: "filing", ticker: spec.ticker, runId: spec.sessionId },
     ...(shadowReserve ? { strictBudget: true as const, reserve: shadowReserve } : {}),
@@ -1423,7 +1480,7 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv): Promis
             const res = await verifyFilingDeliverables(workspace, verifyCtx);
             return { ok: res.ok, errors: res.errors, warnings: res.warnings };
           },
-          preview: async () => previewFilingDeliverables(workspace, env, verifyCtx),
+          preview: async () => previewFilingDeliverables(workspace, env, verifyCtx, { receipt, bases:publicationBases }),
         },
       };
     },
@@ -1436,11 +1493,9 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv): Promis
         feedback: `Deterministic verification failed:\n${bulletList}\nUse edit/write/exec to fix the cited items, run verify() until ok: true, then finish.`,
       };
     },
-    finalize: async ({ workspace, status, reason, sessionTrace }) => {
-      const finished = status === "done" && !["model_error", "aborted", "turn_limit"].includes(reason ?? "");
-      const verified = finished
-        ? await verifyFilingDeliverables(workspace, verifyCtx)
-        : { ok: false, errors: [`Session did not finish (${reason ?? status})`], warnings: [] };
+    finalize: async (run) => {
+      const { workspace, sessionTrace } = run;
+      const verified = await verifyFilingAtFinish(workspace,verifyCtx,publicationBases,receipt,run);
       const assembled = verified.assembled;
       const webRecord = Object.fromEntries(Object.values(webState.fetched).map((p) => [p.id, p.text]));
 
@@ -1480,6 +1535,7 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv): Promis
           import("../../../foundation/publishing/artifact/theme.ts"),
         ]);
         const css = await compileArtifactCss(assembled.allClasses ?? []);
+        if (run.isStopped?.()) return { ok: false, output: false, state: { errors:["The analysis was stopped."] } };
         const saved = await publishFilingDoc({
           env,
           spec,
@@ -1497,7 +1553,8 @@ export async function filingPiLoader(spec: FilingSpec, env: AnalysisEnv): Promis
           missingFactors: assembled.missingFactors,
         });
         await archiveTrace(env, spec, sessionTrace, "published", saved.version, assembled.doc.blocks.length);
-        return { ok: true, output: true, state: { version: saved.version, hash: saved.hash } };
+        return { ok: true, output: true, state: { version: saved.version, hash: saved.hash,
+          ...(run.tokenLimitReached ? { recoveredFromTokenLimit: true } : {}) } };
       }
 
       await finalizeFailure({ env, spec, profile, reason: verified.errors[0] ?? "Verification failed" });

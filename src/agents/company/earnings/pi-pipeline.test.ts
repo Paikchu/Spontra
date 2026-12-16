@@ -6,6 +6,8 @@ import type { FilingSpec } from "./filing-spec.ts";
 import {
   buildFilingWorkspaceFiles,
   previewFilingDeliverables,
+  recordFilingPreview,
+  verifyFilingAtFinish,
   verifyFilingDeliverables,
   type FilingVerifyContext,
 } from "./pi-pipeline.ts";
@@ -825,4 +827,47 @@ test("issuer non-reliance cannot substitute for evidence of auditor withdrawal, 
   sources.weekCount={origin:"source",ref:"weekCount",label:"Quarter length",valueBase:14,unit:"weeks",url:"https://example.test"};
   assert.equal(bindText("A quarter of {{weekCount}} weeks",sources,{},"summary"), "A quarter of 14 weeks");
   assert.match(bindBlock("<p>A quarter of {{weekCount}} weeks.</p>",sources,{},"summary"),/14 weeks<\/data>\.<\/p>/);
+});
+
+test("a token refusal after the last mobile screenshot may finish only the unchanged fully verified report", async () => {
+  const ws = createInMemoryWorkspace();
+  const ctx = setupCtx("evolve");
+  await seedValidDeliverables(ws);
+  const verified = await verifyFilingDeliverables(ws, ctx);
+  assert.ok(verified.ok, verified.errors.join(" / "));
+  const bases = [{id:"test-article",version:2}];
+  const receipt = {digest:null as string | null, mobileShots:[] as string[]};
+  const screenshots = ["1440x900 light", "390x844 light"].map(s => "/workspace/review/screenshots/"+s+"_summary_p1.jpg");
+  const preview = { ok:true, browserAvailable:true, geometryIssues:[] as string[], screenshots };
+  await recordFilingPreview(receipt,verified,bases,preview);
+  const saved = JSON.parse(JSON.stringify(receipt));
+  type Finish = Parameters<typeof verifyFilingAtFinish>[4];
+  const run: Finish = {
+    status:"unanswered",reason:"model_error",capped:true,tokenLimitReached:true,
+    sessionTrace:{steps:[{tools:[{name:"exec",error:false}]},{tools:[{name:"read",error:false,args:JSON.stringify({path:screenshots[1]})}]},
+      {tools:[],error:"Provider request budget exhausted"}]} as Finish["sessionTrace"],
+  };
+  const finish = (patch: Partial<Finish> = {}) => verifyFilingAtFinish(ws,ctx,bases,saved,{...run,...patch});
+  const recovered = await finish();
+  assert.equal(recovered.ok,true,recovered.errors.join(" / "));
+  assert.deepEqual(recovered.assembled?.doc,verified.assembled!.doc);
+  for (const patch of [{reason:"aborted"},{reason:"turn_limit"},{reason:"no_model"},{capped:false},{tokenLimitReached:false},{isStopped:()=>true}]) {
+    assert.equal((await finish(patch)).ok,false);
+  }
+  assert.equal((await finish({sessionTrace:{...run.sessionTrace,steps:[]}})).ok,false);
+  assert.equal((await verifyFilingAtFinish(ws,ctx,[{...bases[0]!,version:3}],saved,run)).ok,false);
+  assert.equal((await verifyFilingAtFinish(ws,{...ctx,spec:{...ctx.spec,shadow:true}},bases,saved,run)).ok,false);
+  for (const invalid of [{ok:false},{browserAvailable:false},{geometryIssues:["overflow"]},{screenshots:[screenshots[0]!]}]) {
+    await recordFilingPreview(receipt,verified,bases,{...preview,...invalid});
+    assert.equal(receipt.digest,null);
+    assert.equal((await verifyFilingAtFinish(ws,ctx,bases,receipt,run)).ok,false);
+  }
+  // Even an independently valid edit needs a fresh preview before recovery.
+  await ws.fs.writeFile("/workspace/out/blocks/what-to-watch.html",
+    '<h2>Monitor next quarter margin sustainability</h2><p>Check revenue progression (<a data-source="b_mdna">MD&amp;A</a>).</p>');
+  assert.equal((await verifyFilingDeliverables(ws,ctx)).ok,true);
+  assert.equal((await finish()).ok,false);
+  assert.equal((await finish({status:"done",reason:"stop",capped:false,tokenLimitReached:false})).ok,true);
+  await ws.fs.writeFile("/workspace/out/meta.json","{}");
+  assert.equal((await finish()).ok,false);
 });

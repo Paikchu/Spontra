@@ -5,6 +5,9 @@ import type { Layer } from '../../foundation/policy/features-contract.ts';
 type CompanyState = Pick<BusinessMapCompany, 'latestPeriodEnd' | 'dataEnabled' | 'task' | 'collection' | 'publication' | 'features'>;
 type GenerationState = Pick<BusinessMapCompanies, 'automaticCollection' | 'generation'>;
 export type CompanyHealth = {
+  failedDisclosure?: string | null;
+  failedDisclosureDate?: string | null;
+  filingBudgetExhausted?: number;
   unverifiedForm: string | null;
   valuationPeriod: string | null;
   valuationMissing?: string | null;
@@ -87,6 +90,13 @@ function featureStatus(feature: BusinessMapCompany['features'][keyof BusinessMap
 
 /** Live work takes priority over an older publication; an old failed task cannot override newer successful collection. */
 export function companyLayerStatuses(company: CompanyState, settings: GenerationState, health?: CompanyHealth): Record<Layer, CompanyLayerStatus> {
+  let filings = featureStatus(company.features.filings, settings.generation.filings);
+  if (health?.failedDisclosure && (filings.code === 'ready' || filings.code === 'pending')) {
+    const title = [health.failedDisclosureDate, health.failedDisclosure].filter(Boolean).join(' ');
+    const why = health.filingBudgetExhausted ? "解读已用完分析预算，未通过最终检查。" : "解读未完成。";
+    const retained = company.features.filings.publishedAt ? "仍可查看此前发布的解读。" : "暂无可用解读。";
+    filings = status(company.features.filings.publishedAt ? "partial" : "failed", title + " 的" + why + retained);
+  }
   let valuation = featureStatus(company.features.valuation, settings.generation.valuation);
   if (health && (valuation.code === 'ready' || valuation.code === 'pending')) {
     const issue = valuationIssue(health);
@@ -101,7 +111,7 @@ export function companyLayerStatuses(company: CompanyState, settings: Generation
   }
   return {
     map: mapStatus(company, settings.automaticCollection, health),
-    filings: featureStatus(company.features.filings, settings.generation.filings),
+    filings,
     tree: featureStatus(company.features.tree, settings.generation.tree),
     valuation,
   };

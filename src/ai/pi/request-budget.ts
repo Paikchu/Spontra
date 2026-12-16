@@ -2,6 +2,22 @@ import type { AssistantMessage, Models } from "@earendil-works/pi-ai";
 import { estimateContextTokens, estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 
 export type ProviderRequestGate = (estimate: number) => Promise<(message: AssistantMessage) => void>;
+export const DEFAULT_REQUEST_TOKEN_LIMIT = 16_000_000;
+
+/** Same accounting as reserveRequest, including cached input and unsettled
+ * reservations. The latest request size is an estimate, never an authorization. */
+export function filingBudgetNotice(sql: SqlStorage, operation: string, limit: number): string | undefined {
+  const usage = sql.exec<{spent:number; last:number|null}>(
+    `SELECT COALESCE(SUM(COALESCE(input+output,reserved)),0) AS spent,
+       (SELECT reserved FROM pi_request_meter WHERE operation_id=? ORDER BY id DESC LIMIT 1) AS last
+       FROM pi_request_meter WHERE operation_id=?`, operation, operation,
+  ).toArray()[0];
+  if (!usage?.last || usage.last <= 0) return;
+  const remaining = Math.floor((limit - usage.spent) / usage.last);
+  if (remaining > 12) return;
+  if (remaining <= 3) return "The token budget is nearly exhausted. If verification, preview and visual review are clean, finish immediately. Avoid further file reads or cosmetic edits. Do not skip required checks.";
+  return `The current context leaves about ${remaining} model requests in the token budget. Stop exploring. Complete the report, verify, preview, inspect the screenshots and finish. Fix blocking issues only.`;
+}
 
 // Reserve at the HTTP boundary, including SDK retries and background compaction.
 // A request with no reported usage keeps its reservation rather than becoming free.

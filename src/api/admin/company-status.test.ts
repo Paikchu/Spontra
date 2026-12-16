@@ -11,6 +11,22 @@ const base = (): Parameters<typeof companyLayerStatuses>[0] => ({
 });
 const health: CompanyHealth = { unverifiedForm: null, valuationPeriod: "2026-11-01", valuationStatus: "ready", attemptStatus: "succeeded", attemptResult: "ready" };
 
+test("a prior publication cannot hide a failed reading of the current statement source", () => {
+  const c = base();
+  const failed = { ...health, failedDisclosure:"10-Q", failedDisclosureDate:"2026-12-15" };
+  const status = () => companyLayerStatuses(c,settings,failed).filings;
+  assert.equal(status().code,"partial");
+  assert.match(status().detail!, /2026-12-15 10-Q.*此前发布/);
+  assert.equal(companyLayerStatuses(c,settings,health).filings.code,"ready");
+  c.features.filings.publishedAt = null;
+  assert.equal(status().code,"failed");
+  c.features.filings.run = "running";
+  assert.equal(status().code,"running");
+  c.features.filings.run = null;
+  c.features.filings.on = false;
+  assert.equal(status().code,"disabled");
+});
+
 test("publication and valuation dates are checked even after a successful collection", () => {
   const c = base();
   assert.equal(companyLayerStatuses(c, settings, health).map.code, "ready");
