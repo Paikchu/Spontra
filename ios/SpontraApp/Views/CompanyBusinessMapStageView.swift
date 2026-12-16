@@ -160,28 +160,9 @@ private struct BusinessMapDetail: View {
                 Text(node.name)
                     .font(.title2.bold())
                     .accessibilityAddTraits(.isHeader)
-                if let gloss = node.gloss {
-                    Text(gloss)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                }
                 if let revenue = node.revenue, let currency {
                     Text("营收 \(FinanceFormat.compactMoney(revenue, currency: currency))")
                         .font(.subheadline.weight(.semibold).monospacedDigit())
-                }
-            }
-            if let summary = node.summary {
-                Text(summary).lineSpacing(4)
-            }
-            if !node.revenueModels.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("收入模式").font(.headline).accessibilityAddTraits(.isHeader)
-                    ForEach(node.revenueModels.indices, id: \.self) { index in
-                        let model = node.revenueModels[index]
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(model.label).font(.subheadline.weight(.semibold))
-                            Text(model.text).lineSpacing(4)
-                        }
-                    }
                 }
             }
             if !node.children.isEmpty {
@@ -238,11 +219,6 @@ private struct BusinessMapRows: View {
             AdaptiveRow(spacing: 12, verticalSpacing: 4, horizontalAlignment: .center) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(node.name).font(.body.weight(.semibold))
-                    if let gloss = node.gloss {
-                        Text(gloss)
-                            .font(.subheadline)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
