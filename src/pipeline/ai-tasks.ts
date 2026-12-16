@@ -1,6 +1,5 @@
 import { AiRunStore, quietly } from "../ai/runs/store.ts";
 import { BUSINESS_EXPLAINER_VERSION, businessExplainerCacheKey, businessExplainerFingerprint } from "../agents/company/business/explainer/workflow.ts";
-import { BUSINESS_TREE_VERSION, businessTreeCacheKey, businessTreeFingerprint } from "../agents/company/business/tree/workflow.ts";
 import { startCompanyMemory } from "../core.ts";
 import type { AiWorkflowBinding, AnalysisEnv } from "../operations.ts";
 import type { AiRunKind } from "../api/admin/types/ai-runs-admin.ts";
@@ -23,7 +22,7 @@ const slug = (ticker: string) => ticker.replace(/[^A-Za-z0-9]/g, "-");
  * (null while there is nothing to write from), compared with what is published. A failed run is retried on the same
  * input after a growing wait, then becomes a dead letter (workflow-task.ts).
  */
-async function runWhenChanged(env: AnalysisEnv, task: "explainer" | "tree" | "valuation", kind: AiRunKind | null, ticker: string, { causeId, now, trigger }: TaskContext,
+async function runWhenChanged(env: AnalysisEnv, task: "explainer" | "valuation", kind: AiRunKind | null, ticker: string, { causeId, now, trigger }: TaskContext,
   binding: AiWorkflowBinding<{ ticker: string; fingerprint: string }> | undefined, fingerprint: () => Promise<string | null>, published: () => Promise<string | null>): Promise<TaskOutcome> {
   return driveWorkflow(env, `${task}:${ticker}`, binding, async () => {
     const current = await fingerprint();
@@ -31,7 +30,7 @@ async function runWhenChanged(env: AnalysisEnv, task: "explainer" | "tree" | "va
     // The last run failed on exactly this input: wait for its retry time, or stay until the dead letter is replayed.
     const failed = await failedInputOutcome(env, task, ticker, current, now);
     if (failed) return failed;
-    const id = `${task === "tree" ? "business-tree" : task === "valuation" ? "valuation" : "business-explainer"}-${slug(ticker)}-${current.slice(0, 16)}-${now.getTime()}`;
+    const id = `${task === "valuation" ? "valuation" : "business-explainer"}-${slug(ticker)}-${current.slice(0, 16)}-${now.getTime()}`;
     if (kind) await quietly(() => new AiRunStore(env.DB!).start({ kind, ticker, runId: id, trigger: "schedule" }, now.toISOString()));
     return { id, params: { ticker, fingerprint: current }, fingerprint: current };
   }, { deadLetter: { task, ticker, causeId }, trigger });
@@ -61,8 +60,7 @@ async function unsettledBelow(env: AnalysisEnv, ticker: string, layers: Readonly
 }
 const settling = (waiting: string[]): TaskOutcome => ({ status: "later", afterMs: 10 * MINUTE, detail: { waiting: "lower layers", tasks: waiting } });
 
-/** Only wait for the financial base and its source report. The explainer,
- * business tree and optional guide may be retrying for a day. Their absence
+/** Only wait for the financial base and its source report. The explainer and optional guide may be retrying for a day. Their absence
  * must not keep a verified valuation input in the queue. */
 export function unsettledValuationBelow(env: AnalysisEnv, ticker: string, now: Date): Promise<string[]> {
   return unsettledBelow(env, ticker, ["valuation"], now);
@@ -73,7 +71,7 @@ export const AI_TASKS = {
   explainer: {
     version: BUSINESS_EXPLAINER_VERSION,
     async run(env, ticker, context): Promise<TaskOutcome> {
-      if (!researchSearchConfigured(env) || env.BUSINESS_TREE_ENABLED === "false") return { status: "done", detail: { skipped: "business tree disabled" } };
+      if (!researchSearchConfigured(env) || env.BUSINESS_TREE_ENABLED === "false") return { status: "done", detail: { skipped: "business explanations disabled" } };
       const below = await unsettledBelow(env, ticker, ["map", "filings"], context.now);
       if (below.length) return settling(below);
       return runWhenChanged(env, "explainer", "explainer", ticker, context, env.BUSINESS_EXPLAINER_WORKFLOW,
@@ -81,17 +79,6 @@ export const AI_TASKS = {
     },
   },
 
-  /** The business mind map, rebuilt when the business list changes. */
-  tree: {
-    version: BUSINESS_TREE_VERSION,
-    async run(env, ticker, context): Promise<TaskOutcome> {
-      if (!researchSearchConfigured(env) || env.BUSINESS_TREE_ENABLED === "false") return { status: "done", detail: { skipped: "business tree disabled" } };
-      const below = await unsettledBelow(env, ticker, ["map", "filings"], context.now);
-      if (below.length) return settling(below);
-      return runWhenChanged(env, "tree", "tree", ticker, context, env.BUSINESS_TREE_WORKFLOW,
-        () => businessTreeFingerprint(env, ticker), storedFingerprint(env, businessTreeCacheKey(ticker)));
-    },
-  },
 
   /**
    * The valuation assessment, rewritten when the figures, filings or calls it reads from change

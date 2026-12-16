@@ -2,8 +2,6 @@ import { authenticateAdmin } from "./auth.ts";
 import { json } from "./http.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { filingSessions } from "../../ai/durable-runs/binding.ts";
-import { AiRunStore } from "../../ai/runs/store.ts";
-import { readBusinessTreeResponse } from "../../agents/company/business/reader.ts";
 import {
   auxCallsFromUsageRows,
   buildArticleTrace,
@@ -27,7 +25,6 @@ const ALLOWED_KINDS = new Set<ArticleTraceKind>([
   "valuation",
   "business-guide-doc",
   "business-guide-overview",
-  "business-tree",
 ]);
 const TICKER_RE = /^[A-Z][A-Z0-9.-]{0,11}$/;
 const KEY_RE = /^[A-Za-z0-9._:-]{1,160}$/;
@@ -137,11 +134,6 @@ export async function handleTraceAdminRequest(request: Request, env: AnalysisEnv
     // Tier 2: Reconstruct from legacy tables when available.
     if (kind === "filing-report") {
       const legacy = await buildLegacyFilingTrace(env, ticker, key, version, accession);
-      if (legacy) {
-        return json({ available: true, trace: ensureTraceGuidance(legacy) } satisfies ArticleTraceApiResponse);
-      }
-    } else if (kind === "business-tree") {
-      const legacy = await buildLegacyBusinessTreeTrace(env, ticker);
       if (legacy) {
         return json({ available: true, trace: ensureTraceGuidance(legacy) } satisfies ArticleTraceApiResponse);
       }
@@ -437,74 +429,6 @@ async function buildLegacyFilingTrace(
     degraded: parseJson<string[]>(summary?.degraded, []),
     fidelity: "legacy",
     legacyNote: "历史版本不含原始思维链文本与工具单次耗时（当前展示基于已归档的模型用量与工具日志重建）。",
-    steps,
-    auxCalls,
-  });
-}
-
-async function buildLegacyBusinessTreeTrace(env: AnalysisEnv, ticker: string) {
-  const db = env.DB!;
-  const [treeRes, runs] = await Promise.all([
-    readBusinessTreeResponse(db, ticker, { research: true }).catch(() => null),
-    new AiRunStore(db).runs("tree", ticker, 5).catch(() => []),
-  ]);
-  const tree = treeRes?.tree;
-  if (!tree) return null;
-  const run = runs.find(r => r.status === "succeeded") ?? runs[0] ?? null;
-  const usageRows = run
-    ? (await db.prepare(
-        `SELECT at, stage, provider, model, reasoning, input_tokens, cached_tokens, output_tokens, reasoning_tokens, duration_ms, outcome, search_calls
-         FROM ai_usage WHERE run_id = ? ORDER BY at, id`,
-      ).bind(run.runId).all<AiUsageTraceRow>().catch(() => ({ results: [] as AiUsageTraceRow[] }))).results
-    : [];
-
-  const steps: TraceStep[] = [];
-  for (const branch of tree.research ?? []) {
-    const branchName = tree.branches.find(b => b.flowNodeId === branch.flowNodeId)?.name ?? branch.flowNodeId;
-    for (const s of branch.steps) {
-      steps.push({
-        step: steps.length + 1,
-        phase: branchName,
-        kind: "pi-turn",
-        model: tree.model,
-        startedAt: null,
-        endedAt: null,
-        llmDurationMs: 0,
-        toolDurationMs: 0,
-        totalDurationMs: 0,
-        usage: emptyUsage(),
-        thinking: "",
-        thinkingUnavailableReason: "历史版本未采集原始思维链文本",
-        text: s.thought,
-        tools: [{
-          name: s.action,
-          args: s.input,
-          observation: s.observation,
-          durationMs: null,
-          error: false,
-        }],
-      });
-    }
-  }
-  const auxCalls = auxCallsFromUsageRows(usageRows, { excludeModels: ["search-fetch-api"] });
-  if (!steps.length && !auxCalls.length) return null;
-
-  return buildArticleTrace({
-    traceId: run?.runId ?? `legacy-tree:${ticker}`,
-    runId: run?.runId ?? `legacy-tree:${ticker}`,
-    articleKind: "business-tree",
-    ticker,
-    articleKey: ticker,
-    articleVersion: tree.generatedAt,
-    subjectLabel: `${ticker} 业务脑图`,
-    profile: "business-tree",
-    status: "published",
-    model: tree.model,
-    startedAt: run?.startedAt ?? tree.generatedAt,
-    endedAt: run?.finishedAt ?? tree.generatedAt,
-    blocks: tree.branches.length,
-    fidelity: "legacy",
-    legacyNote: "历史版本仅保留已归档的工具步骤与用量记录，不含原始思维链文本。",
     steps,
     auxCalls,
   });

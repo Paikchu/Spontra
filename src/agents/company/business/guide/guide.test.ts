@@ -9,7 +9,7 @@ import {
   mergeBusinessGuideOverviewTrace,
   normalizeUsage,
 } from "../../../../ai/runs/article-trace.ts";
-import { extractDynamicLensEvidence, selectGuideQuarter, type GuideFilingArchive } from "./facts.ts";
+import { extractDynamicLensEvidence, collectGuideFacts, selectGuideQuarter, type GuideFilingArchive } from "./facts.ts";
 import { explainerNodes } from "../explainer/workflow.ts";
 import {
   buildFallbackWebQueries,
@@ -562,26 +562,24 @@ test("selectGuideQuarter and explainerNodes tolerate a newer geographic-only qua
     },
   ] as unknown as Parameters<typeof selectGuideQuarter>[0];
 
-  const tree = {
-    periodEnd: "2026-07-26",
-    branches: [{ flowNodeId: "seg-compute" }, { flowNodeId: "seg-graphics" }],
-  } as unknown as Parameters<typeof selectGuideQuarter>[1];
-
   const explainer = {
     businesses: [{ nodeId: "seg-compute" }, { nodeId: "seg-graphics" }],
-  } as unknown as Parameters<typeof selectGuideQuarter>[2];
+  } as unknown as Parameters<typeof selectGuideQuarter>[1];
 
-  const picked = selectGuideQuarter(quarters, tree, explainer);
+  const facts = collectGuideFacts(
+    { ticker: "TEST", quarters } as unknown as Parameters<typeof collectGuideFacts>[0],
+    { ...explainer, companyName:"Example", sources:[] },
+  );
+  assert.equal(facts?.businesses.length, 2);
+  assert.equal(facts?.company, "Example");
+  assert.equal(facts?.periodEnd, "2026-07-26");
+  const picked = selectGuideQuarter(quarters, explainer);
   assert.equal(picked?.periodEnd, "2026-07-26");
+  assert.equal(selectGuideQuarter(quarters, {...explainer,businesses:[]}),null);
 
   const nodes = explainerNodes({ quarters } as unknown as Parameters<typeof explainerNodes>[0]);
   assert.deepEqual(nodes.map(n => n.nodeId), ["seg-compute", "seg-graphics"]);
 
-  const staleTree = {
-    periodEnd: "2026-04-26",
-    branches: [{ flowNodeId: "seg-compute" }],
-  } as unknown as Parameters<typeof selectGuideQuarter>[1];
-  assert.equal(selectGuideQuarter(quarters, staleTree, explainer), null);
 });
 
 test("segmentBlueprintSchema and guideDraft support expanded caps and prompts explicitly guide length limits", () => {

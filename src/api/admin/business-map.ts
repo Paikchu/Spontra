@@ -46,7 +46,7 @@ async function clearFailures(db: D1Database, ticker: string, feature: Feature): 
 type FeatureWork = {state:'running'|'queued';at:string;progress:FeatureRunProgress[];retries?:BusinessMapCompany['features'][Feature]['retries']};
 
 function retryReason(task: string, reason: string) {
-  const label = ({tree:"业务脑图",explainer:"业务解读",valuation:"估值评估",memory:"财报记忆","filing-analysis":"财报分析"} as Record<string,string>)[task] ?? "任务";
+  const label = ({explainer:"业务解读",valuation:"估值评估",memory:"财报记忆","filing-analysis":"财报分析"} as Record<string,string>)[task] ?? "任务";
   if (reason.includes("FILING_MATERIAL_PENDING")) return label + "上次运行时，申报原文尚未就绪。";
   if (reason.includes("nothing it could anchor")) return label + "上次未找到可核验的归属证据。";
   if (reason.includes("public contract") || reason.includes("structure validation")) return label + "上次未通过发布校验。";
@@ -72,7 +72,7 @@ export async function featureRuns(db: D1Database, now = Date.now()): Promise<Map
         THEN p.fetched_at END AS matchingPublication,
       json_extract(f.payload,'$.attempts') AS attempts, json_extract(f.payload,'$.failure') AS failure, json_extract(f.payload,'$.retryAt') AS retryAt
       FROM pipeline_due d LEFT JOIN sec_cache f ON f.cache_key='pipeline:workflow-failed:'||d.task||':'||d.ticker AND json_valid(f.payload)
-      LEFT JOIN sec_cache p ON d.task IN ('tree','explainer') AND f.cache_key IS NOT NULL
+      LEFT JOIN sec_cache p ON d.task='explainer' AND f.cache_key IS NOT NULL
         AND p.cache_key='business-'||d.task||':v1:'||d.ticker AND json_valid(p.payload)
       WHERE d.held_at IS NULL AND d.due_at > ? ORDER BY d.due_at`)
       .bind(new Date(now).toISOString()).all<{ticker:string;task:string;due_at:string;instance:string|null;attempts:number|null;failure:string|null;retryAt:string|null;matchingPublication:string|null}>(),
@@ -112,7 +112,7 @@ export async function featureRuns(db: D1Database, now = Date.now()): Promise<Map
 /** The newest publication of each feature per company, from where the feature stores it. */
 const PUBLISHED: Record<Feature,string> = {
   filings: "SELECT ticker, max(generated_at) at FROM sec_filing_summaries GROUP BY ticker",
-  tree: "SELECT substr(cache_key,18) ticker, fetched_at at FROM sec_cache WHERE cache_key >= 'business-tree:v1:' AND cache_key < 'business-tree:v1;'",
+  tree: "SELECT substr(cache_key,23) ticker, fetched_at at FROM sec_cache WHERE cache_key >= 'business-explainer:v1:' AND cache_key < 'business-explainer:v1;'",
   valuation: "SELECT c.ticker, v.generated_at at FROM valuation_current c JOIN valuation_versions v ON v.version_id = c.version_id",
 };
 const LAYER_LABEL: Record<Layer,string> = { map: '财务报表', filings: '财报', tree: '公司业务', valuation: '估值评估' };

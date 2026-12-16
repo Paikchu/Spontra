@@ -1,10 +1,10 @@
 import { effectiveProviderFor, modelFor, reasoningFor } from "../../../../ai/config.ts";
-import { treeLibrary } from "../tree/source.ts";
+import { businessLibrary } from "./source.ts";
 import type { BusinessExplainerResponse } from "../explainer-contract.ts";
 import type { PublicBusinessFlow } from "../../../../foundation/financials/business-flow-contract.ts";
-import { isGeographicSegmentPartition } from "../tree/workflow.ts";
+import { isGeographicSegmentPartition } from "../disclosures.ts";
 import { readBusinessExplainer } from "../explainer-runtime.ts";
-import { issuerNames } from "../tree-runtime.ts";
+import { issuerNames } from "../disclosures.ts";
 import { sha256 } from "../../../../lib/sha256.ts";
 import { companyName } from "../../../../lib/catalog/issuer-directory.ts";
 import { assertFeatureTicker, requireDb } from "../../../../core.ts";
@@ -75,7 +75,7 @@ export async function executeBusinessExplainerWorkflow(params: BusinessExplainer
   const explainer = await runBusinessExplainer({
     ticker: params.ticker, companyName: issuerNames(await companyName(requireDb(env), params.ticker) ?? params.ticker)[0]!, nodes: input.nodes,
     search: researchSearch(env), modelVersion, fingerprint: params.fingerprint, now,
-    filingLibrary: treeLibrary(env, params.ticker, input.filings, { pinKey: runId ?? params.fingerprint }),
+    filingLibrary: businessLibrary(env, params.ticker, input.filings, { pinKey: runId ?? params.fingerprint }),
     model: (stage, system, payload) => callWorkerSecModel(env, fetcher, stage, system, payload, modelVersion, 5 * 60_000, { providerId: effectiveProviderFor(env, "explainer"), reasoning: reasoningFor(env, "explainer"), ticker: params.ticker, runId }),
     stage: (name, callback) => step.do(`explainer-${name}`, callback),
   });

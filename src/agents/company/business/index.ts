@@ -3,7 +3,6 @@ export type * from "./classification-contract.ts";
 export type * from "./explainer-contract.ts";
 export type * from "./peers-contract.ts";
 export type * from "./tags-contract.ts";
-export type * from "./tree-contract.ts";
 export type * from "./publication/contract.ts";
 export { publishBusinessMap, BusinessMapPublicationError } from "./publication/store.ts";
 export {
@@ -13,16 +12,7 @@ export {
   executeBusinessExplainerWorkflow,
   type BusinessExplainerParams,
 } from "./explainer/workflow.ts";
-export {
-  BUSINESS_TREE_VERSION,
-  businessTreeCacheKey,
-  businessTreeFingerprint,
-  treePiLoader,
-  executeBusinessTreeWorkflow,
-  type BusinessTreeParams,
-} from "./tree/workflow.ts";
-export type { TreeSpec } from "./tree/agent.ts";
-export { compactName, issuerNames } from "./tree-runtime.ts";
+export { compactName, issuerNames } from "./disclosures.ts";
 export {
   BUSINESS_CLASSIFICATION_VERSION,
   linksCacheKey,
@@ -42,13 +32,6 @@ export {
   generateBusinessGuide,
   guideLimitsForStage,
 } from "./guide/generate.ts";
-export {
-  TREE_BUDGET,
-  TREE_DESCRIBE_PROMPT,
-  TREE_DESCRIBE_REVIEW_PROMPT,
-  TREE_REVIEW_PROMPT,
-} from "./tree/agent.ts";
-export { PURE_PI_TREE_SYSTEM } from "./tree/pi-pipeline.ts";
 export { PEERS_VERSION, publishPeers } from "./peers/projection.ts";
 export { PEERS_CACHE_KEY, readPeersResponse } from "./peers/read.ts";
 export {

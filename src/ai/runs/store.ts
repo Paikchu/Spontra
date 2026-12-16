@@ -3,7 +3,7 @@ import { sha256 } from "../../lib/sha256.ts";
 import { KIND_FEATURE, recordFeatureFailure } from "../../foundation/admin-messages.ts";
 
 /**
- * Run records and published versions of the findings, explainer and business-tree workflows, kept in
+ * Run records and published versions of the findings, explainer and valuation workflows, kept in
  * `sec_cache` under ordered keys so each company and kind reads as one key range. The current
  * publication stays under its own key; this is the audit trail beside it.
  */
@@ -20,7 +20,7 @@ export function summarize(kind: AiRunKind, publication: unknown): AiVersionSumma
   const p = (publication ?? {}) as Record<string, unknown>;
   const list = (key: string) => Array.isArray(p[key]) ? (p[key] as unknown[]).length : 0;
   return {
-    items: list(kind === "explainer" ? "businesses" : kind === "tree" ? "branches" : kind === "valuation" ? "dimensions" : "items"),
+    items: list(kind === "explainer" ? "businesses" : kind === "valuation" ? "dimensions" : "items"),
     sources: kind === "valuation" ? list("evidence") : list("sources"),
     periodEnd: typeof p.periodEnd === "string" ? p.periodEnd : null,
     model: typeof p.model === "string" ? p.model : null,

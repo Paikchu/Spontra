@@ -4,7 +4,7 @@ import { fmtDurationSeconds } from './admin-utils';
 /**
  * Where a run in flight stands, read from the step names its Workflow records (workers/analysis: workflow-core.ts for
  * the report job, ai-runs/tracking.ts for the model Workflows). Each kind's phases are in order; a step belongs to the
- * first rule it matches. Parallel work (the tree's businesses, the analyst's findings) shows the furthest phase reached.
+ * first rule it matches. Parallel work (business explanations, valuation dimensions) shows the furthest phase reached.
  */
 type Plan = { phases: string[]; rules: Array<[RegExp, number]>; step: Array<[RegExp, (m: RegExpExecArray) => string]> };
 
@@ -47,16 +47,6 @@ export const PLANS: Record<FeatureRunProgress['kind'], Plan> = {
     phases: ['读取资料', '先验试算', '研究', '假设与计算', '反证', '成稿', '发布'],
     rules: [[/^valuation-(time|input|quote)$/, 0], [/^valuation-prior$/, 1], [/^valuation-research-/, 2], [/^valuation-assume-/, 3], [/^valuation-redteam/, 4], [/^valuation-compose-/, 5], [/^valuation-publish$/, 6]],
     step: [[/^valuation-quote$/, () => '冻结参考收盘价'], [/^valuation-prior$/, () => '按历史先验试算'], [/^valuation-(research|assume|compose)-/, m => { const t = TURN.exec(m.input); return t ? `${{ research: '研究', assume: '假设', compose: '成稿' }[m[1]!]} · ${turnLabel(t)}` : ''; }]],
-  },
-  tree: {
-    phases: ['读取业务', '研究', '审校', '描述', '复核', '发布'],
-    rules: [[/^tree-(time|input|filings)$/, 0], [/^tree-b\d+-describe-review/, 4], [/^tree-b\d+-describe/, 3], [/^tree-b\d+-review/, 2], [/^tree-b\d+-/, 1], [/^tree-publish$/, 5]],
-    step: [
-      [/^tree-filings$/, () => '列出财报与年报'],
-      [/^tree-b(\d+)-library$/, m => `第 ${m[1]} 项业务 · 读取年报业务章节`],
-      [/^tree-b(\d+)-t\d+/, m => `第 ${m[1]} 项业务 · ${turnLabel(TURN.exec(m.input)!)}`],
-      [/^tree-b(\d+)-(describe-review|describe|review)/, m => `第 ${m[1]} 项业务 · ${{ review: '审校', describe: '描述', 'describe-review': '复核描述' }[m[2]!]}`],
-    ],
   },
 };
 

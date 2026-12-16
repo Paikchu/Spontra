@@ -13,11 +13,9 @@ import { storeWorkflowResult, loadWorkflowResult } from "../../lib/workflow-resu
 import { executeSecMemoryWorkflow } from "../../agents/company/earnings/index.ts";
 import {
   executeBusinessExplainerWorkflow,
-  executeBusinessTreeWorkflow,
   executeBusinessClassificationWorkflow,
   executeBusinessTagsWorkflow,
   type BusinessExplainerParams,
-  type BusinessTreeParams,
   type BusinessClassificationParams,
   type BusinessTagsParams,
 } from "../../agents/company/business/index.ts";
@@ -105,11 +103,6 @@ export const RUN_TASKS: Record<RunKind, Task> = {
     const env = await companyPolicyEnvironment(raw);
     const run = { env, kind: "explainer" as const, ticker: params.ticker, runId: id };
     return trackRun(run, () => executeBusinessExplainerWorkflow(params, trackSteps(durableSteps(step, env, id), run), env, fetch, id));
-  },
-  async BUSINESS_TREE_WORKFLOW(params: BusinessTreeParams, { env: raw, step, id }) {
-    const env = await companyPolicyEnvironment(raw);
-    const run = { env, kind: "tree" as const, ticker: params.ticker, runId: id };
-    return trackRun(run, () => executeBusinessTreeWorkflow(params, trackSteps(durableSteps(step, env, id), run), env, fetch, id));
   },
   async VALUATION_WORKFLOW(params: ValuationWorkflowParams, { env: raw, step, id }) {
     const env = await companyPolicyEnvironment(raw);

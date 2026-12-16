@@ -131,7 +131,6 @@ export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now 
   const publishedFeature: Partial<Record<EventType, Feature>> = {
     "report.published": "filings",
     "explainer.published": "tree",
-    "tree.published": "tree",
     "valuation.published": "valuation",
   };
   for (const event of events) {

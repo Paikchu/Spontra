@@ -13,7 +13,7 @@ export const EVENT_TYPES = [
   "filing.material.requested", "filing.material.ready",
   "map.derived", "extract.published", "filings.indexed", "report.published", "fundamentals.updated",
   "task.version_changed",
-  "transcript.stored", "explainer.published", "tree.published", "events.published",
+  "transcript.stored", "explainer.published", "events.published",
   "business.classification.requested", "business.classification.published",
   "business.guide.published", "business.tags.requested", "business.tags.published",
   "filing.manual.requested", "content.published", "translation.requested", "translations.published",
@@ -28,7 +28,7 @@ export const TASK_NAMES = [
   "collect", "history", "reproject", "maintenance", "transcript", "archive", "filing-material",
   "map-derive", "archive-prune",
   "fundamentals", "events", "extract",
-  "memory", "explainer", "tree", "filing-analysis",
+  "memory", "explainer", "filing-analysis",
   "business-classification", "storage-sweep", "business-tags", "business-guide",
   "peers", "translate", "presentation", "valuation",
 ] as const;
@@ -89,8 +89,6 @@ export const TASKS: Record<TaskName, TaskMeta> = {
   "memory": { emits: [], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "filings" },
   // Model-written explanations of each disclosed business (Workflow).
   "explainer": { emits: ["explainer.published", "content.published"], debounceMs: 10 * MINUTE, maxWaitMs: 2 * HOUR, scope: "tree" },
-  // The ReAct business mind map (Workflow).
-  "tree": { emits: ["tree.published", "content.published"], debounceMs: 10 * MINUTE, maxWaitMs: 2 * HOUR, scope: "tree" },
   // The analysis of each row of the filings rail: reports, current reports and flagged Form 4s, each by the shared agent
   // loop with the tools every analysis is composed with (Workflow; model at the reasoning tier).
   // Every filing's one path; the sessions it starts publish on their own.
@@ -135,7 +133,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   // A filing the archive gave up on heads no earnings group any more: the report regroups its period's readable sources.
   "collection.requested": [{ task: "collect" }, { task: "history" }],
   "maintenance.requested": [{ task: "maintenance" }],
-  "financials.published": [{ task: "fundamentals" }, { task: "map-derive" }, { task: "history" }, { task: "explainer" }, { task: "tree" }, { task: "business-classification" }, { task: "valuation" }],
+  "financials.published": [{ task: "fundamentals" }, { task: "map-derive" }, { task: "history" }, { task: "explainer" }, { task: "business-classification" }, { task: "valuation" }],
   "filing.archived": [{ task: "map-derive" },
     { task: "transcript", when: e => /^(?:10-[QK]|20-F|40-F|6-K)(?:\/A)?$/.test(form(e)) }, { task: "storage-sweep" }],
   "business.classification.requested": [{ task: "business-classification" }],
@@ -155,7 +153,6 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   "fundamentals.updated": [{ task: "extract" }, { task: "peers" }, { task: "valuation" }],
   "business.guide.published": [{ task: "valuation" }],
   "explainer.published": [{ task: "business-guide" }],
-  "tree.published": [{ task: "business-guide" }],
   "macro.published": [{ task: "valuation" }],
   "presentation.unresolved": [{ task: "presentation" }],
   // A feature switch changed in the admin: the feature's first task checks whether there is something to write; the map's
@@ -167,7 +164,6 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
     { task: "filing-analysis", when: e => e.detail?.feature === "filings" },
     { task: "memory", when: e => e.detail?.feature === "filings" },
     { task: "explainer", when: e => e.detail?.feature === "tree" },
-    { task: "tree", when: e => e.detail?.feature === "tree" },
     { task: "business-guide", when: e => e.detail?.feature === "tree" },
     { task: "valuation", when: e => e.detail?.feature === "valuation" },
   ],

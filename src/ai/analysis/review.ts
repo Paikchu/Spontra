@@ -165,7 +165,7 @@ async function configuredModel(env: AnalysisEnv, options: ReviewOptions) {
     const result = await callWorkerSecModel(env, fetch, request.stage, request.system, request.payload, model, 65_000, {
       ticker: options.ticker,
       runId: options.runId,
-      kind: options.kind === "filing" ? "filing" : "tree",
+      kind: options.kind,
       maxTokens: request.maxOutput,
       providerId: effectiveProviderFor(env, tool),
       reasoning: request.compact || request.stage.startsWith("analysis-search") ? "off" : reasoningFor(env, tool),

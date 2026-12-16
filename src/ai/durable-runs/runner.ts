@@ -96,10 +96,6 @@ export class TaskRunner extends Agent<Env, RunView> {
         const [{ valuationPiLoader }, resolvedEnv] = await Promise.all([import("../../agents/company/valuation/index.ts"), env()]);
         return valuationPiLoader(spec, resolvedEnv);
       },
-      tree: async (spec,options) => {
-        const [{ treePiLoader }, resolvedEnv] = await Promise.all([import("../../agents/company/business/index.ts"), env()]);
-        return treePiLoader(spec, resolvedEnv, options);
-      },
     };
   }
 

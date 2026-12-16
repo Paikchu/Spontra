@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import type { FilingReportSourceRef } from "@/src/agents/company/earnings/filings-contract";
 import type { BusinessFlowQuarter } from "@/src/foundation/financials/business-flow-contract";
-import type { BusinessTree } from "@/src/agents/company/business/tree-contract";
 import { fmtCompactMoney, fmtDateTime as sharedFmtDateTime, fmtMoney, safeHttps } from "./admin-utils";
 import { usePublicFeedCache } from "./public-feed-cache";
 
@@ -59,5 +58,4 @@ export type Flow = {
   layers?: Record<string, boolean>;
   flow?: { quarters: BusinessFlowQuarter[] };
   reports?: { quarters: BusinessFlowQuarter[] };
-  tree?: BusinessTree;
 };

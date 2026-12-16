@@ -14,9 +14,8 @@ import { readyTranscripts } from "../../earnings/index.ts";
 import { freezeCompanyResearch } from "../../../market/shared/index.ts";
 import type { PublicResearchEnv } from "../../../market/shared/store.ts";
 import { readValuationResponse } from "../../valuation/index.ts";
-import { isGeographicSegmentPartition, readBusinessTreeResponse } from "../tree/workflow.ts";
+import { isGeographicSegmentPartition } from "../disclosures.ts";
 import { readBusinessExplainerResponse } from "../explainer/workflow.ts";
-import type { BusinessTree, TreeBranch } from "../tree-contract.ts";
 import type { BusinessExplainer, BusinessExplanation } from "../explainer-contract.ts";
 import { excerpt } from "../explainer/agent.ts";
 import { readPeersResponse } from "../peers/read.ts";
@@ -72,7 +71,6 @@ export type CompanyFinancialSummary = {
 
 export type BusinessFacts = GuideBusiness & {
   flowNodeId: string;
-  tree: TreeBranch | null;
   explainer: BusinessExplanation | null;
   evidence: Array<GuideSource & { passage: string }>;
   peers: Array<{ ticker: string; unitName: string; tier: string; sector: string; revenue: number | null }>;
@@ -325,8 +323,8 @@ function buildCompanyFinancials(
   };
 }
 
-function segmentTerms(name: string, branch: TreeBranch | null): string[] {
-  const words = `${name} ${branch?.children.slice(0, 4).map(c => c.name).join(" ") ?? ""}`
+function segmentTerms(name: string, products: string[]): string[] {
+  const words = `${name} ${products.slice(0,4).join(" ")}`
     .toLowerCase()
     .split(/[^a-z0-9\u4e00-\u9fff]+/)
     .filter(w => w.length >= 3 && !STOP_WORDS.has(w));
@@ -380,34 +378,26 @@ export function extractSegmentOperatingFacts(
   return { byPeriod, passageIds };
 }
 
-/** Selects the operating-segment quarter matching `tree.periodEnd`, tolerating newer geographic-only quarters. */
+/** Selects the operating-segment quarter matching the published explanations, tolerating newer geographic-only quarters. */
 export function selectGuideQuarter(
   quarters: readonly BusinessFlowQuarter[],
-  tree: BusinessTree,
   explainer: BusinessExplainer,
 ): BusinessFlowQuarter | null {
   if (!quarters.length) return null;
-  const matched = [...quarters].reverse().find(q => q.periodEnd === tree.periodEnd && q.segments.length > 0);
+  const matched = [...quarters].sort((a,b) => b.periodEnd.localeCompare(a.periodEnd)).find(q => q.segments.length > 0 && !isGeographicSegmentPartition(q.segments));
   if (!matched) return null;
-  const hasNewerOperatingQuarter = quarters.some(
-    q => q.periodEnd > matched.periodEnd && q.segments.length > 0 && !isGeographicSegmentPartition(q.segments),
-  );
-  if (hasNewerOperatingQuarter) return null;
-  const branchIds = new Set(tree.branches.map(b => b.flowNodeId));
   const explainerIds = new Set(explainer.businesses.map(b => b.nodeId));
-  const alignsTree = branchIds.size === 0 || matched.segments.some(s => branchIds.has(s.id));
-  const alignsExplainer = explainerIds.size === 0 || matched.segments.some(s => explainerIds.has(s.id));
-  return alignsTree && alignsExplainer ? matched : null;
+  const alignsExplainer = matched.segments.every(s => explainerIds.has(s.id));
+  return alignsExplainer ? matched : null;
 }
 
 export function collectGuideFacts(
   flow: PublicBusinessFlow,
-  tree: BusinessTree,
   explainer: BusinessExplainer,
   supplemental?: GuideSupplemental,
 ): GuideFacts | null {
   const quarters = mergeQuarters(flow.quarters, supplemental?.derivedFlow?.quarters ?? []);
-  const quarter = selectGuideQuarter(quarters, tree, explainer);
+  const quarter = selectGuideQuarter(quarters, explainer);
   if (!quarter) return null;
 
   const totalRevenue = amount(quarter.figures.revenue, quarter);
@@ -418,41 +408,37 @@ export function collectGuideFacts(
     : null;
 
   const businesses: BusinessFacts[] = quarter.segments.map(segment => {
-    const branch = tree.branches.find(b => b.flowNodeId === segment.id) ?? null;
     const explanation = explainer.businesses.find(b => b.nodeId === segment.id) ?? null;
     const evidence: BusinessFacts["evidence"] = [];
 
-    for (const [prefix, item, sources] of [["tree", branch, tree.sources], ["explainer", explanation, explainer.sources]] as const) {
-      // Resolve claim ids within the publication that issued them (both use "s1", "s2", ...).
-      const passages = new Map<string, Set<string>>();
-      const visit = (node: unknown) => {
-        if (Array.isArray(node)) { node.forEach(visit); return; }
-        if (!node || typeof node !== "object") return;
-        const fields = node as Record<string, unknown>;
-        if (typeof fields.text === "string" && Array.isArray(fields.sourceIds)) {
-          for (const id of fields.sourceIds) {
-            if (typeof id !== "string") continue;
-            const lines = passages.get(id) ?? new Set<string>();
-            lines.add(fields.text);
-            passages.set(id, lines);
-          }
+    const passages = new Map<string, Set<string>>();
+    const visit = (node: unknown) => {
+      if (Array.isArray(node)) { node.forEach(visit); return; }
+      if (!node || typeof node !== "object") return;
+      const fields = node as Record<string, unknown>;
+      if (typeof fields.text === "string" && Array.isArray(fields.sourceIds)) {
+        for (const id of fields.sourceIds) {
+          if (typeof id !== "string") continue;
+          const lines = passages.get(id) ?? new Set<string>();
+          lines.add(fields.text);
+          passages.set(id, lines);
         }
-        Object.values(fields).forEach(visit);
-      };
-      visit(item);
-      for (const s of sources) {
-        const text = passages.get(s.id);
-        if (text && isHttpsUrl(s.url)) {
-          evidence.push({
-            id: `${prefix}-${s.id}`,
-            title: s.title,
-            url: s.url,
-            date: s.publishedAt?.slice(0, 10) ?? "原文未标注日期",
-            locator: `${segment.name} · ${prefix} · ${s.id}`,
-            category: classifySourceCategory(s.url, s.title, s.kind),
-            passage: [...text].join("\n"),
-          });
-        }
+      }
+      Object.values(fields).forEach(visit);
+    };
+    visit(explanation);
+    for (const s of explainer.sources) {
+      const text = passages.get(s.id);
+      if (text && isHttpsUrl(s.url)) {
+        evidence.push({
+          id: `explainer-${s.id}`,
+          title: s.title,
+          url: s.url,
+          date: s.publishedAt?.slice(0, 10) ?? "原文未标注日期",
+          locator: `${segment.name} · explainer · ${s.id}`,
+          category: classifySourceCategory(s.url, s.title, s.kind),
+          passage: [...text].join("\n"),
+        });
       }
     }
 
@@ -554,7 +540,6 @@ export function collectGuideFacts(
       incrementalEbitContributionPct,
       margin100bpsAnnualEbitImpact,
       history,
-      tree: branch,
       explainer: explanation,
       evidence,
       peers: extra?.peers ?? [],
@@ -563,11 +548,10 @@ export function collectGuideFacts(
     };
   });
 
-  if (businesses.some(b => !b.tree && !b.explainer)) return null;
 
   return {
     ticker: flow.ticker,
-    company: tree.companyName,
+    company: explainer.companyName,
     periodEnd: quarter.periodEnd,
     currency: quarter.currency,
     totalRevenue,
@@ -584,10 +568,10 @@ async function readSegmentMaterialEvidence(
   env: AnalysisEnv,
   snapshots: readonly MaterialSnapshot[],
   segmentName: string,
-  branch: TreeBranch | null,
+  products: string[],
   priorityTableIds: ReadonlySet<string>,
 ): Promise<Array<GuideSource & { passage: string }>> {
-  const terms = segmentTerms(segmentName, branch);
+  const terms = segmentTerms(segmentName, products);
   const out: Array<GuideSource & { passage: string }> = [];
   const seen = new Set<string>();
 
@@ -971,12 +955,11 @@ async function loadGuideFactsWithArchiveInternal(
   const db = env.DB;
   if (!db) return { status: "skip" };
 
-  const [published, { tree }, { explainer }] = await Promise.all([
+  const [published, { explainer }] = await Promise.all([
     readCompletePublicationForTicker(db, ticker),
-    readBusinessTreeResponse(db, ticker),
     readBusinessExplainerResponse(db, ticker),
   ]);
-  if (!published.flow || !tree || !explainer) return { status: "skip" };
+  if (!published.flow || !explainer) return { status: "skip" };
 
   const flow = published.flow;
   const sinceYear = new Date(now.getTime() - 370 * DAY_MS).toISOString().slice(0, 10);
@@ -1013,12 +996,8 @@ async function loadGuideFactsWithArchiveInternal(
   )).filter((s): s is MaterialSnapshot => !!s);
 
   const mergedQuarters = mergeQuarters(flow.quarters, derived?.reports?.quarters ?? []);
-  const latestQuarter = selectGuideQuarter(mergedQuarters, tree, explainer);
+  const latestQuarter = selectGuideQuarter(mergedQuarters, explainer);
   if (!latestQuarter) {
-    const newestQ = mergedQuarters.at(-1)?.periodEnd;
-    if (newestQ && newestQ < tree.periodEnd) {
-      return { status: "later", reason: `waiting for financial quarters through ${tree.periodEnd} (latest=${newestQ})` };
-    }
     return { status: "skip" };
   }
 
@@ -1103,10 +1082,10 @@ async function loadGuideFactsWithArchiveInternal(
   const bySegment: Record<string, SegmentSupplemental> = {};
 
   for (const segment of latestQuarter.segments) {
-    const branch = tree.branches.find(b => b.flowNodeId === segment.id) ?? null;
+    const products = explainer.businesses.find(b => b.nodeId === segment.id)?.products ?? [];
     const { byPeriod: segOpHistory, passageIds: opPassageIds } = extractSegmentOperatingFacts(snapshots, segment.id, latestQuarter.currency);
-    const matEvidence = await readSegmentMaterialEvidence(env, snapshots, segment.name, branch, opPassageIds);
-    const segTerms = segmentTerms(segment.name, branch);
+    const matEvidence = await readSegmentMaterialEvidence(env, snapshots, segment.name, products, opPassageIds);
+    const segTerms = segmentTerms(segment.name, products);
     const trEvidence: Array<GuideSource & { passage: string }> = [];
     const segNotes: string[] = [];
 
@@ -1170,7 +1149,7 @@ async function loadGuideFactsWithArchiveInternal(
     };
   }
 
-  const facts = collectGuideFacts(flow, tree, explainer, {
+  const facts = collectGuideFacts(flow, explainer, {
     derivedFlow: derived?.reports ?? null,
     capital: derived?.capital ?? null,
     fundamentals,

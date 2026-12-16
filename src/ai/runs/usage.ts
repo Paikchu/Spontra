@@ -32,7 +32,7 @@ export type AiUsageCall = { at: string; durationMs: number; provider: string; ti
 
 /** Stage names start with the feature that made the call; the two business agents share a `business-` prefix. */
 function aiUsageKind(stage: string): string {
-  const business = /^business-(tree|explainer)(?:[-:]|$)/.exec(stage);
+  const business = /^business-(explainer)(?:[-:]|$)/.exec(stage);
   if (business) return business[1]!;
   return stage.split(/[-:]/, 1)[0] || stage;
 }

@@ -10,7 +10,6 @@ import { businessExplainerFingerprint, readBusinessExplainerResponse } from "../
 import { FEATURES, type Feature } from "../../foundation/policy/features-contract.ts";
 import { featureEnabled, featureTickersFor } from "../../foundation/financials/data/company-policy.ts";
 const FEATURE_NAME: Record<Feature, string> = { filings: "SEC 文件解析", tree: "业务解析", valuation: "估值评估" };
-import { businessTreeFingerprint, readBusinessTreeResponse } from "../../agents/company/business/tree/workflow.ts";
 import { securities } from "../../lib/catalog/issuer-directory.ts";
 import type { AiWorkflowBinding, AnalysisEnv } from "../../operations.ts";
 import { authenticateAdmin } from "./auth.ts";
@@ -37,7 +36,7 @@ const SETTLE_AFTER_MS = 60_000, MISSING_AFTER_MS = 10 * 60_000;
 
 type Binding = AiWorkflowBinding<Record<string, unknown>>;
 function binding(env: AnalysisEnv, kind: AiRunKind): Binding | undefined {
-  return (kind === "explainer" ? env.BUSINESS_EXPLAINER_WORKFLOW : kind === "tree" ? env.BUSINESS_TREE_WORKFLOW : kind === "valuation" ? env.VALUATION_WORKFLOW : undefined) as Binding | undefined;
+  return (kind === "explainer" ? env.BUSINESS_EXPLAINER_WORKFLOW : kind === "valuation" ? env.VALUATION_WORKFLOW : undefined) as Binding | undefined;
 }
 /** Each kind runs for the companies its feature is switched on for. */
 const featureOf = (kind: AiRunKind): Feature => kind === "explainer" ? "tree" : kind;
@@ -54,14 +53,12 @@ function blocked(env: AnalysisEnv, kind: AiRunKind, ticker: string): string | nu
 function automatic(env: AnalysisEnv, kind: AiRunKind, ticker: string): boolean {
   if (!enabled(env, kind, ticker)) return false;
   return kind === "explainer" ? !!env.BUSINESS_EXPLAINER_WORKFLOW && researchSearchConfigured(env)
-    : kind === "tree" ? !!env.BUSINESS_TREE_WORKFLOW && researchSearchConfigured(env)
     : kind === "valuation" ? !!env.VALUATION_WORKFLOW && env.VALUATION_ENABLED !== "false"
     : false;
 }
 /** The publication readers are served now, validated the same way the public read API does. */
 async function currentPublication(db: D1Database, kind: AiRunKind, ticker: string): Promise<unknown> {
   if (kind === "explainer") return (await readBusinessExplainerResponse(db, ticker)).explainer;
-  if (kind === "tree") return (await readBusinessTreeResponse(db, ticker, { research: true })).tree;
   return (await readValuationResponse(db, ticker)).report;
 }
 function currentVersion(kind: AiRunKind, publication: unknown): AiVersion | null {
@@ -99,7 +96,7 @@ async function settle(env: AnalysisEnv, store: AiRunStore, runs: AiRun[], now: n
   }));
 }
 
-const USAGE_KINDS: Record<AiRunKind, string[]> = { explainer: ["explainer"], tree: ["tree"], valuation: ["valuation", "valuation-research"] };
+const USAGE_KINDS: Record<AiRunKind, string[]> = { explainer: ["explainer"], valuation: ["valuation", "valuation-research"] };
 /** The last 30 days of the `ai_usage` ledger (migration 0023) by day; undefined when the table cannot be read. */
 async function usage(db: D1Database, kind: AiRunKind, ticker: string, now: number): Promise<AiUsageDay[] | undefined> {
   const kinds = USAGE_KINDS[kind], since = new Date(now - 30 * 86_400_000).toISOString();
@@ -121,7 +118,7 @@ async function start(env: AnalysisEnv, db: D1Database, kind: AiRunKind, ticker: 
   const runId = `${kind}-manual-${ticker.replace(/[^A-Za-z0-9]/g, "-")}-${body.requestId}`;
   if (await store.get(kind, ticker, runId)) return json({ runId, reused: true } satisfies AiRunStarted, 202);
 
-  const fingerprint = kind === "tree" ? await businessTreeFingerprint(env, ticker) : kind === "valuation" ? await valuationFingerprint(env, ticker) : kind === "explainer" ? await businessExplainerFingerprint(env, ticker) : null;
+  const fingerprint = kind === "valuation" ? await valuationFingerprint(env, ticker) : kind === "explainer" ? await businessExplainerFingerprint(env, ticker) : null;
   if (!fingerprint) return json({ error: "业务地图尚无完整财报，暂时无法生成。" }, 409);
   const params: Record<string, unknown> = { ticker, fingerprint };
   const runs = await settle(env, store, await store.runs(kind, ticker), now);
@@ -340,7 +337,7 @@ export async function handleAiRunsAdminRequest(request: Request, env: AnalysisEn
       if (!action && request.method === "GET") return json(await translationsAdmin(env, ticker!));
       return json({ error: "Not found" }, 404);
     }
-    const match = /^\/admin\/ai\/companies\/([A-Z][A-Z0-9.-]{0,11})\/(explainer|tree|valuation)(?:\/(runs|versions\/([0-9T:.Z-]{10,40})))?$/.exec(path);
+    const match = /^\/admin\/ai\/companies\/([A-Z][A-Z0-9.-]{0,11})\/(explainer|valuation)(?:\/(runs|versions\/([0-9T:.Z-]{10,40})))?$/.exec(path);
     if (!match) return json({ error: "Not found" }, 404);
     const [, ticker, kindName, action, versionId] = match;
     const kind = kindName as AiRunKind;

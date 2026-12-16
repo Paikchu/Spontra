@@ -1,6 +1,16 @@
-import { compactName, namedIn } from "../tree-runtime.ts";
+import { compactName, namedIn } from "../disclosures.ts";
 import type { MaterialRef, MaterialSnapshot, MaterialState } from "../../../../foundation/filing-material/contract.ts";
-import type { TreeFiling, TreeLibrary } from "./agent.ts";
+/** A filing the published flow itself was read from. */
+export type BusinessFiling = { url: string; title: string; publishedAt: string | null };
+export type BusinessLibrary = {
+  /** The newest annual report and the documents the flow was read from, as the library holds them. */
+  documents(): Promise<Array<{ url: string; title: string; publishedAt: string | null }>>;
+  /** Verbatim passages of one SEC document most about `terms`. */
+  read(url: string, terms: string[], maxChars: number): Promise<string | null>;
+  /** The issuer's own section on one disclosed business, verbatim. */
+  businessSection(names: string[], maxChars: number): Promise<{ url: string; title: string; text: string } | null>;
+};
+
 import { getFilingMaterial, listFilingMaterials, readMaterialSnapshot, requestFilingMaterial } from "../../../../foundation/filing-material/index.ts";
 import { filingMaterialMeta, readFilingMarkdown, searchFilingMarkdown } from "../../../../foundation/filing-material/read.ts";
 import { D1CacheStore } from "../../../../foundation/storage/sec-cache.ts";
@@ -50,7 +60,7 @@ export function selectBusinessSection(materials: MaterialSnapshot[], name: strin
   return { url: first.sourceUrl, title: `${material.filing.form} filed ${material.filing.filedAt} · ${first.title}`.slice(0, 300), text: lines.join("\n") };
 }
 
-export function treeLibrary(env: AnalysisEnv, ticker: string, flowFilings: TreeFiling[], options: { headings?: boolean; pinKey?: string } = {}): TreeLibrary {
+export function businessLibrary(env: AnalysisEnv, ticker: string, flowFilings: BusinessFiling[], options: { headings?: boolean; pinKey?: string } = {}): BusinessLibrary {
   const snapshots = new Map<string, MaterialSnapshot>();
   const load = async (state: MaterialState): Promise<MaterialSnapshot> => {
     if (state.status !== "ready") throw new Error(`FILING_MATERIAL_PENDING: ${state.filing.accession}`);

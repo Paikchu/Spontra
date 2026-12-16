@@ -1,4 +1,4 @@
-/* Model-written outputs (findings, business tree, explainer): runs and versions, on Spontra tokens. */
+/* Model-written outputs (valuation, explainer): runs and versions, on Spontra tokens. */
 .ai-pad { padding: 20px 0 32px; }
 .ai-empty { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-6); color: var(--ink-muted); font-size: 14px; }
 .ai-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-5); flex-wrap: wrap; }
@@ -41,17 +41,6 @@
 .ai-raw { margin-top: var(--space-4); font-size: 12px; }
 .ai-raw summary { color: var(--ink-muted); cursor: pointer; }
 .ai-raw pre { max-height: 420px; margin: var(--space-2) 0 0; padding: var(--space-3); overflow: auto; border-radius: var(--sp-radius-sm); background: var(--surface-sunken); color: var(--ink-soft); font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ai-tree, .ai-tree ul { margin: 0; padding-left: 18px; color: var(--ink-soft); font-size: 13px; line-height: 1.7; }
-.ai-tree li { margin: 2px 0; }
-.ai-tree strong { color: var(--ink); }
-.ai-tree-revenue { display: inline-flex; flex-wrap: wrap; gap: 8px; margin-left: var(--space-2); }
-.ai-tree-revenue span { color: var(--ink-muted); font-size: 12px; }
-.ai-tree-anchor { display: block; color: var(--ink-muted); font-size: 11.5px; line-height: 1.5; }
-.ai-tree-steps { margin: var(--space-2) 0 0; padding-left: 20px; }
-.ai-tree-steps li { margin-bottom: 10px; }
-.ai-tree-steps p { margin: 0 0 4px; }
-.ai-tree-steps code { display: block; color: var(--ink-muted); font-size: 11px; overflow-wrap: anywhere; }
-.ai-tree-steps pre { max-height: 220px; margin: 4px 0 0; }
 @media (max-width: 768px) { .ai-pad { padding: var(--space-4); } }
 
 /* 中文译文: coverage per resource, then each English string beside its Chinese. */

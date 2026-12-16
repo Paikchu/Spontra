@@ -10,7 +10,7 @@
  */
 import { proseFigures } from "../../lib/findings-runtime.ts";
 
-export type TranslatedResource = "flow" | "explainer" | "tree" | "events" | "filings" | "filing" | "valuation" | "artifact";
+export type TranslatedResource = "flow" | "explainer" | "events" | "filings" | "filing" | "valuation" | "artifact";
 /** English text → translated text, for one resource of one company in one locale. */
 export type TranslationTable = Readonly<Record<string, string>>;
 
@@ -31,8 +31,6 @@ const RULES: Record<TranslatedResource, Rule> = {
   flow: { keys: set("description", "customers", "monetization", "disclosure", "basisLabel"), skip: set("sources", "figures", "name", "products", "lineage", "amount", "revenue", "expenseComponents", "otherComponents", "revenueAdjustments") },
   // Business explanations: summaries, offerings, section titles and items. Business and product names and verbatim membership quotes are data.
   explainer: { keys: set("text", "title", "label"), skip: set("sources", "name", "products", "line", "companyName", "model", "fingerprint", "membership") },
-  // The business mind map: summaries, glosses and revenue models; the anchor is a verbatim filing passage.
-  tree: { keys: set("text", "gloss", "label"), skip: set("sources", "anchor", "name", "research", "companyName", "model", "fingerprint") },
   // The valuation: dimension rationales, scenario narratives, the written sections and gap messages; evidence excerpts,
   // facts, figures and identifiers stay as written.
   valuation: {

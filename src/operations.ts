@@ -75,7 +75,6 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   PRESENTATION_DAILY_CALLS?: string;
   /** Read-note model calls per UTC day (pipeline/financial-tasks.ts); default 120. */
   READ_NOTE_DAILY_CALLS?: string;
-  BUSINESS_TREE_WORKFLOW?: AiWorkflowBinding<{ ticker: string; fingerprint: string }>;
   /** The valuation assessment Workflow. */
   VALUATION_WORKFLOW?: AiWorkflowBinding<{ ticker: string; fingerprint: string; generation: number }>;
   MATERIAL_PREPARE_WORKFLOW?: AiWorkflowBinding<{ ticker: string; filings: MaterialFiling[]; recoveryRequestId?: string }>;
@@ -106,7 +105,6 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   AI_ENDPOINTS?: string;
   /** Underlying LLM providers configured by the admin (JSON), set only by `aiToolEnvironment`. */
   AI_PROVIDERS?: string;
-  /** "false" pauses the business-tree sweep; unset or anything else runs it. The admin's global switch overrides it. */
   BUSINESS_TREE_ENABLED?: string;
   /** The four feature lists and global switches after the admin's switches (JSON), set only by `companyPolicyEnvironment`. */
   FEATURE_RESOLVED?: string;

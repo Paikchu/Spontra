@@ -1,5 +1,5 @@
 /** Admin view of the model-written business-map outputs: who ran them, how far a run got, and every version published. */
-export type AiRunKind = "explainer" | "tree" | "valuation";
+export type AiRunKind = "explainer" | "valuation";
 export type AiRunStatus = "queued" | "running" | "waiting" | "succeeded" | "empty" | "superseded" | "cancelled" | "failed";
 export type AiRunTrigger = "manual" | "schedule";
 
@@ -25,7 +25,7 @@ export type AiVersionSummary = { items: number; sources: number; periodEnd: stri
 export type AiVersion = { id: string; savedAt: string; summary: AiVersionSummary; current: boolean };
 
 export type AiKindState = {
-  /** The company is in this task's list (the admin's AI switch, or the mind-map list for `tree`). */
+  /** The company is in this task's list. */
   enabled: boolean;
   /** Configuration that stops a manual run from starting; null when it can run. */
   blocked: string | null;

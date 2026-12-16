@@ -1,7 +1,7 @@
 import { SECTOR_LABELS, TAG_FACET_LABELS } from "../tags-contract.ts";
 import { INDUSTRY_CATEGORIES } from "../classification-contract.ts";
 import { buildUnits, checkTags, nameGuard, readAssignments, readTagReview, TAG_LIMITS, type TagDraft, type TagScope } from "../tags-runtime.ts";
-import { issuerNames } from "../tree-runtime.ts";
+import { issuerNames } from "../disclosures.ts";
 import { effectiveProviderFor, modelFor, reasoningFor } from "../../../../ai/config.ts";
 import { companyName, securities } from "../../../../lib/catalog/issuer-directory.ts";
 import { SecModelOutputError } from "../../../../ai/model-stream.ts";

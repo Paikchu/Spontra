@@ -103,7 +103,6 @@ const EVENT_LABELS: Record<string, string> = {
   "report.published": "文件分析发布",
   "map.derived": "财报拆解更新",
   "fundamentals.updated": "基本面指标更新",
-  "tree.published": "业务脑图发布",
   "business.guide.published": "业务地图发布",
   "macro.published": "宏观估值锚更新",
   "feature.settings": "开关/估值输入变更",

@@ -13,7 +13,6 @@ const REVISES: Partial<Record<EventType, readonly MapResource[]>> = {
   "report.published": ["company", "filings"],
   "filings.indexed": ["filings"],
   "explainer.published": ["company"],
-  "tree.published": ["company"],
   // A feature switched shown or hidden: every resource a feature publishes into, so the reader reloads what changed.
   "feature.settings": ["company", "filings", "events", "valuation"],
   "events.published": ["events"],

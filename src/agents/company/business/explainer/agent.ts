@@ -1,6 +1,6 @@
 import type { BusinessExplainer, BusinessExplanation, ExplainerClaim, ExplainerSource } from "../explainer-contract.ts";
 import { completeProductName, FIGURE, harnessSections, SECTION_LIMITS } from "../explainer-runtime.ts";
-import { compactName, issuerNames } from "../tree-runtime.ts";
+import { compactName, issuerNames } from "../disclosures.ts";
 import type { WebSearchService } from "../../../../ai/web-search/service.ts";
 import type { SearchHit } from "../../../../ai/web-search/types.ts";
 import { isSecUrl } from "../../../../foundation/sec-archive/sec-sources.ts";

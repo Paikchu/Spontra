@@ -1,10 +1,5 @@
 import {
   buildGuidePromptContextsTemplate,
-  TREE_BUDGET,
-  TREE_DESCRIBE_PROMPT,
-  TREE_DESCRIBE_REVIEW_PROMPT,
-  TREE_REVIEW_PROMPT,
-  PURE_PI_TREE_SYSTEM,
 } from "../../agents/company/business/index.ts";
 import { PURE_PI_FILING_SYSTEM } from "../../agents/company/earnings/index.ts";
 import {
@@ -21,87 +16,6 @@ import type {
   TraceToolCall,
 } from "../../ai/runs/article-trace-contract.ts";
 import { SEC_MODEL_OUTPUT_TOKENS } from "../../lib/retry-policy.ts";
-
-function buildTreeTemplateContext(doc: ArticleTraceDocument): TracePromptContext {
-  return {
-    id: `session:${doc.summary.traceId}:tree`,
-    source: "reconstructed",
-    phase: "business-tree",
-    label: "业务脑图拆解会话",
-    model: doc.summary.model,
-    effort: doc.summary.effort,
-    systemPrompt: PURE_PI_TREE_SYSTEM,
-    systemPromptChars: PURE_PI_TREE_SYSTEM.length,
-    nudgePrompt: "Continue the breakdown by calling the tools; call finish when it is complete.",
-    limits: {
-      maxTurns: TREE_BUDGET.turns,
-      hardTurnCap: 400,
-      wallMs: 60 * 60_000,
-      maxOutputTokens: SEC_MODEL_OUTPUT_TOKENS,
-      contextWindow: 128_000,
-      callsPerTurn: 4,
-      resultChars: 12_000,
-      maxQuietTurns: 2,
-      toolExecution: "sequential",
-      outputFormat: "tool_loop",
-      extraRules: [
-        { label: "搜索预算", value: `${TREE_BUDGET.searches} 次 search_web` },
-        { label: "阅读预算", value: `${TREE_BUDGET.reads} 次 read` },
-      ],
-    },
-  };
-}
-
-function enrichTreeAuxCalls(
-  auxCalls: readonly TraceStep[],
-): { auxCalls: TraceStep[]; auxPromptContexts: TracePromptContext[] } {
-  const contexts = new Map<string, TracePromptContext>();
-  const enriched = auxCalls.map(call => {
-    let key: string | null = null;
-    let label = call.label ?? call.phase;
-    let prompt: string | null = null;
-    if (call.phase.startsWith("business-tree-describe-review-")) {
-      key = "tree-judge:describe-review";
-      label = "节点描述独立复核";
-      prompt = `${TREE_DESCRIBE_REVIEW_PROMPT}\nReturn one valid JSON object only.`;
-    } else if (call.phase.startsWith("business-tree-describe-")) {
-      key = "tree-judge:describe";
-      label = "节点描述撰写";
-      prompt = `${TREE_DESCRIBE_PROMPT}\nReturn one valid JSON object only.`;
-    } else if (call.phase.startsWith("business-tree-review-")) {
-      key = "tree-judge:review";
-      label = "业务脑图独立审校";
-      prompt = `${TREE_REVIEW_PROMPT}\nReturn one valid JSON object only.`;
-    }
-    if (!key || !prompt) return call;
-    if (!contexts.has(key)) {
-      contexts.set(key, {
-        id: key,
-        source: "reconstructed",
-        phase: call.phase,
-        label,
-        model: call.model,
-        effort: call.effort ?? null,
-        systemPrompt: prompt,
-        systemPromptChars: prompt.length,
-        limits: {
-          wallMs: 5 * 60_000,
-          maxOutputTokens: SEC_MODEL_OUTPUT_TOKENS,
-          outputFormat: "json_object",
-        },
-      });
-    }
-    return {
-      ...call,
-      promptContextId: key,
-      guidance: {
-        source: "reconstructed" as const,
-        promptContextId: key,
-      },
-    };
-  });
-  return { auxCalls: enriched, auxPromptContexts: [...contexts.values()] };
-}
 
 function reconstructFilingBudgetLine(
   doc: ArticleTraceDocument,
@@ -175,17 +89,8 @@ export function ensureTraceGuidance(doc: ArticleTraceDocument): ArticleTraceDocu
       model: doc.summary.model,
       effort: doc.summary.effort,
     });
-  } else if (kind === "business-tree") {
-    mainContexts = [buildTreeTemplateContext(doc)];
   }
 
-  let auxCalls = doc.auxCalls;
-  let auxContexts: TracePromptContext[] = [];
-  if (kind === "business-tree" && doc.auxCalls.length) {
-    const enriched = enrichTreeAuxCalls(doc.auxCalls);
-    auxCalls = enriched.auxCalls;
-    auxContexts = enriched.auxPromptContexts;
-  }
 
   const runStartMs = Date.parse(doc.summary.startedAt);
   const defaultMain = mainContexts[0];
@@ -298,8 +203,6 @@ export function ensureTraceGuidance(doc: ArticleTraceDocument): ArticleTraceDocu
         const left = Math.max(0, maxTurns - step.step);
         if (kind === "filing-report") {
           budgetLine = reconstructFilingBudgetLine(doc, step, maxTurns, left);
-        } else if (kind === "business-tree") {
-          budgetLine = `Budget left: ${left} turns.${left <= 2 ? " The budget is almost spent: add what you have verified to the tree, then finish." : ""}`;
         }
         if (budgetLine) {
           budgetEscalated = isBudgetLineEscalated(budgetLine, left);
@@ -328,7 +231,7 @@ export function ensureTraceGuidance(doc: ArticleTraceDocument): ArticleTraceDocu
     };
   });
 
-  const promptContexts = [...mainContexts, ...auxContexts];
+  const promptContexts = mainContexts;
   const interventions = summarizeInterventions(steps);
   return {
     ...doc,
@@ -339,6 +242,5 @@ export function ensureTraceGuidance(doc: ArticleTraceDocument): ArticleTraceDocu
     },
     ...(promptContexts.length ? { promptContexts } : {}),
     steps,
-    auxCalls,
   };
 }

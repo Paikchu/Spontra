@@ -43,7 +43,7 @@ const stages: Record<string,string> = {identify:'识别公司',waiting_issuer:'�
 /** The financial map's preparation in order (financial-maintenance-runner.ts); waiting for the issuer comes before all of it. */
 const TASK_PHASES = ['identify','collect','history','audit'] as const;
 /** Which run a feature's progress line belongs to, when the feature has more than one kind of run. */
-const RUN_LABEL: Record<string,string> = {report:'文件摘要',items:'逐文件分析',explainer:'业务解读',tree:'业务脑图',valuation:'估值评估'};
+const RUN_LABEL: Record<string,string> = {report:'文件摘要',items:'逐文件分析',explainer:'业务解读',valuation:'估值评估'};
 const errors: Record<string,string> = {
   SEC_ISSUER_NOT_FOUND:'SEC 目录无此代码',
   SEC_ACCESS_PAUSED:'SEC 访问受限 · 退避重试',
@@ -81,7 +81,7 @@ const FEATURE_LABEL: Record<Feature,string> = LAYER_LABEL;
 const LAYER_HINT: Record<Layer,string> = {
   map:'利润、现金流、资产负债表与原始文件（其他功能的数据底座）',
   filings:'财报摘要、解读、报告与分析记忆',
-  tree:'业务脑图、业务解读与业务指南',
+  tree:'业务解读与业务指南',
   valuation:'公司估值评估报告与区间对比',
 };
 /** One problem per code: a filing's code (`<accession>:<code>`) joins the others of the same code, with its filing listed. */

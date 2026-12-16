@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AnalysisEnv } from "../../../../operations.ts";
-import { treeLibrary } from "./source.ts";
+import { businessLibrary } from "./source.ts";
 
 test("a blocked amendment does not replace an issuer's full annual business section", async () => {
   const ref = { ticker: "TEST", accession: "annual", version: "a" };
@@ -14,7 +14,7 @@ test("a blocked amendment does not replace an issuer's full annual business sect
     DB: { prepare: () => ({ bind: () => ({ all: async () => ({ results: rows.map(row => ({ payload: JSON.stringify(row) })) }) }) }) },
     SEC_FILINGS: { get: async () => ({ text: async () => JSON.stringify({ ref, filing, blocks: [] }) }) },
   } as unknown as AnalysisEnv;
-  const entries = await treeLibrary(env, "TEST", []).documents();
+  const entries = await businessLibrary(env, "TEST", []).documents();
   assert.deepEqual(entries.map(e => e.title), ["10-K filed 2026-01-25"]);
 });
 

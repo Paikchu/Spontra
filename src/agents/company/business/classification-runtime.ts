@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { businessSourceKey } from "../../../foundation/policy/taxonomy.ts";
 import { INDUSTRY_CATEGORIES, type IndustryCategory, type BusinessLinkReview, type BusinessSource } from "./classification-contract.ts";
-import { compactName } from "./tree-runtime.ts";
+import { compactName } from "./disclosures.ts";
 
 export const BUSINESS_CLASSIFICATION_VERSION = "business-classification.v1";
 export { businessSourceKey };

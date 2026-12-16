@@ -4,24 +4,22 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Refresh as LoaderCircle, Refresh as RefreshCw } from "reicon-react";
 import type { AiCompanyDetail, AiRun, AiRunKind, AiRunStarted, AiRunStatus, AiVersionDetail } from "@/src/api/admin/types/ai-runs-admin";
 import type { BusinessExplainer } from "@/src/agents/company/business/explainer-contract";
-import type { BusinessTree, TreeNode } from "@/src/agents/company/business/tree-contract";
 import type { ValuationPublication } from "@/src/agents/company/valuation/contract";
 import { adminApi, AdminApiError } from "./admin-api";
 import { fmtDateTime, fmtDurationSeconds, getSessionStorage, isAdminUnauthorized, usePolling } from "./admin-utils";
 import { completeRequestId, pendingRequestId } from "./financial-maintenance-state";
 import "./ai-runs.css";
-import { PLANS } from "./run-progress";
 
 const ValuationReportStage = lazy(() => import("./valuation-stage").then(m => ({ default: m.ValuationReportStage })));
 
 /** The BusinessView outputs this admin shows. */
 type ViewKind = AiRunKind;
-const KINDS: Array<[ViewKind, string]> = [["explainer", "业务解读"], ["tree", "业务脑图"], ["valuation", "估值评估"]];
+const KINDS: Array<[ViewKind, string]> = [["explainer", "业务解读"], ["valuation", "估值评估"]];
 const STATUS: Record<AiRunStatus, string> = { queued: "排队中", running: "运行中", waiting: "等待中", succeeded: "已完成", empty: "无可发布内容", superseded: "已跳过", cancelled: "已停止", failed: "失败" };
 const ACTIVE = new Set<AiRunStatus>(["queued", "running", "waiting"]);
 const badge = (status: AiRunStatus) => status === "failed" ? "failed" : status === "succeeded" ? "reviewed" : ACTIVE.has(status) ? "processing" : "";
 const STAGES: Array<[RegExp, (m: RegExpExecArray) => string]> = [
-  [/^(explainer|tree|valuation)-time$/, () => "记录开始时间"],
+  [/^(explainer|valuation)-time$/, () => "记录开始时间"],
   [/^valuation-input$/, () => "读取财务事实与材料目录"],
   [/^valuation-quote$/, () => "冻结参考收盘价与折现率基线"],
   [/^valuation-prior$/, () => "按历史先验试算"],
@@ -30,9 +28,6 @@ const STAGES: Array<[RegExp, (m: RegExpExecArray) => string]> = [
   [/^valuation-redteam$/, () => "反证检查"],
   [/^valuation-compose-t(\d+)/, m => `成稿 · 第 ${m[1]} 轮`],
   [/^valuation-publish$/, () => "发布"],
-  [/^tree-input$/, () => "读取业务列表"],
-  ...PLANS.tree.step,
-  [/^tree-publish$/, () => "发布"],
   [/^explainer-input$/, () => "读取业务列表"],
   [/^explainer-evidence-filing$/, () => "读取财报原文"],
   [/^explainer-evidence-(\d+)$/, m => `检索资料 · 第 ${Number(m[1]) + 1} 组`],
@@ -130,7 +125,7 @@ function KindDetail({ detail, onChanged, onError }: { detail: AiCompanyDetail; o
 }
 
 function summaryText(kind: AiRunKind, s: { items: number; sources: number; periodEnd: string | null }) {
-  const itemUnit = kind === "valuation" ? "项维度" : kind === "tree" ? "条业务线" : "项业务";
+  const itemUnit = kind === "valuation" ? "项维度" : "项业务";
   const sourceUnit = kind === "valuation" ? "条证据" : "个来源";
   return `${s.items} ${itemUnit} · ${s.sources} ${sourceUnit}${s.periodEnd ? ` · 报告期 ${s.periodEnd}` : ""}`;
 }
@@ -166,7 +161,7 @@ function Versions({ detail, onError }: { detail: AiCompanyDetail; onError: (erro
     <div className="ai-versions-head"><h3>生成结果</h3>{detail.versions.length > 0 && <div className="flex min-w-0 items-center gap-2"><span className="shrink-0 text-sm text-muted-foreground">版本</span><Select value={id} onValueChange={setId}><SelectTrigger aria-label="生成结果版本" className="w-80 max-w-full"><SelectValue /></SelectTrigger><SelectContent>{detail.versions.map((v, i) => <SelectItem key={v.id} value={v.id}>{v.current ? "当前 · " : `v${detail.versions.length - i} · `}{date(v.id)} · {summaryText(detail.kind, v.summary)}</SelectItem>)}</SelectContent></Select></div>}</div>
     {!detail.versions.length ? <p className="ai-muted">无已发布结果</p> : error ? <p className="ra-error">{error}</p> : !version || version.version.id !== id ? <p className="ai-muted"><LoaderCircle size={18} strokeWidth={1.5} className="ra-spin" /> 加载中</p>
       : <>{!version.version.current && <p className="ai-hint">历史版本</p>}
-        {detail.kind === "explainer" ? <ExplainerView explainer={version.publication as BusinessExplainer} /> : detail.kind === "valuation" ? <ValuationView report={version.publication as ValuationPublication} /> : <TreeView tree={version.publication as BusinessTree} />}
+        {detail.kind === "explainer" ? <ExplainerView explainer={version.publication as BusinessExplainer} /> : <ValuationView report={version.publication as ValuationPublication} />}
         <details className="ai-raw"><summary>原始 JSON</summary><pre>{JSON.stringify(version.publication, null, 2)}</pre></details></>}
   </section>;
 }
@@ -186,25 +181,4 @@ function ExplainerView({ explainer }: { explainer: BusinessExplainer }) {
     {b.products.length > 0 && <small>产品：{b.products.join("、")}</small>}
     {b.sections.map(s => <div key={s.id} className="ai-section"><h4>{s.title}</h4><ul>{s.items.map((item, i) => <li key={i}>{item.label && <strong>{item.label}：</strong>}{item.claim.text}</li>)}</ul></div>)}
   </article>)}</div>;
-}
-/** The breakdown as nested lists, and under each business the agent's turns: thought, action, and what the harness answered. */
-function TreeView({ tree }: { tree: BusinessTree }) {
-  const sourceTitle = (id: string) => tree.sources.find(s => s.id === id)?.title ?? id;
-  const Node = ({ node }: { node: TreeNode }) => <li>
-    <strong>{node.name}</strong>{node.gloss && <span className="ai-muted"> · {node.gloss}</span>}{node.flowNodeId && <small> （财报披露）</small>}
-    {node.revenue.length > 0 && <div className="ai-tree-revenue">{node.revenue.map((r, i) => <span key={i} title={`${r.text}（${r.sourceIds.map(sourceTitle).join("、")}）`}>¥ {r.label}</span>)}</div>}
-    {node.anchor && <small className="ai-tree-anchor" title={node.anchor.sourceIds.map(sourceTitle).join("、")}>“{node.anchor.text}”</small>}
-    {node.children.length > 0 && <ul>{node.children.map(c => <Node key={c.id} node={c} />)}</ul>}
-  </li>;
-  return <div className="ai-cards"><p className="ai-muted">报告期 {tree.periodEnd} · 模型 {tree.model} · {tree.sources.length} 个来源</p>{tree.branches.map(b => {
-    const steps = tree.research?.find(r => r.flowNodeId === b.flowNodeId)?.steps ?? [];
-    return <article key={b.flowNodeId} className="ai-card">
-      <header><strong>{b.name}</strong><small>{b.flowNodeId}</small></header>
-      {b.summary && <p>{b.summary.text}</p>}
-      <ul className="ai-tree">{b.children.map(c => <Node key={c.id} node={c} />)}</ul>
-      {steps.length > 0 && <details className="ai-raw"><summary>研究过程 · {steps.length} 轮</summary><ol className="ai-tree-steps">{steps.map((s, i) => <li key={i}>
-        <p><b>{s.action}</b> {s.thought}</p><code>{s.input}</code><pre>{s.observation}</pre>
-      </li>)}</ol></details>}
-    </article>;
-  })}</div>;
 }

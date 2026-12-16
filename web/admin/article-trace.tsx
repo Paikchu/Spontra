@@ -44,7 +44,7 @@ import {
 import "./article-trace.css";
 
 type Props = {
-  kind: Extract<ArticleTraceKind, "filing-report" | "valuation" | "business-guide-doc" | "business-guide-overview" | "business-tree">;
+  kind: Extract<ArticleTraceKind, "filing-report" | "valuation" | "business-guide-doc" | "business-guide-overview">;
   ticker: string;
   articleKey: string;
   version?: string | null;

@@ -2,7 +2,6 @@ export type ArticleTraceKind =
   | "filing-report"
   | "business-guide-doc"
   | "business-guide-overview"
-  | "business-tree"
   | "valuation"
   | "public-research";
 

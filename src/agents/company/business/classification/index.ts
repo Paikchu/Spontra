@@ -3,7 +3,7 @@ import type { MaterialRef } from "../../../../foundation/filing-material/contrac
 import { businessSourceKey, checkLinks, BUSINESS_CLASSIFICATION_VERSION, readReviews, settleLinks, type LinkDraft, type LinkFlowNode, type LinkReview, type SettledLink } from "../classification-runtime.ts";
 import { contentHash } from "../../../../lib/content-hash.ts";
 import { effectiveProviderFor, modelFor, reasoningFor } from "../../../../ai/config.ts";
-import { issuerNames } from "../tree-runtime.ts";
+import { issuerNames } from "../disclosures.ts";
 import { companyName } from "../../../../lib/catalog/issuer-directory.ts";
 import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../../operations.ts";

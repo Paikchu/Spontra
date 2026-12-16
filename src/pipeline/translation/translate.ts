@@ -5,7 +5,6 @@ import type { Locale } from "../../lib/locale.ts";
 import { checkTranslation, collectProse, normalizeTranslation, type TranslatedResource, type TranslationTable } from "../../foundation/publishing/translation-runtime.ts";
 import { effectiveProviderFor, modelFor, reasoningFor } from "../../ai/config.ts";
 import { readBusinessExplainerResponse } from "../../agents/company/business/explainer/workflow.ts";
-import { readBusinessTreeResponse } from "../../agents/company/business/tree/workflow.ts";
 import { readEventsResponse } from "../../agents/company/earnings/sec-events/read.ts";
 import { readMapDerived } from "../../foundation/financials/data/derived.ts";
 import { readCompletePublicationForTicker } from "../../foundation/financials/data/publication.ts";
@@ -48,8 +47,8 @@ const quiet = async <T>(work: () => Promise<T>): Promise<T | null> => { try { re
 /** Every English string the read API serves for the company, per resource, read the way the routes read them. */
 export async function readSources(db: D1Database, ticker: string, artifacts?: ArtifactStoreEnv): Promise<TranslationSource[]> {
   const repository = new D1SecRepository(db);
-  const [explainer, tree, events, page] = await Promise.all([
-    quiet(() => readBusinessExplainerResponse(db, ticker)), quiet(() => readBusinessTreeResponse(db, ticker)),
+  const [explainer, events, page] = await Promise.all([
+    quiet(() => readBusinessExplainerResponse(db, ticker)),
     quiet(() => readEventsResponse(db, ticker)), quiet(() => getPublicFilingPage(repository, ticker, null, "50")),
   ]);
   // The statement as the business-flow route serves it: the published pair and the older quarters assembled beside it.
@@ -58,7 +57,6 @@ export async function readSources(db: D1Database, ticker: string, artifacts?: Ar
   const sources: TranslationSource[] = [
     { resource: "flow", scope: "", strings: collectProse("flow", { flow: publication?.flow ?? null, reports }) },
     { resource: "explainer", scope: "", strings: collectProse("explainer", explainer?.explainer ?? null) },
-    { resource: "tree", scope: "", strings: collectProse("tree", tree?.tree ?? null) },
     { resource: "events", scope: "", strings: collectProse("events", events?.events ?? null) },
     { resource: "filings", scope: "", strings: collectProse("filings", (page as PublicFilingPage | null)?.filings ?? null) },
   ];

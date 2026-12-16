@@ -3,13 +3,9 @@ import {
   readBusinessMapDirectory,
   readBusinessMapDirectoryVersion,
   readBusinessMapDocument,
-  readBusinessTree,
-  readBusinessTreeResponse,
   type BusinessMapDirectory,
   type BusinessMapDocument,
   type BusinessMapVersionsResponse,
-  type BusinessTree,
-  type BusinessTreeResponse,
 } from "../../../agents/company/business/index.ts";
 import { readFiscalFocus, stampFlow, stampHistory } from "../../../agents/company/earnings/index.ts";
 import type { PublicCapitalStructure } from "../../../foundation/financials/capital-structure-contract.ts";
@@ -24,7 +20,7 @@ import { publicFlowSchema } from "../../../foundation/financials/runtime/schema.
 import { LAYERS, type Layer } from "../../../foundation/policy/features-contract.ts";
 import type { Locale } from "../../../lib/locale.ts";
 import type { InterfaceResult } from "../../types.ts";
-import { isFeatureHidden, requireTicker, resolveCompanyLayers, translateResource } from "../access.ts";
+import { requireTicker, resolveCompanyLayers, translateResource } from "../access.ts";
 
 function publicLayers(value: unknown): Record<Layer, boolean> | null {
   if (!value || typeof value !== "object") return null;
@@ -114,22 +110,6 @@ async function getRawBusinessFlow(
   };
 }
 
-async function getRawBusinessTree(
-  database: D1Database,
-  rawTicker: string,
-  locale: Locale | null,
-  resolvedLayers?: Record<Layer, boolean>,
-): Promise<InterfaceResult<BusinessTreeResponse>> {
-  const ticker = requireTicker(rawTicker);
-  const layers = resolvedLayers ?? await resolveCompanyLayers(database, ticker);
-  const hidden = await isFeatureHidden(database, ticker, layers, "tree", rawTicker);
-  const payload = await readBusinessTreeResponse(database, rawTicker, { hidden });
-  payload.tree = await translateResource(database, locale, "tree", rawTicker, payload.tree);
-  return {
-    payload,
-    cachePolicy: payload.status === "ready" ? "cacheable" : "no-store",
-  };
-}
 
 export async function getPublicCapitalStructure(
   database: D1Database,
@@ -153,7 +133,7 @@ export async function getPublicCompanyFlowAndBusiness(
   locale: Locale | null,
   resolvedLayers?: Record<Layer, boolean>,
 ): Promise<{
-  payload: CompleteFlowPublication & { tree: BusinessTree | null };
+  payload: CompleteFlowPublication;
   cacheable: boolean;
 }> {
   const layersResolved = resolvedLayers ?? await resolveCompanyLayers(database, requireTicker(ticker));
@@ -194,22 +174,8 @@ export async function getPublicCompanyFlowAndBusiness(
     };
   }
 
-  let tree: BusinessTree | null = null;
-  let supplementalFailed = false;
-
-  if (normalizedFlow.layers?.tree !== false && normalizedFlow.layers?.map !== false) {
-    try {
-      const treeResult = await getRawBusinessTree(database, ticker, locale, layersResolved);
-      tree = treeResult.payload.status === "ready"
-        ? readBusinessTree(treeResult.payload.tree, ticker)
-        : null;
-    } catch {
-      supplementalFailed = true;
-    }
-  }
-
   return {
-    payload: { ...normalizedFlow, tree },
-    cacheable: normalizedFlow.status === "ready" && !supplementalFailed,
+    payload: normalizedFlow,
+    cacheable: normalizedFlow.status === "ready",
   };
 }
