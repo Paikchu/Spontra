@@ -1,0 +1,511 @@
+import Foundation
+
+struct UserChatAttachmentDTO: Codable, Equatable, Sendable, Identifiable {
+    let kind: String
+    let ticker: String?
+    let label: String
+
+    var id: String { "\(kind):\(ticker ?? ""):\(label)" }
+}
+
+struct UserAgentBubbleDTO: Codable, Equatable, Sendable, Identifiable {
+    let bubbleId: String
+    let text: String
+    let emphasis: String?
+
+    var id: String { bubbleId }
+    var isMuted: Bool { emphasis == "muted" }
+}
+
+struct UserToolStepDTO: Decodable, Equatable, Sendable {
+    let label: String
+    let status: String
+}
+
+enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
+    case filing(ticker: String, filingKey: String, accessionNumber: String?)
+    case valuation(ticker: String)
+    case companyStream(ticker: String)
+    case marketReport(researchKind: String, reportId: String)
+    case macroStage(focusTab: String?, seriesId: String?, signalId: String?)
+    case portfolio
+    case threadItem(threadItemId: String)
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, ticker, filingKey, accessionNumber, researchKind, reportId, focusTab, seriesId, signalId, threadItemId
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try c.decode(String.self, forKey: .kind)
+        switch kind {
+        case "filing":
+            self = .filing(
+                ticker: try c.decode(String.self, forKey: .ticker),
+                filingKey: try c.decode(String.self, forKey: .filingKey),
+                accessionNumber: try c.decodeIfPresent(String.self, forKey: .accessionNumber)
+            )
+        case "valuation":
+            self = .valuation(ticker: try c.decode(String.self, forKey: .ticker))
+        case "company_stream":
+            self = .companyStream(ticker: try c.decode(String.self, forKey: .ticker))
+        case "market_report":
+            self = .marketReport(
+                researchKind: try c.decodeIfPresent(String.self, forKey: .researchKind) ?? "macro",
+                reportId: try c.decode(String.self, forKey: .reportId)
+            )
+        case "macro_stage":
+            self = .macroStage(
+                focusTab: try c.decodeIfPresent(String.self, forKey: .focusTab),
+                seriesId: try c.decodeIfPresent(String.self, forKey: .seriesId),
+                signalId: try c.decodeIfPresent(String.self, forKey: .signalId)
+            )
+        case "thread_item":
+            self = .threadItem(threadItemId: try c.decode(String.self, forKey: .threadItemId))
+        default:
+            self = .portfolio
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .filing(let ticker, let filingKey, let accessionNumber):
+            try c.encode("filing", forKey: .kind)
+            try c.encode(ticker, forKey: .ticker)
+            try c.encode(filingKey, forKey: .filingKey)
+            try c.encodeIfPresent(accessionNumber, forKey: .accessionNumber)
+        case .valuation(let ticker):
+            try c.encode("valuation", forKey: .kind)
+            try c.encode(ticker, forKey: .ticker)
+        case .companyStream(let ticker):
+            try c.encode("company_stream", forKey: .kind)
+            try c.encode(ticker, forKey: .ticker)
+        case .marketReport(let researchKind, let reportId):
+            try c.encode("market_report", forKey: .kind)
+            try c.encode(researchKind, forKey: .researchKind)
+            try c.encode(reportId, forKey: .reportId)
+        case .macroStage(let focusTab, let seriesId, let signalId):
+            try c.encode("macro_stage", forKey: .kind)
+            try c.encodeIfPresent(focusTab, forKey: .focusTab)
+            try c.encodeIfPresent(seriesId, forKey: .seriesId)
+            try c.encodeIfPresent(signalId, forKey: .signalId)
+        case .portfolio:
+            try c.encode("portfolio", forKey: .kind)
+        case .threadItem(let threadItemId):
+            try c.encode("thread_item", forKey: .kind)
+            try c.encode(threadItemId, forKey: .threadItemId)
+        }
+    }
+}
+
+struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
+    let briefingId: String
+    let category: String
+    let severity: String
+    let title: String
+    let summary: String
+    let ticker: String?
+    let target: UserBriefingTargetDTO
+    var readAt: String?
+    let dismissedAt: String?
+    let createdAt: String
+
+    var id: String { briefingId }
+    var isUnread: Bool { readAt == nil }
+
+    var categoryLabel: String {
+        switch category {
+        case "filing": "新财报"
+        case "valuation": "估值更新"
+        case "guardrail_breach": "红线预警"
+        case "portfolio_risk": "仓位简报"
+        case "macro_signal": "宏观预警"
+        case "market": "市场研报"
+        default: "简报"
+        }
+    }
+}
+
+struct UserRiskGuardrailDTO: Codable, Equatable, Sendable, Identifiable {
+    let ruleId: String
+    let kind: String
+    let ticker: String?
+    let label: String
+    let threshold: Double
+    let unit: String
+    let enabled: Bool
+    let lastState: String
+    let lastObservedValue: Double?
+
+    var id: String { ruleId }
+    var isBreached: Bool { enabled && lastState == "breached" }
+}
+
+struct UserRiskGuardrailInputDTO: Codable, Equatable, Sendable {
+    let ruleId: String?
+    let kind: String
+    let ticker: String?
+    let label: String?
+    let threshold: Double
+    let enabled: Bool?
+}
+
+struct RebalanceActionInputDTO: Codable, Equatable, Sendable, Identifiable {
+    let ticker: String
+    let positionId: String?
+    let action: String
+    let value: Double
+    let note: String?
+
+    var id: String { "\(ticker):\(positionId ?? ""):\(action):\(value)" }
+}
+
+struct RebalanceMetricsSnapshotDTO: Codable, Equatable, Sendable {
+    let netExposure: Double
+    let cashWeightPct: Double
+    let top1WeightPct: Double
+    let leverageRatio: Double
+}
+
+struct RebalanceStressComparisonDTO: Codable, Equatable, Sendable, Identifiable {
+    let scenarioId: String
+    let label: String
+    let beforeDrawdownPct: Double
+    let afterDrawdownPct: Double
+    let deltaPnl: Double
+
+    var id: String { scenarioId }
+}
+
+struct RebalanceSimulationResultDTO: Codable, Equatable, Sendable {
+    let baseCurrency: String
+    let actions: [RebalanceActionInputDTO]
+    let appliedSummary: [String]
+    let before: RebalanceMetricsSnapshotDTO
+    let after: RebalanceMetricsSnapshotDTO
+    let stressComparison: [RebalanceStressComparisonDTO]
+}
+
+struct RebalanceSimCardDTO: Codable, Equatable, Sendable {
+    let cardId: String
+    let title: String
+    let summary: String
+    let simulation: RebalanceSimulationResultDTO
+    let editable: Bool
+}
+
+struct GuardrailProposalCardDTO: Codable, Equatable, Sendable {
+    let cardId: String
+    let title: String
+    let rationale: String
+    let guardrail: UserRiskGuardrailInputDTO
+    let decision: String
+}
+
+struct ReportLinkCardDTO: Codable, Equatable, Sendable {
+    let cardId: String
+    let badge: String
+    let title: String
+    let summary: String
+    let ticker: String?
+    let publishedAt: String?
+    let target: UserBriefingTargetDTO
+}
+
+struct BrokerageStatusCardDTO: Codable, Equatable, Sendable {
+    let cardId: String
+    let status: String
+    let title: String
+    let subtitle: String
+    let actionLabel: String
+    let actionKind: String
+}
+
+struct MacroSignalCardMetricDTO: Codable, Equatable, Sendable {
+    let labelZh: String
+    let labelEn: String
+    let value: String
+    let seriesId: String?
+}
+
+struct MacroSignalCardHoldingImpactDTO: Codable, Equatable, Sendable, Identifiable {
+    let ticker: String
+    let weightPct: Double?
+    let pricePosition: String?
+    let gapToBasePct: Double?
+    let stressDrawdownPct: Double?
+    let note: String
+
+    var id: String { ticker }
+}
+
+struct MacroSignalCardDTO: Codable, Equatable, Sendable {
+    let cardId: String
+    let signalId: String
+    let category: String
+    let severity: String
+    let transition: String
+    let badge: String
+    let title: String
+    let asOf: String
+    let metrics: [MacroSignalCardMetricDTO]
+    let whatItMeans: String
+    let portfolioImpact: String
+    let valuationImpact: String
+    let affectedHoldings: [MacroSignalCardHoldingImpactDTO]
+    let suggestedFollowUps: [String]
+    let target: UserBriefingTargetDTO
+}
+
+enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
+    case rebalanceSim(RebalanceSimCardDTO)
+    case guardrailProposal(GuardrailProposalCardDTO)
+    case reportLink(ReportLinkCardDTO)
+    case brokerageStatus(BrokerageStatusCardDTO)
+    case macroSignal(MacroSignalCardDTO)
+
+    var id: String {
+        switch self {
+        case .rebalanceSim(let c): c.cardId
+        case .guardrailProposal(let c): c.cardId
+        case .reportLink(let c): c.cardId
+        case .brokerageStatus(let c): c.cardId
+        case .macroSignal(let c): c.cardId
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey { case kind }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try c.decode(String.self, forKey: .kind)
+        switch kind {
+        case "rebalance_sim":
+            self = .rebalanceSim(try RebalanceSimCardDTO(from: decoder))
+        case "guardrail_proposal":
+            self = .guardrailProposal(try GuardrailProposalCardDTO(from: decoder))
+        case "report_link":
+            self = .reportLink(try ReportLinkCardDTO(from: decoder))
+        case "brokerage_status":
+            self = .brokerageStatus(try BrokerageStatusCardDTO(from: decoder))
+        case "macro_signal":
+            self = .macroSignal(try MacroSignalCardDTO(from: decoder))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "Unknown card kind \(kind)")
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .rebalanceSim(let card):
+            try c.encode("rebalance_sim", forKey: .kind)
+            try card.encode(to: encoder)
+        case .guardrailProposal(let card):
+            try c.encode("guardrail_proposal", forKey: .kind)
+            try card.encode(to: encoder)
+        case .reportLink(let card):
+            try c.encode("report_link", forKey: .kind)
+            try card.encode(to: encoder)
+        case .brokerageStatus(let card):
+            try c.encode("brokerage_status", forKey: .kind)
+            try card.encode(to: encoder)
+        case .macroSignal(let card):
+            try c.encode("macro_signal", forKey: .kind)
+            try card.encode(to: encoder)
+        }
+    }
+}
+
+struct UserThreadItemDTO: Codable, Equatable, Sendable, Identifiable {
+    let seq: Int
+    let itemId: String
+    let clientMessageId: String?
+    let role: String
+    let status: String
+    let bubbles: [UserAgentBubbleDTO]
+    let cards: [UserAgentCardDTO]
+    let attachments: [UserChatAttachmentDTO]
+    let createdAt: String
+
+    var id: String { itemId }
+    var isUser: Bool { role == "user" }
+}
+
+struct UserAgentStateResponseDTO: Codable, Equatable, Sendable {
+    let hasPortfolioAccess: Bool
+    let lastSeq: Int
+    let items: [UserThreadItemDTO]
+    let briefings: [UserBriefingItemDTO]
+    let guardrails: [UserRiskGuardrailDTO]
+}
+
+struct UserAgentBriefingsResponseDTO: Decodable, Equatable, Sendable {
+    let briefings: [UserBriefingItemDTO]
+}
+
+struct UserAgentGuardrailsResponseDTO: Decodable, Equatable, Sendable {
+    let guardrails: [UserRiskGuardrailDTO]
+}
+
+enum UserAgentSseEventDTO: Sendable {
+    case ack(userItem: UserThreadItemDTO, operationId: String?)
+    case toolStatus(step: UserToolStepDTO)
+    case bubbleDelta(bubbleIndex: Int, bubbleId: String, text: String)
+    case bubbleDone(bubbleIndex: Int, bubble: UserAgentBubbleDTO)
+    case card(card: UserAgentCardDTO)
+    case guardBlocked(assistantItem: UserThreadItemDTO)
+    case done(assistantItem: UserThreadItemDTO, lastSeq: Int)
+    case error(message: String, assistantItem: UserThreadItemDTO?)
+
+    static func decode(from data: Data) throws -> UserAgentSseEventDTO {
+        struct Envelope: Decodable {
+            let type: String
+            let operationId: String?
+            let userItem: UserThreadItemDTO?
+            let step: UserToolStepDTO?
+            let bubbleIndex: Int?
+            let bubbleId: String?
+            let text: String?
+            let bubble: UserAgentBubbleDTO?
+            let card: UserAgentCardDTO?
+            let assistantItem: UserThreadItemDTO?
+            let lastSeq: Int?
+            let message: String?
+        }
+        let env = try JSONDecoder().decode(Envelope.self, from: data)
+        switch env.type {
+        case "ack":
+            guard let userItem = env.userItem else { throw ProfileLoginError.invalidResponse }
+            return .ack(userItem: userItem, operationId: env.operationId)
+        case "tool_status":
+            guard let step = env.step else { throw ProfileLoginError.invalidResponse }
+            return .toolStatus(step: step)
+        case "bubble_delta":
+            return .bubbleDelta(
+                bubbleIndex: env.bubbleIndex ?? 0,
+                bubbleId: env.bubbleId ?? "live_0",
+                text: env.text ?? ""
+            )
+        case "bubble_done":
+            guard let bubble = env.bubble else { throw ProfileLoginError.invalidResponse }
+            return .bubbleDone(bubbleIndex: env.bubbleIndex ?? 0, bubble: bubble)
+        case "card":
+            guard let card = env.card else { throw ProfileLoginError.invalidResponse }
+            return .card(card: card)
+        case "guard_blocked":
+            guard let assistantItem = env.assistantItem else { throw ProfileLoginError.invalidResponse }
+            return .guardBlocked(assistantItem: assistantItem)
+        case "done":
+            guard let assistantItem = env.assistantItem else { throw ProfileLoginError.invalidResponse }
+            return .done(assistantItem: assistantItem, lastSeq: env.lastSeq ?? assistantItem.seq)
+        case "error":
+            return .error(message: env.message ?? "请求失败", assistantItem: env.assistantItem)
+        default:
+            throw ProfileLoginError.invalidResponse
+        }
+    }
+}
+
+struct PendingFilingTarget: Equatable, Sendable {
+    let ticker: String
+    let accession: String
+}
+
+#if DEBUG
+// MARK: - 模拟器对话流调试夹具（`-agentPreview`，仅 DEBUG）
+
+enum AgentPreviewFixtures {
+    static func iso(minutesAgo: Double) -> String {
+        ISO8601DateFormatter().string(from: Date().addingTimeInterval(-minutesAgo * 60))
+    }
+
+    static var initialItems: [UserThreadItemDTO] {
+        var items: [UserThreadItemDTO] = []
+        let pairs: [(String, [String])] = [
+            ("帮我看看 NVDA 现在的估值位置", [
+                "**NVDA** 当前前瞻 P/E 约 32x，处于近五年估值区间的中枢偏下位置。",
+                "数据中心收入仍是核心驱动，Blackwell 放量后毛利率有望维持在 **73%** 以上。"
+            ]),
+            ("我的持仓集中度高吗？", [
+                "你的前五大持仓合计约占 **68%**，单一标的 NVDA 占比 36%，集中度偏高。",
+                "如果希望把单票上限控制在 25%，可以考虑分批减仓约 11 个百分点。"
+            ])
+        ]
+        var seq = 1
+        for (idx, pair) in pairs.enumerated() {
+            let minutes = Double(240 - idx * 90)
+            items.append(UserThreadItemDTO(
+                seq: seq, itemId: "u_fixture_\(idx)", clientMessageId: "fixture_\(idx)", role: "user",
+                status: "completed",
+                bubbles: [UserAgentBubbleDTO(bubbleId: "ub_fixture_\(idx)", text: pair.0, emphasis: "normal")],
+                cards: [], attachments: [], createdAt: iso(minutesAgo: minutes)
+            ))
+            seq += 1
+            items.append(UserThreadItemDTO(
+                seq: seq, itemId: "a_fixture_\(idx)", clientMessageId: "fixture_\(idx)", role: "assistant",
+                status: "completed",
+                bubbles: pair.1.enumerated().map { UserAgentBubbleDTO(bubbleId: "ab_fixture_\(idx)_\($0.offset)", text: $0.element, emphasis: "normal") },
+                cards: [], attachments: [], createdAt: iso(minutesAgo: minutes - 1)
+            ))
+            seq += 1
+        }
+        return items
+    }
+
+    static let replyBubbles: [String] = [
+        "好的，我先基于你当前的持仓快照做一次快速复盘。整体来看，组合的 **Beta 约为 1.32**，对纳指的敏感度偏高，主要来自半导体和大型科技股的叠加暴露。",
+        "具体到个股：NVDA 仓位占比 36%，近一个月贡献了组合约 60% 的波动；AAPL 与 MSFT 合计 22%，属于相对稳健的压舱石。若市场出现 10% 级别的回撤，组合预计回撤在 **13%–15%** 区间。",
+        "我的建议是：把 NVDA 单票上限设为 25%，减出来的资金可分配到现金或低相关资产。需要的话，我可以帮你发起一次调仓压测推演。"
+    ]
+
+    static func stream(clientMessageId: String, text: String, lastSeq: Int) -> AsyncThrowingStream<UserAgentSseEventDTO, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                let op = clientMessageId
+                let userItem = UserThreadItemDTO(
+                    seq: lastSeq + 1, itemId: "usr_\(op.suffix(8))", clientMessageId: op, role: "user",
+                    status: "completed",
+                    bubbles: [UserAgentBubbleDTO(bubbleId: "ub_\(op.suffix(8))", text: text, emphasis: "normal")],
+                    cards: [], attachments: [], createdAt: iso(minutesAgo: 0)
+                )
+                try await Task.sleep(for: .milliseconds(350))
+                continuation.yield(.ack(userItem: userItem, operationId: op))
+                continuation.yield(.toolStatus(step: UserToolStepDTO(label: "正在读取持仓快照…", status: "running")))
+                try await Task.sleep(for: .milliseconds(900))
+                continuation.yield(.toolStatus(step: UserToolStepDTO(label: "正在读取持仓快照…", status: "done")))
+
+                // 模拟服务端 4~10Hz 的分块推送：每次推送累计全文，块大小不均匀
+                for (index, full) in replyBubbles.enumerated() {
+                    let chars = Array(full)
+                    var cursor = 0
+                    while cursor < chars.count {
+                        cursor = min(chars.count, cursor + Int.random(in: 6...22))
+                        continuation.yield(.bubbleDelta(
+                            bubbleIndex: index,
+                            bubbleId: "live_\(op.prefix(6))_\(index + 1)", text: String(chars[0..<cursor])
+                        ))
+                        try await Task.sleep(for: .milliseconds(Int.random(in: 140...260)))
+                    }
+                }
+
+                let finalBubbles = replyBubbles.enumerated().map {
+                    UserAgentBubbleDTO(bubbleId: "ab_\(op.prefix(6))_\($0.offset + 1)", text: $0.element, emphasis: "normal")
+                }
+                for (idx, bubble) in finalBubbles.enumerated() {
+                    continuation.yield(.bubbleDone(bubbleIndex: idx, bubble: bubble))
+                }
+                let assistant = UserThreadItemDTO(
+                    seq: lastSeq + 2, itemId: "ast_\(op.suffix(8))", clientMessageId: op, role: "assistant",
+                    status: "completed", bubbles: finalBubbles,
+                    cards: [], attachments: [], createdAt: iso(minutesAgo: 0)
+                )
+                continuation.yield(.done(assistantItem: assistant, lastSeq: lastSeq + 2))
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+#endif

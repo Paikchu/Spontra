@@ -1,0 +1,9 @@
+{
+  "id" : "3b251c21-2e5a-43dd-abe3-0fb7acff1798",
+  "targets" : [
+    {
+      "id" : "437df033-3cbf-4edd-81cc-11a8f8ed4155",
+      "name" : "SpontraApp"
+    }
+  ]
+}
