@@ -243,6 +243,9 @@ function createFakeSdk(options: {
   priceProvider?: () => string;
   failAccounts?: boolean;
   emptyAccounts?: boolean;
+  failPositions?: boolean;
+  malformedPositions?: boolean;
+  emptyPositions?: boolean;
   onCall?: () => void;
 } = {}): SnapTradePersonalSdk {
   const priceProvider = options.priceProvider ?? (() => "150");
@@ -303,6 +306,9 @@ function createFakeSdk(options: {
         };
       },
       async getAllAccountPositions() {
+        if (options.failPositions) throw new Error("Positions temporarily unavailable");
+        if (options.malformedPositions) return { data: {} } as never;
+        if (options.emptyPositions) return { data: { results: [], data_freshness: { as_of: "2026-12-10T10:02:00Z" } } };
         return {
           data: {
             results: [
@@ -518,6 +524,28 @@ test("stale-if-error preserves non-empty cached positions when forceRefresh fail
   assert.equal(forced.dashboard.accounts.length, 1);
   assert.equal(forced.dashboard.snapshot?.positions.length, 1);
   assert.ok(forced.dashboard.cache?.lastSyncError?.includes("Upstream brokerage timeout"));
+});
+
+test("position outages and malformed payloads cannot overwrite the last complete portfolio", async () => {
+  const { db } = createMockPortfolioDb();
+  const env = { DB: db, SNAPTRADE_CLIENT_ID: "cid", SNAPTRADE_CONSUMER_KEY: "ckey" };
+  const initialTime = new Date("2026-12-10T10:00:00.000Z");
+  const initial = await readPortfolioDashboard(env, { sdk: createFakeSdk(), fetcher: fakeFetcher, now: initialTime });
+  assert.equal(initial.dashboard.snapshot?.positions.length, 1);
+  for (const options of [{ failPositions: true }, { malformedPositions: true }]) {
+    const result = await readPortfolioDashboard(env, {
+      forceRefresh: true, sdk: createFakeSdk(options), fetcher: fakeFetcher, now: new Date("2026-12-10T10:01:00.000Z"),
+    });
+    assert.equal(result.dashboard.snapshot?.positions.length, 1);
+    assert.equal(result.dashboard.retrievedAt, initial.dashboard.retrievedAt);
+    assert.equal(result.dashboard.cache?.stale, true);
+    assert.match(result.dashboard.cache?.lastSyncError ?? "", /positions/i);
+  }
+  const emptied = await readPortfolioDashboard(env, {
+    forceRefresh: true, sdk: createFakeSdk({ emptyPositions: true }), fetcher: fakeFetcher, now: new Date("2026-12-10T10:02:00.000Z"),
+  });
+  assert.equal(emptied.dashboard.snapshot?.positions.length, 0, "an explicitly successful empty result is authoritative");
+  assert.equal(emptied.dashboard.cache?.stale, false);
 });
 
 test("forceRefresh bypasses fresh D1 cache and updates stored data", async () => {

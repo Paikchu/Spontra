@@ -221,7 +221,10 @@ async function syncPortfolioCache(
       now,
     });
 
-    if (isCatastrophicFetchFailure(payload)) {
+    const criticalFailureWithSnapshot = options.existing?.payload.snapshot != null
+      && payload.partialFailures.some((f) =>
+        f.scope === "accounts" || f.scope === "connections" || f.scope === "positions" || f.scope === "balances");
+    if (isCatastrophicFetchFailure(payload) || criticalFailureWithSnapshot) {
       const errorMsg = formatFailuresSummary(payload.partialFailures) || "SnapTrade sync failed";
       if (options.existing) {
         if (env.DB) {

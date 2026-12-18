@@ -251,26 +251,30 @@ export async function fetchPersonalPortfolio(
   ]);
 
   let connections: BrokerageAuthorization[] = [];
-  if (connectionsRes.status === "fulfilled") {
-    connections = Array.isArray(connectionsRes.value.data) ? connectionsRes.value.data : [];
+  if (connectionsRes.status === "fulfilled" && Array.isArray(connectionsRes.value.data)) {
+    connections = connectionsRes.value.data;
   } else {
     partialFailures.push({
       scope: "connections",
       accountId: null,
       accountName: null,
-      message: sanitizeErrorMessage(connectionsRes.reason, secrets),
+      message: connectionsRes.status === "rejected"
+        ? sanitizeErrorMessage(connectionsRes.reason, secrets)
+        : "Invalid SnapTrade connections response",
     });
   }
 
   let rawAccounts: SnapTradeFetchedAccountBundle["account"][] = [];
-  if (accountsRes.status === "fulfilled") {
-    rawAccounts = Array.isArray(accountsRes.value.data?.results) ? accountsRes.value.data.results : [];
+  if (accountsRes.status === "fulfilled" && Array.isArray(accountsRes.value.data?.results)) {
+    rawAccounts = accountsRes.value.data.results;
   } else {
     partialFailures.push({
       scope: "accounts",
       accountId: null,
       accountName: null,
-      message: sanitizeErrorMessage(accountsRes.reason, secrets),
+      message: accountsRes.status === "rejected"
+        ? sanitizeErrorMessage(accountsRes.reason, secrets)
+        : "Invalid SnapTrade accounts response",
     });
   }
 
@@ -324,15 +328,17 @@ export async function fetchPersonalPortfolio(
       let positions: SnapTradeFetchedAccountBundle["positions"] = [];
       let positionsAsOf: string | null = null;
       if (isInvestment) {
-        if (positionsRes.status === "fulfilled" && positionsRes.value) {
-          positions = Array.isArray(positionsRes.value.data?.results) ? positionsRes.value.data.results : [];
+        if (positionsRes.status === "fulfilled" && Array.isArray(positionsRes.value?.data?.results)) {
+          positions = positionsRes.value.data.results;
           positionsAsOf = positionsRes.value.data?.data_freshness?.as_of ?? null;
-        } else if (positionsRes.status === "rejected") {
+        } else {
           partialFailures.push({
             scope: "positions",
             accountId,
             accountName,
-            message: sanitizeErrorMessage(positionsRes.reason, secrets),
+            message: positionsRes.status === "rejected"
+              ? sanitizeErrorMessage(positionsRes.reason, secrets)
+              : "Invalid SnapTrade positions response",
           });
         }
       }
