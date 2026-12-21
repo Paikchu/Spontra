@@ -19,7 +19,7 @@
    ```dotenv
    SNAPTRADE_CLIENT_ID=your-personal-client-id
    SNAPTRADE_CONSUMER_KEY=your-personal-consumer-key
-   # 可选：限制 account.businessview.info 的持仓访问仅允许本人受邀邮箱
+   # 必填：限制 account.businessview.info 的持仓访问仅允许本人受邀邮箱（未配置将返回 403）
    PORTFOLIO_OWNER_EMAIL=you@example.com
    ```
 2. 执行本地 D1 迁移并启动 Worker：
@@ -34,7 +34,7 @@
 ```bash
 npx wrangler secret put SNAPTRADE_CLIENT_ID
 npx wrangler secret put SNAPTRADE_CONSUMER_KEY
-# 可选
+# 必填：绑定本人受邀邮箱（未配置时 /api/profile/v1/portfolio 将返回 403）
 npx wrangler secret put PORTFOLIO_OWNER_EMAIL
 ```
 

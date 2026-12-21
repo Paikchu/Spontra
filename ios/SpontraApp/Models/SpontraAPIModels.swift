@@ -1100,6 +1100,11 @@ enum FinanceFormat {
     }
 
     @MainActor
+    static func monthDayTime(_ date: Date) -> String {
+        monthDayTimeFormatter.string(from: date)
+    }
+
+    @MainActor
     static func monthDayTime(_ raw: String?) -> String {
         guard let raw, !raw.isEmpty else { return "—" }
         guard let date = parseISO(raw) else { return String(raw.prefix(16)) }

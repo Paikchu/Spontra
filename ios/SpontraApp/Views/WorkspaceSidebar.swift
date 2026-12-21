@@ -169,11 +169,20 @@ struct WorkspaceSidebar: View {
                     }
                 }
 
+                let hasServerSyncError = !(dashboard.cache?.lastSyncError?
+                    .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                let syncFailureDateText: String? = if store.portfolioSyncFailed || hasServerSyncError {
+                    formattedSyncDate(for: dashboard)
+                } else {
+                    nil
+                }
+
                 return .populated(.init(
                     baseCurrency: resolvedBase,
                     netEquity: snapshot.exposure.netEquity,
                     dayPnl: resolvedDayPnl,
-                    dayChangePct: resolvedDayChangePct
+                    dayChangePct: resolvedDayChangePct,
+                    syncFailureDateText: syncFailureDateText
                 ))
             }
             if dashboard.configured, dashboard.accounts.isEmpty, !dashboard.connections.isEmpty {
@@ -186,6 +195,20 @@ struct WorkspaceSidebar: View {
             return .syncing(detail: "正在拉取持仓快照…")
         }
         return nil
+    }
+
+    private func formattedSyncDate(for dashboard: PortfolioDashboardDTO) -> String {
+        if let raw = dashboard.cache?.syncedAt?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            return FinanceFormat.monthDayTime(raw)
+        }
+        let retrieved = dashboard.retrievedAt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !retrieved.isEmpty {
+            return FinanceFormat.monthDayTime(retrieved)
+        }
+        if let loadedAt = store.portfolioLoadedAt {
+            return FinanceFormat.monthDayTime(loadedAt)
+        }
+        return "未知时间"
     }
 
     private func currencySymbol(for code: String) -> String {
@@ -224,7 +247,10 @@ struct WorkspaceSidebar: View {
     private var sidebarScrollView: some View {
         let heroState = portfolioHeroState
         let hasHero = heroState != nil
+        let showsFallbackPortfolioRow = !hasHero && !store.portfolioSyncFailed && store.portfolioError == nil
         let slotShift: CGFloat = hasHero ? 1.15 : 0
+        let watchlistTitleSlot: CGFloat = hasHero ? 2.35 : (showsFallbackPortfolioRow ? 2.2 : 1.2)
+        let watchlistRowsSlot: CGFloat = hasHero ? 3.35 : (showsFallbackPortfolioRow ? 3.2 : 2.2)
 
         return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
@@ -244,7 +270,7 @@ struct WorkspaceSidebar: View {
                         store.selectDestination(.home)
                     }
 
-                    if !hasHero {
+                    if showsFallbackPortfolioRow {
                         primaryEntryRow(
                             icon: "briefcase",
                             title: "持仓",
@@ -262,9 +288,9 @@ struct WorkspaceSidebar: View {
                 watchlistTitle
                     .padding(.top, isDocked ? 18 : 26)
                     .padding(.bottom, isDocked ? 6 : 10)
-                    .modifier(sidebarRowScrollEffect(stretchSlot: hasHero ? 2.35 : 2.2))
+                    .modifier(sidebarRowScrollEffect(stretchSlot: watchlistTitleSlot))
 
-                watchlistRows(baseStretchSlot: hasHero ? 3.35 : 3.2)
+                watchlistRows(baseStretchSlot: watchlistRowsSlot)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -292,12 +318,26 @@ struct WorkspaceSidebar: View {
                 currencyCode: summary.baseCurrency
             )
             let accessibilityDayChange = dayChangeText.isEmpty ? "" : "，今日涨跌 \(dayChangeText)"
+            let accessibilitySyncHint = summary.syncFailureDateText.map { "，同步失败，数据同步于 \($0)" } ?? ""
 
             Button {
                 DesignTokens.selectionTick()
                 store.selectDestination(.portfolio)
             } label: {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let syncFailureDateText = summary.syncFailureDateText {
+                        HStack(spacing: 4) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .font(.system(size: isDocked ? 10 : 11, weight: .semibold))
+                            Text("同步失败 · \(syncFailureDateText)")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                        }
+                        .foregroundStyle(DesignTokens.Colors.financialShift)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                        .padding(.bottom, 4)
+                    }
+
                     HStack(alignment: .firstTextBaseline, spacing: 2) {
                         Text(amountPrefix)
                             .font(.system(size: isDocked ? 20 : heroCurrencySize, weight: .semibold, design: .rounded))
@@ -329,7 +369,7 @@ struct WorkspaceSidebar: View {
             .padding(.horizontal, contentLeadingInset)
             .padding(.bottom, isDocked ? 16 : 22)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("总净资产 \(accessibilityAmount)\(accessibilityDayChange)")
+            .accessibilityLabel("总净资产 \(accessibilityAmount)\(accessibilityDayChange)\(accessibilitySyncHint)")
             .accessibilityHint("打开持仓详情")
 
         case .syncing(let detail):
@@ -660,6 +700,7 @@ private enum SidebarPortfolioHeroState {
         let netEquity: Double
         let dayPnl: Double?
         let dayChangePct: Double?
+        let syncFailureDateText: String?
     }
 
     case populated(Summary)

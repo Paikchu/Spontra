@@ -160,12 +160,13 @@ final class SpontraStore {
     var isRefreshingPortfolioInBackground: Bool = false
     var isDiagnosingPortfolio: Bool = false
     var portfolioError: String?
+    var portfolioSyncFailed: Bool = false
+    private(set) var portfolioLoadedAt: Date?
     private var inFlightPortfolioTask: Task<Void, Never>?
     private var inFlightPortfolioDiagnosisId: String?
     private var inFlightPortfolioRemoteRefresh: Bool = false
     private var portfolioFollowUpTask: Task<Void, Never>?
     private var portfolioFollowUpAttempts: Int = 0
-    private var portfolioLoadedAt: Date?
     private var portfolioETag: String?
     private var portfolioRequestToken: Int = 0
     private let portfolioRefreshTTL: TimeInterval = 60
@@ -702,6 +703,9 @@ final class SpontraStore {
                 portfolioDashboard = cachedPortfolio.value
                 portfolioLoadedAt = cachedPortfolio.meta.savedAt
                 portfolioETag = cachedPortfolio.meta.etag
+                let hasServerSyncError = !(cachedPortfolio.value.cache?.lastSyncError?
+                    .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                portfolioSyncFailed = hasServerSyncError
                 let tickers = cachedPortfolio.value.snapshot?.positions.map(\.ticker) ?? []
                 if !tickers.isEmpty {
                     TickerIconCache.shared.prefetch(tickers: tickers)
@@ -1282,6 +1286,7 @@ final class SpontraStore {
         isRefreshingPortfolioInBackground = false
         portfolioDashboard = nil
         portfolioError = nil
+        portfolioSyncFailed = false
         portfolioLoadedAt = nil
         portfolioETag = nil
         privateCache.remove(forKey: Self.portfolioCacheKey)
@@ -1344,6 +1349,7 @@ final class SpontraStore {
 
         if !force,
            !bypassLocalTTLOnly,
+           !portfolioSyncFailed,
            diagnosisId == nil,
            let existing = portfolioDashboard,
            let loadedAt = portfolioLoadedAt {
@@ -1392,6 +1398,9 @@ final class SpontraStore {
                     self.portfolioDashboard = dashboard
                     self.portfolioLoadedAt = Date()
                     self.portfolioError = nil
+                    let hasServerSyncError = !(dashboard.cache?.lastSyncError?
+                        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    self.portfolioSyncFailed = hasServerSyncError
                     if diagnosisId == nil {
                         self.portfolioETag = etag
                         self.privateCache.saveRaw(
@@ -1421,6 +1430,9 @@ final class SpontraStore {
                 case .notModified(let etag, let serverRefreshing):
                     self.portfolioLoadedAt = Date()
                     self.portfolioError = nil
+                    let hasServerSyncError = !(self.portfolioDashboard?.cache?.lastSyncError?
+                        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    self.portfolioSyncFailed = hasServerSyncError
                     if let etag {
                         self.portfolioETag = etag
                     }
@@ -1444,12 +1456,11 @@ final class SpontraStore {
                 return
             } catch {
                 guard self.portfolioRequestToken == token else { return }
-                if case ProfileLoginError.forbidden = error {
+                if !self.account.isSignedIn {
                     self.clearPortfolioState()
-                    self.portfolioError = error.localizedDescription
-                } else if !self.account.isSignedIn {
-                    self.clearPortfolioState()
-                } else if isForegroundLoad {
+                } else {
+                    // 同步失败时保留已有内存与本地磁盘缓存，不清空持仓数据
+                    self.portfolioSyncFailed = true
                     self.portfolioError = error.localizedDescription
                 }
             }
