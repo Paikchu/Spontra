@@ -1,3 +1,4 @@
+import type { StudyPlan } from "./study.ts";
 import { EXCLUDED_HOSTS, hostOf, readWebPage } from "../../../../ai/web-search/read-page.ts";
 import { researchSearch } from "../../../../ai/web-search/research-search.ts";
 import { publicUrl } from "../../../../ai/web-search/validation.ts";
@@ -127,18 +128,23 @@ export function dateline(text: string): string | null {
   return Number.isFinite(+date) && date.getUTCDate() === Number(match[2]) ? date.toISOString().slice(0,10) : null;
 }
 
-export async function readResearch(env: AnalysisEnv, facts: GuideFacts, runId: string, tools: TraceToolCall[]) {
+export async function readResearch(env: AnalysisEnv, facts: GuideFacts, runId: string, tools: TraceToolCall[], plan?: StudyPlan) {
   const service = researchSearch(env, { runId, kind: "business-guide" });
   const policy = { scope: "business-guide:" + facts.ticker, maxAgeMs: 7 * 86400000 };
-  const queries = researchQuestions(facts);
+  const enduring = new Set(plan?.products.map(p => p.query) ?? []);
+  const queries = [...new Set([...(plan?.products.map(p => p.query) ?? []),
+    ...(plan?.questions.map(q => q.query) ?? []),
+    facts.company + " investor earnings call transcript strategy products customers",
+    facts.company + " careers engineering product development",
+    ...researchQuestions(facts)])].slice(0, 18);
   const since = new Date(Date.parse(facts.asOf) - 365 * 86400000).toISOString().slice(0, 10);
   const searches = await Promise.all(queries.map(async query => {
     const at = Date.now();
     let count = 0;
     try {
-      const search = await service.search({ query, maxResults: 7, excludeDomains: GUIDE_EXCLUDED_HOSTS, startDate: since }, policy);
+      const search = await service.search({ query, maxResults: 7, excludeDomains: GUIDE_EXCLUDED_HOSTS, ...(enduring.has(query) ? {} : { startDate: since }) }, policy);
       const hits = search.data.results.flatMap(hit => {
-        if (!hit.title.trim() || (hit.publishedAt && (hit.publishedAt.slice(0,10) < since || hit.publishedAt.slice(0,10) > facts.asOf))) return [];
+        if (!hit.title.trim() || (hit.publishedAt && ((!enduring.has(query) && hit.publishedAt.slice(0,10) < since) || hit.publishedAt.slice(0,10) > facts.asOf))) return [];
         let url: string;
         try { url = publicUrl(hit.url); } catch { return []; }
         const host = hostOf(url);
@@ -157,10 +163,10 @@ export async function readResearch(env: AnalysisEnv, facts: GuideFacts, runId: s
   const hosts = new Map<string, number>();
   const pages: Evidence[] = [];
   // Interleave questions so no product or single press office can fill the reading list.
-  for (let pass = 0; pass < 7 && visited.size < 18 && pages.length < 10; pass++) {
+  for (let pass = 0; pass < 7 && visited.size < 32 && pages.length < 20; pass++) {
     for (const hits of searches) {
       const item = hits[pass];
-      if (!item || visited.has(item.hit.url) || (hosts.get(item.host) ?? 0) >= 2) continue;
+      if (!item || visited.has(item.hit.url) || (hosts.get(item.host) ?? 0) >= (enduring.has(item.query) ? 8 : 3)) continue;
       const { query, hit, host } = item;
       visited.add(hit.url);
       const at = Date.now();
@@ -179,14 +185,14 @@ export async function readResearch(env: AnalysisEnv, facts: GuideFacts, runId: s
       if (useful && read) {
         const { title, url, id } = read.record;
         const publishedAt = read.record.publishedAt ?? sourceDate;
-        if (publishedAt && (publishedAt > facts.asOf || publishedAt < since)) continue;
-        const focused = excerpt(body.replace(/\n/g, "\n\n"), terms, 2300);
-        const text = focused.length >= 600 ? focused : body.slice(0, 2300);
+        if (publishedAt && (publishedAt > facts.asOf || (!enduring.has(query) && publishedAt < since))) continue;
+        const focused = excerpt(body.replace(/\n/g, "\n\n"), terms, 6000);
+        const text = focused.length >= 600 ? focused : body.slice(0, 6000);
         pages.push({ id: "W" + (pages.length + 1), title, url, text, category: "research",
           date: publishedAt ?? facts.asOf, locator: (publishedAt ? host : host + " · 日期为查阅日") + " · " + id });
         hosts.set(host, (hosts.get(host) ?? 0) + 1);
       }
-      if (visited.size >= 18 || pages.length >= 10) break;
+      if (visited.size >= 32 || pages.length >= 20) break;
     }
   }
   pages.push(...await currentDecisions(env, facts, pages, runId, tools));

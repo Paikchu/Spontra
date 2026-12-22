@@ -126,3 +126,28 @@ test("date an explicit press dateline before trimming and check the relevant aut
   const queries = regulatorQueries(facts.company, [{...facts.evidence[1]!, text:"European Commission considers cloud gatekeeper designation"}]);
   assert.equal(queries[0]?.domain, "ec.europa.eu");
 });
+
+
+test("product study preserves mobile v1 contract, source anchors, and rejects unsupported product claims", async () => {
+  const legacy = example();
+  const product = { name: "企业工作流平台", purpose: "帮助客户执行审批任务", customers: "企业采购，员工使用", mechanism: "记录和权限组织业务流程",
+    monetization: "订阅收费", alternatives: "自建或其他工作流平台", advantage: "迁移记录和权限需要成本",
+    outlook: "若自动化减少人工操作，原收费方式需要验证", uncertainty: "没有独立产品利润数据", refs: ["S1", "W1"] };
+  const draft = validateDraft({ ...legacy, studyVersion: "company-study.v2", products: [product],
+    introduction: legacy.model, valueChain: legacy.pricing, strategy: legacy.outlook }, facts);
+  const result = await renderGuide(facts, draft);
+  assert.equal(result.directory.schemaVersion, "business-map-directory.v1");
+  assert.equal(result.documents[0]!.schemaVersion, "business-map-document.v1");
+  const html = result.documents[0]!.html;
+  assert.ok(html.indexOf('id="product-1"') < html.indexOf('id="moat"'));
+  assert.match(html, /id="sources"/);
+  assert.doesNotMatch(html, /class="score"/);
+  for (const entry of result.directory.businesses[0]!.bookmarks) assert.ok(html.includes('id="' + entry.anchor + '"'));
+  assert.throws(() => validateDraft({ ...draft, products: [{ ...product, name: "产品999" }] }, facts), /Unsupported product number/);
+  assert.throws(() => validateDraft({ ...draft, products: [{ ...product, refs: ["W99"] }] }, facts), /Unknown evidence/);
+  assert.throws(() => validateDraft({ ...draft, products: undefined }, facts), /Incomplete product study/);
+  const numberedFacts = { ...facts, evidence: facts.evidence.map(e => e.id === "W1" ? { ...e, text: e.text + " Product X200" } : e) };
+  assert.doesNotThrow(() => validateDraft({ ...draft, products: [{ ...product, name: "Product X200" }] }, numberedFacts));
+  const changed = correctDraft(draft, { changes: { products: [{ ...product, uncertainty: "未找到客户独立验证，需要继续观察" }] } }, facts);
+  assert.equal(changed.products![0]!.uncertainty, "未找到客户独立验证，需要继续观察");
+});

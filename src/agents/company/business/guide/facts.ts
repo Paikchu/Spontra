@@ -1,3 +1,4 @@
+import type { StudyPlan, ExpertBrief } from "./study.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
 import type { BusinessFlowQuarter, FlowAmount } from "../../../../foundation/financials/business-flow-contract.ts";
 import type { PublicCapitalStructure } from "../../../../foundation/financials/capital-structure-contract.ts";
@@ -21,6 +22,7 @@ export type Check = { id: string; label: string; value: string; sources: Source[
 export type GuideFacts = {
   ticker: string; company: string; periodEnd: string; asOf: string; currency: string;
   checks: Check[]; evidence: Evidence[];
+  studyPlan?: StudyPlan; expertBriefs?: ExpertBrief[]; expertGaps?: string[];
 };
 
 function amount(value: FlowAmount | undefined, quarter: BusinessFlowQuarter): number | null {
