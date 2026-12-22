@@ -25,7 +25,7 @@ export const expertBriefSchema = z.object({
   unknowns: z.array(text).max(6),
 });
 export type ExpertBrief = z.infer<typeof expertBriefSchema> & { domain: string; question: string };
-export const EXPERT_TASK = `你是接受有边界咨询的行业专家。只根据提交的原始证据回答具体问题。事实、厂商宣称、机制推断与条件情景必须区分。解释产品原理如何影响客户选择、迁移成本和竞争力；不写公司财务账本或目标价。不以自己的结论作为新事实来源。不进行递归咨询。证据不足明确说明，不编造参数。返回 {answer,refs,counterEvidence,applicability,unknowns}；refs 为支持回答的原始 S/W 来源。counterEvidence 可指出证据缺口，但须明确它不是已证实反证。`;
+export const EXPERT_TASK = `你是接受有边界咨询的行业专家。只根据提交的原始证据回答具体问题。事实、厂商宣称、机制推断与条件情景必须区分。解释产品原理如何影响客户选择、迁移成本和竞争力；不写公司财务账本或目标价。不以自己的结论作为新事实来源。不进行递归咨询。证据不足明确说明，不编造参数。回答保持紧凑：answer 约四百至八百中文字，每个列表至多三项。返回 {answer,refs,counterEvidence,applicability,unknowns}；refs 为支持回答的原始 S/W 来源。counterEvidence 可指出证据缺口，但须明确它不是已证实反证。`;
 
 export const productStudySchema = z.object({
   name: text.max(100),
@@ -45,4 +45,4 @@ export const PRODUCT_STUDY_TASK = `
 增加 introduction:{headline,body,refs}，通俗解释公司做什么；增加 products 数组，按研究计划覆盖重要产品家族（最多八项），不是财务分部或型号清单。每项包含 name,purpose,customers,mechanism,monetization,alternatives,advantage,outlook,uncertainty,refs。每个说明约四十至一百二十中文字，复杂机制可更长。分别解释用途、使用者/付费者/采购渠道、底层原理、收费方式、真实替代方案、优势及迁移成本、发展条件、证据缺口。证据不足必须写明，不推测产品收入或客户身份。产品命名允许证据中出现的数字型号；技术和收费数值仅在对应引用原文有依据时使用，不自行计算财务数值。
 增加 valueChain:{headline,body,refs} 解释供应商、直接客户、渠道和终端用户，未知身份不能猜。增加 strategy:{headline,body,refs} 解释重点发展方向、需求依据、能力复用、投入风险和验证条件。招聘只是能力建设线索，不能等同产品推出；电话会是管理层口径；性能宣传不是客户实测。竞争比较必须在相同任务和约束下进行，不能把软件平台与芯片裸比较。
 专家答复是研究建议，须核对它引用的原始证据，不能把专家当独立证据。缺席或失败不允许编造咨询结果。
-保留 model/moat/pricing/cycle/disruption/outlook/decision/diagnostic/watch 兼容内部契约，但 decision 改为业务战略成立条件，不给买卖时机。正文数字限制仍适用于这些旧章节；新产品章节的数字由来源匹配与独立审校验证。diagnostic 仅作为次要验证资料。不要将公司整体财务表现归因到未披露的单一产品。`;
+保留 model/moat/pricing/cycle/disruption/outlook/decision/diagnostic/watch 兼容内部契约，但 decision 改为业务战略成立条件，不给买卖时机。正文数字限制仍适用于这些旧章节；新产品章节的数字由来源匹配与独立审校验证。diagnostic 仅作为次要验证资料。watch 按重要性排序，二至八项；前四项用于公司概览，其余保留在正文。不要将公司整体财务表现归因到未披露的单一产品。`;

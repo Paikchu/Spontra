@@ -59,7 +59,7 @@ export const guideDraft = z.object({
   score: z.number().int().min(0).max(20), confidence: z.enum(["高", "中", "低"]),
   model: chapter, moat: chapter, pricing: chapter, cycle: chapter, disruption: chapter, outlook: chapter, decision: chapter,
   diagnostic: z.object({ id: z.string().min(1), interpretation: prose.min(18).max(450) }),
-  watch: z.array(prose.max(300)).min(2).max(4),
+  watch: z.array(prose.max(300)).min(2).max(8),
 });
 export const reviewResult = z.object({ approved: z.boolean(), issues: z.array(z.string().trim().min(1)) });
 export type GuideDraft = z.infer<typeof guideDraft>;

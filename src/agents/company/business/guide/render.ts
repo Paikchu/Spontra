@@ -89,7 +89,7 @@ export async function renderGuide(facts: GuideFacts, draft: GuideDraft): Promise
     companyOutlook: {
       verdict: draft.studyVersion ? draft.moat.headline : score + " · " + draft.moat.headline, signal: draft.signal, signalLabel,
       keyDrivers: [draft.model.headline, draft.pricing.headline], keyRisks: [draft.disruption.headline, draft.cycle.headline],
-      watchItems: draft.watch, variantPerception: draft.outlook.headline,
+      watchItems: draft.watch.slice(0, 4), variantPerception: draft.outlook.headline,
     },
   };
   const publicationVersion = await sha256(JSON.stringify(directory));

@@ -135,7 +135,10 @@ test("product study preserves mobile v1 contract, source anchors, and rejects un
     outlook: "若自动化减少人工操作，原收费方式需要验证", uncertainty: "没有独立产品利润数据", refs: ["S1", "W1"] };
   const draft = validateDraft({ ...legacy, studyVersion: "company-study.v2", products: [product],
     introduction: legacy.model, valueChain: legacy.pricing, strategy: legacy.outlook }, facts);
-  const result = await renderGuide(facts, draft);
+  const extended = { ...draft, watch: Array.from({ length: 8 }, (_, i) => "跟踪客户采购与迁移变化" + "。".repeat(i)) };
+  const result = await renderGuide(facts, validateDraft(extended, facts));
+  assert.equal(result.directory.companyOutlook!.watchItems.length, 4);
+  assert.ok(result.documents[0]!.html.includes(extended.watch[7]!));
   assert.equal(result.directory.schemaVersion, "business-map-directory.v1");
   assert.equal(result.documents[0]!.schemaVersion, "business-map-document.v1");
   const html = result.documents[0]!.html;
