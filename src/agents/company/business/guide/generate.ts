@@ -1,4 +1,4 @@
-import { studyPlanSchema, expertBriefSchema, STUDY_PLAN_TASK, EXPERT_TASK, DOMAIN_METHODS } from "./study.ts";
+import { studyPlanSchema, validateExpertBrief, STUDY_PLAN_TASK, EXPERT_TASK, DOMAIN_METHODS } from "./study.ts";
 import { callWorkerSecModel, SecModelHttpError, type AnalysisEnv } from "../../../../operations.ts";
 import type { TaskContext, TaskOutcome } from "../../../../pipeline/tasks.ts";
 import { effectiveProviderFor, modelFor, reasoningFor } from "../../../../ai/config.ts";
@@ -45,7 +45,7 @@ function input(facts: GuideFacts, draft?: GuideDraft) {
   const { ticker, company, periodEnd, asOf, checks, evidence } = facts;
   return {
     ticker, company, periodEnd, asOf,
-    studyPlan: facts.studyPlan, expertBriefs: facts.expertBriefs, expertGaps: facts.expertGaps,
+    studyPlan: facts.studyPlan, expertBriefs: facts.expertBriefs, expertGaps: facts.expertGaps, expertAudit: facts.expertAudit,
     checks: checks.map(({ id, label, value }) => ({ id, label, value })),
     evidence: evidence.map(({ id, title, date, url, text, locator }) => ({
       id, title, publishedAt: locator.includes("日期为查阅日") ? null : date, retrievedAt: asOf, host: new URL(url).hostname, text,
@@ -99,16 +99,21 @@ async function prepareResearch(env: AnalysisEnv, ticker: string, runId: string, 
   facts.evidence.push(...await readResearch(env, facts, runId, tools, facts.studyPlan));
   facts.expertBriefs = [];
   facts.expertGaps = [];
+  facts.expertAudit = { planned: facts.studyPlan.questions.length, attempted: 0, accepted: 0 };
   // One bounded pass; experts consume the same frozen primary evidence, never each other.
   for (const question of facts.studyPlan.questions) {
+    facts.expertAudit.attempted++;
+    const validationAt = new Date().toISOString();
     try {
-      const brief = expertBriefSchema.parse(await invoke(env, ticker, runId, steps, "expert", {
+      const brief = validateExpertBrief(await invoke(env, ticker, runId, steps, "expert", {
         question: question.question, methods: DOMAIN_METHODS[question.domain],
         evidence: input(facts).evidence, asOf: facts.asOf,
-      }));
-      if (brief.refs.some(id => !facts.evidence.some(e => e.id === id))) throw Error("Unknown expert citation");
+      }), facts.evidence.map(e => e.id));
       facts.expertBriefs.push({ ...brief, domain: question.domain, question: question.question });
-    } catch {
+      facts.expertAudit.accepted++;
+      tools.push({ name: "expert_validation", args: question.domain, observation: "Accepted: schema and source IDs validated; report adoption not yet assessed", durationMs: 0, startedAt: validationAt, error: false });
+    } catch (error) {
+      tools.push({ name: "expert_validation", args: question.domain, observation: "Rejected: " + String(error).slice(0, 600), durationMs: 0, startedAt: validationAt, error: true });
       facts.expertGaps.push(question.domain + ": " + question.question + "（咨询未完成，不能视为已验证）");
     }
   }

@@ -24,8 +24,14 @@ export const expertBriefSchema = z.object({
   applicability: z.array(text).min(1).max(5),
   unknowns: z.array(text).max(6),
 });
+export function validateExpertBrief(raw: unknown, evidenceIds: readonly string[]) {
+  const brief = expertBriefSchema.parse(raw);
+  const allowed = new Set(evidenceIds);
+  if (brief.refs.some(id => !allowed.has(id))) throw Error("Unknown expert citation");
+  return brief;
+}
 export type ExpertBrief = z.infer<typeof expertBriefSchema> & { domain: string; question: string };
-export const EXPERT_TASK = `你是接受有边界咨询的行业专家。只根据提交的原始证据回答具体问题。事实、厂商宣称、机制推断与条件情景必须区分。解释产品原理如何影响客户选择、迁移成本和竞争力；不写公司财务账本或目标价。不以自己的结论作为新事实来源。不进行递归咨询。证据不足明确说明，不编造参数。回答保持紧凑：answer 约四百至八百中文字，每个列表至多三项。返回 {answer,refs,counterEvidence,applicability,unknowns}；refs 为支持回答的原始 S/W 来源。counterEvidence 可指出证据缺口，但须明确它不是已证实反证。`;
+export const EXPERT_TASK = `你是接受有边界咨询的行业专家。只根据提交的原始证据回答具体问题。事实、厂商宣称、机制推断与条件情景必须区分。解释产品原理如何影响客户选择、迁移成本和竞争力；不写公司财务账本或目标价。不以自己的结论作为新事实来源。不进行递归咨询。证据不足明确说明，不编造参数。回答保持紧凑：answer 约四百至八百中文字，每个列表至多三项。严格返回 {"answer":"答复正文","refs":["S1","W2"],"counterEvidence":["反证或证据缺口"],"applicability":["适用范围"],"unknowns":["未知项"]}。answer 是字符串；其他四个字段全部是字符串数组，不能返回单个字符串或对象。refs 只选一至八个最直接支持回答的原始 S/W 来源，不罗列所有读过的资料。counterEvidence 和 applicability 至少一项、最多三项，unknowns 零至三项。counterEvidence 可指出证据缺口，但须明确它不是已证实反证。`;
 
 export const productStudySchema = z.object({
   name: text.max(100),

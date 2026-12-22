@@ -23,6 +23,7 @@ export type GuideFacts = {
   ticker: string; company: string; periodEnd: string; asOf: string; currency: string;
   checks: Check[]; evidence: Evidence[];
   studyPlan?: StudyPlan; expertBriefs?: ExpertBrief[]; expertGaps?: string[];
+  expertAudit?: { planned: number; attempted: number; accepted: number };
 };
 
 function amount(value: FlowAmount | undefined, quarter: BusinessFlowQuarter): number | null {

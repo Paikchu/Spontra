@@ -6,6 +6,9 @@ import { SUBSCRIPTIONS } from "../../../../pipeline/registry.ts";
 import { financialChecks, type GuideFacts } from "./facts.ts";
 import { dateline, regulatorQueries, researchQuestions } from "./research.ts";
 import { chapters, correctDraft, validateDraft } from "./report.ts";
+import { validateExpertBrief } from "./study.ts";
+import { readModelContent } from "../../../../ai/model-stream.ts";
+import type { ChatCompletionChunk } from "openai/resources/chat/completions";
 import { renderGuide } from "./render.ts";
 import { guideStatus, requestGuide, transitionGuide } from "./request.ts";
 
@@ -153,4 +156,22 @@ test("product study preserves mobile v1 contract, source anchors, and rejects un
   assert.doesNotThrow(() => validateDraft({ ...draft, products: [{ ...product, name: "Product X200" }] }, numberedFacts));
   const changed = correctDraft(draft, { changes: { products: [{ ...product, uncertainty: "未找到客户独立验证，需要继续观察" }] } }, facts);
   assert.equal(changed.products![0]!.uncertainty, "未找到客户独立验证，需要继续观察");
+});
+
+
+test("expert acceptance rejects malformed fields, unknown sources and provider truncation independently of call success", async () => {
+  const valid = { answer: "客户迁移需要核验软件与交付成本", refs: ["S1", "W1"], counterEvidence: ["尚无客户迁移成本数据"], applicability: ["企业生产部署"], unknowns: [] };
+  const ids = ["S1", "W1"];
+  assert.throws(() => validateExpertBrief({ ...valid, refs: ["W999"] }, ids), /Unknown expert citation/);
+  const { answer: _answer, ...missing } = valid;
+  assert.throws(() => validateExpertBrief(missing, ids));
+  assert.throws(() => validateExpertBrief({ ...valid, applicability: "企业生产部署" }, ids));
+  assert.throws(() => validateExpertBrief({ ...valid, refs: Array(9).fill("S1") }, ids));
+  assert.deepEqual(validateExpertBrief(valid, ids), valid);
+  async function* truncated(): AsyncIterable<ChatCompletionChunk> {
+    yield { id: "fixture", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [{ index: 0, delta: { content: JSON.stringify(valid) }, finish_reason: "length", logprobs: null }] };
+  }
+  const metrics: Record<string, unknown> = {};
+  await assert.rejects(() => readModelContent(truncated(), "expert-fixture", () => {}, metrics), /output token limit/);
+  assert.equal(metrics.finishReason, "length");
 });
