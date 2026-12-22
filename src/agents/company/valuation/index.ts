@@ -14,12 +14,9 @@ export { buildValuationInput } from "./input.ts";
 export { methodChangeHeldBack } from "./reassess.ts";
 export { readValuationCompanyInputs, writeValuationCompanyInputs } from "./curated.ts";
 export { refreshValuationQuotes } from "./quotes.ts";
-export { impactUnitIssue, impactResultValues, calculateImpact, isSensitivityCalculation, priceImpactOf } from "./price-impact-runtime.ts";
+export { priceImpactOf } from "./price-impact-runtime.ts";
 export {
   balanceSheetFinancingFacts,
-  financeLeaseAmount,
-  missingFinancingFactIds,
   operatingExpenseNetDebt,
-  NET_DEBT_FORMULA,
   NET_DEBT_LABEL,
 } from "./runtime/lease-basis.ts";

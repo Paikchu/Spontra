@@ -17,7 +17,6 @@ export function refView(ref: FindingRef): FindingView | null {
   if ("capital" in ref) return CASH_FLOWS.includes(ref.capital) ? "cash" : "balance";
   if ("fundamental" in ref) return FUNDAMENTAL_VIEW[(FUNDAMENTAL_METRIC_CATALOG as Record<string, { category: string }>)[ref.fundamental]?.category ?? ""] ?? null;
   if ("derived" in ref) return DERIVED_VIEW[ref.derived];
-  if ("peer" in ref) return refView(ref.peer.ref);
   return null;
 }
 

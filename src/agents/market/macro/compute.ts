@@ -580,149 +580,44 @@ export function evaluateMacroRegimeAndAnomalies(
 
   const anomalies: MacroAnomalySignal[] = [];
   if (harness.anomalyTrigger.enabled) {
+    const t = harness.anomalyTrigger;
+    const addTrigger = (seriesId: string, pillar: MacroAnomalySignal["pillar"], reason: string, value: number, threshold: number, deltaAbs?: number | null) => {
+      const row = byId.get(seriesId);
+      anomalies.push({ seriesId, pillar, reason, severity: "trigger", value, threshold, deltaAbs: deltaAbs ?? row?.deltaAbs ?? null, zScore3y: row?.zScore3y ?? null });
+    };
     const d10y = fiveDayDelta(pointsBySeriesId.get("macro_us_ust_10y"));
-    if (d10y !== null && Math.abs(d10y) * 100 >= harness.anomalyTrigger.ust10y5dChangeBpsThreshold) {
-      anomalies.push({
-        seriesId: "macro_us_ust_10y",
-        pillar: "rates",
-        reason: `10Y Treasury moved ${round(d10y * 100, 1)} bps over 5d`,
-        severity: "trigger",
-        value: ust10y,
-        threshold: harness.anomalyTrigger.ust10y5dChangeBpsThreshold,
-        deltaAbs: round(d10y * 100, 1),
-        zScore3y: byId.get("macro_us_ust_10y")?.zScore3y ?? null,
-      });
-    }
-
-    if (dHy5d !== null && Math.abs(dHy5d) >= harness.anomalyTrigger.hyOas5dChangeBpsThreshold) {
-      anomalies.push({
-        seriesId: "macro_us_hy_oas",
-        pillar: "credit",
-        reason: `HY OAS shifted ${round(dHy5d, 1)} bps over 5d`,
-        severity: "trigger",
-        value: hyOas,
-        threshold: harness.anomalyTrigger.hyOas5dChangeBpsThreshold,
-        deltaAbs: round(dHy5d, 1),
-        zScore3y: byId.get("macro_us_hy_oas")?.zScore3y ?? null,
-      });
-    }
-
-    if (vix >= harness.anomalyTrigger.vixThreshold) {
-      anomalies.push({
-        seriesId: "macro_us_vix_proxy",
-        pillar: "credit",
-        reason: `Implied equity volatility reached ${vix.toFixed(1)}`,
-        severity: "trigger",
-        value: vix,
-        threshold: harness.anomalyTrigger.vixThreshold,
-        deltaAbs: byId.get("macro_us_vix_proxy")?.deltaAbs ?? null,
-        zScore3y: byId.get("macro_us_vix_proxy")?.zScore3y ?? null,
-      });
-    }
-
-    if (netLiq !== null && netLiqDelta4w !== null && Math.abs(netLiqDelta4w) >= harness.anomalyTrigger.netLiquidity4wChangeBnThreshold) {
-      anomalies.push({
-        seriesId: "macro_liq_net_liquidity",
-        pillar: "liquidity",
-        reason: `Fed Net Liquidity shifted ${round(netLiqDelta4w, 1)} USD Bn over 4w`,
-        severity: "trigger",
-        value: netLiq,
-        threshold: harness.anomalyTrigger.netLiquidity4wChangeBnThreshold,
-        deltaAbs: round(netLiqDelta4w, 1),
-        zScore3y: byId.get("macro_liq_net_liquidity")?.zScore3y ?? null,
-      });
-    }
-
-    if (sofrIorbSpread !== null && sofrIorbSpread >= harness.anomalyTrigger.sofrIorbSpreadBpsThreshold) {
-      anomalies.push({
-        seriesId: "macro_liq_sofr_iorb_spread",
-        pillar: "liquidity",
-        reason: `SOFR-IORB funding spread widened to ${sofrIorbSpread.toFixed(1)} bps`,
-        severity: "trigger",
-        value: sofrIorbSpread,
-        threshold: harness.anomalyTrigger.sofrIorbSpreadBpsThreshold,
-        deltaAbs: byId.get("macro_liq_sofr_iorb_spread")?.deltaAbs ?? null,
-        zScore3y: byId.get("macro_liq_sofr_iorb_spread")?.zScore3y ?? null,
-      });
-    }
-
-    if (vixTermRatio !== null && vixTermRatio >= harness.anomalyTrigger.vixTermRatioThreshold) {
-      anomalies.push({
-        seriesId: "macro_pos_vix_term_ratio",
-        pillar: "positioning",
-        reason: `VIX/VIX3M term structure inverted to ${vixTermRatio.toFixed(3)}`,
-        severity: "trigger",
-        value: vixTermRatio,
-        threshold: harness.anomalyTrigger.vixTermRatioThreshold,
-        deltaAbs: byId.get("macro_pos_vix_term_ratio")?.deltaAbs ?? null,
-        zScore3y: byId.get("macro_pos_vix_term_ratio")?.zScore3y ?? null,
-      });
-    }
-
     const slope10y2yActual = rowVal(byId, "macro_us_curve_10y_2y");
-    if (slope10y2yActual !== null && slope10y2yActual < harness.anomalyTrigger.curve10y2yInversionBpsThreshold) {
-      anomalies.push({
-        seriesId: "macro_us_curve_10y_2y",
-        pillar: "rates",
-        reason: `US Treasury 10Y-2Y curve inverted at ${round(slope10y2yActual, 1)} bps`,
-        severity: "trigger",
-        value: slope10y2yActual,
-        threshold: harness.anomalyTrigger.curve10y2yInversionBpsThreshold,
-        deltaAbs: byId.get("macro_us_curve_10y_2y")?.deltaAbs ?? null,
-        zScore3y: byId.get("macro_us_curve_10y_2y")?.zScore3y ?? null,
-      });
-    }
-
-    if (slope10y3m !== null && slope10y3m < harness.anomalyTrigger.curve10y3mInversionBpsThreshold) {
-      anomalies.push({
-        seriesId: "macro_us_curve_10y_3m",
-        pillar: "rates",
-        reason: `US Treasury 10Y-3M curve inverted at ${round(slope10y3m, 1)} bps`,
-        severity: "trigger",
-        value: slope10y3m,
-        threshold: harness.anomalyTrigger.curve10y3mInversionBpsThreshold,
-        deltaAbs: byId.get("macro_us_curve_10y_3m")?.deltaAbs ?? null,
-        zScore3y: byId.get("macro_us_curve_10y_3m")?.zScore3y ?? null,
-      });
-    }
-
-    if (yieldCurveAnalysis?.status === "bull_steepening_uninvert") {
-      anomalies.push({
-        seriesId: "macro_us_curve_10y_2y",
-        pillar: "rates",
-        reason: `Yield curve un-inverted via bull steepening (10Y-2Y ${round(slope10y2yActual ?? 0, 1)} bps)`,
-        severity: "trigger",
-        value: slope10y2yActual ?? 0,
-        threshold: 0,
-        deltaAbs: byId.get("macro_us_curve_10y_2y")?.deltaAbs ?? null,
-        zScore3y: byId.get("macro_us_curve_10y_2y")?.zScore3y ?? null,
-      });
-    }
-
     const sahmVal = rowVal(byId, "macro_us_sahm_indicator");
-    if (sahmVal !== null && sahmVal >= harness.anomalyTrigger.sahmRuleThresholdPp) {
-      anomalies.push({
-        seriesId: "macro_us_sahm_indicator",
-        pillar: "growth",
-        reason: `Sahm Rule indicator reached ${sahmVal.toFixed(2)}pp (>= ${harness.anomalyTrigger.sahmRuleThresholdPp.toFixed(2)}pp)`,
-        severity: "trigger",
-        value: sahmVal,
-        threshold: harness.anomalyTrigger.sahmRuleThresholdPp,
-        deltaAbs: byId.get("macro_us_sahm_indicator")?.deltaAbs ?? null,
-        zScore3y: byId.get("macro_us_sahm_indicator")?.zScore3y ?? null,
-      });
-    }
+    if (d10y !== null && Math.abs(d10y) * 100 >= t.ust10y5dChangeBpsThreshold)
+      addTrigger("macro_us_ust_10y", "rates", `10Y Treasury moved ${round(d10y * 100, 1)} bps over 5d`, ust10y, t.ust10y5dChangeBpsThreshold, round(d10y * 100, 1));
+    if (dHy5d !== null && Math.abs(dHy5d) >= t.hyOas5dChangeBpsThreshold)
+      addTrigger("macro_us_hy_oas", "credit", `HY OAS shifted ${round(dHy5d, 1)} bps over 5d`, hyOas, t.hyOas5dChangeBpsThreshold, round(dHy5d, 1));
+    if (vix >= t.vixThreshold)
+      addTrigger("macro_us_vix_proxy", "credit", `Implied equity volatility reached ${vix.toFixed(1)}`, vix, t.vixThreshold);
+    if (netLiq !== null && netLiqDelta4w !== null && Math.abs(netLiqDelta4w) >= t.netLiquidity4wChangeBnThreshold)
+      addTrigger("macro_liq_net_liquidity", "liquidity", `Fed Net Liquidity shifted ${round(netLiqDelta4w, 1)} USD Bn over 4w`, netLiq, t.netLiquidity4wChangeBnThreshold, round(netLiqDelta4w, 1));
+    if (sofrIorbSpread !== null && sofrIorbSpread >= t.sofrIorbSpreadBpsThreshold)
+      addTrigger("macro_liq_sofr_iorb_spread", "liquidity", `SOFR-IORB funding spread widened to ${sofrIorbSpread.toFixed(1)} bps`, sofrIorbSpread, t.sofrIorbSpreadBpsThreshold);
+    if (vixTermRatio !== null && vixTermRatio >= t.vixTermRatioThreshold)
+      addTrigger("macro_pos_vix_term_ratio", "positioning", `VIX/VIX3M term structure inverted to ${vixTermRatio.toFixed(3)}`, vixTermRatio, t.vixTermRatioThreshold);
+    if (slope10y2yActual !== null && slope10y2yActual < t.curve10y2yInversionBpsThreshold)
+      addTrigger("macro_us_curve_10y_2y", "rates", `US Treasury 10Y-2Y curve inverted at ${round(slope10y2yActual, 1)} bps`, slope10y2yActual, t.curve10y2yInversionBpsThreshold);
+    if (slope10y3m !== null && slope10y3m < t.curve10y3mInversionBpsThreshold)
+      addTrigger("macro_us_curve_10y_3m", "rates", `US Treasury 10Y-3M curve inverted at ${round(slope10y3m, 1)} bps`, slope10y3m, t.curve10y3mInversionBpsThreshold);
+    if (yieldCurveAnalysis?.status === "bull_steepening_uninvert")
+      addTrigger("macro_us_curve_10y_2y", "rates", `Yield curve un-inverted via bull steepening (10Y-2Y ${round(slope10y2yActual ?? 0, 1)} bps)`, slope10y2yActual ?? 0, 0);
+    if (sahmVal !== null && sahmVal >= t.sahmRuleThresholdPp)
+      addTrigger("macro_us_sahm_indicator", "growth", `Sahm Rule indicator reached ${sahmVal.toFixed(2)}pp (>= ${t.sahmRuleThresholdPp.toFixed(2)}pp)`, sahmVal, t.sahmRuleThresholdPp);
 
     for (const row of rows) {
-      if (row.zScore3y !== null && Math.abs(row.zScore3y) >= harness.anomalyTrigger.zScoreThreshold) {
-        if (anomalies.some(a => a.seriesId === row.seriesId)) continue;
+      if (row.zScore3y !== null && Math.abs(row.zScore3y) >= t.zScoreThreshold && !anomalies.some(a => a.seriesId === row.seriesId)) {
         anomalies.push({
           seriesId: row.seriesId,
           pillar: row.pillar,
           reason: `3Y z-score extreme (${row.zScore3y.toFixed(2)}σ)`,
           severity: "watch",
           value: row.latestValue ?? 0,
-          threshold: harness.anomalyTrigger.zScoreThreshold,
+          threshold: t.zScoreThreshold,
           deltaAbs: row.deltaAbs,
           zScore3y: row.zScore3y,
         });

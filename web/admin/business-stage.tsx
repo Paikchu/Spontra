@@ -21,7 +21,6 @@ import type {
 } from "@/src/agents/company/business/publication/contract";
 import { ArticleTracePanel } from "./article-trace";
 import {
-  BenchmarkPlaceholder,
   ReportSplitWorkspace,
   formatSourceHost,
   parseInspectorPanel,
@@ -287,7 +286,6 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized }: Omit<Sco
         onToggleInspector={() => setInspectorOpen(v => !v)}
         inspectorTab={inspectorTab}
         onInspectorTabChange={next => updateRoute({ ...routeState, panel: next }, false)}
-        benchmarkContent={<BenchmarkPlaceholder scopeLabel="公司业务" />}
         traceContent={
           <ArticleTracePanel
             kind="business-guide-overview"
@@ -394,7 +392,6 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized }: Omit<Sco
           onToggleInspector={() => setInspectorOpen(v => !v)}
           inspectorTab={inspectorTab}
           onInspectorTabChange={next => updateRoute({ ...routeState, panel: next }, false)}
-          benchmarkContent={<BenchmarkPlaceholder scopeLabel="公司业务" />}
           traceContent={
             <ArticleTracePanel
               kind="business-guide-overview"
@@ -443,7 +440,6 @@ export function AppBusiness({ ticker, refreshKey = 0, onUnauthorized }: Omit<Sco
         onToggleInspector={() => setInspectorOpen(v => !v)}
         inspectorTab={inspectorTab}
         onInspectorTabChange={next => updateRoute({ ...routeState, panel: next }, false)}
-        benchmarkContent={<BenchmarkPlaceholder scopeLabel="公司业务" />}
         traceContent={
           <ArticleTracePanel
             kind="business-guide-overview"

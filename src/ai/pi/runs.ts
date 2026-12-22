@@ -30,14 +30,3 @@ export async function runPiSession<O, S = unknown>(
   }, RECHECK_MS);
   return unpackState<PiRuntimeOutcome<O> & { state: S }>(packed);
 }
-
-/** Runs one Pi session and returns its outcome. */
-export type SessionRunner = <O, S = unknown>(
-  kind: string,
-  spec: unknown,
-  opening: string,
-  operationId: string,
-) => Promise<PiRuntimeOutcome<O> & { state: S }>;
-
-export const sessionRunner = (env: { PI?: PiRuns }, step: WorkflowStepLike): SessionRunner =>
-  (kind, spec, opening, operationId) => runPiSession(env, step, kind, spec, opening, operationId);

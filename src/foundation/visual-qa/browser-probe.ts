@@ -1,4 +1,4 @@
-import puppeteer, { type Browser, type BrowserWorker, type Frame, type Page } from "@cloudflare/puppeteer";
+import puppeteer, { type Browser, type BrowserWorker } from "@cloudflare/puppeteer";
 import { issueKey, type TrackedIssue } from "../publishing/artifact/document.ts";
 import { INLINE_FRAME_CSS, INLINE_TOKENS_CSS } from "./inline-frame-styles.ts";
 import { DEFAULT_VIEWPORTS, MAX_VISUAL_IMAGES, type ImageInput, type QaMeasured, type QaShot, type QaViewport, type VisualRubric } from "./types.ts";
@@ -9,19 +9,6 @@ const LOAD_MS = 45_000;
 
 export const qaErrorMessage = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).replace(/([?&](?:token|artifact-preview)=)[^&\s"')]+/g, "$1[redacted]");
-
-const SCROLL_TO = `(offset) => {
-  var frame = document.querySelector("iframe[data-artifact-frame]");
-  var box = frame.parentElement;
-  while (box && box !== document.body) { var cs = getComputedStyle(box); if (/(auto|scroll)/.test(cs.overflowY) && box.scrollHeight > box.clientHeight + 4) break; box = box.parentElement; }
-  var scroller = box && box !== document.body ? box : null;
-  var before = frame.getBoundingClientRect();
-  if (scroller) { var edge = scroller.getBoundingClientRect().top; scroller.scrollTop += before.top + offset - edge; }
-  else window.scrollBy(0, before.top + offset);
-  var r = frame.getBoundingClientRect();
-  var bottom = scroller ? Math.min(window.innerHeight, scroller.getBoundingClientRect().bottom) : window.innerHeight;
-  return { left: r.left, top: r.top, bottom: bottom, scrollX: window.scrollX, scrollY: window.scrollY };
-}`;
 
 /** Runs inside the artifact frame: geometry, theme colors, charts & diagrams drawn, SVG text collisions, and interactive components. */
 export function buildMeasureScript(rubric?: VisualRubric): string {
@@ -55,27 +42,11 @@ export function buildMeasureScript(rubric?: VisualRubric): string {
     if (!crosses(bounds[i], bounds[j])) continue;
     if (rects[i].some(function (a) { return rects[j].some(function (b) { return crosses(a, b); }); })) { push(texts[i], "blocker", "render", "\\"" + texts[i].textContent.trim().slice(0, 40) + "\\" overlaps \\"" + texts[j].textContent.trim().slice(0, 40) + "\\""); break; }
   }
-  // Charts & custom diagrams: every figure has a drawn SVG.
-  Array.prototype.slice.call(article.querySelectorAll("figure[data-chart],figure[data-diagram]")).forEach(function (f) {
+  // Charts: every figure has a drawn SVG.
+  Array.prototype.slice.call(article.querySelectorAll("figure[data-chart]")).forEach(function (f) {
     var svg = f.querySelector("svg");
     var r = svg && svg.getBoundingClientRect();
-    var kindLabel = f.hasAttribute("data-diagram") ? "a diagram" : "a chart";
-    if (!r || r.width < 40 || r.height < 40) push(f, "blocker", "render", kindLabel + " did not draw");
-  });
-  // Custom diagram SVG label collisions: overlapping <text> labels inside figure[data-diagram].
-  Array.prototype.slice.call(article.querySelectorAll("figure[data-diagram] svg")).forEach(function (svg) {
-    var labels = Array.prototype.slice.call(svg.querySelectorAll("text")).filter(function (t) {
-      if (!t.textContent || !t.textContent.trim()) return false;
-      var r = t.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
-    });
-    var lrects = labels.map(function (t) { return t.getBoundingClientRect(); });
-    for (var a = 0; a < labels.length; a++) for (var b = a + 1; b < labels.length; b++) {
-      if (crosses(lrects[a], lrects[b])) {
-        push(svg, "blocker", "render", "diagram labels \\"" + labels[a].textContent.trim().slice(0, 30) + "\\" and \\"" + labels[b].textContent.trim().slice(0, 30) + "\\" overlap");
-        break;
-      }
-    }
+    if (!r || r.width < 40 || r.height < 40) push(f, "blocker", "render", "a chart did not draw");
   });
   // Colours: every visible colour is a theme token (or a token at reduced opacity).
   var probe = document.createElement("span"); document.body.appendChild(probe);
@@ -169,68 +140,12 @@ export async function openBrowser(binding: BrowserWorker): Promise<Browser> {
   return puppeteer.launch(binding, { keep_alive: 120_000 });
 }
 
-async function artifactFrame(page: Page, expectedHash?: string): Promise<{ frame: Frame; rect: { x: number; y: number; width: number; height: number } } | null> {
-  const selector = expectedHash ? `iframe[data-artifact-frame][data-artifact-hash="${expectedHash}"]` : "iframe[data-artifact-frame]";
-  await page.waitForSelector(selector, { timeout: LOAD_MS });
-  await page.$eval(selector, el => el.scrollIntoView({ block: "start" }));
-  await page.waitForSelector(`${selector}[data-rendered]`, { timeout: LOAD_MS });
-  const rect = await page.$eval(`${selector}[data-rendered]`, el => { const r = el.getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height }; });
-  const frame = page.frames().find(f => f.url().includes("/artifact-frame"));
-  return frame ? { frame, rect } : null;
-}
-
 export type ProbePass = {
   viewport: QaViewport;
   measured: QaMeasured;
   frameRect: { x: number; y: number; width: number; height: number };
   shots: Array<{ block: string; part: number; height: number; image: ImageInput }>;
 };
-
-async function renderPass(
-  browser: Browser,
-  url: string,
-  viewport: QaViewport,
-  errors: string[],
-  options: { expectedHash?: string; rubric?: VisualRubric; focusBlocks?: readonly string[]; captureScreenshots?: boolean },
-): Promise<ProbePass> {
-  const page = await browser.newPage();
-  page.on("pageerror", (e: unknown) => errors.push(`${viewport.name}: script error ${qaErrorMessage(e)}`.slice(0, 200)));
-  try {
-    await page.setViewport({ width: viewport.width, height: viewport.height, deviceScaleFactor: 1, isMobile: !!viewport.mobile, hasTouch: !!viewport.mobile });
-    await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: viewport.dark ? "dark" : "light" }]);
-    await page.evaluateOnNewDocument(`try { localStorage.setItem("business-map-theme", ${JSON.stringify(viewport.dark ? "dark" : "light")}); } catch (e) {}`);
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: LOAD_MS });
-    const found = await artifactFrame(page, options.expectedHash).catch(async (error: unknown) => {
-      const seen = await page.evaluate(`(() => ({ lens: !!document.querySelector("section.lens"), frames: document.querySelectorAll("iframe[data-artifact-frame]").length, rendered: document.querySelectorAll("iframe[data-artifact-frame][data-rendered]").length, path: location.pathname, text: (document.body.innerText || "").replace(/\\s+/g, " ").slice(0, 160) }))()`).catch(() => null);
-      console.log(JSON.stringify({ event: "artifact-qa-page", viewport: viewport.name, path: new URL(url).pathname, seen, errors: errors.slice(-3) }));
-      throw new Error(`${qaErrorMessage(error).slice(0, 80)}; page: ${JSON.stringify(seen)}`);
-    });
-    if (!found) throw new Error("the artifact frame never drew");
-    const measured = await found.frame.evaluate(buildMeasureScript(options.rubric)) as QaMeasured;
-    const shots: ProbePass["shots"] = [];
-    if (options.captureScreenshots !== false) {
-      const focus = options.focusBlocks?.length ? new Set(options.focusBlocks) : null;
-      const slice = Math.min(SLICE, viewport.height - 80);
-      for (const b of measured.blocks) {
-        if (focus && !focus.has(b.id)) continue;
-        for (let k = 0; k < viewport.parts; k++) {
-          const top = b.y + k * slice;
-          if (b.width < 8 || top >= b.y + b.height - 8) break;
-          const at = await page.evaluate(`(${SCROLL_TO})(${Math.round(top)})`) as { left: number; top: number; bottom: number; scrollX: number; scrollY: number };
-          await new Promise(resolve => setTimeout(resolve, 150));
-          const y = Math.max(0, at.top + top);
-          const height = Math.min(slice, b.y + b.height - top, at.bottom - y);
-          if (height < 24) break;
-          const data = await page.screenshot({ type: "jpeg", quality: 65, encoding: "base64", clip: { x: Math.max(0, at.left + at.scrollX + b.x), y: Math.max(0, at.scrollY + y), width: b.width, height }, captureBeyondViewport: true }) as string;
-          shots.push({ block: b.id, part: k + 1, height, image: { mediaType: "image/jpeg", base64: data } });
-        }
-      }
-    }
-    return { viewport, measured, frameRect: found.rect, shots };
-  } finally {
-    await page.close().catch(() => undefined);
-  }
-}
 
 export type ProbeResult = {
   passes: ProbePass[];
@@ -363,46 +278,6 @@ ${bodyHtml}
 </body>
 </html>`;
 }
-/** L1 deterministic headless browser measurement + block screenshot capture (0 LLM tokens). */
-export async function probeRenderedArtifact(
-  binding: BrowserWorker | undefined,
-  url: string,
-  blocks: readonly string[],
-  options: { viewports?: readonly QaViewport[]; expectedHash?: string; strict?: boolean; rubric?: VisualRubric; focusBlocks?: readonly string[]; captureScreenshots?: boolean } = {},
-): Promise<ProbeResult> {
-  if (!binding) return emptyProbeResult("no browser binding");
-  const errors: string[] = [];
-  let browser: Browser;
-  try { browser = await openBrowser(binding); } catch (error) { return emptyProbeResult(`browser: ${qaErrorMessage(error)}`); }
-  const viewports = options.viewports?.length ? [...options.viewports] : DEFAULT_VIEWPORTS;
-  const passes: ProbePass[] = [];
-  try {
-    for (const viewport of viewports) {
-      const attempts = options.strict ? 1 : 2;
-      for (let attempt = 0; attempt < attempts; attempt++) {
-        const attemptErrors: string[] = [];
-        try {
-          passes.push(await renderPass(browser, url, viewport, attemptErrors, options));
-          errors.push(...attemptErrors);
-          break;
-        } catch (error) {
-          if (options.strict) {
-            errors.push(...attemptErrors, `${viewport.name}, attempt ${attempt + 1}: ${qaErrorMessage(error)}`.slice(0, 300));
-          }
-          if (attempt + 1 < attempts) { await new Promise(resolve => setTimeout(resolve, 2500)); continue; }
-          if (!options.strict) {
-            errors.push(...attemptErrors, `${viewport.name}: ${qaErrorMessage(error)}`.slice(0, 300));
-          }
-        }
-      }
-    }
-  } finally {
-    browser.disconnect();
-  }
-  if (!passes.length) return emptyProbeResult(errors.join("; ").slice(0, 1500) || "the page never drew", errors);
-  return summarizeProbePasses(passes, blocks, errors);
-}
-
 /** Computes document-space Puppeteer screenshot clip rectangles for one rendered block across vertical slices. */
 export function computeInlineBlockClips(
   block: { id: string; x: number; y: number; width: number; height: number },
@@ -434,7 +309,7 @@ export async function probeInlineArtifact(
   binding: BrowserWorker | undefined,
   doc: InlinePreviewDoc,
   blocks: readonly string[],
-  options: { viewports?: readonly QaViewport[]; strict?: boolean; rubric?: VisualRubric; focusBlocks?: readonly string[] } = {},
+  options: { viewports?: readonly QaViewport[]; strict?: boolean; rubric?: VisualRubric; focusBlocks?: readonly string[]; captureScreenshots?: boolean } = {},
 ): Promise<ProbeResult> {
   if (!binding) return emptyProbeResult("no browser binding");
   const errors: string[] = [];
@@ -452,15 +327,17 @@ export async function probeInlineArtifact(
         await page.setContent(buildInlinePreviewDocument({ ...doc, dark: viewport.dark }), { waitUntil: "domcontentloaded", timeout: LOAD_MS });
         const measured = await page.evaluate(buildMeasureScript(options.rubric)) as QaMeasured;
         const shots: ProbePass["shots"] = [];
-        const focus = options.focusBlocks?.length ? new Set(options.focusBlocks) : null;
-        const slice = Math.min(SLICE, viewport.height - 80);
-        for (const b of measured.blocks) {
-          if (focus && !focus.has(b.id)) continue;
-          for (const entry of computeInlineBlockClips(b, viewport, slice)) {
-            await page.evaluate(`window.scrollTo(0, ${Math.round(entry.top)})`);
-            await new Promise(resolve => setTimeout(resolve, 80));
-            const data = await page.screenshot({ type: "jpeg", quality: 65, encoding: "base64", clip: entry.clip, captureBeyondViewport: true }) as string;
-            shots.push({ block: b.id, part: entry.part, height: entry.clip.height, image: { mediaType: "image/jpeg", base64: data } });
+        if (options.captureScreenshots !== false) {
+          const focus = options.focusBlocks?.length ? new Set(options.focusBlocks) : null;
+          const slice = Math.min(SLICE, viewport.height - 80);
+          for (const b of measured.blocks) {
+            if (focus && !focus.has(b.id)) continue;
+            for (const entry of computeInlineBlockClips(b, viewport, slice)) {
+              await page.evaluate(`window.scrollTo(0, ${Math.round(entry.top)})`);
+              await new Promise(resolve => setTimeout(resolve, 80));
+              const data = await page.screenshot({ type: "jpeg", quality: 65, encoding: "base64", clip: entry.clip, captureBeyondViewport: true }) as string;
+              shots.push({ block: b.id, part: entry.part, height: entry.clip.height, image: { mediaType: "image/jpeg", base64: data } });
+            }
           }
         }
         passes.push({ viewport, measured, frameRect: { x: 0, y: 0, width: viewport.width, height: viewport.height }, shots });

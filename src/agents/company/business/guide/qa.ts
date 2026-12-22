@@ -9,12 +9,6 @@ export const measureGuide = `(async () => {
   const bad=[];
   const root=document.querySelector('.business-guide');
   if(!root || !root.querySelector('h1') || !root.querySelector('section[id]'))throw Error('Missing business content');
-  for(const group of root.querySelectorAll('.options')){
-    for(const input of group.querySelectorAll('input')){
-      const label=input.nextElementSibling; label.click();
-      if(!input.checked || label.nextElementSibling.getBoundingClientRect().height===0)bad.push('comparison did not switch');
-    }
-  }
   for(const item of root.querySelectorAll('details')){
     const start=item.open; item.querySelector('summary').click();
     if(item.open===start)bad.push('process step did not switch');
@@ -23,7 +17,6 @@ export const measureGuide = `(async () => {
   for(const anchor of root.querySelectorAll('section[id]')){
     anchor.scrollIntoView(); if(!anchor.getBoundingClientRect().height)bad.push('empty anchor '+anchor.id);
   }
-  for(const meter of root.querySelectorAll('meter'))if(!(meter.max>0) || meter.value>meter.max)bad.push('invalid chart scale');
   if(document.documentElement.scrollWidth>window.innerWidth+1)bad.push('horizontal overflow');
   window.scrollTo(0,document.documentElement.scrollHeight);
   if(root.lastElementChild.getBoundingClientRect().bottom>window.innerHeight+2)bad.push('cannot reach sources');
@@ -47,8 +40,4 @@ export async function inspectGuides(binding:BrowserWorker,documents:readonly Bus
     await page.close().catch(()=>undefined);
     browser.disconnect();
   }
-}
-
-export function inspectGuide(binding: BrowserWorker, doc: BusinessMapDocument) {
-  return inspectGuides(binding, [doc]);
 }

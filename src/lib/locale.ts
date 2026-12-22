@@ -77,7 +77,3 @@ export const multiple = (body: string, locale: Locale = "en") => body + (locale 
 export const shortPeriod = (end: string) => end.slice(0, 7).replace("-", ".");
 /** "FY to 2026.08" / "截至 2026.08 财年": a four-quarter span ending at `end`. */
 export const fiscalYearTo = (end: string, locale: Locale = "en") => locale === "zh-CN" ? `截至 ${shortPeriod(end)} 财年` : `FY to ${shortPeriod(end)}`;
-
-/** Change labels: "YoY" / "同比", "QoQ" / "环比". */
-export const yoyLabel = (locale: Locale = "en") => locale === "zh-CN" ? "同比" : "YoY";
-export const qoqLabel = (locale: Locale = "en") => locale === "zh-CN" ? "环比" : "QoQ";

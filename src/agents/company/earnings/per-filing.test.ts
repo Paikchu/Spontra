@@ -4,7 +4,6 @@ import test from "node:test";
 import { registerHooks } from "node:module";
 import { createInMemoryWorkspace, mountWorkspaceFiles } from "../../../ai/computer/index.ts";
 import { createReviewAgent } from "../../../ai/analysis/index.ts";
-import { readFilingImpact } from "./impact-publication.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { buildQuarterBundle, buildEventTopicBundle, filingTopicId, topicRecordStatements } from "./quarter-bundle.ts";
@@ -618,10 +617,9 @@ test("the publication path stores distinct reviewed editions, fiscal periods, re
     assert.equal(saved.document.researchMemory[0].test, "Check the backlog");
     assert.equal(saved.document.subject, key);
     assert.equal(saved.document.title, title);
-    const impact = await readFilingImpact(env, id, Number(row.version), String(row.hash));
-    assert.equal(impact?.financialPeriodEnd, end);
-    assert.equal(impact?.artifact.accession, key);
-    const proof = JSON.parse(files.get(impact!.validation.semanticReceipt)!);
+    const receiptEntry = [...files.entries()].find(([k]) => k.startsWith(`filing-impacts/receipts/${ticker}/${spec.sessionId}/`));
+    assert.ok(receiptEntry);
+    const proof = JSON.parse(receiptEntry[1]);
     assert.equal(proof.reading.completed, proof.reading.total);
     assert.ok(proof.reading.deliveredChars > 0);
     assert.equal(proof.reading.inputs[0].version, spec.material.version);
@@ -681,7 +679,7 @@ test("filing identity must agree across the pinned snapshot, original filing and
 });
 
 test("auto-read only the earlier same-issuer, same-period release without attaching its article", async t => {
-  const {env, add, cutover, files, sql} = fixture(t);
+  const {env, add, cutover, files} = fixture(t);
   cutover();
   const q = filing(10, "10-Q");
   const eligible = { ...filing(1), acceptedAt:"2026-10-15T15:30:00Z" };
@@ -701,8 +699,4 @@ test("auto-read only the earlier same-issuer, same-period release without attach
   assert.deepEqual(bundle?.incomingSourceIds,[q.accessionNumber]);
   assert.equal(bundle?.meta.artifactSubject,q.accessionNumber);
   assert.deepEqual(bundle?.meta.sources.map(s=>s.accessionNumber),[q.accessionNumber]);
-  sql.prepare("INSERT INTO sec_cache(cache_key,payload,fetched_at) VALUES(?,?,?)")
-    .run("filing-material:pilot:v1:"+ticker+":"+eligible.accessionNumber,"{}",eligible.filingDate);
-  assert.deepEqual((await buildQuarterBundle(env, ticker, q, snapshot(q)))?.companionMaterials, []);
-
 });

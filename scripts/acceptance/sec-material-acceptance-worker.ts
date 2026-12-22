@@ -1,6 +1,6 @@
 import type { AnalysisEnv } from "../../src/operations.ts";
 import { handleMaterialAcceptance } from "../../src/api/admin/material-acceptance.ts";
-import { readEnrichedArtifactPreview as readPreview } from "../../src/agents/company/earnings/index.ts";
+import { readPreview } from "../../src/foundation/publishing/artifact/store.ts";
 import { handlePublicGatewayRequest } from "../../src/interface/index.ts";
 import type { PublishedArtifact } from "../../src/foundation/publishing/artifact-contract.ts";
 

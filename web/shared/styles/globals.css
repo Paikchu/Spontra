@@ -101,18 +101,6 @@
 
 * { box-sizing: border-box; }
 
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
 html {
   background: var(--paper);
   scroll-behavior: smooth;
@@ -120,10 +108,6 @@ html {
 
 body {
   margin: 0;
-  padding-block-start: env(safe-area-inset-top, 0px);
-  padding-inline-end: max(var(--page-edge), env(safe-area-inset-right, 0px));
-  padding-block-end: max(var(--page-edge), env(safe-area-inset-bottom, 0px));
-  padding-inline-start: max(var(--page-edge), env(safe-area-inset-left, 0px));
   color: var(--ink);
   background: var(--paper);
   font-family: var(--sans);
@@ -193,7 +177,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
 
-/* The Tailwind theme lives in shared/analysis-contract/artifact-theme.css, imported at the top of this file. */
+/* Tailwind theme tokens live in src/foundation/publishing/artifact-theme.css, imported at the top of this file. */
 
 .dark {
   color-scheme: dark;

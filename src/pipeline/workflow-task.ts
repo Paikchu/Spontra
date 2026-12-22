@@ -60,7 +60,7 @@ export async function failedInputOutcome(env: AnalysisEnv, task: string, ticker:
  */
 export async function driveWorkflow(env: AnalysisEnv, key: string, binding: WorkflowBindingLike | undefined,
   start: () => Promise<{ id: string; params: unknown; fingerprint?: string } | TaskOutcome | null>,
-  options: { pollMs?: number; deadLetter?: DeadLetterTarget; trigger?: string | null; once?: boolean } = {}): Promise<TaskOutcome> {
+  options: { pollMs?: number; deadLetter: DeadLetterTarget; trigger?: string | null; once?: boolean }): Promise<TaskOutcome> {
   const pollMs = options.pollMs ?? 5 * 60_000;
   if (!binding) return { status: "done", detail: { skipped: "workflow not configured" } };
   const repository = new D1SecRepository(env.DB!);
@@ -103,10 +103,9 @@ export async function driveWorkflow(env: AnalysisEnv, key: string, binding: Work
       const failure = `Workflow ${started.instanceId} ${state.status}${errorText(state.error) ? `: ${errorText(state.error).slice(0, 300)}` : ""}`;
       // Queued before the company left the reports list. The run stopped; it is not a failure to retry or to show.
       if (errorText(state.error).includes(NOT_TRACKED) || failure.includes(NOT_TRACKED)) {
-        if (options.deadLetter) await env.DB!.prepare("DELETE FROM sec_cache WHERE cache_key = ?").bind(failedInputKey(options.deadLetter.task, options.deadLetter.ticker)).run();
+        await env.DB!.prepare("DELETE FROM sec_cache WHERE cache_key = ?").bind(failedInputKey(options.deadLetter.task, options.deadLetter.ticker)).run();
         return { status: "done", detail: { instanceId: started.instanceId, workflow: state.status, skipped: NOT_TRACKED } };
       }
-      if (!options.deadLetter) throw new Error(failure);
       const fingerprint = started.fingerprint;
       const { task, ticker } = options.deadLetter, at = new Date().toISOString();
       const previous = fingerprint ? (await repository.getCache<FailedInput>(failedInputKey(task, ticker)))?.payload : undefined;

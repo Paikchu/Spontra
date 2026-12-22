@@ -210,19 +210,6 @@ struct WorkspaceSidebar: View {
         }
         return "未知时间"
     }
-
-    private func currencySymbol(for code: String) -> String {
-        switch code.uppercased() {
-        case "USD": "$"
-        case "CAD": "CA$"
-        case "HKD": "HK$"
-        case "EUR": "€"
-        case "GBP": "£"
-        case "CNY", "JPY": "¥"
-        default: "\(code.uppercased()) "
-        }
-    }
-
     private func formattedDecimalMagnitude(_ amount: Double) -> String {
         let absVal = abs(amount)
         let formatter = absVal >= 1000 ? Self.integerDecimalFormatter : Self.fractionalDecimalFormatter
@@ -232,7 +219,7 @@ struct WorkspaceSidebar: View {
     private func formattedSignedDayChange(dayPnl: Double?, dayChangePct: Double?, currencyCode: String) -> String {
         if let dayPnl, dayPnl.isFinite {
             let sign = dayPnl > 0 ? "+" : (dayPnl < 0 ? "−" : "")
-            let amountPart = "\(sign)\(currencySymbol(for: currencyCode))\(formattedDecimalMagnitude(dayPnl))"
+            let amountPart = "\(sign)\(FinanceFormat.currencySymbol(for: currencyCode))\(formattedDecimalMagnitude(dayPnl))"
             guard let pct = dayChangePct, pct.isFinite else { return amountPart }
             let pctSign = pct > 0 ? "+" : (pct < 0 ? "−" : "")
             return "\(amountPart) (\(pctSign)\(String(format: "%.2f", abs(pct)))%)"
@@ -309,7 +296,7 @@ struct WorkspaceSidebar: View {
     private func portfolioHeroHeader(_ state: SidebarPortfolioHeroState) -> some View {
         switch state {
         case .populated(let summary):
-            let symbol = currencySymbol(for: summary.baseCurrency)
+            let symbol = FinanceFormat.currencySymbol(for: summary.baseCurrency)
             let amountPrefix = summary.netEquity < 0 ? "−\(symbol)" : symbol
             let accessibilityAmount = "\(amountPrefix)\(formattedDecimalMagnitude(summary.netEquity))"
             let dayChangeText = formattedSignedDayChange(

@@ -449,7 +449,7 @@ export async function readWithNote(context: NoteContext, model: NoteModel, optio
     slots: slotsOf(newest), publishedQuarter: { start: newest.periodStart, end: newest.periodEnd, scale: newest.scale },
     known: [...context.published.map(q => ({ end: q.periodEnd, revenue: q.figures.revenue?.value ?? null, net: q.figures.net?.value ?? null, scale: q.scale })),
       ...context.history.slice(-8).map(q => ({ end: q.periodEnd, revenue: q.revenue, scale: q.scale }))],
-    tables: renderTables(tables), dateSentences: sentences, markdownDatePassages: sentences,
+    tables: renderTables(tables), dateSentences: sentences,
   };
   const history: Array<{ note: unknown; problems: string[] }> = [];
   let last: string[] = [];

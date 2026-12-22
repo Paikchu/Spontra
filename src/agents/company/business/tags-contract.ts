@@ -1,5 +1,5 @@
 import { TAG_FACETS, type TagFacet } from "../../../foundation/policy/taxonomy.ts";
-import type { BusinessEvidence, BusinessSource, IndustryCategory } from "./classification-contract.ts";
+import type { BusinessSource, IndustryCategory } from "./classification-contract.ts";
 
 /**
  * Two-level business tags. A comparable unit is one disclosed revenue node of a
@@ -60,42 +60,3 @@ export type FacetMatch = { value: FacetValue; score: number | null; leftTag: str
 export type PeerTier = "direct" | "partial" | "adjacent" | "sector";
 export type PeerBasis = "company" | "unit" | "quote";
 export type PairStatus = "matched" | "confirmed";
-
-/** Two units compared: per shared sector, the four facets; the tier is the best a sector gives. */
-export type PeerPairRecord = {
-  pairKey: string;
-  left: string;
-  right: string;
-  leftTicker: string;
-  rightTicker: string;
-  sectors: Partial<Record<IndustryCategory, Record<TagFacet, FacetMatch>>>;
-  tier: PeerTier;
-  tierSector: IndustryCategory;
-  /** The tier the matching gave, kept under an admin's choice so it can be restored. */
-  matchedTier: PeerTier;
-  status: PairStatus;
-  updatedAt: string;
-};
-
-/** The admin's view of one company: its units with both levels of tags, and every pair it is part of. */
-export type BusinessTagsView = {
-  ticker: string;
-  version: string;
-  units: Array<BusinessUnit & { revenue: string | null; exposure: number | null; periodEnd: string | null; tags: BusinessTag[] }>;
-  /** Links no unit holds: no map node of their own and none chosen for them. */
-  unplaced: Array<{ businessKey: string; name: string }>;
-  pairs: Array<PeerPairRecord & { peer: { ticker: string; unitKey: string; name: string; exposure: number | null }; own: { unitKey: string; name: string }; basis: PeerBasis }>;
-  tags: Record<string, Pick<BusinessTag, "tagId" | "label" | "labelZh" | "facet" | "sources">>;
-  evidence: Record<string, BusinessEvidence>;
-  thresholds: { same: number; near: number };
-  matching: boolean;
-};
-
-/** Companies that have comparable units, for the admin's company list in the tags view. */
-export type BusinessTagCompanies = { companies: Array<{ ticker: string; units: number; tags: number }> };
-
-/** The admin's view of one sector tag: every unit carrying it and what each sells. */
-export type SectorTagView = {
-  sector: IndustryCategory;
-  units: Array<{ ticker: string; unitKey: string; name: string; exposure: number | null; offering: Array<Pick<BusinessTag, "tagId" | "label" | "labelZh">> }>;
-};

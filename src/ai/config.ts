@@ -1,11 +1,9 @@
 import { AI_EFFORTS, AI_MODELS, type AiEffort, type AiModel } from "./models.ts";
-import { listEndpoints, readEndpoints } from "./pi/endpoints.ts";
 import {
   activeProvider,
   catalogSupportsVision,
   clampEffortToSupported,
   DEEPSEEK_VISION_MODEL,
-  isOfficialOpenAiUrl,
   isValidModelId,
   isValidProviderId,
   knownModelChoices,
@@ -33,8 +31,6 @@ export const AI_TOOLS = {
   "business-tags-review": { label: "业务标签复核", reasoning: "high", model: "reasoning" },
   memory: { label: "公司记忆", reasoning: "high", model: "analysis" },
   "business-guide": { label: "公司业务", reasoning: "low", model: "reasoning" },
-  /** The valuation research loop: reads filings and registers evidence; the harness scores nothing it cannot cite. */
-  "valuation-research": { label: "估值研究", reasoning: "medium", model: "reasoning" },
   /** The valuation's assumptions and composition: three coherent scenarios and the written case, over calculated figures. */
   valuation: { label: "估值评估", reasoning: "high", model: "reasoning" },
   /** Every SEC filing's analysis on the one path (filing-analysis/). */
@@ -51,14 +47,6 @@ export const AI_TOOLS = {
   translate: { label: "中文翻译", reasoning: "low", model: "analysis" },
   /** Analysis artifacts: each block checked against the sources it cites (artifact/review.ts). */
   "artifact-review": { label: "产物证据复核", reasoning: "medium", model: "reasoning" },
-  /** Independent rendered-screenshot visual review of published HTML artifacts (visual-qa/). */
-  "artifact-visual": { label: "产物视觉审查", reasoning: "medium", model: "review" },
-  /** Stage Designer subagent collaborating with the lead research agent on layout and custom SVG diagrams. */
-  "artifact-designer": { label: "舞台视觉设计", reasoning: "medium", model: "reasoning" },
-  /** Independent arbiter rulings when a composer contests a content or visual review issue. */
-  "artifact-arbiter": { label: "产物争议仲裁", reasoning: "high", model: "review" },
-  /** Independent review of follow-up questions handed off from earnings releases (earnings-handoff.ts). */
-  "filing-handoff-review": { label: "财报跟进审核", reasoning: "medium", model: "review" },
   /** Macro, USD liquidity plumbing & valuation-anchor public research runs (market/macro). */
   macro: { label: "宏观研判", reasoning: "high", model: "reasoning" },
   /** Industry value-chain & sector public research runs (market/industry). */
@@ -71,7 +59,7 @@ export const AI_TOOLS = {
   "user-chat-guard": { label: "主页金融领域 Guard", reasoning: "minimal", model: "analysis" },
   /** Event-driven proactive portfolio & research briefing generator (defaults to OpenRouter Muse when configured, else DeepSeek). */
   "user-briefing": { label: "主动仓位与研报简报", reasoning: "medium", model: "reasoning" },
-} as const satisfies Record<string, { label: string; reasoning: ReasoningEffort; model: "analysis" | "reasoning" | "review" | "vision" }>;
+} as const satisfies Record<string, { label: string; reasoning: ReasoningEffort; model: "analysis" | "reasoning" | "vision" }>;
 export type AiTool = keyof typeof AI_TOOLS;
 export const AI_TOOL_NAMES = Object.keys(AI_TOOLS) as AiTool[];
 
@@ -80,14 +68,14 @@ export const toolRequiresVision = (tool: AiTool): boolean => AI_TOOLS[tool].mode
 
 type ModelEnv = ProviderEnv;
 type SettingsEnv = ProviderEnv & { AI_TOOL_SETTINGS?: string; AI_REASONING?: string };
-export type AiToolSetting = { providerId?: string; model?: string; effort?: ReasoningEffort };
+type AiToolSetting = { providerId?: string; model?: string; effort?: ReasoningEffort };
 
 const isBuiltIn = (value: unknown): value is AiModel => typeof value === "string" && (AI_MODELS as readonly string[]).includes(value);
 const isEffort = (value: unknown): value is ReasoningEffort => typeof value === "string" && (AI_EFFORTS as readonly string[]).includes(value);
 const knownModel = (env: SettingsEnv, value: unknown): value is string =>
   typeof value === "string" && (
     isBuiltIn(value) ||
-    knownModelChoices(env, readEndpoints(env)).includes(value) ||
+    knownModelChoices(env).includes(value) ||
     (value.includes("/") && isValidModelId(value))
   );
 
@@ -126,15 +114,10 @@ function defaultVisionTarget(env: ModelEnv): { provider: ResolvedProviderConfig;
   };
 }
 
-/** The default provider for a tool (`vision` picks a vision-capable provider; `review` prefers OpenAI;
+/** The default provider for a tool (`vision` picks a vision-capable provider;
  * `user-chat`/`user-chat-guard`/`user-briefing` prefer a configured OpenRouter Muse provider, else DeepSeek official). */
 export function defaultProviderFor(env: ModelEnv, tool: AiTool): ResolvedProviderConfig {
   if (AI_TOOLS[tool].model === "vision") return defaultVisionTarget(env).provider;
-  if (AI_TOOLS[tool].model === "review") {
-    const { providers } = resolveProviders(env);
-    const openAi = providers.find((p) => p.id === "openai" || isOfficialOpenAiUrl(p.baseUrl));
-    if (openAi) return openAi;
-  }
   if (tool === "user-chat" || tool === "user-briefing" || tool === "user-chat-guard") {
     const { providers } = resolveProviders(env);
     const openrouterMuse =
@@ -159,12 +142,11 @@ export function defaultProviderFor(env: ModelEnv, tool: AiTool): ResolvedProvide
 export function defaultModelFor(env: ModelEnv, tool: AiTool): string {
   if (AI_TOOLS[tool].model === "vision") return defaultVisionTarget(env).model;
   const defProvider = defaultProviderFor(env, tool);
-  if (AI_TOOLS[tool].model === "review") return defProvider.modelName;
   return AI_TOOLS[tool].model === "reasoning" ? defProvider.defaultReasoningModel : defProvider.defaultAnalysisModel;
 }
 
 /** The explicit provider id chosen for a tool, if any. */
-export function toolProviderFor(env: SettingsEnv, tool: AiTool): string | undefined {
+function toolProviderFor(env: SettingsEnv, tool: AiTool): string | undefined {
   return aiToolSetting(env, tool).providerId;
 }
 
@@ -212,19 +194,17 @@ type Row = { tool: string; provider_id?: string | null; model: string | null; ef
  */
 export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Database }>(env: T): Promise<T> {
   if (!env.DB) return env;
-  const [endpoints, providers, rows] = await Promise.all([
-    listEndpoints(env.DB),
+  const [providers, rows] = await Promise.all([
     listStoredProviders(env.DB),
     env.DB.prepare("SELECT tool, provider_id, model, effort FROM ai_tool_settings").bind().all<Row>().catch(() => null),
   ]);
   const withProviders = {
     ...env,
-    AI_ENDPOINTS: JSON.stringify(endpoints),
     AI_PROVIDERS: JSON.stringify(providers),
   };
   const resolved = resolveProviders(withProviders, providers).providers;
   const providerById = new Map(resolved.map((p) => [p.id, p]));
-  const names = new Set<string>(knownModelChoices(withProviders, endpoints, providers));
+  const names = new Set<string>(knownModelChoices(withProviders, providers));
   const settings: Record<string, AiToolSetting> = {};
 
   for (const row of rows?.results ?? []) {
@@ -252,7 +232,6 @@ export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Databas
     }
     const target = resolveModelTarget(withProviders, resolvedModel ?? defaultModelFor(withProviders, tool), {
       providerId: provider?.id ?? defaultProviderFor(withProviders, tool).id,
-      endpoints,
       storedProviders: providers,
     });
     const effortAllowed = Boolean(

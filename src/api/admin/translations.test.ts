@@ -61,7 +61,7 @@ test("translation preference and explicit retry are isolated through the Admin g
   assert.equal(sql.prepare("SELECT enabled FROM scheduled_analysis_setting").get()?.enabled, 0);
   assert.equal(sql.prepare("SELECT COUNT(*) n FROM sec_cache").get()?.n, 1);
   assert.equal(sql.prepare("SELECT COUNT(*) n FROM pipeline_outbox").get()?.n, 0);
-  assert.equal((await post("", { requestId, automatic: true })).status, 400);
+  assert.equal((await post("/runs", { requestId, automatic: true })).status, 400);
   assert.equal((await post("/runs", { requestId })).status, 503);
 
   const events: { body: EventMessage }[] = [];

@@ -12,12 +12,10 @@ import {
   readStoredArticleTrace,
   type AiUsageTraceRow,
 } from "../../ai/runs/article-trace.ts";
-import { ensureTraceGuidance } from "./trace-guidance-reconstruct.ts";
 import type {
   ArticleTraceApiResponse,
   ArticleTraceKind,
   TraceStep,
-  TraceToolCall,
 } from "../../ai/runs/article-trace-contract.ts";
 
 const ALLOWED_KINDS = new Set<ArticleTraceKind>([
@@ -54,14 +52,6 @@ type FilingRunSummaryRow = {
   compactions: number;
   blocks: number;
   degraded: string;
-};
-
-type FilingRunTurnRow = {
-  turn: number;
-  action: string;
-  input: string;
-  failed: number;
-  at: string;
 };
 
 export async function handleTraceAdminRequest(request: Request, env: AnalysisEnv, now = Date.now()): Promise<Response> {
@@ -124,7 +114,7 @@ export async function handleTraceAdminRequest(request: Request, env: AnalysisEnv
       }
       if (stored) {
         return json(
-          { available: true, trace: ensureTraceGuidance(stored) } satisfies ArticleTraceApiResponse,
+          { available: true, trace: stored } satisfies ArticleTraceApiResponse,
           200,
           { "cache-control": "private, no-cache" },
         );
@@ -135,7 +125,7 @@ export async function handleTraceAdminRequest(request: Request, env: AnalysisEnv
     if (kind === "filing-report") {
       const legacy = await buildLegacyFilingTrace(env, ticker, key, version, accession);
       if (legacy) {
-        return json({ available: true, trace: ensureTraceGuidance(legacy) } satisfies ArticleTraceApiResponse);
+        return json({ available: true, trace: legacy } satisfies ArticleTraceApiResponse);
       }
     } else if (kind === "business-guide-doc" || kind === "business-guide-overview") {
       return json({
@@ -271,17 +261,14 @@ async function buildLegacyFilingTrace(
   const runId = await resolveLegacyFilingRunId(db, ticker, key, version, accession);
   if (!runId) return null;
 
-  const [summary, usageRes, turnsRes, doReport] = await Promise.all([
+  const [summary, usageRes, doReport] = await Promise.all([
     db.prepare("SELECT * FROM filing_run_summary WHERE run_id = ?").bind(runId).first<FilingRunSummaryRow>().catch(() => null),
     db.prepare(`SELECT at, stage, provider, model, reasoning, input_tokens, cached_tokens, output_tokens, reasoning_tokens, duration_ms, outcome, search_calls
       FROM ai_usage WHERE run_id = ? ORDER BY at, id`).bind(runId).all<AiUsageTraceRow>().catch(() => ({ results: [] as AiUsageTraceRow[] })),
-    db.prepare("SELECT turn, action, input, failed, at FROM filing_run_turns WHERE run_id = ? ORDER BY id")
-      .bind(runId).all<FilingRunTurnRow>().catch(() => ({ results: [] as FilingRunTurnRow[] })),
     filingSessions(env)?.readTrace(runId).catch(() => null) ?? Promise.resolve(null),
   ]);
 
   const usageRows = usageRes.results;
-  const turnRows = turnsRes.results;
   const doSessions = doReport?.sessions ?? [];
   const doTurnTraces = doSessions.flatMap(s => s.turnTraces ?? []);
   const auxCalls = auxCallsFromUsageRows(usageRows, {
@@ -326,54 +313,21 @@ async function buildLegacyFilingTrace(
     });
   }
 
-  if (!summary && !usageRows.length && !turnRows.length) return null;
+  if (!summary && !usageRows.length) return null;
 
   const usageByTurn = new Map<number, AiUsageTraceRow>();
   for (const u of usageRows) {
     const match = /^filing-t(\d+)$/.exec(u.stage);
     if (match) usageByTurn.set(Number(match[1]), u);
   }
-  const turnsMap = new Map<number, FilingRunTurnRow[]>();
-  for (const t of turnRows) {
-    const list = turnsMap.get(t.turn) ?? [];
-    list.push(t);
-    turnsMap.set(t.turn, list);
-  }
-  const turnNumbers = [...new Set([...usageByTurn.keys(), ...turnsMap.keys()])].sort((a, b) => a - b);
+  const turnNumbers = [...usageByTurn.keys()].sort((a, b) => a - b);
 
   const steps: TraceStep[] = turnNumbers.map(turnNum => {
     const u = usageByTurn.get(turnNum);
-    const calls = turnsMap.get(turnNum) ?? [];
     const trail = doSessions.flatMap(s => s.trail ?? []).filter(entry => entry.turn === turnNum);
-    const tools: TraceToolCall[] = [];
-    const compactions: NonNullable<TraceStep["compactions"]> = [];
-
-    for (let i = 0; i < calls.length; i++) {
-      const c = calls[i]!;
-      const trailItem = trail[i];
-      if (c.action === "compaction") {
-        compactions.push({ reason: c.input || "context_compaction", entries: 0, at: c.at });
-        continue;
-      }
-      if (c.action === "none" || c.action === "invalid") continue;
-      tools.push({
-        name: c.action,
-        args: c.input,
-        observation: trailItem?.observation ?? "",
-        durationMs: null,
-        startedAt: c.at,
-        error: Boolean(c.failed),
-      });
-    }
-
     const llmMs = u ? Math.max(0, Math.round(u.duration_ms)) : 0;
-    const startedAt = u?.at ?? calls[0]?.at ?? null;
-    const lastCallAt = calls.at(-1)?.at ?? null;
-    let totalMs = llmMs;
-    if (startedAt && lastCallAt) {
-      const diff = Date.parse(lastCallAt) - Date.parse(startedAt);
-      if (Number.isFinite(diff) && diff > totalMs) totalMs = Math.round(diff);
-    }
+    const startedAt = u?.at ?? null;
+    const totalMs = llmMs;
 
     return {
       step: turnNum,
@@ -383,7 +337,7 @@ async function buildLegacyFilingTrace(
       provider: u?.provider ?? "deepseek",
       effort: u?.reasoning ?? null,
       startedAt,
-      endedAt: lastCallAt ?? (startedAt ? new Date(Date.parse(startedAt) + llmMs).toISOString() : null),
+      endedAt: startedAt ? new Date(Date.parse(startedAt) + llmMs).toISOString() : null,
       llmDurationMs: llmMs,
       toolDurationMs: Math.max(0, totalMs - llmMs),
       totalDurationMs: totalMs,
@@ -397,8 +351,7 @@ async function buildLegacyFilingTrace(
       thinking: "",
       thinkingUnavailableReason: "历史版本未采集原始思维链文本",
       text: trail.map(t => t.thought).filter(Boolean).join("\n"),
-      tools,
-      ...(compactions.length ? { compactions } : {}),
+      tools: [],
     };
   });
 

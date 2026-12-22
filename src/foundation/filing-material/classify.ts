@@ -38,7 +38,7 @@ export function isSecDerivedNoise(
     || /_(?:cal|def|lab|pre)\.xml$/i.test(base)
     || /-xbrl\.zip$/i.test(base)
     || base === "xml_summary.xml"
-    || (normalizedType === "XML" && !/^EX-/i.test(normalizedType))
+    || normalizedType === "XML"
   ) {
     return "sec-technical-xbrl-package";
   }

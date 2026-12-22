@@ -1,6 +1,3 @@
-import { runMaterialPilotChunk, type MaterialPilotChunk } from "../../foundation/filing-material/pilot.ts";
-import { prepareFilingMaterial } from "../../foundation/filing-material/index.ts";
-import type { MaterialFiling } from "../../foundation/filing-material/contract.ts";
 import { executePublicResearchRun, type PublicResearchRunSpec } from "../../agents/market/shared/index.ts";
 import { MACRO_RESEARCH_STRATEGY } from "../../agents/market/macro/index.ts";
 import { INDUSTRY_RESEARCH_STRATEGY } from "../../agents/market/industry/index.ts";
@@ -67,28 +64,6 @@ function durableSteps(step: RunStep, env: AnalysisEnv, runId: string): WorkflowS
 
 /** What each run kind executes; the bodies the Workflow classes had. */
 export const RUN_TASKS: Record<RunKind, Task> = {
-  async MATERIAL_PILOT_WORKFLOW(params: MaterialPilotChunk, { env: raw, step }) {
-    return runMaterialPilotChunk(await companyPolicyEnvironment(raw), step, params);
-  },
-  async MATERIAL_PREPARE_WORKFLOW(params: { ticker: string; filings: MaterialFiling[]; recoveryRequestId?: string }, { env: raw, step }) {
-    const env = await companyPolicyEnvironment(raw);
-    const results: Array<{ accession: string; status: string }> = [];
-    for (const filing of params.filings) {
-      let status = "preparing";
-      for (let chunk = 0; chunk < 25 && status === "preparing"; chunk++) {
-        const outcome = await step.do(`prepare-${filing.accession}-${chunk}`, {
-          retries: { limit: 1, backoff: "constant", delay: 10_000 },
-          timeout: "10 minutes",
-        }, async () => prepareFilingMaterial(env, filing, {
-          maxDocuments: 20,
-          ...(params.recoveryRequestId ? { recoveryRequestId: params.recoveryRequestId } : {}),
-        }));
-        status = outcome.status;
-      }
-      results.push({ accession: filing.accession, status });
-    }
-    return { ticker: params.ticker, results };
-  },
   async PUBLIC_RESEARCH_WORKFLOW(params: PublicResearchRunSpec, { env, step, id }) {
     try { return await executePublicResearchRun(params, durableSteps(step, env, id), env, { macro: MACRO_RESEARCH_STRATEGY, industry: INDUSTRY_RESEARCH_STRATEGY }); }
     catch (error) {

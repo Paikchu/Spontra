@@ -11,7 +11,6 @@ export type InterfaceReadEnv = AnalysisReadEnv & Partial<ArtifactStoreEnv> & {
   SNAPTRADE_CONSUMER_KEY?: string;
   PORTFOLIO_OWNER_EMAIL?: string;
   AI_TOOL_SETTINGS?: string;
-  AI_ENDPOINTS?: string;
   AI_PROVIDERS?: string;
   DEEPSEEK_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
@@ -22,15 +21,6 @@ export type InterfaceReadEnv = AnalysisReadEnv & Partial<ArtifactStoreEnv> & {
 
 export type SiteEnv = InterfaceReadEnv & {
   ASSETS?: { fetch(request: Request): Promise<Response> };
-  PUBLIC_READ_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 };
 
 export type SiteContext = { waitUntil(promise: Promise<unknown>): void };
-
-export type ReadCachePolicy = "cacheable" | "no-store";
-
-export type InterfaceResult<T> = {
-  payload: T;
-  cachePolicy: ReadCachePolicy;
-  validatorPayload?: unknown;
-};

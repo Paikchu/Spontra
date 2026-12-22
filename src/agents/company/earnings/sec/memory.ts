@@ -79,10 +79,6 @@ export function consolidateMemoryCandidates(
   const items: CompanyMemoryItem[] = state.items.map((item) => ({ ...item, evidenceIds: [...item.evidenceIds], sourceJobIds: [...(item.sourceJobIds ?? [])] }));
   const events: MemoryEventV2[] = [];
   const seen = new Set<string>();
-  // Tracks which memories this run spoke to, by id rather than by topic text. Staleness keys off
-  // this: matching on the topic string alone meant a reworded statement forked a new memory and
-  // left the original looking omitted.
-  const touched = new Set<string>();
   for (const candidate of candidates) {
     if (candidate.kind === "judgment" && (!candidate.evidenceIds.length || !candidate.horizon || !candidate.nextTest || !candidate.falsifier)) continue;
     const normalizedKey = `${candidate.kind}:${candidate.topicKey.trim().toLowerCase()}`;
@@ -94,7 +90,6 @@ export function consolidateMemoryCandidates(
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
     const memoryId = existing?.memoryId ?? `memory:${hashString(`${state.ticker}:${normalizedKey}`)}`;
-    touched.add(memoryId);
     if (existing?.sourceJobIds?.includes(jobId)) continue;
     const status = normalizeDisposition(candidate.disposition);
     const mergedEvidenceIds = [...new Set([...(existing?.evidenceIds ?? []), ...candidate.evidenceIds])].slice(-12);

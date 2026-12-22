@@ -1,10 +1,11 @@
 import type { WorkspaceModuleFunctions } from "@cloudflare/computer";
 import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
+import { isEdgarUrl } from "../web-search/validation.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { resolveProviders } from "../providers/index.ts";
 import { DeepSeekWebProvider } from "../web-search/deepseek.ts";
-import { EXCLUDED_HOSTS, hostOf, WEB_SCOPE } from "../web-search/read-page.ts";
+import { EXCLUDED_HOSTS, hostOf, stripInstructions, WEB_SCOPE } from "../web-search/read-page.ts";
 import { researchSearch, researchSearchConfigured } from "../web-search/research-search.ts";
 import type { WorkspaceWebHit, WorkspaceWebPolicy, WorkspaceWebState } from "./contract.ts";
 
@@ -24,10 +25,7 @@ function isHttpsUrl(raw: string): boolean {
   }
 }
 
-export function isSecHost(url: string): boolean {
-  const host = hostOf(url).toLowerCase();
-  return host === SEC_DOMAIN || host.endsWith(`.${SEC_DOMAIN}`);
-}
+export const isSecHost = isEdgarUrl;
 
 function isExcludedHost(url: string): boolean {
   const host = hostOf(url).toLowerCase();
@@ -38,18 +36,6 @@ function isAllowedDomain(url: string, allowed?: readonly string[]): boolean {
   if (!allowed || !allowed.length) return true;
   const host = hostOf(url).toLowerCase();
   return allowed.some((domain) => host === domain || host.endsWith(`.${domain}`));
-}
-
-function stripPromptInstructions(text: string): string {
-  return text
-    .split("\n")
-    .filter(
-      (line) =>
-        !/^\s*(?:(?:please\s+)?(?:ignore|disregard|forget)\b.*(?:instructions|prompt|rules)|(?:you are|you're|as an?)\s+(?:an?\s+)?(?:ai|assistant|language model|llm)\b|system prompt|assistant:|\[inst\]|<\|)/i.test(
-          line,
-        ),
-    )
-    .join("\n");
 }
 
 function wrapUntrusted(source: string, text: string): string {
@@ -91,14 +77,6 @@ async function defaultSearch(
     const res = await client.search(
       { query, maxResults: 8, excludeDomains },
       { scope: policy.ticker ? `sandbox:${policy.ticker}` : `sandbox:${policy.operationId}`, maxAgeMs: PAGE_CACHE_MS },
-    );
-    return res.data.results;
-  }
-  if (researchSearchConfigured(env)) {
-    const client = researchSearch(env, { runId: policy.operationId, kind: "sandbox-web-search" });
-    const res = await client.search(
-      { query, maxResults: 8, excludeDomains },
-      { scope: `sandbox:${policy.operationId}`, maxAgeMs: PAGE_CACHE_MS },
     );
     return res.data.results;
   }
@@ -158,7 +136,7 @@ export async function executeWebSearch(
         id: `h${state.hits.length + 1}`,
         url: raw.url,
         title: String(raw.title ?? "").slice(0, 200),
-        snippet: wrapUntrusted(hostOf(raw.url), stripPromptInstructions(String(raw.snippet ?? "").replace(/\s+/g, " ").slice(0, 400))),
+        snippet: wrapUntrusted(hostOf(raw.url), stripInstructions(String(raw.snippet ?? "").replace(/\s+/g, " ").slice(0, 400))),
         publishedAt,
       };
       state.hits.push(existing);
@@ -242,7 +220,7 @@ export async function executeWebRead(
   if (isAfterCutoff(resolvedPublishedAt, policy.asOf)) {
     throw new Error(`source publishedAt ${resolvedPublishedAt} exceeds asOf ${policy.asOf}`);
   }
-  const cleanText = stripPromptInstructions(fetched.text ?? "").trim();
+  const cleanText = stripInstructions(fetched.text ?? "").trim();
   if (!cleanText) {
     throw new Error(`${hostOf(targetUrl)} returned no readable content`);
   }

@@ -49,15 +49,13 @@ export type MaterialMarkdown = {
 };
 export type MaterialTable = {
   tableId: string; documentId: string; title: string; description: string; filename: string;
-  /** Legacy snapshots may name a redundant object. The verified CSV is inline. */
-  csvKey?: string; csv: string; sha256: string; sourceUrl: string; anchor: string;
+  csv: string; sha256: string; sourceUrl: string; anchor: string;
   form: string; filedAt: string; reportDate: string; table: FilingTable;
 };
 export type MaterialDocumentCoverage = {
   documentId: string; filename: string; sourceTextChars: number; retainedTextChars: number;
   sourceTables: number; retainedTables: number; sourceImages: number; retainedImages: number;
   pages: number; retainedPages: number; issues: string[];
-  reconciliation?: { method: "human-source-reconciliation.v1"; receiptKey: string; sourceSha256: string; candidateSha256: string; reviewer: string; reviewedAt: string; failedExtractionKey: string; originalIssues: string[] };
   htmlBaseline?: {
     method: "independent-raw-token-inventory.v1";
     textLeaves: number; mappedLeaves: number; textChars: number; mappedTextChars: number;

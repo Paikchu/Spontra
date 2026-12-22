@@ -41,21 +41,8 @@ export const publicResearchDraftSchema = z.object({
   authorRunId: text,
   sections: z.array(z.object({ id, title: text, claimIds: z.array(id).min(1) })).min(1),
   stageSpec: z.unknown().optional(),
-  harnessConfigVersion: z.number().int().positive().optional(),
 });
 
-export const companyResearchExposureSchema = z.object({
-  id, version: id, companyId: text, segmentId: text.nullable(), industryId: id,
-  relation: z.enum(["industry", "supplier", "customer", "financing", "energy", "background"]),
-  regions: z.array(text).min(1), validFrom: timestamp, validUntil: timestamp.nullable(),
-  source: sourceSnapshotSchema, weight: z.number().min(0).max(1).nullable(),
-  weightBasis: text.nullable(), status: z.enum(["verified", "disputed"]),
-  tagBinding: z.object({
-    tagId: z.string().regex(/^t[a-f0-9]{24}$/), fingerprint: text.regex(/^[a-f0-9]{64}$/),
-    algorithmVersion: text, baseVersion: id,
-    sources: z.array(z.object({ ref: z.object({ ticker: text, accession: text, version: text }), sourceId: text, contentHash: text.regex(/^[a-f0-9]{64}$/) })).min(1),
-  }).optional(),
-});
 export const researchReviewSchema = z.object({
   mode: z.enum(["human", "automatic"]).default("human"),
   reviewer: text, reviewedAt: timestamp, authorRunId: text,

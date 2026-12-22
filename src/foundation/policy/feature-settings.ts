@@ -9,11 +9,6 @@ import { FEATURES, LAYER_REQUIRES, type Feature, type Layer } from "./features-c
 /** The deployment flags the read path knows (the MapReads binding sees the vars, never the resolved environment). */
 export type FeatureDefaultsEnv = { SEC_AI_ENABLED?: string; BUSINESS_TREE_ENABLED?: string; VALUATION_ENABLED?: string };
 
-/** Whether readers see the company's feature: its switch; off when the admin never set one. */
-export async function featureShown(db: D1Database, ticker: string, feature: Feature): Promise<boolean> {
-  return (await shownLayers(db, ticker))[feature];
-}
-
 function resolveLayers(map: boolean, choices: ReadonlyMap<Feature, boolean>): Record<Layer, boolean> {
   const layers = { map } as Record<Layer, boolean>;
   for (const feature of FEATURES) layers[feature] = layers[LAYER_REQUIRES[feature]!] && (choices.get(feature) ?? false);

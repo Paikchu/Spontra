@@ -55,13 +55,11 @@ export function resolveMaterialVisionTarget(env: AnalysisEnv): MaterialVisionTar
     throw new Error(`MATERIAL_VISION_MODEL_UNSUPPORTED:${target.modelId}`);
   }
   const requested = reasoningFor(env, "filing-material-vision");
-  const effort: ReasoningEffort | null = target.fixedThinkingLevel
-    ? (target.fixedThinkingLevel as ReasoningEffort)
-    : !target.supportedEfforts.length
-      ? null
-      : requested === "off"
-        ? (target.supportedEfforts.includes("off") ? "off" : null)
-        : (clampEffortToSupported(requested, target.supportedEfforts) ?? target.defaultEffort ?? (reasoningEffort(target.modelId, requested) as ReasoningEffort));
+  const effort: ReasoningEffort | null = !target.supportedEfforts.length
+    ? null
+    : requested === "off"
+      ? (target.supportedEfforts.includes("off") ? "off" : null)
+      : (clampEffortToSupported(requested, target.supportedEfforts) ?? target.defaultEffort ?? (reasoningEffort(target.modelId, requested) as ReasoningEffort));
   return { target, effort };
 }
 
@@ -94,16 +92,12 @@ async function vision(
     throw new Error(`MATERIAL_VISION_UNAVAILABLE:${resolved.target.providerName}`);
   }
   const started = Date.now();
-  const gatedFetch = env.MODEL_REQUEST_GATE
-    ? async (input: RequestInfo | URL, init?: RequestInit) => { await env.MODEL_REQUEST_GATE!(); return fetch(input, init); }
-    : undefined;
   const client = new OpenAI({
     apiKey: resolved.target.apiKey,
     baseURL: resolved.target.baseUrl,
     maxRetries: 2,
     timeout: 5 * 60_000,
     ...(resolved.target.headers ? { defaultHeaders: resolved.target.headers } : {}),
-    ...(gatedFetch ? { fetch: gatedFetch } : {}),
   });
   const content: ChatCompletionContentPart[] = [
     { type: "image_url", image_url: { url: image } },
@@ -172,11 +166,10 @@ export async function transcribeImageOnce(
   return imageSchema.parse(await vision(env, filing, "transcribe", imageDataUrl, TRANSCRIBE, { source: source.url, page }, receiptBase));
 }
 
-async function parseImage(env: AnalysisEnv, filing: MaterialFiling, source: MaterialSource, image: string, page: number | null = null, attempt = "original", fallbackAttempt?: string): Promise<ParsedMaterialDocument> {
+async function parseImage(env: AnalysisEnv, filing: MaterialFiling, source: MaterialSource, image: string, page: number | null = null, attempt = "original"): Promise<ParsedMaterialDocument> {
   const receiptBase = `sec-materials/vision-receipts/v1/${source.id}/${source.sha256}/${page ?? "image"}/${await materialDigest(attempt)}`;
-  const fallbackBase = fallbackAttempt ? `sec-materials/vision-receipts/v1/${source.id}/${source.sha256}/${page ?? "image"}/${await materialDigest(fallbackAttempt)}` : undefined;
-  const answer = imageSchema.parse(await vision(env, filing, "transcribe", image, TRANSCRIBE, { source: source.url, page }, receiptBase, fallbackBase));
-  const review = reviewSchema.parse(await vision(env, filing, "review", image, REVIEW, answer, receiptBase, fallbackBase));
+  const answer = imageSchema.parse(await vision(env, filing, "transcribe", image, TRANSCRIBE, { source: source.url, page }, receiptBase));
+  const review = reviewSchema.parse(await vision(env, filing, "review", image, REVIEW, answer, receiptBase));
   const coverage = documentCoverage(source);
   coverage.sourceImages = 1;
   coverage.retainedImages = 1;
@@ -203,46 +196,21 @@ async function parseImage(env: AnalysisEnv, filing: MaterialFiling, source: Mate
   return { blocks: [imageBlock, ...tableBlocks, verification], tables, facts: [], coverage };
 }
 
-async function parsePdf(env: AnalysisEnv, filing: MaterialFiling, source: MaterialSource, bytes: Uint8Array, attempt = "original", fallbackAttempt?: string): Promise<ParsedMaterialDocument> {
+async function parsePdf(env: AnalysisEnv, filing: MaterialFiling, source: MaterialSource, bytes: Uint8Array, attempt = "original"): Promise<ParsedMaterialDocument> {
   if (!env.BROWSER) throw new Error("MATERIAL_PDF_BROWSER_UNAVAILABLE");
-  const [{ default: puppeteer }, { default: runtime }] = await Promise.all([import("@cloudflare/puppeteer"), import("../../../.generated/pdfjs-source.txt")]);
-  const browser = await puppeteer.launch(env.BROWSER);
-  const page = await browser.newPage();
+  const { withPdfDocument } = await import("./pdf-render.ts");
   const combined: ParsedMaterialDocument = { blocks: [], tables: [], facts: [], coverage: documentCoverage(source) };
-  try {
-    await page.setContent("<!doctype html><html><body></body></html>");
-    await page.addScriptTag({ type: "module", content: runtime });
-    await page.waitForFunction("typeof globalThis.pdfjsLib?.getDocument === 'function'");
-    const total = await page.evaluate(async ({ encoded }) => {
-      const pdfjs = Reflect.get(globalThis, "pdfjsLib");
-      const data = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
-      const pdf = await pdfjs.getDocument({ data, useSystemFonts: true }).promise;
-      Reflect.set(globalThis, "__spontraMaterialPdf", pdf);
-      return Number(pdf.numPages);
-    }, { encoded: Buffer.from(bytes).toString("base64") });
-    combined.coverage.pages = total;
-    for (let number = 1; number <= total; number++) {
+  return withPdfDocument(env.BROWSER, bytes, async (pdf) => {
+    combined.coverage.pages = pdf.totalPages;
+    for (let number = 1; number <= pdf.totalPages; number++) {
       const assetBase = `sec-materials/conversion/${MATERIAL_PARSER_VERSION}/${PDF_PAGE_VERSION}/${source.id}/${source.sha256}/page-${number}`;
       const cacheKey = `${assetBase}.json`;
       const cached = await env.SEC_FILINGS.get(cacheKey);
       let extracted: ParsedMaterialDocument;
       if (cached) extracted = JSON.parse(await cached.text());
       else {
-        const rendered = await page.evaluate(async (number) => {
-          const pdf = Reflect.get(globalThis, "__spontraMaterialPdf");
-          const page = await pdf.getPage(number);
-          const content = await page.getTextContent();
-          const text = content.items.map((item: { str?: unknown; hasEOL?: boolean }) => typeof item.str === "string" ? item.str + (item.hasEOL ? "\n" : " ") : "").join("");
-          const viewport = page.getViewport({ scale: 2 });
-          const canvas = document.createElement("canvas");
-          canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
-          await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
-          return { text, image: canvas.toDataURL("image/png"),
-            viewport: { width: viewport.width, height: viewport.height, scale: viewport.scale, rotation: viewport.rotation,
-              offsetX: viewport.offsetX, offsetY: viewport.offsetY, transform: viewport.transform, viewBox: page.view, userUnit: page.userUnit },
-            textContent: { items: content.items, styles: content.styles, lang: content.lang },
-          };
-        }, number);
+        const rendered = await pdf.renderPage(number, { scale: 2, includeTextAndCoords: true });
+        const renderedText = rendered.text ?? "";
         const imageBytes = new Uint8Array(Buffer.from(rendered.image.slice(rendered.image.indexOf(",") + 1), "base64"));
         const imageSha256 = await materialDigest(imageBytes), imageKey = `${assetBase}-${imageSha256}.png`;
         const coordinates = { converter: PDF_PAGE_VERSION, page: number, sourceUrl: `${source.url}#page=${number}`, sourceSha256: source.sha256,
@@ -251,13 +219,13 @@ async function parsePdf(env: AnalysisEnv, filing: MaterialFiling, source: Materi
         const coordinateKey = `${assetBase}-${coordinateSha256}.text.json`;
         await env.SEC_FILINGS.put(imageKey, imageBytes, { httpMetadata: { contentType: "image/png" }, onlyIf: { etagDoesNotMatch: "*" } });
         await env.SEC_FILINGS.put(coordinateKey, coordinateJson, { httpMetadata: { contentType: "application/json" }, onlyIf: { etagDoesNotMatch: "*" } });
-        extracted = await parseImage(env, filing, source, rendered.image, number, attempt, fallbackAttempt);
+        extracted = await parseImage(env, filing, source, rendered.image, number, attempt);
         extracted.blocks.push(materialBlock(source, { kind: "code", title: `Page ${number} original image and text coordinates`,
           text: `\`\`\`json\n${JSON.stringify({ ...coordinates, image: { key: imageKey, sha256: imageSha256, bytes: imageBytes.byteLength },
             coordinates: { key: coordinateKey, sha256: coordinateSha256 } })}\n\`\`\``, start: number * 1_000_000 + 999_998, page: number }));
-        if (rendered.text) extracted.blocks.push(materialBlock(source, { kind: "paragraph", title: `Page ${number} original text layer`, text: rendered.text, start: number * 1_000_000 + 999_999, page: number }));
-        extracted.coverage.sourceTextChars = rendered.text.length;
-        extracted.coverage.retainedTextChars = rendered.text.length;
+        if (renderedText) extracted.blocks.push(materialBlock(source, { kind: "paragraph", title: `Page ${number} original text layer`, text: renderedText, start: number * 1_000_000 + 999_999, page: number }));
+        extracted.coverage.sourceTextChars = renderedText.length;
+        extracted.coverage.retainedTextChars = renderedText.length;
         extracted.coverage.pages = 1;
         extracted.coverage.retainedPages = extracted.coverage.issues.length ? 0 : 1;
         if (!extracted.coverage.issues.length) await env.SEC_FILINGS.put(cacheKey, JSON.stringify(extracted), { httpMetadata: { contentType: "application/json" }, onlyIf: { etagDoesNotMatch: "*" } });
@@ -269,17 +237,13 @@ async function parsePdf(env: AnalysisEnv, filing: MaterialFiling, source: Materi
       combined.coverage.issues.push(...extracted.coverage.issues);
     }
     return combined;
-  } finally { await page.close(); await browser.close(); }
+  });
 }
 
-export async function extractMaterialDocument(env: AnalysisEnv, filing: MaterialFiling, source: MaterialSource, bytes: Uint8Array, attempt = "original", fallbackAttempt?: string): Promise<ParsedMaterialDocument> {
+export async function extractMaterialDocument(env: AnalysisEnv, filing: MaterialFiling, source: MaterialSource, bytes: Uint8Array, attempt = "original"): Promise<ParsedMaterialDocument> {
   try {
-    if (/\.zip$/i.test(source.filename) || source.contentType === "application/zip") {
-      const coverage = documentCoverage(source);
-      return { blocks: [materialBlock(source, { kind: "code", title: source.filename, text: "ZIP archive. Its extracted entries are retained as separate source documents in this material." })], tables: [], facts: [], coverage };
-    }
-    if (/\.pdf$/i.test(source.filename) || source.contentType === "application/pdf") return await parsePdf(env, filing, source, bytes, attempt, fallbackAttempt);
-    if (/\.(?:png|jpe?g|gif|webp|bmp|svg)$/i.test(source.filename) || source.contentType.startsWith("image/")) return await parseImage(env, filing, source, `data:${source.contentType};base64,${Buffer.from(bytes).toString("base64")}`, null, attempt, fallbackAttempt);
+    if (/\.pdf$/i.test(source.filename) || source.contentType === "application/pdf") return await parsePdf(env, filing, source, bytes, attempt);
+    if (/\.(?:png|jpe?g|gif|webp|bmp|svg)$/i.test(source.filename) || source.contentType.startsWith("image/")) return await parseImage(env, filing, source, `data:${source.contentType};base64,${Buffer.from(bytes).toString("base64")}`, null, attempt);
     const text = decodeSourceText(bytes);
     if (/\.html?$/i.test(source.filename) || /text\/html|application\/xhtml\+xml/.test(source.contentType) || /<html\b/i.test(text)) {
       const document = parseMaterialHtml(filing, source, text);

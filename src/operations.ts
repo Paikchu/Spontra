@@ -2,7 +2,7 @@ import OpenAI from "openai";
 import type { ChatCompletionChunk, ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import type { Stream } from "openai/core/streaming";
 import { type ReasoningEffort } from "./ai/config.ts";
-import { activeProvider, buildChatCompletionRequest, clampEffortToSupported, DEEPSEEK_BASE_URL, resolveModelTarget } from "./ai/providers/index.ts";
+import { activeProvider, buildChatCompletionRequest, clampEffortToSupported, resolveModelTarget } from "./ai/providers/index.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "./ai/runs/usage.ts";
 import { readModelContent, parseModelJson, SecModelOutputError } from "./ai/model-stream.ts";
 import { SecModelHttpError } from "./ai/model-recovery.ts";
@@ -29,7 +29,6 @@ import { reasoningEffort } from "./ai/pi/reasoning.ts";
 import { SEC_MODEL_EXECUTION_BUDGET_MS, SEC_MODEL_FIRST_RESPONSE_MS, SEC_MODEL_OUTPUT_TOKENS } from "./lib/retry-policy.ts";
 import type { AnalysisOperations } from "./lib/workflow-core.ts";
 import type { MarkdownConverter } from "./ai/web-search/page.ts";
-import type { MaterialFiling } from "./foundation/filing-material/contract.ts";
 
 type R2ObjectLike = { etag?: string; body?: ReadableStream<Uint8Array>; text(): Promise<string>; arrayBuffer(): Promise<ArrayBuffer> };
 type R2BucketLike = {
@@ -64,10 +63,7 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   PROFILE_ACCESS_AUD?: string;
-  ADMIN_LOCAL_DEV?: string;
-  /** Installed only inside a claimed filing-shadow continuation; reserves each auxiliary model HTTP send. */
   ANALYSIS_REVIEW_ENABLED?: string;
-  MODEL_REQUEST_GATE?: () => Promise<void>;
   /** The Pi sessions of the durable run executing this task (durable-runs/runner.ts); absent elsewhere. */
   PI?: import("./ai/pi/runs.ts").PiRuns;
   /** Model calls per UTC day for judging income statements no calculation or statement row balances (default 60). */
@@ -76,11 +72,10 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   READ_NOTE_DAILY_CALLS?: string;
   /** The valuation assessment Workflow. */
   VALUATION_WORKFLOW?: AiWorkflowBinding<{ ticker: string; fingerprint: string; generation: number }>;
-  MATERIAL_PREPARE_WORKFLOW?: AiWorkflowBinding<{ ticker: string; filings: MaterialFiling[]; recoveryRequestId?: string }>;
   /** "false" pauses valuation runs; the admin's global switch overrides it. */
   VALUATION_ENABLED?: string;
   BUSINESS_CLASSIFICATION_WORKFLOW?: AiWorkflowBinding<{ ticker: string; fingerprint: string }>;
-  TRANSLATE_WORKFLOW?: AiWorkflowBinding<{ ticker: string; fingerprint: string; artifact?: { artifactId: string; sourceVersion: number; sourceHash: string } }>;
+  TRANSLATE_WORKFLOW?: AiWorkflowBinding<{ ticker: string; fingerprint: string }>;
   /** "false" pauses translating publications into Chinese; unset or anything else runs it. */
   TRANSLATION_ENABLED?: string;
   /** Browser Rendering: draws the lens agent's html pictures so the agent reads what a reader would see (`browser`). */
@@ -100,8 +95,6 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   AI_REASONING?: string;
   /** The admin's model and effort per AI tool (JSON), set only by `aiToolEnvironment`. */
   AI_TOOL_SETTINGS?: string;
-  /** Models the admin connected (name, url, key, thinking level), set only by `aiToolEnvironment`. */
-  AI_ENDPOINTS?: string;
   /** Underlying LLM providers configured by the admin (JSON), set only by `aiToolEnvironment`. */
   AI_PROVIDERS?: string;
   BUSINESS_TREE_ENABLED?: string;
@@ -109,7 +102,6 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   FEATURE_RESOLVED?: string;
   /** "false" pauses the deterministic events sweep (8-K and Form 4); unset or anything else runs it. */
   EVENTS_ENABLED?: string;
-  /** "false" turns off the IR-site deck search fallback. */
   /** Alpha Vantage key for earnings-call transcripts; optional. */
   ALPHA_VANTAGE_API_KEY?: string;
   /** Optional external macro & liquidity telemetry provider keys (absent keys fall back cleanly to public endpoints). */
@@ -243,7 +235,6 @@ export async function callWorkerSecModel(
 export type ModelCallTuning = {
   providerId?: string;
   maxTokens?: number; reasoning?: ReasoningEffort | "off"; onMetrics?: (metrics: Readonly<Record<string, unknown>>) => void;
-  captureReasoning?: boolean;
   ticker?: string; runId?: string; kind?: string;
   /** The reader and conversation a stage call served, for the ledger. */
   userHash?: string; conversationId?: string;
@@ -271,19 +262,17 @@ async function requestWorkerSecModelContent(
   const metrics: Record<string, unknown> = { stage, model, provider: target.providerId, inputCharacters: JSON.stringify(payload).length };
   // Keepalive bytes count as liveness while the model is reasoning.
   let liveAt = Date.now();
-  const gatedFetch: typeof fetch = env.MODEL_REQUEST_GATE ? async (input, init) => { await env.MODEL_REQUEST_GATE!(); return fetcher(input, init); } : fetcher;
-  const client = modelClient(apiKey, target.baseUrl, executionBudgetMs, gatedFetch, metrics, () => { liveAt = Date.now(); }, target.headers);
+  const client = modelClient(apiKey, target.baseUrl, executionBudgetMs, fetcher, metrics, () => { liveAt = Date.now(); }, target.headers);
   try {
   const messages: ChatCompletionMessageParam[] = [
     { role: "system", content: `${system}\nReturn one valid JSON object only.` },
     { role: "user", content: JSON.stringify(payload) },
   ];
-  const effort = target.fixedThinkingLevel
-    ?? (!target.supportedEfforts.length
-      ? null
-      : options?.reasoning === "off"
-        ? (target.supportedEfforts.includes("off") ? "off" : null)
-        : clampEffortToSupported(options?.reasoning ?? "high", target.supportedEfforts) ?? reasoningEffort(model, options?.reasoning ?? "high"));
+  const effort = !target.supportedEfforts.length
+    ? null
+    : options?.reasoning === "off"
+      ? (target.supportedEfforts.includes("off") ? "off" : null)
+      : clampEffortToSupported(options?.reasoning ?? "high", target.supportedEfforts) ?? reasoningEffort(model, options?.reasoning ?? "high");
   metrics.maxTokens = options?.maxTokens ?? SEC_MODEL_OUTPUT_TOKENS;
   metrics.reasoning = effort ?? "off";
   metrics.mode = "initial";
@@ -310,7 +299,6 @@ async function requestWorkerSecModelContent(
     metrics.lastTokenMs = Date.now() - started;
   }, metrics, undefined, {
     signal: controller.signal, liveAt: () => liveAt, cancel: () => stream.controller.abort(),
-    ...(options?.captureReasoning ? { reasoningLimit: 40_000 } : {}),
   });
   } catch (error) {
     metrics.error = controller.signal.aborted ? `model-timeout:${timeoutKind}` : error instanceof SecModelHttpError ? `http:${error.status}` : error instanceof SecModelOutputError ? error.code : error instanceof Error ? error.name : "unknown";
@@ -322,8 +310,6 @@ async function requestWorkerSecModelContent(
     await recordModelCall(env, metrics, started, options ?? {});
   }
 }
-
-export { DEEPSEEK_BASE_URL };
 
 /** The client every model call uses: provider endpoint, no SDK retries, and a body watcher for liveness. */
 function modelClient(apiKey: string, baseURL: string, timeout: number, fetcher: typeof fetch, metrics: Record<string, unknown>, onBytes: () => void, defaultHeaders?: Record<string, string>): OpenAI {
@@ -348,12 +334,9 @@ function httpFailure(error: InstanceType<typeof OpenAI.APIError>, model: string,
   return new SecModelHttpError(error.status!, `Model ${model} ${stage} HTTP ${error.status}: ${error.message.replaceAll(apiKey, "[redacted]").slice(0, 1000)}`, providerCode);
 }
 
-/** Every call, however it ended, is logged and is a row in the cost ledger; the write is bounded and never throws. */
 async function recordModelCall(env: AnalysisEnv, metrics: Record<string, unknown>, started: number, tuning: Pick<ModelCallTuning, "onMetrics" | "ticker" | "runId" | "kind" | "userHash" | "conversationId">): Promise<void> {
   const elapsedMs = Date.now() - started;
-  const { reasoningText: _rt, ...logMetrics } = metrics;
-  void _rt;
-  console.log(JSON.stringify({ event: "sec-model-request", ...logMetrics, elapsedMs }));
+  console.log(JSON.stringify({ event: "sec-model-request", ...metrics, elapsedMs }));
   try { tuning.onMetrics?.({ ...metrics, elapsedMs }); } catch { /* Usage accounting never fails a model call. */ }
   await recordAiUsage(env, aiUsageFromMetrics(metrics, {
     at: new Date(started).toISOString(), durationMs: Date.now() - started, provider: typeof metrics.provider === "string" ? metrics.provider : "deepseek",

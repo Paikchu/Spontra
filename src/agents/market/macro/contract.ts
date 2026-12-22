@@ -329,14 +329,6 @@ export type MacroSeriesRow = {
   updatedAt: string;
 };
 
-export type MacroPointRecord = {
-  seriesId: string;
-  obsDate: string;
-  value: number;
-  revisionTag: string;
-  ingestedAt: string;
-};
-
 export type MacroSnapshotSummary = {
   snapshotId: string;
   ledgerHash: string;

@@ -7,7 +7,7 @@ import { D1CacheStore } from '../../storage/sec-cache.ts';
  * comes from the issuer, never from a list of concept names kept here.
  */
 export const CALCULATION_VERSION = 'calculation.v2';
-const cacheKey = (accession: string) => `sec:calculation:v2:${accession}`;
+export const calculationCacheKey = (accession: string) => `sec:calculation:v2:${accession}`;
 
 /** One summation arc: `child` enters `parent` with `weight` (+1 or −1), at `order` among its siblings. */
 export type CalculationArc = { parent: string; child: string; weight: 1 | -1; order: number };
@@ -49,7 +49,7 @@ export const tableName = (role: string) => role.split('/').at(-1)!;
  * statement that combines operations and comprehensive income roots its tree at comprehensive income; the net income
  * total inside it is the root taken. Null when the filing declares none; the caller then reads the statement rows.
  */
-function parseIncomeCalculation(json: unknown): IncomeCalculation | null {
+export function parseIncomeCalculation(json: unknown): IncomeCalculation | null {
   for (const instance of Object.values((json as MetaLinks | null)?.instance ?? {})) {
     const reports = Object.values(instance?.report ?? {})
       .filter(r => r.groupType === 'statement' && typeof r.role === 'string')
@@ -81,7 +81,7 @@ function parseIncomeCalculation(json: unknown): IncomeCalculation | null {
 }
 
 /** The revenue reconciliations and tables a filing's `MetaLinks.json` declares (see RevenueStructure); null when it has none. */
-function parseRevenueStructure(json: unknown): RevenueStructure | null {
+export function parseRevenueStructure(json: unknown): RevenueStructure | null {
   const arcs: RevenueStructure['arcs'] = [], labels: Record<string, string> = {}, members: Record<string, string[]> = {};
   for (const instance of Object.values((json as MetaLinks | null)?.instance ?? {})) {
     const tags = Object.entries(instance?.tag ?? {});
@@ -114,32 +114,6 @@ function parseRevenueStructure(json: unknown): RevenueStructure | null {
 }
 
 export async function storedCalculation(db: D1Database, accession: string): Promise<StoredCalculation | null> {
-  const record = await new D1CacheStore(db).getCache<StoredCalculation>(cacheKey(accession));
+  const record = await new D1CacheStore(db).getCache<StoredCalculation>(calculationCacheKey(accession));
   return record?.payload.version === CALCULATION_VERSION ? record.payload : null;
 }
-
-/**
- * A filing's income statement calculation and revenue structure, read from EDGAR once and kept by accession (a filed
- * linkbase never changes). A filing without them, or whose `MetaLinks.json` cannot be read, gives nulls and is read
- * through its statement rows; only an SEC access pause stops the caller. An unreadable file is asked for again on the
- * next parse.
- */
-async function filingStructure(db: D1Database, read: (url: string) => Promise<Response>, documentUrl: string, accession: string): Promise<Pick<StoredCalculation, 'calculation' | 'revenue'>> {
-  const stored = await storedCalculation(db, accession);
-  if (stored) return stored;
-  const folder = documentUrl.slice(0, documentUrl.lastIndexOf('/') + 1);
-  let json: unknown;
-  try {
-    const response = await read(folder + 'MetaLinks.json');
-    if (Number(response.headers.get('content-length')) > 12_000_000) return { calculation: null, revenue: null };
-    json = await response.json();
-  } catch (error) {
-    if (error instanceof Error && error.message === 'SEC_ACCESS_PAUSED') throw error;
-    return { calculation: null, revenue: null };
-  }
-  const parsed = { calculation: parseIncomeCalculation(json), revenue: parseRevenueStructure(json) };
-  await new D1CacheStore(db).setCache<StoredCalculation>(cacheKey(accession), { version: CALCULATION_VERSION, accession, ...parsed }, new Date().toISOString());
-  return parsed;
-}
-export const filingCalculation = async (db: D1Database, read: (url: string) => Promise<Response>, documentUrl: string, accession: string) => (await filingStructure(db, read, documentUrl, accession)).calculation;
-export const filingRevenueStructure = async (db: D1Database, read: (url: string) => Promise<Response>, documentUrl: string, accession: string) => (await filingStructure(db, read, documentUrl, accession)).revenue;

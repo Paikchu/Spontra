@@ -41,29 +41,60 @@ function normalizeEffortSource(raw?: string | null): EffortSource {
   return raw && VALID_SOURCES.has(raw as EffortSource) ? (raw as EffortSource) : "catalog";
 }
 
+function normalizeStoredProvider(input: {
+  providerId: string;
+  name?: string | null;
+  baseUrl: string;
+  apiKey: string;
+  modelName: string;
+  defaultReasoningModel?: string | null;
+  supportedEfforts: AiEffort[];
+  defaultEffort: AiEffort | null;
+  effortSource?: string | null;
+  providerRouting?: OpenRouterProviderRouting | null;
+  isActive: boolean;
+  enabled: boolean;
+  sortOrder: number;
+  updatedAt?: string | null;
+}): StoredProvider {
+  const defaultName = input.providerId === "deepseek" ? "DeepSeek" : input.providerId === "openrouter" ? "OpenRouter" : input.providerId;
+  return {
+    providerId: input.providerId,
+    name: input.name?.trim() || defaultName,
+    baseUrl: input.baseUrl,
+    apiKey: input.apiKey,
+    modelName: input.modelName,
+    defaultAnalysisModel: input.modelName,
+    defaultReasoningModel: input.defaultReasoningModel || input.modelName,
+    supportedEfforts: input.supportedEfforts,
+    defaultEffort: input.defaultEffort,
+    effortSource: normalizeEffortSource(input.effortSource),
+    ...(input.providerRouting ? { providerRouting: input.providerRouting } : {}),
+    isActive: input.isActive,
+    enabled: input.enabled,
+    sortOrder: input.sortOrder,
+    updatedAt: input.updatedAt || "",
+  };
+}
+
 function rowToStoredProvider(row: ProviderRowNext, index: number): StoredProvider | null {
   if (!isValidProviderId(row.provider_id)) return null;
-  const modelName = row.default_analysis_model || row.default_reasoning_model;
-  const supportedEfforts = parseEffortsJson(row.supported_efforts);
-  const defaultEffort = normalizeEfforts([row.default_effort])[0] ?? null;
-  const providerRouting = normalizeProviderRouting(row.provider_routing);
-  return {
+  return normalizeStoredProvider({
     providerId: row.provider_id,
-    name: row.display_name?.trim() || (row.provider_id === "deepseek" ? "DeepSeek" : row.provider_id === "openrouter" ? "OpenRouter" : row.provider_id),
+    name: row.display_name,
     baseUrl: row.base_url,
     apiKey: row.api_key,
-    modelName,
-    defaultAnalysisModel: modelName,
-    defaultReasoningModel: row.default_reasoning_model || modelName,
-    supportedEfforts,
-    defaultEffort,
-    effortSource: normalizeEffortSource(row.effort_source),
-    ...(providerRouting ? { providerRouting } : {}),
+    modelName: row.default_analysis_model || row.default_reasoning_model,
+    defaultReasoningModel: row.default_reasoning_model,
+    supportedEfforts: parseEffortsJson(row.supported_efforts),
+    defaultEffort: normalizeEfforts([row.default_effort])[0] ?? null,
+    effortSource: row.effort_source,
+    providerRouting: normalizeProviderRouting(row.provider_routing),
     isActive: Boolean(row.is_active),
     enabled: row.enabled === undefined || row.enabled === null ? true : row.enabled !== 0,
     sortOrder: typeof row.sort_order === "number" ? row.sort_order : index,
     updatedAt: row.updated_at,
-  };
+  });
 }
 
 /** Rows saved from the admin. */
@@ -97,28 +128,24 @@ export function readStoredProviders(env: { AI_PROVIDERS?: string }): StoredProvi
             typeof row.baseUrl === "string" &&
             typeof row.apiKey === "string" &&
             typeof (row.modelName ?? row.defaultAnalysisModel) === "string",
-        ).map((row, idx) => {
-          const modelName = row.modelName || row.defaultAnalysisModel || row.defaultReasoningModel;
-          const supportedEfforts = Array.isArray(row.supportedEfforts) ? normalizeEfforts(row.supportedEfforts) : [];
-          const providerRouting = normalizeProviderRouting(row.providerRouting);
-          return {
+        ).map((row, idx) =>
+          normalizeStoredProvider({
             providerId: row.providerId,
-            name: row.name?.trim() || row.providerId,
+            name: row.name,
             baseUrl: row.baseUrl,
             apiKey: row.apiKey,
-            modelName,
-            defaultAnalysisModel: modelName,
-            defaultReasoningModel: row.defaultReasoningModel || modelName,
-            supportedEfforts,
+            modelName: row.modelName || row.defaultAnalysisModel || row.defaultReasoningModel,
+            defaultReasoningModel: row.defaultReasoningModel,
+            supportedEfforts: Array.isArray(row.supportedEfforts) ? normalizeEfforts(row.supportedEfforts) : [],
             defaultEffort: row.defaultEffort ? (normalizeEfforts([row.defaultEffort])[0] ?? null) : null,
-            effortSource: normalizeEffortSource(row.effortSource),
-            ...(providerRouting ? { providerRouting } : {}),
+            effortSource: row.effortSource,
+            providerRouting: normalizeProviderRouting(row.providerRouting),
             isActive: Boolean(row.isActive),
             enabled: row.enabled !== false,
             sortOrder: typeof row.sortOrder === "number" ? row.sortOrder : idx,
-            updatedAt: row.updatedAt || "",
-          };
-        })
+            updatedAt: row.updatedAt,
+          }),
+        )
       : [];
   } catch {
     return [];

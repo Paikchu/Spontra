@@ -96,8 +96,6 @@ export type BlockContext = {
   sourceLabel?(id: string): string | undefined;
   /** Charts compiled in this run, by id. */
   charts: ReadonlySet<string>;
-  /** Custom diagrams authored in this run, by id. */
-  diagrams?: ReadonlySet<string>;
   /** When true, every `<data>` element must declare `data-origin="source" | "computed"`. */
   requireDataOrigin?: boolean;
   /** Checks whether a computed `data-ref` is backed by a verified computation record. */
@@ -231,7 +229,7 @@ export function checkBlock(source: string, ctx: BlockContext): BlockCheck {
     for (const node of nodes) {
       if (node.type === "text") continue;
       const { tag } = node;
-      if (!ELEMENTS.has(tag)) { errors.push(`<${tag}> is not allowed${tag === "svg" || tag === "img" ? "; data charts come from add_chart (<figure data-chart=\"id\"></figure>) and custom diagrams from add_diagram (<figure data-diagram=\"id\"></figure>)" : tag === "script" || tag === "style" ? "; interaction and styling come from the components and classes" : ""}`); continue; }
+      if (!ELEMENTS.has(tag)) { errors.push(`<${tag}> is not allowed${tag === "svg" || tag === "img" ? "; data charts come from add_chart (<figure data-chart=\"id\"></figure>)" : tag === "script" || tag === "style" ? "; interaction and styling come from the components and classes" : ""}`); continue; }
       const allowed = new Set([...(ARTIFACT_ATTRIBUTES["*"] ?? []), ...(ARTIFACT_ATTRIBUTES[tag] ?? [])]);
       for (const [name, value] of node.attrs) {
         if (!allowed.has(name)) { errors.push(`<${tag} ${name}>: attribute not allowed${name === "style" ? "; use classes" : name.startsWith("on") ? "" : name.startsWith("aria-") ? "; the component script sets ARIA attributes" : ""}`); continue; }
@@ -300,12 +298,6 @@ export function checkBlock(source: string, ctx: BlockContext): BlockCheck {
         if (node.children.some(c => c.type === "element" || c.text.trim())) errors.push(`<figure data-chart="${id}"> stays empty; the harness draws the chart into it`);
         node.attrs = node.attrs.filter(([k]) => k !== "data-slot"); node.attrs.push(["data-slot", "chart"]);
       }
-      if (tag === "figure" && attr(node, "data-diagram") !== undefined) {
-        const id = attr(node, "data-diagram")!;
-        if (!ctx.diagrams?.has(id)) errors.push(`<figure data-diagram="${id}">: no diagram with this id; call add_diagram first`);
-        if (node.children.some(c => c.type === "element" || c.text.trim())) errors.push(`<figure data-diagram="${id}"> stays empty; the harness draws the diagram into it`);
-        node.attrs = node.attrs.filter(([k]) => k !== "data-slot"); node.attrs.push(["data-slot", "diagram"]);
-      }
       if (tag === "table" && !slots.includes("table-container")) {
         errors.push(`<table> must be wrapped inside <div data-slot="table-container" data-pattern="compare"> (never a bare <table> or <div class="overflow-x-auto">) so wide tables scroll cleanly on mobile`);
       }
@@ -333,19 +325,6 @@ export function numericValue(raw: string): number {
   const negative = /^\(.*\)$/.test(text) || text.startsWith("-") || text.startsWith("−");
   const digits = text.replace(/^[(−-]+|\)$/g, "");
   return /^\d+(\.\d+)?$/.test(digits) ? Number(digits) * (negative ? -1 : 1) : NaN;
-}
-
-/**
- * Whether the shown text is the figure as a reader would write it: the same number, or the number rounded or cut to
- * the digits shown, in units, thousands, millions or billions ("$10.7m" or "$10.6m" for 10,667 thousand).
- */
-export function shownMatches(value: number, shown: string): boolean {
-  const found = shown.match(/\d[\d,]*(?:\.\d+)?/g) ?? [];
-  if (!found.length) return true;
-  return found.some(s => {
-    const n = Number(s.replace(/,/g, "")), decimals = s.split(".")[1]?.length ?? 0;
-    return [1, 1e3, 1e6, 1e9, 1e-3, 1e-6, 1e-9].some(scale => Math.abs(Math.abs(value) - n * scale) < Math.max(10 ** -decimals * scale, Math.abs(value) * 5e-4));
-  });
 }
 
 /** Whether a figure appears in a text: the same digits, or the same amount in thousands, millions or billions. */

@@ -1,4 +1,4 @@
-import type { ManagementComparisonRow, ManagementTarget, ManagementTargetSet, ModelDrivers, ReferenceScenario, SanityGate } from "../contract.ts";
+import type { ManagementComparisonRow, ManagementScenario, ManagementTarget, ManagementTargetSet, ModelDrivers, SanityGate } from "../contract.ts";
 import type { CalcRequest } from "./calculator.ts";
 import { omit } from "../../../../lib/omit.ts";
 
@@ -75,7 +75,7 @@ function managementBuildCapex(set: ManagementTargetSet, periodEnd: string, path:
 }
 
 /** The management case's drivers from the model's base drivers and the cited targets; null without a total-revenue target inside the horizon. */
-export function managementDrivers(base: Fcff, set: ManagementTargetSet, periodEnd: string, facts: ManagementFacts): { drivers: Fcff; anchors: ReferenceScenario["anchors"]; notes: string[] } | null {
+export function managementDrivers(base: Fcff, set: ManagementTargetSet, periodEnd: string, facts: ManagementFacts): { drivers: Fcff; anchors: ManagementScenario["anchors"]; notes: string[] } | null {
   const years = base.path.revenueGrowth.length;
   const revenue = managementRevenueGrowth(set, periodEnd, years, base.revenue0, base.terminalGrowth);
   if (!revenue) return null;
@@ -83,7 +83,7 @@ export function managementDrivers(base: Fcff, set: ManagementTargetSet, periodEn
   // Margin: from the trailing margin to the target, held after; a non-GAAP target less the trailing stock compensation share.
   const margins = [...byYear(set, periodEnd, years, "operating_margin").entries()].sort((a, b) => a[0] - b[0]);
   let operatingMargin = [...base.path.operatingMargin];
-  const anchors: ReferenceScenario["anchors"] = revenue.anchors.map(a => ({ metric: "revenue" as const, fiscalYear: a.fiscalYear, year: a.year, target: a.target, path: null }));
+  const anchors: ManagementScenario["anchors"] = revenue.anchors.map(a => ({ metric: "revenue" as const, fiscalYear: a.fiscalYear, year: a.year, target: a.target, path: null }));
   if (margins.length && facts.operatingMargin0 != null) {
     const start = facts.operatingMargin0;
     operatingMargin = new Array<number>(years).fill(start);

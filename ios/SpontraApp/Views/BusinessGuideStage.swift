@@ -1,7 +1,6 @@
 import SwiftUI
-import WebKit
 
-private struct GuideJump: Equatable {
+struct GuideJump: Equatable {
     let id = UUID()
     let anchor: String
 }
@@ -526,8 +525,39 @@ private struct BusinessGuideReaderSheet: View {
         _selection = State(initialValue: initialBusiness)
     }
 
+    private static let scrollPositionsKey = "spontra.guide.scrollPositions"
+    private static let maxScrollEntries = 50
+
     private var positionKey: String {
         "guide.sheet.offset.\(directory.ticker).\(selection.id).\(selection.documentId)"
+    }
+
+    private static func readScrollOffset(for key: String) -> CGFloat {
+        let defaults = UserDefaults.standard
+        if let dict = defaults.dictionary(forKey: scrollPositionsKey) as? [String: [String: Double]],
+           let entry = dict[key], let value = entry["offset"] {
+            return CGFloat(value)
+        }
+        let legacy = defaults.double(forKey: key)
+        if legacy != 0 {
+            writeScrollOffset(CGFloat(legacy), for: key)
+            defaults.removeObject(forKey: key)
+        }
+        return CGFloat(legacy)
+    }
+
+    private static func writeScrollOffset(_ value: CGFloat, for key: String) {
+        let defaults = UserDefaults.standard
+        var dict = (defaults.dictionary(forKey: scrollPositionsKey) as? [String: [String: Double]]) ?? [:]
+        dict[key] = ["offset": Double(value), "at": Date().timeIntervalSince1970]
+        if dict.count > maxScrollEntries {
+            let overflow = dict.sorted { ($0.value["at"] ?? 0) < ($1.value["at"] ?? 0) }
+                .prefix(dict.count - maxScrollEntries)
+            for (oldKey, _) in overflow {
+                dict.removeValue(forKey: oldKey)
+            }
+        }
+        defaults.set(dict, forKey: scrollPositionsKey)
     }
 
     var body: some View {
@@ -556,7 +586,7 @@ private struct BusinessGuideReaderSheet: View {
                             let key = positionKey
                             pendingSave = Task {
                                 do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
-                                UserDefaults.standard.set(position, forKey: key)
+                                Self.writeScrollOffset(position, for: key)
                             }
                         }
                         .id(document.documentId)
@@ -641,7 +671,7 @@ private struct BusinessGuideReaderSheet: View {
         .presentationDragIndicator(.visible)
         .presentationBackground(DesignTokens.Colors.canvas)
         .onAppear {
-            offset = UserDefaults.standard.double(forKey: positionKey)
+            offset = Self.readScrollOffset(for: positionKey)
         }
         .onDisappear { savePosition() }
         .onChange(of: scenePhase) { _, phase in
@@ -670,7 +700,7 @@ private struct BusinessGuideReaderSheet: View {
     private func savePosition() {
         pendingSave?.cancel()
         if document?.documentId == selection.documentId {
-            UserDefaults.standard.set(offset, forKey: positionKey)
+            Self.writeScrollOffset(offset, for: positionKey)
         }
     }
 
@@ -683,211 +713,7 @@ private struct BusinessGuideReaderSheet: View {
         loadFailed = false
         activeAnchor = nil
         jump = nil
-        offset = UserDefaults.standard.double(forKey: positionKey)
+        offset = Self.readScrollOffset(for: positionKey)
     }
 }
 
-// MARK: - L2/L3 WKWebView 阅读器
-
-private struct GuideReader: UIViewRepresentable {
-    let document: BusinessGuideDocument
-    let dark: Bool
-    let titleSize: CGFloat
-    let headingSize: CGFloat
-    let captionSize: CGFloat
-    let bodySize: CGFloat
-    let bottomClearance: CGFloat
-    let initialOffset: CGFloat
-    let bookmarks: [String]
-    let jump: GuideJump?
-    let onScroll: (String, CGFloat, String?) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.userContentController.add(context.coordinator, name: "guideLayout")
-        let web = WKWebView(frame: .zero, configuration: configuration)
-        web.isOpaque = false
-        web.backgroundColor = .clear
-        web.scrollView.backgroundColor = .clear
-        web.underPageBackgroundColor = UIColor(DesignTokens.Colors.canvas)
-        web.scrollView.contentInsetAdjustmentBehavior = .never
-        web.navigationDelegate = context.coordinator
-        web.scrollView.delegate = context.coordinator
-        context.coordinator.configure(web)
-        return web
-    }
-
-    func updateUIView(_ web: WKWebView, context: Context) {
-        context.coordinator.update(self, web: web)
-    }
-
-    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
-        web.configuration.userContentController.removeScriptMessageHandler(forName: "guideLayout")
-        web.scrollView.delegate = nil
-        web.navigationDelegate = nil
-    }
-
-    final class Coordinator: NSObject, WKNavigationDelegate, UIScrollViewDelegate, WKScriptMessageHandler {
-        var view: GuideReader
-        private let savedOffset: CGFloat
-        private var lastJump: UUID?
-        private var ready = false
-        private var anchors = [String: CGFloat]()
-        private var contentHeight: CGFloat?
-        private var sizeObservation: NSKeyValueObservation?
-
-        init(_ view: GuideReader) {
-            self.view = view
-            savedOffset = view.initialOffset
-        }
-
-        private var typography: String {
-            "--body:\(view.bodySize)px;--title:\(view.titleSize)px;--heading:\(view.headingSize)px;--caption:\(view.captionSize)px"
-        }
-
-        private func palette(_ style: UIUserInterfaceStyle) -> String {
-            let traits = UITraitCollection(userInterfaceStyle: style)
-            let colors: [(String, Color)] = [
-                ("canvas", DesignTokens.Colors.canvas),
-                ("ink", DesignTokens.Colors.textPrimary),
-                ("secondary", DesignTokens.Colors.textSecondary),
-                ("rule", DesignTokens.Colors.hairline),
-                ("track", DesignTokens.Colors.fill),
-                ("bar", DesignTokens.Colors.financialUp),
-                ("raised", DesignTokens.Colors.elevated),
-                ("accent", DesignTokens.Colors.techCyan),
-                ("up", DesignTokens.Colors.financialUp),
-                ("down", DesignTokens.Colors.financialDown),
-                ("shift", DesignTokens.Colors.financialShift)
-            ]
-            return colors.map { name, color in
-                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-                UIColor(color).resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
-                return "--guide-\(name):rgba(\(Int((r * 255).rounded())),\(Int((g * 255).rounded())),\(Int((b * 255).rounded())),\(a))"
-            }.joined(separator: ";")
-        }
-
-        func configure(_ web: WKWebView) {
-            web.overrideUserInterfaceStyle = view.dark ? .dark : .light
-            web.scrollView.contentInset.top = 8
-            web.scrollView.contentInset.bottom = view.bottomClearance
-            sizeObservation = web.scrollView.observe(\.contentSize, options: [.new]) { [weak self, weak web] _, _ in
-                Task { @MainActor in
-                    if let self, let web { self.restoreWhenLaidOut(web) }
-                }
-            }
-            let page = """
-            <!doctype html><html lang="zh-CN" class="\(view.dark ? "dark" : "light")" style="\(typography)">
-            <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-            <meta name="color-scheme" content="light dark">
-            <style>\(ArtifactWebView.Coordinator.webFrameStyles)
-            \(view.document.css)
-            html.light{\(palette(.light))}html.dark{\(palette(.dark))}
-            html,body{background:var(--guide-canvas);color:var(--guide-ink)}
-            body{font:var(--body)/1.6 -apple-system,BlinkMacSystemFont,sans-serif;margin:0 auto;max-width:\(Int(DesignTokens.Layout.readingWidth))px;padding:6px \(Int(DesignTokens.Layout.horizontalPadding))px \(Int(DesignTokens.Layout.bottomSafeClearance))px}
-            .business-guide{font:inherit}
-            .business-guide h2{font-size:var(--heading);font-weight:650;line-height:1.35;margin:0 0 8px}
-            .business-guide p{margin:6px 0}
-            .business-guide section,.business-guide footer{border-color:var(--guide-rule);margin-top:22px;padding-top:16px}
-            .business-guide footer,.business-guide footer small,.business-guide .series-row{font-size:var(--caption);color:var(--guide-secondary)}
-            .business-guide .options input:checked+label{background:var(--guide-raised);border-color:var(--guide-accent);color:var(--guide-ink)}
-            .business-guide .options label{border-color:var(--guide-rule)}
-            .business-guide meter{appearance:none;-webkit-appearance:none;height:5px;border-radius:3px;overflow:hidden;background:var(--guide-track);margin:4px 0 12px}
-            .business-guide meter::-webkit-meter-inner-element{display:block}
-            .business-guide meter::-webkit-meter-bar{height:5px;border:0;border-radius:3px;background:var(--guide-track)}
-            .business-guide meter::-webkit-meter-optimum-value{background:var(--guide-bar);border-radius:3px}
-            </style><body>\(view.document.html)
-            <script>
-            const reportLayout = () => {
-              const anchors = Object.fromEntries(
-                Array.from(document.querySelectorAll('section[id], footer[id]'), el => [el.id, el.getBoundingClientRect().top + window.scrollY])
-              );
-              window.webkit.messageHandlers.guideLayout.postMessage({
-                height: document.documentElement.scrollHeight,
-                anchors
-              });
-            };
-            new ResizeObserver(reportLayout).observe(document.body);
-            document.addEventListener('toggle', () => requestAnimationFrame(reportLayout), true);
-            document.addEventListener('change', () => requestAnimationFrame(reportLayout));
-            document.fonts.ready.then(reportLayout);
-            </script></body></html>
-            """
-            web.loadHTMLString(page, baseURL: nil)
-        }
-
-        func update(_ next: GuideReader, web: WKWebView) {
-            let themeChanged = next.dark != view.dark || next.bodySize != view.bodySize
-            view = next
-            if web.scrollView.contentInset.bottom != next.bottomClearance {
-                web.scrollView.contentInset.bottom = next.bottomClearance
-            }
-            if themeChanged {
-                web.overrideUserInterfaceStyle = next.dark ? .dark : .light
-                web.evaluateJavaScript("document.documentElement.className='\(next.dark ? "dark" : "light")';document.documentElement.style.cssText='\(typography)'")
-            }
-            applyJump(web)
-        }
-
-        private func setPosition(_ position: CGFloat, web: WKWebView, animated: Bool = false) {
-            let scroll = web.scrollView
-            let topInset = scroll.adjustedContentInset.top
-            let limit = max(-topInset, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
-            let targetY = max(-topInset, min(position - topInset, limit))
-            scroll.setContentOffset(CGPoint(x: 0, y: targetY), animated: animated)
-        }
-
-        private func applyJump(_ web: WKWebView) {
-            guard ready, let jump = view.jump, jump.id != lastJump else { return }
-            if jump.anchor == "__top__" {
-                lastJump = jump.id
-                setPosition(0, web: web, animated: true)
-                return
-            }
-            guard let y = anchors[jump.anchor] else { return }
-            lastJump = jump.id
-            setPosition(y, web: web, animated: true)
-        }
-
-        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let web = message.webView,
-                  let layout = message.body as? [String: Any],
-                  let values = layout["anchors"] as? [String: NSNumber],
-                  let height = layout["height"] as? NSNumber else { return }
-            anchors = values.mapValues { CGFloat($0.doubleValue) }
-            contentHeight = CGFloat(height.doubleValue)
-            restoreWhenLaidOut(web)
-            applyJump(web)
-            scrollViewDidScroll(web.scrollView)
-        }
-
-        private func restoreWhenLaidOut(_ web: WKWebView) {
-            guard !ready, let contentHeight, web.bounds.height > 0,
-                  web.scrollView.contentSize.height + 2 >= contentHeight else { return }
-            ready = true
-            if savedOffset > 0 {
-                setPosition(savedOffset, web: web)
-            }
-            applyJump(web)
-        }
-
-        func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            guard ready else { return }
-            let offset = max(0, scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
-            let visibleY = offset + 12
-            let atBottom = scrollView.contentOffset.y + scrollView.bounds.height >= scrollView.contentSize.height - 2
-            let active = atBottom ? view.bookmarks.last : view.bookmarks.last { anchor in
-                anchors[anchor].map { $0 <= visibleY } ?? false
-            }
-            let report = view.onScroll
-            let id = view.document.documentId
-            DispatchQueue.main.async { report(id, offset, active) }
-        }
-
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-            await ArtifactWebView.Coordinator.navigationPolicy(for: action)
-        }
-    }
-}

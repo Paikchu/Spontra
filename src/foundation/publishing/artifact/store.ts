@@ -5,15 +5,6 @@ import { isLocale, type Locale } from "../../../lib/locale.ts";
 import { contentPublishedStatement } from "../publication/publish.ts";
 
 /**
- * Optional agent-layer enrichment hook injected by callers (e.g. `company/earnings`) so `foundation/publishing`
- * stays decoupled from agent modules.
- */
-export type ArtifactEnricher = {
-  enrichPublished?: (env: ArtifactStoreEnv, id: string, stored: StoredArtifact, artifact: PublishedArtifact) => Promise<void>;
-  enrichPreview?: (env: ArtifactStoreEnv, id: string, version: number, canonical: StoredArtifact, artifact: PublishedArtifact) => Promise<void>;
-};
-
-/**
  * Artifact persistence: every draft the visual review renders and every
  * published version is an immutable R2 object holding the document, its HTML and its compiled CSS; D1 points at the
  * published version and records each check. A published version is exactly the HTML that passed its checks.
@@ -151,7 +142,7 @@ async function resolveJoinedArtifact(
   id: string,
   row: JoinedArtifactRow,
   locale?: Locale | null,
-  options: { requirePublicationProof?: boolean; enricher?: ArtifactEnricher; ticker?: string; kind?: ArtifactKind; subject?: string } = {},
+  options: { requirePublicationProof?: boolean; ticker?: string; kind?: ArtifactKind; subject?: string } = {},
 ): Promise<PublishedArtifact | null> {
   if (locale === "zh-CN") {
     const publishedKey = row.tr_published_r2_key ?? (row.tr_status === "ready" ? row.tr_r2_key : null);
@@ -174,7 +165,6 @@ async function resolveJoinedArtifact(
             ? { locale: "zh-CN", status: "ready" }
             : { locale: "zh-CN", status: row.tr_status ?? "pending", completed: row.tr_completed ?? 0, total: row.tr_total ?? 0 };
           const artifact: PublishedArtifact = { ...toPublished(id, edition, publishedAt), sourceHash: row.hash, translation };
-          await options.enricher?.enrichPublished?.(env, id, { ...edition, hash: row.hash }, artifact);
           return artifact;
         }
       }
@@ -187,7 +177,7 @@ async function resolveJoinedArtifact(
     return null;
   }
   const original = toPublished(id, stored, row.published_at);
-  await options.enricher?.enrichPublished?.(env, id, stored, original);
+  if (original.kind === "filing-report") original.sourceHash = stored.hash;
   if (locale !== "zh-CN" || original.lang === "zh-CN") return original;
   return {
     ...original,
@@ -201,7 +191,7 @@ async function resolveJoinedArtifact(
 }
 
 /** The published artifact for a subject, as the map reads it. */
-export async function readPublishedArtifact(env: ArtifactStoreEnv, kind: ArtifactKind, ticker: string, subject: string, locale?: Locale | null, enricher?: ArtifactEnricher): Promise<PublishedArtifact | null> {
+export async function readPublishedArtifact(env: ArtifactStoreEnv, kind: ArtifactKind, ticker: string, subject: string, locale?: Locale | null): Promise<PublishedArtifact | null> {
   const id = artifactId(kind, ticker, subject);
   const row = await env.DB!.prepare(`SELECT v.version, v.r2_key, v.hash, a.published_at,
       t.status AS tr_status, t.completed AS tr_completed, t.total AS tr_total,
@@ -214,11 +204,11 @@ export async function readPublishedArtifact(env: ArtifactStoreEnv, kind: Artifac
     WHERE a.artifact_id = ? AND a.published_version IS NOT NULL`)
     .bind(id).first<JoinedArtifactRow>().catch(() => null);
   if (!row) return null;
-  return resolveJoinedArtifact(env, id, row, locale, { enricher, ticker, kind, subject });
+  return resolveJoinedArtifact(env, id, row, locale, { ticker, kind, subject });
 }
 
 /** A reader's saved report keeps the exact source edition even after its current publication changes. */
-export async function readArtifactEdition(env: ArtifactStoreEnv, id: string, version: number, locale?: Locale | null, options: { requirePublicationProof?: boolean; enricher?: ArtifactEnricher } = {}): Promise<PublishedArtifact | null> {
+export async function readArtifactEdition(env: ArtifactStoreEnv, id: string, version: number, locale?: Locale | null, options: { requirePublicationProof?: boolean } = {}): Promise<PublishedArtifact | null> {
   const proof = options.requirePublicationProof ? ` AND ((a.published_version=v.version AND a.published_hash=v.hash) OR EXISTS(
     SELECT 1 FROM analysis_artifact_checks p WHERE p.artifact_id=v.artifact_id AND p.version=v.version AND p.stage='publication' AND json_extract(p.result,'$.hash')=v.hash))` : "";
   const row = await env.DB!.prepare(`SELECT v.version, v.r2_key, v.hash,
@@ -398,7 +388,7 @@ export async function previewToken(env: ArtifactStoreEnv, kind: ArtifactKind, ti
 }
 
 /** The draft a valid, unexpired preview token names; null for anything else. */
-export async function readPreview(env: ArtifactStoreEnv, token: string, now = Date.now(), enricher?: ArtifactEnricher): Promise<PublishedArtifact | null> {
+export async function readPreview(env: ArtifactStoreEnv, token: string, now = Date.now()): Promise<PublishedArtifact | null> {
   const [body, signature] = token.split(".");
   if (!body || !signature || token.length > 1000) return null;
   const bytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), c => c.charCodeAt(0));
@@ -415,7 +405,7 @@ export async function readPreview(env: ArtifactStoreEnv, token: string, now = Da
     }
     if (!stored || !canonical) return null;
     const artifact = toPublished(claim.a, stored, stored.createdAt);
-    await enricher?.enrichPreview?.(env, claim.a, claim.v, canonical, artifact);
+    if (artifact.kind === "filing-report") artifact.sourceHash = canonical.hash;
     return artifact;
   } catch { return null; }
 }

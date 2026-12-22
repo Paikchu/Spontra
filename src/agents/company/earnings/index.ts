@@ -26,4 +26,3 @@ export {
   ensureEarningsTranscriptQueued,
 } from "./transcripts/library.ts";
 export { readFiscalFocus, fiscalFields, stampFlow, stampHistory, type FiscalFocusMap } from "./sec/fiscal-focus.ts";
-export { saveFilingImpact } from "./impact-publication.ts";

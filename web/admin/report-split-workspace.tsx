@@ -64,16 +64,6 @@ export function formatSourceHost(href: string): string | null {
   }
 }
 
-/** Clean benchmark-ready empty state for sections not yet wired to `filing-benchmark.v3`. */
-export function BenchmarkPlaceholder({ scopeLabel }: { scopeLabel: string }) {
-  return (
-    <div className="stream-benchmark-empty" role="status">
-      <p className="stream-benchmark-empty-title">当前{scopeLabel}版本暂无评测记录</p>
-      <p className="stream-benchmark-empty-desc">后续接入该板块 Benchmark 体系后，将按当前选中版本自动展示评测报告。</p>
-    </div>
-  );
-}
-
 type ReportSplitWorkspaceProps = {
   articlePaneClassName?: string;
   ariaLabel: string;
@@ -87,7 +77,7 @@ type ReportSplitWorkspaceProps = {
   onToggleInspector?: () => void;
   inspectorTab: SplitInspectorPanel;
   onInspectorTabChange: (next: SplitInspectorPanel) => void;
-  benchmarkContent: ReactNode;
+  benchmarkContent?: ReactNode;
   traceContent: ReactNode;
   sourcesLoading?: boolean;
   sources?: readonly SplitWorkspaceSourceItem[];
@@ -270,17 +260,19 @@ export function ReportSplitWorkspace({
 
         {inspectorOpen && (
           <aside ref={inspectorPaneRef} className="stream-inspector-pane" aria-label="右侧分析与评测面板">
-            <Tabs value={inspectorTab} onValueChange={handleTabChange} className="stream-inspector-tabs">
+            <Tabs value={!benchmarkContent && inspectorTab === "benchmark" ? "trace" : inspectorTab} onValueChange={handleTabChange} className="stream-inspector-tabs">
               <div className="stream-inspector-head">
                 <TabsList className="stream-inspector-tablist" aria-label="右侧栏视图切换">
-                  <TabsTrigger value="benchmark">评测报告</TabsTrigger>
+                  {benchmarkContent && <TabsTrigger value="benchmark">评测报告</TabsTrigger>}
                   <TabsTrigger value="trace">Agent 思维链</TabsTrigger>
                   <TabsTrigger value="sources">数据来源</TabsTrigger>
                 </TabsList>
               </div>
-              <TabsContent value="benchmark" className="stream-inspector-body">
-                {benchmarkContent}
-              </TabsContent>
+              {benchmarkContent && (
+                <TabsContent value="benchmark" className="stream-inspector-body">
+                  {benchmarkContent}
+                </TabsContent>
+              )}
               <TabsContent value="trace" className="stream-inspector-body">
                 {traceContent}
               </TabsContent>

@@ -265,8 +265,7 @@ function sanitize(root: Element) {
   for (const el of [...root.querySelectorAll("*")]) {
     const tag = el.tagName.toLowerCase();
     const inChart = !!el.closest("figure[data-chart]");
-    const inDiagram = !!el.closest("figure[data-diagram]");
-    const svgAllowed = SVG.has(tag) && (inChart || (inDiagram && tag !== "style"));
+    const svgAllowed = SVG.has(tag) && inChart;
     if (!ELEMENTS.has(tag) && !svgAllowed) { el.remove(); continue; }
     const allowed = new Set([...(ARTIFACT_ATTRIBUTES["*"] ?? []), ...(ARTIFACT_ATTRIBUTES[tag] ?? []), "data-block", "data-state", "data-sources", "data-artifact", "data-ticker", "data-subject", "data-version"]);
     for (const { name, value } of [...el.attributes]) {

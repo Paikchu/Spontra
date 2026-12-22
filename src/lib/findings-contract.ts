@@ -22,14 +22,6 @@ export type FindingBaseRef =
   | { capital: CapitalMetric }
   | { fundamental: FundamentalMetricKey }
   | { nodeId: string }
-  /** One rung of the RPO conversion schedule the filing tags, by position from the nearest (0); the amount expected in that stretch. */
-  | { rpoBucket: number }
-  /** The same figure at a tracked peer, from the peers projection, aligned to the period asked for. */
-  | { peer: { ticker: string; ref: PeerBaseRef } }
-  /** A cell of a filing material table, by passage and position; resolvable only when the table's unit parses to a scale. */
-  | { passageCell: { passageId: string; row: number; col: number } }
-  /** A figure of one filed event (a Form 4's shares sold, proceeds, holdings after), read from the events publication by accession. */
-  | { event: { id: string; field: EventField } }
   /** One rung of a tagged schedule (debt maturities, lease payments due, purchase obligations): year `bucket` 0–5 (5 = thereafter), or the total when `bucket` is "total". */
   | { schedule: { kind: ScheduleKind; bucket: number | "total" } }
   /** A figure the runtime computes from the statements by a fixed formula; the formula travels with the value. */
@@ -42,10 +34,6 @@ export type DerivedMetric =
   | "depreciationAmortization"
   | "stockCompensationExpense";
 
-export type EventField = "sharesSold" | "proceeds" | "averagePrice" | "sharesBought" | "cost" | "exercised" | "heldAfter";
-
-/** What a peer reference may point at: a capital figure or a fundamental series; never another peer or a node. */
-export type PeerBaseRef = { capital: CapitalMetric } | { fundamental: FundamentalMetricKey } | { metric: FlowMetric };
 /** A base figure, or one figure over another at the same period and span (cloud revenue per dollar of capex). */
 export type FindingRef = FindingBaseRef | { ratio: { numerator: FindingBaseRef; denominator: FindingBaseRef } };
 

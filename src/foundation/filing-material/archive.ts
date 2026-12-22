@@ -1,4 +1,3 @@
-import { unzipSync } from "fflate";
 import { z } from "zod";
 import { MATERIAL_ARCHIVE_INVENTORY_VERSION, type MaterialArchiveInventory, type MaterialAttachmentEntry, type MaterialFiling, type MaterialSource } from "./contract.ts";
 import { classifyFilingEntry, isSecDerivedNoise } from "./classify.ts";
@@ -190,7 +189,6 @@ export async function loadMaterialManifest(env: AnalysisEnv, filing: MaterialFil
     directory: { url: `${root}index.json`, rawKey, sha256, files: directory.directory.item.map(item => item.name) }, excluded };
   const manifest: MaterialManifest = { filing, entries: eagerEntries, attachments, submission, headerEnd: parsed.headerEnd, inventory };
   await env.SEC_FILINGS.put(key, JSON.stringify(manifest), { httpMetadata: { contentType: "application/json" } });
-  await env.SEC_FILINGS.put(`${key.slice(0, -5)}-index.html`, index, { httpMetadata: { contentType: "text/html" } });
   return manifest;
 }
 
@@ -211,18 +209,6 @@ export async function archiveMaterialEntry(
   }
   const response = await materialEdgarReader(env.SEC_USER_AGENT, options).document(entry.url);
   return putSource(env, manifest.filing, entry, new Uint8Array(await response.arrayBuffer()), response.headers.get("content-type")?.split(";")[0] || sourceMimeType(entry.filename));
-}
-
-export async function archiveZipEntries(env: AnalysisEnv, filing: MaterialFiling, source: MaterialSource, bytes: Uint8Array): Promise<MaterialSource[]> {
-  const entries = unzipSync(bytes), sources: MaterialSource[] = [];
-  for (const [filename, content] of Object.entries(entries)) {
-    if (filename.endsWith("/")) continue;
-    const type = sourceMimeType(filename);
-    const child = await putSource(env, filing, { filename, type: type === "application/xml" ? "XML" : "ZIP-ENTRY", url: `${source.url}#zip/${encodeURIComponent(filename)}`, start: null, end: null, container: source.id }, content);
-    sources.push(child);
-    if (type === "application/zip") sources.push(...await archiveZipEntries(env, filing, child, content));
-  }
-  return sources;
 }
 
 export function referencedMaterialEntries(manifest: MaterialManifest, source: MaterialSource, bytes: Uint8Array): ManifestEntry[] {

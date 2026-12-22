@@ -8,19 +8,17 @@ import {
   type BusinessMapVersionsResponse,
 } from "../../../agents/company/business/index.ts";
 import { readFiscalFocus, stampFlow, stampHistory } from "../../../agents/company/earnings/index.ts";
-import type { PublicCapitalStructure } from "../../../foundation/financials/capital-structure-contract.ts";
 import type { CompleteFlowPublication } from "../../../foundation/financials/complete-business-flow-contract.ts";
 import { readMapDerived } from "../../../foundation/financials/data/derived.ts";
 import { readCompletePublicationForTicker } from "../../../foundation/financials/data/publication.ts";
-import { readCapitalStructure } from "../../../foundation/financials/runtime/capital-structure.ts";
 import { checkCompleteFlow, newestPair } from "../../../foundation/financials/runtime/completeness.ts";
 import { readHistory } from "../../../foundation/financials/runtime/history.ts";
 import { readReportHistory } from "../../../foundation/financials/runtime/report-history.ts";
 import { publicFlowSchema } from "../../../foundation/financials/runtime/schema.ts";
+import { shownLayers } from "../../../foundation/policy/feature-settings.ts";
 import { LAYERS, type Layer } from "../../../foundation/policy/features-contract.ts";
 import type { Locale } from "../../../lib/locale.ts";
-import type { InterfaceResult } from "../../types.ts";
-import { requireTicker, resolveCompanyLayers, translateResource } from "../access.ts";
+import { requireTicker, translateResource } from "../access.ts";
 
 function publicLayers(value: unknown): Record<Layer, boolean> | null {
   if (!value || typeof value !== "object") return null;
@@ -47,7 +45,7 @@ export async function getRawBusinessMap(
   resolvedLayers?: Record<Layer, boolean>,
 ): Promise<BusinessMapDirectory | BusinessMapDocument | null> {
   const ticker = requireTicker(rawTicker);
-  const layers = resolvedLayers ?? await resolveCompanyLayers(database, ticker);
+  const layers = resolvedLayers ?? await shownLayers(database, ticker);
   if (!layers.map || !layers.tree) return null;
   if (target?.version && target?.id) {
     return readBusinessMapDocument(database, ticker, target.version, target.id);
@@ -64,80 +62,48 @@ export async function getRawBusinessMapVersions(
   resolvedLayers?: Record<Layer, boolean>,
 ): Promise<BusinessMapVersionsResponse | null> {
   const ticker = requireTicker(rawTicker);
-  const layers = resolvedLayers ?? await resolveCompanyLayers(database, ticker);
+  const layers = resolvedLayers ?? await shownLayers(database, ticker);
   if (!layers.map || !layers.tree) return null;
   return listBusinessMapVersions(database, ticker);
 }
 
-async function getRawBusinessFlow(
-  database: D1Database,
-  rawTicker: string,
-  locale: Locale | null,
-  resolvedLayers?: Record<Layer, boolean>,
-): Promise<InterfaceResult<CompleteFlowPublication>> {
-  const ticker = requireTicker(rawTicker);
-  const layers = resolvedLayers ?? await resolveCompanyLayers(database, ticker);
-  if (!layers.map) {
-    return {
-      payload: {
-        schemaVersion: "complete-business-flow.v1",
-        status: "unavailable",
-        flow: null,
-        reasons: ["DATA_POLICY_DENIED"],
-        outdated: false,
-        lastAttemptAt: null,
-        layers,
-      },
-      cachePolicy: "no-store",
-    };
-  }
-  const payload = await readCompletePublicationForTicker(database, rawTicker);
-  payload.layers = layers;
-  if (payload.flow) payload.reports = (await readMapDerived(database, payload.flow))?.reports ?? payload.flow;
-  if (payload.flow) {
-    const flow = await translateResource(database, locale, "flow", rawTicker, { flow: payload.flow, reports: payload.reports ?? null });
-    payload.flow = flow.flow;
-    payload.reports = flow.reports;
-  }
-  const focus = await readFiscalFocus(database, rawTicker);
-  if (payload.flow) payload.flow = stampFlow(payload.flow, focus);
-  if (payload.reports) payload.reports = stampFlow(payload.reports, focus);
-  if (payload.history) payload.history = stampHistory(payload.history, focus);
-  payload.issuer = focus.issuers.get(rawTicker.trim().toUpperCase()) ?? { fiscalYearEndMonth: null, name: null, annualForm: null };
-  return {
-    payload,
-    cachePolicy: payload.status === "ready" ? "cacheable" : "no-store",
-  };
-}
-
-
-export async function getPublicCapitalStructure(
-  database: D1Database,
-  ticker: string,
-  resolvedLayers?: Record<Layer, boolean>,
-): Promise<PublicCapitalStructure | null> {
-  try {
-    const layers = resolvedLayers ?? await resolveCompanyLayers(database, ticker);
-    if (!layers.map) return null;
-    const publication = await readCompletePublicationForTicker(database, ticker);
-    const rawCapital = publication.flow ? (await readMapDerived(database, publication.flow))?.capital ?? null : null;
-    return rawCapital ? readCapitalStructure(rawCapital, ticker) : null;
-  } catch {
-    return null;
-  }
-}
-
 export async function getPublicCompanyFlowAndBusiness(
   database: D1Database,
-  ticker: string,
+  rawTicker: string,
   locale: Locale | null,
   resolvedLayers?: Record<Layer, boolean>,
 ): Promise<{
   payload: CompleteFlowPublication;
   cacheable: boolean;
 }> {
-  const layersResolved = resolvedLayers ?? await resolveCompanyLayers(database, requireTicker(ticker));
-  const { payload: publication } = await getRawBusinessFlow(database, ticker, locale, layersResolved);
+  const ticker = requireTicker(rawTicker);
+  const layersResolved = resolvedLayers ?? await shownLayers(database, ticker);
+  let publication: CompleteFlowPublication;
+  if (!layersResolved.map) {
+    publication = {
+      schemaVersion: "complete-business-flow.v1",
+      status: "unavailable",
+      flow: null,
+      reasons: ["DATA_POLICY_DENIED"],
+      outdated: false,
+      lastAttemptAt: null,
+      layers: layersResolved,
+    };
+  } else {
+    publication = await readCompletePublicationForTicker(database, rawTicker);
+    publication.layers = layersResolved;
+    if (publication.flow) publication.reports = (await readMapDerived(database, publication.flow))?.reports ?? publication.flow;
+    if (publication.flow) {
+      const flow = await translateResource(database, locale, "flow", rawTicker, { flow: publication.flow, reports: publication.reports ?? null });
+      publication.flow = flow.flow;
+      publication.reports = flow.reports;
+    }
+    const focus = await readFiscalFocus(database, rawTicker);
+    if (publication.flow) publication.flow = stampFlow(publication.flow, focus);
+    if (publication.reports) publication.reports = stampFlow(publication.reports, focus);
+    if (publication.history) publication.history = stampHistory(publication.history, focus);
+    publication.issuer = focus.issuers.get(rawTicker.trim().toUpperCase()) ?? { fiscalYearEndMonth: null, name: null, annualForm: null };
+  }
   const issuer = publicIssuer(publication.issuer);
   const layers = publicLayers(publication.layers);
 

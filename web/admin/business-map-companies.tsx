@@ -29,9 +29,8 @@ import type { BusinessMapCompanies, BusinessMapCompany, BusinessMapDirectory } f
 import { FEATURES, LAYER_REQUIRES, LAYERS, type Feature, type Layer } from '@/src/foundation/policy/features-contract';
 import { layersAbove } from '@/src/foundation/policy/features-runtime';
 import { adminApi, AdminApiError } from './admin-api';
-import { getSessionStorage, INCOME_STATEMENT_LABELS, isAdminUnauthorized, usePolling } from './admin-utils';
+import { fmtDateTime, getSessionStorage, INCOME_STATEMENT_LABELS, isAdminUnauthorized, usePolling } from './admin-utils';
 import { pendingRequestId, completeRequestId } from './financial-maintenance-state';
-import { financialDate } from './financial-update-history';
 import { CompanyLogo } from '@/web/shared/company-logo';
 import { runElapsed, runView } from './run-progress';
 import { ValuationInputs } from './valuation-inputs';
@@ -43,7 +42,7 @@ const stages: Record<string,string> = {identify:'识别公司',waiting_issuer:'�
 /** The financial map's preparation in order (financial-maintenance-runner.ts); waiting for the issuer comes before all of it. */
 const TASK_PHASES = ['identify','collect','history','audit'] as const;
 /** Which run a feature's progress line belongs to, when the feature has more than one kind of run. */
-const RUN_LABEL: Record<string,string> = {report:'文件摘要',items:'逐文件分析',valuation:'估值评估'};
+const RUN_LABEL: Record<string,string> = {report:'文件摘要',valuation:'估值评估'};
 const errors: Record<string,string> = {
   SEC_ISSUER_NOT_FOUND:'SEC 目录无此代码',
   SEC_ACCESS_PAUSED:'SEC 访问受限 · 退避重试',
@@ -195,8 +194,6 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
         resumeToken = preview.token;
       }
       await adminApi('business-map/scheduled-analysis',{method:'POST',body:JSON.stringify({on,...(symbol?{ticker:symbol}:{}),resumeToken})});
-      const next = await adminApi<BusinessMapCompanies>('business-map/companies');
-      setData(next);
     } catch(err){
       if(isAdminUnauthorized(err))callbacks.current.onUnauthorized();else setError((err as Error).message);
     }
@@ -521,7 +518,7 @@ function CompanyDetails({company:c,busy,onJudge,onUnauthorized}:{company:Busines
       </div>}
       <header className="bm-detail-head">
         <div><span>可展示期间</span>{ready&&c.publication.periods.length?<ul className="bm-periods">{c.publication.periods.map(p=><li key={p}>{p}</li>)}</ul>:<em>—</em>}</div>
-        {c.task&&!running&&<div><span>最近任务</span><em>{stages[c.task.stage]??c.task.stage}{taskStatus[c.task.status]?` · ${taskStatus[c.task.status]}`:''} · {financialDate(c.task.updatedAt)}</em></div>}
+        {c.task&&!running&&<div><span>最近任务</span><em>{stages[c.task.stage]??c.task.stage}{taskStatus[c.task.status]?` · ${taskStatus[c.task.status]}`:''} · {fmtDateTime(c.task.updatedAt, { format: "ymdhm", fallback: "时间未知" })}</em></div>}
       </header>
       <div className="bm-rows" role="list" aria-label="生成状态与数据">
         <section role="listitem" className="bm-col"><h4>营收构成</h4><div>

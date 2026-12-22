@@ -43,7 +43,10 @@ function defaultFeatureResolution(env: Omit<PolicyEnv, 'DB'>): FeatureResolution
  * before. A settings read failure aborts resolution; defaults apply only when no row exists. The admin's model settings ride along as
  * `AI_TOOL_SETTINGS` (ai-config.ts).
  */
-export async function companyPolicyEnvironment<T extends PolicyEnv>(env: T): Promise<T> {
+const POLICY_RESOLVED = Symbol.for("spontra.policy");
+
+export async function companyPolicyEnvironment<T extends PolicyEnv>(env: T, options?: { force?: boolean }): Promise<T> {
+  if (!options?.force && (env as Record<symbol, unknown>)[POLICY_RESOLVED]) return env;
   // Every handler resolves its env here first, so this is where the run bindings (one Durable Object per run) go in.
   env = withRuns(env);
   if (!env.DB) return env;
@@ -72,7 +75,7 @@ export async function companyPolicyEnvironment<T extends PolicyEnv>(env: T): Pro
     for (const ticker of [...sets[feature]]) if (!allowed.has(ticker)) sets[feature].delete(ticker);
   }
   const resolved: FeatureResolution = { enabled, tickers: Object.fromEntries(FEATURES.map(f => [f, [...sets[f]].sort()])) as Record<Feature, string[]> };
-  return aiToolEnvironment({
+  const result = await aiToolEnvironment({
     ...env,
     SEC_DATA_TICKERS: [...enabledData].join(','),
     SEC_AI_TICKERS: resolved.tickers.filings.join(','),
@@ -81,6 +84,8 @@ export async function companyPolicyEnvironment<T extends PolicyEnv>(env: T): Pro
     VALUATION_ENABLED: resolved.enabled.valuation ? 'true' : 'false',
     FEATURE_RESOLVED: JSON.stringify(resolved),
   });
+  Object.defineProperty(result, POLICY_RESOLVED, { value: true, enumerable: false });
+  return result;
 }
 
 /**

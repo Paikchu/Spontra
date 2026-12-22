@@ -125,7 +125,10 @@ export async function refreshListings(db: D1Database, fetcher: typeof fetch = fe
   if (listingMemory && now.getTime() - Date.parse(listingMemory.fetchedAt) < FRESH_MS) return;
   const repository = new D1SecRepository(db);
   const stored = await repository.getCache<ListingEntry[]>(LISTINGS_KEY).catch(() => null);
-  if (stored && now.getTime() - Date.parse(stored.fetchedAt) < FRESH_MS) return;
+  if (stored && now.getTime() - Date.parse(stored.fetchedAt) < FRESH_MS) {
+    listingMemory = { fetchedAt: stored.fetchedAt, entries: stored.payload };
+    return;
+  }
   const response = await fetcher(LISTINGS_URL, { headers: { accept: 'text/plain' }, signal: AbortSignal.timeout(30_000) });
   if (!response.ok) throw new Error(`LISTINGS_UNAVAILABLE_${response.status}`);
   const entries = parseListings(await response.text()), fetchedAt = now.toISOString();

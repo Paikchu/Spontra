@@ -1,19 +1,19 @@
 import { aiToolEnvironment } from "../../ai/config.ts";
 import { MATERIAL_VERSION, MATERIAL_LAYOUT_VERSION, type MaterialAttachmentEntry, type MaterialAttachmentTier, type MaterialBlock, type MaterialCoverage, type MaterialExtractFile, type MaterialFiling, type MaterialSnapshot, type MaterialSource, type MaterialState, type MaterialTable, type ParsedMaterialDocument } from "./contract.ts";
 import { classifyFilingEntry } from "./classify.ts";
-import { MATERIAL_PARSER_VERSION, documentCoverage, verifyTableCsv } from "./runtime.ts";
+import { MATERIAL_PARSER_VERSION, verifyTableCsv } from "./runtime.ts";
 import type { MaterialKeptBlock } from "./document.ts";
 import type { AnalysisEnv } from "../../operations.ts";
-import { archiveMaterialEntry, archiveZipEntries, loadCachedSources, loadMaterialManifest, readSourceBytes, readSubmissionHeaderBytes, referencedMaterialEntries, saveMaterialManifest, sourceMimeType } from "./archive.ts";
+import { archiveMaterialEntry, loadCachedSources, loadMaterialManifest, readSourceBytes, readSubmissionHeaderBytes, referencedMaterialEntries, saveMaterialManifest, sourceMimeType } from "./archive.ts";
 import { extractMaterialDocument } from "./formats.ts";
-import { MATERIAL_PREFIX, MATERIAL_PREPARATION_VERSION, materialRecoveryKey, materialReconciliationKey, claimMaterialLease, getFilingMaterial, materialBase, materialDigest, materialSnapshotKey, ownsMaterialLease, publishMaterialState, releaseMaterialLease, requestFilingMaterial, writeMaterialState } from "./store.ts";
+import { MATERIAL_PREFIX, MATERIAL_PREPARATION_VERSION, claimMaterialLease, getFilingMaterial, materialBase, materialDigest, materialSnapshotKey, ownsMaterialLease, publishMaterialState, releaseMaterialLease, requestFilingMaterial, writeMaterialState } from "./store.ts";
 import { indexMaterialBlocks } from "./markdown.ts";
 
 const LAYOUT_VERSION = MATERIAL_LAYOUT_VERSION;
 const EXTRACTOR_VERSION = MATERIAL_PARSER_VERSION;
 const ASSEMBLE_STEP_FILENAME = "SEC 全文与表格";
 
-export type PrepareMaterialOptions = { fetcher?: typeof fetch; causeId?: string; maxDocuments?: number; recoveryRequestId?: string; recoverySources?: Record<string, string>; accessionOnly?: boolean };
+export type PrepareMaterialOptions = { fetcher?: typeof fetch; causeId?: string; maxDocuments?: number; accessionOnly?: boolean };
 
 function submissionHeader(source: MaterialSource, bytes: Uint8Array, end: number): ParsedMaterialDocument {
   const text = new TextDecoder().decode(bytes.subarray(0, end)).trim();
@@ -53,13 +53,6 @@ function hasCompletedReceiptKey(keys: Set<string> | undefined): boolean {
   return false;
 }
 
-async function loadReconciliations(env: Pick<AnalysisEnv, "DB">, filing: MaterialFiling): Promise<Map<string, string>> {
-  const prefix = `filing-material:reconciliation:v1:${filing.ticker}:${filing.accession}:`;
-  const rows = await env.DB!.prepare("SELECT cache_key, payload FROM sec_cache WHERE cache_key >= ? AND cache_key < ?")
-    .bind(prefix, `${prefix}\uffff`).all<{ cache_key: string; payload: string }>();
-  return new Map(rows.results.map(r => [r.cache_key, r.payload]));
-}
-
 const completeExtraction = (document: ParsedMaterialDocument) => {
   const c = document.coverage;
   return !c.issues.length && c.retainedTextChars >= c.sourceTextChars && c.retainedTables >= c.sourceTables
@@ -70,28 +63,15 @@ async function extractionReceipt(
   env: AnalysisEnv,
   filing: MaterialFiling,
   source: MaterialSource,
-  recoveryRequestId?: string,
   knownKeys?: Set<string>,
-  reconciliations?: Map<string, string>,
-): Promise<{ key: string; document: ParsedMaterialDocument | null; successPointer: string }> {
+): Promise<{ key: string; document: ParsedMaterialDocument | null }> {
   const originalKey = parsedKey(filing, source), successPointer = `${originalKey}.recovered`;
-  const recKey = materialReconciliationKey(filing.ticker, filing.accession, source.id, source.sha256);
-  const approvedPayload = reconciliations
-    ? reconciliations.get(recKey) ?? null
-    : (await env.DB!.prepare("SELECT payload FROM sec_cache WHERE cache_key=?").bind(recKey).first<{ payload: string }>())?.payload ?? null;
-  if (approvedPayload) {
-    const pointer = JSON.parse(approvedPayload), object = await env.SEC_FILINGS.get(pointer.parsedKey);
-    if (!object) throw new Error("Reconciled source receipt missing");
-    const text = await object.text(), document: ParsedMaterialDocument = JSON.parse(text);
-    if (await materialDigest(text) !== pointer.parsedHash || document.coverage.documentId !== source.id || document.coverage.filename !== source.filename || document.coverage.reconciliation?.method !== "human-source-reconciliation.v1" || document.coverage.reconciliation?.sourceSha256 !== source.sha256 || document.coverage.reconciliation?.receiptKey !== pointer.receiptKey || !completeExtraction(document)) throw new Error("Reconciled source identity or coverage mismatch");
-    return { key: pointer.parsedKey, document, successPointer };
-  }
   if (!knownKeys || knownKeys.has(successPointer)) {
     const pointer = await env.SEC_FILINGS.get(successPointer);
     if (pointer) {
       const recoveredKey = await pointer.text();
       const receipt = await env.SEC_FILINGS.get(recoveredKey);
-      if (receipt) { const document: ParsedMaterialDocument = JSON.parse(await receipt.text()); if (completeExtraction(document)) return { key: recoveredKey, document, successPointer }; }
+      if (receipt) { const document: ParsedMaterialDocument = JSON.parse(await receipt.text()); if (completeExtraction(document)) return { key: recoveredKey, document }; }
     }
   }
   const repairedKey = `${originalKey}.text-offsets-v1`;
@@ -99,36 +79,19 @@ async function extractionReceipt(
     const object = !knownKeys || knownKeys.has(key) ? await env.SEC_FILINGS.get(key) : null;
     return object ? JSON.parse(await object.text()) : null;
   };
-  // Existing successful receipts stay pinned. A queued HTML coverage failure gets one
-  // deterministic parse with exact text offsets, under its own immutable receipt.
   const document = await readReceipt(originalKey);
   if (document && /^(?:text\/html|application\/xhtml\+xml)/i.test(source.contentType)
     && document.coverage.issues.length && document.coverage.issues.every(issue => /^INDEPENDENT_HTML_TEXT:\d+:\d+$/.test(issue))) {
     const repaired = await readReceipt(repairedKey);
-    if (!recoveryRequestId || (repaired && completeExtraction(repaired))) return { key: repairedKey, document: repaired, successPointer };
+    return { key: repairedKey, document: repaired };
   }
-  if (!recoveryRequestId || (document && completeExtraction(document))) return { key: originalKey, document, successPointer };
-  const key = `${originalKey}.recovery-${recoveryRequestId}`;
-  const recovered = !knownKeys || knownKeys.has(key) ? await env.SEC_FILINGS.get(key) : null;
-  return { key, document: recovered ? JSON.parse(await recovered.text()) : null, successPointer };
+  return { key: originalKey, document };
 }
-async function extractOnce(env: AnalysisEnv, filing: MaterialFiling, source: MaterialSource, bytes: Uint8Array, recoveryRequestId?: string, reuseRawRequestId?: string): Promise<{ key: string; document: ParsedMaterialDocument }> {
-  const receipt = await extractionReceipt(env, filing, source, recoveryRequestId);
+async function extractOnce(env: AnalysisEnv, filing: MaterialFiling, source: MaterialSource, bytes: Uint8Array, knownReceipt?: { key: string; document: ParsedMaterialDocument | null }): Promise<{ key: string; document: ParsedMaterialDocument }> {
+  const receipt = knownReceipt ?? await extractionReceipt(env, filing, source);
   if (receipt.document) return { key: receipt.key, document: receipt.document };
-  if (recoveryRequestId) {
-    // Persist admission before any model call: a crashed attempt stays blocked rather than spending again.
-    const coverage = documentCoverage(source);
-    coverage.issues.push("MATERIAL_RECOVERY_ATTEMPT_INTERRUPTED: explicit attempt started without a completed receipt");
-    const pending: ParsedMaterialDocument = { blocks: [], tables: [], facts: [], coverage };
-    const admitted = await env.SEC_FILINGS.put(receipt.key, JSON.stringify(pending), { httpMetadata: { contentType: "application/json" }, onlyIf: { etagDoesNotMatch: "*" } });
-    if (!admitted) {
-      const previous = await extractionReceipt(env, filing, source, recoveryRequestId);
-      return { key: previous.key, document: previous.document ?? pending };
-    }
-  }
-  const document = await extractMaterialDocument(env, filing, source, bytes, receipt.key, reuseRawRequestId ? `${parsedKey(filing, source)}.recovery-${reuseRawRequestId}` : undefined);
+  const document = await extractMaterialDocument(env, filing, source, bytes, receipt.key);
   await env.SEC_FILINGS.put(receipt.key, JSON.stringify(document), { httpMetadata: { contentType: "application/json" } });
-  if (recoveryRequestId && completeExtraction(document)) await env.SEC_FILINGS.put(receipt.successPointer, receipt.key, { httpMetadata: { contentType: "text/plain" } });
   return { key: receipt.key, document };
 }
 
@@ -187,10 +150,6 @@ export async function prepareFilingMaterial(env: AnalysisEnv, filing: MaterialFi
   if (env.DB && env.AI_TOOL_SETTINGS === undefined) env = await aiToolEnvironment(env);
   const existing = await getFilingMaterial(env, filing.ticker, filing.accession, options.accessionOnly);
   if (existing?.status === "ready") return existing;
-  if (!options.recoveryRequestId) {
-    const request = await env.DB!.prepare("SELECT payload FROM sec_cache WHERE cache_key=?").bind(materialRecoveryKey(filing.ticker, filing.accession)).first<{payload:string}>();
-    if (request) { const id = JSON.parse(request.payload).requestId; if (typeof id === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) options = { ...options, recoveryRequestId: id }; }
-  }
   const owner = crypto.randomUUID();
   if (!await claimMaterialLease(env, filing, owner)) return existing ?? (options.accessionOnly ? { status: "preparing", filing, progress: "awaiting active material preparation" } : requestFilingMaterial(env, filing));
   try { return await prepareOwnedMaterial(env, filing, owner, options); }
@@ -228,19 +187,11 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
   };
   try {
     const manifest = await loadMaterialManifest(env, filing, { fetcher: options.fetcher });
-    const [receipts, cachedSources, reconciliations] = await Promise.all([
+    const [receipts, cachedSources] = await Promise.all([
       listExtractedReceipts(env, filing),
       loadCachedSources(env, filing),
-      loadReconciliations(env, filing),
     ]);
     const cachedSourceById = new Map(cachedSources.map(s => [s.id, s]));
-    const cachedZipChildren = new Map<string, MaterialSource[]>();
-    for (const src of cachedSources) {
-      if (!src.container) continue;
-      let list = cachedZipChildren.get(src.container);
-      if (!list) { list = []; cachedZipChildren.set(src.container, list); }
-      list.push(src);
-    }
     const lazyAttachments: MaterialAttachmentEntry[] = [...(manifest.attachments ?? [])];
     const lazyUrls = new Set(lazyAttachments.map(a => a.url));
     const appendLazy = async (entry: { filename: string; type: string; description?: string; url: string; start: number | null; end: number | null; container: string | null }, tier: MaterialAttachmentTier) => {
@@ -261,13 +212,11 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
       });
     };
 
-    const eagerEntries = manifest.entries.filter(entry => {
-      const disposition = classifyFilingEntry(filing, { filename: entry.filename, type: entry.type, contentType: sourceMimeType(entry.filename) });
-      return disposition === "eager";
-    });
+    const eagerEntries: typeof manifest.entries = [];
     for (const entry of manifest.entries) {
       const disposition = classifyFilingEntry(filing, { filename: entry.filename, type: entry.type, contentType: sourceMimeType(entry.filename) });
-      if (disposition !== "eager" && disposition !== "exclude") await appendLazy(entry, disposition);
+      if (disposition === "eager") eagerEntries.push(entry);
+      else if (disposition !== "exclude") await appendLazy(entry, disposition);
     }
 
     for (const entry of eagerEntries) {
@@ -295,8 +244,7 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
         fetcher: options.fetcher,
         cachedSource: cachedSourceById.get(entryId),
       });
-      const recoveryForSource = options.recoverySources?.[source.filename] ?? options.recoveryRequestId;
-      const receipt = await extractionReceipt(env, filing, source, recoveryForSource, receipts.get(source.id), reconciliations);
+      const receipt = await extractionReceipt(env, filing, source, receipts.get(source.id));
       let document: ParsedMaterialDocument;
       let rawBytes: Uint8Array | null = null;
       if (receipt.document) {
@@ -308,7 +256,7 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
         item.status = "extracting";
         await progress(`extracting ${entry.filename} (${index + 1}/${eagerEntries.length})`, "pending");
         rawBytes = await readSourceBytes(env, source);
-        const extracted = await extractOnce(env, filing, source, rawBytes, recoveryForSource, options.recoverySources?.[source.filename] ? options.recoveryRequestId : undefined);
+        const extracted = await extractOnce(env, filing, source, rawBytes, receipt);
         document = extracted.document;
         sourceReceipts.set(source.id, extracted.key);
         processed++;
@@ -331,45 +279,12 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
         }
       }
       sources.push(source); parsed.push(document);
-      if ((source.contentType === "application/zip" || /\.zip$/i.test(source.filename))
-        && classifyFilingEntry(filing, { filename: source.filename, type: source.type, contentType: source.contentType }) === "eager") {
-        const existingChildren = receipt.document ? cachedZipChildren.get(source.id) : undefined;
-        const children = existingChildren && existingChildren.length > 0
-          ? existingChildren
-          : await archiveZipEntries(env, filing, source, rawBytes ?? await readSourceBytes(env, source));
-        for (const child of children) {
-          registerFile(child.filename, child.type, hasCompletedReceiptKey(receipts.get(child.id)) ? "done" : "pending", source.filename);
-        }
-        for (const child of children) {
-          const childItem = registerFile(child.filename, child.type, "pending", source.filename);
-          const recoveryForChild = options.recoverySources?.[child.filename] ?? options.recoveryRequestId;
-          const cached = await extractionReceipt(env, filing, child, recoveryForChild, receipts.get(child.id), reconciliations);
-          let childDocument: ParsedMaterialDocument;
-          if (cached.document) {
-            childItem.status = completeExtraction(cached.document) ? "done" : "failed";
-            childDocument = cached.document;
-            sourceReceipts.set(child.id, cached.key);
-          } else {
-            if (processed >= budget) return progress(`extracting ZIP entry ${child.filename}`, "pending");
-            childItem.status = "extracting";
-            await progress(`extracting ZIP entry ${child.filename}`, "pending");
-            const extracted = await extractOnce(env, filing, child, await readSourceBytes(env, child), recoveryForChild, options.recoverySources?.[child.filename] ? options.recoveryRequestId : undefined);
-            childDocument = extracted.document;
-            sourceReceipts.set(child.id, extracted.key);
-            processed++;
-            childItem.status = completeExtraction(childDocument) ? "done" : "failed";
-            await progress(`extracted ZIP entry ${child.filename}`, "pending");
-          }
-          sources.push(child); parsed.push(childDocument);
-        }
-      }
     }
     // Release submission buffer before assembly to keep peak Worker memory low.
     cachedSubmissionBytes = null;
     await progress("所有文件已提取，正在校验 SEC 全文和数据表…", "extracting");
     const blocks = parsed.flatMap(document => document.blocks), tables = parsed.flatMap(document => document.tables), facts = parsed.flatMap(document => document.facts);
     const docCoverages = parsed.map(document => document.coverage);
-    const reconciliationsList = parsed.flatMap(document => document.coverage.reconciliation ? [document.coverage.reconciliation] : []);
     parsed.length = 0;
 
     const issues = docCoverages.flatMap(c => {
@@ -381,7 +296,7 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
       return out;
     });
     if (issues.length) { const state: MaterialState = { status: "blocked", filing, issues, ...(files.length ? { files: withAssemble("failed") } : {}) }; await writeMaterialState(env, state); return state; }
-    const version = await materialDigest(JSON.stringify({ ...(reconciliationsList.length ? { reconciliations: reconciliationsList } : {}), version: MATERIAL_VERSION, extractor: EXTRACTOR_VERSION, layout: LAYOUT_VERSION,
+    const version = await materialDigest(JSON.stringify({ version: MATERIAL_VERSION, extractor: EXTRACTOR_VERSION, layout: LAYOUT_VERSION,
       inventory: { version: manifest.inventory.inventoryVersion, sha256: manifest.inventory.directory.sha256 }, sources: sources.map(source => [source.id, source.sha256]), attachments: lazyAttachments.map(a => [a.id, a.filename, a.type, a.tier]) }));
     const ref = { ticker: filing.ticker, accession: filing.accession, version }, base = materialBase(ref);
     let checkedCells = 0;
@@ -389,7 +304,6 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
       const check = verifyTableCsv(table.table, table.csv);
       checkedCells += check.checkedCells;
       issues.push(...check.issues.map(issue => `${table.tableId}:${issue}`));
-      delete table.csvKey;
       const sha = await materialDigest(table.csv);
       if (table.sha256 && table.sha256 !== sha) throw new Error(`CSV_HASH_MISMATCH:${table.tableId}`);
       table.sha256 = sha;

@@ -72,13 +72,11 @@ export async function routeEvents(env: AnalysisEnv, events: EventMessage[], now 
   const db = env.DB!;
   const manualFilings = new Map(events.flatMap(event=>{const m=manualFilingFromEvent(event);return m?[[m.requestId,m] as const]:[];}));
   const wanted = new Map<string, Target>();
-  const fanout = new Map<string, number>();
   const known = new Map<TaskScope, Promise<string[]>>();
   const scopes = (scope: TaskScope) => { if (!known.has(scope)) known.set(scope, scopeTickers(env, scope)); return known.get(scope)!; };
   const pauses = await scheduledAnalysisPauses(db);
   for (const event of events) {
     const list = await targets(event, scopes);
-    fanout.set(event.id, list.length);
     for (const target of list) {
       const key = `${target.ticker}\u0000${target.task}`, before = wanted.get(key);
       const requestId = target.task === "translate" ? manualTranslationRequest(target.causeId) : undefined;

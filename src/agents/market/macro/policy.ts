@@ -62,10 +62,6 @@ export const MACRO_RESEARCH_STRATEGY: MarketResearchStrategy = {
     "2) 是否充分响应所有 active 级别以上的宏观监测信号（特别是国债收益率倒挂/解倒挂、信用利差走阔、实际利率高压、净流动性收缩、萨姆规则升温），并给出可量化证伪条件（invalidationCondition）；",
     "3) 对仓位配置、估值折现率、ERP、流动性溢价与永续增长上限的传导推导是否逻辑严密，stageSpec 是否通过校验。",
   ].join("\n"),
-  branchDirectives: [
-    "Track 1 — 宏观硬数据、收益率曲线与流动性管道：美债曲线倒挂/平坦化/牛陡动态（10Y-2Y、10Y-3M、30Y-2Y）、增长与萨姆规则拐点、通胀粘性、长期名义增长上限，以及美联储资产负债表（WALCL − TGA − ON RRP）、准备金、SOFR − IORB、货币基金与稳定币离岸流动性等硬数据账本分析。",
-    "Track 2 — 信用利差、估值传导、机构杠杆与跨境资金流：TIPS 实际利率、HY/IG OAS、隐含 ERP 与收益率倒挂对公司 WACC/盈利/估值的传导，以及 OFR 回购与 Form PF 杠杆、CFTC 期货仓位、VIX 期限结构/CTA/Vol-Control、Prime Book、BofA FMS、FINRA 融资余额、NAAIM、USD/JPY 套息与 TIC 跨境持仓，主动寻找与表面风险偏好相反的反证。",
-  ],
   async freezeExtra(env, input) {
     const sEnv = snapEnvOf(env);
     const extraSnap = (input as { snapshotId?: unknown }).snapshotId;

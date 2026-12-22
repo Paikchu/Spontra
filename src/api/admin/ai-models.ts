@@ -1,7 +1,6 @@
 import {
   AI_EFFORTS,
   type AiEffort,
-  type AiEndpoint,
   type AiModelOption,
   type AiModelSettings,
   type AiPlatformModel,
@@ -10,7 +9,6 @@ import {
   type ProviderVerifyResult,
 } from "./types/ai-models-admin.ts";
 import { AI_TOOL_NAMES, AI_TOOLS, defaultModelFor, defaultProviderFor, defaultReasoningFor, toolRequiresVision, type AiTool } from "../../ai/config.ts";
-import { listEndpoints } from "../../ai/pi/endpoints.ts";
 import {
   DEEPSEEK_VISION_MODEL,
   activateStoredProvider,
@@ -42,11 +40,6 @@ import { json } from "./http.ts";
 type Row = { tool: string; provider_id?: string | null; model: string | null; effort: string | null; updated_at: string };
 const isEffort = (value: unknown): value is AiEffort => typeof value === "string" && (AI_EFFORTS as readonly string[]).includes(value);
 
-function publicEndpoint(row: { name: string; url: string; apiKey: string; thinkingLevel: AiEffort }, updatedAt: string): AiEndpoint {
-  const hint = row.apiKey.length > 4 ? row.apiKey.slice(-4) : "";
-  return { name: row.name, url: row.url, thinkingLevel: row.thinkingLevel, keyHint: hint, updatedAt };
-}
-
 function normalizeHttpUrl(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   let parsed: URL;
@@ -76,18 +69,12 @@ function generateProviderId(name: string, existingIds: ReadonlySet<string>): str
 }
 
 async function readToolRows(db: D1Database): Promise<Row[]> {
-  const next = await db
+  const rows = await db
     .prepare("SELECT tool, provider_id, model, effort, updated_at FROM ai_tool_settings")
     .bind()
     .all<Row>()
     .catch(() => null);
-  if (next) return next.results;
-  const legacy = await db
-    .prepare("SELECT tool, model, effort, updated_at FROM ai_tool_settings")
-    .bind()
-    .all<Row>()
-    .catch(() => null);
-  return legacy?.results ?? [];
+  return rows?.results ?? [];
 }
 
 /** Materializes all currently visible env-backed slots so admin edits/deletes remain durable without dropping siblings. */
@@ -145,37 +132,30 @@ function visionOptionsForTool(
   return options;
 }
 
-/** Every AI tool, custom provider configuration, discovered reasoning efforts, and legacy custom endpoints. */
+/** Every AI tool, custom provider configuration, and discovered reasoning efforts. */
 export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise<AiModelSettings> {
-  const [rows, endpoints, storedProviders, stamps] = await Promise.all([
+  const [rows, storedProviders] = await Promise.all([
     readToolRows(db),
-    listEndpoints(db),
     listStoredProviders(db),
-    db.prepare("SELECT name, updated_at FROM ai_endpoints").all<{ name: string; updated_at: string }>().catch(() => null),
   ]);
   const envWithProviders: AnalysisEnv = {
     ...env,
-    AI_ENDPOINTS: JSON.stringify(endpoints),
     AI_PROVIDERS: JSON.stringify(storedProviders),
   };
   const { activeProviderId, providers: resolvedList } = resolveProviders(envWithProviders, storedProviders);
   const providerById = new Map(resolvedList.map((p) => [p.id, p]));
-  const models = knownModelChoices(envWithProviders, endpoints, storedProviders);
-  const endpointNames = new Set(endpoints.map((endpoint) => endpoint.name));
+  const models = knownModelChoices(envWithProviders, storedProviders);
   const stored = new Map(rows.map((row) => [row.tool, row]));
 
   const providers: AiProviderView[] = resolvedList.map((p) => ({
     id: p.id,
     name: p.name,
-    label: p.name,
     protocol: p.protocol,
     baseUrl: p.baseUrl,
     hasKey: p.hasKey,
     keyHint: p.keyHint,
     keySource: p.keySource,
     modelName: p.modelName,
-    defaultAnalysisModel: p.modelName,
-    defaultReasoningModel: p.modelName,
     supportedEfforts: p.supportedEfforts,
     defaultEffort: p.defaultEffort,
     effortSource: p.effortSource,
@@ -223,28 +203,18 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
       (!requiresVision || catalogSupportsVision(candidateModel, candidateProvider.protocol)),
     );
     const matchedProvider = providerSupportsTool ? candidateProvider : undefined;
-    const hasEndpoint = Boolean(row?.model && endpointNames.has(row.model) && (!requiresVision || catalogSupportsVision(row.model)));
 
     const effectiveProviderId = matchedProvider ? matchedProvider.id : null;
-    const effectiveModel = matchedProvider
-      ? candidateModel
-      : hasEndpoint && row?.model
-        ? row.model
-        : null;
+    const effectiveModel = matchedProvider ? candidateModel : null;
 
     const toolDefaultProvider = defaultProviderFor(envWithProviders, tool);
     const defaultModel = defaultModelFor(envWithProviders, tool);
     const targetProvider = matchedProvider ?? toolDefaultProvider;
-    const endpoint = !matchedProvider && hasEndpoint && row?.model
-      ? endpoints.find((ep) => ep.name === row.model)
-      : undefined;
     const resolvedActiveModel = effectiveModel ?? defaultModel;
-    const candidateCaps = !endpoint && resolvedActiveModel !== targetProvider.modelName
+    const candidateCaps = resolvedActiveModel !== targetProvider.modelName
       ? catalogReasoningProfile(resolvedActiveModel, targetProvider.protocol)
       : null;
-    const supportedEfforts: AiEffort[] = endpoint
-      ? [endpoint.thinkingLevel]
-      : (candidateCaps?.supportedEfforts ?? targetProvider.supportedEfforts);
+    const supportedEfforts: AiEffort[] = candidateCaps?.supportedEfforts ?? targetProvider.supportedEfforts;
 
     const defaultEffort = defaultReasoningFor(envWithProviders, tool);
     const effectiveDefaultEffort = supportedEfforts.length
@@ -283,16 +253,13 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
     },
   ];
 
-  const updated = new Map((stamps?.results ?? []).map((row) => [row.name, row.updated_at]));
   return {
-    maxProviders: null,
     activeProvider: activeProviderId,
     providers,
     modelOptions,
     tools,
     models,
     efforts: AI_EFFORTS,
-    endpoints: endpoints.map((endpoint) => publicEndpoint(endpoint, updated.get(endpoint.name) ?? "")),
     platformModels,
   };
 }
@@ -322,11 +289,10 @@ export async function handleAiModelsAdminRequest(request: Request, env: Analysis
     return json({ error: "请求格式无效。" }, 400);
   }
 
-  const [endpoints, storedProviders] = await Promise.all([listEndpoints(env.DB), listStoredProviders(env.DB)]);
+  const storedProviders = await listStoredProviders(env.DB);
   const { providers } = resolveProviders(env, storedProviders);
   const envWithProviders: AnalysisEnv = {
     ...env,
-    AI_ENDPOINTS: JSON.stringify(endpoints),
     AI_PROVIDERS: JSON.stringify(storedProviders),
   };
   const toolDefault = defaultProviderFor(envWithProviders, tool as AiTool);
@@ -371,7 +337,6 @@ export async function handleAiModelsAdminRequest(request: Request, env: Analysis
       (requiresVision && body.model === DEEPSEEK_VISION_MODEL
         ? providers.find((p) => p.protocol === "deepseek" && p.hasKey)
         : undefined);
-    const endpoint = endpoints.find((ep) => ep.name === body.model);
     if (provider) {
       if (requiresVision && !catalogSupportsVision(body.model, provider.protocol)) {
         return json({ error: `模型 ${body.model} 不支持图片视觉解析（DeepSeek 需使用 ${DEEPSEEK_VISION_MODEL}）。` }, 400);
@@ -384,12 +349,6 @@ export async function handleAiModelsAdminRequest(request: Request, env: Analysis
       supportedEfforts = body.model === provider.modelName
         ? provider.supportedEfforts
         : catalogReasoningProfile(body.model, provider.protocol).supportedEfforts;
-    } else if (endpoint) {
-      if (requiresVision && !catalogSupportsVision(endpoint.name)) {
-        return json({ error: `模型 ${endpoint.name} 不支持图片视觉解析。` }, 400);
-      }
-      selectedModel = endpoint.name;
-      supportedEfforts = [endpoint.thinkingLevel];
     } else {
       if (requiresVision && body.model === DEEPSEEK_VISION_MODEL) {
         return json({ error: "请先在上方为 DeepSeek 供应商配置有效的 API Key。" }, 400);

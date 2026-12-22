@@ -1,11 +1,11 @@
 import type { RunState } from "./engine.ts";
-import type { EndedPiSession, PiResumeRequest, PiResumeResult, PiRuntime } from "../pi/runtime.ts";
+import type { PiResumeRequest, PiResumeResult, PiRuntime } from "../pi/runtime.ts";
 
 /** The run kinds, named by the env property each one is reached through. */
 export const RUN_BINDINGS = [
   "VALUATION_WORKFLOW",
   "BUSINESS_CLASSIFICATION_WORKFLOW", "BUSINESS_TAGS_WORKFLOW", "TRANSLATE_WORKFLOW",
-  "SEC_MEMORY_WORKFLOW", "PUBLIC_RESEARCH_WORKFLOW", "MATERIAL_PILOT_WORKFLOW", "MATERIAL_PREPARE_WORKFLOW",
+  "SEC_MEMORY_WORKFLOW", "PUBLIC_RESEARCH_WORKFLOW",
 ] as const;
 export type RunKind = typeof RUN_BINDINGS[number];
 
@@ -15,7 +15,6 @@ export type RunStub = {
   status(): Promise<RunState>;
   terminate(): Promise<void>;
   report(): Promise<unknown>;
-  readPublicResearchSession(runId: string, stage: string): Promise<{ runId: string; status: "terminated"; session: EndedPiSession } | null>;
   readTraceReport(): Promise<ReturnType<PiRuntime["readTraceReport"]>>;
   startSession(kind: string, spec: unknown, opening: string, operationId: string): Promise<void>;
   resumeSession(operationId: string, opts: PiResumeRequest): Promise<PiResumeResult>;
@@ -42,11 +41,6 @@ export function runBinding(namespace: RunNamespace, kind: RunKind) {
     async get(id: string) {
       const run = await stub(id);
       return { id, status: () => run.status(), terminate: () => run.terminate(), report: () => run.report() };
-    },
-    // Do not initialize/reroute an Agent through getAgentByName on a storage-only read.
-    async readPublicResearchSession(id: string, stage: string) {
-      const run = namespace.get(namespace.idFromName(runName(kind, id)) as never) as RunStub;
-      return run.readPublicResearchSession(id, stage);
     },
   };
 }

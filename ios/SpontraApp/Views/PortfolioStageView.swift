@@ -287,7 +287,7 @@ struct PortfolioStageView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("最近检查：\(formatTimestamp(dashboard.retrievedAt))")
+                    Text("最近检查：\(FinanceFormat.monthDayTime(dashboard.retrievedAt))")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
                     if let macro = dashboard.marketContext.macroRegime {
@@ -493,7 +493,7 @@ struct PortfolioStageView: View {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
 
-                    Text(formatCurrency(exposure?.netEquity, currency: dashboard.baseCurrency))
+                    Text(FinanceFormat.currency(exposure?.netEquity, code: dashboard.baseCurrency))
                         .font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                 }
@@ -507,7 +507,7 @@ struct PortfolioStageView: View {
 
             if let exposure {
                 HStack(spacing: 16) {
-                    metricPill(title: "总敞口", value: formatCurrency(exposure.grossExposure, currency: dashboard.baseCurrency))
+                    metricPill(title: "总敞口", value: FinanceFormat.currency(exposure.grossExposure, code: dashboard.baseCurrency))
                     metricPill(title: "现金占比", value: String(format: "%.1f%%", exposure.cashWeightPct))
                     metricPill(title: "Top1 / Top5", value: String(format: "%.0f%% / %.0f%%", exposure.top1WeightPct, exposure.top5WeightPct))
                 }
@@ -515,7 +515,7 @@ struct PortfolioStageView: View {
 
             if let margin {
                 HStack(spacing: 16) {
-                    metricPill(title: "安全边际", value: formatCurrency(margin.excessLiquidity, currency: dashboard.baseCurrency))
+                    metricPill(title: "安全边际", value: FinanceFormat.currency(margin.excessLiquidity, code: dashboard.baseCurrency))
                     metricPill(title: "杠杆率", value: String(format: "%.2fx", margin.leverageRatio))
                     metricPill(title: "Beta", value: snapshot?.exposure.factorExposures["portfolio_beta"].map { String(format: "%.2f", $0) } ?? "—")
                 }
@@ -526,7 +526,7 @@ struct PortfolioStageView: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text("更新时间：\(formatTimestamp(dashboard.cache?.syncedAt ?? dashboard.retrievedAt))")
+                        Text("更新时间：\(FinanceFormat.monthDayTime(dashboard.cache?.syncedAt ?? dashboard.retrievedAt))")
                             .font(.caption2)
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                         if store.isRefreshingPortfolioInBackground && !store.isLoadingPortfolio {
@@ -714,14 +714,14 @@ struct PortfolioStageView: View {
             }
 
             HStack {
-                Text("\(diagnosis.model) · \(formatTimestamp(diagnosis.createdAt))")
+                Text("\(diagnosis.model) · \(FinanceFormat.monthDayTime(diagnosis.createdAt))")
                     .font(.caption2)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                 Spacer()
                 if history.count > 1 {
                     Menu("历史诊断 (\(history.count))") {
                         ForEach(history) { item in
-                            Button("\(formatTimestamp(item.createdAt)) · \(item.headline)") {
+                            Button("\(FinanceFormat.monthDayTime(item.createdAt)) · \(item.headline)") {
                                 Task { await store.loadPortfolio(force: false, diagnosisId: item.diagnosisId) }
                             }
                         }
@@ -771,8 +771,8 @@ struct PortfolioStageView: View {
                         Spacer()
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(
-                                acct.reportedNetValue.map { formatCurrency($0.amount, currency: $0.currency) }
-                                ?? formatCurrency(acct.estimatedBaseNetValue, currency: dashboard.baseCurrency)
+                                acct.reportedNetValue.map { FinanceFormat.currency($0.amount, code: $0.currency) }
+                                ?? FinanceFormat.currency(acct.estimatedBaseNetValue, code: dashboard.baseCurrency)
                             )
                             .font(.subheadline.weight(.bold).monospacedDigit())
                             if let pct = acct.allocationPct {
@@ -785,19 +785,19 @@ struct PortfolioStageView: View {
 
                     HStack(spacing: 12) {
                         if !acct.cashBalances.isEmpty {
-                            Text("现金：\(acct.cashBalances.map { formatCurrency($0.amount, currency: $0.currency) }.joined(separator: " / "))")
+                            Text("现金：\(acct.cashBalances.map { FinanceFormat.currency($0.amount, code: $0.currency) }.joined(separator: " / "))")
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                         }
                         if let bp = acct.buyingPower, !bp.isEmpty {
-                            Text("买力：\(bp.map { formatCurrency($0.amount, currency: $0.currency) }.joined(separator: " / "))")
+                            Text("买力：\(bp.map { FinanceFormat.currency($0.amount, code: $0.currency) }.joined(separator: " / "))")
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                         }
                     }
 
                     if let loans = acct.marginLoans, !loans.isEmpty {
-                        Text("融资借款：\(loans.map { formatCurrency($0.amount, currency: $0.currency) }.joined(separator: " / "))")
+                        Text("融资借款：\(loans.map { FinanceFormat.currency($0.amount, code: $0.currency) }.joined(separator: " / "))")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(DesignTokens.Colors.financialShift)
                     }
@@ -807,7 +807,7 @@ struct PortfolioStageView: View {
                             .font(.caption2)
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                         Spacer()
-                        Text("券商时间：\(formatTimestamp(acct.balancesAsOf ?? acct.positionsAsOf))")
+                        Text("券商时间：\(FinanceFormat.monthDayTime(acct.balancesAsOf ?? acct.positionsAsOf))")
                             .font(.caption2)
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                     }
@@ -841,7 +841,7 @@ struct PortfolioStageView: View {
                             Text(String(format: "%.2f%%", item.estimatedDrawdownPct))
                                 .font(.footnote.weight(.bold).monospacedDigit())
                                 .foregroundStyle(item.estimatedDrawdownPct >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
-                            Text(formatSignedCurrency(item.estimatedPnl, currency: baseCurrency))
+                            Text(FinanceFormat.signedCurrency(item.estimatedPnl, code: baseCurrency))
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                         }
@@ -967,7 +967,7 @@ struct PortfolioStageView: View {
                             .font(.caption2)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                     } else {
-                        Text("\(pos.accountName) · 数量 \(formatQty(pos.quantity))")
+                        Text("\(pos.accountName) · 数量 \(FinanceFormat.quantity(pos.quantity))")
                             .font(.caption2)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                     }
@@ -976,13 +976,13 @@ struct PortfolioStageView: View {
                 Spacer()
 
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(formatCurrency(pos.marketValue, currency: pos.currency))
+                    Text(FinanceFormat.currency(pos.marketValue, code: pos.currency))
                         .font(.subheadline.weight(.semibold).monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
 
                     HStack(spacing: 6) {
                         if let pnl = pos.unrealizedPnl {
-                            Text(formatSignedCurrency(pnl, currency: pos.currency))
+                            Text(FinanceFormat.signedCurrency(pnl, code: pos.currency))
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(pnl >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
                         }
@@ -1054,9 +1054,9 @@ struct PortfolioStageView: View {
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 2) {
-                                Text("\(formatQty(order.filledQuantity ?? 0)) / \(order.totalQuantity.map(formatQty) ?? "—")")
+                                Text("\(FinanceFormat.quantity(order.filledQuantity ?? 0)) / \(order.totalQuantity.map(FinanceFormat.quantity) ?? "—")")
                                     .font(.caption.monospacedDigit())
-                                Text(formatTimestamp(order.timePlaced))
+                                Text(FinanceFormat.monthDayTime(order.timePlaced))
                                     .font(.caption2)
                                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                             }
@@ -1100,10 +1100,10 @@ struct PortfolioStageView: View {
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 2) {
-                                Text(formatSignedCurrency(tx.amount, currency: tx.currency ?? dashboard.baseCurrency))
+                                Text(FinanceFormat.signedCurrency(tx.amount, code: tx.currency ?? dashboard.baseCurrency))
                                     .font(.caption.weight(.semibold).monospacedDigit())
                                     .foregroundStyle((tx.amount ?? 0) >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.textPrimary)
-                                Text(formatTimestamp(tx.date))
+                                Text(FinanceFormat.monthDayTime(tx.date))
                                     .font(.caption2)
                                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                             }
@@ -1132,25 +1132,6 @@ struct PortfolioStageView: View {
             return String(format: "%@ (%+.1f%%)", pos, gap)
         }
         return pos
-    }
-
-    private func formatCurrency(_ value: Double?, currency: String) -> String {
-        FinanceFormat.currency(value, code: currency)
-    }
-
-    private func formatSignedCurrency(_ value: Double?, currency: String) -> String {
-        FinanceFormat.signedCurrency(value, code: currency)
-    }
-
-    private func formatQty(_ value: Double) -> String {
-        if value.rounded() == value {
-            return String(format: "%.0f", value)
-        }
-        return String(format: "%.2f", value)
-    }
-
-    private func formatTimestamp(_ raw: String?) -> String {
-        FinanceFormat.monthDayTime(raw)
     }
 
     private func macroLabel(_ raw: String) -> String {

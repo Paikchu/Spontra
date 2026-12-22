@@ -39,6 +39,5 @@ export type PriceImpactScenario = {
 };
 export type PriceImpact = PriceImpactIdentity & (
   | { quantificationStatus: "quantified"; scenarios: PriceImpactScenario[]; sensitivities: Array<{ factor: string; step: string; perShare: number; changePercent: number }>; shares: number; horizonMonths: number | null }
-  | { quantificationStatus: "sensitivity"; scenarios: []; sensitivities: Array<{ factor: string; step: string; perShare: number; changePercent: number }>; shares: number; horizonMonths: number | null }
   | { quantificationStatus: "unavailable"; scenarios: []; sensitivities: []; shares: number | null; horizonMonths: number | null }
 );

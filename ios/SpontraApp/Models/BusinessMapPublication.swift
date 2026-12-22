@@ -28,13 +28,13 @@ struct CompanyBusinessMap: Sendable {
     let sources: [Source]
 }
 
-struct BusinessMapPublication: Decodable {
-    private struct Amount: Decodable {
+struct BusinessMapPublication: Decodable, Sendable {
+    private struct Amount: Decodable, Sendable {
         let value: String?
         let sourceIds: [String]
     }
 
-    private struct Disclosure: Decodable {
+    private struct Disclosure: Decodable, Sendable {
         let id: String
         let name: String
         let parentId: String?
@@ -42,13 +42,13 @@ struct BusinessMapPublication: Decodable {
         let children: [Disclosure]?
     }
 
-    private struct Breakdown: Decodable {
+    private struct Breakdown: Decodable, Sendable {
         let kind: String
         let complete: Bool
         let nodes: [Disclosure]
     }
 
-    private struct Quarter: Decodable {
+    private struct Quarter: Decodable, Sendable {
         let periodEnd: String
         let fiscalYear: Int?
         let fiscalQuarter: Int?
@@ -64,7 +64,7 @@ struct BusinessMapPublication: Decodable {
         }
     }
 
-    private struct Flow: Decodable {
+    private struct Flow: Decodable, Sendable {
         let quarters: [Quarter]
     }
 

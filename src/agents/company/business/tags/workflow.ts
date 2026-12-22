@@ -15,7 +15,7 @@ type Step = { do<T>(name: string, callback: () => Promise<T>): Promise<T> };
 async function writeTags(db: D1Database, plan: TagsPlan, assignments: Record<string, string>, tags: TagDraft[], now: string): Promise<{ units: number; tags: number; kept: number; removed: string[] }> {
   const { ticker, fingerprint } = plan;
   const { units } = buildUnits(ticker, plan.links, plan.nodes, assignments);
-  const existing = new Map((await db.prepare("SELECT tag_id, status FROM sec_business_tags WHERE ticker = ?").bind(ticker).all<{ tag_id: string; status: string }>()).results.map(r => [r.tag_id, r.status]));
+  const existing = new Map((await db.prepare("SELECT tag_id, unit_key, status FROM sec_business_tags WHERE ticker = ?").bind(ticker).all<{ tag_id: string; unit_key: string; status: string }>()).results.map(r => [r.tag_id, r]));
   const statements: D1PreparedStatement[] = [db.prepare("DELETE FROM sec_business_units WHERE ticker = ?").bind(ticker)];
   for (const u of units) {
     statements.push(db.prepare("INSERT INTO sec_business_units (unit_key, ticker, flow_node_id, name, link_keys, sectors, sources, fingerprint, version, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -27,15 +27,15 @@ async function writeTags(db: D1Database, plan: TagsPlan, assignments: Record<str
     statements.push(db.prepare(`INSERT INTO sec_business_tags (tag_id, ticker, unit_key, sector, facet, label, label_zh, definition, sources, status, version, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(tag_id) DO UPDATE SET label_zh = excluded.label_zh, definition = excluded.definition, sources = excluded.sources,
       version = excluded.version, updated_at = excluded.updated_at`)
-      .bind(t.tagId, ticker, t.unitKey, t.sector, t.facet, t.label, t.labelZh, t.definition, JSON.stringify(t.sources), existing.get(t.tagId) === "rejected" ? "rejected" : "verified", BUSINESS_TAGS_VERSION, now));
+      .bind(t.tagId, ticker, t.unitKey, t.sector, t.facet, t.label, t.labelZh, t.definition, JSON.stringify(t.sources), existing.get(t.tagId)?.status === "rejected" ? "rejected" : "verified", BUSINESS_TAGS_VERSION, now));
   }
   const keep = new Set(written.map(t => t.tagId));
-  const stale = [...existing].filter(([id, status]) => !keep.has(id) && status !== "rejected").map(([id]) => id);
+  const stale = [...existing].filter(([id, row]) => !keep.has(id) && (row.status !== "rejected" || !unitKeys.has(row.unit_key))).map(([id]) => id);
   if (stale.length) statements.push(db.prepare("DELETE FROM sec_business_tags WHERE tag_id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(stale)));
   statements.push(db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at")
     .bind(tagsCacheKey(ticker), JSON.stringify({ fingerprint, version: BUSINESS_TAGS_VERSION, matchVersion: PEER_MATCH_VERSION, at: now }), now));
   for (let i = 0; i < statements.length; i += 90) await db.batch(statements.slice(i, i + 90));
-  return { units: units.length, tags: written.length, kept: written.filter(t => existing.get(t.tagId) !== "rejected").length, removed: [...stale, ...written.filter(t => existing.get(t.tagId) === "rejected").map(t => t.tagId)] };
+  return { units: units.length, tags: written.length, kept: written.filter(t => existing.get(t.tagId)?.status !== "rejected").length, removed: [...stale, ...written.filter(t => existing.get(t.tagId)?.status === "rejected").map(t => t.tagId)] };
 }
 
 /** Propose, review, write, index, match: each a durable step, so a replay calls no model again. */

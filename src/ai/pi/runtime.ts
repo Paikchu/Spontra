@@ -1,5 +1,5 @@
 import { finishReadingRequest, nextReading, restoreReading, type ReadingPass } from "./reading.ts";
-import { bindReviewStorage, reviewBudgetSpent } from "../analysis/review.ts";
+import { reviewBudgetSpent } from "../analysis/review.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
@@ -27,7 +27,6 @@ import type { AnalysisEnv } from "../../operations.ts";
 import { resolveModelTarget } from "../providers/index.ts";
 import type { TracePromptContext, TraceStep, TraceToolSpec } from "../runs/article-trace-contract.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "../runs/usage.ts";
-import { listEndpoints } from "./endpoints.ts";
 import { installPiModels, PI_PROVIDER, piModels, piThinkingLevel } from "./model.ts";
 import { listStoredProviders } from "../providers/index.ts";
 import { DEFAULT_REQUEST_TOKEN_LIMIT, filingBudgetNotice, installProviderRequestGate, reserveRequest, initializeRequestMeter } from "./request-budget.ts";
@@ -73,9 +72,7 @@ export type PiAgentSpec<TResult = unknown> = {
   maxTokens?: number;
   systemPrompt: string;
   workspaceFiles: WorkspaceFile[];
-  enableExec?: boolean;
   resumePrompt?: string;
-  bailoutHint?: string;
   /** Private host data, persisted outside the model-writable filesystem. */
   hostState?: {
     web: import("../computer/contract.ts").WorkspaceWebState;
@@ -88,6 +85,11 @@ export type PiAgentSpec<TResult = unknown> = {
   hostModules?(workspace: ReturnType<typeof createTaskWorkspace>): HostModuleDispatch;
   ledger: { kind: string; ticker?: string; runId?: string; userHash?: string; conversationId?: string };
   strictBudget?: true;
+  /** Optional declarative budget flags supplied by an agent spec (e.g. filing analysis). */
+  budgetNotices?: boolean;
+  trackTokenLimit?: boolean;
+  /** Optional binder invoked by PiRuntime after loading/resuming so review checkpoints persist to DO SQLite. */
+  bindReviewCheckpoint?: (save: () => void) => void;
   reserve?(now: number): Promise<boolean>;
   /** Optional deterministic pre-finish check run at most once if the agent stops before passing. */
   validateBeforeFinish?(workspace: ReturnType<typeof createTaskWorkspace>): Promise<{ ok: boolean; feedback?: string }>;
@@ -116,7 +118,6 @@ export type EndedPiSession = {
   spent: number;
   capped: boolean;
   finished: boolean;
-  startupPending: boolean;
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -219,6 +220,12 @@ export class PiRuntime {
       onSettled?: (operationId: string) => void;
       scheduleTraceFlush?: () => Promise<unknown>;
       scheduleRecovery?: () => Promise<unknown>;
+      prepareResumeSpec?: Record<string, (ctx: {
+        rawSpec: Record<string, unknown>;
+        nextSpec: Record<string, unknown>;
+        outcome: PiRuntimeOutcome | null;
+        operatorSources?: PiResumeRequest["operatorSources"];
+      }) => { ok: true; spec: Record<string, unknown> } | { ok: false; error: string }>;
     },
   ) {
     const env = this.env;
@@ -309,7 +316,8 @@ export class PiRuntime {
         capped INTEGER NOT NULL DEFAULT 0,
         outcome TEXT,
         guardrail_state TEXT,
-        active_operation_id TEXT
+        active_operation_id TEXT,
+        opening_prompt TEXT
       )`);
       try {
         sql.exec("ALTER TABLE pi_runtime_runs ADD COLUMN guardrail_state TEXT");
@@ -369,10 +377,7 @@ export class PiRuntime {
             const row = this.rowByConversation(convId);
             if (!row) return undefined;
             this.activeToolStarts.set(`${convId}:${call.id || call.name}`, Date.now());
-            const loaded = await this.ensureLoaded(row);
-            if (call.name === "exec" && loaded?.enableExec === false) {
-              return { block: "exec is disabled for this task; use direct file tools or conclude directly." };
-            }
+            await this.ensureLoaded(row);
             const gs = this.loadGuardrailState(this.rowByConversation(convId) ?? row);
             const verdict = evaluateBeforeTool(gs, call);
             this.saveGuardrailState(row.operation_id, gs);
@@ -392,13 +397,10 @@ export class PiRuntime {
               durationMs: toolStartedAt ? Math.max(0, Date.now() - toolStartedAt) : 0,
               error: Boolean(result.isError),
             });
-            const loaded = await this.ensureLoaded(row);
+            await this.ensureLoaded(row);
             const gs = this.loadGuardrailState(this.rowByConversation(convId) ?? row);
             if (call.name === "exec") this.persistHostState(row.operation_id, this.activeOpIdOf(row));
-            const verdict = evaluateAfterTool(gs, call, result, {
-              ...DEFAULT_GUARDRAIL_CONFIG,
-              ...(loaded?.bailoutHint ? { bailoutHint: loaded.bailoutHint } : {}),
-            });
+            const verdict = evaluateAfterTool(gs, call, result, DEFAULT_GUARDRAIL_CONFIG);
             this.saveGuardrailState(row.operation_id, gs);
             if (verdict.tripCircuit) {
               this.db().exec("UPDATE pi_runtime_runs SET capped = 1 WHERE operation_id = ?", row.operation_id);
@@ -438,10 +440,7 @@ export class PiRuntime {
             const turnInSlice = gs.resumeRequests ?? monotonicTurn;
             const reading = loaded?.hostState?.reading;
             if (reading && reading.completed < reading.pages.length) gs.newInfoSinceCheck = true;
-            const progress = evaluateTurnProgress(gs, outDigest, turnInSlice, {
-              ...DEFAULT_GUARDRAIL_CONFIG,
-              ...(loaded?.bailoutHint ? { bailoutHint: loaded.bailoutHint } : {}),
-            });
+            const progress = evaluateTurnProgress(gs, outDigest, turnInSlice, DEFAULT_GUARDRAIL_CONFIG);
             this.saveGuardrailState(row.operation_id, gs);
             if (progress.earlyExit) {
               this.db().exec("UPDATE pi_runtime_runs SET capped = 1 WHERE operation_id = ?", row.operation_id);
@@ -471,7 +470,7 @@ export class PiRuntime {
               else if(remaining===30 || remaining===16 || remaining===8) progress.steerMessage="Reserve time for independent review. Stop broad exploration and submit a technically checked draft. Resolve objections with evidence.";
               else if(gs.zeroDeltaTurns>=4 && gs.zeroDeltaTurns<6)progress.steerMessage="Recent searches added little new evidence. Test a competing explanation, or move to verification.";
             }
-            if (row.kind === "filing" && (!row.strict_budget||reviewState)) {
+            if (loaded?.budgetNotices && (!row.strict_budget || reviewState)) {
               const notice = filingBudgetNotice(this.db(),row.operation_id,loaded?.maxTokens ?? DEFAULT_REQUEST_TOKEN_LIMIT);
               if (notice) progress.steerMessage = [progress.steerMessage,notice].filter(Boolean).join("\n");
             }
@@ -591,17 +590,16 @@ export class PiRuntime {
   }
 
   private async mountModels() {
-    const [endpoints, providers] = this.env.DB
-      ? await Promise.all([listEndpoints(this.env.DB), listStoredProviders(this.env.DB)])
-      : [[], []];
-    this.env.AI_ENDPOINTS = JSON.stringify(endpoints);
+    const providers = this.env.DB
+      ? await listStoredProviders(this.env.DB)
+      : [];
     this.env.AI_PROVIDERS = JSON.stringify(providers);
     const ids = [...this.options.models()];
     if (this.piRegistry) {
-      installPiModels(this.piRegistry, this.env, ids, endpoints, providers);
+      installPiModels(this.piRegistry, this.env, ids, providers);
       return;
     }
-    this.piRegistry = piModels(this.env, ids, endpoints, providers);
+    this.piRegistry = piModels(this.env, ids, providers);
     installProviderRequestGate(this.piRegistry, async (providerSession) => {
       const convId = providerSession ? this.providerSessions.get(providerSession) : undefined;
       const active = convId ? [this.rowByConversation(convId)] :
@@ -623,7 +621,7 @@ export class PiRuntime {
         const attempt = this.activeOpIdOf(row);
         const settle = reserveRequest(this.db(),op,attempt,estimate,limit);
         if (!settle) {
-          if (row.kind === "filing" && !row.strict_budget && Number.isSafeInteger(estimate) && estimate > 0 && Number.isSafeInteger(limit) && limit > 0) {
+          if (spec.trackTokenLimit && !row.strict_budget && Number.isSafeInteger(estimate) && estimate > 0 && Number.isSafeInteger(limit) && limit > 0) {
             this.db().exec("INSERT OR IGNORE INTO pi_host_state VALUES (?, 'token-limit', ?, 'true')",op,attempt);
           }
           return cap();
@@ -635,8 +633,8 @@ export class PiRuntime {
 
   private bindReview(op:string,spec:PiAgentSpec){
     const state=spec.hostState?.review;
-    if(!state)return;
-    bindReviewStorage(state,()=>{
+    if(!state || !spec.bindReviewCheckpoint)return;
+    spec.bindReviewCheckpoint(()=>{
       if(this.loadedByOp.get(op)!==spec)throw Error("Review session superseded");
       const db=this.db();
       const saved=db.exec<{payload:string}>("SELECT payload FROM pi_host_state WHERE operation_id=? AND section='review' AND item='state'",op).toArray()[0];
@@ -776,10 +774,9 @@ export class PiRuntime {
     const target = resolveModelTarget(this.env, loaded.model, { providerId: loaded.providerId });
     const clampEffort = (effort: string) =>
       target.supportedEfforts.includes(effort as never) ? effort : (target.supportedEfforts[0] ?? "off");
-    const resolvedThinking = (target.fixedThinkingLevel as ReturnType<typeof piThinkingLevel>)
-      ?? (target.supportedEfforts.length
-        ? (clampEffort(piThinkingLevel(loaded.model, loaded.effort)) as ReturnType<typeof piThinkingLevel>)
-        : "off");
+    const resolvedThinking = target.supportedEfforts.length
+      ? (clampEffort(piThinkingLevel(loaded.model, loaded.effort)) as ReturnType<typeof piThinkingLevel>)
+      : "off";
 
     await resetWorkspacePaths(this.workspace.fs, [WORKSPACE_IN, WORKSPACE_OUT, WORKSPACE_REVIEW]);
     await mountWorkspaceFiles(this.workspace.fs, loaded.workspaceFiles);
@@ -883,25 +880,21 @@ export class PiRuntime {
       }
     }
 
-    if (row.kind === "filing") {
-      // A resume cannot silently skip the review policy or reuse a prior approval after new evidence.
-      nextSpec.analysisReview=rawSpec.analysisReview;
-      if(rawSpec.analysisReview&&opts.operatorSources?.length) {
-        const context=(rawSpec.operatorContext ?? {}) as {supplements?:unknown[]};
-        nextSpec.operatorContext={...context,supplements:[...(context.supplements??[]),...opts.operatorSources.filter(s=>s.kind==="operator"&&s.content)]};
-      }
+    let effectiveSpec = nextSpec;
+    const prepareResume = this.options.prepareResumeSpec?.[row.kind];
+    if (prepareResume) {
       const last = row.outcome ? unpackState<PiRuntimeOutcome>(row.outcome) : null;
-      const version = (last?.state as { version?: number } | null)?.version;
-      if (typeof version === "number") nextSpec.targetVersion = version;
-      if (nextSpec.targetVersion === undefined) {
-        return { ok: false, code: "unsupported", error: "缺少原始版本，请从最新报告重新分析。" };
+      const prepared = prepareResume({ rawSpec, nextSpec, outcome: last, operatorSources: opts.operatorSources });
+      if (!prepared.ok) {
+        return { ok: false, code: "unsupported", error: prepared.error };
       }
+      effectiveSpec = prepared.spec;
     }
     await this.mountModels();
 
     this.loadedByOp.delete(row.operation_id);
     this.hostModulesByOp.delete(row.operation_id);
-    const loaded = await loader(nextSpec, { skipWorkspaceFiles: true });
+    const loaded = await loader(effectiveSpec, { skipWorkspaceFiles: true });
     this.restoreHostState(row.operation_id, loaded);
 
     const target = resolveModelTarget(this.env, loaded.model, { providerId: loaded.providerId });
@@ -936,7 +929,7 @@ export class PiRuntime {
       loaded.effort,
       loaded.maxTurns,
       loaded.wallMs,
-      JSON.stringify(nextSpec),
+      JSON.stringify(effectiveSpec),
       opts.resumeOperationId,
       JSON.stringify(gs),
       row.operation_id,
@@ -1286,7 +1279,6 @@ export class PiRuntime {
       spent: parsed?.spent ?? 0,
       capped: Boolean(row.capped),
       finished: row.status === "done",
-      startupPending: false,
     };
   }
 

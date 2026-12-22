@@ -40,7 +40,6 @@ export type PortfolioRuntimeEnv = {
   SNAPTRADE_CONSUMER_KEY?: string;
   PORTFOLIO_OWNER_EMAIL?: string;
   AI_TOOL_SETTINGS?: string;
-  AI_ENDPOINTS?: string;
   AI_PROVIDERS?: string;
   DEEPSEEK_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
@@ -50,6 +49,7 @@ export type PortfolioRuntimeEnv = {
 export type ReadPortfolioDashboardOptions = {
   diagnosisId?: string;
   forceRefresh?: boolean;
+  refreshIfStale?: boolean;
   waitUntil?: (promise: Promise<unknown>) => void;
   sdk?: SnapTradePersonalSdk;
   fetcher?: typeof fetch;
@@ -366,6 +366,20 @@ export async function computePortfolioDashboardEtag(
   return `W/"${digest.slice(0, 32)}"`;
 }
 
+function computeAgeSeconds(syncedAt: string, nowMs: number, fallback: number | null): number | null {
+  const syncedAtMs = Date.parse(syncedAt);
+  return Number.isFinite(syncedAtMs) ? Math.max(0, Math.floor((nowMs - syncedAtMs) / 1000)) : fallback;
+}
+
+async function finalizeDashboard(
+  input: Parameters<typeof assembleDashboard>[0],
+  payloadHash?: string,
+): Promise<{ dashboard: PortfolioDashboardResponse; etag: string }> {
+  const dashboard = assembleDashboard(input);
+  const etag = await computePortfolioDashboardEtag(dashboard, payloadHash);
+  return { dashboard, etag };
+}
+
 export async function readPortfolioDashboard(
   env: PortfolioRuntimeEnv,
   options: ReadPortfolioDashboardOptions = {},
@@ -387,14 +401,13 @@ export async function readPortfolioDashboard(
   ]);
 
   const { cache: cachedRecord, diagnosis, diagnosisHistory } = readBundle;
+  const shared = { diagnosis, diagnosisHistory, marketContext };
 
   if (!config) {
-    const dashboard = assembleDashboard({
+    return finalizeDashboard({
       configured: false,
       retrievedAt: nowIso,
-      diagnosis,
-      diagnosisHistory,
-      marketContext,
+      ...shared,
       cache: {
         source: "unconfigured",
         syncedAt: null,
@@ -405,8 +418,6 @@ export async function readPortfolioDashboard(
         lastSyncError: null,
       },
     });
-    const etag = await computePortfolioDashboardEtag(dashboard);
-    return { dashboard, etag };
   }
 
   if (!env.DB) {
@@ -415,13 +426,11 @@ export async function readPortfolioDashboard(
       fetcher: options.fetcher,
       now,
     });
-    const dashboard = assembleDashboard({
+    return finalizeDashboard({
       configured: true,
       payload,
       retrievedAt: payload.retrievedAt,
-      diagnosis,
-      diagnosisHistory,
-      marketContext,
+      ...shared,
       cache: {
         source: "live",
         syncedAt: nowIso,
@@ -431,12 +440,13 @@ export async function readPortfolioDashboard(
         ageSeconds: 0,
         lastSyncError: null,
       },
-    });
-    const etag = await computePortfolioDashboardEtag(dashboard, payloadHash);
-    return { dashboard, etag };
+    }, payloadHash);
   }
 
-  if (options.forceRefresh) {
+  const cachedExpired = cachedRecord
+    ? (!Number.isFinite(Date.parse(cachedRecord.expiresAt)) || nowMs >= Date.parse(cachedRecord.expiresAt))
+    : false;
+  if (options.forceRefresh || (options.refreshIfStale && cachedExpired)) {
     const syncAlreadyInProgress = Boolean(
       cachedRecord?.syncInProgressUntil && Date.parse(cachedRecord.syncInProgressUntil) > nowMs,
     );
@@ -450,27 +460,21 @@ export async function readPortfolioDashboard(
         ))
       : true;
     if (cachedRecord && !claimed) {
-      const syncedAtMs = Date.parse(cachedRecord.syncedAt);
-      const ageSeconds = Number.isFinite(syncedAtMs) ? Math.max(0, Math.floor((nowMs - syncedAtMs) / 1000)) : null;
-      const dashboard = assembleDashboard({
+      return finalizeDashboard({
         configured: true,
         payload: cachedRecord.payload,
         retrievedAt: cachedRecord.payload.retrievedAt,
-        diagnosis,
-        diagnosisHistory,
-        marketContext,
+        ...shared,
         cache: {
           source: "stale-cache",
           syncedAt: cachedRecord.syncedAt,
           expiresAt: cachedRecord.expiresAt,
           stale: true,
           refreshing: true,
-          ageSeconds,
+          ageSeconds: computeAgeSeconds(cachedRecord.syncedAt, nowMs, null),
           lastSyncError: cachedRecord.lastSyncError,
         },
-      });
-      const etag = await computePortfolioDashboardEtag(dashboard, cachedRecord.payloadHash);
-      return { dashboard, etag };
+      }, cachedRecord.payloadHash);
     }
     const outcome = await syncPortfolioCache(env, config, {
       existing: cachedRecord,
@@ -478,46 +482,37 @@ export async function readPortfolioDashboard(
       sdk: options.sdk,
       fetcher: options.fetcher,
     });
-    const syncedAtMs = Date.parse(outcome.syncedAt);
-    const ageSeconds = Number.isFinite(syncedAtMs) ? Math.max(0, Math.floor((nowMs - syncedAtMs) / 1000)) : 0;
-    const dashboard = assembleDashboard({
+    return finalizeDashboard({
       configured: true,
       payload: outcome.payload,
       retrievedAt: outcome.payload.retrievedAt,
-      diagnosis,
-      diagnosisHistory,
-      marketContext,
+      ...shared,
       cache: {
         source: outcome.preservedExisting ? "stale-cache" : "live",
         syncedAt: outcome.syncedAt,
         expiresAt: outcome.expiresAt,
         stale: outcome.preservedExisting,
         refreshing: false,
-        ageSeconds,
+        ageSeconds: computeAgeSeconds(outcome.syncedAt, nowMs, 0),
         lastSyncError: outcome.lastSyncError,
       },
-    });
-    const etag = await computePortfolioDashboardEtag(dashboard, outcome.payloadHash);
-    return { dashboard, etag };
+    }, outcome.payloadHash);
   }
 
   if (cachedRecord) {
-    const syncedAtMs = Date.parse(cachedRecord.syncedAt);
     const expiresAtMs = Date.parse(cachedRecord.expiresAt);
-    const ageSeconds = Number.isFinite(syncedAtMs) ? Math.max(0, Math.floor((nowMs - syncedAtMs) / 1000)) : null;
+    const ageSeconds = computeAgeSeconds(cachedRecord.syncedAt, nowMs, null);
     const isStale = !Number.isFinite(expiresAtMs) || nowMs >= expiresAtMs;
     const syncAlreadyInProgress = Boolean(
       cachedRecord.syncInProgressUntil && Date.parse(cachedRecord.syncInProgressUntil) > nowMs,
     );
 
     if (!isStale) {
-      const dashboard = assembleDashboard({
+      return finalizeDashboard({
         configured: true,
         payload: cachedRecord.payload,
         retrievedAt: cachedRecord.payload.retrievedAt,
-        diagnosis,
-        diagnosisHistory,
-        marketContext,
+        ...shared,
         cache: {
           source: "cache",
           syncedAt: cachedRecord.syncedAt,
@@ -527,9 +522,7 @@ export async function readPortfolioDashboard(
           ageSeconds,
           lastSyncError: cachedRecord.lastSyncError,
         },
-      });
-      const etag = await computePortfolioDashboardEtag(dashboard, cachedRecord.payloadHash);
-      return { dashboard, etag };
+      }, cachedRecord.payloadHash);
     }
 
     let refreshing = syncAlreadyInProgress;
@@ -555,13 +548,11 @@ export async function readPortfolioDashboard(
       }
     }
 
-    const dashboard = assembleDashboard({
+    return finalizeDashboard({
       configured: true,
       payload: cachedRecord.payload,
       retrievedAt: cachedRecord.payload.retrievedAt,
-      diagnosis,
-      diagnosisHistory,
-      marketContext,
+      ...shared,
       cache: {
         source: "stale-cache",
         syncedAt: cachedRecord.syncedAt,
@@ -571,9 +562,7 @@ export async function readPortfolioDashboard(
         ageSeconds,
         lastSyncError: cachedRecord.lastSyncError,
       },
-    });
-    const etag = await computePortfolioDashboardEtag(dashboard, cachedRecord.payloadHash);
-    return { dashboard, etag };
+    }, cachedRecord.payloadHash);
   }
 
   // Cold miss: populate D1 synchronously on first read.
@@ -583,13 +572,11 @@ export async function readPortfolioDashboard(
     sdk: options.sdk,
     fetcher: options.fetcher,
   });
-  const dashboard = assembleDashboard({
+  return finalizeDashboard({
     configured: true,
     payload: outcome.payload,
     retrievedAt: outcome.payload.retrievedAt,
-    diagnosis,
-    diagnosisHistory,
-    marketContext,
+    ...shared,
     cache: {
       source: "live",
       syncedAt: outcome.syncedAt,
@@ -599,9 +586,7 @@ export async function readPortfolioDashboard(
       ageSeconds: 0,
       lastSyncError: outcome.lastSyncError,
     },
-  });
-  const etag = await computePortfolioDashboardEtag(dashboard, outcome.payloadHash);
-  return { dashboard, etag };
+  }, outcome.payloadHash);
 }
 
 export async function diagnoseLivePortfolio(
@@ -616,18 +601,12 @@ export async function diagnoseLivePortfolio(
   if (!env.DB) {
     throw new Error("数据库不可用，无法保存 AI 诊断结果。");
   }
-  let { dashboard } = await readPortfolioDashboard(env, {
+  const { dashboard } = await readPortfolioDashboard(env, {
     forceRefresh: options.forceRefresh,
+    refreshIfStale: true,
     sdk: options.sdk,
     fetcher: options.fetcher,
   });
-  if (!options.forceRefresh && dashboard.configured && dashboard.cache?.stale) {
-    ({ dashboard } = await readPortfolioDashboard(env, {
-      forceRefresh: true,
-      sdk: options.sdk,
-      fetcher: options.fetcher,
-    }));
-  }
   if (!dashboard.configured) {
     throw new Error("请先配置 SNAPTRADE_CLIENT_ID 与 SNAPTRADE_CONSUMER_KEY。");
   }

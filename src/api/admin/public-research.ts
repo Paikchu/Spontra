@@ -5,7 +5,6 @@ import { authenticateAdmin } from "../../api/admin/auth.ts";
 import { json } from "../../api/admin/http.ts";
 import { effectiveProviderFor, modelFor, reasoningFor } from "../../ai/config.ts";
 import { isValidModelId, knownModelChoices, resolveProviders } from "../../ai/providers/index.ts";
-import { listEndpoints } from "../../ai/pi/endpoints.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import { withRuns } from "../../ai/durable-runs/binding.ts";
 import { publicResearchRunSchema, freezePublicResearchInput, type MarketResearchStrategies } from "../../agents/market/shared/engine.ts";
@@ -40,14 +39,7 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
       };
       const input=publicResearchRunSchema.parse(seededBody);
       if(Date.parse(input.asOf)>Date.now())return json({error:"Research asOf cannot be in the future"},400);
-      // An explicit enrichment already pins its parent, cutoff and dependencies. Replay its immutable admission before live freshness checks.
-      if(input.enrichment){
-        const admitted=(await db.prepare("SELECT * FROM public_research_runs WHERE report_id=? AND json_extract(params_json,'$.enrichment.sourceRunId')=? AND json_extract(params_json,'$.asOf')=?").bind(input.reportId,input.enrichment.sourceRunId,input.asOf).all<RunRow>()).results;
-        const existing=admitted.find(row=>{const prior=publicResearchRunSchema.safeParse(JSON.parse(row.params_json));return prior.success&&stable(prior.data)===stable(input);});
-        if(existing)return json({runId:existing.run_id,state:existing.state,version:existing.result_version,reused:true,humanReviewRequired:true},200);
-      }
-      const endpoints = await listEndpoints(db);
-      const models = new Set<string>(knownModelChoices(env, endpoints));
+      const models = new Set<string>(knownModelChoices(env));
       const { providers } = resolveProviders(env);
       const openrouterAllowed = providers.some((p) => p.protocol === "openrouter" && p.hasKey) && input.model.includes("/") && isValidModelId(input.model);
       const openaiAllowed = providers.some((p) => p.protocol === "openai" && p.hasKey) && isValidModelId(input.model);
@@ -56,7 +48,7 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
       if(input.type==="industry"&&!input.scope.industryId)return json({error:"Industry scope requires industryId"},400);
       const runner=binding(env);if(!runner)return json({error:"Durable research runner unavailable"},503);
       const frozen=await freezePublicResearchInput(env,input,"pending",await sha256(stable(input)),MARKET_RESEARCH_STRATEGIES);
-      const fingerprint=await sha256(stable({input,filings:frozen.frozenFilings,...(frozen.enrichmentBase?{enrichmentBase:frozen.enrichmentBase}:{}),...(frozen.frozenExtra?{frozenExtra:frozen.frozenExtra}:{})})),runId=`public-${fingerprint.slice(0,40)}`;
+      const fingerprint=await sha256(stable({input,filings:frozen.frozenFilings,...(frozen.frozenExtra?{frozenExtra:frozen.frozenExtra}:{})})),runId=`public-${fingerprint.slice(0,40)}`;
       const existing=await db.prepare("SELECT * FROM public_research_runs WHERE report_id=? AND input_fingerprint=?").bind(input.reportId,fingerprint).first<RunRow>();
       if(existing)return json({runId:existing.run_id,state:existing.state,version:existing.result_version,reused:true,humanReviewRequired:input.type==="industry"},200);
       const spec={...frozen,runId,inputFingerprint:fingerprint},at=new Date().toISOString();
@@ -94,7 +86,8 @@ export async function handlePublicResearchAdminRequest(request:Request,env:Analy
           : Promise.resolve(null),
         db.prepare("SELECT current_version FROM public_research_reports WHERE report_id=?").bind(row.report_id).first<{current_version:string|null}>(),
       ]);
-      return json({...row,params:JSON.parse(row.params_json),params_json:undefined,humanReviewRequired:JSON.parse(row.params_json).type==="industry",usage:usage.results,machineReview:review?JSON.parse(await review.text()):null,draft,versionState:versionRow?.state??null,humanReview:versionRow?.review_json?JSON.parse(versionRow.review_json):null,publishedAt:versionRow?.published_at??null,currentReportVersion:reportRow?.current_version??null,runner:await (await binding(env)?.get(row.run_id))?.report()});
+      const params=JSON.parse(row.params_json);
+      return json({...row,params,params_json:undefined,humanReviewRequired:params.type==="industry",usage:usage.results,machineReview:review?JSON.parse(await review.text()):null,draft,versionState:versionRow?.state??null,humanReview:versionRow?.review_json?JSON.parse(versionRow.review_json):null,publishedAt:versionRow?.published_at??null,currentReportVersion:reportRow?.current_version??null,runner:await (await binding(env)?.get(row.run_id))?.report()});
     }
     if(path==="/admin/public-research/reports"&&request.method==="GET"){
       const params=new URL(request.url).searchParams;

@@ -8,4 +8,3 @@ export type BusinessLink = {
   ticker: string; businessKey: string; name: string; flowNodeId: string | null; xbrlMembers: string[]; sources: BusinessSource[];
   industryCategory: IndustryCategory | null; status: BusinessLinkStatus; review: BusinessLinkReview | null; proposedBy: string | null; updatedAt: string;
 };
-export type BusinessLinksView = { links: Array<BusinessLink & { evidence: BusinessEvidence[] }>; categories: typeof INDUSTRY_CATEGORIES };

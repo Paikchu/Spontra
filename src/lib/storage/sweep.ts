@@ -1,6 +1,7 @@
 import type { AnalysisEnv } from "../../operations.ts";
+import { cacheKeyPrefixRange } from "../../foundation/storage/sec-cache.ts";
 
-/** Removes expired replay results and web-search cache objects. */
+/** Removes expired replay results, shadow runs, and web-search cache objects. */
 export const STORAGE_SWEEP_VERSION = "storage-sweep.v2";
 
 const HOUR = 60 * 60_000, DAY = 24 * HOUR;
@@ -8,8 +9,8 @@ const HOUR = 60 * 60_000, DAY = 24 * HOUR;
 const PAGES_PER_RUN = 12, DELETE_BATCH = 500;
 export const STORAGE_SWEEP_CURSOR_KEY = "storage-sweep:v2:cursor";
 
-export type SweepContext = { now: number; liveSearchObjects: Set<string> };
-export type SweepRule = { prefix: string; why: string; dead(key: string, uploaded: number, ctx: SweepContext): boolean };
+type SweepContext = { now: number; liveSearchObjects: Set<string> };
+type SweepRule = { prefix: string; why: string; dead(key: string, uploaded: number, ctx: SweepContext): boolean };
 
 const SWEEP_RULES: SweepRule[] = [
   {
@@ -22,15 +23,21 @@ const SWEEP_RULES: SweepRule[] = [
     prefix: "web-search/v1/", why: "search result replaced by a newer one, or past the longest cache age",
     dead: (key, uploaded, ctx) => ctx.now - uploaded > 30 * DAY || (ctx.liveSearchObjects.size > 0 && !ctx.liveSearchObjects.has(key) && ctx.now - uploaded > HOUR),
   },
+  {
+    prefix: "research-shadow/", why: "shadow or failed research run older than 30 days",
+    dead: (_key, uploaded, ctx) => ctx.now - uploaded > 30 * DAY,
+  },
 ];
 
 /** D1 cache rows of features that were removed or replaced; no code reads these prefixes any more. */
-export const RETIRED_CACHE_PREFIXES = [
+const RETIRED_CACHE_PREFIXES = [
   "sec:text:", "sec:ticker-map", "sec:business-flow:", "narrative:v1:", "figures:v1:",
   "findings:", "dossier:", "analyst:", "checkup:",
   "item-analysis:", "items:", "ai-version:v1:analyst:", "ai-version:v1:findings:",
   "ai-run:v1:analyst:", "ai-run:v1:findings:", "i18n:v1:zh-CN:item:", "i18n:v1:zh-CN:findings:",
-  "operating-metrics:", "ownership:", "admin:backup:",
+  "operating-metrics:", "ownership:", "admin:backup:", "admin:review:",
+  "filing-material:pilot:v1:", "filing-material:recovery:v1:", "filing-material:reconciliation:v1:",
+  "filing-impact:", "research:v1:", "pipeline:discovery-heartbeat",
 ];
 
 type Cursor = { rule: number; cursor?: string };
@@ -49,9 +56,15 @@ export async function sweepStorage(env: AnalysisEnv, now = Date.now()): Promise<
   if (!stored) {
     // Key ranges, not LIKE: D1 caps LIKE patterns, and a range uses the primary key.
     for (const prefix of RETIRED_CACHE_PREFIXES) {
-      const result = await db.prepare("DELETE FROM sec_cache WHERE cache_key >= ? AND cache_key < ?").bind(prefix, `${prefix}￿`).run();
+      const [start, end] = cacheKeyPrefixRange(prefix);
+      const result = await db.prepare("DELETE FROM sec_cache WHERE cache_key >= ? AND cache_key < ?").bind(start, end).run();
       cacheRows += result.meta?.changes ?? 0;
     }
+    const [cpStart, cpEnd] = cacheKeyPrefixRange("business-guide:checkpoint:");
+    const cpResult = await db.prepare("DELETE FROM sec_cache WHERE cache_key >= ? AND cache_key < ? AND fetched_at < ?")
+      .bind(cpStart, cpEnd, new Date(now - 7 * DAY).toISOString()).run();
+    cacheRows += cpResult.meta?.changes ?? 0;
+    await db.prepare("DELETE FROM web_search_cache WHERE object_key IS NULL AND lease_until <= ?").bind(now).run();
   }
   const ctx = await context(env, now);
   const deleted: Record<string, number> = {};

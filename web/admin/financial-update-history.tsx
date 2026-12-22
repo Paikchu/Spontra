@@ -3,10 +3,6 @@ import { Check, Clock3, Refresh as LoaderCircle, Refresh as RefreshCw, Xmark as 
 import type { FinancialMaintenanceTask } from "@/src/foundation/financials/maintenance-contract";
 import { fmtDateTime } from "./admin-utils";
 
-export function financialDate(value: string): string {
-  return fmtDateTime(value, { format: "ymdhm", fallback: "时间未知" });
-}
-
 const statusLabels: Record<FinancialMaintenanceTask["status"], string> = {
   queued: "排队中", running: "更新中", succeeded: "已完成", partial: "部分完成",
   failed: "失败", cancel_requested: "停止中", cancelled: "已停止",
@@ -37,7 +33,7 @@ export function FinancialUpdateHistory({ open, onClose, tasks, ticker, busy, has
       return <li key={task.id} data-state={active ? "active" : needsAttention ? "attention" : "complete"}>
         <div className="fm-history-icon">{active ? <LoaderCircle className="ra-spin" size={18} strokeWidth={1.5} /> : task.status === "succeeded" ? <Check size={18} strokeWidth={1.5} /> : <Clock3 size={18} strokeWidth={1.5} />}</div>
         <div className="fm-history-item"><div className="fm-history-top"><strong>{actionNames[task.action]}</strong><span>{statusLabels[task.status]}</span></div>
-          <time dateTime={task.updatedAt}>{financialDate(task.updatedAt)}</time>
+          <time dateTime={task.updatedAt}>{fmtDateTime(task.updatedAt, { format: "ymdhm", fallback: "时间未知" })}</time>
           {task.accessionNumber && <p className="fm-history-filing">{task.reread ? `${task.reread.form} · ${task.reread.filedAt} · ` : ""}{task.accessionNumber}</p>}
           {task.reread && <dl className="fm-history-reread"><dt>替换季度</dt><dd>{periods(task.reread.replaced)}</dd><dt>现取自此报告</dt><dd>{periods(task.reread.quarters)}</dd></dl>}
           {active && <p>{stageLabels[task.stage] || "处理中"}</p>}

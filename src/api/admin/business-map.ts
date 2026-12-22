@@ -72,7 +72,7 @@ export async function featureRuns(db: D1Database, now = Date.now()): Promise<Map
       json_extract(f.payload,'$.attempts') AS attempts, json_extract(f.payload,'$.failure') AS failure, json_extract(f.payload,'$.retryAt') AS retryAt
       FROM pipeline_due d LEFT JOIN sec_cache f ON f.cache_key='pipeline:workflow-failed:'||d.task||':'||d.ticker AND json_valid(f.payload)
       WHERE d.held_at IS NULL AND d.due_at > ? ORDER BY d.due_at`)
-      .bind(new Date(now).toISOString()).all<{ticker:string;task:string;due_at:string;instance:string|null;attempts:number|null;failure:string|null;retryAt:string|null;matchingPublication:string|null}>(),
+      .bind(new Date(now).toISOString()).all<{ticker:string;task:string;due_at:string;instance:string|null;attempts:number|null;failure:string|null;retryAt:string|null}>(),
     db.prepare(`SELECT substr(cache_key, length('business-guide:request:')+1) ticker,
       json_extract(payload, '$.status') status, fetched_at at FROM sec_cache
       WHERE cache_key GLOB 'business-guide:request:*' AND fetched_at>? AND json_valid(payload)`)
@@ -283,7 +283,7 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
       if (!isFeature(feature) || typeof body.on !== 'boolean') return json({error:'操作参数无效。'},400);
       await writeFeatureSetting(db,'*',feature,body.on,new Date().toISOString());
       // The company study runs only on an explicit research request.
-      if (body.on) await emit(env,featureCompaniesFor(await companyPolicyEnvironment(env),feature).map(ticker=>({type:'feature.settings' as const,ticker,detail:{feature}})));
+      if (body.on) await emit(env,featureCompaniesFor(await companyPolicyEnvironment(env, { force: true }),feature).map(ticker=>({type:'feature.settings' as const,ticker,detail:{feature}})));
       return json({feature,on:body.on},200);
     }
     const research = /^\/admin\/business-map\/companies\/([A-Z][A-Z0-9.-]{0,11})\/guide$/.exec(path);

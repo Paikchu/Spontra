@@ -40,7 +40,7 @@ describe("admin/macro API", () => {
     const env = { DB: mockDb, REPORT_ADMIN_PASSWORD: secret } as unknown as AnalysisEnv;
 
     const okRes = await handleMacroAdminRequest(
-      new Request("https://spontra.test/api/admin/macro/series-points?range=1y", {
+      new Request("https://spontra.test/admin/macro/series-points?range=1y", {
         headers: { authorization: `Bearer ${token}` },
       }),
       env,
@@ -52,7 +52,7 @@ describe("admin/macro API", () => {
     assert.equal(body.pointsBySeries.macro_liq_tga_balance?.[0]?.value, 785.4);
 
     const badRes = await handleMacroAdminRequest(
-      new Request("https://spontra.test/api/admin/macro/series-points?range=99y", {
+      new Request("https://spontra.test/admin/macro/series-points?range=99y", {
         headers: { authorization: `Bearer ${token}` },
       }),
       env,

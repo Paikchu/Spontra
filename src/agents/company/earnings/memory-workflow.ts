@@ -22,16 +22,17 @@ export async function executeSecMemoryWorkflow(
   const source = await step.do(`memory-source:${params.jobId}`, async () => {
     const object = await env.SEC_FILINGS.get(claim.sourceR2Key);
     if (!object) throw new Error(`Memory source not found: ${claim.sourceR2Key}`);
-    return JSON.parse(await object.text()) as Record<string, unknown>;
+    return JSON.parse(await object.text()) as FilingMemorySource;
   });
   // A filing report (the filing path) carries no memory of its own: the company's open items are read when the job runs,
   // so a job sees what the jobs before it committed up to this filing's report period.
-  const maxPeriod = typeof (source as { filing?: { reportDate?: unknown } })?.filing?.reportDate === "string"
-    ? (source as { filing: { reportDate: string } }).filing.reportDate.slice(0, 10)
+  const maxPeriod = typeof source?.filing?.reportDate === "string"
+    ? source.filing.reportDate.slice(0, 10)
     : undefined;
-  const prior = isFilingReport(source) ? await step.do(`memory-prior:${params.jobId}`, () => openMemoryItems(requireDb(env), claim.ticker, maxPeriod)) : null;
-  const validEvidenceIds = prior ? new Set((source as FilingMemorySource).evidence.map((e) => e.id)) : collectValidEvidenceIds(source);
-  const priorMemoryIds = prior ? new Set(prior.map((item) => String(item.memoryId))) : collectPriorMemoryIds(source);
+  if (source?.schema !== FILING_MEMORY_SCHEMA) throw new Error(`Unsupported memory source schema: ${String((source as { schema?: unknown })?.schema)}`);
+  const prior = await step.do(`memory-prior:${params.jobId}`, () => openMemoryItems(requireDb(env), claim.ticker, maxPeriod));
+  const validEvidenceIds = new Set(source.evidence.map((e) => e.id));
+  const priorMemoryIds = new Set(prior.map((item) => String(item.memoryId)));
   const extraction = await step.do(`memory-extract:${params.jobId}`, async (context) => {
     const execution = modelExecutionForAttempt(context?.attempt ?? 1, modelFor(env, "memory"));
     // Durable retries can outlive the original lease. Renew ownership before
@@ -40,7 +41,7 @@ export async function executeSecMemoryWorkflow(
     if (execution.attempt > 1 && !await repository.claimMemoryJob(params.jobId, claim.ownerToken, new Date(), SEC_MEMORY_MODEL_LEASE_MS, featureTickersFor(env, "filings"))) {
       throw new Error("Memory lease ownership changed before model retry");
     }
-    const value = await callWorkerSecModel(env, fetcher, "memory-extract", memoryExtractionSystemPrompt(), prior ? filingReportMemorySource(source as FilingMemorySource, prior) : compactMemorySource(source), execution.model || modelFor(env, "memory"), undefined, { providerId: effectiveProviderFor(env, "memory"), reasoning: reasoningFor(env, "memory"), ticker: claim.ticker, runId: workflowInstanceId, kind: "memory" });
+    const value = await callWorkerSecModel(env, fetcher, "memory-extract", memoryExtractionSystemPrompt(), filingReportMemorySource(source, prior), execution.model || modelFor(env, "memory"), undefined, { providerId: effectiveProviderFor(env, "memory"), reasoning: reasoningFor(env, "memory"), ticker: claim.ticker, runId: workflowInstanceId, kind: "memory" });
     return normalizeMemoryExtraction(value, validEvidenceIds, priorMemoryIds);
   });
   const committed = await step.do(`memory-commit:${params.jobId}`, async () => {
@@ -54,57 +55,6 @@ export async function executeSecMemoryWorkflow(
     itemCount: committed.itemCount,
   };
 }
-
-function compactMemorySource(source: Record<string, unknown>) {
-  const artifact = record(source.artifact);
-  const summary = record(source.summary);
-  const brief = record(artifact?.brief);
-  const changes = record(record(artifact?.report)?.changes);
-  const review = record(artifact?.managerReview) ?? record(summary?.managerReview);
-  const nodes = Array.isArray(summary?.nodes) ? summary.nodes : [];
-  return {
-    task: "Extract durable company memory from verified filing analysis inputs.",
-    facts: brief?.currentFacts ?? [],
-    comparisons: brief?.comparisons ?? [],
-    // Guidance and risks are the structured claims this filing actually produced; the brief never
-    // carried a claims field, so this input used to arrive empty on every single run.
-    claims: [
-      ...(Array.isArray(changes?.guidance) ? changes.guidance : []),
-      ...(Array.isArray(changes?.risks) ? changes.risks : []),
-    ],
-    // Projected, not passed through. A node result carries up to 16 located excerpts of 560
-    // characters in `evidence`, and none of them holds an evidence id, so the extractor cannot cite
-    // any of it — `evidenceIds` is the citable list. Whole nodes made this the largest input here
-    // by an order of magnitude, with the bulk of it unusable.
-    nodeAnalyses: nodes.flatMap((node) => {
-      const item = record(node);
-      if (!item) return [];
-      return [{
-        id: item.id,
-        title: item.title,
-        findings: item.findings ?? [],
-        narrative: item.narrative ?? "",
-        facts: item.facts ?? [],
-        evidenceIds: item.evidenceIds ?? [],
-      }];
-    }),
-    unresolvedItems: review?.unresolvedQuestions ?? [],
-    priorMemory: brief?.memoryItems ?? [],
-    rules: [
-      "Keep only facts or falsifiable judgments that can affect a future filing assessment.",
-      "Every candidate must cite supplied evidence IDs.",
-      "A judgment requires horizon, nextTest, and falsifier.",
-      "When a candidate continues an item in priorMemory, copy that item's memoryId verbatim into memoryId. Rewording topicKey without it forks a duplicate memory and abandons the original.",
-      "Leave memoryId empty only for genuinely new memory. Never invent a memoryId that is not in priorMemory.",
-      "Omission is stale, never resolved. Use resolved only for explicit fulfillment and contradicted only for explicit contrary evidence.",
-    ],
-    outputSchema: {
-      candidates: "[{candidateId,memoryId,kind:fact|judgment,topicKey,statement,evidenceIds,materialityScore,confidence,horizon,nextTest,falsifier,disposition}]",
-    },
-  };
-}
-
-const isFilingReport = (source: Record<string, unknown>) => source.schema === FILING_MEMORY_SCHEMA;
 
 type OpenMemoryItem = Record<string, unknown> & { memoryId: string };
 /** The company's open memory, as the filing analysis brief listed it: active and provisional items, and stale ones still due. */
@@ -145,17 +95,6 @@ function filingReportMemorySource(source: FilingMemorySource, priorMemory: OpenM
   };
 }
 
-function collectPriorMemoryIds(source: Record<string, unknown>): Set<string> {
-  const items = record(record(source.artifact)?.brief)?.memoryItems;
-  if (!Array.isArray(items)) return new Set();
-  return new Set(items.map((item) => String(record(item)?.memoryId ?? "").trim()).filter(Boolean));
-}
-
-function collectValidEvidenceIds(source: Record<string, unknown>): Set<string> {
-  const artifact = record(source.artifact);
-  return new Set(Array.isArray(artifact?.validEvidenceIds) ? artifact.validEvidenceIds.map(String) : []);
-}
-
 function memoryExtractionSystemPrompt() {
   return [
     "You are Phase 1 of a company filing memory system.",
@@ -164,8 +103,4 @@ function memoryExtractionSystemPrompt() {
     "Continuity is the point of this system: a candidate that updates something in priorMemory must repeat that item's memoryId exactly, even when you reword its topicKey or statement.",
     "Return one JSON object using the exact outputSchema.",
   ].join("\n");
-}
-
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" ? value as Record<string, unknown> : null;
 }

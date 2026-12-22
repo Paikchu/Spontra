@@ -1,7 +1,7 @@
 import type { AdminMessage, AdminMessages, MarketAlert } from './types/admin-messages.ts';
 import { FEATURES, type Feature } from '../../foundation/policy/features-contract.ts';
 import { isFeature } from '../../foundation/policy/features-runtime.ts';
-import { FEATURE_TASKS, KIND_FEATURE, recordFeatureFailure, RETENTION_MS, TASK_FEATURE } from '../../foundation/admin-messages.ts';
+import { FEATURE_TASKS, KIND_FEATURE, RETENTION_MS, TASK_FEATURE } from '../../foundation/admin-messages.ts';
 
 /**
  * The admin's inbox (`admin_messages`): which company's feature finished a run, and how. A success is noted when the
@@ -10,7 +10,7 @@ import { FEATURE_TASKS, KIND_FEATURE, recordFeatureFailure, RETENTION_MS, TASK_F
  */
 const LIST_LIMIT = 100;
 
-export { FEATURE_TASKS, KIND_FEATURE, recordFeatureFailure, TASK_FEATURE };
+export { FEATURE_TASKS, KIND_FEATURE, TASK_FEATURE };
 
 /** The newest entry per company and feature, for the whitelist's feature states. */
 export async function latestOutcomes(db: D1Database): Promise<Map<string, Pick<AdminMessage, 'outcome' | 'detail' | 'updatedAt'>>> {

@@ -35,12 +35,13 @@ export function selectPeers(peers: PeersPublication | null | undefined, ticker: 
   const comparable = comparablePeers(peers, ticker);
   if (comparable) {
     const weights: Record<string, number> = {};
+    const unitByKey = new Map((peers.units ?? []).map(u => [u.unitKey, u]));
     let unitBased = false;
     for (const pair of peers.pairs ?? []) {
       const ownKey = pair.left.startsWith(`${ticker}|`) ? pair.left : pair.right.startsWith(`${ticker}|`) ? pair.right : null;
       if (!ownKey || TIER_WEIGHT[pair.tier] <= 0) continue;
       const peerKey = ownKey === pair.left ? pair.right : pair.left;
-      const peer = peers.units?.find(u => u.unitKey === peerKey), own = peers.units?.find(u => u.unitKey === ownKey);
+      const peer = unitByKey.get(peerKey), own = unitByKey.get(ownKey);
       if (!peer || !own || peer.ticker === ticker || !known.has(peer.ticker)) continue;
       const exposure = pair.basis === "company" ? 1 : Math.min(own.exposure ?? 1, 1) * Math.min(peer.exposure ?? 1, 1);
       if (pair.basis !== "company") unitBased = true;

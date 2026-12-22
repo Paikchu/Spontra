@@ -11,6 +11,7 @@ import type {
 import type { AnalysisEnv } from "../../operations.ts";
 import { D1CacheStore } from "../storage/sec-cache.ts";
 import { decodeUuencoded, sourceMimeType } from "./codec.ts";
+import { withPdfDocument } from "./pdf-render.ts";
 import { createMaterialTable, MATERIAL_PARSER_VERSION, parseMaterialHtml, parseMaterialText } from "./runtime.ts";
 import { MATERIAL_PREFIX, materialDigest } from "./store.ts";
 
@@ -265,40 +266,15 @@ async function renderPdfPagesWithVision(
   pageNumbers: number[],
 ): Promise<Omit<CachedParsedAttachment, "attachmentId"> & { totalPages: number }> {
   if (!env.BROWSER) throw new Error("PDF_VISION_BROWSER_UNAVAILABLE");
-  const [{ default: puppeteer }, { default: runtime }] = await Promise.all([
-    import("@cloudflare/puppeteer"),
-    import("../../../.generated/pdfjs-source.txt"),
-  ]);
-  const browser = await puppeteer.launch(env.BROWSER);
-  const page = await browser.newPage();
+  const { transcribeImageOnce } = await import("./formats.ts");
   const chunks: AttachmentSourceItem[] = [];
   const tables: AttachmentTableItem[] = [];
   let tableSeq = 0;
-  try {
-    await page.setContent("<!doctype html><html><body></body></html>");
-    await page.addScriptTag({ type: "module", content: runtime });
-    await page.waitForFunction("typeof globalThis.pdfjsLib?.getDocument === 'function'");
-    const totalPages = await page.evaluate(async ({ encoded }) => {
-      const pdfjs = Reflect.get(globalThis, "pdfjsLib");
-      const data = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
-      const pdf = await pdfjs.getDocument({ data, useSystemFonts: true }).promise;
-      Reflect.set(globalThis, "__spontraLazyPdf", pdf);
-      return Number(pdf.numPages);
-    }, { encoded: Buffer.from(bytes).toString("base64") });
 
+  return withPdfDocument(env.BROWSER, bytes, async ({ totalPages, renderPage }) => {
     const limited = pageNumbers.filter(p => p >= 1 && p <= totalPages).slice(0, MAX_VISION_PAGES_PER_CALL);
     for (const number of limited) {
-      const rendered = await page.evaluate(async (n) => {
-        const pdf = Reflect.get(globalThis, "__spontraLazyPdf");
-        const p = await pdf.getPage(n);
-        const viewport = p.getViewport({ scale: 1.75 });
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.ceil(viewport.width);
-        canvas.height = Math.ceil(viewport.height);
-        await p.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
-        return canvas.toDataURL("image/png");
-      }, number);
-      const { transcribeImageOnce } = await import("./formats.ts");
+      const { image: rendered } = await renderPage(number, { scale: 1.75 });
       const transcription = await transcribeImageOnce(env, filing, source, rendered, number);
       chunks.push({
         sourceId: `${attachment.id}#p${number}`,
@@ -327,10 +303,7 @@ async function renderPdfPagesWithVision(
       tables,
       sourcesById: buildSourceIndex(chunks, tables, attachment.url),
     };
-  } finally {
-    await page.close();
-    await browser.close();
-  }
+  });
 }
 
 /** Reads a cached attachment chunk or table by sourceId so semantic audit & citations remain 100% verifiable. */

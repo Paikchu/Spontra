@@ -43,7 +43,7 @@ export function fmtDate(value: string | null | undefined): string {
   return value ? value.slice(0, 10) : "—";
 }
 
-export type DateTimeFormatStyle = "ymdhm" | "ymdhms" | "mdhm" | "mdhms" | "dot-ymdhm" | "iso-ms";
+type DateTimeFormatStyle = "ymdhm" | "ymdhms" | "mdhm" | "mdhms" | "dot-ymdhm" | "iso-ms";
 
 const SHANGHAI_PARTS_FMT = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",

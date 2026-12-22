@@ -1,4 +1,3 @@
-import type { Model } from "@earendil-works/pi-ai";
 import type { ChatCompletionCreateParamsStreaming, ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { AI_EFFORTS, type AiEffort } from "../models.ts";
 
@@ -156,12 +155,10 @@ export type ProviderEnv = {
   OPENROUTER_API_KEY?: string;
   OPENAI_API_KEY?: string;
   OPENAI_REVIEW_MODEL?: string;
-  PI_MODEL_BASE_URL?: string;
   PI_ACTIVE_MODEL?: string;
   SEC_ANALYSIS_MODEL?: string;
   SEC_REASONING_MODEL?: string;
   AI_PROVIDERS?: string;
-  AI_ENDPOINTS?: string;
   SPONTRA_PUBLIC_ORIGIN?: string;
 };
 
@@ -209,15 +206,4 @@ export type ResolvedModelTarget = {
   defaultEffort: AiEffort | null;
   providerRouting?: OpenRouterProviderRouting | null;
   headers?: Record<string, string>;
-  fixedThinkingLevel?: string;
 };
-
-export interface LlmProviderAdapter {
-  headers?(env: ProviderEnv): Record<string, string> | undefined;
-  buildChatRequest?(input: ChatRequestInput): ChatCompletionStreamBody;
-  buildPiModel(
-    modelId: string,
-    config: Pick<ResolvedProviderConfig, "baseUrl" | "supportedEfforts" | "providerRouting">,
-    options?: { piProviderId?: string; fixedThinkingLevel?: string; headers?: Record<string, string> },
-  ): Model<"openai-completions">;
-}

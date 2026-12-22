@@ -1,4 +1,4 @@
-import type { sourceSnapshotSchema, observationSchema, researchClaimSchema, researchDependencySchema, publicResearchDraftSchema, companyResearchExposureSchema, publicResearchTypeSchema } from "./schema.ts";
+import type { sourceSnapshotSchema, observationSchema, researchClaimSchema, researchDependencySchema, publicResearchDraftSchema, publicResearchTypeSchema } from "./schema.ts";
 
 export type PublicResearchType = typeof publicResearchTypeSchema["_output"];
 
@@ -7,13 +7,6 @@ export type Observation = typeof observationSchema["_output"];
 export type ResearchClaim = typeof researchClaimSchema["_output"];
 export type ResearchDependency = typeof researchDependencySchema["_output"];
 export type PublicResearchDraft = typeof publicResearchDraftSchema["_output"];
-export type CompanyResearchExposure = typeof companyResearchExposureSchema["_output"] & {
-  /** Read-time projection of the existing tag; never an independently maintained classification. */
-  businessTag?: {
-    tagId: string; unitKey: string; sector: string; facet: string; label: string; labelZh: string; definition: string;
-    algorithmVersion: string; fingerprint: string; sources: SourceSnapshot[];
-  };
-};
 export type ResearchFreshness = "valid" | "updating" | "review_required" | "stale" | "unavailable";
 export type ResearchReview = {
   mode?: "human" | "automatic";
@@ -31,7 +24,7 @@ export type PublicReportSummary = Pick<PublicReportVersion, "reportId" | "versio
 export type PublicResearchList = { status: "ready" | "unavailable"; reports: PublicReportSummary[]; reason?: string };
 export type PublicResearchRead = { status: "available" | "unavailable" | "withdrawn"; report: PublicReportVersion | null; history: PublicReportSummary[]; reason?: string };
 export type FrozenCompanyResearch = {
-  ticker: string; asOf: string; frozenAt: string; mappingVersions: string[];
-  reports: Array<{ report: PublicReportVersion; exposures: CompanyResearchExposure[]; applicability: "requires_company_review" }>;
+  ticker: string; asOf: string; frozenAt: string;
+  reports: Array<{ report: PublicReportVersion; applicability: "requires_company_review" }>;
   gaps: Array<{ kind: "macro" | "industry"; industryId: string | null; reason: string }>;
 };

@@ -5,7 +5,7 @@ import type { MaterialRef, MaterialSnapshot } from "../../../foundation/filing-m
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { SecFiling } from "./sec/sec.ts";
 import { dateOnly, earlierHistoryMaterial } from "./history.ts";
-import { isPilotMaterial, listFilingMaterials, readMaterialSnapshot } from "../../../foundation/filing-material/store.ts";
+import { listFilingMaterials, readMaterialSnapshot } from "../../../foundation/filing-material/store.ts";
 import { resolveEarningsReleasePeriod } from "./earnings-handoff.ts";
 import { ensureEarningsTranscriptQueued, readyTranscripts } from "./transcripts/library.ts";
 
@@ -252,7 +252,6 @@ async function earningsCompanion(env: AnalysisEnv, filing: SecFiling, end: strin
     if (!earlierHistoryMaterial(state, filing) || Number(state.filing.cik) !== Number(filing.cik)) continue;
     const m = state.filing;
     if (/^8-K/i.test(m.form) && m.items?.trim() && !/(?:^|[^\d.])2\.02(?:$|[^\d.])/.test(m.items)) continue;
-    if (await isPilotMaterial(env, filing.ticker, m.accession)) continue;
     const release = await readMaterialSnapshot(env, state.ref);
     if (Number(release.filing.cik) !== Number(filing.cik) || release.filing.accession !== m.accession ||
         release.filing.form !== m.form || release.filing.ticker !== filing.ticker ||

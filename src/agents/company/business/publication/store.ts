@@ -53,10 +53,8 @@ function verifyReferences({ directory, documents }: BusinessMapCandidate) {
 }
 
 /** One batch stages immutable records and switches the pointer. A compare conflict rolls back the whole batch. */
-export async function publishBusinessMap(db: D1Database, candidate: BusinessMapCandidate, expectedVersion: string | null,
-  inspect?: (documents: readonly BusinessMapDocument[]) => Promise<void>): Promise<BusinessMapDirectory> {
+export async function publishBusinessMap(db: D1Database, candidate: BusinessMapCandidate, expectedVersion: string | null): Promise<BusinessMapDirectory> {
   verifyReferences(candidate);
-  if (inspect) await inspect(candidate.documents);
   const { directory, documents } = candidate;
   const { ticker, publicationVersion } = directory;
   const statements = documents.map(doc => db.prepare(

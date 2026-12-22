@@ -1,11 +1,10 @@
 import { D1SecRepository, SEC_ANALYSIS_JOB_LEASE_MS } from "../agents/company/earnings/sec/d1.ts";
 import type { SecFiling } from "../agents/company/earnings/sec/sec.ts";
 import { filingMaterialMeta } from "../foundation/filing-material/read.ts";
-import { isPilotMaterial } from "../foundation/filing-material/store.ts";
 import { secArchiveDocumentUrl, secArchiveRoot } from "../foundation/sec-archive/sec-sources.ts";
 import { jobAnalysisVersionFor } from "../lib/workflow-core.ts";
 import type { AnalysisEnv } from "../operations.ts";
-import { discoveryStateKey, type DiscoveryState } from "./discovery-state.ts";
+import { discoveryStateKey, type DiscoveryState } from "../foundation/sec-archive/discovery-state.ts";
 import { reportedForm } from "./filing-forms.ts";
 import { readManualFilingMessage, type EventMessage, type ManualFilingMessage } from "./messages.ts";
 import { flushOutbox, outboxStatement } from "./outbox.ts";
@@ -85,7 +84,6 @@ export async function runManualFiling(env: AnalysisEnv, m: ManualFilingMessage,
   if (!existing || existing.status !== "queued" || existing.stage !== "manual-material") return "done";
   const filing = await resolveManualFiling(db, m.ticker, m.accession);
   if (!filing || filing.form !== m.form) { await failManualFiling(env,m,"MANUAL_FILING_MISSING"); return "done"; }
-  if (await isPilotMaterial(env, m.ticker, m.accession)) { await failManualFiling(env,m,"MANUAL_FILING_SHADOW_ONLY"); return "done"; }
   await repository.upsertFilingIndex(filing);
   const prepare = deps.prepare ?? (await import("../foundation/filing-material/prepare.ts")).prepareFilingMaterial;
   const material = await prepare(env, filingMaterialMeta(filing), { causeId: m.requestId, accessionOnly: true });

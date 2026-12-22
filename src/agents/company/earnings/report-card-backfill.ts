@@ -246,7 +246,6 @@ export async function backfillFilingReportCard(
       periodic: {
         ...work.periodic,
         reportCard: card,
-        reportCardReviewed: true,
       },
     } satisfies FilingWork).catch(error => {
       console.error(JSON.stringify({ event: "backfill-report-card-work", ticker, accession, error: error instanceof Error ? error.message : String(error) }));

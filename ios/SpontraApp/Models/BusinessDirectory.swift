@@ -13,7 +13,7 @@ enum MomentumSignal: String, Decodable, Sendable, Equatable, Hashable {
     case investing
 }
 
-struct BusinessDirectory: Decodable {
+struct BusinessDirectory: Decodable, Sendable {
     struct CompanyOutlook: Decodable, Sendable, Equatable {
         let verdict: String
         let signal: OutlookSignal
@@ -26,8 +26,8 @@ struct BusinessDirectory: Decodable {
         let watchItems: [String]
     }
 
-    struct Business: Decodable, Identifiable, Equatable, Hashable {
-        struct Bookmark: Decodable, Identifiable, Equatable, Hashable {
+    struct Business: Decodable, Identifiable, Equatable, Hashable, Sendable {
+        struct Bookmark: Decodable, Identifiable, Equatable, Hashable, Sendable {
             let anchor: String
             let title: String
             var id: String { anchor }
@@ -66,7 +66,7 @@ struct BusinessDirectory: Decodable {
     let companyOutlook: CompanyOutlook?
 }
 
-struct BusinessGuideDocument: Decodable {
+struct BusinessGuideDocument: Decodable, Sendable {
     let documentId: String
     let html: String
     let css: String

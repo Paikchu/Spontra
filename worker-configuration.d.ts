@@ -7,7 +7,6 @@ interface __BaseEnv_Env {
 	TAGS_INDEX: VectorizeIndex;
 	PIPELINE_EVENTS: Queue;
 	PIPELINE_TASKS: Queue;
-	REPORT_ADMIN_RATE_LIMIT: RateLimit;
 	PUBLIC_READ_LIMIT: RateLimit;
 	LOADER: WorkerLoader;
 	BROWSER: BrowserRun;

@@ -234,7 +234,6 @@ struct MacroSignalCardHoldingImpactDTO: Codable, Equatable, Sendable, Identifiab
     let weightPct: Double?
     let pricePosition: String?
     let gapToBasePct: Double?
-    let stressDrawdownPct: Double?
     let note: String
 
     var id: String { ticker }
@@ -252,7 +251,6 @@ struct MacroSignalCardDTO: Codable, Equatable, Sendable {
     let metrics: [MacroSignalCardMetricDTO]
     let whatItMeans: String
     let portfolioImpact: String
-    let valuationImpact: String
     let affectedHoldings: [MacroSignalCardHoldingImpactDTO]
     let suggestedFollowUps: [String]
     let target: UserBriefingTargetDTO

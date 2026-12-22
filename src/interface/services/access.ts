@@ -1,7 +1,5 @@
 import { readFiscalFocus, type PublicSecFiling } from "../../agents/company/earnings/index.ts";
 import { normalizeTicker } from "../../foundation/financials/runtime/policy.ts";
-import { featureShown, shownLayers } from "../../foundation/policy/feature-settings.ts";
-import type { Feature, Layer } from "../../foundation/policy/features-contract.ts";
 import { localize, type TranslatedResource } from "../../foundation/publishing/translation-runtime.ts";
 import type { Locale } from "../../lib/locale.ts";
 import { readTranslationTable } from "../../pipeline/translation/translate.ts";
@@ -11,20 +9,6 @@ export function requireTicker(rawTicker: string): string {
   const ticker = normalizeTicker(rawTicker);
   if (!ticker) throw new AnalysisRequestError("INVALID_TICKER", "Invalid company ticker.");
   return ticker;
-}
-
-export async function resolveCompanyLayers(database: D1Database, ticker: string): Promise<Record<Layer, boolean>> {
-  return shownLayers(database, ticker);
-}
-
-export async function isFeatureHidden(
-  database: D1Database,
-  ticker: string,
-  layers: Record<Layer, boolean>,
-  feature: Feature,
-  company = ticker,
-): Promise<boolean> {
-  return normalizeTicker(company) === ticker ? !layers[feature] : !(await featureShown(database, normalizeTicker(company), feature));
 }
 
 export async function translateResource<T>(

@@ -4,16 +4,17 @@ import { LAYERS, type Layer } from "../../foundation/policy/features-contract.ts
 import { DISPLAY_CONFIG_TOKEN, REVISION, type MapResource, type MapRevisions } from "../../foundation/publishing/revisions-contract.ts";
 import { isLocale, type Locale } from "../../lib/locale.ts";
 import { sha256 as sha256Hex } from "../../lib/sha256.ts";
-import { getRawBusinessMap, getRawBusinessMapVersions, getPublicCapitalStructure, getPublicCompanyFlowAndBusiness } from "../services/company/business.ts";
+import { getRawBusinessMap, getRawBusinessMapVersions, getPublicCompanyFlowAndBusiness } from "../services/company/business.ts";
 import { getPublicEvents, getPublicFilingDetail, getPublicFilingDigests } from "../services/company/earnings.ts";
 import { getCompanyRevisions } from "../services/company/revisions.ts";
 import { getMarketDaily, getPublicValuation } from "../services/company/valuation.ts";
-import { getPublicHomeDigest, homeLocale, unavailableHome } from "../services/home.ts";
+import { homeLocale, unavailableHome } from "../services/home.ts";
+import { readHomeDigest } from "../support/home-digest.ts";
 import { MACRO_SERIES_RANGES, getPublicMacroSeries, getPublicMacroStage, type MacroSeriesRange } from "../services/market/macro.ts";
-import { getMarketResearch, listMarketResearch, verifyPublicResearchList, verifyPublicResearchRead } from "../services/market/research.ts";
+import { getMarketResearch, listMarketResearch } from "../services/market/research.ts";
 import { getArtifactPreview } from "../services/preview.ts";
 import type { SiteContext, SiteEnv } from "../types.ts";
-import { dataResponse, errorResponse, matchesEtag } from "./http.ts";
+import { jsonCachedResponse, matchesEtag } from "./http.ts";
 
 const RESEARCH_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
 const HOME_EDGE_SECONDS = 30;
@@ -23,6 +24,9 @@ const security = {
   "referrer-policy": "strict-origin-when-cross-origin",
   "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://images.financialmodelingprep.com; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 };
+
+const isReadLimited = async (request: Request, env: SiteEnv) =>
+  !env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success;
 
 function json(body: unknown, status = 200) {
   return Response.json(body, {
@@ -64,9 +68,9 @@ function companyRevalidated(request: Request, response: Response): Response {
 }
 
 function companyResourceOf(subpath?: string): MapResource | null {
-  if (!subpath || subpath === "/business-map" || subpath.startsWith("/business-map/")) return "company";
+  if (!subpath) return "company";
   if (subpath === "/valuation" || subpath === "/valuation/versions" || subpath.startsWith("/valuation/versions/")) return "valuation";
-  if (subpath === "/capital" || subpath === "/events" || subpath === "/filings") {
+  if (subpath === "/events" || subpath === "/filings") {
     return subpath.slice(1) as MapResource;
   }
   return null;
@@ -123,34 +127,6 @@ function companyCacheKey(url: URL, liveConfig: string, liveRev?: string): Reques
   return new Request(key.href, { method: "GET" });
 }
 
-async function finalizeCompanyResponse(
-  request: Request,
-  response: Response,
-  cacheKey: Request | null,
-  cache: Cache | undefined,
-  ctx: SiteContext | undefined,
-  privateRead: boolean,
-): Promise<Response> {
-  const cc = response.headers.get("cache-control") ?? "";
-  if (!response.ok || cc.includes("no-store")) {
-    const out = new Response(response.body, response);
-    out.headers.set("cache-control", "private, no-store");
-    return out;
-  }
-  if (privateRead) {
-    const out = new Response(response.body, response);
-    out.headers.set("cache-control", "private, max-age=30");
-    return out;
-  }
-  const text = await response.text();
-  const headers = new Headers(response.headers);
-  if (!headers.get("etag")) headers.set("etag", `W/"${(await sha256Hex(text)).slice(0, 32)}"`);
-  headers.set("cache-control", cc.includes("immutable") ? "public, max-age=86400, immutable" : "public, max-age=14400");
-  const edge = new Response(text, { status: response.status, headers });
-  if (cache && cacheKey && ctx) ctx.waitUntil(cache.put(cacheKey, edge.clone()));
-  return companyRevalidated(request, edge);
-}
-
 async function serveAsset(assetRequest: Request, env: SiteEnv, extraHeaders: Record<string, string>): Promise<Response> {
   if (!env.ASSETS) return new Response("Assets unavailable", { status: 503, headers: { ...security, "cache-control": "no-store" } });
   const response = await env.ASSETS.fetch(assetRequest);
@@ -196,7 +172,7 @@ export async function handlePublicGatewayRequest(
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
       if (url.href.length > 2048 || [...url.searchParams.keys()].some(k => !["type", "version", "history"].includes(k))) return json({ error: "Not found" }, 404);
       try {
-        if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success) {
+        if (await isReadLimited(request, env)) {
           return json({ error: "Too many requests" }, 429);
         }
         if (!env.DB) {
@@ -218,8 +194,7 @@ export async function handlePublicGatewayRequest(
         const body = research[1]
           ? await getMarketResearch(env, research[1], { version })
           : await listMarketResearch(env, { type: (typeParam as PublicResearchType | null) ?? undefined, allVersions: historyParam === "all" });
-        const parsed = research[1] ? verifyPublicResearchRead(body) : verifyPublicResearchList(body);
-        const out = parsed.success ? json(parsed.data) : json({ error: "Research response could not be verified" }, 503);
+        const out = json(body);
         out.headers.set("cache-control", "private, no-store");
         return out;
       } catch {
@@ -238,7 +213,7 @@ export async function handlePublicGatewayRequest(
       if ((version !== null && !reportId) || [reportId, version].some(v => v !== null && !RESEARCH_ID_RE.test(v))) return json({ error: "Not found" }, 404);
       const locale: Locale | null = isLocale(lang) && lang !== "en" ? lang : null;
       try {
-        if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success) {
+        if (await isReadLimited(request, env)) {
           return json({ error: "Too many requests" }, 429);
         }
         if (!env.DB) {
@@ -272,7 +247,7 @@ export async function handlePublicGatewayRequest(
       if (!MACRO_SERIES_RANGES.includes(rangeParam as MacroSeriesRange)) return json({ error: "Not found" }, 404);
       const range = rangeParam as MacroSeriesRange;
       try {
-        if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success) {
+        if (await isReadLimited(request, env)) {
           return json({ error: "Too many requests" }, 429);
         }
         if (!env.DB) {
@@ -302,7 +277,7 @@ export async function handlePublicGatewayRequest(
       const locale = homeLocale(url.searchParams);
       if (locale === "reject") return json({ error: "Not found" }, 404);
       try {
-        if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success) {
+        if (await isReadLimited(request, env)) {
           return json({ error: "Too many requests" }, 429);
         }
       } catch {
@@ -313,7 +288,7 @@ export async function handlePublicGatewayRequest(
       if (cached) return revalidated(request, cached);
       let digest = null;
       try {
-        if (env.DB) digest = await getPublicHomeDigest(env.DB);
+        if (env.DB) digest = await readHomeDigest(env.DB);
       } catch {
         digest = null;
       }
@@ -333,13 +308,13 @@ export async function handlePublicGatewayRequest(
     const businessMapVersions = /^\/api\/business\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})\/business-map\/versions\/?$/.exec(url.pathname);
     if (businessMapVersions) {
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-      if ([...url.searchParams.keys()].some(k => !["lang", "schema", "rev", "cfg"].includes(k))) return json({ error: "Not found" }, 404);
+      if ([...url.searchParams.keys()].some(k => !["lang", "rev", "cfg"].includes(k))) return json({ error: "Not found" }, 404);
       try {
-        if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success) {
+        if (await isReadLimited(request, env)) {
           return json({ error: "Too many requests" }, 429);
         }
         const ticker = canonicalTicker(businessMapVersions[1]!);
-        if (!env.DB) return errorResponse("STORAGE_UNAVAILABLE", "The analysis store is not available on this deployment.");
+        if (!env.DB) return json({ error: "The analysis store is not available on this deployment." }, 503);
         const bypass = requestBypassesCache(request);
         const liveState = cache ? await readCachedRevisionState(request, env.DB, ticker) : null;
         const liveConfig = liveState?.config ?? null;
@@ -350,10 +325,8 @@ export async function handlePublicGatewayRequest(
         const cached = key ? await cache?.match(key) : undefined;
         if (cached) return companyRevalidated(request, cached);
         const payload = await getRawBusinessMapVersions(env.DB, ticker, decodeLayersConfig(liveConfig));
-        if (!payload) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
-        const rawResponse = await dataResponse(request, payload, "cacheable");
-        if (rawResponse.status === 304) return rawResponse;
-        return finalizeCompanyResponse(request, rawResponse, key, cache, ctx, false);
+        if (!payload) return json({ error: "No such resource." }, 404);
+        return jsonCachedResponse(request, payload, { securityHeaders: security, cacheKey: key, cache, ctx });
       } catch {
         return json({ error: "Read service unavailable" }, 503);
       }
@@ -363,16 +336,16 @@ export async function handlePublicGatewayRequest(
     if (businessMap) {
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
       const isDirectory = !businessMap[3] && !businessMap[4];
-      const allowedParams = isDirectory ? ["lang", "schema", "rev", "cfg", "version"] : ["lang", "schema", "rev", "cfg"];
+      const allowedParams = isDirectory ? ["lang", "rev", "cfg", "version"] : ["lang", "rev", "cfg"];
       if ([...url.searchParams.keys()].some(k => !allowedParams.includes(k))) return json({ error: "Not found" }, 404);
       const versionParam = isDirectory ? url.searchParams.get("version") : null;
       if (versionParam !== null && !/^[A-Za-z0-9_-]{1,128}$/.test(versionParam)) return json({ error: "Not found" }, 404);
       try {
-        if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success) {
+        if (await isReadLimited(request, env)) {
           return json({ error: "Too many requests" }, 429);
         }
         const ticker = canonicalTicker(businessMap[1]!);
-        if (!env.DB) return errorResponse("STORAGE_UNAVAILABLE", "The analysis store is not available on this deployment.");
+        if (!env.DB) return json({ error: "The analysis store is not available on this deployment." }, 503);
         const isPinned = Boolean((businessMap[3] && businessMap[4]) || versionParam);
         const bypass = requestBypassesCache(request);
         const liveState = cache ? await readCachedRevisionState(request, env.DB, ticker) : null;
@@ -389,26 +362,23 @@ export async function handlePublicGatewayRequest(
             ? { version: versionParam }
             : undefined;
         const payload = await getRawBusinessMap(env.DB, ticker, target, decodeLayersConfig(liveConfig));
-        if (!payload) return errorResponse("ROUTE_NOT_FOUND", "No such resource.");
-        const rawResponse = await dataResponse(request, payload, isPinned ? "immutable" : "cacheable");
-        if (rawResponse.status === 304) return rawResponse;
-        return finalizeCompanyResponse(request, rawResponse, key, cache, ctx, false);
+        if (!payload) return json({ error: "No such resource." }, 404);
+        return jsonCachedResponse(request, payload, { immutable: isPinned, securityHeaders: security, cacheKey: key, cache, ctx });
       } catch {
         return json({ error: "Read service unavailable" }, 503);
       }
     }
 
     // 5. Company agent endpoints (`/companies/:ticker/...`).
-    const match = url.pathname.match(/^\/api\/business\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})(\/revision|\/capital|\/events|\/filings|\/filings\/(?:\d{10}-\d{2}-\d{6}|(?:earnings|event):[A-Za-z0-9][A-Za-z0-9._-]{0,119})|\/market-daily|\/valuation|\/valuation\/versions|\/valuation\/versions\/[0-9a-f]{8,64})?$/);
+    const match = url.pathname.match(/^\/api\/business\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})(\/revision|\/events|\/filings|\/filings\/(?:\d{10}-\d{2}-\d{6}|(?:earnings|event):[A-Za-z0-9][A-Za-z0-9._-]{0,119})|\/market-daily|\/valuation|\/valuation\/versions|\/valuation\/versions\/[0-9a-f]{8,64})?$/);
     const detail = match?.[2]?.startsWith("/filings/") ? match[2].slice("/filings/".length) : null;
     const allowed = match?.[2] === "/revision" || match?.[2] === "/market-daily"
       ? new Set<string>()
       : detail
-        ? new Set(["artifactVersion", "artifactHash", "lang", "rev", "cfg", "schema", "includeImpact"])
+        ? new Set(["artifactVersion", "artifactHash", "lang", "rev", "cfg"])
         : match?.[2] === "/valuation/versions"
           ? new Set<string>(["before", "limit"])
           : new Set<string>(["lang", "rev", "cfg"]);
-    allowed.add("schema");
     if (!match || [...url.searchParams.keys()].some(k => !allowed.has(k))) return json({ error: "Not found" }, 404);
     const rev = url.searchParams.get("rev");
     if (rev != null && !REVISION.test(rev)) return json({ error: "Not found" }, 404);
@@ -416,15 +386,11 @@ export async function handlePublicGatewayRequest(
     if (cfg != null && !DISPLAY_CONFIG_TOKEN.test(cfg)) return json({ error: "Not found" }, 404);
     const lang = url.searchParams.get("lang");
     if (lang != null && !isLocale(lang)) return json({ error: "Not found" }, 404);
-    const schema = url.searchParams.get("schema");
-    if (schema != null && schema !== "artifact-i18n-v3-merged" && schema !== "artifact-i18n-v4-filing") {
-      return json({ error: "Not found" }, 404);
-    }
     const locale: Locale | null = isLocale(lang) && lang !== "en" ? lang : null;
     const ticker = canonicalTicker(match[1]!);
     if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
     try {
-      if (!env.PUBLIC_READ_LIMIT || !(await env.PUBLIC_READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "anonymous" })).success) {
+      if (await isReadLimited(request, env)) {
         return json({ error: "Too many requests" }, 429);
       }
     } catch {
@@ -480,26 +446,19 @@ export async function handlePublicGatewayRequest(
     if (cached) return companyRevalidated(request, cached);
 
     const decodedLayers = decodeLayersConfig(liveConfig);
-    const finish = (response: Response) => finalizeCompanyResponse(request, response, key, cache, ctx, false);
+    const finishJson = (body: unknown, opts: { status?: number; cacheable?: boolean } = {}) =>
+      jsonCachedResponse(request, body, { ...opts, securityHeaders: security, cacheKey: key, cache, ctx });
 
     if (!env.DB) {
-      return finish(json({ error: "Public company data temporarily unavailable" }, 503));
+      return finishJson({ error: "Public company data temporarily unavailable" }, { status: 503 });
     }
 
     if (match[2]) {
       const supplementary = async <T>(name: string, version: string, load: () => Promise<T | null>) => {
         const body = await load();
-        const response = json({ schemaVersion: version, status: body ? "ready" : "unavailable", [name]: body }, body ? 200 : 200);
-        if (!body) response.headers.set("cache-control", "no-store");
-        return finish(response);
+        return finishJson({ schemaVersion: version, status: body ? "ready" : "unavailable", [name]: body }, { cacheable: Boolean(body) });
       };
 
-      if (match[2] === "/capital") {
-        const body = await getPublicCapitalStructure(env.DB, ticker, decodedLayers);
-        const response = json({ schemaVersion: "capital-response.v1", status: body ? "ready" : "unavailable", capital: body }, 200);
-        if (!body) response.headers.set("cache-control", "no-store");
-        return finish(response);
-      }
       if (match[2] === "/events") {
         return supplementary("events", "events-response.v1", () => getPublicEvents(env.DB!, ticker, locale, decodedLayers));
       }
@@ -508,43 +467,34 @@ export async function handlePublicGatewayRequest(
       }
       if (match[2].startsWith("/valuation")) {
         const result = await getPublicValuation(env, ticker, match[2], url.searchParams, locale, decodedLayers);
-        if (!result) return finish(json({ error: "Valuation temporarily unavailable" }, 503));
-        const response = json(result.payload);
-        const cacheable = match[2] === "/valuation"
-          ? (result.payload as { availability?: string }).availability === "ready"
-          : true;
-        if (!cacheable) response.headers.set("cache-control", "no-store");
-        return finish(response);
+        if (!result) return finishJson({ error: "Valuation temporarily unavailable" }, { status: 503 });
+        return finishJson(result.payload, { cacheable: result.cacheable });
       }
       if (detail) {
         try {
           const artifactVersion = url.searchParams.get("artifactVersion");
           const artifactHash = url.searchParams.get("artifactHash");
           if ((artifactVersion !== null || artifactHash !== null) && (!artifactVersion || !/^[1-9]\d{0,8}$/.test(artifactVersion) || !artifactHash || !/^[0-9a-f]{64}$/.test(artifactHash))) {
-            return finish(json({ error: "Not found" }, 404));
+            return finishJson({ error: "Not found" }, { status: 404 });
           }
           const result = await getPublicFilingDetail(env, ticker, detail, locale, {
             ...(artifactVersion && artifactHash ? { artifactVersion, artifactHash } : {}),
             layers: decodedLayers,
           });
-          if (!result) return finish(json({ error: "Not found" }, 404));
-          const response = json(result.detail);
-          if (!result.cacheable) response.headers.set("cache-control", "no-store");
-          return finish(response);
+          if (!result) return finishJson({ error: "Not found" }, { status: 404 });
+          return finishJson(result.detail, { cacheable: result.cacheable });
         } catch {
-          return finish(json({ error: "Filing detail temporarily unavailable" }, 503));
+          return finishJson({ error: "Filing detail temporarily unavailable" }, { status: 503 });
         }
       }
-      return finish(json({ error: "Not found" }, 404));
+      return finishJson({ error: "Not found" }, { status: 404 });
     }
 
     try {
       const { payload, cacheable } = await getPublicCompanyFlowAndBusiness(env.DB, ticker, locale, decodedLayers);
-      const response = json(payload, 200);
-      if (!cacheable) response.headers.set("cache-control", "no-store");
-      return finish(response);
+      return finishJson(payload, { cacheable });
     } catch {
-      return finish(json({ error: "Public company data temporarily unavailable" }, 503));
+      return finishJson({ error: "Public company data temporarily unavailable" }, { status: 503 });
     }
   }
 

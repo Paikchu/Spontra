@@ -21,22 +21,6 @@ export const ARTIFACT_KINDS = [
 ] as const;
 export type ArtifactKind = typeof ARTIFACT_KINDS[number];
 
-/**
- * The blocks an artifact of each kind must hold. A required block is never removed: when its content cannot be
- * settled it is replaced by its conservative version.
- */
-export const ARTIFACT_REQUIRED_BLOCKS: Record<ArtifactKind, readonly string[]> = {
-  "filing-report": ["summary"],
-  "business-guide": ["overview"],
-  "valuation-report": ["summary"],
-  "macro-brief": ["summary"],
-  "industry-report": ["summary"],
-  "portfolio-risk-report": ["summary"],
-};
-
-/** Block ids are short slugs; the order of blocks is the document's order. */
-export const ARTIFACT_BLOCK_ID = /^[a-z][a-z0-9-]{0,47}$/;
-export const ARTIFACT_MAX_BLOCKS = 40;
 export const ARTIFACT_MAX_BLOCK_CHARS = 40_000;
 
 /** Elements a block may contain. `svg` and its children appear only where the harness inserts a compiled chart. */
@@ -54,7 +38,7 @@ export const ARTIFACT_ATTRIBUTES: Record<string, readonly string[]> = {
   data: ["value", "data-ref", "data-unit", "data-origin"],
   blockquote: ["data-source"],
   cite: ["data-source"],
-  figure: ["data-chart", "data-diagram", "data-aspect"],
+  figure: ["data-chart", "data-aspect"],
   th: ["colspan", "rowspan", "scope", "data-sort"],
   td: ["colspan", "rowspan", "data-sort-value"],
   div: ["data-value", "data-default", "data-type", "data-sortable", "data-max"],
@@ -81,7 +65,7 @@ export const ARTIFACT_SLOTS: Record<string, ArtifactSlot> = {
   "table-cell": { parent: "table" }, "table-caption": { parent: "table" },
   "progress": {}, "progress-indicator": { parent: "progress" },
   "aspect-ratio": {}, "scroll-area": {},
-  "chart": {}, "diagram": {},
+  "chart": {},
   "tabs": { interactive: true }, "tabs-list": { interactive: true, parent: "tabs" }, "tabs-trigger": { interactive: true, parent: "tabs" },
   "tabs-content": { interactive: true, parent: "tabs" },
   "accordion": { interactive: true }, "accordion-item": { interactive: true, parent: "accordion" },
@@ -151,16 +135,8 @@ export type ArtifactChart = {
   compiled?: CompiledChart;
 };
 
-/** A custom conceptual or structural SVG diagram authored with site theme CSS variables. */
-export type ArtifactDiagram = {
-  id: string;
-  title: string;
-  svg: string;
-  caption?: string;
-};
-
 export type ArtifactResearchContext = {
-  asOf: string; mappingVersions: string[];
+  asOf: string;
   /* legacy persisted researchContext retains "capital-flow" for older published artifacts */
   reports: Array<{ reportId: string; version: string; title: string; asOf: string; type: "macro" | "industry" | "capital-flow"; scope: string }>;
   uses: Array<{ reportId: string; version: string; claimId: string; decision: "adopted" | "rejected" | "not_applicable"; reason: string; companySources: string[]; financialVariable: string }>;
@@ -235,7 +211,6 @@ export type ArtifactDocument = {
   title: string;
   blocks: ArtifactBlock[];
   charts: ArtifactChart[];
-  diagrams?: ArtifactDiagram[];
   /** Sources the blocks cite: id, label and, for a public source, its URL. */
   sources: Array<{ id: string; title: string; url: string | null; kind: "sec" | "web" | "data" }>;
   /** Keyed by `<data data-ref="...">`: origin metadata (`source` SEC reference or `computed` sandbox code). */
@@ -250,11 +225,7 @@ export type ArtifactTranslation =
 export type PublishedArtifact = {
   /** Canonical source identity is preserved when the displayed HTML is translated. */
   sourceHash?: string;
-  filingImpact?: import("./filing-impact-contract.ts").FilingImpactPublication | null;
-  filingImpactTranslations?: Readonly<Record<string, string>>;
-  filingImpactState?: "preview" | "published";
   researchContext?: ArtifactResearchContext;
-  researchFreshness?: "valid" | "review_required" | "unavailable";
   id: string;
   kind: ArtifactKind;
   ticker: string;
@@ -302,5 +273,4 @@ export type ArtifactFrameMessage =
   | { type: "artifact:theme"; dark: boolean }
   | { type: "artifact:rendered"; height: number }
   | { type: "artifact:size"; height: number }
-  | { type: "artifact:link"; href: string }
-  | { type: "artifact:close" };
+  | { type: "artifact:link"; href: string };

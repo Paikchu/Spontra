@@ -7,18 +7,23 @@ const STALE_MS = 60_000;
 type CacheEntry = {
   data: unknown;
   fetchedAt: number;
+  bookmark: string | null;
 };
 
 const feedCache = new Map<string, CacheEntry>();
 const inFlight = new Map<string, Promise<unknown>>();
 
-function touchEntry(url: string, data: unknown) {
+function isFresh(entry: CacheEntry | undefined, bookmark: string | null): entry is CacheEntry {
+  return Boolean(entry && Date.now() - entry.fetchedAt < STALE_MS && entry.bookmark === bookmark);
+}
+
+function touchEntry(url: string, data: unknown, bookmark: string | null) {
   if (feedCache.has(url)) feedCache.delete(url);
   else if (feedCache.size >= MAX_ENTRIES) {
     const oldest = feedCache.keys().next().value;
     if (oldest !== undefined) feedCache.delete(oldest);
   }
-  feedCache.set(url, { data, fetchedAt: Date.now() });
+  feedCache.set(url, { data, fetchedAt: Date.now(), bookmark });
 }
 
 async function fetchPublicFeed<T>(
@@ -27,12 +32,13 @@ async function fetchPublicFeed<T>(
 ): Promise<T> {
   const bookmark = getD1Bookmark();
   const force = Boolean(options.force);
-  const existing = !force && !bookmark ? feedCache.get(url) : undefined;
-  if (existing && Date.now() - existing.fetchedAt < STALE_MS) {
+  const existing = !force ? feedCache.get(url) : undefined;
+  if (isFresh(existing, bookmark)) {
     return existing.data as T;
   }
 
-  let promise = !force ? inFlight.get(url) : undefined;
+  const flightKey = `${bookmark ?? ""}|${url}`;
+  let promise = !force ? inFlight.get(flightKey) : undefined;
   if (!promise) {
     const headers: Record<string, string> = {};
     if (bookmark) headers["x-d1-bookmark"] = bookmark;
@@ -48,13 +54,16 @@ async function fetchPublicFeed<T>(
       .then(async response => {
         if (!response.ok) throw new Error(String(response.status));
         const data = await response.json() as T;
-        touchEntry(url, data);
+        const currentBookmark = getD1Bookmark();
+        if (!currentBookmark || bookmark === currentBookmark) {
+          touchEntry(url, data, bookmark);
+        }
         return data;
       })
       .finally(() => {
-        if (inFlight.get(url) === promise) inFlight.delete(url);
+        if (inFlight.get(flightKey) === promise) inFlight.delete(flightKey);
       });
-    inFlight.set(url, promise);
+    inFlight.set(flightKey, promise);
   }
 
   if (!options.signal) return promise as Promise<T>;
@@ -80,8 +89,9 @@ async function fetchPublicFeed<T>(
 
 export function prefetchPublicFeed(url: string | null | undefined): void {
   if (!url) return;
-  const cached = feedCache.get(url);
-  if ((cached && Date.now() - cached.fetchedAt < STALE_MS) || inFlight.has(url)) return;
+  const bookmark = getD1Bookmark();
+  const flightKey = `${bookmark ?? ""}|${url}`;
+  if (isFresh(feedCache.get(url), bookmark) || inFlight.has(flightKey)) return;
   void fetchPublicFeed(url).catch(() => {});
 }
 
@@ -92,14 +102,15 @@ export function usePublicFeedCache<T>(
   const [state, setState] = useState<{ url: string; data?: T; failure?: boolean } | undefined>(() => {
     if (!url) return undefined;
     const hit = feedCache.get(url);
-    return hit ? { url, data: hit.data as T } : undefined;
+    return isFresh(hit, getD1Bookmark()) ? { url, data: hit!.data as T } : undefined;
   });
 
   useEffect(() => {
     if (!url) return;
     const force = refreshKey > 0;
-    const cached = !force ? feedCache.get(url) : undefined;
-    if (cached && Date.now() - cached.fetchedAt < STALE_MS && !getD1Bookmark()) {
+    const bookmark = getD1Bookmark();
+    const cached = feedCache.get(url);
+    if (!force && isFresh(cached, bookmark)) {
       return;
     }
     const controller = new AbortController();
@@ -116,7 +127,10 @@ export function usePublicFeedCache<T>(
   }, [url, refreshKey]);
 
   if (!url) return undefined;
-  if (state?.url === url) return state;
   const syncHit = feedCache.get(url);
-  return syncHit ? { url, data: syncHit.data as T } : undefined;
+  if (isFresh(syncHit, getD1Bookmark())) {
+    return { url, data: syncHit!.data as T };
+  }
+  if (state?.url === url) return state;
+  return undefined;
 }

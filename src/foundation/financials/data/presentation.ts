@@ -1,7 +1,8 @@
 import type { BusinessFlowQuarter } from '../business-flow-contract.ts';
 import { applyStructure, structureKey, type BridgeStructure } from './bridge.ts';
-import { filingCalculation, filingRevenueStructure } from './calculation.ts';
-import { filingMemberLabels } from './member-labels.ts';
+import { CALCULATION_VERSION, calculationCacheKey, parseIncomeCalculation, parseRevenueStructure, storedCalculation, type StoredCalculation } from './calculation.ts';
+import { MEMBER_LABELS_VERSION, memberLabelsCacheKey, parseMemberLabels, storedMemberLabels, type StoredMemberLabels } from './member-labels.ts';
+import { D1CacheStore } from '../../storage/sec-cache.ts';
 import { bridgePeriods, type BridgePeriod, type Fact } from './parser.ts';
 import type { SecReader } from './provider.ts';
 
@@ -23,11 +24,53 @@ async function verifiedPresentation(db: D1Database, cik: string): Promise<Presen
 }
 export const presentationProfile = (db: D1Database, cik: string) => db.prepare('SELECT * FROM financial_presentation_profiles WHERE cik = ?').bind(cik).first<ProfileRow>().catch(() => null);
 
-/** Every collection reader learns a filing's member labels, its income statement calculation, its revenue structure and the issuer's verified structure the same way. */
+const META_LINKS_MAX_BYTES = 12_000_000;
+
+/** Every collection reader learns a filing's member labels, its income statement calculation, its revenue structure and the issuer's verified structure from one `MetaLinks.json` fetch. */
 export function withFilingStructure(reader: SecReader, db: D1Database): SecReader {
-  reader.memberLabels = (url, accession) => filingMemberLabels(db, reader.read, url, accession);
-  reader.calculation = (url, accession) => filingCalculation(db, reader.read, url, accession);
-  reader.revenueStructure = (url, accession) => filingRevenueStructure(db, reader.read, url, accession);
+  const inflight = new Map<string, Promise<{ labels: Record<string, string>; structure: Pick<StoredCalculation, 'calculation' | 'revenue'> }>>();
+  const loadMetaLinks = (documentUrl: string, accession: string) => {
+    const existing = inflight.get(accession);
+    if (existing) return existing;
+    const promise = (async () => {
+      const [cachedLabels, cachedCalc] = await Promise.all([
+        storedMemberLabels(db, accession),
+        storedCalculation(db, accession),
+      ]);
+      if (cachedLabels && cachedCalc) {
+        return { labels: cachedLabels, structure: cachedCalc };
+      }
+      const folder = documentUrl.slice(0, documentUrl.lastIndexOf('/') + 1);
+      let json: unknown;
+      try {
+        const response = await reader.read(folder + 'MetaLinks.json');
+        if (Number(response.headers.get('content-length')) > META_LINKS_MAX_BYTES) {
+          return { labels: cachedLabels ?? {}, structure: cachedCalc ?? { calculation: null, revenue: null } };
+        }
+        json = await response.json();
+      } catch (error) {
+        if (error instanceof Error && error.message === 'SEC_ACCESS_PAUSED') throw error;
+        return { labels: cachedLabels ?? {}, structure: cachedCalc ?? { calculation: null, revenue: null } };
+      }
+      const labels = cachedLabels ?? parseMemberLabels(json);
+      const structure = cachedCalc ?? { calculation: parseIncomeCalculation(json), revenue: parseRevenueStructure(json) };
+      const cache = new D1CacheStore(db);
+      const now = new Date().toISOString();
+      await Promise.all([
+        cachedLabels ? null : cache.setCache<StoredMemberLabels>(memberLabelsCacheKey(accession), { version: MEMBER_LABELS_VERSION, accession, labels }, now),
+        cachedCalc ? null : cache.setCache<StoredCalculation>(calculationCacheKey(accession), { version: CALCULATION_VERSION, accession, ...structure }, now),
+      ]);
+      return { labels, structure };
+    })();
+    promise.catch(() => {
+      if (inflight.get(accession) === promise) inflight.delete(accession);
+    });
+    inflight.set(accession, promise);
+    return promise;
+  };
+  reader.memberLabels = async (url, accession) => (await loadMetaLinks(url, accession)).labels;
+  reader.calculation = async (url, accession) => (await loadMetaLinks(url, accession)).structure.calculation;
+  reader.revenueStructure = async (url, accession) => (await loadMetaLinks(url, accession)).structure.revenue;
   reader.presentation = cik => verifiedPresentation(db, cik);
   return reader;
 }

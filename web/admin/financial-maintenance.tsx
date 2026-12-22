@@ -1,4 +1,5 @@
 import { Button } from "@/web/shared/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/web/shared/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/web/shared/ui/select";
 import { FinancialStatementsInspector } from "./financial-statements-inspector";
 import { useEffect, useRef, useState } from "react";
@@ -8,9 +9,9 @@ import type {
   FinancialMaintenanceCompanyList, FinancialMaintenanceTask,
 } from "@/src/foundation/financials/maintenance-contract";
 import { adminApi, AdminApiError } from "./admin-api";
-import { getSessionStorage, isAdminUnauthorized, usePolling } from "./admin-utils";
+import { fmtDateTime, getSessionStorage, isAdminUnauthorized, usePolling } from "./admin-utils";
 import { FinancialQuarterSummary } from "./financial-quarter-summary";
-import { FinancialUpdateHistory, financialDate } from "./financial-update-history";
+import { FinancialUpdateHistory } from "./financial-update-history";
 import { completeRequestId, pendingRequestId } from "./financial-maintenance-state";
 import "./financial-maintenance.css";
 
@@ -50,7 +51,6 @@ export function FinancialMaintenance({
   const [mutation, setMutation] = useState("");
   const [operation, setOperation] = useState<Operation | null>(null);
   const [rereadAccession, setRereadAccession] = useState("");
-  const dialog = useRef<HTMLDialogElement>(null);
   const mutationLock = useRef(false);
   const mounted = useRef(true);
   const unauthorized = useRef(onUnauthorized);
@@ -90,7 +90,6 @@ export function FinancialMaintenance({
   usePolling(() => {
     if (!mutationLock.current) setRefresh(value => value + 1);
   }, 10_000);
-  useEffect(() => { if (operation) dialog.current?.showModal(); else dialog.current?.close(); }, [operation]);
 
   function requestRefresh() { setError(""); setRefresh(value => value + 1); setEnvRefresh(value => value + 1); }
 
@@ -156,7 +155,7 @@ export function FinancialMaintenance({
         {error && <div className="ra-error ra-error-banner" role="alert">{error}<button onClick={requestRefresh}>重新加载</button></div>}
         {loading && !detail ? <div className="ra-empty" role="status"><LoaderCircle className="ra-spin" />加载中</div> : detail ? <>
           <header className="fm-company-header">
-            <div><h2>{detail.company.name || ticker}{detail.company.name && detail.company.name !== ticker && <span>{ticker}</span>}</h2><p>{detail.company.lastUpdatedAt ? `最近更新 ${financialDate(detail.company.lastUpdatedAt)}` : "无数据"}</p></div>
+            <div><h2>{detail.company.name || ticker}{detail.company.name && detail.company.name !== ticker && <span>{ticker}</span>}</h2><p>{detail.company.lastUpdatedAt ? `最近更新 ${fmtDateTime(detail.company.lastUpdatedAt, { format: "ymdhm", fallback: "时间未知" })}` : "无数据"}</p></div>
             <div className="fm-actions">
               <button className="ra-primary" disabled={!!mutation || !!activeTask || !environment} onClick={() => setOperation({ ticker, action: "extract" })}>{activeTask ? <LoaderCircle className="ra-spin" size={18} strokeWidth={1.5} /> : <RefreshCw size={18} strokeWidth={1.5} />}{activeTask ? "更新中" : "更新数据"}</button>
               <button className="fm-button" onClick={() => setHistoryOpen(true)}><History size={18} strokeWidth={1.5} />{activeTask ? "查看进度" : "更新记录"}</button>
@@ -171,6 +170,21 @@ export function FinancialMaintenance({
       </div>
     </div>
     {!detail && !loading && <Button variant="outline" disabled={!!mutation} onClick={() => setOperation({ ticker, action: "extract" })}>采集所选公司财报</Button>}
-    <dialog ref={dialog} className="ra-dialog" onCancel={event => { if (mutation) event.preventDefault(); else setOperation(null); }} onClose={() => { if (!mutation) setOperation(null); }} aria-labelledby="fm-confirm-title"><h2 id="fm-confirm-title">{operation && actionLabels[operation.action]} · {operation?.ticker}？</h2>{operation?.accessionNumber && <p className="fm-confirm-filing">{operationFiling ? filingLabel(operationFiling) : operation.accessionNumber}</p>}{error && <p className="ra-error" role="alert">{error}</p>}<div className="ra-dialog-actions"><button disabled={!!mutation} onClick={() => setOperation(null)}>取消</button><button className="ra-primary" disabled={!!mutation} onClick={() => void performOperation()}>{mutation && <LoaderCircle className="ra-spin" size={18} strokeWidth={1.5} />}{mutation ? "提交中" : "确认"}</button></div></dialog>
+    <Dialog open={Boolean(operation)} onOpenChange={open => { if (!open && !mutation) setOperation(null); }}>
+      <DialogContent className="sm:max-w-md" showCloseButton={!mutation} aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>{operation ? `${actionLabels[operation.action]} · ${operation.ticker}？` : ""}</DialogTitle>
+        </DialogHeader>
+        {operation?.accessionNumber && <p className="fm-confirm-filing text-sm text-muted-foreground">{operationFiling ? filingLabel(operationFiling) : operation.accessionNumber}</p>}
+        {error && <p className="ra-error" role="alert">{error}</p>}
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={!!mutation} onClick={() => setOperation(null)}>取消</Button>
+          <Button type="button" disabled={!!mutation} onClick={() => void performOperation()}>
+            {mutation && <LoaderCircle className="ra-spin" size={16} strokeWidth={1.5} />}
+            {mutation ? "提交中" : "确认"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>;
 }

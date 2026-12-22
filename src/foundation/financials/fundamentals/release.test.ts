@@ -67,7 +67,7 @@ test("a release fills current gaps without advancing the official snapshot or re
   assert.equal(later.series[0].points.at(-1)?.valueDecimal, "91000000");
   assert.equal(later.series[0].points.at(-1)?.sourceAccession, official);
   assert.equal(later.series[1].points.at(-1)?.sourceAccession, accession);
-  assert.notEqual(early.dataVersion, later.dataVersion);
+  assert.notDeepEqual(early.series, later.series);
 });
 
 test("reject a release for the wrong filing, currency or conflicting verified income", async t => {

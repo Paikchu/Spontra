@@ -58,7 +58,6 @@ import {
   registerMarketEvidence,
   valuationPublicDependencies,
   valuationPublicResearchGate,
-  type FrozenResearchSource,
   type ValuationState,
 } from "./state.ts";
 import { ValuationStore } from "./store.ts";
@@ -467,7 +466,6 @@ async function assemblePublication(
           researchDependencies,
           researchContext: state.publicContextState?.composer.researchContext ?? {
             asOf: state.publicResearch.asOf,
-            mappingVersions: state.publicResearch.mappingVersions,
             reports: state.publicResearch.reports.map(({ report }) => ({
               reportId: report.reportId,
               version: report.version,
@@ -505,16 +503,14 @@ export async function researchValuation({
   generatedAt?: string;
   step: WorkflowStepLike;
   env: AnalysisEnv;
-  fetcher?: typeof fetch;
   runId?: string;
-  mode: { kind: "live"; generation: number } | { kind: "snapshot"; sources: FrozenResearchSource[] };
+  mode: { kind: "live"; generation: number };
 }) {
-  const generation = mode.kind === "live" ? mode.generation : null;
+  const generation = mode.generation;
   const publicResearch = await step.do("valuation-public-context", () => freezeCompanyResearch(env, input.ticker, now));
 
   const state: ValuationState = {
     publicResearch,
-    ...(mode.kind === "snapshot" ? { frozenSources: mode.sources } : {}),
     input,
     researchAsOf: now,
     now: generatedAt,
@@ -526,14 +522,11 @@ export async function researchValuation({
     peerMultiples: market.peerMultiples,
     multipleHistory: market.multipleHistory,
     evidence: new Map(),
-    hits: [],
     used: { finds: 0, reads: 0, searches: 0, webReads: 0, transcripts: 0 },
     dimensions: new Map(),
-    researchDone: false,
     calc: null,
     modelGaps: [],
     insufficient: null,
-    assumptionsDone: false,
     redTeam: null,
     redTeamResolution: null,
     revisedAfterReview: false,
@@ -596,7 +589,6 @@ export async function researchValuation({
     registeredEvidence: [...state.evidence.values()],
     turns,
     request: state.calc?.request ?? null,
-    nearTermForecast: state.nearTermForecast ?? null,
     publicResearch: state.publicResearch,
     researchUses: state.publicContextState?.researchUses ?? [],
     promptSha256: await sha256(JSON.stringify({ method: VALUATION_VERSION, mode: mode.kind })),
@@ -691,7 +683,7 @@ export async function executeValuationWorkflow(
       return { quote, riskFree, beta, equityRiskPremium, peerMultiples, multipleHistory, macroPack };
     });
 
-    const researched = await researchValuation({ input, market, now, step, env, mode: { kind: "live", generation }, fetcher, runId });
+    const researched = await researchValuation({ input, market, now, step, env, mode: { kind: "live", generation }, runId });
     if (!researched) {
       await step.do("valuation-abort-research", () => noteTerminalAttempt("superseded", "research", "superseded"));
       return { status: "superseded" as const };

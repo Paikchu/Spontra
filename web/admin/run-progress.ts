@@ -2,8 +2,8 @@ import type { FeatureRunProgress } from '../../src/api/admin/types/business-map-
 import { fmtDurationSeconds } from './admin-utils';
 
 /**
- * Where a run in flight stands, read from the step names its Workflow records (workers/analysis: workflow-core.ts for
- * the report job, ai-runs/tracking.ts for the model Workflows). Each kind's phases are in order; a step belongs to the
+ * Where a run in flight stands, read from the step names its durable run records (workflow-core.ts for
+ * the report job, ai/runs/tracking.ts for the model runs). Each kind's phases are in order; a step belongs to the
  * first rule it matches. Parallel valuation dimensions shows the furthest phase reached.
  */
 type Plan = { phases: string[]; rules: Array<[RegExp, number]>; step: Array<[RegExp, (m: RegExpExecArray) => string]> };
@@ -14,7 +14,7 @@ const nth = (value: string) => Number(value) + 1;
 const TURN = /-t(\d+)(?:-c?\d+)?(?:-(\w+))?$/;
 const turnLabel = (m: RegExpExecArray) => `第 ${m[1]} 轮${turn(m[2] ?? 'act')}`;
 
-export const PLANS: Record<FeatureRunProgress['kind'], Plan> = {
+const PLANS: Record<FeatureRunProgress['kind'], Plan> = {
   report: {
     phases: ['准备材料', '扫描披露', '规划', '分节分析', '综合成文', '编辑审校', '发布'],
     rules: [[/^(prepare|amendment-note|restore-analysis|context|brief)\b/, 0], [/^discovery(:|-finish|$)/, 1], [/^manager$/, 2],

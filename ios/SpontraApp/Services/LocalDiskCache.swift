@@ -45,28 +45,47 @@ final class LocalDiskCache: @unchecked Sendable {
 
     func load<T: Decodable>(_ type: T.Type, forKey key: String) -> (value: T, meta: DiskCacheMeta)? {
         queue.sync {
-            let (dataURL, metaURL) = fileURLs(forKey: key)
-            guard let data = try? Data(contentsOf: dataURL),
-                  let decoded = try? decoder.decode(T.self, from: data) else {
-                return nil
+            loadUnlocked(type, forKey: key)
+        }
+    }
+
+    func loadAsync<T: Decodable & Sendable>(_ type: T.Type, forKey key: String) async -> (value: T, meta: DiskCacheMeta)? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: self.loadUnlocked(type, forKey: key))
             }
-            let meta: DiskCacheMeta
-            if let metaData = try? Data(contentsOf: metaURL),
-               let parsedMeta = try? decoder.decode(DiskCacheMeta.self, from: metaData) {
-                meta = parsedMeta
-            } else {
-                meta = DiskCacheMeta(savedAt: .distantPast, etag: nil, revision: nil, config: nil, owner: nil)
-            }
-            return (decoded, meta)
         }
     }
 
     func meta(forKey key: String) -> DiskCacheMeta? {
         queue.sync {
-            let (_, metaURL) = fileURLs(forKey: key)
-            guard let metaData = try? Data(contentsOf: metaURL) else { return nil }
-            return try? decoder.decode(DiskCacheMeta.self, from: metaData)
+            metaUnlocked(forKey: key)
         }
+    }
+
+    func metaAsync(forKey key: String) async -> DiskCacheMeta? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: self.metaUnlocked(forKey: key))
+            }
+        }
+    }
+
+    private func loadUnlocked<T: Decodable>(_ type: T.Type, forKey key: String) -> (value: T, meta: DiskCacheMeta)? {
+        let (dataURL, metaURL) = fileURLs(forKey: key)
+        guard let data = try? Data(contentsOf: dataURL),
+              let decoded = try? decoder.decode(T.self, from: data) else {
+            return nil
+        }
+        let meta = (try? Data(contentsOf: metaURL)).flatMap { try? decoder.decode(DiskCacheMeta.self, from: $0) }
+            ?? DiskCacheMeta(savedAt: .distantPast, etag: nil, revision: nil, config: nil, owner: nil)
+        return (decoded, meta)
+    }
+
+    private func metaUnlocked(forKey key: String) -> DiskCacheMeta? {
+        let (_, metaURL) = fileURLs(forKey: key)
+        guard let metaData = try? Data(contentsOf: metaURL) else { return nil }
+        return try? decoder.decode(DiskCacheMeta.self, from: metaData)
     }
 
     func saveRaw(
@@ -102,7 +121,7 @@ final class LocalDiskCache: @unchecked Sendable {
         config: String? = nil,
         owner: String? = nil
     ) {
-        guard let data = try? encoder.encode(value) else { return }
+        guard let data = try? JSONEncoder().encode(value) else { return }
         saveRaw(data, forKey: key, etag: etag, revision: revision, config: config, owner: owner)
     }
 

@@ -13,13 +13,12 @@ import { D1SecRepository, SEC_ANALYSIS_JOB_LEASE_MS } from "../../agents/company
 
 import { cleanSecAccession } from "../../agents/company/earnings/sec/sec.ts";
 import { jobAnalysisVersionFor } from "../../lib/workflow-core.ts";
-import { authenticateAdmin, createAdminSession, matchesAdminKey } from "./auth.ts";
+import { authenticateAdmin } from "./auth.ts";
 import { json } from "./http.ts";
 import { enqueueManualFiling, resolveManualFiling } from "../../pipeline/manual-filing.ts";
 import { scheduledAnalysisPauses } from "../../pipeline/scheduled-analysis.ts";
-import { isPilotMaterial } from "../../foundation/filing-material/store.ts";
 
-type AdminEnv = SecCronEnv & { REPORT_ADMIN_RATE_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> } };
+type AdminEnv = SecCronEnv;
 const reportForms = "'10-K','10-K/A','10-Q','10-Q/A','20-F','20-F/A','40-F','40-F/A','8-K','8-K/A','6-K','6-K/A'";
 const REPORTS_CTE = `WITH filings AS (
   SELECT ticker, accession_number, form, report_date, filing_date, 1 AS indexed FROM sec_filings
@@ -44,11 +43,10 @@ const REPORTS_CTE = `WITH filings AS (
     f.filing_date AS filingDate, f.sort_date AS sortDate, coalesce(json_extract(topic.payload,'$.version'),json_extract(link.payload,'$.version')) AS reportVersion, f.indexed,
     COALESCE(json_extract(c.payload, '$.company.name'),json_extract(d.payload,'$.name'), f.ticker) AS companyName,
     s.generated_at AS generatedAt, COALESCE(j.updated_at, s.generated_at, f.filing_date) AS updatedAt,
-    j.current_stage AS stage, j.error_code AS errorCode, j.workflow_instance_id AS workflowInstanceId, v.fetched_at AS reviewedAt,
+    j.current_stage AS stage, j.error_code AS errorCode, j.workflow_instance_id AS workflowInstanceId,
     CASE WHEN j.status IN ('queued','running') AND j.updated_at >= ? THEN 'processing'
-      WHEN link.cache_key IS NOT NULL AND s.payload IS NOT NULL THEN CASE WHEN v.cache_key IS NOT NULL THEN 'reviewed' ELSE 'unreviewed' END
+      WHEN link.cache_key IS NOT NULL AND s.payload IS NOT NULL THEN 'unreviewed'
       WHEN j.status = 'failed' OR (j.status IN ('queued','running') AND j.updated_at < ?) THEN 'failed'
-      WHEN v.cache_key IS NOT NULL THEN 'reviewed'
       WHEN s.payload IS NOT NULL THEN 'unreviewed' ELSE 'pending' END AS status
   FROM entries f
   LEFT JOIN sec_analysis_jobs j ON j.job_id = f.job_id
@@ -58,14 +56,13 @@ const REPORTS_CTE = `WITH filings AS (
   LEFT JOIN sec_filing_summaries s ON s.ticker = f.ticker AND s.accession_number = coalesce(json_extract(link.payload,'$.canonicalAccession'), f.accession_number)
   LEFT JOIN sec_cache c ON c.cache_key = 'sec:filings:' || f.ticker
   LEFT JOIN sec_cache d ON d.cache_key = 'sec:discovery:v1:' || f.ticker
-  LEFT JOIN sec_cache v ON v.cache_key = 'admin:review:' || f.ticker || ':' || s.accession_number || ':' || json_extract(s.payload, '$.generatedAt')
 )`;
 
 export async function listAdminReports(env: AdminEnv, url: URL, now = Date.now()): Promise<ReportAdminPage> {
   const search = (url.searchParams.get("search") ?? "").trim().slice(0, 100);
   const status = url.searchParams.get("status") ?? "";
   const ticker = url.searchParams.get("ticker");
-  if (status && !["unreviewed", "reviewed", "processing", "failed", "pending"].includes(status)) throw new Error("INVALID_QUERY");
+  if (status && !["unreviewed", "processing", "failed", "pending"].includes(status)) throw new Error("INVALID_QUERY");
   let cursor: { date: string; ticker: string; accession: string } | null = null;
   const raw = url.searchParams.get("cursor");
   if (raw) {
@@ -157,13 +154,6 @@ function safeError(code: string | null): string | null { return code && /^[A-Za-
 
 export async function handleReportAdminRequest(request: Request, env: AdminEnv, now = Date.now()): Promise<Response> {
   const url = new URL(request.url);
-  if (url.pathname === "/admin/session") {
-    if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
-    if (!env.REPORT_ADMIN_PASSWORD) return json({ error: "管理员登录尚未配置。" }, 503);
-    if (env.REPORT_ADMIN_RATE_LIMIT && !(await env.REPORT_ADMIN_RATE_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "admin-login" })).success) return json({ error: "尝试过于频繁，请稍后重试。" }, 429);
-    if (!await matchesAdminKey(request.headers.get("x-report-admin-password") ?? "", env.REPORT_ADMIN_PASSWORD)) return json({ error: "管理密码不正确。" }, 401);
-    return json({ token: await createAdminSession(env.REPORT_ADMIN_PASSWORD, now) });
-  }
   if (!await authenticateAdmin(request, env.REPORT_ADMIN_PASSWORD, now)) return json({ error: "请登录财报管理后台。" }, 401);
   if (!env.DB) return json({ error: "财报数据服务暂时不可用。" }, 503);
   if (url.pathname === "/admin/reports" && request.method === "GET") {
@@ -178,16 +168,29 @@ export async function handleReportAdminRequest(request: Request, env: AdminEnv, 
          j.attempt, j.requested_by AS requestedBy, j.updated_at AS updatedAt, j.completed_at AS completedAt,
          j.error_code AS errorCode, j.error_detail AS errorDetail,
          s.detail AS summaryDetail,
-         (SELECT MAX(u.model) FROM ai_usage u WHERE u.run_id = j.workflow_instance_id) AS model,
-         (SELECT COUNT(*) FROM ai_usage u WHERE u.run_id = j.workflow_instance_id) AS calls,
-         (SELECT COUNT(*) FROM ai_usage u WHERE u.run_id = j.workflow_instance_id AND u.stage LIKE 'filing-t%') AS piCalls
+         u.model AS model,
+         COALESCE(u.calls, 0) AS calls,
+         COALESCE(u.piCalls, 0) AS piCalls
        FROM sec_analysis_jobs j
        LEFT JOIN filing_run_summary s ON s.run_id = j.workflow_instance_id
+       LEFT JOIN (
+         SELECT run_id,
+           MAX(model) AS model,
+           COUNT(*) AS calls,
+           SUM(CASE WHEN stage LIKE 'filing-t%' THEN 1 ELSE 0 END) AS piCalls
+         FROM ai_usage
+         WHERE run_id IN (
+           SELECT workflow_instance_id
+           FROM sec_analysis_jobs
+           WHERE ticker = ? AND accession_number = ? AND workflow_instance_id IS NOT NULL
+         )
+         GROUP BY run_id
+       ) u ON u.run_id = j.workflow_instance_id
        WHERE j.ticker = ? AND j.accession_number = ? AND j.workflow_instance_id IS NOT NULL
        ORDER BY j.updated_at DESC
        LIMIT 30`,
     )
-      .bind(ticker, accession)
+      .bind(ticker, accession, ticker, accession)
       .all<{
         runId: string;
         jobId: string;
@@ -330,7 +333,6 @@ export async function handleReportAdminRequest(request: Request, env: AdminEnv, 
       if (!filingSessions(env)) return json({ error: "财报分析服务暂未配置。" }, 503);
       const filing = await resolveManualFiling(env.DB,ticker,accession);
       if (!filing) return json({ error: "未找到该公司的这份 SEC 文件。" }, 404);
-      if (await isPilotMaterial(env as unknown as AnalysisEnv,ticker,accession)) return json({ error: "这份文件仅供隔离验收，不可发布分析。" }, 409);
       const result = await enqueueManualFiling(env as unknown as AnalysisEnv,
         { v:1, kind:"manual-filing", ticker, accession, form:filing.form, requestId },now);
       if (result.status === "unavailable") return json({ error: "任务未能提交，请稍后重试。" },503);

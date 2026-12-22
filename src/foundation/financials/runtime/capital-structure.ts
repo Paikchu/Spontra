@@ -1,10 +1,9 @@
-import { z } from "zod";
-import { isSecUrl, SEC_INLINE_TRANSFORM_NAMESPACE } from "../../sec-archive/sec-sources.ts";
+import { SEC_INLINE_TRANSFORM_NAMESPACE } from "../../sec-archive/sec-sources.ts";
 import type { FinancialStatements, StatementCell, StatementTable } from "./financial-statements.ts";
 import type { DisclosureFact, FilingDisclosures } from "./disclosure-extraction.ts";
 import type {
   AssetGroup, BalanceSheet, CapitalFiling, CapitalLine, CapitalQuarter, CapitalSchedule, CapitalSource, CashFlowSection, CashFlowStatement,
-  EquityGroup, FinancingGroup, InvestingGroup, LiabilityGroup, OperatingGroup, PublicCapitalStructure, RpoBucket, RpoDisclosure, ScheduleBucket, ScheduleKind, SupplementalGroup,
+  EquityGroup, FinancingGroup, InvestingGroup, LiabilityGroup, OperatingGroup, RpoBucket, RpoDisclosure, ScheduleBucket, ScheduleKind, SupplementalGroup,
 } from "../capital-structure-contract.ts";
 import { daysBetween as days } from "../../../lib/dates.ts";
 
@@ -621,96 +620,4 @@ export function buildCapitalQuarters(filings: CapitalFiling[], limit = 8): Capit
     const schedules = (filing.schedules ?? []).filter(s => s.asOf === periodEnd);
     return { periodEnd, rpo: filing.rpo?.asOf === periodEnd ? filing.rpo : null, schedules, balanceSheet: filing.balanceSheet, cashFlow: yearToDate && quarterCashFlow(yearToDate, prior ?? null), yearToDate };
   });
-}
-
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const amount = z.string().refine(v => v.trim() !== "" && Number.isFinite(Number(v)));
-const secUrl = z.string().refine(isSecUrl);
-const sourceSchema = z.object({ accession: z.string().regex(/^\d{10}-\d{2}-\d{6}$/), url: secUrl, filedAt: z.string().max(40), form: z.string().max(12) });
-const lineSchema = <G extends readonly [string, ...string[]]>(groups: G) => z.object({ id: z.string().min(1).max(200), label: z.string().max(400), concept: z.string().max(300), group: z.enum(groups), value: amount });
-const sectionSchema = <G extends readonly [string, ...string[]]>(groups: G) => z.object({ total: amount, lines: z.array(lineSchema(groups)).max(80).nullable() });
-const balanceSchema = z.object({
-  asOf: date, currency: z.string().regex(/^[A-Z]{3}$/),
-  assets: z.array(lineSchema(["cash", "receivables", "inventory", "productive", "leaseAssets", "intangibles", "investments", "other"] as const)).max(80),
-  liabilities: z.array(lineSchema(["debt", "leases", "customerAdvances", "payables", "deferredTax", "other"] as const)).max(80),
-  equity: z.array(lineSchema(["paidIn", "retained", "otherEquity", "noncontrolling", "redeemable"] as const)).max(40),
-  totals: z.object({ assets: amount, liabilities: amount, equity: amount, currentAssets: amount.nullable(), currentLiabilities: amount.nullable() }),
-  source: sourceSchema,
-});
-const cashFlowSchema = z.object({
-  periodStart: date, periodEnd: date, currency: z.string().regex(/^[A-Z]{3}$/), basis: z.enum(["reported", "derived"]), formula: z.string().max(300).optional(),
-  operating: sectionSchema(["netIncome", "nonCash", "workingCapital", "other"] as const),
-  investing: sectionSchema(["capex", "acquisitions", "investments", "other"] as const),
-  financing: sectionSchema(["debtIssued", "debtRepaid", "equityIssued", "buybacks", "dividends", "leasePrincipal", "other"] as const),
-  fxEffect: amount.nullable(), netChange: amount,
-  supplemental: z.array(lineSchema(["interestPaid", "taxesPaid", "unpaidCapex", "leaseAssetsObtained", "other"] as const)).max(30),
-  sources: z.array(sourceSchema).min(1).max(4),
-});
-const total = (lines: Array<{ value: string }>) => lines.reduce((s, l) => s + Number(l.value), 0);
-
-/** Re-checks every identity the extractor promised; a statement that fails is dropped, never repaired. */
-function validBalance(raw: unknown): BalanceSheet | null {
-  const parsed = balanceSchema.safeParse(raw);
-  if (!parsed.success) return null;
-  const b = parsed.data, t = b.totals;
-  const ok = near(total(b.assets), Number(t.assets)) && near(total(b.liabilities), Number(t.liabilities)) && near(total(b.equity), Number(t.equity))
-    && near(Number(t.liabilities) + Number(t.equity), Number(t.assets));
-  return ok ? b : null;
-}
-function validCashFlow(raw: unknown): CashFlowStatement | null {
-  const parsed = cashFlowSchema.safeParse(raw);
-  if (!parsed.success) return null;
-  const c = parsed.data, sections = [c.operating, c.investing, c.financing];
-  const ok = days(c.periodStart, c.periodEnd) >= 70 && days(c.periodStart, c.periodEnd) <= 380
-    && sections.every(s => !s.lines || near(total(s.lines), Number(s.total)))
-    && near(sections.reduce((s, x) => s + Number(x.total), 0) + Number(c.fxEffect ?? 0), Number(c.netChange));
-  return ok ? c : null;
-}
-
-const decimal = z.string().regex(/^-?\d+(?:\.\d+)?$/);
-const rpoSchema = z.object({
-  asOf: date, currency: z.string().regex(/^[A-Z]{3}$/), total: decimal,
-  buckets: z.array(z.object({ start: date.nullable(), months: z.number().int().min(1).max(600).nullable(), share: decimal.nullable(), amount: decimal.nullable() })).max(12),
-  source: z.object({ accession: z.string().max(40), url: z.string().url(), filedAt: z.string().max(40), form: z.string().max(20) }),
-});
-
-const scheduleSchema = z.object({
-  kind: z.enum(["debtMaturities", "leasePaymentsDue", "purchaseObligations"]), asOf: date, currency: z.string().regex(/^[A-Z]{3}$/), total: decimal.nullable(),
-  buckets: z.array(z.object({ from: z.number().int().min(0).max(600), to: z.number().int().min(1).max(600).nullable(), amount: decimal })).min(2).max(12),
-  source: z.object({ accession: z.string().max(40), url: z.string().url(), filedAt: z.string().max(40), form: z.string().max(20) }),
-});
-/** Buckets run forward without overlap and only the last is open-ended; one schedule per kind. */
-function validSchedules(raw: unknown, periodEnd: string): CapitalSchedule[] {
-  const items = z.array(z.unknown()).max(6).safeParse(raw);
-  if (!items.success) return [];
-  const kinds = new Set<string>(), schedules: CapitalSchedule[] = [];
-  for (const item of items.data) {
-    const s = scheduleSchema.safeParse(item);
-    if (!s.success || s.data.asOf !== periodEnd || kinds.has(s.data.kind)) continue;
-    const ordered = s.data.buckets.every((b, i, all) => (b.to === null ? i === all.length - 1 : b.from < b.to) && (i === 0 || b.from >= (all[i - 1].to ?? Infinity)));
-    if (!ordered) continue;
-    kinds.add(s.data.kind);
-    schedules.push(s.data);
-  }
-  return schedules;
-}
-
-export function readCapitalStructure(raw: unknown, ticker: string): PublicCapitalStructure | null {
-  const parsed = z.object({ schemaVersion: z.literal("capital-structure.v1"), ticker: z.literal(ticker), quarters: z.array(z.unknown()).max(12) }).safeParse(raw);
-  if (!parsed.success) return null;
-  const seen = new Set<string>(), quarters: CapitalQuarter[] = [];
-  for (const item of parsed.data.quarters) {
-    const q = z.object({ periodEnd: date, rpo: z.unknown().optional(), schedules: z.unknown().optional(), balanceSheet: z.unknown(), cashFlow: z.unknown(), yearToDate: z.unknown() }).safeParse(item);
-    if (!q.success || seen.has(q.data.periodEnd)) continue;
-    const rpo = rpoSchema.safeParse(q.data.rpo);
-    const quarter: CapitalQuarter = { periodEnd: q.data.periodEnd, rpo: rpo.success && rpo.data.asOf === q.data.periodEnd ? rpo.data : null, schedules: validSchedules(q.data.schedules, q.data.periodEnd), balanceSheet: validBalance(q.data.balanceSheet), cashFlow: validCashFlow(q.data.cashFlow), yearToDate: validCashFlow(q.data.yearToDate) };
-    if (quarter.balanceSheet && quarter.balanceSheet.asOf !== quarter.periodEnd) quarter.balanceSheet = null;
-    if (quarter.cashFlow && (quarter.cashFlow.periodEnd !== quarter.periodEnd || days(quarter.cashFlow.periodStart, quarter.cashFlow.periodEnd) > 110)) quarter.cashFlow = null;
-    if (quarter.yearToDate?.periodEnd !== quarter.periodEnd) quarter.yearToDate = null;
-    if (!quarter.balanceSheet && !quarter.cashFlow && !quarter.yearToDate && !quarter.rpo && !quarter.schedules!.length) continue;
-    seen.add(quarter.periodEnd);
-    quarters.push(quarter);
-  }
-  quarters.sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
-  return quarters.length ? { schemaVersion: "capital-structure.v1", ticker, quarters } : null;
 }

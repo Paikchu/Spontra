@@ -100,7 +100,7 @@ actor SpontraAPIClient {
 
     func businessDirectory(ticker: String) async throws -> BusinessDirectory {
         let key = "business_map_directory_\(ticker)"
-        let cached = diskCache.load(BusinessDirectory.self, forKey: key)
+        let cached = await diskCache.loadAsync(BusinessDirectory.self, forKey: key)
         do {
             let result: ConditionalFetchResult<BusinessDirectory> = try await requestConditional(
                 companyPath(ticker, resource: "/business-map", includeLang: false),
@@ -128,7 +128,7 @@ actor SpontraAPIClient {
 
     func businessDocument(ticker: String, publication: String, documentId: String) async throws -> BusinessGuideDocument {
         let key = "business_map_\(ticker)_\(documentId)"
-        if let cached = diskCache.load(BusinessGuideDocument.self, forKey: key) {
+        if let cached = await diskCache.loadAsync(BusinessGuideDocument.self, forKey: key) {
             return cached.value
         }
         let (document, data): (BusinessGuideDocument, Data) = try await request(
@@ -140,7 +140,7 @@ actor SpontraAPIClient {
 
     func fetchBusinessMap(ticker: String) async throws -> CompanyBusinessMap? {
         let cacheKey = "company_\(ticker)_publication"
-        let cached = diskCache.load(BusinessMapPublication.self, forKey: cacheKey)
+        let cached = await diskCache.loadAsync(BusinessMapPublication.self, forKey: cacheKey)
         if let cached, Date().timeIntervalSince(cached.meta.savedAt) < 300 {
             return cached.value.businessMap
         }

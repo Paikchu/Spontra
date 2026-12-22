@@ -1,5 +1,5 @@
 import { accessConfig, verifyAccess } from "../../foundation/auth/cloudflare-access.ts";
-import { createAdminSession } from "./auth.ts";
+import { markInternalAdminRequest } from "./auth.ts";
 import { json } from "./http.ts";
 import { FEATURES } from "../../foundation/policy/features-contract.ts";
 import type { AnalysisEnv } from "../../operations.ts";
@@ -99,7 +99,7 @@ async function dispatchAdminApi(
   if (path[0] === "ai") {
     const route = path.slice(1).join("/");
     const read = request.method === "GET" && (route === "models" || /^companies\/[A-Z][A-Z0-9.-]{0,11}\/valuation(?:\/versions\/[0-9T:.Z-]{10,40})?$/.test(route) || /^companies\/[A-Z][A-Z0-9.-]{0,11}\/translations$/.test(route));
-    const write = request.method === "POST" && (/^companies\/[A-Z][A-Z0-9.-]{0,11}\/valuation\/runs$/.test(route) || /^companies\/[A-Z][A-Z0-9.-]{0,11}\/translations(?:\/(?:preference|runs))?$/.test(route) || /^models\/[a-z-]{2,40}$/.test(route) || route === "providers" || route === "providers/activate" || route === "providers/verify" || route === "providers/delete" || route === "providers/refresh");
+    const write = request.method === "POST" && (/^companies\/[A-Z][A-Z0-9.-]{0,11}\/valuation\/runs$/.test(route) || /^companies\/[A-Z][A-Z0-9.-]{0,11}\/translations\/(?:preference|runs)$/.test(route) || /^models\/[a-z-]{2,40}$/.test(route) || route === "providers" || route === "providers/activate" || route === "providers/verify" || route === "providers/delete" || route === "providers/refresh");
     if (!read && !write) return json({ error: "Not found" }, 404);
   }
   if (path[0] === "reports") {
@@ -126,7 +126,6 @@ async function dispatchAdminApi(
   try {
     const headers = new Headers({
       accept: "application/json",
-      authorization: `Bearer ${await createAdminSession(env.REPORT_ADMIN_PASSWORD)}`,
     });
     const ip = request.headers.get("cf-connecting-ip");
     if (ip) headers.set("cf-connecting-ip", ip);
@@ -142,11 +141,11 @@ async function dispatchAdminApi(
     }
     const target = new URL(`/admin/${path.map(encodeURIComponent).join("/")}`, "https://spontra-analysis.internal");
     target.search = new URL(request.url).search;
-    const result = await dispatchBackend(new Request(target, { method: request.method, headers, body }), env);
+    const internalRequest = markInternalAdminRequest(new Request(target, { method: request.method, headers, body }));
+    const result = await dispatchBackend(internalRequest, env);
     if (![200, 202, 400, 401, 403, 404, 405, 409, 413, 429, 503].includes(result.status)) return json({ error: "财报服务不可用" }, 503);
     const responseHeaders: Record<string, string> = {
       "content-type": result.headers.get("content-type") === "text/plain; charset=utf-8" ? "text/plain; charset=utf-8" : "application/json",
-      "cache-control": result.headers.get("cache-control") ?? "private, no-store",
       "x-content-type-options": "nosniff",
     };
     const responseBookmark = result.headers.get("x-d1-bookmark");

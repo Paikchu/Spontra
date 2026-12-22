@@ -1,10 +1,9 @@
 import { z } from "zod";
 import { openComposer, registerSource } from "../../../foundation/publishing/artifact/document.ts";
 import { sha256 } from "../../../lib/sha256.ts";
-import type { FrozenCompanyResearch, ResearchDependency } from "../../market/shared/contract.ts";
+import type { FrozenCompanyResearch } from "../../market/shared/contract.ts";
 import type { ResearchContextState, ResearchUse } from "../../market/shared/research-context.ts";
 import type { MacroValuationPack } from "../../market/macro/index.ts";
-import type { SearchHit } from "../../../ai/web-search/types.ts";
 import type { FindingPassage } from "../../../lib/findings-contract.ts";
 import {
   DISCOUNT_RATE_COMPONENTS,
@@ -34,19 +33,17 @@ import {
 } from "./contract.ts";
 import type { ValuationInput } from "./input.ts";
 import type { BetaEstimate, EquityRiskPremiumEstimate, RiskFreeRate } from "./market.ts";
-import type {
-  CalcContext,
-  CalcRequest,
+import {
+  MAX_FORECAST_YEARS,
+  MIN_FORECAST_YEARS,
+  WEIGHT_SUM_TOLERANCE,
+  type CalcContext,
+  type CalcRequest,
 } from "./runtime/calculator.ts";
-import type { MaterialRef } from "../../../foundation/filing-material/contract.ts";
-
-export const MIN_FORECAST_YEARS = 5;
-export const MAX_FORECAST_YEARS = 10;
-export const WEIGHT_SUM_TOLERANCE = 1e-6;
+export { MIN_FORECAST_YEARS, MAX_FORECAST_YEARS, WEIGHT_SUM_TOLERANCE };
 
 export const RESEARCH_BUDGET = { finds: 8, reads: 14, searches: 4, webReads: 5, transcripts: 3 } as const;
 const READ_CHARS = 5_000;
-const EXCERPT_CHARS = 500;
 export const VALUATION_EVIDENCE_VERSION = "valuation.evidence.v2";
 
 export type RedTeam = {
@@ -54,18 +51,6 @@ export type RedTeam = {
   decisiveCounterEvidence: boolean;
   counterEvidenceIds: string[];
 };
-
-export type FrozenResearchSource = {
-  sourceId: string;
-  title: string;
-  text: string;
-  url: string;
-  publishedAt: string;
-  form: string;
-  kind: "sec" | "web";
-};
-
-export type ValuationPublicEvidence = Record<string, ResearchDependency>;
 
 export const goingConcernSchema = z.object({
   status: z.enum(["unresolved", "resolved", "unknown"]),
@@ -78,24 +63,6 @@ export type ValuationState = {
   verificationGaps?: string[];
   publicResearch?: FrozenCompanyResearch;
   publicContextState?: ResearchContextState;
-  publicEvidence?: ValuationPublicEvidence;
-  materialRefs?: Record<string, MaterialRef>;
-  frozenSources?: FrozenResearchSource[];
-  nearTermForecast?:
-    | { status: "unavailable"; reason: string }
-    | {
-        status: "available";
-        forecasts: Array<{
-          metric: string;
-          periodStart: string;
-          periodEnd: string;
-          value: number;
-          unit: string;
-          basis: string;
-          rationale: string;
-          evidenceIds: string[];
-        }>;
-      };
   input: ValuationInput;
   researchAsOf: string;
   now: string;
@@ -109,15 +76,12 @@ export type ValuationState = {
   peerMultiples: PeerMultiples | null;
   multipleHistory: FactorDistribution | null;
   evidence: Map<string, ValuationEvidence>;
-  hits: SearchHit[];
   used: { finds: number; reads: number; searches: number; webReads: number; transcripts: number };
   dimensions: Map<ValuationDimensionKey, ValuationDimension>;
   goingConcern?: GoingConcernAssessment;
-  researchDone: boolean;
   calc: { request: CalcRequest; result: ValuationModelResult } | null;
   modelGaps: ValuationGap[];
   insufficient: string | null;
-  assumptionsDone: boolean;
   redTeam: RedTeam | null;
   redTeamResolution?: { revised: boolean; resolutionSummary: string } | null;
   revisedAfterReview?: boolean;
@@ -136,8 +100,6 @@ const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
 
 export const factLine = (f: ValuationInput["facts"][number]) =>
   `${f.id} | ${f.label} | ${f.value} ${f.unit}${f.unit === "ratio" ? "" : ` (${money(f.value)})`} | ${f.periodType}${f.periodEnd ? ` to ${f.periodEnd}` : ""} | ${f.basis}${f.formula ? ` (${f.formula})` : ""}`;
-
-export const excerptOf = (e: ValuationEvidence) => e.excerpt.replace(/\s+/g, " ").slice(0, EXCERPT_CHARS);
 
 /** Registers a passage once and returns its id: source identity plus content hash. */
 export async function registerEvidence(
@@ -710,7 +672,7 @@ export async function evaluateValuationArgs(
   rawArgs: unknown,
 ): Promise<{ ok: true; request: CalcRequest; result: ValuationModelResult; gaps: ValuationGap[] } | { ok: false; errors: string[] }> {
   const [
-    { calculateValuation, discountRateBaseline, horizonOf, MIN_FORECAST_YEARS: CALC_MIN_YEARS, outsideHistory, percentileRank, ValuationCalcError },
+    { calculateValuation, discountRateBaseline, horizonOf, MIN_FORECAST_YEARS: CALC_MIN_YEARS, outsideHistory, ValuationCalcError },
     { computeValuationBridge },
     { anchorOf },
   ] = await Promise.all([
@@ -939,7 +901,6 @@ export async function evaluateValuationArgs(
       ] as const) {
         const distribution = state.input.distributions.find((x) => x.factor === factor);
         if (!distribution) continue;
-        void percentileRank(distribution, val);
         if (outsideHistory(distribution, val)) {
           gaps.push({
             code: "assumption_out_of_history_range",
@@ -1004,24 +965,6 @@ export function valuationPublicResearchGate(state: ValuationState): string | nul
     );
     if (!validForReport.length) {
       return `Record at least one adopted, rejected or not_applicable decision with a concrete company-specific reason for frozen public report ${item.report.reportId} (${item.report.version}).`;
-    }
-  }
-  const payload = JSON.stringify({
-    dimensions: [...state.dimensions.values()],
-    calculation: state.calc,
-    composition: state.composed,
-  });
-  for (const [id, dependency] of Object.entries(state.publicEvidence ?? {})) {
-    if (
-      payload.includes(id) &&
-      !uses.some(
-        (use) =>
-          use.reportId === dependency.reportId &&
-          use.version === dependency.version &&
-          use.claimId === dependency.claimId,
-      )
-    ) {
-      return `Record applicability before citing public valuation evidence ${id}.`;
     }
   }
   return null;

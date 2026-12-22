@@ -117,8 +117,9 @@ export async function listActiveTopicSummaries(
   db: D1Database,
   ticker: string,
   nowMs = Date.now(),
+  preloaded?: Awaited<ReturnType<typeof readReportTopics>>,
 ): Promise<ActiveTopicSummary[]> {
-  const map = await readReportTopics(db, ticker).catch(() => new Map());
+  const map = preloaded ?? await readReportTopics(db, ticker).catch(() => new Map());
   const byId = new Map<string, ActiveTopicSummary>();
   for (const meta of map.values()) {
     if (byId.has(meta.topicId)) continue;
@@ -267,6 +268,7 @@ export async function routeIncomingSource(
   }
 
   const db = env.DB;
+  let preloadedTopics: Awaited<ReturnType<typeof readReportTopics>> | undefined;
 
   // Fast path 3: source already linked to an existing topic via alias or topic ledger.
   if (!options.forceModel && db) {
@@ -300,6 +302,7 @@ export async function routeIncomingSource(
     }
 
     const topicsByKey = await readReportTopics(db, ticker).catch(() => new Map());
+    preloadedTopics = topicsByKey;
     const direct = topicsByKey.get(input.sourceId);
     if (direct) {
       return direct.topicKind === "earnings"
@@ -334,7 +337,7 @@ export async function routeIncomingSource(
     }
   }
 
-  const activeTopics = db ? await listActiveTopicSummaries(db, ticker) : [];
+  const activeTopics = db ? await listActiveTopicSummaries(db, ticker, undefined, preloadedTopics) : [];
   const fetcher = options.fetcher ?? fetch;
   const rawAnswer = await callWorkerSecModel(
     env,

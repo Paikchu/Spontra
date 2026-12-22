@@ -1,7 +1,6 @@
 import { filingFullText } from "../../foundation/filing-material/fulltext.ts";
 import { withSourceReadings } from "../../foundation/filing-material/original.ts";
 import { z } from "zod";
-import { getAgentByName } from "agents";
 import { edgarListings } from "../../foundation/sec-archive";
 import { issuerDirectory, listedIssuer } from "../../lib/catalog/issuer-directory.ts";
 import { TICKER_PATTERN } from "../../foundation/financials/runtime/policy.ts";
@@ -16,21 +15,20 @@ import { readSourceBytes } from "../../foundation/filing-material/archive.ts";
 import { materialDigest } from "../../foundation/filing-material/store.ts";
 import { tableCatalogEntry, verifyTableCsv } from "../../foundation/filing-material/runtime.ts";
 import { startFilingRuns } from "../../agents/company/earnings/start.ts";
-import { readFilingCheckpoint, type FilingWork } from "../../agents/company/earnings/filing-spec.ts";
+import { type FilingWork } from "../../agents/company/earnings/filing-spec.ts";
 import { filingSessions } from "../../ai/durable-runs/binding.ts";
 import { readPublishedDocument, readWorkState } from "../../foundation/publishing/artifact/store.ts";
-import { readEnrichedFilingArtifact as readPublishedArtifact } from "../../agents/company/earnings/index.ts";
+import { readPublishedArtifact } from "../../foundation/publishing/artifact/store.ts";
 import { recheckFiling } from "../../agents/company/earnings/recheck.ts";
 import { handlePublicGatewayRequest } from "../../interface/index.ts";
-import { TASK_IMPLEMENTATIONS } from "../../pipeline/tasks.ts";
 import { hasConfiguredLlmProvider, resolveModelTarget } from "../../ai/providers/index.ts";
 import { effectiveProviderFor, modelFor } from "../../ai/config.ts";
 import type { AiUsageRow } from "../../ai/runs/usage.ts";
 import { json } from "./http.ts";
 
 function visualJudgeConfigured(env: Env): boolean {
-  const target = resolveModelTarget(env, modelFor(env, "artifact-visual"), {
-    providerId: effectiveProviderFor(env, "artifact-visual"),
+  const target = resolveModelTarget(env, modelFor(env, "filing"), {
+    providerId: effectiveProviderFor(env, "filing"),
   });
   return Boolean(target.apiKey && target.modelId);
 }
@@ -39,10 +37,9 @@ type Env = AnalysisEnv & { TASK_RUNS?: Cloudflare.Env["TASK_RUNS"]; ACCEPTANCE_S
 type Entry = { role: "subject" | "comparison"; filing: SecFiling; sessionId: string; material: MaterialRef | null };
 type Run = { id: string; discoveredAt: string; entries: Entry[] };
 type Summary = { run_id: string; status: string; settled_by: string | null; tools: string; degraded: string; detail: string; blocks: number };
-type Turn = { turn: number; action: string; input: string; failed: number; at: string };
 type ModelCall = Pick<AiUsageRow, "at" | "runId" | "stage" | "provider" | "model" | "reasoning" | "inputTokens" | "cachedTokens" | "outputTokens" | "reasoningTokens" | "durationMs" | "outcome">;
 const semanticAuditPointerSchema = z.object({ digest: z.string().regex(/^[a-f0-9]{64}$/), key: z.string().min(1), verdict: z.literal("pass"), complete: z.literal(true) });
-const requestSchema = z.object({ runId: z.string().min(1), accession: z.string().optional(), maxDocuments: z.number().int().positive().optional(), checkpoint: z.string().min(1).optional() });
+const requestSchema = z.object({ runId: z.string().min(1), accession: z.string().optional(), maxDocuments: z.number().int().positive().optional() });
 const discoverSchema = z.object({ tickers: z.array(z.string().regex(TICKER_PATTERN)).nonempty(), forms: z.array(z.enum(["10-K", "10-Q", "20-F", "40-F", "8-K", "6-K"])).nonempty().default(["10-Q"]) });
 const submissionsSchema = z.object({ name: z.string(), filings: z.object({ recent: z.object({
   accessionNumber: z.array(z.string()), form: z.array(z.string()), filingDate: z.array(z.string()),
@@ -50,7 +47,6 @@ const submissionsSchema = z.object({ name: z.string(), filings: z.object({ recen
   items: z.array(z.string()).optional(), primaryDocDescription: z.array(z.string()).optional(),
 }) }) });
 const runKey = (id: string) => `acceptance:material:run:${id}`;
-const forbidden = new Set(["research_pack", "read_section", "read_sections", "read_filing_section", "find_sections", "find_filing_sections", "read_report"]);
 const sameMaterial = (a: MaterialRef, b: MaterialRef) => a.ticker === b.ticker && a.accession === b.accession && a.version === b.version;
 
 async function loadRun(env: Env, id: string): Promise<Run> {
@@ -124,23 +120,21 @@ function chosen(run: Run, accession?: string): Entry[] {
 async function runStatus(env: Env, run: Run) {
   return Promise.all(run.entries.filter(entry => entry.role === "subject").map(async entry => {
     const accession = entry.filing.accessionNumber, artifactId = `filing-report:${entry.filing.ticker}:${accession}`;
-    const [material, summary, turns, analysis, artifact, document] = await Promise.all([
+    const [material, summary, analysis, artifact, document] = await Promise.all([
       getFilingMaterial(env, entry.filing.ticker, accession),
       env.DB!.prepare("SELECT * FROM filing_run_summary WHERE run_id = ?").bind(entry.sessionId).first<Summary>(),
-      env.DB!.prepare("SELECT turn, action, input, failed, at FROM filing_run_turns WHERE run_id = ? ORDER BY id").bind(entry.sessionId).all<Turn>(),
       env.DB!.prepare("SELECT status, reason, run_id FROM filing_analyses WHERE ticker = ? AND accession_number = ?").bind(entry.filing.ticker, accession).first<{ status: string; reason: string | null; run_id: string | null }>(),
       readPublishedArtifact(env, "filing-report", entry.filing.ticker, accession),
       readPublishedDocument(env, "filing-report", entry.filing.ticker, accession),
     ]);
     const active = analysis?.run_id === entry.sessionId;
     const version = artifact ? await env.DB!.prepare("SELECT run_id FROM analysis_artifact_versions WHERE artifact_id = ? AND version = ?").bind(artifactId, artifact.version).first<{ run_id: string | null }>() : null;
-    const actions = turns.results.map(turn => turn.action), tools: Record<string, number> = summary ? JSON.parse(summary.tools) : {};
+    const tools: Record<string, number> = summary ? JSON.parse(summary.tools) : {};
     const issues: string[] = [];
     if (summary) {
       if (summary.status !== "published") issues.push(`run status ${summary.status}`);
       if (summary.settled_by !== "agent") issues.push(`settled by ${summary.settled_by ?? "unknown"}`);
       if (JSON.parse(summary.degraded).length || artifact?.degraded.length) issues.push("report contains degraded blocks");
-      for (const name of actions) if (forbidden.has(name)) issues.push(`legacy tool called: ${name}`);
       if (!artifact || !document?.blocks.length) issues.push("published report is missing");
       if (version?.run_id !== entry.sessionId) issues.push("published artifact does not belong to the fresh run");
       if (/^(?:10-[KQ]|20-F|40-F)(?:\/A)?$/.test(entry.filing.form)) for (const name of ["summary", "highlights", "risks", "overlooked", "versus-prior", "what-to-watch"]) {
@@ -148,7 +142,7 @@ async function runStatus(env: Env, run: Run) {
       }
     }
     const session = active ? await filingSessions(env)?.report(entry.sessionId).catch(error => ({ error: error instanceof Error ? error.message : String(error) })) : null;
-    return { filing: entry.filing, sessionId: entry.sessionId, material, analysis, summary, tools, calls: turns.results.length,
+    return { filing: entry.filing, sessionId: entry.sessionId, material, analysis, summary, tools, calls: 0,
       artifact: artifact ? { id: artifact.id, version: artifact.version, hash: artifact.hash, degraded: artifact.degraded } : null,
       session, complete: !!summary, passed: !!summary && !issues.length, issues };
   }));
@@ -213,11 +207,10 @@ async function exported(env: Env, run: Run, entry: Entry) {
   const api = await handlePublicGatewayRequest(new Request(`https://acceptance.invalid/api/business/v1/companies/${entry.filing.ticker}/filings/${accession}`), env);
   if (!api.ok) throw new Error(`Formal report read failed HTTP ${api.status}`);
   const formalRead: unknown = await api.json();
-  const [artifact, document, work, turns, recheck, modelCalls] = await Promise.all([
+  const [artifact, document, work, recheck, modelCalls] = await Promise.all([
     readPublishedArtifact(env, "filing-report", entry.filing.ticker, accession),
     readPublishedDocument(env, "filing-report", entry.filing.ticker, accession),
     readWorkState<FilingWork>(env, "filing-report", entry.filing.ticker, accession),
-    env.DB!.prepare("SELECT turn, action, input, failed, at FROM filing_run_turns WHERE run_id = ? ORDER BY id").bind(entry.sessionId).all<Turn>(),
     recheckFiling(env, entry.filing.ticker, accession),
     analysisModelCalls(env, entry),
   ]);
@@ -249,7 +242,7 @@ async function exported(env: Env, run: Run, entry: Entry) {
     claims: recheck?.items.map(item => ({ ...item, materials: sources.filter(source => source.id === item.ref), computation: work?.periodic?.computed[item.ref] ?? null })) ?? [],
     computationInputs: sources.filter(source => Object.values(work?.periodic?.computed ?? {}).some(computed => source.id in computed.inputs)) };
   const preprocessing = await preprocessingRecords(snapshot);
-  return { run, filing: entry.filing, snapshot, fullText, tableCatalog, csvFiles, artifact, document, work, formalRead, turns: turns.results,
+  return { run, filing: entry.filing, snapshot, fullText, tableCatalog, csvFiles, artifact, document, work, formalRead, turns: [],
     checks, modelCalls, semanticAuditReceipt, recheck, sourceCheck, preprocessing, status: { ...status, passed: status.passed && !status.issues.length } };
 }
 
@@ -257,32 +250,9 @@ export async function handleMaterialAcceptance(request: Request, env: Env): Prom
   const url = new URL(request.url);
   try {
     if (url.pathname === "/acceptance/health") return json({ service: "SEC material acceptance", storage: env.ACCEPTANCE_STORAGE_MODE ?? "production", modelConfigured: hasConfiguredLlmProvider(env), judgeConfigured: visualJudgeConfigured(env), browserConfigured: !!env.BROWSER, aiConfigured: !!env.AI });
-    if (url.pathname === "/acceptance/retire-runs" && request.method === "POST") {
-      const { names } = z.object({ names: z.array(z.string().min(1)) }).parse(await request.json());
-      if (!env.TASK_RUNS) throw new Error("TaskRunner binding is unavailable");
-      const retired = [];
-      for (const name of names) {
-        const run = await getAgentByName(env.TASK_RUNS, name);
-        await run.terminate();
-        retired.push({ name, terminated: true });
-      }
-      return json({ retired });
-    }
     if (url.pathname === "/acceptance/discover" && request.method === "POST") return json(await discover(env, discoverSchema.parse(await request.json())));
     const args = request.method === "GET" ? requestSchema.parse({ runId: url.searchParams.get("runId"), accession: url.searchParams.get("accession") ?? undefined }) : requestSchema.parse(await request.json());
     const run = await loadRun(env, args.runId), entries = chosen(run, args.accession);
-    if (url.pathname === "/acceptance/business" && request.method === "POST") {
-      const results = [];
-      for (const entry of entries) {
-        const context = { causeId: run.id, trigger: run.id, now: new Date() };
-        const ticker = entry.filing.ticker;
-        results.push({ ticker,
-          classification: await TASK_IMPLEMENTATIONS["business-classification"].run(env, ticker, context),
-          tags: await TASK_IMPLEMENTATIONS["business-tags"].run(env, ticker, context) });
-      }
-      await TASK_IMPLEMENTATIONS.peers.run(env, "*", { causeId: run.id, trigger: run.id, now: new Date() });
-      return json(results);
-    }
     if (url.pathname === "/acceptance/prepare" && request.method === "POST") {
       const result = [];
       for (const entry of entries) {
@@ -299,22 +269,6 @@ export async function handleMaterialAcceptance(request: Request, env: Env): Prom
       if (entries.length !== 1) throw new Error("Choose one material to read");
       return json(await materialPackage(env, entries[0]!));
     }
-    if (url.pathname === "/acceptance/resume" && request.method === "POST") {
-      if (entries.length !== 1 || !entries[0]!.material) throw new Error("Choose one pinned material to resume");
-      const entry = entries[0]!, checkpoint = z.string().min(1).parse(args.checkpoint);
-      await readFilingCheckpoint(env, checkpoint, entry.material!);
-      const ready = await getFilingMaterial(env, entry.filing.ticker, entry.filing.accessionNumber);
-      if (ready?.status !== "ready" || !sameMaterial(ready.ref, entry.material!)) throw new Error("The ready material differs from the checkpoint's pinned version");
-      const previous = entry.sessionId, sessionId = `${previous}-resume-${crypto.randomUUID().slice(0, 8)}`;
-      const path = `$.entries[${run.entries.indexOf(entry)}].sessionId`;
-      const updated = await env.DB!.prepare("UPDATE sec_cache SET payload = json_set(payload, ?, ?), fetched_at = ? WHERE cache_key = ? AND json_extract(payload, ?) = ?")
-        .bind(path, sessionId, new Date().toISOString(), runKey(run.id), path, previous).run();
-      if (!updated.meta.changes) throw new Error("The acceptance session changed before resuming");
-      const operations = createAnalysisOperations(env, fetch);
-      const result = await startFilingRuns(env, entry.filing.ticker, { requestedBy: "manual", accession: entry.filing.accessionNumber, runId: sessionId, mode: "resume", checkpoint },
-        { operations: { ...operations, loadFiling: async (ticker, accession) => ticker === entry.filing.ticker && accession === entry.filing.accessionNumber ? entry.filing : null } });
-      return json({ previousSessionId: previous, sessionId, checkpoint, ...result });
-    }
     if (url.pathname === "/acceptance/start" && request.method === "POST") {
       const result = [];
       for (const entry of entries) {
@@ -329,7 +283,7 @@ export async function handleMaterialAcceptance(request: Request, env: Env): Prom
     }
     if (url.pathname === "/acceptance/status") return json(await runStatus(env, run));
     if (url.pathname === "/acceptance/records") return json(await Promise.all(entries.map(async entry => ({ sessionId: entry.sessionId,
-      turns: (await env.DB!.prepare("SELECT turn, action, input, failed, at FROM filing_run_turns WHERE run_id = ? ORDER BY id").bind(entry.sessionId).all<Turn>()).results,
+      turns: [],
       checks: await sessionChecks(env, entry), modelCalls: await analysisModelCalls(env, entry),
     }))));
     if (url.pathname === "/acceptance/file" && request.method === "GET") {

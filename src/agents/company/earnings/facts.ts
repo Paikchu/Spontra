@@ -1,21 +1,6 @@
 import type { NumericPlan } from "./numeric-engine.ts";
-import { factText, periodText } from "../../../foundation/filing-material/filing-facts.ts";
-import type { FilingFactRow } from "../../../foundation/filing-material/filing-content-contract.ts";
 import { arithmeticNames, calculateTyped, type ArithmeticInput, type ComputationProvenance } from "../../../lib/computed-units.ts";
 export { arithmeticNames as namesIn, evaluateArithmetic as evaluate } from "../../../lib/computed-units.ts";
-
-export type StoredFact = FilingFactRow & { documentId: string };
-
-/** A mixed financial/KPI table can carry a monetary header over a row counting entities.
- * Keep the frozen record intact and direct the reader to the printed cell for its count. */
-function countUnitConflict(f: FilingFactRow): string | null {
-  if (f.tagged || !/^[A-Z]{3}(?:thousands|millions|billions)?$/.test(f.unit)) return null;
-  const label=f.label.split(" > ").at(-1)!.replace(/\([^()]*\)/g, "").trim();
-  if (!/^(?:(?:number of|total|paying|active|new|large|enterprise|registered|unique) )*(?:customers|users|subscribers|stores|locations|employees)$/i.test(label)) return null;
-  return `${f.label} is a count. Its printed cell is "${f.shown}" in ${f.passageId}. The untagged fact inherited the table's currency; cite the printed cell and do not calculate with that currency value.`;
-}
-
-export const factLine = (f: StoredFact) => countUnitConflict(f) ?? `${f.factId} | ${f.label} | ${factText(f)} | ${periodText(f)}${f.dimensions ? ` | ${f.dimensions}` : ""}${f.tagged ? "" : " | untagged"} | printed "${f.shown}"`;
 
 // --- Arithmetic --------------------------------------------------------------------------------------------------------
 

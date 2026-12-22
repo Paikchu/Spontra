@@ -1,15 +1,4 @@
-dialog.frc-dialog:modal {
-  overscroll-behavior: contain;
-}
-
-dialog.frc-dialog::backdrop {
-  overflow: hidden;
-  overscroll-behavior: contain;
-  background: color-mix(in oklab, var(--ink, #111827) 38%, transparent);
-}
-
 .frc-dialog {
-  margin: auto;
   padding: 0;
   border: 1px solid var(--line-strong);
   border-radius: var(--sp-radius-md, 10px);
@@ -20,17 +9,12 @@ dialog.frc-dialog::backdrop {
   box-shadow: 0 20px 50px rgb(0 0 0 / 0.18);
 }
 
-.frc-dialog[open] {
-  display: flex;
-  flex-direction: column;
-}
-
 .frc-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 20px 12px;
+  padding: 16px 44px 12px 20px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -46,24 +30,6 @@ dialog.frc-dialog::backdrop {
   font-size: 0.8125rem;
   color: var(--ink-muted, #6b7280);
   line-height: 1.4;
-}
-
-.frc-close-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 36px;
-  min-height: 36px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-muted, #6b7280);
-  cursor: pointer;
-}
-
-.frc-close-btn:hover {
-  background: var(--fill, #f3f4f6);
-  color: var(--ink, #111827);
 }
 
 .frc-form {
@@ -148,7 +114,6 @@ dialog.frc-dialog::backdrop {
 }
 
 .frc-control:focus-visible,
-.frc-close-btn:focus-visible,
 .frc-btn-primary:focus-visible,
 .frc-btn-secondary:focus-visible {
   outline: 2px solid var(--focus, #2563eb);

@@ -96,14 +96,11 @@ function sampleValuationState(): ValuationState {
     peerMultiples: null,
     multipleHistory: null,
     evidence: evMap,
-    hits: [],
     used: { finds: 0, reads: 0, searches: 0, webReads: 0, transcripts: 0 },
     dimensions: new Map(),
-    researchDone: false,
     calc: null,
     modelGaps: [],
     insufficient: null,
-    assumptionsDone: false,
     redTeam: null,
     redTeamResolution: null,
     revisedAfterReview: false,
@@ -202,8 +199,6 @@ test("verifyValuationDeliverables validates single-agent dimensions, redteam, me
 
   const res = await verifyValuationDeliverables(ws, base);
   assert.equal(res.ok, true, res.errors.join("; "));
-  assert.equal(res.state?.researchDone, true);
-  assert.equal(res.state?.assumptionsDone, true);
   assert.equal(res.state?.redTeamResolution?.revised, true);
   assert.ok(res.state?.composed?.sections.summary.includes("[e1111111111]"));
 });

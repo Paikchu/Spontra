@@ -125,9 +125,7 @@ ${strategy.reviewerNote}
 - \`/workspace/in/sources.json\`: pre-registered \`SourceSnapshot\` records.
 - \`/workspace/in/frozen-context.json\`: frozen upstream public research claims & observations.
 - \`/workspace/in/seed-sources.json\`: curated primary source URLs.
-${run.frozenFilings.length ? "- `/workspace/in/filings/{i}/`: prepared frozen SEC filing materials (`manifest.json`, `fulltext.txt`, `tables/*.csv`).\n" : ""}${
-    spec.draft ? "- `/workspace/in/draft.json` & `/workspace/in/notes.json`: enrichment baseline draft and prior evidence notes.\n" : ""
-  }${spec.previousReview ? "- `/workspace/in/previous-review.json`: prior review issues to resolve.\n" : ""}
+${run.frozenFilings.length ? "- `/workspace/in/filings/{i}/`: prepared frozen SEC filing materials (`manifest.json`, `fulltext.txt`, `tables/*.csv`).\n" : ""}
 ## 2. Host Modules inside \`exec\`
 - \`import * as web from "codemode:web"\` -> \`await web.search(query)\`, \`await web.read(hitId)\` (enforces \`allowedDomains\`, \`asOf\`, and session quotas).
 - \`import * as utils from "codemode:utils"\` -> financial & CSV helpers.
@@ -176,7 +174,6 @@ export function buildPublicResearchWorkspaceFiles(deps: {
           sourceUrls: run.sourceUrls,
           frozenFilings: run.frozenFilings,
           frozenExtra: run.frozenExtra ?? null,
-          enrichment: run.enrichment ?? null,
         },
         null,
         2,
@@ -189,16 +186,6 @@ export function buildPublicResearchWorkspaceFiles(deps: {
   ];
   if (spec.notes) {
     files.push({ path: "/workspace/in/notes.json", content: JSON.stringify(spec.notes, null, 2), readOnly: true });
-  }
-  if (spec.draft) {
-    files.push({ path: "/workspace/in/draft.json", content: JSON.stringify(spec.draft, null, 2), readOnly: true });
-  }
-  if (spec.previousReview) {
-    files.push({
-      path: "/workspace/in/previous-review.json",
-      content: JSON.stringify(spec.previousReview, null, 2),
-      readOnly: true,
-    });
   }
   if (extraFiles?.length) files.push(...extraFiles);
   return files;
@@ -372,14 +359,6 @@ export async function verifyPublicResearchDeliverables(
       authorRunId: run.runId,
       sources,
     };
-    if (run.enrichment && spec.draft) {
-      if (
-        spec.draft.claims.some((c) => !draft.claims.some((n) => n.id === c.id)) ||
-        spec.draft.observations.some((o) => !draft.observations.some((n) => n.id === o.id))
-      ) {
-        return persistResearchIssues(workspace, ["Enrichment must retain original claim and observation IDs."]);
-      }
-    }
     for (const observation of parsedBody.observations) {
       if (observation.sourceId && !sources.some(s => s.id === observation.sourceId)) {
         const mounted = options.filingSourcesById?.get(observation.sourceId);
@@ -467,7 +446,7 @@ export async function verifyPublicResearchDeliverables(
 }
 
 /**
- * Pure single-agent PiHarness loader for Public Market Research (Macro, Industry, Capital-Flow).
+ * Pure single-agent PiHarness loader for Public Market Research (Macro, Industry).
  */
 export function createPublicResearchPiLoader(strategies: MarketResearchStrategies) {
   return async function publicResearchPiLoader(
@@ -577,11 +556,10 @@ export function createPublicResearchPiLoader(strategies: MarketResearchStrategie
       providerId: run.providerId ?? effectiveProviderFor(env, run.type),
       model: run.model,
       effort: run.effort,
-      maxTurns: run.enrichment ? 45 : 65,
+      maxTurns: 65,
       wallMs: 45 * 60_000,
       systemPrompt: PURE_PI_PUBLIC_RESEARCH_SYSTEM,
       workspaceFiles,
-      enableExec: true,
       hostState: { web: webState },
       maxTokens: run.maxTokens,
       strictBudget: true,
@@ -603,8 +581,8 @@ export function createPublicResearchPiLoader(strategies: MarketResearchStrategie
             mode: "market",
             asOf: run.asOf,
             allowedDomains: run.allowedDomains,
-            maxSearches: run.enrichment ? 0 : budget.searches,
-            maxWebReads: run.enrichment ? 0 : budget.webReads,
+            maxSearches: budget.searches,
+            maxWebReads: budget.webReads,
           },
           webState,
         ),

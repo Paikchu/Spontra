@@ -70,9 +70,14 @@ type LabelledRow = { id: string; ticker: string; period_end: string; fiscal_year
  */
 async function labelsInSequence(db: D1Database, tickers?: string[]): Promise<{ labels: Map<string, Map<string, FiscalLabel>>; rows: LabelledRow[] }> {
   const [from, to] = range('sec:fiscal-period:v1:');
-  const recorded = (await db.prepare('SELECT cache_key,payload FROM sec_cache WHERE cache_key >= ? AND cache_key < ?').bind(from, to).all<{ cache_key: string; payload: string }>()).results;
-  const rows = (await db.prepare(`SELECT id,ticker,period_end,fiscal_year,fiscal_quarter,status FROM company_transcripts WHERE fiscal_year IS NOT NULL AND fiscal_quarter IS NOT NULL`)
-    .bind().all<LabelledRow>()).results;
+  const recorded = tickers?.length === 1
+    ? (await (() => { const [tf, tt] = range(`sec:fiscal-period:v1:${tickers[0]}:`); return db.prepare('SELECT cache_key,payload FROM sec_cache WHERE cache_key >= ? AND cache_key < ?').bind(tf, tt).all<{ cache_key: string; payload: string }>(); })()).results
+    : (await db.prepare('SELECT cache_key,payload FROM sec_cache WHERE cache_key >= ? AND cache_key < ?').bind(from, to).all<{ cache_key: string; payload: string }>()).results;
+  const rows = tickers?.length
+    ? (await db.prepare(`SELECT id,ticker,period_end,fiscal_year,fiscal_quarter,status FROM company_transcripts WHERE ticker IN (SELECT value FROM json_each(?)) AND fiscal_year IS NOT NULL AND fiscal_quarter IS NOT NULL`)
+      .bind(JSON.stringify(tickers)).all<LabelledRow>()).results
+    : (await db.prepare(`SELECT id,ticker,period_end,fiscal_year,fiscal_quarter,status FROM company_transcripts WHERE fiscal_year IS NOT NULL AND fiscal_quarter IS NOT NULL`)
+      .bind().all<LabelledRow>()).results;
   const byTicker = new Map<string, Map<string, FiscalLabel>>();
   const add = (ticker: string, label: FiscalLabel) => {
     if (tickers && !tickers.includes(ticker)) return;
@@ -145,7 +150,8 @@ class SourceMissing extends Error {}
  */
 async function labelRow(env: AnalysisEnv, row: QueueRow): Promise<FiscalLabel | null> {
   const db = env.DB!;
-  const known = async () => [...((await labelsInSequence(db, [row.ticker])).labels.get(row.ticker)?.values() ?? [])].filter(l => l.periodEnd !== row.periodEnd);
+  let knownCache: Promise<FiscalLabel[]> | null = null;
+  const known = () => (knownCache ??= (async () => [...((await labelsInSequence(db, [row.ticker])).labels.get(row.ticker)?.values() ?? [])].filter(l => l.periodEnd !== row.periodEnd))());
   const declared = async (target: { raw_key: string; form: string; periodEnd: string; accession: string; filingUrl: string }): Promise<FiscalLabel | null> => {
     const recorded = await db.prepare('SELECT payload FROM sec_cache WHERE cache_key=?').bind(`sec:fiscal-period:v1:${row.ticker}:${target.accession}`).first<{ payload: string }>();
     let period = recorded ? JSON.parse(recorded.payload) as SecFiscalPeriod | null : null;

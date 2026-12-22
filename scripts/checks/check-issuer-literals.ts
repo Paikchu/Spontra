@@ -22,12 +22,16 @@ const VOCABULARY = new Set([
   "INC", "CORP", "CO", "LTD", "PLC", "NV", "SA", "AG", "THE", "AND", "CLASS", "STOCK", "GROUP", "SHARES", "COMMON", "LIMITED",
 ]);
 
+const isTickerToken = (value: unknown, minLength = 1): value is string =>
+  typeof value === "string" && TICKER.test(value) && value.length >= minLength && !VOCABULARY.has(value);
 const tickerName = (node: ts.Node) => /(?:^|\.)(?:ticker|symbol)$/i.test(node.getText().replace(/\?/g, ""));
-const tickerLiteral = (node: ts.Node): node is ts.StringLiteralLike => ts.isStringLiteralLike(node) && TICKER.test(node.text) && !VOCABULARY.has(node.text);
+const tickerLiteral = (node: ts.Node): node is ts.StringLiteralLike => ts.isStringLiteralLike(node) && isTickerToken(node.text);
 
-export function checkIssuerLiterals(file: string, source: string): string[] {
+const parseSource = (file: string, source: string) =>
+  ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+
+function collectIssuerLiterals(file: string, ast: ts.SourceFile): string[] {
   const errors: string[] = [];
-  const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const at = (node: ts.Node) => `${file}:${ast.getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
   function visit(node: ts.Node) {
     if (ts.isStringLiteralLike(node) && CIK.test(node.text)) errors.push(`${at(node)}: CIK literal ${node.text}`);
@@ -41,12 +45,16 @@ export function checkIssuerLiterals(file: string, source: string): string[] {
     if (ts.isObjectLiteralExpression(node)) {
       const keys = node.properties.flatMap(p => p.name && (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name)) ? [p.name.text] : []);
       // Single-letter keys are a code table (insider transaction codes), as single-letter list entries are.
-      if (keys.filter(k => TICKER.test(k) && k.length > 1 && !VOCABULARY.has(k)).length >= 3) errors.push(`${at(node)}: record keyed by tickers`);
+      if (keys.filter(k => isTickerToken(k, 2)).length >= 3) errors.push(`${at(node)}: record keyed by tickers`);
     }
     ts.forEachChild(node, visit);
   }
   visit(ast);
   return errors;
+}
+
+export function checkIssuerLiterals(file: string, source: string): string[] {
+  return collectIssuerLiterals(file, parseSource(file, source));
 }
 
 /**
@@ -61,10 +69,9 @@ const ADDRESS_OWNERS: Array<{ pattern: RegExp; owner: string; name: string }> = 
   { pattern: /businessview\\?\.info|\.workers\\?\.dev/i, owner: "src/lib/site.ts", name: "site origin" },
 ];
 
-export function checkSourceAddresses(file: string, source: string): string[] {
+function collectSourceAddresses(file: string, ast: ts.SourceFile): string[] {
   const owned = ADDRESS_OWNERS.filter(a => a.owner !== file);
   const errors: string[] = [];
-  const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   function visit(node: ts.Node) {
     const text = ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node) || ts.isRegularExpressionLiteral(node) ? node.text : null;
     for (const a of text === null ? [] : owned) if (a.pattern.test(text!)) errors.push(`${file}:${ast.getLineAndCharacterOfPosition(node.getStart()).line + 1}: ${a.name} outside ${a.owner}`);
@@ -74,24 +81,27 @@ export function checkSourceAddresses(file: string, source: string): string[] {
   return errors;
 }
 
+export function checkSourceAddresses(file: string, source: string): string[] {
+  return collectSourceAddresses(file, parseSource(file, source));
+}
+
 /** The same shapes in a JSON document: a CIK, a `ticker` or `symbol` field naming one, and a list or record of three or more tickers. */
 export function checkJsonIssuers(file: string, source: string): string[] {
   let value: unknown;
   try { value = JSON.parse(source); } catch { return [`${file}: not valid JSON`]; }
   const errors: string[] = [];
-  const ticker = (v: unknown): v is string => typeof v === "string" && TICKER.test(v) && v.length > 1 && !VOCABULARY.has(v);
   const visit = (node: unknown, path: string) => {
     if (typeof node === "string") { if (CIK.test(node)) errors.push(`${file}: CIK literal ${node} at ${path}`); return; }
     if (Array.isArray(node)) {
-      if (node.filter(ticker).length >= 3) errors.push(`${file}: list of tickers at ${path}`);
+      if (node.filter(v => isTickerToken(v, 2)).length >= 3) errors.push(`${file}: list of tickers at ${path}`);
       node.forEach((item, i) => visit(item, `${path}[${i}]`));
       return;
     }
     if (!node || typeof node !== "object") return;
     const entries = Object.entries(node);
-    if (entries.filter(([key]) => ticker(key)).length >= 3) errors.push(`${file}: record keyed by tickers at ${path}`);
+    if (entries.filter(([key]) => isTickerToken(key, 2)).length >= 3) errors.push(`${file}: record keyed by tickers at ${path}`);
     for (const [key, item] of entries) {
-      if (/^(?:ticker|symbol)$/i.test(key) && ticker(item)) errors.push(`${file}: ${key} ${item} at ${path}`);
+      if (/^(?:ticker|symbol)$/i.test(key) && isTickerToken(item, 2)) errors.push(`${file}: ${key} ${item} at ${path}`);
       visit(item, `${path}.${key}`);
     }
   };
@@ -104,12 +114,11 @@ export function checkWranglerVars(file: string, source: string): string[] {
   let config: { vars?: Record<string, unknown>; env?: Record<string, { vars?: Record<string, unknown> }> };
   try { config = JSON.parse(source.replace(/^\s*\/\/.*$/gm, "")); } catch { return [`${file}: not valid JSONC`]; }
   const errors: string[] = [];
-  const ticker = (v: string) => TICKER.test(v) && v.length > 1 && !VOCABULARY.has(v);
   for (const vars of [config.vars, ...Object.values(config.env ?? {}).map(e => e.vars)]) {
     for (const [name, value] of Object.entries(vars ?? {})) {
       if (typeof value !== "string" || !value.trim()) continue;
       const items = value.split(/[\s,]+/).filter(Boolean);
-      if (/TICKER|SYMBOL/i.test(name) || (items.length >= 2 && items.every(ticker))) errors.push(`${file}: var ${name} lists companies (${value})`);
+      if (/TICKER|SYMBOL/i.test(name) || (items.length >= 2 && items.every(v => isTickerToken(v, 2)))) errors.push(`${file}: var ${name} lists companies (${value})`);
     }
   }
   return errors;
@@ -126,7 +135,9 @@ export async function checkProductCode(): Promise<string[]> {
   const paths = (await Promise.all(ROOTS.map(files))).flat();
   const code = (await Promise.all(paths.map(async file => {
     const source = await readFile(file, "utf8");
-    return file.endsWith(".json") ? checkJsonIssuers(file, source) : [...checkIssuerLiterals(file, source), ...checkSourceAddresses(file, source)];
+    if (file.endsWith(".json")) return checkJsonIssuers(file, source);
+    const ast = parseSource(file, source);
+    return [...collectIssuerLiterals(file, ast), ...collectSourceAddresses(file, ast)];
   }))).flat();
   const config = (await Promise.all(WRANGLER.map(async file => checkWranglerVars(file, await readFile(file, "utf8"))))).flat();
   return [...code, ...config];

@@ -2,8 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AdminMessage, AdminMessages, MarketAlert } from "@/src/api/admin/types/admin-messages";
 import type { Feature } from "@/src/foundation/policy/features-contract";
 import { adminApi } from "./admin-api";
-import { usePolling } from "./admin-utils";
-import { financialDate } from "./financial-update-history";
+import { fmtDateTime, usePolling } from "./admin-utils";
 import { Button } from "@/web/shared/ui/button";
 
 const FEATURE_LABEL: Record<Feature, string> = { filings: "财报", tree: "公司业务", valuation: "估值评估" };
@@ -73,7 +72,7 @@ export function AdminInbox({
                   <span className="min-w-0 break-words text-xs text-muted-foreground">
                     {alert.detail || (alert.version ? `版本 ${alert.version.slice(0, 12)}` : alert.state)}
                   </span>
-                  <time className="text-xs text-muted-foreground" dateTime={alert.updatedAt}>{financialDate(alert.updatedAt)}</time>
+                  <time className="text-xs text-muted-foreground" dateTime={alert.updatedAt}>{fmtDateTime(alert.updatedAt, { format: "ymdhm", fallback: "时间未知" })}</time>
                 </Button>
               </li>
             );
@@ -99,7 +98,7 @@ export function AdminInbox({
               </span>
               <span className="text-foreground" data-outcome={m.outcome}>{m.feature === "tree" && m.outcome === "failed" ? "研究未完成" : OUTCOME[m.outcome]}{m.count > 1 ? `（${m.count} 次）` : ""}</span>
               {m.detail && <span className="min-w-0 break-words text-muted-foreground">{m.detail}</span>}
-              <time dateTime={m.updatedAt}>{financialDate(m.updatedAt)}</time>
+              <time dateTime={m.updatedAt}>{fmtDateTime(m.updatedAt, { format: "ymdhm", fallback: "时间未知" })}</time>
             </Button>
           </li>)}</ul>}
     </div>

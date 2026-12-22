@@ -4,16 +4,11 @@ import { SEC_MODEL_MAX_CONTENT_BYTES, SEC_MODEL_STALL_MS } from "../lib/retry-po
 export type ModelFailureCode = "output_token_limit" | "stream_incomplete" | "stream_stall" | "invalid_json" | "invalid_stream" | "content_limit";
 export class SecModelOutputError extends Error {
   readonly code: ModelFailureCode;
-  readonly partialContent: string;
-  constructor(code: ModelFailureCode, message: string, partialContent = "") {
-    super(message); this.name = "SecModelOutputError"; this.code = code; this.partialContent = partialContent;
+  constructor(code: ModelFailureCode, message: string) {
+    super(message); this.name = "SecModelOutputError"; this.code = code;
   }
 }
 export type StreamOptions = {
-  /** Retained output budget in bytes. */
-  contentLimit?: number;
-  /** Maximum characters of reasoning/CoT to retain in metrics; unset or 0 discards reasoning text. */
-  reasoningLimit?: number;
   signal?: AbortSignal;
   /** When the connection last carried bytes, pings included; a stream silent for `idleMs` has stalled. */
   liveAt?: () => number;
@@ -23,17 +18,15 @@ export type StreamOptions = {
 const meaningful = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const encoder = new TextEncoder();
 const REASONING_FIELDS = ["reasoning_content", "reasoning", "reasoning_text"] as const;
-/** Reads Chat Completions chunks into their visible text; optionally retains reasoning text when `reasoningLimit` is set. */
+/** Reads Chat Completions chunks into their visible text. */
 export async function readModelContent(events: AsyncIterable<ChatCompletionChunk>, stage: string, progress: () => void = () => {}, metrics: Record<string, unknown> = {}, idleMs = SEC_MODEL_STALL_MS, options: StreamOptions = {}): Promise<string> {
-  const contentLimit = options.contentLimit ?? SEC_MODEL_MAX_CONTENT_BYTES;
-  const reasoningLimit = options.reasoningLimit && options.reasoningLimit > 0 ? options.reasoningLimit : 0;
   const liveAt = options.liveAt ?? (() => Date.now());
   let content = "", contentBytes = 0;
-  let reasoningText = "", reasoningChars = 0, reasoningTruncated = false;
+  let reasoningChars = 0;
   let stopReason: ChatCompletionChunk.Choice["finish_reason"] = null;
   const append = (text: string) => {
     contentBytes += encoder.encode(text).byteLength;
-    if (contentBytes > contentLimit) throw new SecModelOutputError("content_limit", `Model ${stage} exceeds retained content budget`);
+    if (contentBytes > SEC_MODEL_MAX_CONTENT_BYTES) throw new SecModelOutputError("content_limit", `Model ${stage} exceeds retained content budget`);
     content += text;
     metrics.outputCharacters = content.length;
     metrics.contentBytes = contentBytes;
@@ -41,11 +34,6 @@ export async function readModelContent(events: AsyncIterable<ChatCompletionChunk
   };
   const appendReasoning = (delta: string) => {
     reasoningChars += delta.length;
-    if (reasoningLimit > 0) {
-      const remaining = reasoningLimit - reasoningText.length;
-      if (remaining > 0) reasoningText += delta.slice(0, remaining);
-      if (delta.length > remaining) reasoningTruncated = true;
-    }
     if (meaningful(delta)) progress();
   };
   const iterator = events[Symbol.asyncIterator]();
@@ -79,15 +67,11 @@ export async function readModelContent(events: AsyncIterable<ChatCompletionChunk
     return content;
   } catch (error) {
     options.cancel?.();
-    if (error instanceof SecModelOutputError) throw new SecModelOutputError(error.code, error.message, content);
+    if (error instanceof SecModelOutputError) throw error;
     if (options.signal?.aborted) throw error;
-    throw new SecModelOutputError("stream_incomplete", `Model ${stage} stream interrupted: ${error instanceof Error ? error.message : "transport error"}`, content);
+    throw new SecModelOutputError("stream_incomplete", `Model ${stage} stream interrupted: ${error instanceof Error ? error.message : "transport error"}`);
   } finally {
     if (reasoningChars > 0) metrics.reasoningChars = reasoningChars;
-    if (reasoningLimit > 0 && reasoningText) {
-      metrics.reasoningText = reasoningText;
-      if (reasoningTruncated) metrics.reasoningTruncated = true;
-    }
   }
 }
 
@@ -120,7 +104,7 @@ export function parseModelJson(content: string): Record<string, unknown> {
   const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
   let value: unknown;
   try { value = JSON.parse(fenced?.[1] ?? trimmed); }
-  catch { throw new SecModelOutputError("invalid_json", "Model did not return a complete JSON object", content); }
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new SecModelOutputError("invalid_json", "Model did not return a JSON object", content);
+  catch { throw new SecModelOutputError("invalid_json", "Model did not return a complete JSON object"); }
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new SecModelOutputError("invalid_json", "Model did not return a JSON object");
   return value as Record<string, unknown>;
 }

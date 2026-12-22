@@ -50,7 +50,7 @@ export interface CachePolicy {
 }
 export class WebSearchError extends Error {
   /** `archive_only`: SEC filings are never read from the web; the SEC archive holds them. */
-  readonly code: "invalid_request" | "not_configured" | "provider_error" | "invalid_response" | "busy" | "lease_lost" | "archive_only";
+  readonly code: "invalid_request" | "provider_error" | "busy" | "lease_lost" | "archive_only";
   readonly retryable: boolean;
   readonly httpStatus?: number;
   constructor(code: WebSearchError["code"], retryable = false, httpStatus?: number) {

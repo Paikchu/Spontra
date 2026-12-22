@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AnalysisEnv } from "../../operations.ts";
 import {
-  bindReviewStorage,
   createReviewAgent,
   planAnalysis,
   type ReviewDraft,
@@ -313,22 +312,20 @@ test("a preflight challenge cannot issue approval or consume the final review de
   assert.equal(requests.length, 3);
 });
 
-test("review allowance is reserved separately for both research domains and bounded before spending", async () => {
-  for (const kind of ["business", "filing"] as const) {
-    const small = planAnalysis({ kind, evidenceCount: 1, historyCount: 0, complex: false });
-    const large = planAnalysis({ kind, evidenceCount: 80, historyCount: 4, complex: true });
-    assert.ok(large.totalTokens > small.totalTokens && large.reviewTokens > small.reviewTokens);
-    for (const plan of [small, large]) {
-      assert.equal(plan.maxTokens + plan.reviewTokens, plan.totalTokens);
-      for (const [override, expected] of [
-        [{ reviewTokens: 1 }, 0],
-        [{ maxCalls: 1 }, 1],
-      ] as const) {
-        const { reviewer, requests } = fixture(approval, { kind, plan: { ...plan, ...override } });
-        assert.equal((await reviewer.review(draft())).ok, false);
-        assert.equal(await reviewer.approved(draft()), false);
-        assert.equal(requests.length, expected);
-      }
+test("review allowance is reserved separately and bounded before spending", async () => {
+  const small = planAnalysis({ kind: "filing", evidenceCount: 1, historyCount: 0, complex: false });
+  const large = planAnalysis({ kind: "filing", evidenceCount: 80, historyCount: 4, complex: true });
+  assert.ok(large.totalTokens > small.totalTokens && large.reviewTokens > small.reviewTokens);
+  for (const plan of [small, large]) {
+    assert.equal(plan.maxTokens + plan.reviewTokens, plan.totalTokens);
+    for (const [override, expected] of [
+      [{ reviewTokens: 1 }, 0],
+      [{ maxCalls: 1 }, 1],
+    ] as const) {
+      const { reviewer, requests } = fixture(approval, { kind: "filing", plan: { ...plan, ...override } });
+      assert.equal((await reviewer.review(draft())).ok, false);
+      assert.equal(await reviewer.approved(draft()), false);
+      assert.equal(requests.length, expected);
     }
   }
 });
@@ -346,7 +343,6 @@ test("restoring a prior approval requires the same subject, cutoff, run, domain 
     { ticker: "OTHER" },
     { asOf: "2026-07-01" },
     { runId: "r2" },
-    { kind: "business" as const },
     { instructions: "Use updated definitions." },
     { history: ["Another prior hypothesis."] },
     {
@@ -385,14 +381,22 @@ test("budget checkpoint precedes the model call and survives interruption before
   };
   const events: string[] = [];
   const checkpoints: ReviewState[] = [];
-  const reviewer = createReviewAgent(env, options, async () => {
-    events.push("send");
-    throw Error("connection lost");
-  });
-  bindReviewStorage(reviewer.state, () => {
-    checkpoints.push(structuredClone(reviewer.state));
-    events.push("save");
-  });
+  const reviewerRef: { current?: ReturnType<typeof createReviewAgent> } = {};
+  const reviewer = createReviewAgent(
+    env,
+    {
+      ...options,
+      onCheckpoint: () => {
+        if (reviewerRef.current) checkpoints.push(structuredClone(reviewerRef.current.state));
+        events.push("save");
+      },
+    },
+    async () => {
+      events.push("send");
+      throw Error("connection lost");
+    },
+  );
+  reviewerRef.current = reviewer;
   assert.equal((await reviewer.review(draft())).ok, false);
   assert.ok(events.indexOf("send") > events.indexOf("save"));
   const pending = checkpoints.find((state) => state.calls === 1)!;

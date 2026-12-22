@@ -13,9 +13,9 @@ import { outboxStatement } from "../outbox.ts";
 import { D1SecRepository } from "../../agents/company/earnings/sec/d1.ts";
 import { getPublicFilingPage } from "../../agents/company/earnings/sec/public-api.ts";
 import { sha256 } from "../../lib/sha256.ts";
-import { checkArtifactTranslation, extractArtifactTranslation } from "../../foundation/publishing/artifact-runtime/localization.ts";
+import { checkArtifactTranslation } from "../../foundation/publishing/artifact-runtime/localization.ts";
 import { ArtifactTranslationDeferred, artifactSourceSettled, artifactTranslationProgress, publishArtifactTranslation, readArtifactSources, type ArtifactSource, type TranslationReview } from "./artifacts.ts";
-import { readArtifactVersion, type ArtifactStoreEnv } from "../../foundation/publishing/artifact/store.ts";
+import type { ArtifactStoreEnv } from "../../foundation/publishing/artifact/store.ts";
 import { z } from "zod";
 import { requireTranslationScheduled, TranslationPaused, hasManualTranslationReceipt } from "./scheduling.ts";
 
@@ -176,7 +176,7 @@ async function askModel(env: AnalysisEnv, fetcher: typeof fetch, ticker: string,
   }
   if (!Array.isArray(result.items)) throw new ModelUnavailable("no items in the answer");
   const out = new Map<number, TranslationAnswer>();
-  for (const row of Array.isArray(result.items) ? result.items as Array<Record<string, unknown>> : [])
+  for (const row of result.items as Array<Record<string, unknown>>)
     if (typeof row?.i === "number" && typeof row.zh === "string") out.set(row.i, { text: normalizeTranslation(row.zh), preserveNames: row.preserveNames === true });
   return out;
 }
@@ -260,7 +260,7 @@ async function publishTables(env: AnalysisEnv, ticker: string, runId: string, re
       await artifactTranslationProgress(env, source, TRANSLATION_VERSION, values.size, rejected);
       if (!rejected && values.size === source.artifact.plan.units.length) {
         try {
-          await publishArtifactTranslation(env, source, values, TRANSLATION_VERSION, runId, review, check);
+          await publishArtifactTranslation(env, source, values, TRANSLATION_VERSION, review, check);
         } catch (error) {
           if (error instanceof ArtifactTranslationDeferred) { deferred = true; continue; }
           throw error;
@@ -316,14 +316,7 @@ async function scheduledStep<T>(step: Step, name: string, check: () => Promise<v
 export async function executeTranslateWorkflow(params: TranslateParams, step: Step, env: AnalysisEnv, runId: string, fetcher: typeof fetch = fetch): Promise<Record<string, unknown>> {
   const manual = params.manualRequestId !== undefined && await hasManualTranslationReceipt(env.DB!, params.ticker, params.manualRequestId);
   const check = () => manual ? Promise.resolve() : requireTranslationScheduled(env, params.ticker);
-  const read = async (): Promise<TranslationSource[]> => {
-    if (!params.artifact) return readSources(env.DB!, params.ticker, env);
-    const { artifactId, sourceVersion, sourceHash } = params.artifact;
-    const stored = await readArtifactVersion(env, artifactId, sourceVersion);
-    if (!stored || stored.hash !== sourceHash || stored.document.ticker !== params.ticker || stored.document.lang !== "en") throw new Error("Pinned translation source is unavailable or changed");
-    const plan = extractArtifactTranslation(stored.document);
-    return [{ resource: "artifact", scope: `${artifactId}@${sourceVersion}`, strings: plan.units.map(unit => unit.text), artifact: { id: artifactId, stored, plan } }];
-  };
+  const read = () => readSources(env.DB!, params.ticker, env);
   const planned = await scheduledStep(step, "translate-plan", check, () => translationPlan(env.DB!, params.ticker, LOCALE, read));
   if (planned.status === "paused") return { status: "paused", batches: 0, ready: 0, rejected: 0 };
   const plan = planned.value;

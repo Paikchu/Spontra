@@ -156,24 +156,6 @@ html.dark .bbg-terminal {
   font-weight: 600;
 }
 
-.bbg-range-track {
-  position: relative;
-  height: 4px;
-  flex: 1 1 auto;
-  border-radius: 2px;
-  background: var(--bbg-border);
-}
-
-.bbg-range-dot {
-  position: absolute;
-  top: 50%;
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--bbg-amber);
-  transform: translate(-50%, -50%);
-}
-
 .bbg-pillar-deferred {
   content-visibility: auto;
   contain-intrinsic-size: auto none auto 560px;

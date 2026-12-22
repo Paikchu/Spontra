@@ -43,7 +43,6 @@ import { blockText, openComposer, toDocument, type ComposerState } from "../../.
 import {
   isArtifactPublicationConflict,
   publishStatements,
-  recordCheck,
   saveVersion,
   saveWorkState,
   type ArtifactHead,
@@ -155,7 +154,16 @@ const originalRequest = z.object({
   maxChars: z.number().int().min(2).optional(),
 }).strict();
 
-type ExhibitEvidence = NonNullable<PeriodicState["openedAttachments"]>[string] & { title: string };
+type ExhibitEvidence = {
+  accession: string;
+  attachmentId: string;
+  filename: string;
+  type: string;
+  cacheKey: string;
+  sourceUrl: string;
+  sourceId?: string;
+  title: string;
+};
 const attachmentRequest = z.object({
   accession: z.string().min(1),
   attachmentId: z.string().min(1),
@@ -632,7 +640,6 @@ export async function verifyFilingDeliverables(
   periodic.numericVersion = "bound-metric.v1";
   periodic.proseVersion = "signed-ranges.v1";
   periodic.chartPointRefs = {};
-  if (ctx.exhibits?.size) periodic.openedAttachments = Object.fromEntries(ctx.exhibits);
   periodic.chartRefs = {};
 
   const chartFiles = await listWorkspaceJsonFiles(workspace.fs, OUT_CHARTS_DIR);
@@ -937,7 +944,7 @@ export async function verifyFilingAtFinish(workspace: ComputerWorkspaceLike, ctx
   if (run.status === "done" && !run.capped && !["model_error","turn_limit","no_model"].includes(run.reason ?? "")) {
     return verifyFilingDeliverables(workspace,ctx);
   }
-  if (!run.tokenLimitReached || !run.capped || run.reason !== "model_error" || ctx.spec.shadow) {
+  if (!run.tokenLimitReached || !run.capped || run.reason !== "model_error") {
     return reject(`Session did not finish (${run.reason ?? run.status})`);
   }
   const tools = run.sessionTrace.steps.flatMap(step => step.tools);
@@ -1261,27 +1268,23 @@ export function buildFilingWorkspaceFiles(deps: {
 export async function filingPiLoader(
   spec: FilingSpec,
   env: AnalysisEnv,
-  options?: { skipWorkspaceFiles?: boolean } | typeof createReviewAgent,
+  options?:
+    | { skipWorkspaceFiles?: boolean; createReviewer?: typeof createReviewAgent; onIsolatedResult?: (record: Record<string, unknown>) => Promise<void> }
+    | typeof createReviewAgent,
 ): Promise<PiAgentSpec<boolean>> {
-  const createReviewer = typeof options === "function" ? options : createReviewAgent;
+  const createReviewer = typeof options === "function" ? options : (options?.createReviewer ?? createReviewAgent);
   const loaderOptions = typeof options === "function" ? undefined : options;
   const [
     { effectiveProviderFor, modelFor, reasoningFor },
     { readMaterialSnapshot },
     { readArtifactHead, readArtifactVersion, artifactId },
     { profileById },
-    { isPilotMaterial },
   ] = await Promise.all([
     import("../../../ai/config.ts"),
     import("../../../foundation/filing-material/index.ts"),
     import("../../../foundation/publishing/artifact/store.ts"),
     import("./profiles.ts"),
-    import("../../../foundation/filing-material/store.ts"),
   ]);
-
-  if (!spec.shadow && (await isPilotMaterial(env, spec.ticker, spec.filing.accessionNumber))) {
-    throw new Error("Material reserved for explicit shadow review; normal analysis blocked");
-  }
 
   const enabled = spec.analysisReview ?? reviewEnabled(env);
   spec = {...spec, runtimeMode:"pi", analysisReview:enabled};
@@ -1388,42 +1391,13 @@ export async function filingPiLoader(
     maxWebReads: 20,
   };
 
-  const model = spec.shadow ? (spec.shadowModel ?? modelFor(env, "filing")) : modelFor(env, "filing");
-  const effort = spec.shadow ? (spec.shadowEffort ?? reasoningFor(env, "filing")) : reasoningFor(env, "filing");
+  const model = modelFor(env, "filing");
+  const effort = reasoningFor(env, "filing");
   const plan = filingPlan(spec,snapshot,history?.periods.length ?? 0);
   const maxTurns = enabled ? Math.min(plan.maxTurns, profile.turns) : profile.turns;
 
-  const shadowReserve = spec.shadow
-    ? async () => {
-        if (env.MODEL_REQUEST_GATE) {
-          try {
-            await env.MODEL_REQUEST_GATE();
-            return true;
-          } catch {
-            return false;
-          }
-        }
-        const reserved = await env.DB!
-          .prepare(
-            `UPDATE sec_cache SET payload=json_set(payload,'$.callsReserved',COALESCE(json_extract(payload,'$.callsReserved'),0)+1)
-             WHERE cache_key=? AND COALESCE(json_extract(payload,'$.callsReserved'),0)<COALESCE(json_extract(payload,'$.maxCalls'),140)
-             RETURNING cache_key`,
-          )
-          .bind(`research-shadow:${spec.sessionId}`)
-          .first();
-        return Boolean(reserved);
-      }
-    : undefined;
-
-  const exhibitEnv = shadowReserve ? {
-    ...env,
-    MODEL_REQUEST_GATE: async () => {
-      if (!await shadowReserve()) throw new Error("Exhibit vision request budget exhausted");
-    },
-  } : env;
-
   const { catalogSupportsVision, resolveModelTarget: resolveTarget } = await import("../../../ai/providers/index.ts");
-  const target = resolveTarget(env, model, { providerId: spec.shadow ? undefined : effectiveProviderFor(env, "filing") });
+  const target = resolveTarget(env, model, { providerId: effectiveProviderFor(env, "filing") });
   const directImages = target.thinkingProtocol === "openrouter" && catalogSupportsVision(target.modelId, "openrouter");
   const required = new Set([
     snapshot.ref.accession,
@@ -1446,7 +1420,7 @@ export async function filingPiLoader(
     for (const entry of material.attachments ?? []) {
       if (streamed.has(entry.id) || documents.includes(entry.filename)) continue;
       if (!isResultsExhibit(entry) && !graphics.some(g => g.entry.id === entry.id)) continue;
-      const text = await completeExhibit(entry, request => readExhibit(exhibitEnv, materials, exhibits, {
+      const text = await completeExhibit(entry, request => readExhibit(env, materials, exhibits, {
         accession: material.ref.accession, attachmentId: entry.id, ...request,
       }));
       inputs.push({ id: id + " " + entry.filename, files: [entry.filename], text, version });
@@ -1457,10 +1431,12 @@ export async function filingPiLoader(
   const incomplete = () => reading.completed < reading.pages.length;
   const readingError = "Finish reading the full disclosure and earnings exhibits before submitting.";
 
-  const reviewer = enabled ? createReviewer(exhibitEnv, {
+  let reviewCheckpoint: (() => void) | undefined;
+  const reviewer = enabled ? createReviewer(env, {
     kind:"filing", ticker:spec.ticker, runId:spec.sessionId, asOf:spec.expectations?.asOf ?? spec.filing.filingDate,plan,
     instructions:filingReviewInstructions,
     history:history?.judgments.map(j=>j.id+" "+j.statement+" — "+j.test),
+    onCheckpoint: () => reviewCheckpoint?.(),
     evidence:async()=>{
       const rows=filingEvidence(materials,built.sourceProvenance,externalSources);
       for (const item of spec.operatorContext?.supplements??[])rows.push({id:item.ref,text:item.content,label:item.title,url:item.url??undefined});
@@ -1494,7 +1470,7 @@ export async function filingPiLoader(
     label: `${enabled ? "财报分析与独立审查" : "财报分析单代理"} (${spec.profile} · Pi)`,
     model,
     effort,
-    ...(spec.shadow ? {} : { providerId: effectiveProviderFor(env, "filing") }),
+    providerId: effectiveProviderFor(env, "filing"),
     maxTurns,
     ...(reviewer ? {maxTokens:plan.maxTokens} : {}),
     wallMs: profile.wallMs,
@@ -1503,10 +1479,17 @@ export async function filingPiLoader(
     workspaceFiles: built.files,
     resumePrompt:
       "Continue from the current workspace state, run codemode:spontra.verify() and codemode:spontra.preview() if needed, inspect screenshots, and finish once clean.",
+    strictBudget: undefined,
+    budgetNotices: true,
+    trackTokenLimit: true,
+    bindReviewCheckpoint: (save) => { reviewCheckpoint = save; },
     ledger: { kind: "filing", ticker: spec.ticker, runId: spec.sessionId },
-    ...(shadowReserve ? { strictBudget: true as const, reserve: shadowReserve } : {}),
     hostModules: (workspace) => {
       const baseWeb = createWebHostModule(env, webPolicy, webState);
+      const runVerify = async () => {
+        syncWebSources();
+        return verifyFilingDeliverables(workspace, verifyCtx);
+      };
       return {
         web: {
           search: baseWeb.search,
@@ -1542,7 +1525,7 @@ export async function filingPiLoader(
             if (incomplete()) return {ok:false,error:readingError};
             syncWebSources();
             if(!reviewer)return {ok:false,error:"Independent review is disabled."};
-            const checked=await verifyFilingDeliverables(workspace,verifyCtx);
+            const checked = await runVerify();
             if(!checked.ok||!checked.assembled)return {ok:false,errors:checked.errors};
             return requestReview(workspace,checked.assembled);
           },
@@ -1559,10 +1542,9 @@ export async function filingPiLoader(
             } catch (e) { return {ok:false,error:e instanceof Error ? e.message : String(e)}; }
           },
           original: async args => readFilingOriginal(env, materials, originalRequest.parse(args[0])),
-          attachment: async args => readExhibit(exhibitEnv, materials, exhibits, args[0]),
+          attachment: async args => readExhibit(env, materials, exhibits, args[0]),
           verify: async () => {
-            syncWebSources();
-            const res = await verifyFilingDeliverables(workspace, verifyCtx);
+            const res = await runVerify();
             return { ok: res.ok, errors: res.errors, warnings: res.warnings };
           },
           preview: async () => {
@@ -1600,7 +1582,7 @@ export async function filingPiLoader(
       const assembled = verified.assembled;
       const webRecord = Object.fromEntries(Object.values(webState.fetched).map((p) => [p.id, p.text]));
 
-      if (!spec.shadow && verified.ok) {
+      if (!loaderOptions?.onIsolatedResult && verified.ok) {
         for (const head of publicationBases) {
           const current = await readArtifactHead(env.DB!,head.id);
           if (current.version !== head.version) {
@@ -1626,14 +1608,14 @@ export async function filingPiLoader(
         return { ok: true, output: true, state: { noRevision: assembled.noRevision } };
       }
 
-      if (spec.shadow && spec.isolatedEvaluation && verified.ok && assembled?.doc) {
+      if (loaderOptions?.onIsolatedResult && verified.ok && assembled?.doc) {
         const record = {reading:readStatus,review:reviewer?.receipt(),budget:reviewer?plan:undefined,
           history:enabled?{periods:history?.periods,available:materials.map(m=>m.ref),warnings:spec.expectations?.history?.warnings,
             judgments:history?.judgments,checks:assembled.periodic?.historyChecks,
             trends:buildHistorySeries(materials,history?.periodEnd).length}:undefined,text:assembled.reportText, doc:assembled.doc, chains:assembled.periodic?.investmentChains,
           computed:assembled.periodic?.computed, chartPointRefs:assembled.periodic?.chartPointRefs, warnings:verified.warnings, status:assembled.metaStatus,
           missingFactors:assembled.missingFactors, validatedAt:new Date().toISOString()};
-        await env.SEC_FILINGS.put("research-shadow/"+spec.sessionId+"/validated.json", JSON.stringify(record));
+        await loaderOptions.onIsolatedResult(record);
         return {ok:true, output:true, state:{isolated:true}};
       }
       if (verified.ok && assembled?.doc && assembled.composer) {
@@ -1688,7 +1670,7 @@ async function finalizeNoRevision(opts: {
   const db = env.DB;
   if (!db) return;
   const subject = artifactSubjectOf(spec);
-  if (!spec.shadow) {
+  {
     const [{ D1SecRepository }, { recordRunSummary, updateFiling }] = await Promise.all([
       import("./sec/d1.ts"),
       import("./store.ts"),
@@ -1772,10 +1754,9 @@ async function publishFilingDoc(opts: {
 }): Promise<{ version: number; hash: string }> {
   const { env, spec, snapshot, publicationBases, composer, periodic, category, doc, css, reportText, webRecord } = opts;
   const subject = artifactSubjectOf(spec);
-  const saved = await saveVersion(env, doc, css, spec.shadow ? "draft" : "published", spec.sessionId);
-  const [{ saveFilingImpact }, { filingMemoryStatements }, { companyResearchDependencyStatements }, { topicRecordStatements }, { recordRunSummary, updateFiling }, { D1SecRepository }, { effectiveProviderFor, modelFor }, { resolveModelTarget }] =
+  const saved = await saveVersion(env, doc, css, "published", spec.sessionId);
+  const [{ filingMemoryStatements }, { companyResearchDependencyStatements }, { topicRecordStatements }, { recordRunSummary, updateFiling }, { D1SecRepository }, { effectiveProviderFor, modelFor }, { resolveModelTarget }] =
     await Promise.all([
-      import("./impact-publication.ts"),
       import("./memory-source.ts"),
       import("../../market/shared/index.ts"),
       import("./quarter-bundle.ts"),
@@ -1821,25 +1802,10 @@ async function publishFilingDoc(opts: {
     periodic.semanticAuditReceipt = { digest, key, verdict: "pass", complete: true };
   }
 
-  if (spec.shadow) {
-    await recordCheck(env, "filing-report", spec.ticker, subject, saved.version, "shadow-validated", 0, {
-      hash: saved.hash,
-      runId: spec.sessionId,
-      checkedAt: new Date().toISOString(),
-    });
-    await saveFilingImpact(env, { spec, version: saved.version, hash: saved.hash, work });
-    await env.SEC_FILINGS.put(
-      `research-shadow/${spec.sessionId}/validated.json`,
-      JSON.stringify({ spec, version: saved.version, hash: saved.hash, text: reportText, degraded: [], validatedAt: new Date().toISOString() }),
-    );
-    return saved;
-  }
-
   const db = env.DB!;
   const accession = spec.filing.accessionNumber;
   const now = new Date().toISOString();
 
-  await saveFilingImpact(env, { spec, version: saved.version, hash: saved.hash, work });
   const headline = doc.blocks.find((b) => b.id === "summary")?.title || doc.title;
   const filingModel = modelFor(env, "filing");
   const summarySource =
@@ -1874,7 +1840,6 @@ async function publishFilingDoc(opts: {
     ticker: spec.ticker,
     resultId: `filing-report:${spec.ticker}:${subject}:v${saved.version}`,
     dependencies: [],
-    mappingVersions: spec.publicResearch?.mappingVersions ?? [],
   });
   const citedCompanionAccessions = new Set<string>();
   for (const ref of Object.keys(composer.sources)) {
@@ -1924,7 +1889,6 @@ async function publishFilingDoc(opts: {
     await flushOutbox(env).catch(() => 0);
   } catch (err) {
     if (!isArtifactPublicationConflict(err)) throw err;
-    composer.publicationConflict = true;
     throw new Error("The published report changed during this run. Start a new revision.");
   }
 
@@ -1975,13 +1939,6 @@ async function publishFilingDoc(opts: {
 
 async function finalizeFailure(opts: { env: AnalysisEnv; spec: FilingSpec; profile: FilingProfile; reason: string; reading: ReturnType<typeof readingReceipt> }) {
   const { env, spec, profile, reason } = opts;
-  if (spec.shadow) {
-    await env.SEC_FILINGS.put(
-      `research-shadow/${spec.sessionId}/failed.json`,
-      JSON.stringify({ status: "failed", reason, reading:opts.reading, at: new Date().toISOString() }),
-    );
-    return;
-  }
   if (!env.DB) return;
   const now = new Date().toISOString();
   const [{ D1SecRepository }, { recordRunSummary }] = await Promise.all([
@@ -2033,7 +1990,7 @@ async function archiveTrace(
   reading: ReturnType<typeof readingReceipt>,
   review?:ReviewReceipt|null,
 ) {
-  if (spec.shadow || !env.DB) return;
+  if (!env.DB) return;
   const subject = artifactSubjectOf(spec);
   const mode = status === "no-revision" ? "no-revision" : (spec.mode ?? "rewrite");
   const { buildArticleTrace, saveArticleTrace, auxCallsFromUsageRows } = await import("../../../ai/runs/article-trace.ts");

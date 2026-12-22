@@ -1,7 +1,7 @@
 import { ARTIFACT_KINDS, type ArtifactDocument } from "../../foundation/publishing/artifact-contract.ts";
 import { extractArtifactTranslation } from "../../foundation/publishing/artifact-runtime/localization.ts";
 import { documentHtml } from "../../foundation/publishing/artifact/document.ts";
-import { previewToken, readArtifactTranslation, readArtifactVersion, recordCheck, type ArtifactStoreEnv, type StoredArtifact } from "../../foundation/publishing/artifact/store.ts";
+import { readArtifactTranslation, readArtifactVersion, recordCheck, type ArtifactStoreEnv, type StoredArtifact } from "../../foundation/publishing/artifact/store.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { outboxStatement } from "../outbox.ts";
 import { sha256 } from "../../lib/sha256.ts";
@@ -50,7 +50,7 @@ export class ArtifactTranslationDeferred extends Error {}
 
 /** A translation has its own R2 object and D1 pointer; the original artifact is never rewritten. */
 export async function publishArtifactTranslation(env: AnalysisEnv, source: ArtifactSource, values: ReadonlyMap<string, string>, version: string,
-  runId: string, review: TranslationReview, check = () => requireTranslationScheduled(env, source.artifact.stored.document.ticker)): Promise<boolean> {
+  review: TranslationReview, check = () => requireTranslationScheduled(env, source.artifact.stored.document.ticker)): Promise<boolean> {
   const { id, stored, plan } = source.artifact;
   if (await artifactSourceSettled(env, source, version)) return false;
   const db = env.DB!, doc = stored.document;
@@ -68,14 +68,10 @@ export async function publishArtifactTranslation(env: AnalysisEnv, source: Artif
     const checkingAt = new Date().toISOString();
     await db.batch([db.prepare("UPDATE analysis_artifact_translations SET status='checking', r2_key=?, hash=?, updated_at=? WHERE artifact_id=? AND source_version=? AND locale='zh-CN' AND source_hash=?")
       .bind(key, hash, checkingAt, id, doc.version, stored.hash), outboxStatement(db, { type: "translations.published", ticker: doc.ticker }, checkingAt)]);
-    const token = await previewToken(env, doc.kind, doc.ticker, doc.subject, doc.version, Date.now(), "zh-CN");
-    const origin = env.SPONTRA_PUBLIC_ORIGIN!;
-    const url = new URL("/article-preview", origin);
-    url.searchParams.set("lang", "zh-CN"); url.searchParams.set("token", token);
     // Translation checks exercise the actual report and its interactions, without another content-generation run.
     await check();
-    const { probeRenderedArtifact } = await import("../../foundation/visual-qa/index.ts");
-    const probe = await probeRenderedArtifact(env.BROWSER, url.href, doc.blocks.map(b => b.id), { expectedHash: hash, captureScreenshots: false });
+    const { probeInlineArtifact } = await import("../../foundation/visual-qa/index.ts");
+    const probe = await probeInlineArtifact(env.BROWSER, { html, css: stored.css, lang: "zh-CN" }, doc.blocks.map(b => b.id), { captureScreenshots: false });
     const qa = {
       issues: probe.issues,
       scores: null,

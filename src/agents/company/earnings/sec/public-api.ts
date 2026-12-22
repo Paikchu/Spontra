@@ -22,7 +22,7 @@ import {
   type PublicFilingPage,
   type PublicSecFiling,
 } from "../filings-contract.ts";
-import { ANALYSIS_API_SCHEMA_VERSION } from "../../../../lib/versions.ts";
+import { ANALYSIS_API_SCHEMA_VERSION } from "../../../../lib/common.ts";
 
 /**
  * The filing read queries. This module reaches storage, so it belongs to the analysis backend and

@@ -1,10 +1,5 @@
 import { isLocale, type Locale } from "../../lib/locale.ts";
 import type { HomeCompany, HomeDigest } from "../support/home-contract.ts";
-import { readHomeDigest } from "../support/home-digest.ts";
-
-export async function getPublicHomeDigest(database: D1Database): Promise<HomeDigest> {
-  return readHomeDigest(database);
-}
 
 /** `?lang=` only. English needs no parameter. A stray or unknown parameter is refused. */
 export function homeLocale(params: URLSearchParams): Locale | null | "reject" {

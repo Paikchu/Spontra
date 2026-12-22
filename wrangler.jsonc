@@ -54,14 +54,8 @@
   "vectorize": [
     { "binding": "TAGS_INDEX", "index_name": "business-tags" }
   ],
-  // This Worker owns the analysis data model: it is the only writer, and since the read API landed
-  // it is also the only reader — the Web Worker no longer binds this database at all. The id is an
-  // account-scoped identifier, not a credential, and is committed here the way the bucket and
-  // Worker names above are. The database itself is unchanged: same name, same id, same rows.
-  //
-  // `migrations_dir` moved from `../web/migrations` to this Worker's own directory when ownership
-  // moved. The files kept their names, so `d1_migrations` — which records applied migrations by
-  // filename — still matches every one of them and nothing is reapplied.
+  // Single-Worker D1 database owning the analysis data model, migrations, and read/write APIs.
+  // The database id is an account-scoped identifier, not a credential.
   "d1_databases": [
     {
       "binding": "DB",
@@ -70,14 +64,9 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Admin login attempts, limited by Cloudflare across isolates. The namespace_id is an
+  // Public read API rate limiting enforced by Cloudflare across isolates. The namespace_id is an
   // account-scoped integer, not a secret.
   "ratelimits": [
-    {
-      "name": "REPORT_ADMIN_RATE_LIMIT",
-      "namespace_id": "1004",
-      "simple": { "limit": 10, "period": 60 }
-    },
     {
       "name": "PUBLIC_READ_LIMIT",
       "namespace_id": "1002",

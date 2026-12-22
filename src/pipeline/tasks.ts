@@ -3,6 +3,7 @@ import { allowData, dataTickers } from "../foundation/financials/runtime/policy.
 import { companyPolicyEnvironment, featureTickersFor } from "../foundation/financials/data/company-policy.ts";
 import { deriveCompany, REPORT_QUARTERS_VERSION, REPORT_SELECTION_VERSION } from "../foundation/financials/data/derived.ts";
 import { ARCHIVE_PREFIX, disclosureAuditPrefix, PRUNE_GRACE_MS } from "../foundation/financials/data/disclosure-audit.ts";
+import { cacheKeyPrefixRange } from "../foundation/storage/sec-cache.ts";
 import type { AnalysisEnv } from "../operations.ts";
 import type { TaskMessage } from "./messages.ts";
 import { delaySeconds } from "./router.ts";
@@ -94,9 +95,9 @@ export const TASK_IMPLEMENTATIONS: Record<TaskName, TaskImplementation> = {
       let deleted = 0;
       if (ripe.length) {
         // A copy is kept if a current pointer or a transcript still names it.
-        const prefix = disclosureAuditPrefix(ticker);
+        const [from, to] = cacheKeyPrefixRange(disclosureAuditPrefix(ticker));
         const pointers = (await db.prepare("SELECT json_extract(payload, '$.rawKey') raw, json_extract(payload, '$.inventoryKey') inventory, json_extract(payload, '$.statementsKey') statements FROM sec_cache WHERE cache_key >= ? AND cache_key < ?")
-          .bind(prefix, prefix.slice(0, -1) + ";").all<{ raw: string | null; inventory: string | null; statements: string | null }>()).results;
+          .bind(from, to).all<{ raw: string | null; inventory: string | null; statements: string | null }>()).results;
         const transcripts = (await db.prepare("SELECT raw_key FROM company_transcripts WHERE raw_key IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ripe.map(r => r.key))).all<{ raw_key: string }>()).results;
         const kept = new Set([...pointers.flatMap(p => [p.raw, p.inventory, p.statements]), ...transcripts.map(t => t.raw_key)]);
         const doomed = ripe.map(r => r.key).filter(key => key.startsWith(ARCHIVE_PREFIX) && !kept.has(key));

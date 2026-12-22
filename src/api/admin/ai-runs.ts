@@ -328,7 +328,7 @@ export async function handleAiRunsAdminRequest(request: Request, env: AnalysisEn
       if (!(await scopeTickers(env, "publication")).includes(translations[1]!)) return json({ error: "该公司没有已发布内容。" }, 404);
       const [, ticker, action] = translations;
       if (action === "preference" && request.method === "POST") return saveTranslationPreference(request, db, ticker!, now);
-      if ((action === "runs" || !action) && request.method === "POST") return startTranslation(request, env, db, ticker!, now);
+      if (action === "runs" && request.method === "POST") return startTranslation(request, env, db, ticker!, now);
       if (!action && request.method === "GET") return json(await translationsAdmin(env, ticker!));
       return json({ error: "Not found" }, 404);
     }

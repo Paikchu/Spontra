@@ -1,9 +1,6 @@
 import type { ChatCompletionCreateParamsStreaming } from "openai/resources/chat/completions";
 import { SEC_FALLBACK_MODEL } from "../../lib/retry-policy.ts";
-import { readEndpoints, type StoredEndpoint } from "../pi/endpoints.ts";
 import { catalogReasoningProfile, inferProtocolFromUrl } from "./capabilities.ts";
-import { deepseekAdapter } from "./deepseek.ts";
-import { openrouterAdapter } from "./openrouter.ts";
 import { readStoredProviders } from "./store.ts";
 import {
   DEEPSEEK_BASE_URL,
@@ -11,7 +8,6 @@ import {
   OPENAI_BASE_URL,
   type ChatCompletionStreamBody,
   type ChatRequestInput,
-  type LlmProviderAdapter,
   type ProviderEnv,
   type ProviderProtocol,
   type ResolvedModelTarget,
@@ -37,12 +33,14 @@ export {
   updateProviderCapabilities,
 } from "./store.ts";
 
-export const LLM_PROVIDERS: Record<"deepseek" | "openrouter", LlmProviderAdapter> = {
-  deepseek: deepseekAdapter,
-  openrouter: openrouterAdapter,
-};
+export function openrouterHeaders(env: ProviderEnv): Record<string, string> {
+  return {
+    ...(env.SPONTRA_PUBLIC_ORIGIN ? { "HTTP-Referer": env.SPONTRA_PUBLIC_ORIGIN } : {}),
+    "X-Title": "Spontra Analysis",
+  };
+}
 
-/** Pi provider id reserved for legacy in-flight sessions and custom `ai_endpoints` models. */
+/** Pi provider id reserved for legacy in-flight sessions and configured provider models. */
 export const PI_LEGACY_PROVIDER = "spontra";
 
 export function isOfficialOpenAiUrl(url: string): boolean {
@@ -74,7 +72,7 @@ function builtInDeepseekProvider(env: ProviderEnv, isActive = true): ResolvedPro
     name: "DeepSeek",
     label: "DeepSeek",
     protocol: "deepseek",
-    baseUrl: env.PI_MODEL_BASE_URL?.trim() || DEEPSEEK_BASE_URL,
+    baseUrl: DEEPSEEK_BASE_URL,
     apiKey,
     keyHint: apiKey.length > 4 ? apiKey.slice(-4) : "",
     keySource: apiKey ? "env" : "none",
@@ -190,16 +188,13 @@ export function activeProvider(env: ProviderEnv, storedInput?: readonly StoredPr
 
 export function knownModelChoices(
   env: ProviderEnv,
-  endpointsInput?: readonly StoredEndpoint[],
   storedInput?: readonly StoredProvider[],
 ): string[] {
   const { providers } = resolveProviders(env, storedInput);
-  const endpoints = endpointsInput ?? readEndpoints(env);
   return [
     ...new Set([
       ...providers.map((provider) => provider.modelName),
       ...DEEPSEEK_SUGGESTED_MODELS,
-      ...endpoints.map((endpoint) => endpoint.name),
     ].filter(Boolean)),
   ];
 }
@@ -209,11 +204,9 @@ export function resolveModelTarget(
   modelId: string,
   options?: {
     providerId?: string | null;
-    endpoints?: readonly StoredEndpoint[];
     storedProviders?: readonly StoredProvider[];
   },
 ): ResolvedModelTarget {
-  const endpoints = options?.endpoints ?? readEndpoints(env);
   const { activeProviderId, providers } = resolveProviders(env, options?.storedProviders);
   const active = providers.find((p) => p.id === activeProviderId) ?? providers[0]!;
 
@@ -236,28 +229,9 @@ export function resolveModelTarget(
         supportedEfforts: caps.supportedEfforts,
         defaultEffort: caps.defaultEffort,
         ...(explicit.providerRouting ? { providerRouting: explicit.providerRouting } : {}),
-        ...(explicit.protocol === "openrouter" ? { headers: LLM_PROVIDERS.openrouter.headers?.(env) } : {}),
+        ...(explicit.protocol === "openrouter" ? { headers: openrouterHeaders(env) } : {}),
       };
     }
-  }
-
-  const custom = endpoints.find((endpoint) => endpoint.name === modelId);
-  if (custom) {
-    const protocol = inferProtocolFromUrl(custom.url);
-    return {
-      providerId: "custom",
-      providerName: custom.name,
-      piProviderId: PI_LEGACY_PROVIDER,
-      thinkingProtocol: protocol,
-      supportsJsonObjectResponseFormat: protocol !== "openrouter",
-      modelId,
-      baseUrl: custom.url,
-      apiKey: custom.apiKey,
-      supportedEfforts: [custom.thinkingLevel],
-      defaultEffort: custom.thinkingLevel,
-      ...(protocol === "openrouter" ? { headers: LLM_PROVIDERS.openrouter.headers?.(env) } : {}),
-      fixedThinkingLevel: custom.thinkingLevel,
-    };
   }
 
   const matched =
@@ -284,7 +258,7 @@ export function resolveModelTarget(
     supportedEfforts: caps.supportedEfforts,
     defaultEffort: caps.defaultEffort,
     ...(matched.providerRouting ? { providerRouting: matched.providerRouting } : {}),
-    ...(matched.protocol === "openrouter" ? { headers: LLM_PROVIDERS.openrouter.headers?.(env) } : {}),
+    ...(matched.protocol === "openrouter" ? { headers: openrouterHeaders(env) } : {}),
   };
 }
 
@@ -328,7 +302,17 @@ export function buildChatCompletionRequest(
   }
 
   if (target.thinkingProtocol === "deepseek") {
-    return LLM_PROVIDERS.deepseek.buildChatRequest!({ ...input, effort: effectiveEffort });
+    const disableThinking = effectiveEffort === null || effectiveEffort === "off";
+    return {
+      model: input.model,
+      messages: input.messages,
+      thinking: { type: disableThinking ? "disabled" : "enabled" },
+      ...(disableThinking ? {} : { reasoning_effort: effectiveEffort as ChatCompletionCreateParamsStreaming["reasoning_effort"] }),
+      max_tokens: input.maxTokens,
+      response_format: { type: "json_object" },
+      stream: true,
+      stream_options: { include_usage: true },
+    };
   }
 
   const omitEffort = !supportsReasoning || effectiveEffort === null || effectiveEffort === "off";

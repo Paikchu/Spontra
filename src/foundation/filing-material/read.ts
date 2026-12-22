@@ -1,21 +1,14 @@
 import { getMaterialMarkdown } from "./markdown.ts";
-import type { MaterialFiling, MaterialIndexedBlock, MaterialPage, MaterialSnapshot, MaterialTable } from "./contract.ts";
+import type { MaterialFiling, MaterialIndexedBlock, MaterialPage, MaterialSnapshot } from "./contract.ts";
 import { factText, periodText } from "./filing-facts.ts";
-import { csvFromTable } from "./runtime.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import type { SecFiling } from "../sec-archive/filing-types.ts";
 import { MATERIAL_READ_BYTES } from "./contract.ts";
+import { csvFromTable } from "./runtime.ts";
 
-type PreparedReadCache={prepared:ReadonlySet<string>;ranges:Map<string,Promise<Uint8Array>>};
-type MaterialReadEnv = { SEC_FILINGS: Pick<AnalysisEnv["SEC_FILINGS"], "get">;preparedMaterialReads?:PreparedReadCache };
+type MaterialReadEnv = { SEC_FILINGS: Pick<AnalysisEnv["SEC_FILINGS"], "get"> };
 const encoder = new TextEncoder();
 const SOURCE_BYTES = MATERIAL_READ_BYTES;
-const preparedIdentity=(snapshot:MaterialSnapshot)=>JSON.stringify([snapshot.ref.ticker,snapshot.ref.accession,snapshot.ref.version,snapshot.markdown.key,snapshot.markdown.bytes]);
-
-/** One operator harness reuses only its pinned material bytes; mutable storage and R2 bodies are never cached. */
-export function withPreparedMaterialReadCache<T extends MaterialReadEnv>(env:T,snapshots:readonly MaterialSnapshot[]):T{
-  return {...env,preparedMaterialReads:{prepared:new Set(snapshots.map(preparedIdentity)),ranges:new Map()}};
-}
 
 export const filingMaterialMeta = (filing: SecFiling): MaterialFiling => ({
   ticker: filing.ticker, accession: filing.accessionNumber, cik: filing.cik, form: filing.form,
@@ -32,20 +25,11 @@ const position = (cursor: string | undefined) => {
 
 async function markdownBytes(env: MaterialReadEnv, snapshot: MaterialSnapshot, offset: number, length: number): Promise<Uint8Array> {
   if (!length) return new Uint8Array();
-  const read=async()=>{
-    const object = await getMaterialMarkdown(env, snapshot, { offset, length });
-    if (!object) throw new Error(`MATERIAL_MARKDOWN_MISSING:${snapshot.ref.accession}:${snapshot.ref.version}`);
-    const bytes = new Uint8Array(await object.arrayBuffer());
-    if (bytes.length !== length) throw new Error(`MATERIAL_RANGE_INCOMPLETE:${offset}:${length}`);
-    return bytes;
-  };
-  const identity=preparedIdentity(snapshot),cache=env.preparedMaterialReads;
-  if(!cache?.prepared.has(identity))return read();
-  const key=JSON.stringify([identity,offset,length]);
-  let pending=cache.ranges.get(key);
-  if(!pending){pending=read();cache.ranges.set(key,pending);}
-  try{return new Uint8Array(await pending);}
-  catch(error){if(cache.ranges.get(key)===pending)cache.ranges.delete(key);throw error;}
+  const object = await getMaterialMarkdown(env, snapshot, { offset, length });
+  if (!object) throw new Error(`MATERIAL_MARKDOWN_MISSING:${snapshot.ref.accession}:${snapshot.ref.version}`);
+  const bytes = new Uint8Array(await object.arrayBuffer());
+  if (bytes.length !== length) throw new Error(`MATERIAL_RANGE_INCOMPLETE:${offset}:${length}`);
+  return bytes;
 }
 
 export const materialBlockId = (sourceId: string): string => /^(.+)#(?:(?:rows:)?\d+-\d+|cell:\d+:\d+)$/.exec(sourceId)?.[1] ?? sourceId;
@@ -80,24 +64,6 @@ export async function readFilingMarkdown(env: MaterialReadEnv, snapshot: Materia
       ? `${block.id}#${from - block.range.offset}-${to - block.range.offset}` : block.id];
   });
   return { ref: snapshot.ref, text, blockIds, nextCursor: end < snapshot.markdown.bytes ? String(end) : null, toc: snapshot.toc };
-}
-
-export function findFilingTables(snapshot: Pick<MaterialSnapshot, "tables">, query: { name?: string; description?: string; limit?: number; cursor?: string } = {}): { tables: MaterialTable[]; nextCursor: string | null } {
-  const words = [query.name, query.description].filter(Boolean).join(" ").toLowerCase().split(/\s+/).filter(Boolean);
-  const tables = snapshot.tables.filter(table => words.every(word => `${table.title} ${table.description}`.toLowerCase().includes(word)));
-  const start = position(query.cursor), end = start + (query.limit ?? 30);
-  return { tables: tables.slice(start, end), nextCursor: end < tables.length ? String(end) : null };
-}
-
-export function readFilingTable(snapshot: Pick<MaterialSnapshot, "tables" | "ref">, tableId: string, request: { cursor?: string; rows?: number } = {}) {
-  const table = snapshot.tables.find(item => item.tableId === tableId);
-  if (!table) throw new Error(`Unknown table ${tableId} in material ${snapshot.ref.version}`);
-  const start = Math.min(position(request.cursor), table.table.rows.length), end = Math.min(start + (request.rows ?? 250), table.table.rows.length);
-  const csv = start === 0 && end >= table.table.rows.length ? table.csv : csvFromTable({ ...table.table, rows: table.table.rows.slice(start, end) });
-  return { ref: snapshot.ref, table, csv, sourceId: `${tableId}#rows:${start}-${end}`, rowStart: start, rowEnd: end,
-    columns: [table.table.rowHeader ?? "Item", ...table.table.columns],
-    cellReference: { template: `${tableId}#cell:{row}:{column}`, rowBase: 0, columnBase: 0, rowHeaderColumn: 0 },
-    nextCursor: end < table.table.rows.length ? String(end) : null };
 }
 
 async function blockContains(env: MaterialReadEnv, snapshot: MaterialSnapshot, block: MaterialIndexedBlock, terms: string[]): Promise<boolean> {

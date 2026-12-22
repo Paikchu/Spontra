@@ -1,4 +1,5 @@
 import type { AnalysisEnv } from "../operations.ts";
+import { sha256 } from "../lib/sha256.ts";
 import type { TaskMessage } from "./messages.ts";
 import type { TaskName } from "./registry.ts";
 
@@ -60,8 +61,7 @@ export async function previewScheduledAnalysisResume(db: D1Database, ticker?: st
   const pauses = await scheduledAnalysisPauses(db);
   const held = await readHeld(db, releaseFilter(pauses, ticker));
   const payload = JSON.stringify(held);
-  const hash = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(payload));
-  const token = Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+  const token = await sha256(payload);
   return { token, held };
 }
 

@@ -161,11 +161,13 @@ async function readFiling(env: DisclosureArchiveEnv, record: StoredAudit, indust
  * change made during the year, or at its end, moves those years in the new annual report.
  */
 export function filingQuarters(filing: { html: string; source: DocumentSource }, thirdQuarter: { html: string; source: DocumentSource } | null, priorAnnual: { html: string; source: DocumentSource } | null = null): BusinessFlowQuarter[] {
+  if (filing.html.length > SEC_DOCUMENT_MAX_BYTES) return [];
   const reviewed = priorPresentationOnly(filing.html);
-  let quarters = extractDisclosedQuarters(filing.html, filing.source).quarters;
+  const annual = readReportedFacts(filing.html, filing.source);
+  let quarters = extractDisclosedQuarters(filing.html, filing.source, [], annual).quarters;
   const worded = !!thirdQuarter && reviewed && priorPresentationOnly(thirdQuarter.html);
   if (thirdQuarter && (worded || priorAnnual)) {
-    const annual = readReportedFacts(filing.html, filing.source), nineMonths = readReportedFacts(thirdQuarter.html, thirdQuarter.source);
+    const nineMonths = readReportedFacts(thirdQuarter.html, thirdQuarter.source);
     if (!annual.issues.length && !nineMonths.issues.length) {
       const fourth = fiscalFourthQuarters(annual.facts, nineMonths.facts, filing.source.revenueStructure);
       const prior = worded ? null : readReportedFacts(priorAnnual!.html, priorAnnual!.source);

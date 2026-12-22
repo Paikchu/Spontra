@@ -140,16 +140,6 @@ struct PublicReportSummaryDTO: Decodable, Identifiable, Hashable, Sendable {
     var shortDate: String {
         FinanceFormat.isoDay(asOf ?? publishedAt ?? "")
     }
-
-    var freshnessLabel: String {
-        switch freshnessStatus {
-        case "valid": "有效"
-        case "updating": "更新中"
-        case "review_required": "待复核"
-        case "stale": "需关注更新"
-        default: "已发布"
-        }
-    }
 }
 
 struct PublicResearchDetailResponse: Decodable, Sendable {
@@ -793,8 +783,6 @@ struct FilingHighlightDTO: Decodable, Hashable, Sendable {
     let text: String
 }
 
-struct FilingDigestBulletDTO: Decodable, Hashable, Sendable {}
-
 struct PublicFilingDigestDTO: Decodable, Sendable {
     /// Calendar day supplied by the earnings feed. It stays fixed across later report editions.
     let earningsDate: String?
@@ -806,10 +794,7 @@ struct PublicFilingDigestDTO: Decodable, Sendable {
     let periodLabel: String?
     let date: String?
     let headline: String?
-    let bullets: [FilingDigestBulletDTO]?
     let analystView: String?
-    let risks: [String]?
-    let guidance: [String]?
     let hasReport: Bool?
     let isEarningsReport: Bool?
     let reportTitle: String?
@@ -859,9 +844,7 @@ extension PublicFilingDigestDTO {
         if periodEnd.trimmedNonEmpty != nil {
             return true
         }
-        let hasBullets = !(bullets ?? []).isEmpty
-        let hasAnalystView = analystView.trimmedNonEmpty != nil
-        return !hasBullets && !hasAnalystView
+        return analystView.trimmedNonEmpty == nil
     }
 }
 
@@ -1067,6 +1050,32 @@ enum FinanceFormat {
         guard let value, value.isFinite else { return "—" }
         let prefix = value > 0 ? "+" : ""
         return prefix + currency(value, code: code)
+    }
+
+    static func currencySymbol(for code: String) -> String {
+        switch code.uppercased() {
+        case "USD": "$"
+        case "CAD": "CA$"
+        case "HKD": "HK$"
+        case "EUR": "€"
+        case "GBP": "£"
+        case "CNY", "JPY": "¥"
+        default: "\(code.uppercased()) "
+        }
+    }
+
+    static func quantity(_ value: Double) -> String {
+        abs(value.rounded() - value) < 0.0001
+            ? String(format: "%.0f", value)
+            : String(format: "%.2f", value)
+    }
+
+    static func pct(_ value: Double, digits: Int = 1) -> String {
+        String(format: "%.\(digits)f%%", value)
+    }
+
+    static func signedPct(_ value: Double, digits: Int = 1) -> String {
+        String(format: "%+.\(digits)f%%", value)
     }
 
     static func isoDay(_ raw: String) -> String {

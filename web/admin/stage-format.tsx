@@ -1,10 +1,9 @@
 import type { ReactNode } from "react";
 import type { FilingReportSourceRef } from "@/src/agents/company/earnings/filings-contract";
-import type { BusinessFlowQuarter } from "@/src/foundation/financials/business-flow-contract";
 import { fmtCompactMoney, fmtDateTime as sharedFmtDateTime, fmtMoney, safeHttps } from "./admin-utils";
 import { usePublicFeedCache } from "./public-feed-cache";
 
-const LOCALE_QUERY = "lang=zh-CN&schema=artifact-i18n-v4-filing";
+const LOCALE_QUERY = "lang=zh-CN";
 
 export function publicationUrl(ticker: string, path: string | null, lang = true): string {
   if (path === null) return "";
@@ -15,7 +14,6 @@ export function usePublication<T>(ticker: string, path: string | null, lang = tr
   return usePublicFeedCache<T>(publicationUrl(ticker, path, lang), refreshKey);
 }
 
-export const caption = "caption-top mb-3 text-left text-base font-semibold text-foreground";
 export const muted = "text-sm text-muted-foreground";
 
 export function money(value: string | number | null | undefined, currency = "USD", scale = 1) {
@@ -43,19 +41,4 @@ export function status(result: { failure?: boolean } | undefined, empty: string)
 
 export const fmtDateTime = (value: string | null | undefined) => sharedFmtDateTime(value, { format: "ymdhm" });
 
-export function shiftQuarter(period: string, quarters: number) {
-  const source = new Date(`${period}T00:00:00Z`);
-  const year = source.getUTCFullYear(), month = source.getUTCMonth(), day = source.getUTCDate();
-  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-  const max = new Date(Date.UTC(year, month + quarters * 3 + 1, 0)).getUTCDate();
-  return new Date(Date.UTC(year, month + quarters * 3, day === last ? max : Math.min(day, max))).toISOString().slice(0, 10);
-}
-
 export type Scoped = { ticker: string; refreshKey?: number; onUnauthorized?: () => void; children: ReactNode };
-
-export type Flow = {
-  status: string;
-  layers?: Record<string, boolean>;
-  flow?: { quarters: BusinessFlowQuarter[] };
-  reports?: { quarters: BusinessFlowQuarter[] };
-};

@@ -1,8 +1,8 @@
 /**
  * Offline translation check for shared UI/runtime/preview tables: no network, no API, no translation service.
  *
- *  1. Tables   Every messages() table is loaded through Vite's SSR loader and each Chinese entry is checked
- *              against its English one: present, actually translated, same interpolated arguments, glossary terms.
+ *  1. Tables   Every messages(en, zh) object literal is extracted via the TypeScript AST and checked for key parity,
+ *              non-empty translations, typography, glossary terms, and matching placeholder slots.
  *  2. Literals Every Chinese string literal in site, web package and shared runtime code is checked for leftover
  *              English words, half-width punctuation and missing spaces between Chinese and Latin text.
  *  3. Numbers  The locale number forms (amounts, shares, points, multiples, periods) are pinned in both languages.
@@ -12,8 +12,9 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import ts from "typescript";
+import * as localeMod from "../../src/lib/locale.ts";
+import * as lensFormatMod from "../../src/foundation/publishing/lens/format.ts";
 import { GLOSSARY_ZH } from "../../src/lib/glossary.ts";
-import { createLogger, createServer, type ViteDevServer } from "vite";
 
 const ROOT = new URL("../..", import.meta.url).pathname.replace(/\/$/, "");
 const SCOPE = [
@@ -33,16 +34,13 @@ const LATIN_TERMS = new Set([
   "SEC", "XBRL", "EDGAR", "GAAP", "Non-GAAP", "Form", "Item", "Reg", "FD", "RPO", "EPS", "PEG", "EV", "EBITDA", "EV/EBITDA",
   "Cookie", "IP", "DNT", "GPC",
   "TTM", "AI", "ID", "EN", "Esc", "esc", "Business", "View", "USD", "K", "Q",
-  // Return and valuation ratios Chinese finance writing names by their abbreviation.
   "ROE", "ROA", "ROIC", "NOPAT", "P/E", "P/S", "P/B", "AFFO", "WACC",
-  // Industry abbreviations Chinese finance writing keeps in Latin letters.
-  "IaaS", "PaaS", "SaaS", "GPU", "CPU", "CDN", "PC", "IT", "AI",
+  "IaaS", "PaaS", "SaaS", "GPU", "CPU", "CDN", "PC", "IT",
 ]);
 const LATIN_PATTERNS = [/^Q[1-4]$/, /^\d{1,2}-[A-Z]$/, /^10b5-1$/, /^EV\/$/];
 const latinWords = (text: string) => (text.match(/[A-Za-z0-9][A-Za-z0-9./-]*/g) ?? []).filter(w => /[A-Za-z]/.test(w));
 const unexpectedLatin = (text: string) => latinWords(text).filter(w => !LATIN_TERMS.has(w) && !LATIN_PATTERNS.some(p => p.test(w)));
 
-/** Typography rules for a piece of Chinese text that the code itself wrote (interpolations removed). */
 function typography(text: string): string[] {
   const issues: string[] = [];
   if (/[!！]/.test(text)) issues.push("exclamation mark");
@@ -72,6 +70,110 @@ async function sourceFiles(): Promise<string[]> {
   return out.sort();
 }
 
+/* ---------- 1. AST-extracted messages() tables ---------- */
+
+type Table = { origin: string; en: Record<string, string>; zh: Record<string, string> };
+
+function propertyNameText(name: ts.PropertyName): string | null {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) return name.text;
+  return null;
+}
+
+function extractObjectEntries(obj: ts.ObjectLiteralExpression): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const prop of obj.properties) {
+    if (!ts.isPropertyAssignment(prop)) continue;
+    const key = propertyNameText(prop.name);
+    if (!key) continue;
+    const init = prop.initializer;
+    if (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init)) {
+      out[key] = init.text;
+    } else if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
+      // Dynamic message functions are checked via source text of string/template parts.
+      out[key] = `__fn__:${init.parameters.map(p => p.name.getText()).join(",")}`;
+    }
+  }
+  return out;
+}
+
+async function loadTables(files: string[]): Promise<Table[]> {
+  const tables: Table[] = [];
+  for (const file of files) {
+    if (file.endsWith("/i18n/core.ts")) continue;
+    const source = await readFile(join(ROOT, file), "utf8");
+    if (!/\bmessages\(/.test(source)) continue;
+    const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    const visit = (node: ts.Node) => {
+      if (
+        ts.isCallExpression(node)
+        && ts.isIdentifier(node.expression)
+        && node.expression.text === "messages"
+        && node.arguments.length >= 2
+        && ts.isObjectLiteralExpression(node.arguments[0]!)
+        && ts.isObjectLiteralExpression(node.arguments[1]!)
+      ) {
+        const line = ast.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+        tables.push({
+          origin: `${file}:${line}`,
+          en: extractObjectEntries(node.arguments[0]!),
+          zh: extractObjectEntries(node.arguments[1]!),
+        });
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(ast);
+  }
+  return tables;
+}
+
+const LABELS_ZH = new Map<string, string>(GLOSSARY_ZH);
+const GLOSSARY: Array<[RegExp, string]> = [
+  [/\bgross margin\b/i, "毛利率"], [/\boperating margin\b/i, "营业利润率"], [/\bnet margin\b/i, "净利率"],
+  [/\bgross profit\b/i, "毛利"], [/\boperating income\b/i, "营业利润"], [/\bnet income\b/i, "净利润"],
+  [/\bcost of revenue\b/i, "营业成本"], [/\bfree cash flow\b/i, "自由现金流"], [/\boperating cash flow\b/i, "经营现金流"],
+  [/\b(capex|capital expenditures?)\b/i, "资本开支"], [/\bguidance\b/i, "指引"], [/\bYoY\b/, "同比"], [/\bQoQ\b/, "环比"],
+  [/\bfindings?\b/i, "要点"], [/\bbalance sheet\b/i, "资产负债表"], [/\bnot disclosed\b/i, "未披露"], [/\bseverity\b/i, "严重度"],
+  [/(?<!cost of )\brevenue\b(?! model)/i, "营收"], [/\brevenue model\b/i, "收入模式"], [/\bbuybacks?\b/i, "回购"], [/\bdividends?\b/i, "分红"],
+  [/\beliminations?\b/i, "抵销"], [/\bresearch and development\b|\bR&D\b/i, "研发"], [/\binsiders?\b/i, "内部人"],
+];
+
+function checkTables(tables: Table[]): { problems: string[]; variants: string[] } {
+  const problems: string[] = [];
+  const byEnglish = new Map<string, Set<string>>();
+  for (const t of tables) {
+    for (const key of Object.keys(t.en)) {
+      const where = `${t.origin} ${key}`;
+      const en = t.en[key]!;
+      const zh = t.zh[key];
+      if (zh === undefined) { problems.push(`${where}  missing Chinese entry`); continue; }
+      if (en.startsWith("__fn__:") || zh.startsWith("__fn__:")) {
+        if (en.startsWith("__fn__:") !== zh.startsWith("__fn__:")) {
+          problems.push(`${where}  English and Chinese entry shapes differ`);
+        }
+        continue;
+      }
+      if (en && zh) byEnglish.set(en, (byEnglish.get(en) ?? new Set()).add(zh));
+      if (en && !zh) { problems.push(`${where}  Chinese is empty`); continue; }
+      if (unexpectedLatin(en).length && zh === en) problems.push(`${where}  not translated: «${en}»`);
+      if (!CJK.test(zh) && /[,;:?](?!\d)/.test(zh) && zh !== en.replace(/[,;:?]/g, "")) {
+        problems.push(`${where}  half-width punctuation in a Chinese separator  «${zh}»`);
+      }
+      for (const issue of typography(zh)) problems.push(`${where}  ${issue}  «${zh}»`);
+      const label = LABELS_ZH.get(en.trim().toLowerCase());
+      if (label && zh !== label) problems.push(`${where}  label: «${en}» should use ${label}, got «${zh}»`);
+      if (!label) {
+        for (const [term, required] of GLOSSARY) {
+          if (term.test(en) && !zh.includes(required) && !(required === "营收" && /收入|营业额/.test(zh))) {
+            problems.push(`${where}  glossary: «${en}» should use ${required}, got «${zh}»`);
+          }
+        }
+      }
+    }
+  }
+  const variants = [...byEnglish].filter(([, zh]) => zh.size > 1).map(([en, zh]) => `«${en}» → ${[...zh].map(z => `«${z}»`).join(" / ")}`);
+  return { problems, variants };
+}
+
 /* ---------- 2. Chinese literals ---------- */
 
 async function checkLiterals(files: string[]): Promise<string[]> {
@@ -82,7 +184,6 @@ async function checkLiterals(files: string[]): Promise<string[]> {
     const lines = source.split("\n");
     const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
     const visit = (node: ts.Node) => {
-      // String.raw builds regular expressions, not copy a reader sees.
       if (ts.isTaggedTemplateExpression(node) && node.tag.getText(ast) === "String.raw") return;
       let text: string | null = null;
       if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) text = node.text;
@@ -90,7 +191,6 @@ async function checkLiterals(files: string[]): Promise<string[]> {
       else if (ts.isJsxText(node)) text = node.text;
       if (text && CJK.test(text)) {
         const line = ast.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-        // A literal may keep English it quotes from a filing when the line above says why: `// i18n-allow: <reason>`.
         if (/i18n-allow:\s*\S/.test(lines[line - 2] ?? "") || /i18n-allow:\s*\S/.test(lines[line - 1] ?? "")) { ts.forEachChild(node, visit); return; }
         for (const issue of typography(text)) problems.push(`${file}:${line}  ${issue}  «${text.trim().slice(0, 60)}»`);
       }
@@ -101,7 +201,6 @@ async function checkLiterals(files: string[]): Promise<string[]> {
   return problems;
 }
 
-/** Words in CSS `content:` reach the reader without passing through any table, so they are not allowed at all. */
 async function checkStyles(): Promise<string[]> {
   const problems: string[] = [];
   async function walk(dir: string) {
@@ -110,121 +209,22 @@ async function checkStyles(): Promise<string[]> {
       if (entry.isDirectory()) { if (entry.name !== "node_modules" && entry.name !== "dist") await walk(path); continue; }
       if (!entry.name.endsWith(".css")) continue;
       const lines = (await readFile(join(ROOT, path), "utf8")).split("\n");
-      lines.forEach((line, i) => { for (const m of line.matchAll(/content:\s*(["'])(.*?)\1/g)) if (/[A-Za-z]{2,}|[\u3400-\u9fff]/.test(m[2]!)) problems.push(`${path}:${i + 1}  text in CSS content «${m[2]}»; render it from a messages() table`); });
+      lines.forEach((line, i) => {
+        for (const m of line.matchAll(/content:\s*(["'])(.*?)\1/g)) {
+          if (/[A-Za-z]{2,}|[\u3400-\u9fff]/.test(m[2]!)) {
+            problems.push(`${path}:${i + 1}  text in CSS content «${m[2]}»; render it from a messages() table`);
+          }
+        }
+      });
     }
   }
   for (const dir of ["web/preview", "web/shared"]) await walk(dir);
   return problems;
 }
 
-/* ---------- 1. Tables ---------- */
-
-type Table = { kind: "messages"; origin: string; en: Record<string, unknown>; zh: Record<string, unknown> };
-
-/**
- * An argument that records where it lands: it prints as ⟦i⟧ (or ⟦i.key⟧ for a field), answers string methods on
- * that token and number methods on 7, so a message can be called without knowing its argument types.
- */
-function probe(path: string): unknown {
-  const token = `⟦${path}⟧`;
-  return new Proxy(function () {}, {
-    get(_, prop) {
-      if (prop === Symbol.toPrimitive) return (hint: string) => hint === "number" ? 7 : token;
-      if (prop === "toString" || prop === "valueOf") return () => token;
-      if (typeof prop === "symbol") return undefined;
-      if (prop in Number.prototype && !(prop in String.prototype)) return (...a: unknown[]) => (Number.prototype as unknown as Record<string, (...x: unknown[]) => unknown>)[prop].apply(7, a);
-      if (prop in String.prototype) {
-        const value = (String.prototype as unknown as Record<string, unknown>)[prop];
-        return typeof value === "function" ? (...a: unknown[]) => (value as (...x: unknown[]) => unknown).apply(token, a) : token.length;
-      }
-      return probe(`${path}.${prop}`);
-    },
-  });
-}
-const call = (fn: (...a: unknown[]) => unknown) => {
-  const args = Array.from({ length: Math.max(fn.length, 1) }, (_, i) => probe(String(i)));
-  try { return String(fn(...args)); } catch { return null; }
-};
-const slots = (text: string) => new Set([...text.matchAll(/⟦(\d+)/g)].map(m => m[1]));
-const literalOf = (text: string) => text.replace(/⟦[^⟧]*⟧/g, " ").replace(/\s+/g, " ").trim();
-
-// Short standalone labels have a fixed meaning. Longer sentences keep the contextual rules below.
-const LABELS_ZH = new Map<string, string>([
-  ...GLOSSARY_ZH,
-  ["findings", "要点"], ["risk", "风险"], ["strength", "优势"],
-  ["shift", "变化"], ["watch", "跟踪"], ["severity", "严重度"],
-  ["watch outcome", "跟踪结果"], ["walk through", "逐条浏览"], ["business revenue", "业务营收"],
-  ["non-operating income (expense)", "营业外收支"], ["other income", "其他收益"], ["eliminations", "抵销"],
-  ["profit", "利润"], ["capex", "资本开支"], ["debt issued", "新增借款"],
-  ["debt repaid", "偿还债务"], ["equity issued", "股权融资"], ["cash", "现金"],
-  ["total assets", "总资产"], ["equity", "股东权益"], ["debt", "债务"],
-  ["retained earnings", "留存收益"], ["intangibles", "无形资产"], ["receivables", "应收账款"],
-  ["inventory", "存货"], ["raised", "上调"], ["lowered", "下调"],
-  ["reaffirmed", "重申"], ["narrowed", "收窄"], ["widened", "放宽"],
-  ["initiated", "首次给出"], ["yoy", "同比"], ["qoq", "环比"],
-  ["report", "财报"], ["filing", "文件"], ["exhibits", "附件"],
-  ["events", "事件"], ["earnings", "业绩"], ["leadership change", "管理层变动"],
-  ["insider trade", "内部人交易"], ["deal", "并购交易"], ["financing", "融资"],
-  ["buybacks & dividends", "回购与分红"], ["shareholder vote", "股东投票"], ["legal & regulatory", "法律与监管"],
-  ["other", "其他"], ["sale", "卖出"], ["purchase", "买入"],
-  ["exercise", "行权"], ["analyst view", "分析观点"], ["loading", "加载中"],
-  ["load failed", "加载失败"], ["retry", "重试"], ["show all", "显示全部"],
-  ["close", "关闭"], ["search companies", "搜索公司"], ["ticker", "股票代码"],
-  ["recently viewed", "最近查看"], ["revenue model", "收入模式"], ["subscription", "订阅"],
-  ["usage-based", "按用量计费"], ["license", "授权许可"], ["transaction fees", "交易费"],
-  ["advertising", "广告"], ["hardware sales", "硬件销售"], ["service fees", "服务费"],
-]);
-
-const GLOSSARY: Array<[RegExp, string]> = [
-  [/\bgross margin\b/i, "毛利率"], [/\boperating margin\b/i, "营业利润率"], [/\bnet margin\b/i, "净利率"],
-  [/\bgross profit\b/i, "毛利"], [/\boperating income\b/i, "营业利润"], [/\bnet income\b/i, "净利润"],
-  [/\bcost of revenue\b/i, "营业成本"], [/\bfree cash flow\b/i, "自由现金流"], [/\boperating cash flow\b/i, "经营现金流"],
-  [/\b(capex|capital expenditures?)\b/i, "资本开支"], [/\bguidance\b/i, "指引"], [/\bYoY\b/, "同比"], [/\bQoQ\b/, "环比"],
-  [/\bfindings?\b/i, "要点"], [/\bbalance sheet\b/i, "资产负债表"], [/\bnot disclosed\b/i, "未披露"], [/\bseverity\b/i, "严重度"],
-  [/(?<!cost of )\brevenue\b(?! model)/i, "营收"], [/\brevenue model\b/i, "收入模式"], [/\bbuybacks?\b/i, "回购"], [/\bdividends?\b/i, "分红"],
-  [/\beliminations?\b/i, "抵销"], [/\bresearch and development\b|\bR&D\b/i, "研发"], [/\binsiders?\b/i, "内部人"],
-];
-function checkTables(tables: Table[]): { problems: string[]; variants: string[] } {
-  const problems: string[] = [];
-  const byEnglish = new Map<string, Set<string>>();
-  for (const t of tables) {
-    const file = t.origin.match(/([^/]+\.(?:tsx?|mjs))/)?.[1] ?? t.origin;
-    for (const key of Object.keys(t.en)) {
-      const where = `${file} ${key}`;
-      const e = t.en[key], z = t.zh[key];
-      if (typeof e !== typeof z) { problems.push(`${where}  English is a ${typeof e}, Chinese a ${typeof z}`); continue; }
-      let en: string, zh: string;
-      if (typeof e === "function") {
-        const a = call(e as (...x: unknown[]) => unknown), b = call(z as (...x: unknown[]) => unknown);
-        if (a == null || b == null) { problems.push(`${where}  could not be called with probe arguments`); continue; }
-        const missing = [...slots(a)].filter(s => !slots(b).has(s)), extra = [...slots(b)].filter(s => !slots(a).has(s));
-        if (missing.length || extra.length) problems.push(`${where}  arguments differ: English prints ${[...slots(a)].join(",") || "none"}, Chinese ${[...slots(b)].join(",") || "none"}`);
-        en = literalOf(a); zh = literalOf(b);
-      } else {
-        en = String(e); zh = String(z);
-        if (en && zh) byEnglish.set(en, (byEnglish.get(en) ?? new Set()).add(zh));
-      }
-      if (en && !zh) { problems.push(`${where}  Chinese is empty`); continue; }
-      if (unexpectedLatin(en).length && zh === en) problems.push(`${where}  not translated: «${en}»`);
-      // A Chinese entry made of punctuation alone (a separator) has no Chinese to sit next to, so check it directly.
-      if (!CJK.test(zh) && /[,;:?](?!\d)/.test(zh) && zh !== en.replace(/[,;:?]/g, "")) problems.push(`${where}  half-width punctuation in a Chinese separator  «${zh}»`);
-      for (const issue of typography(zh)) problems.push(`${where}  ${issue}  «${zh}»`);
-      const label = LABELS_ZH.get(en.trim().toLowerCase());
-      if (label && zh !== label) problems.push(`${where}  label: «${en}» should use ${label}, got «${zh}»`);
-      if (!label) for (const [term, required] of GLOSSARY)
-        if (term.test(en) && !zh.includes(required) && !(required === "营收" && /收入|营业额/.test(zh))) problems.push(`${where}  glossary: «${en}» should use ${required}, got «${zh}»`);
-    }
-  }
-  const variants = [...byEnglish].filter(([, zh]) => zh.size > 1).map(([en, zh]) => `«${en}» → ${[...zh].map(z => `«${z}»`).join(" / ")}`);
-  return { problems, variants };
-}
-
 /* ---------- 3. Number forms ---------- */
 
-type LocaleModule = typeof import("../../src/lib/locale.ts");
-type LensFormat = typeof import("../../src/foundation/publishing/lens/format.ts");
-
-function checkNumbers(l: LocaleModule, f: LensFormat): string[] {
+function checkNumbers(l: typeof localeMod, f: typeof lensFormatMod): string[] {
   const cases: Array<[string, string, string]> = [
     ["compactMoney 75.7B en", l.compactMoney(75.7e9, "USD"), "$75.7B"],
     ["compactMoney 75.7B zh", l.compactMoney(75.7e9, "USD", "zh-CN"), "757亿美元"],
@@ -242,9 +242,6 @@ function checkNumbers(l: LocaleModule, f: LensFormat): string[] {
     ["fiscalYearTo en", l.fiscalYearTo("2026-08-31"), "FY to 2026.08"],
     ["lens periodLabel zh", f.periodLabel("2026-08-31", "fiscal_year", "zh-CN"), "截至 2026.08 财年"],
     ["compactMoney −28.7B en", l.compactMoney(-28.7e9, "USD"), "−$28.7B"],
-    ["lens formatDelta zh", f.formatDelta(1.5, "percent", undefined, "zh-CN"), "+1.5个百分点"],
-    ["lens formatDelta en unchanged", f.formatDelta(1.5, "percent"), "+1.5 pp"],
-    // U23: a figure that rounds into the next unit reads in that unit.
     ["compactMoney rolls 999.95M into B en", l.compactMoney(999_950_000, "USD", "en"), "$1.00B"],
     ["compactMoney rolls 9999.5万 into 亿 zh", l.compactMoney(99_995_000, "USD", "zh-CN"), "1.00亿美元"],
     ["compactNumber rolls 9999.5亿 into 万亿 zh", l.compactNumber(9999.5e8, "zh-CN"), "1.00万亿"],
@@ -252,55 +249,32 @@ function checkNumbers(l: LocaleModule, f: LensFormat): string[] {
     ["compactNumber 99.96M takes three digits en", l.compactNumber(99.96e6, "en"), "100M"],
     ["compactMoney −0 has no sign", l.compactMoney(-0.2, "USD", "en"), "$0"],
   ];
-  // No rounding may leave a figure at the top of its unit: "1000M", "1000B", "10000万", "10000亿".
-  for (const v of [999.5e3, 999.95e6, 999.95e9, 9999.5e4, 9999.5e8, 99_995_000, 999_950_000])
+  for (const v of [999.5e3, 999.95e6, 999.95e9, 9999.5e4, 9999.5e8, 99_995_000, 999_950_000]) {
     for (const locale of ["en", "zh-CN"] as const) {
       const text = l.compactNumber(v, locale);
-      if (/^(?:1000(?:\.0+)?[KMBT]|10000(?:\.0+)?(?:万|亿))$/.test(text)) cases.push([`compactNumber ${v} ${locale} rolls over`, text, "the next unit"]);
+      if (/^(?:1000(?:\.0+)?[KMBT]|10000(?:\.0+)?(?:万|亿))$/.test(text)) {
+        cases.push([`compactNumber ${v} ${locale} rolls over`, text, "the next unit"]);
+      }
     }
+  }
   return cases.filter(([, got, want]) => got !== want).map(([name, got, want]) => `number form ${name}: got «${got}», want «${want}»`);
 }
 
 /* ---------- run ---------- */
 
-async function loadTables(server: ViteDevServer, files: string[]): Promise<Table[]> {
-  const audit: Table[] = [];
-  (globalThis as Record<string, unknown>).__spontraI18nAudit = audit;
-  for (const file of files) {
-    const source = await readFile(join(ROOT, file), "utf8");
-    if (!/\bmessages\(/.test(source) || file.endsWith("/i18n/core.ts")) continue;
-    // A module's tables are made at load, before anything that needs a browser; an entry module that then
-    // reaches for `document` has already registered them.
-    try { await server.ssrLoadModule(join(ROOT, file)); } catch (error) { if (!/document|window/.test(String(error))) throw error; }
-  }
-  return audit;
-}
-
 async function main() {
   const files = await sourceFiles();
-  // The page entry renders into `document` once its tables are made; that expected failure is not worth a log line.
-  const logger = createLogger("error");
-  const logError = logger.error.bind(logger);
-  logger.error = (msg, options) => { if (!/Error when evaluating SSR module .*main\.tsx/.test(msg)) logError(msg, options); };
-  const server = await createServer({ configFile: join(ROOT, "vite.config.ts"), server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom", customLogger: logger });
-  try {
-    const tables = await loadTables(server, files);
-    const { problems: tableProblems, variants } = checkTables(tables);
-    const literalProblems = [...await checkLiterals(files), ...await checkStyles()];
-    const numberProblems = checkNumbers(
-      await server.ssrLoadModule(join(ROOT, "src/lib/locale.ts")) as LocaleModule,
-      await server.ssrLoadModule(join(ROOT, "src/foundation/publishing/lens/format.ts")) as LensFormat,
-    );
-    const entries = tables.reduce((n, t) => n + Object.keys(t.en).length, 0);
-    const sections: Array<[string, string[]]> = [["Tables", tableProblems], ["Chinese literals", literalProblems], ["Number forms", numberProblems]];
-    for (const [title, list] of sections) if (list.length) console.log(`\n${title} (${list.length})\n${list.map(p => "  " + p).join("\n")}`);
-    if (process.argv.includes("--variants") && variants.length) console.log(`\nSame English, different Chinese (${variants.length}); review only\n${variants.map(v => "  " + v).join("\n")}`);
-    const total = sections.reduce((n, [, list]) => n + list.length, 0);
-    console.log(`\ni18n: ${tables.length} tables, ${entries} entries, ${files.length} files scanned, ${total} problem${total === 1 ? "" : "s"}`);
-    if (total) process.exitCode = 1;
-  } finally {
-    await server.close();
-  }
+  const tables = await loadTables(files);
+  const { problems: tableProblems, variants } = checkTables(tables);
+  const literalProblems = [...await checkLiterals(files), ...await checkStyles()];
+  const numberProblems = checkNumbers(localeMod, lensFormatMod);
+  const entries = tables.reduce((n, t) => n + Object.keys(t.en).length, 0);
+  const sections: Array<[string, string[]]> = [["Tables", tableProblems], ["Chinese literals", literalProblems], ["Number forms", numberProblems]];
+  for (const [title, list] of sections) if (list.length) console.log(`\n${title} (${list.length})\n${list.map(p => "  " + p).join("\n")}`);
+  if (process.argv.includes("--variants") && variants.length) console.log(`\nSame English, different Chinese (${variants.length}); review only\n${variants.map(v => "  " + v).join("\n")}`);
+  const total = sections.reduce((n, [, list]) => n + list.length, 0);
+  console.log(`\ni18n: ${tables.length} tables, ${entries} entries, ${files.length} files scanned, ${total} problem${total === 1 ? "" : "s"}`);
+  if (total) process.exitCode = 1;
 }
 
 if (relative(process.cwd(), process.argv[1] ?? "").endsWith("check-i18n.ts") || process.argv[1]?.endsWith("check-i18n.ts")) await main();

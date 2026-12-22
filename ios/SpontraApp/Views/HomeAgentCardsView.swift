@@ -75,14 +75,14 @@ private struct RebalanceSimCardView: View {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                 metricDeltaCell(
                     title: "最大单票权重",
-                    before: "\(formatPct(simulation.before.top1WeightPct))",
-                    after: "\(formatPct(simulation.after.top1WeightPct))",
+                    before: FinanceFormat.pct(simulation.before.top1WeightPct),
+                    after: FinanceFormat.pct(simulation.after.top1WeightPct),
                     improved: simulation.after.top1WeightPct <= simulation.before.top1WeightPct
                 )
                 metricDeltaCell(
                     title: "现金占比",
-                    before: "\(formatPct(simulation.before.cashWeightPct))",
-                    after: "\(formatPct(simulation.after.cashWeightPct))",
+                    before: FinanceFormat.pct(simulation.before.cashWeightPct),
+                    after: FinanceFormat.pct(simulation.after.cashWeightPct),
                     improved: simulation.after.cashWeightPct >= simulation.before.cashWeightPct
                 )
                 metricDeltaCell(
@@ -113,7 +113,7 @@ private struct RebalanceSimCardView: View {
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 .lineLimit(1)
                             Spacer(minLength: 6)
-                            Text("\(formatSignedPct(row.beforeDrawdownPct)) → \(formatSignedPct(row.afterDrawdownPct))")
+                            Text("\(FinanceFormat.signedPct(row.beforeDrawdownPct)) → \(FinanceFormat.signedPct(row.afterDrawdownPct))")
                                 .font(.caption.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(
                                     row.deltaPnl >= 0
@@ -230,14 +230,6 @@ private struct RebalanceSimCardView: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(DesignTokens.Colors.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    private func formatPct(_ value: Double) -> String {
-        String(format: "%.1f%%", value)
-    }
-
-    private func formatSignedPct(_ value: Double) -> String {
-        String(format: "%+.1f%%", value)
     }
 }
 

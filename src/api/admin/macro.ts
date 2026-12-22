@@ -32,7 +32,7 @@ export async function handleMacroAdminRequest(request: Request, env: AnalysisEnv
   }
   const db = requireDb(env);
   const url = new URL(request.url);
-  const path = url.pathname.replace(/^\/api(?=\/admin\/)/, "");
+  const path = url.pathname;
 
   try {
     if (request.method === "GET" && path === "/admin/macro/status") {
@@ -89,7 +89,7 @@ export async function handleMacroAdminRequest(request: Request, env: AnalysisEnv
       return json({ ok: true, ...started });
     }
 
-    if ((request.method === "POST" || request.method === "PATCH" || request.method === "PUT") && path === "/admin/macro/harness-config") {
+    if (request.method === "POST" && path === "/admin/macro/harness-config") {
       const raw = await readJsonBody(request);
       const patch = macroHarnessPatchSchema.safeParse(raw);
       if (!patch.success) {
@@ -117,7 +117,7 @@ export async function handleMacroAdminRequest(request: Request, env: AnalysisEnv
     }
 
     const seriesMatch = /^\/admin\/macro\/series\/([^/]+?)(?:\/toggle)?$/.exec(path);
-    if ((request.method === "POST" || request.method === "PATCH") && seriesMatch) {
+    if (request.method === "POST" && seriesMatch) {
       const seriesId = decodeURIComponent(seriesMatch[1]!);
       const raw = await readJsonBody(request);
       const parsed = macroSeriesToggleRequestSchema.safeParse(raw);

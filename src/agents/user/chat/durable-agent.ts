@@ -18,7 +18,6 @@ import {
   modelFor,
   reasoningFor,
 } from "../../../ai/config.ts";
-import { listEndpoints } from "../../../ai/pi/endpoints.ts";
 import {
   installPiModels,
   PI_PROVIDER,
@@ -120,19 +119,8 @@ type BriefingRow = {
   created_at: string;
 };
 
-type GuardrailRow = {
-  rule_id: string;
-  kind: UserRiskGuardrail["kind"];
-  ticker: string | null;
-  label: string;
-  threshold: number;
-  unit: UserRiskGuardrail["unit"];
-  enabled: number;
-  last_state: "ok" | "breached";
-  last_observed_value: number | null;
-  last_triggered_at: string | null;
-  updated_at: string;
-};
+import { evaluateAndPersistGuardrails, loadPersonalizedMacroContext } from "./guardrails.ts";
+import { UserAgentStore } from "./store.ts";
 
 type ActiveRunContext = {
   operationId: string;
@@ -256,6 +244,8 @@ export class UserAgent extends Agent<Env> {
       maxTurns: 10,
     },
   });
+
+  private readonly store = new UserAgentStore(() => this.db());
 
   constructor(...args: ConstructorParameters<typeof Agent<Env>>) {
     super(...args);
@@ -384,10 +374,23 @@ export class UserAgent extends Agent<Env> {
     this.lastMaintenanceMs = nowMs;
     const cutoff14d = new Date(nowMs - 14 * 24 * 60 * 60_000).toISOString();
     const cutoff30d = new Date(nowMs - 30 * 24 * 60 * 60_000).toISOString();
-    this.db().exec("DELETE FROM user_event_cooldowns WHERE last_fired_at < ?", cutoff14d);
+    const cutoff90d = new Date(nowMs - 90 * 24 * 60 * 60_000).toISOString();
+    const cutoff90dMs = nowMs - 90 * 24 * 60 * 60_000;
+    const cutoff180d = new Date(nowMs - 180 * 24 * 60 * 60_000).toISOString();
+    this.db().exec("DELETE FROM user_event_cooldowns WHERE last_fired_at < ? AND event_key NOT LIKE 'macro-signal-asof:%'", cutoff14d);
     this.db().exec(
-      "DELETE FROM user_briefings WHERE dismissed_at IS NOT NULL AND dismissed_at < ?",
+      "DELETE FROM user_briefings WHERE (dismissed_at IS NOT NULL AND dismissed_at < ?) OR (read_at IS NOT NULL AND read_at < ?)",
       cutoff30d,
+      cutoff90d,
+    );
+    try {
+      this.db().exec("DELETE FROM pi_request_meter WHERE at < ?", cutoff90dMs);
+    } catch {
+      // pi_request_meter is initialized lazily on first model mount.
+    }
+    this.db().exec(
+      `DELETE FROM user_thread_items WHERE created_at < ? AND seq < COALESCE((SELECT seq FROM user_thread_items ORDER BY seq DESC LIMIT 1 OFFSET 300), 0)`,
+      cutoff180d,
     );
   }
 
@@ -566,109 +569,40 @@ export class UserAgent extends Agent<Env> {
   }
 
   private listGuardrails(): UserRiskGuardrail[] {
-    return this.db()
-      .exec<GuardrailRow>("SELECT * FROM user_risk_guardrails ORDER BY updated_at DESC")
-      .toArray()
-      .map((row) => ({
-        ruleId: row.rule_id,
-        kind: row.kind,
-        ticker: row.ticker ?? null,
-        label: row.label,
-        threshold: row.threshold,
-        unit: row.unit,
-        enabled: Boolean(row.enabled),
-        lastState: row.last_state,
-        lastObservedValue: row.last_observed_value ?? null,
-        lastTriggeredAt: row.last_triggered_at ?? null,
-        updatedAt: row.updated_at,
-      }));
+    return this.store.listGuardrails();
   }
 
   private upsertGuardrail(rule: UserRiskGuardrail): void {
-    this.db().exec(
-      `INSERT INTO user_risk_guardrails (
-        rule_id, kind, ticker, label, threshold, unit, enabled,
-        last_state, last_observed_value, last_triggered_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(rule_id) DO UPDATE SET
-        kind = excluded.kind,
-        ticker = excluded.ticker,
-        label = excluded.label,
-        threshold = excluded.threshold,
-        unit = excluded.unit,
-        enabled = excluded.enabled,
-        last_state = excluded.last_state,
-        last_observed_value = excluded.last_observed_value,
-        last_triggered_at = excluded.last_triggered_at,
-        updated_at = excluded.updated_at`,
-      rule.ruleId,
-      rule.kind,
-      rule.ticker,
-      rule.label,
-      rule.threshold,
-      rule.unit,
-      rule.enabled ? 1 : 0,
-      rule.lastState,
-      rule.lastObservedValue,
-      rule.lastTriggeredAt,
-      rule.updatedAt,
-    );
+    this.store.upsertGuardrail(rule);
   }
 
   private deleteGuardrail(ruleId: string): boolean {
-    const existing = this.db()
-      .exec<{ rule_id: string }>("SELECT rule_id FROM user_risk_guardrails WHERE rule_id = ?", ruleId)
-      .toArray()[0];
-    if (!existing) return false;
-    this.db().exec("DELETE FROM user_risk_guardrails WHERE rule_id = ?", ruleId);
-    return true;
+    return this.store.deleteGuardrail(ruleId);
   }
 
   private hasCooldownRecord(eventKey: string): boolean {
-    const row = this.db()
-      .exec<{ event_key: string }>(
-        "SELECT event_key FROM user_event_cooldowns WHERE event_key = ?",
-        eventKey,
-      )
-      .toArray()[0];
-    return Boolean(row);
+    return this.store.hasCooldownRecord(eventKey);
   }
 
   private isOnCooldown(eventKey: string, cooldownMs: number, nowMs = Date.now()): boolean {
-    const row = this.db()
-      .exec<{ last_fired_at: string }>(
-        "SELECT last_fired_at FROM user_event_cooldowns WHERE event_key = ?",
-        eventKey,
-      )
-      .toArray()[0];
-    if (!row) return false;
-    const prevMs = Date.parse(row.last_fired_at);
-    return Number.isFinite(prevMs) && nowMs - prevMs < cooldownMs;
+    return this.store.isOnCooldown(eventKey, cooldownMs, nowMs);
   }
 
   private markCooldown(eventKey: string, category: string, nowIso = new Date().toISOString()): void {
-    this.db().exec(
-      `INSERT INTO user_event_cooldowns (event_key, category, last_fired_at)
-       VALUES (?, ?, ?)
-       ON CONFLICT(event_key) DO UPDATE SET category = excluded.category, last_fired_at = excluded.last_fired_at`,
-      eventKey,
-      category,
-      nowIso,
-    );
+    this.store.markCooldown(eventKey, category, nowIso);
   }
 
   private async mountModels(): Promise<void> {
     const aEnv = this.analysisEnv;
-    const [endpoints, providers] = aEnv.DB
-      ? await Promise.all([listEndpoints(aEnv.DB), listStoredProviders(aEnv.DB)])
-      : [[], []];
-    aEnv.AI_ENDPOINTS = JSON.stringify(endpoints);
+    const providers = aEnv.DB
+      ? await listStoredProviders(aEnv.DB)
+      : [];
     aEnv.AI_PROVIDERS = JSON.stringify(providers);
-    const ids = knownModelChoices(aEnv, endpoints, providers);
+    const ids = knownModelChoices(aEnv, providers);
     if (this.piRegistry) {
-      installPiModels(this.piRegistry, aEnv, ids, endpoints, providers);
+      installPiModels(this.piRegistry, aEnv, ids, providers);
     } else {
-      this.piRegistry = piModels(aEnv, ids, endpoints, providers);
+      this.piRegistry = piModels(aEnv, ids, providers);
     }
     if (!this.gatedModels.has(this.piRegistry)) {
       this.gatedModels.add(this.piRegistry);
@@ -963,11 +897,9 @@ ${macroContextBlock}${proactiveBlock}
 
     const clampEffort = (lvl: string) =>
       target.supportedEfforts.includes(lvl as never) ? lvl : target.supportedEfforts[0] ?? "off";
-    const thinkingLevel =
-      (target.fixedThinkingLevel as ReturnType<typeof piThinkingLevel>) ??
-      (target.supportedEfforts.length
-        ? (clampEffort(effort) as ReturnType<typeof piThinkingLevel>)
-        : "off");
+    const thinkingLevel = target.supportedEfforts.length
+      ? (clampEffort(effort) as ReturnType<typeof piThinkingLevel>)
+      : "off";
 
     (this.env as unknown as Record<string, unknown>).PI_ACTIVE_MODEL = model;
     const conv = await this.piHarness.conversation(ROOT_SESSION);
@@ -1278,24 +1210,13 @@ ${macroContextBlock}${proactiveBlock}
   ): { triggered: boolean; briefingId?: string; threadItemId?: string } {
     if (!macroPack) return { triggered: false };
     const guardrails = this.listGuardrails();
-    const evals = evaluateMacroGuardrails(macroPack, guardrails);
-    const newlyBreached: Array<{ rule: UserRiskGuardrail; detail: string }> = [];
-
-    for (const ev of evals) {
-      const rule = guardrails.find((g) => g.ruleId === ev.ruleId);
-      if (!rule) continue;
-      rule.lastState = ev.nextState;
-      rule.lastObservedValue = ev.observedValue;
-      if (ev.newlyBreached) {
-        rule.lastTriggeredAt = nowIso;
-        if (!this.isOnCooldown(`guardrail:${rule.ruleId}`, GUARDRAIL_COOLDOWN_MS)) {
-          newlyBreached.push({ rule, detail: ev.detail });
-          this.markCooldown(`guardrail:${rule.ruleId}`, "guardrail_breach", nowIso);
-        }
-      }
-      rule.updatedAt = nowIso;
-      this.upsertGuardrail(rule);
-    }
+    const newlyBreached = evaluateAndPersistGuardrails(
+      this.store,
+      guardrails,
+      evaluateMacroGuardrails(macroPack, guardrails),
+      GUARDRAIL_COOLDOWN_MS,
+      nowIso,
+    );
 
     if (!newlyBreached.length) return { triggered: false };
     const first = newlyBreached[0]!;
@@ -1332,31 +1253,15 @@ ${macroContextBlock}${proactiveBlock}
   }
 
   private async syncActiveMacroSignalsIfNeeded(caller: UserAgentCallerContext): Promise<void> {
-    if (!this.analysisEnv.DB) return;
-    const {
-      hydrateMacroSignalsFromSnapshot,
-      hydrateMacroValuationPack,
-      readLatestMacroSnapshotRecord,
-    } = await import("../../market/macro/index.ts");
-    const macroSnap = await readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null);
-    if (!macroSnap) return;
+    const macroCtx = await loadPersonalizedMacroContext(this.analysisEnv.DB);
+    if (!macroCtx) return;
     const nowIso = new Date().toISOString();
-    const hydratedPack = hydrateMacroValuationPack({
-      pack: macroSnap.valuationPack,
-      summary: macroSnap.summary,
-      asOf: macroSnap.asOf,
-    });
-    this.evaluateAndNotifyMacroGuardrails(hydratedPack, nowIso);
+    this.evaluateAndNotifyMacroGuardrails(macroCtx.valuationPack, nowIso);
 
-    const hydrated = hydrateMacroSignalsFromSnapshot({
-      asOf: macroSnap.asOf,
-      summary: macroSnap.summary,
-      valuationPack: hydratedPack,
-    });
     const { selectPendingMacroSignalsForSync } = await import("./macro-impact.ts");
     const pending = selectPendingMacroSignalsForSync({
-      signals: hydrated.signals,
-      asOf: macroSnap.asOf,
+      signals: macroCtx.signals,
+      asOf: macroCtx.asOf,
       isDelivered: (dedup) =>
         this.hasCooldownRecord(dedup.asOfDeliveryKey)
         || this.hasCooldownRecord(dedup.eventKey)
@@ -1369,11 +1274,11 @@ ${macroContextBlock}${proactiveBlock}
       await this.ingestProactiveEvent(caller, {
         kind: "macro_signal",
         eventKey: dedup.eventKey,
-        snapshotId: macroSnap.snapshotId,
-        asOf: macroSnap.asOf,
+        snapshotId: macroCtx.snapshotId,
+        asOf: macroCtx.asOf,
         signal,
-        yieldCurveAnalysis: hydrated.yieldCurveAnalysis,
-        valuationPack: hydratedPack,
+        yieldCurveAnalysis: macroCtx.yieldCurveAnalysis,
+        valuationPack: macroCtx.valuationPack,
       }).catch(() => undefined);
     }
   }
@@ -1571,24 +1476,13 @@ ${macroContextBlock}${proactiveBlock}
       if (!dashboard) return { accepted: false };
 
       const guardrails = this.listGuardrails();
-      const evaluations = evaluateRiskGuardrails(dashboard.snapshot, guardrails);
-      const newlyBreached: Array<{ rule: UserRiskGuardrail; detail: string }> = [];
-
-      for (const ev of evaluations) {
-        const rule = guardrails.find((g) => g.ruleId === ev.ruleId);
-        if (!rule) continue;
-        rule.lastState = ev.nextState;
-        rule.lastObservedValue = ev.observedValue;
-        if (ev.newlyBreached) {
-          rule.lastTriggeredAt = nowIso;
-          if (!this.isOnCooldown(`guardrail:${rule.ruleId}`, GUARDRAIL_COOLDOWN_MS)) {
-            newlyBreached.push({ rule, detail: ev.detail });
-            this.markCooldown(`guardrail:${rule.ruleId}`, "guardrail_breach", nowIso);
-          }
-        }
-        rule.updatedAt = nowIso;
-        this.upsertGuardrail(rule);
-      }
+      const newlyBreached = evaluateAndPersistGuardrails(
+        this.store,
+        guardrails,
+        evaluateRiskGuardrails(dashboard.snapshot, guardrails),
+        GUARDRAIL_COOLDOWN_MS,
+        nowIso,
+      );
 
       const brokenBroker = dashboard.connections.find((c) => c.disabled);
       const brokerAlertKey = brokenBroker ? `broker-disabled:${brokenBroker.connectionId}` : null;
@@ -1913,17 +1807,9 @@ ${breachSummary}
     ];
 
     if (event.kind === "market_report_published" && event.researchKind === "macro" && this.analysisEnv.DB) {
-      const { hydrateMacroSignalsFromSnapshot, readLatestMacroSnapshotRecord } = await import("../../market/macro/index.ts");
-      const macroSnap = await readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null);
-      const hydrated = macroSnap
-        ? hydrateMacroSignalsFromSnapshot({
-            asOf: macroSnap.asOf,
-            summary: macroSnap.summary,
-            valuationPack: macroSnap.valuationPack,
-          })
-        : null;
-      const curve = hydrated?.yieldCurveAnalysis ?? null;
-      const topAlert = (hydrated?.signals ?? []).find((s) => s.severity === "critical" || s.severity === "alert");
+      const macroCtx = await loadPersonalizedMacroContext(this.analysisEnv.DB);
+      const curve = macroCtx?.yieldCurveAnalysis ?? null;
+      const topAlert = (macroCtx?.signals ?? []).find((s) => s.severity === "critical" || s.severity === "alert");
       if (curve?.isInverted || topAlert) {
         const noteText = curve?.isInverted
           ? `**实时曲线提示**：${curve.headlineZh}。${curve.portfolioImpactZh.slice(0, 140)}`

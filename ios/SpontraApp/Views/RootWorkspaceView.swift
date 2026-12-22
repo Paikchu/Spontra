@@ -183,8 +183,6 @@ struct RootWorkspaceView: View {
                     PortfolioStageView()
                 case .macro:
                     MacroStageView()
-                case .industry:
-                    ResearchStageView()
                 case .company:
                     if store.isCoveredCompany(store.selectedTicker) {
                         TabView(selection: companySubView) {
@@ -311,9 +309,6 @@ struct RootWorkspaceView: View {
 
             case .macro:
                 pageHeaderButton(title: "宏观", symbolName: "globe.asia.australia.fill", docked: docked)
-
-            case .industry:
-                pageHeaderButton(title: "行业", symbolName: "square.grid.2x2.fill", docked: docked)
             }
 
             Spacer()
@@ -610,37 +605,6 @@ private struct DrawerPanGesture: UIGestureRecognizerRepresentable {
     }
 }
 
-struct CompanyStageRefresh: ViewModifier {
-    @Environment(SpontraStore.self) private var store
-    private static let pullThreshold: CGFloat = 64
-
-    func body(content: Content) -> some View {
-        let ticker = store.selectedTicker
-        content
-            .scrollBounceBehavior(.always, axes: .vertical)
-            .onScrollPhaseChange { previous, next, context in
-                let geometry = context.geometry
-                let pull = -(geometry.contentOffset.y + geometry.contentInsets.top)
-                if previous == .interacting,
-                   next == .decelerating || next == .idle,
-                   pull >= Self.pullThreshold {
-                    DesignTokens.lightImpact()
-                    store.refreshCompany(ticker: ticker)
-                }
-            }
-            .overlay(alignment: .top) {
-                if store.refreshingCompanyTickers.contains(ticker) {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(DesignTokens.Colors.textPrimary)
-                        .padding(.top, DesignTokens.Layout.topSafeClearance - 14)
-                        .accessibilityLabel("正在刷新公司数据")
-                        .allowsHitTesting(false)
-                }
-            }
-    }
-}
-
 // MARK: - 公司 Logo 图标组件（优先加载本地同名 PNG，新公司回退远端与首字母徽章）
 
 struct CompanyLogoView: View {
@@ -653,10 +617,6 @@ struct CompanyLogoView: View {
 
     private var normalizedTicker: String {
         ticker.uppercased()
-    }
-
-    private var bundledImage: UIImage? {
-        UIImage(named: normalizedTicker)
     }
 
     init(ticker: String, size: CGFloat = 28, cornerRadius: CGFloat = 8) {
@@ -672,6 +632,7 @@ struct CompanyLogoView: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let bundledImage = UIImage(named: normalizedTicker)
         let remoteImage: UIImage? = (loadedTicker == normalizedTicker ? loadedRemoteImage : nil)
             ?? (bundledImage == nil ? TickerIconCache.shared.cachedImage(for: normalizedTicker) : nil)
 
@@ -1015,7 +976,7 @@ private struct HoldingAssetStageView: View {
                     Text("持仓市值")
                         .font(.caption)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    Text(formatCurrency(totalBaseMarketValue, currency: baseCurrency))
+                    Text(FinanceFormat.currency(totalBaseMarketValue, code: baseCurrency))
                         .font(.title3.weight(.bold).monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                 }
@@ -1027,7 +988,7 @@ private struct HoldingAssetStageView: View {
                         Text("未实现盈亏")
                             .font(.caption)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        Text(formatSignedCurrency(pnl, currency: baseCurrency))
+                        Text(FinanceFormat.signedCurrency(pnl, code: baseCurrency))
                             .font(.subheadline.weight(.semibold).monospacedDigit())
                             .foregroundStyle(pnl >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
                     }
@@ -1049,7 +1010,7 @@ private struct HoldingAssetStageView: View {
                                     .font(.caption2)
                                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                             } else {
-                                Text("\(pos.accountName) · 数量 \(formatQty(pos.quantity))")
+                                Text("\(pos.accountName) · 数量 \(FinanceFormat.quantity(pos.quantity))")
                                     .font(.caption2)
                                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                             }
@@ -1058,13 +1019,13 @@ private struct HoldingAssetStageView: View {
                         Spacer()
 
                         VStack(alignment: .trailing, spacing: 2) {
-                            Text(formatCurrency(pos.marketValue, currency: pos.currency))
+                            Text(FinanceFormat.currency(pos.marketValue, code: pos.currency))
                                 .font(.subheadline.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
 
                             HStack(spacing: 6) {
                                 if let pnl = pos.unrealizedPnl {
-                                    Text(formatSignedCurrency(pnl, currency: pos.currency))
+                                    Text(FinanceFormat.signedCurrency(pnl, code: pos.currency))
                                         .font(.caption2.monospacedDigit())
                                         .foregroundStyle(pnl >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
                                 }
@@ -1083,40 +1044,6 @@ private struct HoldingAssetStageView: View {
                 }
             }
             .cardSurface(radius: DesignTokens.Layout.subCardRadius)
-        }
-    }
-
-    private func formatCurrency(_ value: Double, currency: String) -> String {
-        let sign = value < 0 ? "−" : ""
-        let f = NumberFormatter()
-        f.numberStyle = .decimal
-        f.maximumFractionDigits = abs(value) >= 1000 ? 0 : 2
-        f.minimumFractionDigits = abs(value) >= 1000 ? 0 : 2
-        let num = f.string(from: NSNumber(value: abs(value))) ?? String(format: "%.0f", abs(value))
-        return "\(sign)\(currencyPrefix(currency))\(num)"
-    }
-
-    private func formatSignedCurrency(_ value: Double, currency: String) -> String {
-        let prefix = value > 0 ? "+" : value < 0 ? "−" : ""
-        let absFormatted = formatCurrency(abs(value), currency: currency)
-        return "\(prefix)\(absFormatted)"
-    }
-
-    private func formatQty(_ q: Double) -> String {
-        abs(q.rounded() - q) < 0.0001
-            ? String(format: "%.0f", q)
-            : String(format: "%.2f", q)
-    }
-
-    private func currencyPrefix(_ code: String) -> String {
-        switch code.uppercased() {
-        case "USD": "$"
-        case "CAD": "CA$"
-        case "HKD": "HK$"
-        case "EUR": "€"
-        case "GBP": "£"
-        case "CNY", "JPY": "¥"
-        default: "\(code.uppercased()) "
         }
     }
 }

@@ -20,8 +20,6 @@ export const secSubmissionsUrl = (cik: string | number) => `${SEC_DATA}/submissi
 export const secSubmissionsPageUrl = (name: string) => `${SEC_DATA}/submissions/${name}`;
 /** Every XBRL fact an issuer has filed. */
 export const secCompanyFactsUrl = (cik: string | number) => `${SEC_DATA}/api/xbrl/companyfacts/CIK${paddedCik(cik)}.json`;
-/** EDGAR full-text search for a query such as an accession number. */
-export const edgarSearchUrl = (query: string) => `${SEC_WWW}/edgar/search/#/q=${encodeURIComponent(query)}`;
 
 /** An accession's archive directory, without a trailing slash. CIKs in archive paths are unpadded. */
 export function secArchiveRoot(cikNumber: number, accessionNumber: string): string {

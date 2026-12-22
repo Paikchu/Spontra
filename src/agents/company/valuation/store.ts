@@ -78,7 +78,7 @@ export class ValuationStore {
         if (seen.has(key)) throw new Error("Duplicate public shock applied to the same financial variable; combine overlapping channels first");
         seen.add(key);
       }
-      statements.push(...await companyResearchDependencyStatements(this.researchEnv, { ticker, resultId: `valuation:${ticker}:${publication.versionId}`, dependencies: publication.researchDependencies, mappingVersions: publication.researchContext?.mappingVersions ?? [] }));
+      statements.push(...await companyResearchDependencyStatements(this.researchEnv, { ticker, resultId: `valuation:${ticker}:${publication.versionId}`, dependencies: publication.researchDependencies }));
     }
 
     if (!existing) {

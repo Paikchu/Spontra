@@ -4,7 +4,7 @@ import { readyTranscripts } from "./transcripts/library.ts";
 import { extractMaterialExcerpt, routeIncomingSource } from "./topic-router.ts";
 import type { FilingReportBundleMeta, ReportTopicKind } from "./filings-contract.ts";
 import { disclosureCutoff, freezeFilingExpectations, type FilingExpectations } from "./expectations.ts";
-import { isPilotMaterial, materialSnapshotKey } from "../../../foundation/filing-material/store.ts";
+import { materialSnapshotKey } from "../../../foundation/filing-material/store.ts";
 import { artifactId, readArtifactHead } from "../../../foundation/publishing/artifact/store.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import { freezeCompanyResearch } from "../../market/shared/index.ts";
@@ -171,7 +171,7 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
       buildQuarterBundle(env, ticker, filing, material),
     ]);
     let quarterBundle = initialBundle;
-    if (!quarterBundle && request.mode !== "resume") {
+    if (!quarterBundle) {
       const excerpt = await extractMaterialExcerpt(env, material).catch(() => "");
       const decision = await routeIncomingSource(env, {
         ticker,
@@ -232,12 +232,10 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
     const targetSubject = quarterBundle?.meta.artifactSubject ?? row.accession;
     const targetHead = await readArtifactHead(db, artifactId("filing-report", ticker, targetSubject));
     const published = request.mode === "revise" && profile.id === "periodic" && targetHead.version !== null;
-    const mode: FilingMode = request.mode === "resume"
-      ? { mode: "resume", checkpoint: request.checkpoint }
-      : quarterBundle?.priorArtifactSubject && request.mode !== "rewrite"
-        ? { mode: "evolve" }
-        : { mode: published ? "revise" : "rewrite" };
-    const copyFlow = mode.mode === "resume" ? undefined : { releasePeriod: profile.id==="current" && quarterBundle?.meta.topicKind==="earnings" ? quarterBundle.meta.periodEnd : earningsReleasePeriod(filing, material), handoff: await latestEarningsHandoff(env, filing) };
+    const mode: FilingMode = quarterBundle?.priorArtifactSubject && request.mode !== "rewrite"
+      ? { mode: "evolve" }
+      : { mode: published ? "revise" : "rewrite" };
+    const copyFlow = { releasePeriod: profile.id==="current" && quarterBundle?.meta.topicKind==="earnings" ? quarterBundle.meta.periodEnd : earningsReleasePeriod(filing, material), handoff: await latestEarningsHandoff(env, filing) };
     const spec: FilingSpec = {
       analysisReview: env.ANALYSIS_REVIEW_ENABLED === "true",
       copyFlow,
@@ -271,11 +269,6 @@ export async function startFilingRuns(env: AnalysisEnv, ticker: string, options:
     result.started.push(row.accession);
   };
   for (const row of due) {
-    if (await isPilotMaterial(env, ticker, row.accession)) {
-      await updateFiling(db, ticker, row.accession, { status: "waiting", reason: "Material reserved for explicit shadow review", runId }, at);
-      result.waiting.push(row.accession);
-      continue;
-    }
     const pending = (await repository.getCache<{ filing: SecFiling; options: StartOptions }>(requestKey(row.accession)))?.payload;
     if (!manual && !pending && (historical.has(row.accession) || analysed.has(row.accession))) continue;
     const material = await getFilingMaterial(env, ticker, row.accession, options.accessionOnly);
@@ -548,7 +541,6 @@ export async function startTopicEvolution(
     const syntheticRef = { ticker, accession: input.topicId, version };
     const markdown = input.incomingSources.map(s => `# ${s.title ?? s.form} (${s.filingDate})\n\n${s.text ?? ""}`).join("\n\n---\n\n");
     const mdKey = `filing-materials/${ticker}/${input.topicId.replace(/[^A-Za-z0-9._-]/g, "_")}/${version}.md`;
-    await env.SEC_FILINGS.put(mdKey, markdown, { httpMetadata: { contentType: "text/markdown; charset=utf-8" } });
     const blocks: MaterialSnapshot["blocks"] = await Promise.all(
       input.incomingSources.map(async (s, i) => ({
         id: s.sourceId || `ext-${i + 1}`,
@@ -600,6 +592,7 @@ export async function startTopicEvolution(
         issues: [],
       },
     };
+    await env.SEC_FILINGS.put(mdKey, markdown, { httpMetadata: { contentType: "text/markdown; charset=utf-8" } });
     await env.SEC_FILINGS.put(materialSnapshotKey(syntheticRef), JSON.stringify(snapshot), { httpMetadata: { contentType: "application/json" } });
   }
 

@@ -1,16 +1,11 @@
 export {
-  ARTIFACT_VISUAL_LIMITS,
-  ARTIFACT_VISUAL_SYSTEM,
-  DEFAULT_ARTIFACT_RUBRIC,
   DEFAULT_VIEWPORTS,
   FILING_REPORT_RUBRIC,
   MAX_VISUAL_IMAGES,
   type QaMeasured,
   type QaMeasuredProblem,
-  type QaResult,
   type QaShot,
   type QaViewport,
-  type RenderingReviewOptions,
   type VisualRubric,
 } from "./types.ts";
 export { runStaticArtifactAudit } from "./static-check.ts";
@@ -18,7 +13,6 @@ export {
   buildMeasureScript,
   computeInlineBlockClips,
   probeInlineArtifact,
-  probeRenderedArtifact,
   qaErrorMessage,
   type ProbePass,
   type ProbeResult,

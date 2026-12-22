@@ -1,4 +1,3 @@
-import { SEC_DOCUMENT_MAX_BYTES } from "../runtime/limits.ts";
 import { D1CacheStore } from '../../storage/sec-cache.ts';
 
 /**
@@ -8,7 +7,7 @@ import { D1CacheStore } from '../../storage/sec-cache.ts';
  * filing prints in its tables; the standard label is the fallback, without its " [Member]" suffix.
  */
 export const MEMBER_LABELS_VERSION = 'member-labels.v1';
-const cacheKey = (accession: string) => `sec:member-labels:v1:${accession}`;
+export const memberLabelsCacheKey = (accession: string) => `sec:member-labels:v1:${accession}`;
 export type StoredMemberLabels = { version: string; accession: string; labels: Record<string, string> };
 
 type MetaLinksRole = { terseLabel?: unknown; label?: unknown };
@@ -45,28 +44,6 @@ export function memberName(member: string, labels?: Record<string, string>): str
 export const namesMembers = (html: string) => /<ix:nonFraction/i.test(html) && /explicitMember/i.test(html);
 
 export async function storedMemberLabels(db: D1Database, accession: string): Promise<Record<string, string> | null> {
-  const record = await new D1CacheStore(db).getCache<StoredMemberLabels>(cacheKey(accession));
+  const record = await new D1CacheStore(db).getCache<StoredMemberLabels>(memberLabelsCacheKey(accession));
   return record?.payload.version === MEMBER_LABELS_VERSION ? record.payload.labels : null;
-}
-
-/**
- * A filing's member labels, read from EDGAR once and kept by accession. Labels only name what the facts already
- * prove, so a filing whose `MetaLinks.json` cannot be read still parses, its members by their local names, and is
- * asked for again on its next parse; only an SEC access pause stops the caller.
- */
-export async function filingMemberLabels(db: D1Database, read: (url: string) => Promise<Response>, documentUrl: string, accession: string): Promise<Record<string, string>> {
-  const stored = await storedMemberLabels(db, accession);
-  if (stored) return stored;
-  const folder = documentUrl.slice(0, documentUrl.lastIndexOf('/') + 1);
-  let labels: Record<string, string>;
-  try {
-    const response = await read(folder + 'MetaLinks.json');
-    if (Number(response.headers.get('content-length')) > SEC_DOCUMENT_MAX_BYTES) return {};
-    labels = parseMemberLabels(await response.json());
-  } catch (error) {
-    if (error instanceof Error && error.message === 'SEC_ACCESS_PAUSED') throw error;
-    return {};
-  }
-  await new D1CacheStore(db).setCache<StoredMemberLabels>(cacheKey(accession), { version: MEMBER_LABELS_VERSION, accession, labels }, new Date().toISOString());
-  return labels;
 }

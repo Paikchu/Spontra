@@ -8,7 +8,6 @@ export type GuardrailConfig = {
   consecutiveErrorWarn: number;
   consecutiveErrorTrip: number;
   maxYieldRepairs: number;
-  bailoutHint?: string;
 };
 
 export const DEFAULT_GUARDRAIL_CONFIG: GuardrailConfig = {
@@ -186,9 +185,6 @@ export function evaluateAfterTool(
   result: { isError?: boolean; output?: readonly { type: string; text?: string }[] },
   config: GuardrailConfig = DEFAULT_GUARDRAIL_CONFIG,
 ): { appendWarning?: string; tripCircuit?: boolean } {
-  const bailoutHint =
-    config.bailoutHint ??
-    "conclude cleanly by writing your verified deliverables (or explicit insufficient-data gaps) as specified in /workspace/CONTRACT.md.";
   if (!isToolResultFailure(call.name, result)) {
     state.consecutiveErrors = 0;
     if (MUTATING_TOOLS.has(call.name)) {
@@ -225,7 +221,7 @@ export function evaluateAfterTool(
   if (state.consecutiveErrors >= config.consecutiveErrorWarn) {
     state.stats.errorCircuitWarnings += 1;
     return {
-      appendWarning: `\n\n[System Circuit Breaker: ${state.consecutiveErrors} consecutive tool/exec failures. Stop repeating the failing approach — inspect the exact file/schema once, simplify your code, or ${bailoutHint}]`,
+      appendWarning: `\n\n[System Circuit Breaker: ${state.consecutiveErrors} consecutive tool/exec failures. Stop repeating the failing approach — inspect the exact file/schema once, simplify your code, or conclude cleanly by writing your verified deliverables (or explicit insufficient-data gaps) as specified in /workspace/CONTRACT.md.]`,
     };
   }
 
@@ -277,11 +273,8 @@ export function evaluateTurnProgress(
 
   if (state.zeroDeltaTurns >= config.stagnationWarnTurns) {
     state.stats.stagnationWarnings += 1;
-    const bailoutHint =
-      config.bailoutHint ??
-      "write your final deliverables (or conclude honestly with explicit insufficient-data gaps per /workspace/CONTRACT.md).";
     return {
-      steerMessage: `System Warning [stagnation]: No new workspace files or outputs detected across the last ${state.zeroDeltaTurns} turns. Stop exploratory probes and ${bailoutHint}`,
+      steerMessage: `System Warning [stagnation]: No new workspace files or outputs detected across the last ${state.zeroDeltaTurns} turns. Stop exploratory probes and write your final deliverables (or conclude honestly with explicit insufficient-data gaps per /workspace/CONTRACT.md).`,
     };
   }
 

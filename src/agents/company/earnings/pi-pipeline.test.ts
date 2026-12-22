@@ -514,8 +514,6 @@ test("Pi mounts current and comparison full texts without fetching Markdown, and
   prior.blocks[0]!.id = "b_previous";
   prior.facts = [{ ...prior.facts[0]!, passageId: "b_previous", factId: "f_previous", tagged: false }];
   const spec = sampleSpec();
-  spec.shadow = true;
-  spec.isolatedEvaluation = true;
   spec.targetVersion = null;
   spec.incomingSources = [{ sourceId: "prior", form: "10-Q", filingDate: "2026-07-01", material: prior.ref, disclosureKind: "periodic-report" }];
   const fixture = new Map<string, string>();
@@ -570,7 +568,7 @@ test("filing host resolves only listed attachments, and preserves the precise ca
   const { materialSnapshotKey } = await import("../../../foundation/filing-material/store.ts");
   const { readCachedAttachmentSource } = await import("../../../foundation/filing-material/attachment.ts");
   const snapshot = sampleSnapshot();
-  const spec = { ...sampleSpec(), shadow: true, isolatedEvaluation: true, targetVersion: null };
+  const spec = { ...sampleSpec(), targetVersion: null };
   const body = "<html><p>Facility size</p><table><tr><td>Principal</td><td colspan='2'>$1,205</td></tr></table></html>";
   const encode = (text: string) => new TextEncoder().encode(text);
   snapshot.documents.push({ ...snapshot.documents[0]!, id: "sub", type: "SUBMISSION", rawKey: "sub.txt", bytes: body.length });
@@ -604,8 +602,6 @@ test("filing host resolves only listed attachments, and preserves the precise ca
 test("bound reports render one trusted result across prose, metadata and chart, ignoring authored JavaScript", async () => {
   const ws = createInMemoryWorkspace();
   const ctx = setupCtx();
-  ctx.spec.shadow = true;
-  ctx.spec.isolatedEvaluation = true;
   const built = buildFilingWorkspaceFiles({spec:ctx.spec,profile:ctx.profile,snapshot:sampleSnapshot()});
   assert.match(built.contractMarkdown, /metrics.json/);
   assert.doesNotMatch(built.contractMarkdown, /data-origin="source"/);
@@ -748,7 +744,6 @@ test("a token refusal after the last mobile screenshot may finish only the uncha
   }
   assert.equal((await finish({sessionTrace:{...run.sessionTrace,steps:[]}})).ok,false);
   assert.equal((await verifyFilingAtFinish(ws,ctx,[{...bases[0]!,version:3}],saved,run)).ok,false);
-  assert.equal((await verifyFilingAtFinish(ws,{...ctx,spec:{...ctx.spec,shadow:true}},bases,saved,run)).ok,false);
   for (const invalid of [{ok:false},{browserAvailable:false},{geometryIssues:["overflow"]},{screenshots:[screenshots[0]!]}]) {
     await recordFilingPreview(receipt,verified,bases,{...preview,...invalid});
     assert.equal(receipt.digest,null);
@@ -769,7 +764,7 @@ test("independent filing review tests prior hypotheses, blocks bad drafts and ap
   const { createReviewAgent } = await import("../../../ai/analysis/index.ts");
   const { materialSnapshotKey } = await import("../../../foundation/filing-material/store.ts");
   const spec = sampleSpec();
-  Object.assign(spec,{shadow:true,isolatedEvaluation:true,targetVersion:null,analysisReview:true});
+  Object.assign(spec,{targetVersion:null,analysisReview:true});
   const snapshot=sampleSnapshot();
   const prior={ticker:spec.ticker,accession:"prior",version:"frozen"};
   const warnings:string[]=[];
@@ -783,15 +778,19 @@ test("independent filing review tests prior hypotheses, blocks bad drafts and ap
     put:async (key:string,v:string)=>stored.set(key,v),
   }} as unknown as Parameters<typeof filingPiLoader>[1];
   let reviews=0;
-  const loader=await filingPiLoader(spec,env,(e,o)=>createReviewAgent(e,o,async request=>{
-    const usage={input:300,output:120,cached:0};
-    if(request.stage.includes("search"))return {result:{queries:["operating income","revenue"]},usage};
-    reviews++;
-    const tested=[{claim:"Read current revenue",refs:["f_rev"]}];
-    const issue={severity:"P1",section:"summary",claim:"growth",problem:"Need comparison",correction:"Cite the earlier figure",refs:["f_rev"]};
-    return {result:reviews===1?{verdict:"revise",issues:[issue],resolutions:[],tested}:
-      {verdict:"approve",issues:[],resolutions:[{id:"R1-1",status:"resolved",reason:"Rechecked both periods",refs:["f_rev","f_prior"]}],tested},usage};
-  }));
+  let captured: Record<string, unknown> | null = null;
+  const loader=await filingPiLoader(spec,env,{
+    onIsolatedResult: async (record) => { captured = record; },
+    createReviewer: (e,o)=>createReviewAgent(e,o,async request=>{
+      const usage={input:300,output:120,cached:0};
+      if(request.stage.includes("search"))return {result:{queries:["operating income","revenue"]},usage};
+      reviews++;
+      const tested=[{claim:"Read current revenue",refs:["f_rev"]}];
+      const issue={severity:"P1",section:"summary",claim:"growth",problem:"Need comparison",correction:"Cite the earlier figure",refs:["f_rev"]};
+      return {result:reviews===1?{verdict:"revise",issues:[issue],resolutions:[],tested}:
+        {verdict:"approve",issues:[],resolutions:[{id:"R1-1",status:"resolved",reason:"Rechecked both periods",refs:["f_rev","f_prior"]}],tested},usage};
+    }),
+  });
   const ws=createInMemoryWorkspace();
   const {write,summary,meta}=await seedBoundDeliverables(ws);
   type Context=Parameters<typeof loader.finalize>[0];
@@ -816,14 +815,13 @@ test("independent filing review tests prior hypotheses, blocks bad drafts and ap
   const revised=summary+"<p>The preceding quarter was {{f_prior}}.</p>";
   await write("blocks/summary.html",revised);
   assert.deepEqual(await check(),{ok:true});
-  const output="research-shadow/"+spec.sessionId+"/validated.json";
-  assert.equal(stored.has(output),false);
+  assert.equal(captured,null);
   await write("blocks/summary.html",summary);
   assert.equal((await loader.finalize(run)).ok,false);
-  assert.equal(stored.has(output),false);
+  assert.equal(captured,null);
   await write("blocks/summary.html",revised);
   assert.equal((await loader.finalize(run)).ok,true);
-  const final=JSON.parse(stored.get(output)!);
+  const final=captured as unknown as { review: { verdict: string; rounds: unknown[] }; history: { checks: Array<{ outcome: string }> }; doc: { researchMemory: Array<{ test: string }> } };
   assert.equal(final.review.verdict,"approve");
   assert.equal(final.review.rounds.length,2);
   assert.equal(final.history.checks[0].outcome,"confirmed");

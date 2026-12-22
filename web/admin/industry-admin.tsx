@@ -435,17 +435,17 @@ function TriggerIndustryDialog({
   onSubmitted: (notice: string) => void;
   onUnauthorized: () => void;
 }) {
-  const [reportId, setReportId] = useState("industry-ai-semis");
-  const [industryId, setIndustryId] = useState("semiconductors");
+  const [reportId, setReportId] = useState("");
+  const [industryId, setIndustryId] = useState("");
   const [regions, setRegions] = useState("US");
-  const [description, setDescription] = useState("Global and US semiconductor supply chain & AI compute demand");
-  const [question, setQuestion] = useState("评估北美算力资本开支周期与先进制程供给约束对核心半导体产业链的未来四个季度景气传导。");
+  const [description, setDescription] = useState("");
+  const [question, setQuestion] = useState("");
   const [language, setLanguage] = useState<"zh-CN" | "en">("zh-CN");
-  const [model, setModel] = useState("deepseek-v4-pro");
+  const [model, setModel] = useState("");
   const [effort, setEffort] = useState<AiEffort>("high");
   const [availableEfforts, setAvailableEfforts] = useState<AiEffort[]>(["high", "max"]);
   const [allowedDomains, setAllowedDomains] = useState(DEFAULT_INDUSTRY_DOMAINS);
-  const [models, setModels] = useState<string[]>(["deepseek-v4-pro", "deepseek-flash"]);
+  const [models, setModels] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -460,13 +460,14 @@ function TriggerIndustryDialog({
         const list = [...new Set([
           ...(configuredModel ? [configuredModel] : []),
           ...cfg.models,
-          ...cfg.endpoints.map(e => e.name),
         ])];
         if (list.length > 0) setModels(list);
         if (row) {
           setModel(row.model ?? row.defaultModel);
           setEffort(row.effort ?? row.effectiveDefaultEffort ?? "high");
           if (row.supportedEfforts.length > 0) setAvailableEfforts(row.supportedEfforts);
+        } else if (list.length > 0) {
+          setModel(prev => prev || list[0]!);
         }
       })
       .catch(() => { /* ignore optional model list load failure */ });
@@ -498,7 +499,7 @@ function TriggerIndustryDialog({
           asOf: new Date().toISOString(),
           language,
           question: question.trim(),
-          model,
+          ...(model.trim() ? { model: model.trim() } : {}),
           effort,
           allowedDomains: parsedDomains,
         }),

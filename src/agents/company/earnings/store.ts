@@ -31,16 +31,13 @@ export const updateFiling = (db: D1Database, ticker: string, accession: string, 
 
 export type RunSummary = { runId: string; ticker: string; accession: string; profile: string; status: "published" | "failed"; settledBy: string | null;
   reviewRounds: number; renderRounds: number; sectionsRead: string[]; charsRead?: number; blocks: number; degraded: string[]; detail?: Record<string, unknown> };
-/** The summary of a session, written when it publishes and again when its run ends, from the turns recorded and the state it ended with. */
+/** The summary of a session, written when it publishes and again when its run ends, from the state it ended with. */
 export async function recordRunSummary(db: D1Database, summary: RunSummary): Promise<void> {
-  const turns = await db.prepare("SELECT action, COUNT(*) n, MAX(turn) turn, MIN(at) first FROM filing_run_turns WHERE run_id = ? GROUP BY action").bind(summary.runId).all<{ action: string; n: number; turn: number; first: string }>();
-  const tools = Object.fromEntries(turns.results.map(r => [r.action, r.n]));
-  const started = turns.results.map(r => r.first).sort()[0] ?? null;
   await db.prepare(`INSERT INTO filing_run_summary (run_id, ticker, accession_number, profile, status, settled_by, started_at, ended_at, turns, tools, review_rounds, render_rounds, sections_read, chars_read, compactions, blocks, degraded, detail)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(run_id) DO UPDATE SET status = excluded.status, settled_by = excluded.settled_by, started_at = excluded.started_at, ended_at = excluded.ended_at, turns = excluded.turns, tools = excluded.tools,
       review_rounds = excluded.review_rounds, render_rounds = excluded.render_rounds, sections_read = excluded.sections_read, chars_read = excluded.chars_read, compactions = excluded.compactions,
       blocks = excluded.blocks, degraded = excluded.degraded, detail = excluded.detail`)
-    .bind(summary.runId, summary.ticker, summary.accession, summary.profile, summary.status, summary.settledBy, started, new Date().toISOString(), Math.max(0, ...turns.results.map(r => r.turn)), JSON.stringify(tools),
-      summary.reviewRounds, summary.renderRounds, summary.sectionsRead.length, summary.charsRead ?? 0, tools.compaction ?? 0, summary.blocks, JSON.stringify(summary.degraded), JSON.stringify(summary.detail ?? {})).run();
+    .bind(summary.runId, summary.ticker, summary.accession, summary.profile, summary.status, summary.settledBy, null, new Date().toISOString(), 0, "{}",
+      summary.reviewRounds, summary.renderRounds, summary.sectionsRead.length, summary.charsRead ?? 0, 0, summary.blocks, JSON.stringify(summary.degraded), JSON.stringify(summary.detail ?? {})).run();
 }

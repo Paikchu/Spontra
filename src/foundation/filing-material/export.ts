@@ -55,21 +55,24 @@ function buildIndexes(snapshot: MaterialSnapshot) {
   return { blockById, tableById };
 }
 
-/**
- * Builds deterministic `DataProvenanceSourceEntry` records for every extracted SEC fact
- * in a `MaterialSnapshot`, anchored back to its SEC EDGAR document/section URL.
- */
-export function buildSourceProvenance(snapshot: MaterialSnapshot): Record<string, DataProvenanceSourceEntry> {
-  const { blockById, tableById } = buildIndexes(snapshot);
+function buildSourceProvenanceWithIndexes(
+  snapshot: MaterialSnapshot,
+  indexes: { blockById: Map<string, MaterialIndexedBlock>; tableById: Map<string, MaterialTable> },
+): {
+  sourceProvenance: Record<string, DataProvenanceSourceEntry>;
+  factMeta: Array<{ ref: string; baseUnit: string | null; tableId: string | null }>;
+} {
+  const { blockById, tableById } = indexes;
   const seen = new Set<string>();
   const filingLabel = `${snapshot.filing.form} (${snapshot.filing.filedAt || snapshot.filing.reportDate})`;
   const out: Record<string, DataProvenanceSourceEntry> = {};
+  const factMeta: Array<{ ref: string; baseUnit: string | null; tableId: string | null }> = [];
 
   snapshot.facts.forEach((fact, idx) => {
     const ref = uniqueFactRef(fact, idx, seen);
     const block = blockById.get(fact.passageId);
     const table = block?.tableId ? tableById.get(block.tableId) : undefined;
-    const { valueBase } = normalizeBaseUnit(fact.value, fact.unit);
+    const { valueBase, baseUnit } = normalizeBaseUnit(fact.value, fact.unit);
     const statement = table?.title || block?.title || (block?.path.length ? block.path.join(" > ") : null);
     const locator = table?.anchor
       ? `#${table.anchor}`
@@ -77,6 +80,7 @@ export function buildSourceProvenance(snapshot: MaterialSnapshot): Record<string
         ? `p.${block.locator.page}`
         : null;
 
+    factMeta.push({ ref, baseUnit, tableId: table?.tableId ?? null });
     out[ref] = {
       origin: "source",
       ref,
@@ -125,7 +129,15 @@ export function buildSourceProvenance(snapshot: MaterialSnapshot): Record<string
     };
   }
 
-  return out;
+  return { sourceProvenance: out, factMeta };
+}
+
+/**
+ * Builds deterministic `DataProvenanceSourceEntry` records for every extracted SEC fact
+ * in a `MaterialSnapshot`, anchored back to its SEC EDGAR document/section URL.
+ */
+export function buildSourceProvenance(snapshot: MaterialSnapshot): Record<string, DataProvenanceSourceEntry> {
+  return buildSourceProvenanceWithIndexes(snapshot, buildIndexes(snapshot)).sourceProvenance;
 }
 
 /** Mount the complete disclosure and independently addressable numeric indexes. */
@@ -134,8 +146,7 @@ export function exportMaterialWorkspaceFiles(
   options?: { prefix?: string },
 ): ExportedMaterialWorkspace {
   const prefix = (options?.prefix ?? DEFAULT_PREFIX).replace(/\/+$/, "");
-  const { blockById, tableById } = buildIndexes(snapshot);
-  const sourceProvenance = buildSourceProvenance(snapshot);
+  const { sourceProvenance, factMeta } = buildSourceProvenanceWithIndexes(snapshot, buildIndexes(snapshot));
   const validSourceRefs = Object.keys(sourceProvenance);
 
   const files: WorkspaceFile[] = [];
@@ -145,19 +156,15 @@ export function exportMaterialWorkspaceFiles(
   const textPaths = new Map([...fullText.refs].map(ref => [ref, textPath]));
   files.push({ path: textPath, content: fullText.content, readOnly: true });
 
-  const seen = new Set<string>();
   const factLines = snapshot.facts.map((fact, idx) => {
-    const ref = uniqueFactRef(fact, idx, seen);
-    const prov = sourceProvenance[ref]!;
-    const { baseUnit } = normalizeBaseUnit(fact.value, fact.unit);
-    const block = blockById.get(fact.passageId);
-    const table = block?.tableId ? tableById.get(block.tableId) : undefined;
+    const meta = factMeta[idx]!;
+    const prov = sourceProvenance[meta.ref]!;
     return JSON.stringify({
-      ref,
+      ref: meta.ref,
       factId: fact.factId,
       passageId: fact.passageId,
       textPath: textPaths.get(fact.passageId) ?? null,
-      tableId: table?.tableId ?? null,
+      tableId: meta.tableId,
       row: fact.row,
       col: fact.col,
       label: fact.label,
@@ -172,7 +179,7 @@ export function exportMaterialWorkspaceFiles(
       value: fact.value,
       unit: fact.unit,
       valueBase: prov.valueBase ?? null,
-      baseUnit,
+      baseUnit: meta.baseUnit,
       url: prov.url,
       locator: prov.locator ?? null,
       tagged: fact.tagged,

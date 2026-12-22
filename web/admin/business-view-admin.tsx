@@ -120,7 +120,7 @@ export function BusinessViewAdmin() {
   });
   const { section, ticker, search } = address, page = PAGES[section];
   const { inbox, read } = useInbox();
-  const macroStageFeed = usePublicFeedCache<MacroStageResponse>("/api/business/v1/macro/stage?lang=zh-CN", stageRefresh);
+  const macroStageFeed = usePublicFeedCache<MacroStageResponse>(section === "valuation" ? "/api/business/v1/macro/stage?lang=zh-CN" : "", stageRefresh);
   const liveMacroStage = macroStageFeed?.data ?? null;
   useEffect(() => {
     const loadAddress = () => {
@@ -227,7 +227,7 @@ export function BusinessViewAdmin() {
           }
         } else if (next === "stream") {
           const currentParams = new URLSearchParams(window.location.search);
-          if (currentParams.has("filing") || currentParams.has("benchmark") || currentParams.has("panel") || currentParams.has("bm") || currentParams.has("av") || currentParams.has("bv")) {
+          if (currentParams.has("filing") || currentParams.has("benchmark") || currentParams.has("panel") || currentParams.has("av") || currentParams.has("bv")) {
             go("stream");
             window.dispatchEvent(new PopStateEvent("popstate"));
           }

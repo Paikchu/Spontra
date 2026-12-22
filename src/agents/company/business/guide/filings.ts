@@ -9,7 +9,7 @@ import { readSourceBytes } from "../../../../foundation/filing-material/archive.
 import { decodeSourceText } from "../../../../foundation/filing-material/codec.ts";
 import { parseMaterialHtml, parseMaterialText } from "../../../../foundation/filing-material/runtime.ts";
 import { verifyMaterialHtmlCoverage } from "../../../../foundation/filing-material/coverage.ts";
-import { readMaterialSnapshot, isPilotMaterial } from "../../../../foundation/filing-material/store.ts";
+import { readMaterialSnapshot } from "../../../../foundation/filing-material/store.ts";
 import { withSourceReadings } from "../../../../foundation/filing-material/original.ts";
 
 export type GuideFiling = Pick<MaterialSnapshot, "ref" | "filing" | "blocks" | "tables" | "facts">;
@@ -83,7 +83,6 @@ export async function guideFilings(env: AnalysisEnv, ticker: string, company: st
   const seen = new Set<string>();
   for (const item of selected) {
     if (!item || seen.has(item.accession) || result.length >= 5) continue;
-    if (await isPilotMaterial(env, ticker, item.accession)) continue;
     const filing = await item.load();
     if (filing.filing.accession !== item.accession || filing.filing.ticker !== ticker || Number(filing.filing.cik) !== issuer)
       throw Error("SEC source identity changed: " + item.accession);

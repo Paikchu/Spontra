@@ -3,7 +3,7 @@ import { withFilingStructure } from "../financials/data/presentation.ts";
 import type { SecReader } from "../financials/data/provider.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { D1CacheStore } from "../storage/sec-cache.ts";
-import type { DiscoveryState } from "./discovery-state.ts";
+import { discoveryStateKey, type DiscoveryState } from "./discovery-state.ts";
 import { edgarDocumentReader, type GatewayOptions } from "./gateway.ts";
 
 /** What the archive needs: the pointers in D1 and the documents in R2. */
@@ -46,7 +46,7 @@ export function archivingReader(env: ArchiveEnv, ticker: string, causeId: string
     const materialEnv = { ...env, DB: env.DB };
     const state = await getFilingMaterial(materialEnv, ticker, filing.accession);
     if (state?.status === "ready") return readMaterialSnapshot(materialEnv, state.ref);
-    const discovered = (await new D1CacheStore(env.DB).getCache<DiscoveryState>(`sec:discovery:v1:${ticker}`))?.payload;
+    const discovered = (await new D1CacheStore(env.DB).getCache<DiscoveryState>(discoveryStateKey(ticker)))?.payload;
     const known = discovered?.current?.find(item => item.accession === filing.accession);
     await requestFilingMaterial(materialEnv, {
       ticker, accession: filing.accession, cik: filing.cik ?? filing.url.match(/\/data\/(\d+)\//)?.[1]?.padStart(10, "0") ?? "",

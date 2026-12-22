@@ -11,10 +11,9 @@ import { scopeTickers } from "./router.ts";
 import { scheduledAnalysisPauses } from "./scheduled-analysis.ts";
 import { requestFilingMaterial } from "../foundation/filing-material/index.ts";
 
-import { discoveryStateKey, type DiscoveryState } from "./discovery-state.ts";
-export { discoveryStateKey, type DiscoveryState, type DiscoveredFiling, type CollectableFiling } from "./discovery-state.ts";
+import { discoveryStateKey, type DiscoveryState } from "../foundation/sec-archive/discovery-state.ts";
+export { discoveryStateKey, type DiscoveryState, type DiscoveredFiling, type CollectableFiling } from "../foundation/sec-archive/discovery-state.ts";
 
-export const DISCOVERY_HEARTBEAT_KEY = "pipeline:discovery-heartbeat";
 /** Forms something downstream reads: periodic reports, current reports and insider transactions with amendments, offerings and proxies. */
 const ANNOUNCED = (form: string) => /^(?:10-[QK]|20-F|40-F|6-K|8-K|4)(?:\/A)?$/.test(form) || isOfferingForm(form) || isProxyForm(form);
 const REMEMBERED = 200;
@@ -132,7 +131,6 @@ export async function runSecDiscovery(env: AnalysisEnv, now = new Date(), fetche
       result.failed.push(ticker);
     }
   }
-  if (result.checked) await repository.setCache(DISCOVERY_HEARTBEAT_KEY, { checked: result.checked, discovered: result.discovered.length, failed: result.failed }, now.toISOString());
   if (!result.checked && result.failed.length) throw new Error(`SEC discovery read no company (${result.failed.length} failed)`);
   return result;
 }

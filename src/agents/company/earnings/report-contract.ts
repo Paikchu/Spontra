@@ -1,3 +1,6 @@
+import type { SecFiling } from "../../../foundation/sec-archive/filing-types.ts";
+export type { SecFiling };
+
 export type SecSummaryImportance = "high" | "medium" | "low";
 
 export type SecEventCategory = "earnings_update" | "guidance" | "m&a" | "executive" | "legal" | "other";
@@ -21,23 +24,6 @@ export type SecSummaryBullet = {
   importance: SecSummaryImportance;
 };
 
-export type SecFiling = {
-  ticker: string;
-  cik: string;
-  cikNumber: number;
-  companyName: string;
-  form: string;
-  filingDate: string;
-  acceptedAt?: string;
-  reportDate: string;
-  accessionNumber: string;
-  primaryDocument: string;
-  description: string;
-  items: string;
-  documentUrl: string;
-  indexUrl: string;
-};
-
 export type SecFilingSummary = {
   ticker: string;
   form: string;
@@ -54,7 +40,6 @@ export type SecFilingSummary = {
   version?: number;
   /** Who wrote the summary: "filing" is the document's own statement; model summaries record their provider ("deepseek" | "openrouter"); "error" marks a failed run. */
   source: "claude" | "deepseek" | "openrouter" | "filing" | "error" | "external";
-  generatedBy?: "pi" | "operator";
   generatedAt: string;
   error?: string;
 };

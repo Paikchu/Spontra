@@ -1352,10 +1352,6 @@ export function distributionOf(factor: string, periods: Array<{ periodEnd: strin
   const q = (p: number) => { const i = (values.length - 1) * p, lo = Math.floor(i), hi = Math.ceil(i); return values[lo]! + (values[hi]! - values[lo]!) * (i - lo); };
   return { factor, periods: periods.filter(p => finite(p.value)), min: values[0]!, p25: q(0.25), median: q(0.5), p75: q(0.75), max: values[values.length - 1]! };
 }
-export function percentileRank(distribution: FactorDistribution, value: number): number {
-  const values = distribution.periods.map(p => p.value);
-  return values.filter(v => v <= value).length / values.length;
-}
 export const outsideHistory = (distribution: FactorDistribution, value: number) => value < distribution.min || value > distribution.max;
 
 /** Cost of equity and WACC from sourced components; returns null for a component set too incomplete to use. */

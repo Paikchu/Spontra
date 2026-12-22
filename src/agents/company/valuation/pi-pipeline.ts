@@ -115,24 +115,6 @@ const composedSchema = z.object({
   decisiveCounterEvidence: z.boolean().default(false),
 });
 
-const nearTermForecastInputSchema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("unavailable"), reason: z.string().min(15).max(800) }),
-  z.object({
-    status: z.literal("available"),
-    forecasts: z
-      .array(
-        z.object({
-          metric: z.enum(["revenue", "operating_income", "capex", "cfo"]),
-          value: z.number().finite(),
-          rationale: z.string().min(30).max(1200),
-          evidenceIds: z.array(z.string().min(1)).min(1).max(10),
-        }),
-      )
-      .min(1)
-      .max(4),
-  }),
-]);
-
 const publicUseSchema = z.object({
   reportId: z.string().min(1),
   version: z.string().min(1),
@@ -151,7 +133,6 @@ const outputSchemas = {
   "redteam.json": redTeamSchema,
   "redteam-resolution.json": redTeamResolutionSchema,
   "composed.json": composedSchema,
-  "near-term-forecast.json": nearTermForecastInputSchema,
   "public-research-uses.json": z.array(publicUseSchema),
 };
 type OutputFile = keyof typeof outputSchemas;
@@ -161,6 +142,7 @@ type OutputFile = keyof typeof outputSchemas;
 async function checkOutputFiles(workspace: ComputerWorkspaceLike, state: ValuationState) {
   const names = Object.keys(outputSchemas) as OutputFile[];
   const files = new Map<OutputFile, string>();
+  const parsed: Partial<{ [K in OutputFile]: z.infer<(typeof outputSchemas)[K]> }> = {};
   for (const name of names) {
     const raw = await readWorkspaceTextOptional(workspace.fs, WORKSPACE_OUT + "/" + name);
     if (raw != null) files.set(name, raw);
@@ -170,7 +152,6 @@ async function checkOutputFiles(workspace: ComputerWorkspaceLike, state: Valuati
   if (model === files.has("insufficient.json")) errors.push("Submit exactly one of model-request.json or insufficient.json.");
   const required: OutputFile[] = ["dimensions.json", "composed.json"];
   if (model) required.push("redteam.json", "redteam-resolution.json");
-  if (state.frozenSources) required.push("near-term-forecast.json");
   if (state.publicResearch?.reports.length) required.push("public-research-uses.json");
   for (const name of required) if (!files.has(name)) errors.push("Missing out/" + name);
   for (const [name, raw] of files) {
@@ -181,9 +162,11 @@ async function checkOutputFiles(workspace: ComputerWorkspaceLike, state: Valuati
       for (const issue of checked.error.issues.slice(0, 5)) {
         errors.push(name + "." + issue.path.join(".") + " — " + issue.message.slice(0, 220));
       }
+    } else {
+      (parsed as Record<string, unknown>)[name] = checked.data;
     }
   }
-  return { files, errors };
+  return { files, parsed, errors };
 }
 
 export const PURE_PI_VALUATION_SYSTEM = `You are a single autonomous equity valuation analyst operating inside a persistent SQLite DO Workspace with an isolated V8 JS execution runtime (codemode).
@@ -337,7 +320,7 @@ export function buildValuationWorkspaceFiles(deps: {
       content: buildValuationContractMarkdown({
         ticker: state.input.ticker,
         hasPriorRequest: Boolean(priorRequest),
-        isSnapshot: Boolean(state.frozenSources),
+        isSnapshot: false,
         hasPublicResearch: Boolean(state.publicResearch?.reports.length),
       }),
       readOnly: true,
@@ -384,13 +367,6 @@ export function buildValuationWorkspaceFiles(deps: {
       readOnly: true,
     });
   }
-  if (state.frozenSources) {
-    files.push({
-      path: "/workspace/in/frozen-sources.json",
-      content: JSON.stringify(state.frozenSources, null, 2),
-      readOnly: true,
-    });
-  }
   if (state.publicResearch) {
     files.push({
       path: "/workspace/in/public-research.json",
@@ -412,7 +388,6 @@ function cloneValuationState(base: ValuationState): ValuationState {
     ...base,
     evidence: new Map(base.evidence),
     dimensions: new Map(base.dimensions),
-    hits: [...base.hits],
     used: { ...base.used },
     modelGaps: [...base.modelGaps],
     ...(base.publicContextState
@@ -420,7 +395,6 @@ function cloneValuationState(base: ValuationState): ValuationState {
           publicContextState: {
             ...base.publicContextState,
             composer: structuredClone(base.publicContextState.composer),
-            ...(base.publicContextState.publicClaimsRead ? { publicClaimsRead: [...base.publicContextState.publicClaimsRead] } : {}),
             ...(base.publicContextState.researchUses ? { researchUses: [...base.publicContextState.researchUses] } : {}),
           },
         }
@@ -453,6 +427,7 @@ export async function verifyValuationDeliverables(
   const checked = await checkOutputFiles(workspace, next);
   if (checked.errors.length) return persistValuationIssues(workspace, checked.errors);
   const rawFile = (name: OutputFile) => checked.files.get(name) ?? null;
+  const parsed = checked.parsed;
 
   // 2. Optional calc.js / calc.mjs + computations.json
   const hasCalc =
@@ -474,25 +449,14 @@ export async function verifyValuationDeliverables(
   }
 
   // 3. Optional going-concern.json
-  const rawGc = rawFile("going-concern.json");
-  if (rawGc !== null) {
-    try {
-      next.goingConcern = goingConcernSchema.parse(JSON.parse(rawGc));
-    } catch (err) {
-      return persistValuationIssues(workspace, [`Invalid out/going-concern.json: ${err instanceof Error ? err.message : String(err)}`]);
-    }
+  if (parsed["going-concern.json"]) {
+    next.goingConcern = parsed["going-concern.json"];
   }
 
   // 4. Required dimensions.json
-  const rawDims = rawFile("dimensions.json");
-  if (!rawDims) {
+  const dims = parsed["dimensions.json"];
+  if (!dims) {
     return persistValuationIssues(workspace, [`Missing ${WORKSPACE_OUT}/dimensions.json`]);
-  }
-  let dims: Array<z.infer<typeof dimensionOutputSchema>>;
-  try {
-    dims = outputSchemas["dimensions.json"].parse(JSON.parse(rawDims));
-  } catch (err) {
-    return persistValuationIssues(workspace, [`Invalid out/dimensions.json: ${err instanceof Error ? err.message : String(err)}`]);
   }
   const byKey = new Map<ValuationDimensionKey, ValuationDimension>();
   for (const rawDim of dims) {
@@ -543,38 +507,26 @@ export async function verifyValuationDeliverables(
   }
   if (errors.length) return persistValuationIssues(workspace, errors);
   next.dimensions = byKey;
-  next.researchDone = true;
 
   // 5. Required model-request.json or insufficient.json
-  const rawIns = rawFile("insufficient.json");
+  const rawIns = parsed["insufficient.json"];
   const rawReq = rawFile("model-request.json");
   if (!rawIns && !rawReq) {
     return persistValuationIssues(workspace, [`Provide either ${WORKSPACE_OUT}/model-request.json or ${WORKSPACE_OUT}/insufficient.json`]);
   }
   if (rawIns) {
-    try {
-      const ins = outputSchemas["insufficient.json"].parse(JSON.parse(rawIns));
-      next.insufficient = ins.reason;
-      next.calc = null;
-      next.modelGaps = [
-        {
-          code: "missing_inputs",
-          message: ins.reason,
-          evidenceIds: [],
-          ...(ins.missingFactIds?.length ? { field: ins.missingFactIds.join(",") } : {}),
-        },
-      ];
-    } catch (err) {
-      return persistValuationIssues(workspace, [`Invalid out/insufficient.json: ${err instanceof Error ? err.message : String(err)}`]);
-    }
+    next.insufficient = rawIns.reason;
+    next.calc = null;
+    next.modelGaps = [
+      {
+        code: "missing_inputs",
+        message: rawIns.reason,
+        evidenceIds: [],
+        ...(rawIns.missingFactIds?.length ? { field: rawIns.missingFactIds.join(",") } : {}),
+      },
+    ];
   } else if (rawReq) {
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(rawReq);
-    } catch (err) {
-      return persistValuationIssues(workspace, [`out/model-request.json is invalid JSON: ${err instanceof Error ? err.message : String(err)}`]);
-    }
-    const evaluated = await evaluateValuationArgs(next, parsedJson);
+    const evaluated = await evaluateValuationArgs(next, parsed["model-request.json"]);
     if (!evaluated.ok) {
       return persistValuationIssues(workspace, evaluated.errors);
     }
@@ -582,89 +534,44 @@ export async function verifyValuationDeliverables(
     next.modelGaps = evaluated.gaps;
     next.insufficient = null;
   }
-  next.assumptionsDone = true;
 
   // 6. Red-team self-audit & resolution (mandatory when model was computed)
-  const rawRedTeam = rawFile("redteam.json");
-  const rawResolution = rawFile("redteam-resolution.json");
+  const rt = parsed["redteam.json"];
+  const res = parsed["redteam-resolution.json"];
   if (next.calc) {
-    if (!rawRedTeam) {
+    if (!rt) {
       return persistValuationIssues(workspace, [`Missing ${WORKSPACE_OUT}/redteam.json`]);
     }
-    if (!rawResolution) {
+    if (!res) {
       return persistValuationIssues(workspace, [`Missing ${WORKSPACE_OUT}/redteam-resolution.json`]);
     }
   }
-  if (rawRedTeam) {
-    try {
-      const rt = redTeamSchema.parse(JSON.parse(rawRedTeam));
-      for (const [idx, w] of rt.weakestAssumptions.entries()) {
-        errors.push(...checkValuationIds(next, w.evidenceIds, `redteam.weakestAssumptions[${idx}]`));
-      }
-      errors.push(...checkValuationIds(next, rt.counterEvidenceIds, "redteam.counterEvidenceIds"));
-      if (errors.length) return persistValuationIssues(workspace, errors);
-      next.redTeam = {
-        weakestAssumptions: rt.weakestAssumptions,
-        decisiveCounterEvidence: rt.decisiveCounterEvidence && rt.counterEvidenceIds.length > 0,
-        counterEvidenceIds: rt.counterEvidenceIds,
-      } satisfies RedTeam;
-    } catch (err) {
-      return persistValuationIssues(workspace, [`Invalid out/redteam.json: ${err instanceof Error ? err.message : String(err)}`]);
+  if (rt) {
+    for (const [idx, w] of rt.weakestAssumptions.entries()) {
+      errors.push(...checkValuationIds(next, w.evidenceIds, `redteam.weakestAssumptions[${idx}]`));
     }
+    errors.push(...checkValuationIds(next, rt.counterEvidenceIds, "redteam.counterEvidenceIds"));
+    if (errors.length) return persistValuationIssues(workspace, errors);
+    next.redTeam = {
+      weakestAssumptions: rt.weakestAssumptions,
+      decisiveCounterEvidence: rt.decisiveCounterEvidence && rt.counterEvidenceIds.length > 0,
+      counterEvidenceIds: rt.counterEvidenceIds,
+    } satisfies RedTeam;
   }
-  if (rawResolution) {
-    try {
-      const res = redTeamResolutionSchema.parse(JSON.parse(rawResolution));
-      const cited = [...res.resolutionSummary.matchAll(CITATION)].map((m) => m[0]);
-      const unknown = cited.filter((id) => !next.evidence.has(id));
-      if (unknown.length) {
-        return persistValuationIssues(workspace, [`out/redteam-resolution.json cites unknown evidence IDs: ${[...new Set(unknown)].join(", ")}`]);
-      }
-      next.redTeamResolution = res;
-      next.revisedAfterReview = res.revised;
-    } catch (err) {
-      return persistValuationIssues(workspace, [`Invalid out/redteam-resolution.json: ${err instanceof Error ? err.message : String(err)}`]);
+  if (res) {
+    const cited = [...res.resolutionSummary.matchAll(CITATION)].map((m) => m[0]);
+    const unknown = cited.filter((id) => !next.evidence.has(id));
+    if (unknown.length) {
+      return persistValuationIssues(workspace, [`out/redteam-resolution.json cites unknown evidence IDs: ${[...new Set(unknown)].join(", ")}`]);
     }
+    next.redTeamResolution = res;
+    next.revisedAfterReview = res.revised;
   }
 
-  // 7. Optional / conditional near-term-forecast.json
-  const rawForecast = rawFile("near-term-forecast.json");
-  if (next.frozenSources && !rawForecast) {
-    return persistValuationIssues(workspace, [`Missing ${WORKSPACE_OUT}/near-term-forecast.json required in snapshot mode`]);
-  }
-  if (rawForecast) {
+  // 7. Conditional public-research-uses.json
+  const parsedUses = parsed["public-research-uses.json"];
+  if (parsedUses) {
     try {
-      const parsed = nearTermForecastInputSchema.parse(JSON.parse(rawForecast));
-      if (parsed.status === "unavailable") {
-        next.nearTermForecast = parsed;
-      } else {
-        if (new Set(parsed.forecasts.map((f) => f.metric)).size !== parsed.forecasts.length) {
-          throw new Error("Each near-term forecast metric must be unique");
-        }
-        const badIds = parsed.forecasts.flatMap((f) => checkValuationIds(next, f.evidenceIds, `forecast.${f.metric}`));
-        if (badIds.length) throw new Error(badIds.join("; "));
-        const end = new Date(`${next.input.financialPeriodEnd}T00:00:00Z`);
-        const periodStart = new Date(end.getTime() + 86_400_000).toISOString().slice(0, 10);
-        const daysInEndMonth = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1, 0)).getUTCDate();
-        const isMonthEndAnchored = end.getUTCDate() >= daysInEndMonth - 4;
-        const periodEnd = isMonthEndAnchored
-          ? new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 4, 0)).toISOString().slice(0, 10)
-          : new Date(end.getTime() + 91 * 86_400_000).toISOString().slice(0, 10);
-        next.nearTermForecast = {
-          status: "available",
-          forecasts: parsed.forecasts.map((f) => ({ ...f, periodStart, periodEnd, unit: "USD", basis: "gaap" })),
-        };
-      }
-    } catch (err) {
-      return persistValuationIssues(workspace, [`Invalid out/near-term-forecast.json: ${err instanceof Error ? err.message : String(err)}`]);
-    }
-  }
-
-  // 8. Conditional public-research-uses.json
-  const rawUses = rawFile("public-research-uses.json");
-  if (rawUses) {
-    try {
-      const parsedUses = outputSchemas["public-research-uses.json"].parse(JSON.parse(rawUses));
       if (next.publicResearch) {
         const claimMap = new Map<string, { shockId: string }>();
         for (const { report } of next.publicResearch.reports) {
@@ -692,14 +599,12 @@ export async function verifyValuationDeliverables(
         }
       }
       const adapter = ensurePublicContextAdapter(next);
-      adapter.publicResearchRead = true;
       adapter.researchUses = parsedUses;
       if (adapter.composer.researchContext) {
         adapter.composer.researchContext.uses = parsedUses;
       } else if (next.publicResearch) {
         adapter.composer.researchContext = {
           asOf: next.publicResearch.asOf,
-          mappingVersions: next.publicResearch.mappingVersions,
           reports: next.publicResearch.reports.map(({ report }) => ({
             reportId: report.reportId,
             version: report.version,
@@ -782,25 +687,6 @@ export async function valuationPiLoader(
   ]);
 
   const start = unpackState<ValuationState>(spec.state);
-  if (start.frozenSources?.length) {
-    for (const s of start.frozenSources) {
-      await registerEvidence(
-        start,
-        {
-          passageId: s.sourceId,
-          documentId: s.sourceId,
-          title: s.title,
-          form: s.form,
-          filedAt: s.publishedAt,
-          url: s.url,
-          path: ["frozen source", s.form],
-          text: s.text,
-        },
-        s.kind,
-        s.publishedAt,
-      );
-    }
-  }
   const prior = loaderOptions?.skipWorkspaceFiles ? null : priorRequest(start);
   const workspaceFiles = loaderOptions?.skipWorkspaceFiles ? [] : buildValuationWorkspaceFiles({ state: start, priorRequest: prior });
   const webState: WorkspaceWebState = emptyWorkspaceWebState();
@@ -843,7 +729,6 @@ export async function valuationPiLoader(
     wallMs: 60 * 60_000,
     systemPrompt: PURE_PI_VALUATION_SYSTEM,
     workspaceFiles,
-    enableExec: true,
     ledger: {
       kind: "valuation",
       ticker: start.input.ticker,
@@ -852,20 +737,18 @@ export async function valuationPiLoader(
     hostState: {web: webState, evidence: start.evidence},
     reserve: reserveEligibility,
     hostModules: (workspace): HostModuleDispatch => {
-      const baseWeb = start.frozenSources
-        ? null
-        : createWebHostModule(
-            env,
-            {
-              operationId: `${spec.runId ?? start.input.ticker}:valuation`,
-              mode: "company",
-              ticker: start.input.ticker,
-              asOf: start.researchAsOf.slice(0, 10),
-              maxSearches: RESEARCH_BUDGET.searches,
-              maxWebReads: RESEARCH_BUDGET.webReads,
-            },
-            webState,
-          );
+      const baseWeb = createWebHostModule(
+        env,
+        {
+          operationId: `${spec.runId ?? start.input.ticker}:valuation`,
+          mode: "company",
+          ticker: start.input.ticker,
+          asOf: start.researchAsOf.slice(0, 10),
+          maxSearches: RESEARCH_BUDGET.searches,
+          maxWebReads: RESEARCH_BUDGET.webReads,
+        },
+        webState,
+      );
       const webMod: NonNullable<HostModuleDispatch["web"]> = baseWeb
         ? {
             search: async (args, ctx) => {
@@ -929,7 +812,6 @@ export async function valuationPiLoader(
             };
           },
           readFilingPassage: async (args) => {
-            if (start.frozenSources) return { ok: false, error: "Use frozen evidence only" };
             const input = (args[0] ?? {}) as { accession?: string; query?: string; cursor?: string };
             if (input.query) {
               if (start.used.finds >= RESEARCH_BUDGET.finds) {
@@ -991,7 +873,6 @@ export async function valuationPiLoader(
             return { ok: true, evidenceId: eid, text: page.text, nextCursor: page.nextCursor };
           },
           readTranscript: async (args) => {
-            if (start.frozenSources) return { ok: false, error: "Use frozen evidence only" };
             if (start.used.transcripts >= RESEARCH_BUDGET.transcripts) {
               return { ok: false, error: `Transcript budget exhausted (${RESEARCH_BUDGET.transcripts})` };
             }
@@ -1035,7 +916,6 @@ export async function valuationPiLoader(
             return { ok: true, evidenceId, title: meta.title, text: excerpt };
           },
           readBusinessGuide: async (args) => {
-            if (start.frozenSources) return { ok: false, error: "Use frozen evidence only" };
             const input = (args[0] ?? {}) as { businessId?: string };
             const guide = start.input.businessGuide;
             if (!guide?.businesses?.length || guide.periodEnd > start.researchAsOf.slice(0,10)) return { ok: false, error: "No published business guide available" };

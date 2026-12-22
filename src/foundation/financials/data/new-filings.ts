@@ -1,6 +1,6 @@
 import type { BusinessFlowQuarter } from '../business-flow-contract.ts';
 import type { RevenueHistoryQuarter } from '../revenue-history-contract.ts';
-import type { CollectableFiling } from '../../sec-archive/discovery-state.ts';
+import { discoveryStateKey, type CollectableFiling } from '../../sec-archive/discovery-state.ts';
 import { historyForIssuer, historyKey } from './history.ts';
 import type { SecReader } from './provider.ts';
 import { extractDisclosedQuarters, type DocumentSource } from './parser.ts';
@@ -33,7 +33,7 @@ const replacesRelease = (filing: NewFiling, quarter: BusinessFlowQuarter) => {
 export async function newFilings(db: D1Database, ticker: string, cik: string, newest: BusinessFlowQuarter): Promise<NewFiling[] | null> {
   // Discovery's own listing, not the reports index (sec_filings): a data-only issuer has no reports index, and the
   // index is written after collection starts. Null while discovery has not recorded the listing's details.
-  const listed = await db.prepare("SELECT json_extract(payload, '$.collected') collected FROM sec_cache WHERE cache_key = ?").bind(`sec:discovery:v1:${ticker}`).first<{ collected: string | null }>();
+  const listed = await db.prepare("SELECT json_extract(payload, '$.collected') collected FROM sec_cache WHERE cache_key = ?").bind(discoveryStateKey(ticker)).first<{ collected: string | null }>();
   if (!listed?.collected) return null;
   let filings: CollectableFiling[] = [];
   try { filings = JSON.parse(listed.collected); } catch { return null; }

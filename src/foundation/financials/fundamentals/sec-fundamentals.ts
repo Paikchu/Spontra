@@ -9,7 +9,6 @@ import { latestFundamentalsQuarter } from "./freshness.ts";
 import type { HistoricalObservation, SecHistorySnapshot } from "./sec-history-types.ts";
 import { D1CacheStore } from "../../storage/sec-cache.ts";
 import type { D1Like } from "../../storage/d1-support.ts";
-import { sha256 } from "../../../lib/sha256.ts";
 
 export type FundamentalQuery = {
   ticker: string;
@@ -138,12 +137,10 @@ async function buildSecFundamentals(history: SecHistorySnapshot, query: { ticker
       ? "annual_only" : "no_quarterly_values";
   const issueCount = series.reduce((count, item) => count + item.points.filter((point) => point.valueDecimal === null).length, 0);
   const stale = !fetchedAt || !Number.isFinite(Date.parse(fetchedAt)) || now.getTime() - Date.parse(fetchedAt) >= FUNDAMENTALS_STALE_AFTER_MS;
-  const dataVersion = dates.length ? await sha256(JSON.stringify([history.registryVersion, dates, series])) : null;
   return {
     apiSchemaVersion: ANALYSIS_API_SCHEMA_VERSION, schemaVersion: FUNDAMENTALS_API_SCHEMA_VERSION,
     catalogVersion: FUNDAMENTAL_METRIC_CATALOG_VERSION, source: series.some(s => s.points.some(p => "releaseUrl" in p)) ? "sec_filings" : "sec_xbrl", ticker: query.ticker,
     status: unavailableReason ? "unavailable" : dates.length ? "ready" : "pending", ...(unavailableReason ? { unavailableReason } : {}), fetchedAt, stale,
-    dataVersion,
     partial: issueCount > 0 || dates.length < query.periodCount, qualityStatus: dates.length ? issueCount || dates.length < query.periodCount ? "partial" : "complete" : null,
     issueCount, requestedPeriodCount: query.periodCount,
     periods: dates.map((periodEnd) => ({ periodType: "3M", periodEnd, currency: revenue.find((point) => point.endDate === periodEnd)?.currency

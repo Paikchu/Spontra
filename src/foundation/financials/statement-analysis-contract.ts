@@ -11,7 +11,7 @@ import type { FindingAnchors, FindingEvidence, FindingRef, FindingSpan } from ".
 /** Bumped when the catalogue, a formula or a threshold changes; part of the findings fingerprint, never stored in a table. */
 export const STATEMENT_ANALYSIS_VERSION = "statement-analysis.v1";
 
-export const STATEMENT_DIMENSIONS = ["growth", "profitability", "earningsQuality", "capitalEfficiency", "safety", "valuation"] as const;
+export const STATEMENT_DIMENSIONS = ["growth", "profitability", "earningsQuality", "capitalEfficiency", "safety"] as const;
 export type StatementDimension = (typeof STATEMENT_DIMENSIONS)[number];
 
 export type IncomeModel = NonNullable<BusinessFlowQuarter["incomeModel"]>;

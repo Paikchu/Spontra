@@ -72,7 +72,6 @@ export type PublicFundamentalsResponse = {
    */
   status: "ready" | "pending" | "unavailable";
   unavailableReason?: FundamentalsUnavailableReason;
-  dataVersion: string | null;
   fetchedAt: string | null;
   stale: boolean;
   partial: boolean;

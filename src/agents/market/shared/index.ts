@@ -6,8 +6,6 @@ export {
   publicResearchStageSchema,
   publicResearchCheckpoint,
   savePublicResearchCheckpoint,
-  readPublicResearchCheckpoint,
-  readStoppedPublicResearchCheckpoint,
   type PublicResearchStage,
   type PublicResearchCheckpoint,
 } from "./checkpoint.ts";

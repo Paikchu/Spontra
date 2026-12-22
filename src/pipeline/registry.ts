@@ -14,8 +14,8 @@ export const EVENT_TYPES = [
   "map.derived", "extract.published", "filings.indexed", "report.published", "fundamentals.updated",
   "task.version_changed",
   "transcript.stored", "events.published",
-  "business.classification.requested", "business.classification.published",
-  "business.guide.requested", "business.guide.published", "business.tags.requested", "business.tags.published",
+  "business.classification.published",
+  "business.guide.requested", "business.guide.published", "business.tags.published",
   "filing.manual.requested", "content.published", "translation.requested", "translations.published",
   "valuation.published",
   "macro.published",
@@ -35,7 +35,7 @@ export const TASK_NAMES = [
 export type TaskName = typeof TASK_NAMES[number];
 
 /** What a filing event says about the filing, for subscribers that only want some forms. */
-export type EventDetail = { mode?: "shadow-pilot" | "accession-only"; requestId?: string; form?: string; items?: string; accession?: string;
+export type EventDetail = { mode?: "accession-only"; requestId?: string; form?: string; items?: string; accession?: string;
   /** The layer a `feature.settings` event is about. */ feature?: Layer;
   /** Transcript metadata carried by `transcript.stored` events. */
   transcriptId?: string; periodEnd?: string; fiscalYear?: number; fiscalQuarter?: number; provider?: string };
@@ -126,17 +126,15 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   // A company's baseline lists current reports no `filing.discovered` announced.
   "archive.requested": [{ task: "archive" }],
   "filing.material.requested": [{ task: "filing-material" }],
-  "filing.material.ready": [{ task: "filing-analysis", when: e => e.detail?.mode !== "shadow-pilot" && (reportedForm(form(e))) }, { task: "collect", when: e => e.detail?.mode !== "shadow-pilot" && (PERIODIC.test(form(e)) || /^(?:6-K|8-K)/.test(form(e))) },
-    { task: "valuation", when: e => e.detail?.mode !== "shadow-pilot" }, { task: "business-classification", when: e => e.detail?.mode !== "shadow-pilot" && (PERIODIC.test(form(e))) }],
+  "filing.material.ready": [{ task: "filing-analysis", when: e => reportedForm(form(e)) }, { task: "collect", when: e => PERIODIC.test(form(e)) || /^(?:6-K|8-K)/.test(form(e)) },
+    { task: "valuation" }, { task: "business-classification", when: e => PERIODIC.test(form(e)) }],
   // A filing the archive gave up on heads no earnings group any more: the report regroups its period's readable sources.
   "collection.requested": [{ task: "collect" }, { task: "history" }],
   "maintenance.requested": [{ task: "maintenance" }],
   "financials.published": [{ task: "fundamentals" }, { task: "map-derive" }, { task: "history" }, { task: "business-classification" }, { task: "valuation" }],
   "filing.archived": [{ task: "map-derive" },
     { task: "transcript", when: e => /^(?:10-[QK]|20-F|40-F|6-K)(?:\/A)?$/.test(form(e)) }, { task: "storage-sweep" }],
-  "business.classification.requested": [{ task: "business-classification" }],
   "business.classification.published": [{ task: "business-tags" }],
-  "business.tags.requested": [{ task: "business-tags" }],
   "business.tags.published": [{ task: "peers" }],
   "archive.superseded": [{ task: "archive-prune" }],
   "transcript.stored": [{ task: "filing-analysis" }, { task: "valuation" }],
@@ -168,7 +166,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
 export const SOURCES: Record<string, readonly EventType[]> = {
   // The only Cron: polls EDGAR, which pushes nothing. Automatic generation and translation follow scheduled analysis.
   "sec-discovery": ["company.added", "filing.discovered", "collection.requested", "archive.requested"],
-  "admin": ["company.added", "collection.requested", "maintenance.requested", "business.classification.requested", "business.guide.requested", "business.tags.requested", "business.tags.published", "presentation.unresolved", "feature.settings", "translation.requested"],
+  "admin": ["company.added", "collection.requested", "maintenance.requested", "business.guide.requested", "business.tags.published", "presentation.unresolved", "feature.settings", "translation.requested"],
   "invocation": ["task.version_changed"],
   "publication-store": ["content.published"],
   "filing-material-store": ["filing.material.requested"],

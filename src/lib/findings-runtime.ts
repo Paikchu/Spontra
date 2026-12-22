@@ -3,14 +3,14 @@ import { z } from "zod";
 import { type BusinessFlowQuarter, type FlowMetric } from "../foundation/financials/business-flow-contract.ts";
 import { FUNDAMENTAL_METRIC_CATALOG, FUNDAMENTAL_METRIC_LABEL_ZH } from "../foundation/financials/fundamental-metric-catalog.ts";
 import type { FundamentalMetricKey, FundamentalsUnavailableReason, PublicFundamentalPoint, PublicFundamentalSeries } from "../foundation/financials/fundamentals-contract.ts";
-import type { CapitalMetric, DerivedMetric, EventField, FindingEvidence, FindingPassage, FindingRef, FindingSpan } from "./findings-contract.ts";
+import type { CapitalMetric, DerivedMetric, FindingEvidence, FindingPassage, FindingRef, FindingSpan } from "./findings-contract.ts";
 import type { EventsPublication } from "../agents/company/earnings/sec-events/events-contract.ts";
 import type { PeersPublication } from "../agents/company/business/peers-contract.ts";
-import { alignedPeerQuarter } from "../agents/company/business/peers-runtime.ts";
 import type { BalanceSheet, CashFlowStatement, PublicCapitalStructure, RpoDisclosure } from "../foundation/financials/capital-structure-contract.ts";
 import type { RevenueHistory, RevenueHistoryNode } from "../foundation/financials/revenue-history-contract.ts";
 import { DEBT_DUE_12M_REF, scheduleBucketAt, scheduleBucketLabel, scheduleTotalAt } from "../foundation/financials/schedules.ts";
 import type { Locale } from "./locale.ts";
+import { DAY_MS, nominalFiscalMonth } from "./dates.ts";
 import { balanceSheetFinancingFacts, NET_DEBT_LABEL, operatingExpenseNetDebt } from "../agents/company/valuation/runtime/lease-basis.ts";
 import { resolveRpoWindows } from "../foundation/financials/rpo.ts";
 
@@ -103,13 +103,15 @@ export type ResolvedEvidence = {
   ratio: number | null;
 };
 
-const DAY = 86_400_000;
-const near = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) <= 20 * DAY;
+const near = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) <= 20 * DAY_MS;
 const monthIndex = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1;
 const monthEnd = (index: number) => new Date(Date.UTC(Math.floor(index / 12), index % 12 + 1, 0)).toISOString().slice(0, 10);
 /** Shift from the nominal fiscal month: first-week closes belong to the previous month in 52/53-week calendars.
  * Match quarters within the existing twenty-day window around the resulting month end. */
-export const shiftPeriod = (periodEnd: string, months: number) => monthEnd(monthIndex(periodEnd) - (Number(periodEnd.slice(8, 10)) <= 7 ? 1 : 0) + months);
+export const shiftPeriod = (periodEnd: string, months: number) => {
+  const { year, month } = nominalFiscalMonth(Number(periodEnd.slice(0, 4)), Number(periodEnd.slice(5, 7)), Number(periodEnd.slice(8, 10)));
+  return monthEnd(year * 12 + month - 1 + months);
+};
 const finite = (v: unknown): number | null => { const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN; return Number.isFinite(n) ? n : null; };
 const sum = (lines: Array<{ value: string | number }>) => lines.reduce((total, line) => total + Number(line.value), 0);
 
@@ -354,60 +356,6 @@ function derivedAt(data: FindingData, metric: DerivedMetric, periodEnd: string, 
   }
 }
 
-/**
- * A peer's figure from the peers projection: the peer's latest quarter ending on or before the period asked for (within
- * 120 days), or the four such quarters summed for a four-quarter span of a flow. Instants and rates never sum.
- */
-const PEER_FLOWS: readonly string[] = ["revenue", "grossProfit", "operatingIncome", "netIncome", "operatingCashFlow", "capex", "freeCashFlow", "debtIssued", "equityIssued", "buybacks", "dividends", "depreciation", "stockBasedCompensation"];
-const PEER_FIGURE: Partial<Record<string, string>> = { revenue: "revenue", gross: "grossProfit", operating: "operatingIncome", net: "netIncome", operatingCashFlow: "operatingCashFlow", capex: "capex", freeCashFlow: "freeCashFlow", debtIssued: "debtIssued", equityIssued: "equityIssued", buybacks: "buybacks", dividends: "dividends", totalAssets: "totalAssets", debt: "debt", cash: "cash", equity: "equity", leases: "leases", customerAdvances: "customerAdvances", rpo: "rpo", depreciation: "depreciation", receivables: "receivables", currentAssets: "currentAssets", currentLiabilities: "currentLiabilities", stockCompensation: "stockBasedCompensation", stock_based_compensation: "stockBasedCompensation", depreciation_and_amortization: "depreciation", total_revenue: "revenue", operating_cash_flow: "operatingCashFlow", capital_expenditure: "capex", free_cash_flow: "freeCashFlow", net_income: "netIncome", operating_income: "operatingIncome", gross_profit: "grossProfit", total_assets: "totalAssets", long_term_debt: "debt", cash_and_cash_equivalents: "cash", stockholders_equity: "equity", remaining_performance_obligation: "rpo" };
-function peerAt(data: FindingData, ticker: string, ref: { capital: CapitalMetric } | { fundamental: string } | { metric: string }, periodEnd: string, span: FindingSpan): ResolvedValue | null {
-  const company = data.peers?.companies.find(c => c.ticker === ticker);
-  const key = PEER_FIGURE["capital" in ref ? ref.capital : "fundamental" in ref ? ref.fundamental : ref.metric];
-  if (!company || !key) return null;
-  const aligned = alignedPeerQuarter(company, periodEnd);
-  if (!aligned) return null;
-  if (span === "quarter" || !PEER_FLOWS.includes(key)) {
-    const v = finite(aligned.figures[key as keyof typeof aligned.figures]);
-    return v == null ? null : { value: v, unit: "USD", currency: "USD", periodStart: null, periodEnd: aligned.periodEnd, span, accessions: aligned.accessions };
-  }
-  // Four consecutive quarters ending at the aligned one, each present; a gap means no four-quarter figure.
-  const sorted = [...company.quarters].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
-  const start = sorted.findIndex(q => q.periodEnd === aligned.periodEnd);
-  const four = sorted.slice(start, start + 4);
-  if (four.length < 4 || four.some((q, i) => i > 0 && Math.abs(monthIndex(four[i - 1]!.periodEnd) - monthIndex(q.periodEnd) - 3) > 1)) return null;
-  const values = four.map(q => finite(q.figures[key as keyof typeof q.figures]));
-  if (values.some(v => v == null)) return null;
-  return { value: values.reduce<number>((total, v) => total + (v ?? 0), 0), unit: "USD", currency: "USD", periodStart: four[3]!.periodEnd, periodEnd: aligned.periodEnd, span, accessions: [...new Set(four.flatMap(q => q.accessions))] };
-}
-
-/** "(in millions)", "(Dollars in thousands)", "(in billions, except per share data)": the scale a table's unit header states, or null. */
-function tableScale(unit: string | null): number | null {
-  if (!unit) return null;
-  const m = /\b(thousand|million|billion)s?\b/i.exec(unit);
-  return m ? { thousand: 1e3, million: 1e6, billion: 1e9 }[m[1]!.toLowerCase()]! : null;
-}
-/** One table cell as a figure: only when the table states a scale and the cell is a plain amount (no percent, no per-share). */
-function passageCellAt(data: FindingData, cell: { passageId: string; row: number; col: number }, periodEnd: string, span: FindingSpan): ResolvedValue | null {
-  const passage = data.passages?.find(p => p.passageId === cell.passageId);
-  const scale = passage?.table ? tableScale(passage.table.unit) : null;
-  const c = passage?.table?.rows[cell.row]?.cells[cell.col];
-  if (!passage || !scale || !c || c.value == null || /%|per share/i.test(c.text) || !Number.isFinite(c.value)) return null;
-  return { value: c.value * scale, unit: "USD", currency: "USD", periodStart: null, periodEnd, span, accessions: [] };
-}
-
-/** One figure of a filed event: an insider's shares sold, proceeds, price, purchases, exercises or holdings after, dated at the event. */
-function eventAt(data: FindingData, id: string, field: EventField, span: FindingSpan): ResolvedValue | null {
-  const event = data.events?.events.find(e => e.id === id);
-  const t = event?.insider;
-  if (!event || !t) return null;
-  const pick: Record<EventField, [number | null | undefined, ValueUnit]> = {
-    sharesSold: [t.sold?.shares, "shares"], proceeds: [t.sold?.proceeds, "USD"], averagePrice: [t.sold ? t.sold.averagePrice : t.bought?.averagePrice, "per_share"],
-    sharesBought: [t.bought?.shares, "shares"], cost: [t.bought?.cost, "USD"], exercised: [t.exercised, "shares"], heldAfter: [t.heldAfter, "shares"],
-  };
-  const [value, unit] = pick[field];
-  return value == null || !Number.isFinite(value) ? null : { value, unit, currency: unit === "USD" || unit === "per_share" ? "USD" : null, periodStart: null, periodEnd: event.eventDate, span, accessions: [event.id] };
-}
-
 /** The rungs of a filing's RPO schedule, nearest first, each as the months after the period end it covers and the amount expected in it. */
 export function rpoBuckets(rpo: RpoDisclosure): Array<{ from: number; to: number | null; amount: number | null; share: number | null }> {
   const total = Number(rpo.total);
@@ -421,11 +369,6 @@ export function rpoBuckets(rpo: RpoDisclosure): Array<{ from: number; to: number
 export const rpoBucketSpan = (b: { from: number; to: number | null }, locale: Locale = "en") => locale === "zh-CN"
   ? b.from === 0 && b.to != null ? `${b.to} 个月内` : b.to == null ? `${b.from} 个月后` : `${b.from + 1}–${b.to} 个月`
   : b.from === 0 && b.to != null ? `within ${b.to} months` : b.to == null ? `after ${b.from} months` : `${b.from + 1}–${b.to} months`;
-function rpoBucketAt(data: FindingData, index: number, periodEnd: string): Point | null {
-  const rpo = data.capital?.quarters.find(q => near(q.periodEnd, periodEnd))?.rpo;
-  const bucket = rpo ? rpoBuckets(rpo)[index] : undefined;
-  return rpo && bucket && bucket.amount != null ? { value: bucket.amount, periodStart: null, periodEnd: rpo.asOf, currency: rpo.currency, accessions: [rpo.source.accession] } : null;
-}
 
 function fundamentalAt(data: FindingData, key: string, periodEnd: string, span: FindingSpan): { point: Point; unit: ValueUnit } | null {
   const series = data.fundamentals?.series.find(s => s.metricKey === key && s.available);
@@ -454,11 +397,7 @@ export function resolveRef(data: FindingData, ref: FindingRef, periodEnd: string
   if ("nodeId" in ref) return amount(overSpan(span, periodEnd, end => nodeAt(data, ref.nodeId, end)));
   if ("capital" in ref) return amount(capitalAt(data, ref.capital, periodEnd, span), ref.capital === "rpoNext12MonthsShare" ? "percent" : "USD");
   if ("fundamental" in ref) { const r = fundamentalAt(data, ref.fundamental, periodEnd, span); return r && amount(r.point, r.unit); }
-  if ("rpoBucket" in ref) return amount(rpoBucketAt(data, ref.rpoBucket, periodEnd));
   if ("derived" in ref) return derivedAt(data, ref.derived, periodEnd, span);
-  if ("peer" in ref) return peerAt(data, ref.peer.ticker, ref.peer.ref, periodEnd, span);
-  if ("passageCell" in ref) return passageCellAt(data, ref.passageCell, periodEnd, span);
-  if ("event" in ref) return eventAt(data, ref.event.id, ref.event.field, span);
   const hit = ref.schedule.bucket === "total" ? scheduleTotalAt(data.capital, ref.schedule.kind, periodEnd) : scheduleBucketAt(data.capital, ref.schedule.kind, ref.schedule.bucket, periodEnd);
   return hit ? { value: hit.value, unit: "USD", currency: hit.currency, periodStart: null, periodEnd: hit.periodEnd, span, accessions: hit.accessions } : null;
 }
@@ -510,24 +449,10 @@ export function refLabel(data: FindingData, ref: FindingRef, locale: Locale = "e
     const zhLabel = zh ? (FUNDAMENTAL_METRIC_LABEL_ZH as Record<string, string | undefined>)[ref.fundamental] : undefined;
     return zhLabel ?? data.fundamentals?.series.find(s => s.metricKey === ref.fundamental)?.label ?? FUNDAMENTAL_METRIC_CATALOG[ref.fundamental as keyof typeof FUNDAMENTAL_METRIC_CATALOG]?.label ?? ref.fundamental;
   }
-  if ("peer" in ref) return `${ref.peer.ticker} · ${refLabel(data, ref.peer.ref, locale)}`;
   if ("schedule" in ref) {
     const kindLabel: Record<string, [string, string]> = { debtMaturities: ["Debt maturities", "债务到期"], leasePaymentsDue: ["Lease payments due", "应付租赁款"], purchaseObligations: ["Purchase obligations", "采购义务"] };
     if (ref.schedule.bucket === "total") return `${kindLabel[ref.schedule.kind]![zh ? 1 : 0]}${zh ? "合计" : ", total"}`;
     return scheduleBucketLabel(ref.schedule.kind, { from: ref.schedule.bucket * 12, to: ref.schedule.bucket === 5 ? null : (ref.schedule.bucket + 1) * 12, amount: "0" }, locale);
-  }
-  if ("event" in ref) {
-    const event = data.events?.events.find(e => e.id === ref.event.id);
-    const owner = event?.insider?.ownerName ?? (zh ? "内部人" : "Insider");
-    const field: Record<EventField, [string, string]> = { sharesSold: ["shares sold", "卖出股数"], proceeds: ["sale proceeds", "卖出金额"], averagePrice: ["average price", "成交均价"], sharesBought: ["shares bought", "买入股数"], cost: ["purchase cost", "买入金额"], exercised: ["shares exercised", "行权股数"], heldAfter: ["shares held after", "交易后持股"] };
-    return `${owner} · ${field[ref.event.field][zh ? 1 : 0]}`;
-  }
-  if ("passageCell" in ref) { const p = data.passages?.find(p => p.passageId === ref.passageCell.passageId); const row = p?.table?.rows[ref.passageCell.row]; return row ? `${row.label}${p?.table?.columns[ref.passageCell.col] ? ` · ${p.table.columns[ref.passageCell.col]}` : ""}` : (zh ? "表格数字" : "Table figure"); }
-  if ("rpoBucket" in ref) {
-    const rpo = [...(data.capital?.quarters ?? [])].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd)).find(q => q.rpo)?.rpo;
-    const bucket = rpo ? rpoBuckets(rpo)[ref.rpoBucket] : undefined;
-    if (zh) return bucket ? `${rpoBucketSpan(bucket, locale)}确认的 RPO` : `RPO 第 ${ref.rpoBucket + 1} 档`;
-    return bucket ? `RPO due ${rpoBucketSpan(bucket)}` : `RPO rung ${ref.rpoBucket + 1}`;
   }
   for (const q of data.quarters) for (const s of q.segments) { if (s.id === ref.nodeId) return s.name; const c = s.children?.find(c => c.id === ref.nodeId); if (c) return c.name; }
   for (const h of data.history?.quarters ?? []) for (const s of h.segments) { if (s.id === ref.nodeId) return s.name; const c = s.children?.find(c => c.id === ref.nodeId); if (c) return c.name; }

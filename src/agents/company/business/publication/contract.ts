@@ -31,7 +31,6 @@ const entry = z.object({
   operatingMarginPct: z.number().nullable().optional(),
   operatingMarginYoyPts: z.number().nullable().optional(),
   operatingIncomeSharePct: z.number().nullable().optional(),
-  margin100bpsAnnualEbitImpact: z.number().nullable().optional(),
   momentumSignal: momentumSignal.optional(),
   momentumLabel: label.optional(),
 });
@@ -79,7 +78,6 @@ const document = z.object({
 });
 
 export const businessMapCandidate = z.object({ directory, documents: z.array(document).min(1) });
-export const publishRequest = z.object({ candidate: businessMapCandidate, expectedVersion: identifier.nullable() });
 export type BusinessMapDirectory = z.infer<typeof directory>;
 export type BusinessMapDocument = z.infer<typeof document>;
 export type BusinessMapCandidate = z.infer<typeof businessMapCandidate>;

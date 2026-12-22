@@ -38,7 +38,7 @@ export const LIQUIDITY_REGIME_ZH: Record<string, string> = {
   unavailable: "暂无数据",
 };
 
-export const PUBLIC_RESEARCH_RUN_STATE: Record<string, { label: string; badge: string }> = {
+const PUBLIC_RESEARCH_RUN_STATE: Record<string, { label: string; badge: string }> = {
   queued: { label: "排队中", badge: "processing" },
   running: { label: "运行中", badge: "processing" },
   waiting: { label: "等待中", badge: "processing" },

@@ -1,5 +1,5 @@
 import type { FindingRef, FindingSpan } from "../../../lib/findings-contract.ts";
-import type { ResolvedValue, ValueUnit } from "../../../lib/findings-runtime.ts";
+import type { ValueUnit } from "../../../lib/findings-runtime.ts";
 import { ratioForm } from "../../../lib/highlights.ts";
 import { compactMoney, fiscalYearTo, multiple, perShare, shortPeriod, type Locale } from "../../../lib/locale.ts";
 
@@ -21,18 +21,6 @@ export function formatFigure(value: number, unit: ValueUnit, currency: string | 
   // A share count groups its thousands, as the filings write it: 403,189.
   if (unit === "shares") return value.toLocaleString("en-US", { maximumFractionDigits: 2 });
   return String(Number(value.toFixed(2)));
-}
-
-export function formatResolved(v: ResolvedValue, ref?: FindingRef, locale: Locale = "en"): string {
-  return formatFigure(v.value, v.unit, v.currency, ref, locale);
-}
-
-/** A change as the page writes it: "+12.3%" for an amount, "+1.5 pp" for a rate, "+0.25×" for a multiple. */
-export function formatDelta(delta: number, unit: ValueUnit, ref?: FindingRef, locale: Locale = "en"): string {
-  const sign = delta > 0 ? "+" : delta < 0 ? "−" : "", abs = Math.abs(delta);
-  if (unit === "percent") return `${sign}${abs.toFixed(1)}${pp(locale)}`;
-  if (unit === "ratio") return ref && ratioForm(ref) === "percent" ? `${sign}${(abs * 100).toFixed(1)}${pp(locale)}` : multiple(`${sign}${abs.toFixed(2)}`, locale);
-  return `${sign}${abs.toFixed(abs >= 100 ? 0 : 1)}%`;
 }
 
 /** "2026.08" for a quarter, "FY to 2026.08" / "截至 2026.08 财年" for a four-quarter span. */

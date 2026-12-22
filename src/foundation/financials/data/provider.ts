@@ -117,7 +117,7 @@ export async function readSecDocumentBatch(job:Job,reader:SecReader,maxDocuments
    const revenueStructure=/<ix:nonFraction/i.test(content.html)?await reader.revenueStructure?.(content.url,document.accession)??null:null;
    if(revenueStructure)cursor.revenueStructures={...(cursor.revenueStructures??{}),[document.accession]:revenueStructure};
    const source:DocumentSource={...stored,calculation,revenueStructure,presentation:cursor.presentation??null};
-   const parsed=extractDisclosedQuarters(content.html,source),reported=readReportedFacts(content.html,source);
+   const reported=content.html.length<=SEC_DOCUMENT_MAX_BYTES?readReportedFacts(content.html,source):{facts:[],issues:[]},parsed=extractDisclosedQuarters(content.html,source,[],reported);
    if(reported.issues.length)throw new Error('SEC_FACT_FORMAT_UNSUPPORTED');
    if(cursor.foreign&&parsed.quarters.length){const latest=parsed.quarters.map(q=>q.periodEnd).sort().at(-1)!;if(!cursor.expectedPeriodEnd||latest>cursor.expectedPeriodEnd)cursor.expectedPeriodEnd=latest;}
    const expected=cursor.expectedPeriodEnd;

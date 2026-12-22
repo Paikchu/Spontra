@@ -2,8 +2,6 @@ import { listIndustryReports, readIndustryReport } from "../../../agents/market/
 import { listMacroReports, readMacroReport } from "../../../agents/market/macro/index.ts";
 import {
   listPublicResearch,
-  publicResearchListSchema,
-  publicResearchReadSchema,
   readPublicResearch,
   type PublicResearchEnv,
   type PublicResearchList,
@@ -34,12 +32,4 @@ export async function getMarketResearch(
   if (options.type === "macro") return readMacroReport(researchEnv, reportId, { version: options.version });
   if (options.type === "industry") return readIndustryReport(researchEnv, reportId, { version: options.version });
   return readPublicResearch(researchEnv, reportId, { version: options.version });
-}
-
-export function verifyPublicResearchList(payload: unknown) {
-  return publicResearchListSchema.safeParse(payload);
-}
-
-export function verifyPublicResearchRead(payload: unknown) {
-  return publicResearchReadSchema.safeParse(payload);
 }

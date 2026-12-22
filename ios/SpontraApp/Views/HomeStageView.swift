@@ -9,7 +9,6 @@ struct HomeStageView: View {
     @State private var pendingAttachments: [UserChatAttachmentDTO] = []
     @State private var isBriefingCollapsed: Bool = false
     @State private var activeBriefingIndex: Int = 0
-    @State private var isNearBottom: Bool = true
     @State private var dictation = SpeechDictationController()
     @FocusState private var isComposerFocused: Bool
     // 注意：不要用 scrollTo(edge: .bottom)。边缘型 ScrollPosition 会在内容增高时被系统「钉」在底部、
@@ -58,7 +57,6 @@ struct HomeStageView: View {
         (bottomScrollTargetY(geo) - geo.contentInsets.top) - geo.contentOffset.y
     }
 
-    private static let bottomAnchorId = "home-chat-bottom-anchor"
     private static let dotsHeaderClearance: CGFloat = 94
 
     private var unreadBriefings: [UserBriefingItemDTO] {
@@ -362,7 +360,7 @@ struct HomeStageView: View {
     //    （按 clientMessageId + 序号），完成瞬间只是文本替换，不再出现整段闪烁、重排。
     // 2. 滚动采用「贴底跟随」：ScrollPosition + onScrollGeometryChange，内容增长、键盘弹出 /
     //    输入框增高导致视口变化时保持底部对齐；用户上滑回看历史时暂停跟随，不再每个 delta 强制 scrollTo。
-    // 3. 流式文本由 StreamingMarkdownBubble 以帧节奏平滑展开，抹平服务端 4~10Hz 的分块跳变。
+    // 3. 流式文本由 StreamingMarkdownBubble 缓存解析后的 Markdown AttributedString 直接渲染。
 
     fileprivate enum ChatRow: Identifiable {
         case timestamp(id: String, label: String)
@@ -551,7 +549,6 @@ struct HomeStageView: View {
 
                     Color.clear
                         .frame(height: 8)
-                        .id(Self.bottomAnchorId)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
@@ -676,8 +673,8 @@ struct HomeStageView: View {
         case .user(_, let item, let showsStatus):
             ChatUserMessageRow(item: item, showsStatus: showsStatus)
                 .modifier(ChatRowAppearModifier(shouldAnimate: item.status == "streaming"))
-        case .agentBubble(_, let bubble, let isLive):
-            StreamingMarkdownBubble(text: bubble.text, isMuted: bubble.isMuted, revealsProgressively: isLive)
+        case .agentBubble(_, let bubble, _):
+            StreamingMarkdownBubble(text: bubble.text, isMuted: bubble.isMuted)
         case .agentCard(_, let card, let isLive):
             HomeAgentCardView(card: card) { followUp in
                 store.sendAgentMessage(text: followUp)
@@ -734,7 +731,7 @@ struct HomeStageView: View {
     }
 
     private func dotsAgentBubble(_ bubble: UserAgentBubbleDTO) -> some View {
-        StreamingMarkdownBubble(text: bubble.text, isMuted: bubble.isMuted, revealsProgressively: false)
+        StreamingMarkdownBubble(text: bubble.text, isMuted: bubble.isMuted)
     }
 
     // MARK: - 底部悬浮输入胶囊（Dots Composer Bar）
@@ -1062,70 +1059,18 @@ private struct ChatRowAppearModifier: ViewModifier {
     }
 }
 
-// MARK: - 流式 Markdown 气泡（VSync 同步帧节奏 + 尾部柔光渐显，抹平服务端分块跳变）
-
-/// 纯时钟积分器（非 @Observable），在 TimelineView(.animation) 回调中按真实帧间隔推进字符进度，
-/// 避免在视图求值期间写 @State，同时自动锁定屏幕 60/120Hz VSync。
-@MainActor
-private final class StreamingRevealPacer {
-    static let fadeTrail: Double = 4.0
-
-    private(set) var progress: Double
-    private var lastDate: Date?
-
-    init(initiallyComplete: Bool) {
-        self.progress = initiallyComplete ? .greatestFiniteMagnitude : 1.0
-    }
-
-    func isComplete(target: Int) -> Bool {
-        progress >= Double(target) + Self.fadeTrail
-    }
-
-    func advance(to date: Date, target: Int) -> Double {
-        let cap = Double(target) + Self.fadeTrail
-        guard progress < cap else {
-            lastDate = nil
-            return cap
-        }
-        guard let prev = lastDate else {
-            lastDate = date
-            return progress
-        }
-        let dt = min(max(date.timeIntervalSince(prev), 0), 0.05)
-        lastDate = date
-
-        let remaining = Double(target) - progress
-        // 速度随积压量自适应：保留约 0.42s 缓冲吸收服务端 4~10Hz 分块间隔，
-        // 最低 20 字/秒，大量积压时平滑提速追平；字符全部到达后快速完成尾部渐显。
-        let charsPerSecond: Double = remaining > 0
-            ? min(max(remaining / 0.42, 20), 900)
-            : 28
-        progress = min(cap, progress + charsPerSecond * dt)
-        return progress
-    }
-
-    func snapToEnd(target: Int) {
-        progress = Double(target) + Self.fadeTrail
-        lastDate = nil
-    }
-}
+// MARK: - 流式 Markdown 气泡（缓存解析结果，直接渲染避免高频逐帧重排）
 
 private struct StreamingMarkdownBubble: View {
     let text: String
     let isMuted: Bool
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// 仅在 text 变化时重解析 Markdown，避免 60/120fps 每帧重复解析
     @State private var cachedAttributed: AttributedString
-    @State private var pacer: StreamingRevealPacer
-    @State private var isAnimatingReveal: Bool
 
-    init(text: String, isMuted: Bool, revealsProgressively: Bool) {
+    init(text: String, isMuted: Bool) {
         self.text = text
         self.isMuted = isMuted
         _cachedAttributed = State(initialValue: Self.attributed(text))
-        _pacer = State(initialValue: StreamingRevealPacer(initiallyComplete: !revealsProgressively))
-        _isAnimatingReveal = State(initialValue: revealsProgressively)
     }
 
     private var baseTextColor: Color {
@@ -1133,65 +1078,16 @@ private struct StreamingMarkdownBubble: View {
     }
 
     var body: some View {
-        let total = cachedAttributed.characters.count
-
-        TimelineView(.animation(paused: !isAnimatingReveal || reduceMotion)) { context in
-            let displayed = renderedAttributed(at: context.date, total: total)
-            Text(displayed)
-                .font(.body)
-                .lineSpacing(4.5)
-                .foregroundStyle(baseTextColor)
-                .frame(maxWidth: .infinity, minHeight: 22, alignment: .topLeading)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-        }
-        .onChange(of: text) { _, newValue in
-            let parsed = Self.attributed(newValue)
-            cachedAttributed = parsed
-            if reduceMotion {
-                pacer.snapToEnd(target: parsed.characters.count)
-                isAnimatingReveal = false
-            } else if !pacer.isComplete(target: parsed.characters.count) {
-                isAnimatingReveal = true
+        Text(cachedAttributed)
+            .font(.body)
+            .lineSpacing(4.5)
+            .foregroundStyle(baseTextColor)
+            .frame(maxWidth: .infinity, minHeight: 22, alignment: .topLeading)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .onChange(of: text) { _, newValue in
+                cachedAttributed = Self.attributed(newValue)
             }
-        }
-        .onChange(of: reduceMotion) { _, reduced in
-            if reduced {
-                pacer.snapToEnd(target: cachedAttributed.characters.count)
-                isAnimatingReveal = false
-            }
-        }
-    }
-
-    private func renderedAttributed(at date: Date, total: Int) -> AttributedString {
-        guard isAnimatingReveal, !reduceMotion, total > 0 else {
-            return cachedAttributed
-        }
-        let progress = pacer.advance(to: date, target: total)
-        if pacer.isComplete(target: total) {
-            Task { @MainActor in
-                if pacer.isComplete(target: cachedAttributed.characters.count) {
-                    isAnimatingReveal = false
-                }
-            }
-            return cachedAttributed
-        }
-
-        let visibleCount = min(total, max(1, Int(ceil(progress))))
-        let endIdx = cachedAttributed.index(cachedAttributed.startIndex, offsetByCharacters: visibleCount)
-        var slice = AttributedString(cachedAttributed[cachedAttributed.startIndex..<endIdx])
-
-        // 仅对最前沿 4 个字符施加平滑透明度梯度，不改变字体度量与换行，彻底消除逐字硬跳感
-        let trail = Int(StreamingRevealPacer.fadeTrail)
-        let fadeStart = max(0, visibleCount - trail)
-        for charOffset in fadeStart..<visibleCount {
-            let alpha = min(max((progress - Double(charOffset)) / StreamingRevealPacer.fadeTrail, 0.12), 1.0)
-            guard alpha < 0.99 else { continue }
-            let lo = slice.index(slice.startIndex, offsetByCharacters: charOffset)
-            let hi = slice.index(afterCharacter: lo)
-            slice[lo..<hi].foregroundColor = baseTextColor.opacity(alpha)
-        }
-        return slice
     }
 
     private static func attributed(_ raw: String) -> AttributedString {

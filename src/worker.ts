@@ -1,12 +1,7 @@
 import { PROFILE_HOST } from "./lib/site.ts";
 import { d1SessionBookmark, withD1PrimarySession, withD1ReadSession } from "./lib/d1-session.ts";
+import { isPublicSitePath } from "./interface/index.ts";
 import type { AnalysisEnv } from "./operations.ts";
-
-function isPublicSitePath(pathname: string): boolean {
-  return pathname.startsWith("/api/business/v1/")
-    || pathname === "/spontra-ios" || pathname.startsWith("/spontra-ios/")
-    || pathname === "/article-preview" || pathname.startsWith("/article-preview/");
-}
 
 /**
  * Liveness only: is this Worker running. It deliberately reports no dependency state, so a probe
@@ -150,7 +145,7 @@ const worker = {
       return serveAdminSpa(request, env);
     }
 
-    // 5. Direct backend `/admin/*` API calls (signed Bearer session or `/admin/session`).
+    // 5. Direct backend `/admin/*` API calls (signed Bearer session).
     if (path === "/admin" || path.startsWith("/admin/")) {
       return dispatchBackendAdmin(request, env, siteCtx);
     }

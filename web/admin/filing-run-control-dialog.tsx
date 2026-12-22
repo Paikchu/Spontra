@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Xmark as X } from "reicon-react";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/web/shared/ui/dialog";
 import type { ReportAdminRunItem, ReportAdminRunsResponse } from "@/src/api/admin/types/admin";
 import { adminApi, AdminApiError } from "./admin-api";
 import "./filing-run-control.css";
@@ -13,7 +13,7 @@ type SupplementDraft = {
   content: string;
 };
 
-export type FilingRunControlDialogProps = {
+type FilingRunControlDialogProps = {
   open: boolean;
   onClose: () => void;
   ticker: string;
@@ -49,7 +49,7 @@ function validateUrlLines(raw: string): string | null {
   return null;
 }
 
-/** Accessible native `<dialog>` control panel to resume along an exact `runId` or start a fresh `runId`. */
+/** Accessible Radix Dialog control panel to resume along an exact `runId` or start a fresh `runId`. */
 export function FilingRunControlDialog({
   open,
   onClose,
@@ -61,10 +61,8 @@ export function FilingRunControlDialog({
   onUnauthorized,
   onSubmitted,
 }: FilingRunControlDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const nextSupId = useRef(1);
 
-  const titleId = useId();
   const runSelectId = useId();
   const manualRunId = useId();
   const guidanceId = useId();
@@ -89,16 +87,6 @@ export function FilingRunControlDialog({
   const runsTargetKey = open ? `${ticker}:${accession}` : "";
   const runsLoading = Boolean(runsTargetKey) && runsState.loadedKey !== runsTargetKey;
   const runs = runsTargetKey && runsState.loadedKey === runsTargetKey ? runsState.runs : [];
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open) {
-      if (!dialog.open) dialog.showModal();
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [open]);
 
   useEffect(() => {
     if (!runsTargetKey) return;
@@ -204,32 +192,18 @@ export function FilingRunControlDialog({
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="frc-dialog"
-      aria-labelledby={titleId}
-      onClose={() => {
-        if (open) onClose();
-      }}
-    >
-      <div className="frc-head">
-        <div>
-          <h1 id={titleId} className="frc-title">
-            {ticker} · {formLabel} 断点续跑与重新分析
-          </h1>
-          <p className="frc-subtitle">
-            文件编号 <span className="ra-mono">{accession}</span> · 断点续跑保留原沙盒 `/workspace/` 与对话上下文；重新分析开启全新 `runId`
-          </p>
+    <Dialog open={open} onOpenChange={(next) => { if (!next && !submitting) onClose(); }}>
+      <DialogContent className="frc-dialog max-w-[min(720px,calc(100vw-2rem))] sm:max-w-[min(720px,calc(100vw-2rem))] max-h-[88vh] flex flex-col gap-0 p-0 overflow-hidden" showCloseButton={!submitting}>
+        <div className="frc-head">
+          <div>
+            <DialogTitle className="frc-title">
+              {ticker} · {formLabel} 断点续跑与重新分析
+            </DialogTitle>
+            <DialogDescription className="frc-subtitle">
+              文件编号 <span className="ra-mono">{accession}</span> · 断点续跑保留原沙盒 `/workspace/` 与对话上下文；重新分析开启全新 `runId`
+            </DialogDescription>
+          </div>
         </div>
-        <button
-          type="button"
-          className="frc-close-btn"
-          aria-label="关闭对话框"
-          onClick={() => dialogRef.current?.close()}
-        >
-          <X size={18} strokeWidth={1.6} aria-hidden="true" />
-        </button>
-      </div>
 
       <form className="frc-form" onSubmit={(e) => { void handleSubmit(e); }} noValidate>
         <div className="frc-body">
@@ -450,7 +424,7 @@ export function FilingRunControlDialog({
               type="button"
               className="frc-btn-secondary"
               disabled={submitting}
-              onClick={() => dialogRef.current?.close()}
+              onClick={() => onClose()}
             >
               取消
             </button>
@@ -460,6 +434,7 @@ export function FilingRunControlDialog({
           </div>
         </div>
       </form>
-    </dialog>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -40,7 +40,9 @@ export async function refreshValuationQuotes(env: AnalysisEnv, now = new Date(),
     const quote = await fetchReferenceQuote(company.ticker, company.currency, fetcher, now);
     if (!quote?.usable) {
       const previous = await store.getCache<unknown>(PREFIX + company.ticker);
-      await persist(company.ticker, previous?.payload ?? null);
+      await db.prepare(`INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?)
+        ON CONFLICT(cache_key) DO UPDATE SET fetched_at = excluded.fetched_at`)
+        .bind(PREFIX + company.ticker, JSON.stringify(previous?.payload ?? null), now.toISOString()).run();
       failed.push(company.ticker);
       continue;
     }

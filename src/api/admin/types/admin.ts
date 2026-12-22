@@ -3,7 +3,7 @@ export type ReportAdminItem = {
   ticker: string; companyName: string; accessionNumber: string; form: string;
   reportDate: string; filingDate: string; reportVersion: string | null; sharedReport?: boolean;
   generatedAt: string | null; updatedAt: string; status: ReportAdminStatus;
-  stage: string | null; errorCode: string | null; reviewedAt: string | null;
+  stage: string | null; errorCode: string | null;
   indexed: number; automaticAnalysisPaused: boolean;
   canRegenerate: boolean; workflowInstanceId: string | null;
 };

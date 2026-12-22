@@ -52,7 +52,9 @@ import {
 import "@/web/preview/article-preview.css";
 import "./stream-stage.css";
 
-const ReportBenchmark = lazy(() => import("./report-benchmark").then(m => ({ default: m.ReportBenchmark })));
+const ReportBenchmark = import.meta.env.DEV
+  ? lazy(() => import("./report-benchmark").then(m => ({ default: m.ReportBenchmark })))
+  : (() => null);
 
 type InspectorPanel = SplitInspectorPanel;
 type StreamRouteState = {
@@ -319,15 +321,14 @@ function StreamHighlightMarker({ signal }: { signal: "positive" | "negative" | "
 
 export function AppStream({
   ticker,
-  initialTab = "all",
   refreshKey = 0,
   onUnauthorized,
   children,
-}: Scoped & { initialTab?: "all" | "reports" | "management" }) {
+}: Scoped) {
   const versionSelectId = useId();
   const filings = usePublication<Feed>(ticker, "/filings", true, refreshKey);
   const events = usePublication<EventsResponse>(ticker, "/events", true, refreshKey);
-  const [mode, setMode] = useState<string>(initialTab);
+  const [mode, setMode] = useState<string>("all");
   const [routeState, setRouteState] = useState<StreamRouteState>(readStreamRouteFromUrl);
   const [dismissedAutoBenchmark, setDismissedAutoBenchmark] = useState(false);
   const [inspectorPanelState, setInspectorPanelState] = useState<{ filingId: string; open: boolean | null }>({ filingId: "", open: null });
@@ -379,7 +380,7 @@ export function AppStream({
   const isInsider = Boolean(active?.event?.insider);
   const detail = usePublication<PublicFilingDetail>(
     ticker,
-    active && !isInsider ? `/filings/${active.id}?includeImpact=0` : null,
+    active && !isInsider ? `/filings/${active.id}` : null,
     true,
     refreshKey,
   );
@@ -388,7 +389,7 @@ export function AppStream({
   const historicalDetail = usePublication<PublicFilingDetail>(
     ticker,
     isD1Historical && active
-      ? `/filings/${active.id}?artifactVersion=${routeState.av}&artifactHash=${routeState.ah}&includeImpact=0`
+      ? `/filings/${active.id}?artifactVersion=${routeState.av}&artifactHash=${routeState.ah}`
       : null,
     true,
     refreshKey + retryNonce,
@@ -627,7 +628,7 @@ export function AppStream({
 
   function prefetchStory(item: Story) {
     if (item.event?.insider) return;
-    prefetchPublicFeed(publicationUrl(ticker, `/filings/${item.id}?includeImpact=0`, true));
+    prefetchPublicFeed(publicationUrl(ticker, `/filings/${item.id}`, true));
   }
 
   function returnToLive() {
@@ -881,23 +882,27 @@ export function AppStream({
         inspectorTab={inspectorTab}
         onInspectorTabChange={handleInspectorTabChange}
         benchmarkContent={
-          <Suspense fallback={<p className={muted} role="status">正在加载报告评测…</p>}>
-            <ReportBenchmark
-              ticker={ticker}
-              entry={matchedBenchmark ?? null}
-              articleContext={activeArticleContext}
-              allArticles={artifactVersions}
-              selectedVersionId={activeBenchmarkVersion?.versionId}
-              onSelectVersionId={selectBenchmarkReport}
-              compareVersionId={compareVersionId}
-              onCompareVersionIdChange={id => setCompareState({ entryKey: benchmarkEntryKey, versionId: id })}
-              onInspectTrace={runId => {
-                setTraceRunState({ filingId: active.id, runId });
-                handleInspectorTabChange("trace");
-              }}
-              embedded
-            />
-          </Suspense>
+          import.meta.env.DEV ? (
+            <Suspense fallback={<p className={muted} role="status">正在加载报告评测…</p>}>
+              <ReportBenchmark
+                ticker={ticker}
+                entry={matchedBenchmark ?? null}
+                articleContext={activeArticleContext}
+                allArticles={artifactVersions}
+                selectedVersionId={activeBenchmarkVersion?.versionId}
+                onSelectVersionId={selectBenchmarkReport}
+                compareVersionId={compareVersionId}
+                onCompareVersionIdChange={id => setCompareState({ entryKey: benchmarkEntryKey, versionId: id })}
+                onInspectTrace={runId => {
+                  setTraceRunState({ filingId: active.id, runId });
+                  handleInspectorTabChange("trace");
+                }}
+                embedded
+              />
+            </Suspense>
+          ) : (
+            <p className={muted}>本地评测仅在开发环境可用。</p>
+          )
         }
         traceContent={
           detail ? (
@@ -1016,7 +1021,7 @@ export function AppStream({
       {(filings?.failure || events?.failure) && status(filings?.failure ? filings : events, "")}
       {(!filings || !events) && !entries.length && !filings?.failure && !events?.failure && <AdminPageLoading label="正在加载动态" />}
       {!entries.length && filings?.data && events?.data && <p className={muted}>暂无已发布动态</p>}
-      {showStandaloneBenchmarkFallback && (
+      {import.meta.env.DEV && showStandaloneBenchmarkFallback && (
         <section className="flex flex-col gap-3" aria-label="本地评测档案">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-medium">本地评测档案</span>

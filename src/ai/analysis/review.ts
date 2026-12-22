@@ -5,7 +5,7 @@ import { aiUsageFromMetrics } from "../runs/usage.ts";
 
 export type ReviewEvidence = { id: string; label: string; text: string; period?: string; url?: string };
 export type ReviewDraft = { sections: { id: string; text: string; refs: string[] }[]; fingerprint: string };
-type RiskInput = { kind: "filing" | "business"; evidenceCount: number; historyCount: number; complex: boolean };
+type RiskInput = { kind: "filing"; evidenceCount: number; historyCount: number; complex: boolean };
 export function reviewEnabled(env: Pick<AnalysisEnv, "ANALYSIS_REVIEW_ENABLED">) {
   return env.ANALYSIS_REVIEW_ENABLED === "true";
 }
@@ -20,15 +20,14 @@ export function planAnalysis(input: RiskInput) {
   const i = tier === "deep" ? 2 : tier === "standard" ? 1 : 0;
   // Reserve part of the overall allowance for independent verification. The
   // author cannot spend the review reserve on additional exploration.
-  const total =
-    input.kind === "business" ? [650_000, 1_800_000, 3_200_000][i]! : [3_000_000, 9_000_000, 16_000_000][i]!;
-  const reviewTokens = input.kind === "business" ? [64_000, 105_000, 145_000][i]! : [105_000, 160_000, 235_000][i]!;
+  const total = [3_000_000, 9_000_000, 16_000_000][i]!;
+  const reviewTokens = [105_000, 160_000, 235_000][i]!;
   return {
     tier,
     totalTokens: total,
     maxTokens: total - reviewTokens,
     reviewTokens,
-    maxTurns: input.kind === "business" ? [22, 32, 40][i]! : [65, 105, 140][i]!,
+    maxTurns: [65, 105, 140][i]!,
     maxReviews: 3,
     maxCalls: i === 0 ? 5 : 7,
     evidenceChars: [12000, 21000, 31000][i]!,
@@ -137,12 +136,9 @@ export type ReviewOptions = {
   evidence: () => ReviewEvidence[] | Promise<ReviewEvidence[]>;
   history?: string[];
   instructions?: string;
+  /** Optional persistence callback invoked after reservations, settlements, searches, and round completion. */
+  onCheckpoint?: () => void;
 };
-// A request reservation must survive a DO eviction while the model is running.
-const checkpoints = new WeakMap<ReviewState, () => void>();
-export function bindReviewStorage(state: ReviewState, save: () => void) {
-  checkpoints.set(state, save);
-}
 export type ReviewModel = (input: {
   stage: string;
   system: string;
@@ -169,7 +165,6 @@ async function configuredModel(env: AnalysisEnv, options: ReviewOptions) {
       maxTokens: request.maxOutput,
       providerId: effectiveProviderFor(env, tool),
       reasoning: request.compact || request.stage.startsWith("analysis-search") ? "off" : reasoningFor(env, tool),
-      captureReasoning: false,
       onMetrics: (m) => {
         const row = aiUsageFromMetrics(m, {
           at: new Date().toISOString(),
@@ -258,7 +253,7 @@ export function createReviewAgent(env: AnalysisEnv, options: ReviewOptions, inje
     state.usedTokens += reserved;
     const charge = { stage, model, reserved, tokens: reserved, failed: true };
     state.charges.push(charge);
-    checkpoints.get(state)?.();
+    options.onCheckpoint?.();
     let settled = false;
     const settle = (usage?: ModelUsage) => {
       if (
@@ -276,7 +271,7 @@ export function createReviewAgent(env: AnalysisEnv, options: ReviewOptions, inje
         charge.tokens = usage.input + usage.output;
         state.usedTokens += charge.tokens - reserved;
         settled = true;
-        checkpoints.get(state)?.();
+        options.onCheckpoint?.();
       }
     };
     // Reasoning and JSON share a completion limit. When the provider has
@@ -294,7 +289,7 @@ export function createReviewAgent(env: AnalysisEnv, options: ReviewOptions, inje
     settle(usage);
     if (state.usedTokens > plan.reviewTokens) throw Error("Review token budget exceeded");
     charge.failed = false;
-    checkpoints.get(state)?.();
+    options.onCheckpoint?.();
     return result;
   }
 
@@ -333,7 +328,7 @@ export function createReviewAgent(env: AnalysisEnv, options: ReviewOptions, inje
       return { ok: false, error: String(e).slice(0, 350) };
     } finally {
       busy = false;
-      checkpoints.get(state)?.();
+      options.onCheckpoint?.();
     }
   }
 
@@ -448,7 +443,7 @@ export function createReviewAgent(env: AnalysisEnv, options: ReviewOptions, inje
         );
         queries = z.object({ queries: z.array(z.string().trim().min(1).max(140)).min(1).max(6) }).parse(seek).queries;
         state.search = { digest, queries };
-        checkpoints.get(state)?.();
+        options.onCheckpoint?.();
       }
       const evidence = new Map<string, ReturnType<typeof excerpt>>();
       let remaining = plan.evidenceChars;
@@ -578,7 +573,7 @@ export function createReviewAgent(env: AnalysisEnv, options: ReviewOptions, inje
       return { ok: false, feedback: "Independent review has not passed. " + state.error };
     } finally {
       busy = false;
-      checkpoints.get(state)?.();
+      options.onCheckpoint?.();
     }
   }
   return { state, review, approved, receipt, challenge };

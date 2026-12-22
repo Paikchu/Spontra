@@ -45,11 +45,13 @@ export function extractFinancialStatements(html:string,inventory:FilingDisclosur
  const issues:string[]=[];
  // Some 10-Ks explicitly place Item 8 financial statements in Part IV, Item 15.
  // Follow that in-document cross-reference; do not mistake the short Item 8 pointer for a complete chapter.
- const initialText=nodeText(parseMarkup(html.slice(start,end)).root,{blocks:true});
+ const sectionTree=parseMarkup(html.slice(start,end));
+ const initialText=nodeText(sectionTree.root,{blocks:true});
+ let finalTree=sectionTree;
  if(!nodes.some(n=>n.local==='table'&&n.start>=start&&n.end<=end)&&/separate section|incorporat/i.test(initialText)){
   const referenced=[...initialText.matchAll(/item\s+(\d+)/gi)].map(m=>m[1]).filter(n=>n!==itemNumber(sectionRoot.attributes.id??root.title)).at(-1);
   const target=referenced?nodes.find(n=>n.start>end&&itemNumber(n.attributes.id??'')===referenced):undefined;
-  if(target){sectionRoot=target;start=target.start;ends=boundary(start,referenced);end=ends.length?Math.min(...ends):html.length;}
+  if(target){sectionRoot=target;start=target.start;ends=boundary(start,referenced);end=ends.length?Math.min(...ends):html.length;finalTree=parseMarkup(html.slice(start,end));}
   else issues.push('REFERENCED_FINANCIAL_STATEMENTS_NOT_LOCATED');
  }
  if(!ends.length&&chapter)issues.push('NEXT_SEC_ITEM_NOT_LOCATED_SECTION_EXTENDS_TO_DOCUMENT_END');
@@ -72,6 +74,6 @@ export function extractFinancialStatements(html:string,inventory:FilingDisclosur
  });
  const images=inside.filter(n=>n.local==='img');if(images.length)issues.push(`IMAGE_CONTENT_REQUIRES_REVIEW:${images.length}`);
  if(!tables.length)issues.push('NO_TABLES_IN_IDENTIFIED_FINANCIAL_STATEMENTS');
- const sectionTree=parseMarkup(html.slice(start,end));const text=nodeText(sectionTree.root,{blocks:true,documentTextMode:true}).replace(/[\t \u00a0]+/g,' ').trim();
+ const text=nodeText(finalTree.root,{blocks:true,documentTextMode:true}).replace(/[\t \u00a0]+/g,' ').trim();
  return {version:STATEMENTS_VERSION,status:'extracted',title:root.title,locator:{start,end,elementId:sectionRoot.attributes.id??sectionRoot.attributes.name??null},source:inventory.source,text,tables,headings,coverage:{tables:tables.length,rows:tables.reduce((n,t)=>n+t.rows.length,0),cells:tables.reduce((n,t)=>n+t.rows.reduce((s,r)=>s+r.cells.length,0),0),facts:sectionFacts.length,linkedFacts:linked.size,textCharacters:text.length,issues:[...issues,...tables.flatMap(t=>t.issues)]}};
 }

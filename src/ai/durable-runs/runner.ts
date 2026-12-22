@@ -7,9 +7,7 @@ import { piModelIds } from "../pi/model.ts";
 import type { PiRuns } from "../pi/runs.ts";
 import { BUSY_RECHECK_MS, isBusy, lostWake } from "./wakes.ts";
 
-type RunRow = { kind: RunKind; id: string; params: string; created_at: number; status: RunStatus; error: string | null; output: string | null };
-/** What a connected client (the admin, a chat) sees of the run, kept current with every wake. */
-export type RunView = { kind: RunKind | null; id: string | null; status: RunStatus | null; step: string | null; updatedAt: string | null };
+type RunRow = { kind: RunKind; id: string; params: string; created_at: number; status: RunStatus; error: string | null; output: string | null; step: string | null; updated_at: number };
 const FINAL = new Set<RunStatus>(["complete", "errored", "terminated"]);
 const OUTPUT_LIMIT = 1024 * 1024;
 /** Longer than one invocation can live, so the wake set before a run only fires if that invocation died or hung. */
@@ -20,8 +18,7 @@ const WATCHDOG_MS = 16 * 60_000;
  * the Agent's durable schedule as the only thing that advances it. Every wake replays the task from the top against
  * the journal (engine.ts); a wake that dies without finishing is retried by the schedule.
  */
-export class TaskRunner extends Agent<Env, RunView> {
-  initialState: RunView = { kind: null, id: null, status: null, step: null, updatedAt: null };
+export class TaskRunner extends Agent<Env> {
   private readonly cache = new Map<string, StepRecord>();
   private busySince = 0;
   private rewake = false;
@@ -45,10 +42,29 @@ export class TaskRunner extends Agent<Env, RunView> {
       onSettled: () => { void this.wake(Date.now()); },
       scheduleTraceFlush: () => this.schedule(new Date(Date.now() + 1000), "flushPiTraces"),
       scheduleRecovery: () => this.schedule(1, "recoverPiSessions"),
+      prepareResumeSpec: {
+        filing: ({ rawSpec, nextSpec, outcome, operatorSources }) => {
+          // A resume cannot silently skip the review policy or reuse a prior approval after new evidence.
+          const patched: Record<string, unknown> = { ...nextSpec, analysisReview: rawSpec.analysisReview };
+          if (rawSpec.analysisReview && operatorSources?.length) {
+            const context = (rawSpec.operatorContext ?? {}) as { supplements?: unknown[] };
+            patched.operatorContext = {
+              ...context,
+              supplements: [...(context.supplements ?? []), ...operatorSources.filter(s => s.kind === "operator" && s.content)],
+            };
+          }
+          const version = (outcome?.state as { version?: number } | null)?.version;
+          if (typeof version === "number") patched.targetVersion = version;
+          if (patched.targetVersion === undefined) {
+            return { ok: false, error: "缺少原始版本，请从最新报告重新分析。" };
+          }
+          return { ok: true, spec: patched };
+        },
+      },
     },
   );
   // PiHarness.onStart opens/resumes sessions. A terminated object must stay inert even on a cold admin read.
-  constructor(...args: ConstructorParameters<typeof Agent<Env, RunView>>) {
+  constructor(...args: ConstructorParameters<typeof Agent<Env>>) {
     super(...args);
     if (this.storedRun()?.status !== "terminated" && !this.isTerminatedMarkerSet()) {
       this.lifecycle.use(this.pi.harness);
@@ -70,7 +86,7 @@ export class TaskRunner extends Agent<Env, RunView> {
   private storedRun(): RunRow | undefined {
     const sql = this.ctx.storage.sql;
     if (!sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='run'").toArray().length) return undefined;
-    return sql.exec<RunRow>("SELECT kind, id, params, created_at, status, error, output FROM run WHERE k = 1").toArray()[0];
+    return sql.exec<RunRow>("SELECT kind, id, params, created_at, status, error, output, updated_at FROM run WHERE k = 1").toArray()[0];
   }
 
   private loaders(): Record<string, PiAgentLoader> {
@@ -107,29 +123,36 @@ export class TaskRunner extends Agent<Env, RunView> {
 
   private db() {
     if (!this.tables) {
-      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS run (k INTEGER PRIMARY KEY CHECK (k = 1), kind TEXT NOT NULL, id TEXT NOT NULL, params TEXT NOT NULL,
-        created_at INTEGER NOT NULL, status TEXT NOT NULL, error TEXT, output TEXT, updated_at INTEGER NOT NULL,
+      const sql = this.ctx.storage.sql;
+      sql.exec(`CREATE TABLE IF NOT EXISTS run (k INTEGER PRIMARY KEY CHECK (k = 1), kind TEXT NOT NULL, id TEXT NOT NULL, params TEXT NOT NULL,
+        created_at INTEGER NOT NULL, status TEXT NOT NULL, error TEXT, output TEXT, step TEXT, updated_at INTEGER NOT NULL,
         wake_id TEXT, wake_at INTEGER)`);
-      this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS steps (name TEXT PRIMARY KEY, record TEXT NOT NULL)");
+      const cols = sql.exec<{ name: string }>("PRAGMA table_info(run)").toArray();
+      if (!cols.some(c => c.name === "step")) {
+        sql.exec("ALTER TABLE run ADD COLUMN step TEXT");
+      }
+      sql.exec("CREATE TABLE IF NOT EXISTS steps (name TEXT PRIMARY KEY, record TEXT NOT NULL)");
       this.tables = true;
     }
     return this.ctx.storage.sql;
   }
 
   private row(): RunRow | undefined {
-    return this.db().exec<RunRow>("SELECT kind, id, params, created_at, status, error, output FROM run WHERE k = 1").toArray()[0];
+    return this.db().exec<RunRow>("SELECT kind, id, params, created_at, status, error, output, step, updated_at FROM run WHERE k = 1").toArray()[0];
   }
 
   private setStatus(status: RunStatus, fields: { error?: string; output?: string; step?: string | null } = {}) {
-    this.db().exec("UPDATE run SET status = ?, error = ?, output = ?, updated_at = ? WHERE k = 1", status, fields.error ?? null, fields.output ?? null, Date.now());
-    this.setState({ ...this.state, status, ...(fields.step !== undefined ? { step: fields.step } : {}), updatedAt: new Date().toISOString() });
+    if (fields.step !== undefined) {
+      this.db().exec("UPDATE run SET status = ?, error = ?, output = ?, step = ?, updated_at = ? WHERE k = 1", status, fields.error ?? null, fields.output ?? null, fields.step, Date.now());
+    } else {
+      this.db().exec("UPDATE run SET status = ?, error = ?, output = ?, updated_at = ? WHERE k = 1", status, fields.error ?? null, fields.output ?? null, Date.now());
+    }
   }
 
   async start(kind: RunKind, id: string, params: unknown, createdAt: number): Promise<void> {
     if (this.row()) throw new Error(`instance.already_exists: ${kind} ${id}`);
-    this.db().exec("INSERT INTO run (k, kind, id, params, created_at, status, updated_at) VALUES (1, ?, ?, ?, ?, 'queued', ?)",
+    this.db().exec("INSERT INTO run (k, kind, id, params, created_at, status, step, updated_at) VALUES (1, ?, ?, ?, ?, 'queued', NULL, ?)",
       kind, id, JSON.stringify(params ?? null), createdAt, Date.now());
-    this.setState({ kind, id, status: "queued", step: null, updatedAt: new Date().toISOString() });
     await this.wake(Date.now());
   }
 
@@ -151,19 +174,6 @@ export class TaskRunner extends Agent<Env, RunView> {
   /** Resumes an existing Pi session in-place on this Durable Object without clearing `/workspace/`. */
   async resumeSession(operationId: string, opts: PiResumeRequest): Promise<PiResumeResult> {
     return this.pi.resume(operationId, opts);
-  }
-  /** Legacy stopped-run export: only SQL reads; deliberately independent of report()/status() recovery. */
-  async readPublicResearchSession(runId: string, stageName: string) {
-    const { publicResearchStageSchema } = await import("../../agents/market/shared/index.ts");
-    const stage = publicResearchStageSchema.parse(stageName), row = this.storedRun();
-    if (!/^public-[a-f0-9]{40}$/.test(runId) || row?.kind !== "PUBLIC_RESEARCH_WORKFLOW" || row.id !== runId) throw new Error("Research run identity mismatch");
-    if (row.status !== "terminated") throw new Error("Legacy storage export requires a terminated research runner");
-    const session = this.pi.readEndedSession(`${runId}:${stage}`);
-    if (!session) return null;
-    if (session.kind !== "public-research") throw new Error("Research session kind mismatch");
-    const spec = session.spec as { stage?: unknown; run?: { runId?: unknown } };
-    if (spec.stage !== stage || spec.run?.runId !== runId) throw new Error("Research session identity mismatch");
-    return { runId, status: row.status, session };
   }
 
   /** Synchronous SQL-only trace export for admin inspection; never wakes or opens PiHarness. */
@@ -209,7 +219,7 @@ export class TaskRunner extends Agent<Env, RunView> {
     // Admin polls use report(), not status(): restore the task replay wake as well as Pi's own alarm.
     if (row) await this.reviveIfLost(row).catch((error: unknown) => console.error(JSON.stringify({ event: "run-revive-failed", kind: row.kind, id: row.id, error: error instanceof Error ? error.message : String(error) })));
     const wake = this.db().exec<{ wake_id: string | null; wake_at: number | null }>("SELECT wake_id, wake_at FROM run WHERE k = 1").toArray()[0] ?? null;
-    return { wake, status: row?.status ?? null, error: row?.error ? JSON.parse(row.error) as unknown : null, step: this.state.step, updatedAt: this.state.updatedAt, sessions: this.pi.sessionsReport(), sdkUsage: await this.pi.usageReport(), alarm };
+    return { wake, status: row?.status ?? null, error: row?.error ? JSON.parse(row.error) as unknown : null, step: row?.step ?? null, updatedAt: row ? new Date(row.updated_at).toISOString() : null, sessions: this.pi.sessionsReport(), sdkUsage: await this.pi.usageReport(), alarm };
   }
 
   /** Scheduled by a read: settles and delivers the sessions whose run ended unsettled (pi/runtime.ts recoverEnded). */
@@ -303,7 +313,7 @@ export class TaskRunner extends Agent<Env, RunView> {
       save: (record) => {
         this.db().exec("INSERT OR REPLACE INTO steps (name, record) VALUES (?, ?)", record.name, JSON.stringify(record));
         this.cache.set(record.name, record);
-        if (record.done) this.setState({ ...this.state, step: record.name, updatedAt: new Date().toISOString() });
+        if (record.done) this.db().exec("UPDATE run SET step = ?, updated_at = ? WHERE k = 1", record.name, Date.now());
       },
     };
   }

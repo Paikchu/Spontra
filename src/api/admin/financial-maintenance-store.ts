@@ -16,7 +16,7 @@ export type MaintenanceRow = {
   created_at: string; updated_at: string; completed_at: string | null;
 };
 const MAINTENANCE_LEASE_MS = 5 * 60_000;
-export const ACTIVE_MAINTENANCE = ["queued", "running", "cancel_requested"];
+const ACTIVE_MAINTENANCE = ["queued", "running", "cancel_requested"];
 export function taskView(row: MaintenanceRow): FinancialMaintenanceTask {
   const reread = (JSON.parse(row.state_json) as MaintenanceState).reread;
   return { id: row.task_id, ticker: row.ticker, action: row.action, accessionNumber: row.accession_number, ...(reread ? { reread } : {}),

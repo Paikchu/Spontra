@@ -22,7 +22,7 @@ installPiTracer((cloudflareWorkers as unknown as { tracing?: PiTracer }).tracing
 export class AdminGateway extends WorkerEntrypoint<AnalysisEnv> {
   async fetch(request: Request) {
     const path = new URL(request.url).pathname;
-    if (!path.startsWith("/admin/") || path === "/admin/session") return Response.json({ error: "Not found" }, { status: 404 });
+    if (!path.startsWith("/admin/")) return Response.json({ error: "Not found" }, { status: 404 });
     if (!this.env.REPORT_ADMIN_PASSWORD) return Response.json({ error: "管理后台尚未配置。" }, { status: 503 });
     const { createAdminSession } = await import("./api/admin/auth.ts");
     const headers = new Headers(request.headers);

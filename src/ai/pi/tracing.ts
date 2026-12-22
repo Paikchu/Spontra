@@ -60,14 +60,6 @@ export class PiTurnTraces {
   recordTool(conversation: string, tool: ToolTrace) {
     this.open.get(conversation)?.tools.push(tool);
   }
-
-  /** One tool run, timed; the outcome's error flag is recorded, its content is not. */
-  async tool<R extends { error?: boolean }>(who: Identity, name: string, callId: string, work: () => Promise<R>): Promise<R> {
-    const startedAt = Date.now();
-    const result = await work();
-    this.open.get(who.conversation)?.tools.push({ name, callId, durationMs: Date.now() - startedAt, error: Boolean(result.error) });
-    return result;
-  }
 }
 
 function identify(span: PiSpan, operation: string, turn: Identity) {

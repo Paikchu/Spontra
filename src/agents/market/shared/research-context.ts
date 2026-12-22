@@ -11,8 +11,6 @@ export type ResearchUse = ResearchDependency & {
 
 export type ResearchContextState = {
   composer: ComposerState;
-  publicResearchRead?: boolean;
-  publicClaimsRead?: string[];
   researchUses?: ResearchUse[];
 };
 

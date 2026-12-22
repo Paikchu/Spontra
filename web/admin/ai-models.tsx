@@ -4,9 +4,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from "@/web/shared/ui/table";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Refresh as RefreshCw } from "reicon-react";
+import type { AiModel } from "@/src/ai/models";
 import type {
   AiEffort,
-  AiModel,
   AiModelOption,
   AiModelSettings,
   AiProviderView,
@@ -16,8 +16,7 @@ import type {
   ProviderVerifyResult,
 } from "@/src/api/admin/types/ai-models-admin";
 import { adminApi } from "./admin-api";
-import { isAdminUnauthorized } from "./admin-utils";
-import { financialDate } from "./financial-update-history";
+import { fmtDateTime, isAdminUnauthorized } from "./admin-utils";
 import { ModelVendorIcon, resolveModelVendor } from "./model-vendor";
 import "./ai-models.css";
 
@@ -328,9 +327,7 @@ export function AiModels({
     }
   }
 
-  const maxProviders = data?.maxProviders ?? null;
   const providerCount = data?.providers.length ?? 0;
-  const canAddProvider = maxProviders === null || providerCount < maxProviders;
   const editingProvider =
     providerForm.mode === "edit" ? data?.providers.find((p) => p.id === providerForm.provider) : undefined;
 
@@ -454,7 +451,7 @@ export function AiModels({
                           </Select>
                         )}
                       </TableCell>
-                      <TableCell className="hidden lg:table-cell">{row.updatedAt ? financialDate(row.updatedAt) : "—"}</TableCell>
+                      <TableCell className="hidden lg:table-cell">{row.updatedAt ? fmtDateTime(row.updatedAt, { format: "ymdhm", fallback: "时间未知" }) : "—"}</TableCell>
                     </TableRow>
                   );
                 })}
@@ -660,17 +657,17 @@ export function AiModels({
     <section className="flex min-w-0 flex-col gap-3" role="tabpanel" aria-label="模型供应商配置">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="text-xs tabular-nums text-muted-foreground">
-          {data && (maxProviders === null ? `已配置 ${providerCount} 个供应商` : `已配置 ${providerCount} / ${maxProviders}`)}
+          {data && `已配置 ${providerCount} 个供应商`}
         </div>
         <div className="flex items-center gap-2">
           <Button
             type="button"
             size="sm"
             variant="default"
-            disabled={!!busy || !canAddProvider}
+            disabled={!!busy}
             onClick={openAddForm}
           >
-            {canAddProvider ? "+ 添加供应商" : `已达上限 (${maxProviders}/${maxProviders})`}
+            + 添加供应商
           </Button>
           {refreshButton}
         </div>
