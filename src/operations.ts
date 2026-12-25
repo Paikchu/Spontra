@@ -259,14 +259,15 @@ async function requestWorkerSecModelContent(
   const target = resolveModelTarget(env, model, { providerId: options?.providerId });
   const apiKey = target.apiKey;
   if (!apiKey) throw new Error(`SEC pipeline provider ${target.providerId} API key is not configured`);
-  const metrics: Record<string, unknown> = { stage, model, provider: target.providerId, inputCharacters: JSON.stringify(payload).length };
+  const userPrompt = JSON.stringify(payload);
+  const metrics: Record<string, unknown> = { stage, model, provider: target.providerId, inputCharacters: userPrompt.length };
   // Keepalive bytes count as liveness while the model is reasoning.
   let liveAt = Date.now();
   const client = modelClient(apiKey, target.baseUrl, executionBudgetMs, fetcher, metrics, () => { liveAt = Date.now(); }, target.headers);
   try {
   const messages: ChatCompletionMessageParam[] = [
     { role: "system", content: `${system}\nReturn one valid JSON object only.` },
-    { role: "user", content: JSON.stringify(payload) },
+    { role: "user", content: userPrompt },
   ];
   const effort = !target.supportedEfforts.length
     ? null
