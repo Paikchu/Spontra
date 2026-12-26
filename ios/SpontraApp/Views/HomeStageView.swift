@@ -363,8 +363,14 @@ struct HomeStageView<Header: View>: View {
                 withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) {
                     proxy.scrollTo(targetRow, anchor: .top)
                 }
+                // 历史补入列表头部后，LazyVStack 可能先按旧高度定位。首轮动画结束后只校正一次。
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled, jump == request else { return }
+                if visibleJumpRow != targetRow, !scrolling.isDragging {
+                    proxy.scrollTo(targetRow, anchor: .top)
+                }
                 // 滚动可能被布局变化打断，超时只展示简报，不确认已读。
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: .milliseconds(1600))
                 guard !Task.isCancelled, visibleJumpRow != targetRow else { return }
                 showBriefingsIfUnavailable(request)
             }
