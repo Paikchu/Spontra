@@ -442,12 +442,12 @@ private struct BrokerageStatusCardView: View {
     }
 }
 
-struct MacroAnalysisDetailView: View {
+struct BriefingAnalysisDetailView: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
-    let route: MacroAnalysisRoute
+    let route: BriefingAnalysisRoute
     @State private var attempt = 0
-    @State private var cards: [MacroSignalCardDTO] = []
+    @State private var loadedItem: UserThreadItemDTO?
     @State private var failure: String?
     @State private var firstCardVisible = false
     @State private var confirmed = false
@@ -465,41 +465,77 @@ struct MacroAnalysisDetailView: View {
                         Button("重试") { attempt += 1 }
                             .buttonStyle(.borderedProminent)
                     }
-                } else if cards.isEmpty {
-                    ProgressView("正在读取宏观分析…")
-                } else {
+                } else if let item = loadedItem {
                     ScrollView {
                         VStack(spacing: 14) {
-                            ForEach(cards, id: \.cardId) { card in
-                                MacroSignalCardView(card: card, isDetail: true, onExpand: {}) { prompt in
-                                    guard store.isCurrentAnalysis(route) else { return }
-                                    if store.sendAgentMessage(text: prompt) { store.macroAnalysis = nil }
-                                }
-                                .onScrollVisibilityChange(threshold: 0.01) { visible in
-                                    if card.cardId == cards.first?.cardId { firstCardVisible = visible }
+                            switch route.topic {
+                            case .portfolioNews:
+                                newsAnalysis(item)
+                                    .onScrollVisibilityChange(threshold: 0.01) { firstCardVisible = $0 }
+                            case .macroSignal:
+                                let cards = item.macroCards
+                                ForEach(cards, id: \.cardId) { card in
+                                    MacroSignalCardView(card: card, isDetail: true, onExpand: {}) { prompt in
+                                        guard store.isCurrentAnalysis(route) else { return }
+                                        if store.sendAgentMessage(text: prompt) { store.briefingAnalysis = nil }
+                                    }
+                                    .onScrollVisibilityChange(threshold: 0.01) { visible in
+                                        if card.cardId == cards.first?.cardId { firstCardVisible = visible }
+                                    }
                                 }
                             }
                         }
                         .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
                         .padding(.vertical, 12)
                     }
+                } else {
+                    ProgressView("正在读取\(route.title)…")
                 }
             }
-            .navigationTitle("宏观分析")
+            .navigationTitle(route.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    SheetCloseButton(fallbackTitle: "关闭") { store.macroAnalysis = nil }
+                    SheetCloseButton(fallbackTitle: "关闭") { store.briefingAnalysis = nil }
                 }
             }
         }
         .task(id: attempt) { await load() }
         .task(id: firstCardVisible && scenePhase == .active) {
-            guard !confirmed, firstCardVisible, scenePhase == .active, !cards.isEmpty else { return }
+            guard !confirmed, firstCardVisible, scenePhase == .active, loadedItem != nil else { return }
             guard !Task.isCancelled, store.isCurrentAnalysis(route) else { return }
             confirmed = true
             store.markAnalysisVisible(route)
         }
+    }
+
+    private func newsAnalysis(_ item: UserThreadItemDTO) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(item.bubbles) { bubble in
+                if bubble.id != item.bubbles.first?.id { Divider() }
+                if bubble.id == item.bubbles.last?.id {
+                    Text("核查来源与相关报道")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+                AgentMarkdownParagraph(text: bubble.text, isMuted: bubble.isMuted)
+            }
+            Button {
+                guard store.isCurrentAnalysis(route) else { return }
+                store.briefingAnalysis = nil
+                store.openBriefingTarget(.threadItem(threadItemId: item.itemId))
+            } label: {
+                Text("在对话中查看")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardSurface(lineWidth: 0.75)
     }
 
     private func load() async {
@@ -508,14 +544,14 @@ struct MacroAnalysisDetailView: View {
         do {
             let item = try await store.account.fetchThreadItem(id: route.threadItemId)
             guard !Task.isCancelled, store.isCurrentAnalysis(route) else { return }
-            guard let item, item.role == "assistant", !item.macroCards.isEmpty else {
-                failure = "未找到与这条提醒对应的分析卡片。请稍后重试。"
+            guard let item, route.matches(item) else {
+                failure = "未找到与这条提醒对应的\(route.title)。请稍后重试。"
                 return
             }
             // A review can be replaced in place after a failed first attempt.
             store.replaceOrAppendThreadItem(item)
             store.persistAgentStateToDisk()
-            cards = item.macroCards
+            loadedItem = item
         } catch {
             guard !Task.isCancelled, store.isCurrentAnalysis(route) else { return }
             failure = "暂时无法获取最新内容，请检查网络后重试。"
@@ -634,7 +670,7 @@ private struct MacroSignalCardView: View {
             }
 
             Button {
-                if isDetail { store.macroAnalysis = nil }
+                if isDetail { store.briefingAnalysis = nil }
                 store.openBriefingTarget(card.target)
             } label: {
                 Text("查看宏观数据")

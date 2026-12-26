@@ -4,7 +4,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
-import { sendMacroPush, updateMacroPushDevice } from "./macro-push.ts";
+import { sendMacroPush, sendPortfolioNewsPush, updateMacroPushDevice } from "./macro-push.ts";
 
 const alert = {
   userId: "owner",
@@ -21,6 +21,7 @@ function database(t: TestContext) {
   const sql = new DatabaseSync(":memory:");
   t.after(() => sql.close());
   sql.exec(readFileSync(new URL("../../../../migrations/0094_macro_push_devices.sql", import.meta.url), "utf8"));
+  sql.exec(readFileSync(new URL("../../../../migrations/0097_portfolio_news_push.sql", import.meta.url), "utf8"));
   const db = {
     prepare(query: string) {
       const stmt = sql.prepare(query);
@@ -155,4 +156,67 @@ test("missing credentials, migrations or keys never expose tokens or interrupt t
   sql.exec("DROP TABLE macro_push_devices");
   assert.equal((await sendMacroPush(env, alert, fetcher)).failed, 1);
   assert.equal(attempts, 0);
+});
+
+test("news is opt-in per installation, with independent macro delivery and a private lock screen", async t => {
+  const { db } = database(t);
+  const { env } = await credentials(db);
+  const old = device("11");
+  const news = device("22", "production");
+  const both = device("33");
+  const newsOnly = ["portfolio_news"];
+  const bothTopics = ["macro_signal", "portfolio_news"];
+  await updateMacroPushDevice(env, db, "owner", "PUT", old);
+  await updateMacroPushDevice(env, db, "owner", "PUT", { ...news, topics: newsOnly });
+  await updateMacroPushDevice(env, db, "owner", "PUT", { ...both, topics: bothTopics });
+  await updateMacroPushDevice(env, db, "another", "PUT", { ...device("44"), topics: newsOnly });
+  for (const topics of [null, [], ["unknown"], "portfolio_news", ["macro_signal", "macro_signal"]]) {
+    assert.equal(await updateMacroPushDevice(env, db, "owner", "PUT", { ...old, topics }), null);
+  }
+  const requests: Request[] = [];
+  const capture: typeof fetch = async (url, init) => {
+    requests.push(new Request(String(url), init));
+    return new Response(null, { status: 200 });
+  };
+  const target = {
+    userId: "owner", briefingId: "brf_123", threadItemId: "news_abcdef",
+    ticker: "ALPHA", title: "公司测试", sourceUrl: "https://example.org/test", amount: 1234,
+  };
+  const tokens = () => requests.map(request => request.url.split("/").at(-1)).sort();
+  assert.equal((await sendPortfolioNewsPush(env, alert, capture)).skipped, 1);
+  assert.equal((await sendPortfolioNewsPush(env, target, capture)).accepted, 2);
+  assert.deepEqual(tokens(), [news.deviceToken, both.deviceToken]);
+  for (const request of requests) {
+    assert.equal(request.redirect, "manual");
+    assert.equal(request.headers.get("apns-collapse-id"), target.briefingId);
+    assert.equal(request.headers.get("apns-topic"), "com.spontra.ios");
+    assert.equal(request.headers.get("apns-expiration"), "0");
+    assert.deepEqual(await request.json(), {
+      aps: {
+        alert: { title: "持仓新闻", body: "有新的核查结果，点开查看分析。" },
+        sound: "default", "thread-id": "portfolio-news",
+      },
+      kind: "portfolio_news", accountTag: await sha256("owner"),
+      briefingId: target.briefingId, threadItemId: target.threadItemId,
+    });
+  }
+  requests.length = 0;
+  assert.equal((await sendMacroPush(env, alert, capture)).accepted, 2);
+  assert.deepEqual(tokens(), [old.deviceToken, both.deviceToken]);
+  await updateMacroPushDevice(env, db, "owner", "PUT", { ...both, topics: ["macro_signal"] });
+  await updateMacroPushDevice(env, db, "owner", "DELETE", { installationId: news.installationId });
+  assert.equal((await sendPortfolioNewsPush(env, target, capture)).skipped, 1);
+  assert.equal(requests.length, 2);
+});
+
+test("migration preserves macro preferences without silently opting anyone into news", t => {
+  const sql = new DatabaseSync(":memory:");
+  t.after(() => sql.close());
+  sql.exec(readFileSync(new URL("../../../../migrations/0094_macro_push_devices.sql", import.meta.url), "utf8"));
+  sql.exec("INSERT INTO macro_push_devices VALUES ('one','ab','sandbox','owner','first',123)");
+  sql.exec(readFileSync(new URL("../../../../migrations/0097_portfolio_news_push.sql", import.meta.url), "utf8"));
+  const row = sql.prepare("SELECT * FROM macro_push_devices").get()!;
+  assert.equal(row.macro_enabled, 1);
+  assert.equal(row.portfolio_news_enabled, 0);
+  assert.equal(row.binding_id, "first");
 });

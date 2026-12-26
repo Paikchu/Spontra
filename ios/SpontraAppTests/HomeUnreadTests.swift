@@ -241,3 +241,138 @@ struct HomeChatTimelineTests {
         #expect(Set(timeline.rows.map(\.id)).count == timeline.rows.count)
     }
 }
+
+@MainActor
+private final class PushTestAccount: PushAccount {
+    var pushEmail: String? = "person@example.org"
+    let suite = "push-test-\(UUID())"
+    lazy var defaults = UserDefaults(suiteName: suite)!
+    var allowed = true
+    var legacyServer = false
+    var fail = false
+    var requests: [[PushTopic]] = []
+    var installations: [String] = []
+    var registrationCount = 0
+    var unregisterCount = 0
+    var revoked = false
+    var cleared: [Set<PushTopic>] = []
+    lazy var device = PushDevice(
+        authorize: { [unowned self] in self.allowed },
+        authorization: { [unowned self] in self.allowed ? .authorized : .denied },
+        register: { [unowned self] in self.registrationCount += 1 },
+        unregister: { [unowned self] in self.unregisterCount += 1 },
+        clear: { [unowned self] _, topics in self.cleared.append(topics) }
+    )
+    lazy var settings = MacroPushSettings(defaults: defaults, device: device)
+
+    func registerMacroPush(token: String, installationId: String, topics: [PushTopic]) async throws -> MacroPushReceipt {
+        #expect(token == "01ab")
+        requests.append(topics)
+        installations.append(installationId)
+        if fail { throw URLError(.notConnectedToInternet) }
+        return MacroPushReceipt(ok: true, configured: true, accountTag: "owner", topics: legacyServer ? nil : topics)
+    }
+
+    func disableMacroPush() {
+        settings.disable { [self] _ in revoked = true }
+    }
+
+    func receiveToken() async {
+        await settings.register(deviceToken: Data([1, 171]), account: self)?.value
+    }
+}
+
+@MainActor
+struct HomePushSettingsTests {
+    private func route(_ kind: String, _ thread: String, _ tag: String = "owner") -> MacroPushRoute? {
+        MacroPushRoute(["kind": kind, "threadItemId": thread, "briefingId": "brf_1", "accountTag": tag])
+    }
+
+    @Test func routesAreBoundToTheirTopicAndRequireIdentifiers() throws {
+        let news = try #require(route("portfolio_news", "news_a-1"))
+        let macro = try #require(route("macro_signal", "msg_1"))
+        #expect(news.isPortfolioNews && !macro.isPortfolioNews)
+        #expect(route("portfolio_news", "msg_1") == nil)
+        #expect(route("portfolio_news", "news_") == nil)
+        #expect(route("portfolio_news", "news_../file") == nil)
+        #expect(route("macro_signal", "news_a-1") == nil)
+        #expect(route("other", "msg_1") == nil)
+        #expect(route("portfolio_news", "news_1", " ") == nil)
+    }
+
+    @Test func oneDeviceKeepsIndependentPushTopicsAndRejectsUnrelatedRoutes() async throws {
+        let account = PushTestAccount()
+        defer { account.defaults.removePersistentDomain(forName: account.suite) }
+        let settings = account.settings
+        let news = try #require(route("portfolio_news", "news_1"))
+        let macro = try #require(route("macro_signal", "msg_1"))
+        let wrong = try #require(route("portfolio_news", "news_1", "different"))
+        #expect(!settings.enabled)
+        await settings.set(.portfolioNews, enabled: true, account: account)
+        #expect(!settings.accepts(news, account: account))
+        await account.receiveToken()
+        #expect(settings.accepts(news, account: account))
+        #expect(!settings.accepts(macro, account: account))
+        #expect(!settings.accepts(wrong, account: account))
+        await settings.set(.macroSignal, enabled: true, account: account)
+        await settings.set(.portfolioNews, enabled: false, account: account)
+        #expect(account.requests == [[.portfolioNews], [.macroSignal, .portfolioNews], [.macroSignal]])
+        #expect(Set(account.installations).count == 1)
+        #expect(account.registrationCount == 1 && account.unregisterCount == 0)
+        #expect(account.cleared == [[.portfolioNews]])
+        #expect(settings.enabled && settings.accepts(macro, account: account))
+        #expect(!settings.accepts(news, account: account))
+        account.pushEmail = "someone@example.org"
+        #expect(!settings.accepts(macro, account: account))
+        await settings.refresh(account: account)
+        #expect(!settings.enabled && account.unregisterCount == 1)
+    }
+
+    @Test func existingMacroPreferenceStaysMacroOnlyAndRetainsItsInstallation() async throws {
+        let account = PushTestAccount()
+        defer { account.defaults.removePersistentDomain(forName: account.suite) }
+        await account.settings.set(.macroSignal, enabled: true, account: account)
+        await account.receiveToken()
+        let key = "spontra.macroPush.subscription"
+        let data = try #require(account.defaults.data(forKey: key))
+        var legacy = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        legacy.removeValue(forKey: "topics")
+        legacy.removeValue(forKey: "confirmed")
+        account.defaults.set(try JSONSerialization.data(withJSONObject: legacy), forKey: key)
+        account.settings = MacroPushSettings(defaults: account.defaults, device: account.device)
+        #expect(account.settings.isEnabled(.macroSignal))
+        #expect(!account.settings.isEnabled(.portfolioNews))
+        account.legacyServer = true
+        await account.settings.set(.portfolioNews, enabled: true, account: account)
+        await account.receiveToken()
+        #expect(account.settings.isEnabled(.macroSignal))
+        #expect(!account.settings.isEnabled(.portfolioNews))
+        #expect(account.settings.error != nil)
+        #expect(account.installations.first == account.installations.last)
+        #expect(account.unregisterCount == 0)
+    }
+
+    @Test func deniedPermissionAndRegistrationChangesDoNotRestoreAnUnselectedTopic() async throws {
+        let account = PushTestAccount()
+        defer { account.defaults.removePersistentDomain(forName: account.suite) }
+        let settings = account.settings
+        account.allowed = false
+        await settings.set(.portfolioNews, enabled: true, account: account)
+        #expect(settings.denied && !settings.enabled && account.registrationCount == 0)
+        account.allowed = true
+        await settings.set(.macroSignal, enabled: true, account: account)
+        await settings.set(.portfolioNews, enabled: true, account: account)
+        await settings.set(.macroSignal, enabled: false, account: account)
+        account.fail = true
+        await account.receiveToken()
+        #expect(settings.error != nil && account.requests == [[.portfolioNews]])
+        account.fail = false
+        await settings.retry(account: account)
+        #expect(settings.error == nil && account.requests == [[.portfolioNews], [.portfolioNews]])
+        await settings.set(.portfolioNews, enabled: false, account: account)
+        await account.receiveToken()
+        #expect(account.requests.count == 2 && !settings.enabled && account.unregisterCount == 1)
+        for _ in 0..<100 where !account.revoked { await Task.yield() }
+        #expect(account.revoked)
+    }
+}

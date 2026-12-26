@@ -84,7 +84,7 @@ struct HomeStageView<Header: View>: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             store.refreshAgentTimeline()
         }
-        .onChange(of: store.macroAnalysis?.id) { _, id in
+        .onChange(of: store.briefingAnalysis?.id) { _, id in
             guard id != nil else { return }
             pendingSheetJump = nil
             isComposerFocused = false
@@ -178,9 +178,9 @@ struct HomeStageView<Header: View>: View {
     private func finishSheetDismissal() {
         unavailableBriefingId = nil
         defer { pendingSheetJump = nil }
-        guard let pendingSheetJump, store.account.isSignedIn, store.macroAnalysis == nil else { return }
-        if pendingSheetJump.isMacroBriefing, let id = pendingSheetJump.conversationItemId {
-            store.openMacroAnalysis(threadItemId: id, briefingId: pendingSheetJump.id)
+        guard let pendingSheetJump, store.account.isSignedIn, store.briefingAnalysis == nil else { return }
+        if let topic = pendingSheetJump.analysisTopic, let id = pendingSheetJump.conversationItemId {
+            store.openBriefingAnalysis(topic, threadItemId: id, briefingId: pendingSheetJump.id)
             return
         }
         guard let item = store.agentBriefings.first(where: { $0.id == pendingSheetJump.id }),
@@ -200,8 +200,8 @@ struct HomeStageView<Header: View>: View {
         if count > 0, let latest = HomeUnread.latest(in: store.agentBriefings, items: store.agentItems) {
             UnreadMessageButton(count: count, isLoading: isLoading, risk: latest.isRiskBriefing ? latest : nil) {
                 guard jump == nil, let itemId = latest.conversationItemId else { return }
-                if latest.isMacroBriefing {
-                    store.openMacroAnalysis(threadItemId: itemId, briefingId: latest.id)
+                if let topic = latest.analysisTopic {
+                    store.openBriefingAnalysis(topic, threadItemId: itemId, briefingId: latest.id)
                     return
                 }
                 beginJump(to: itemId, briefingId: latest.id)
@@ -728,7 +728,7 @@ private struct ChatRowAppearModifier: ViewModifier {
 }
 
 // 仅重新解析内容变化的段落，保留 Markdown 强调、次要文字和长按选取。
-private struct AgentMarkdownParagraph: View, Equatable {
+struct AgentMarkdownParagraph: View, Equatable {
     let text: String
     let isMuted: Bool
 

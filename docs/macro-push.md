@@ -1,10 +1,12 @@
-# 宏观提醒的 iOS 锁屏推送
+# 宏观预警与持仓新闻的 iOS 锁屏推送
 
-用户登录后，可在个人资料页打开「宏观预警推送」并允许系统通知。分析先写入个人会话和站内简报，再尝试通过 Apple Push Notification service（APNs）提醒已登记的设备。锁屏只显示宏观类别和「宏观提醒已更新，点开查看分析。」。用户点按后，App 核对账号标识并向私有接口请求对应消息。
+登录后，在个人资料页分别开启「宏观预警推送」和「持仓新闻推送」。后者仅对持仓所有者显示，需先开启[持仓新闻监控](portfolio-snaptrade.md#持仓新闻)。两类通知使用同一台设备的 Apple 推送服务（APNs）令牌，各自独立选择。关闭最后一项或退出账号才解除设备登记。
+
+分析先写入个人会话和站内简报。宏观提醒保留原有文案。新闻仅在新增的重大事实或官方澄清通过原文核实、引用校验和复核后通知一次。待核实、无变化、重复事件及写入失败不发送。锁屏标题为「持仓新闻」，正文为「有新的核查结果，点开查看分析。」。点按后，App 核对账户和订阅，按消息 ID 从私有接口加载对应分析，内容可见后才标为已读。
 
 ## 运行前配置
 
-1. 按项目现有的 D1 迁移流程应用 `0094_macro_push_devices.sql`。它只创建推送设备表和按账号查询的索引。
+1. 按项目现有的 D1 迁移流程应用 `0094_macro_push_devices.sql` 和 `0097_portfolio_news_push.sql`。存量设备只保留原来的宏观订阅。新闻开关默认为关闭。
 2. 在 Apple Developer 为 `com.spontra.ios` 开启 Push Notifications，更新签名配置。检查最终签名产物的 `aps-environment`。本项目 Debug 上报 `sandbox`，Release 上报 `production`，分发方式应与实际签名一致。
 3. 在 Apple Developer [创建 APNs 签名密钥](https://developer.apple.com/help/account/manage-keys/create-a-private-key/)，限制为需要的应用及环境。按下表将所需值放入 Worker Secrets。如需使用未跟踪的 `.dev.vars` 测试，请在独立的本地配置中把 APNs 所需变量加入 `secrets.required`，以免 Wrangler 过滤。私钥可用完整的多行 `.p8` 文本或将换行写为 `\n`，不要把凭证写入代码、日志或示例文件。
 
@@ -22,12 +24,14 @@
 
 | 请求 | JSON 字段 | 行为 |
 | --- | --- | --- |
-| PUT | `installationId`（随机 UUID）、`deviceToken`（十六进制字符串）、`environment`（sandbox 或 production） | 按安装 ID 和设备令牌更新唯一绑定，同一账号可保留多台设备 |
+| PUT | `installationId`（随机 UUID）、`deviceToken`（十六进制字符串）、`environment`（sandbox 或 production）、`topics` | 按安装 ID 和设备令牌更新唯一绑定，同一账号可保留多台设备 |
 | DELETE | `installationId` | 只删除当前登录账号与该安装匹配的记录，重复调用安全 |
 
 返回值包括 `ok`、`configured` 和 `accountTag`。登记时 `configured` 表示对应环境有团队 ID、密钥 ID 和私钥配置，未向 Apple 验证密钥或检查实际送达。缺凭证时仍保存用户主动登记的设备，站内简报继续生效。旧账号退出时发出的删除请求不会撤销同一安装在新账号下的绑定。
 
-APNs 自定义字段仅含 `kind`（macro_signal）、`accountTag`（账号 ID 的 SHA-256 十六进制摘要）、`briefingId` 和 `threadItemId`。账号摘要仅供客户端核对，读取会话仍需登录。设备表保存发送所需的令牌，应限制 D1 访问权限。不要将设备表内容导出到普通日志。
+新版 PUT 的 `topics` 为完整订阅列表，可选 `macro_signal` 和 `portfolio_news`，至少一项，不得重复。服务端核对持仓权限并回传确认的列表。旧客户端省略该字段时只登记宏观提醒。
+
+APNs 自定义字段仅含 `kind`（与订阅类型一致）、`accountTag`（账号 ID 的 SHA-256 十六进制摘要）、`briefingId` 和 `threadItemId`。账号摘要仅供客户端核对，读取会话仍需登录。设备表保存发送所需的令牌，应限制 D1 访问权限。不要将设备表内容导出到普通日志。
 
 ## 网络、追踪和验收
 
@@ -35,7 +39,7 @@ APNs 自定义字段仅含 `kind`（macro_signal）、`accountTag`（账号 ID �
 
 **启用真实凭证前应核对追踪数据的访问权限和保留策略。** 应用代码不打印令牌、私钥、请求路径或 APNs 错误原文。该 Worker 已关闭自动追踪并保留运行日志。[Cloudflare 的自动 fetch 属性](https://developers.cloudflare.com/workers/observability/traces/spans-and-attributes/)包括 `url.path` 和 `url.full`，可能包含设备令牌。当前文档没有提供按单次 `fetch` 关闭自动追踪或改写这些字段的选项。若要恢复其他请求的自动追踪，可先将 APNs 发送移到独立关闭追踪的 Worker，通过私有 [Service Binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/) 调用，只在发送端拼接 APNs 路径。当前实现直接从个人 Agent 发送。
 
-运行离线验证可用 `node --experimental-strip-types --test src/agents/user/chat/macro-push.test.ts src/interface/http/profile-router.macro-push.test.ts`。测试使用内存 SQLite、临时生成的测试密钥和模拟网络响应。
+运行离线验证可用 `node --experimental-strip-types --test src/agents/user/chat/macro-push.test.ts src/agents/user/chat/portfolio-news-delivery.test.ts src/interface/http/profile-router.macro-push.test.ts`。测试使用内存 SQLite、临时生成的测试密钥和模拟网络响应。持仓新闻发送计数记录在 `portfolio-news-apple-push`，宏观推送使用 `macro-apple-push`。
 
 - 使用已获准的测试账号和真机分别检查开发环境与 TestFlight。确认设备显示已登记，锁屏无持仓、金额、个人红线或邮箱，点按可打开对应分析。切换账号后，再点旧通知应被忽略。
 - 查看 `macro-apple-push` 事件的汇总计数。`accepted` 表示 APNs 返回 200，设备可能因离线、通知设置或系统策略未展示。请求设置 `apns-expiration=0`，Apple 不会为离线设备长期保留提醒。

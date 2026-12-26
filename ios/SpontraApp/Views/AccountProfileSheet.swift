@@ -172,18 +172,17 @@ struct MacroPushControls: View {
     var body: some View {
         let push = store.account.macroPush
         VStack(alignment: .leading, spacing: 6) {
-            Toggle("宏观预警推送", isOn: Binding(
-                get: { push.enabled },
-                set: { value in
-                    if value {
-                        Task { await push.enable(account: store.account) }
-                    } else {
-                        store.account.disableMacroPush()
-                    }
-                }
-            ))
-            .disabled(push.isRequesting || store.account.profile == nil)
-            .accessibilityIdentifier("macro-push-toggle")
+            Toggle("宏观预警推送", isOn: selection(.macroSignal))
+                .disabled(push.isRequesting || store.account.profile == nil)
+                .accessibilityIdentifier("macro-push-toggle")
+            if store.agentHasPortfolioAccess {
+                Toggle("持仓新闻推送", isOn: selection(.portfolioNews))
+                    .disabled(push.isRequesting || store.account.profile == nil)
+                    .accessibilityIdentifier("portfolio-news-push-toggle")
+                Text("持仓新闻有已核实的新进展时提醒。此开关只控制本机通知。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             Text(push.status)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -192,10 +191,20 @@ struct MacroPushControls: View {
                 Button("打开系统通知设置") { openURL(url) }
                     .buttonStyle(.borderless)
             } else if push.error != nil {
-                Button("重试") { Task { await push.enable(account: store.account) } }
+                Button("重试") { Task { await push.retry(account: store.account) } }
                     .buttonStyle(.borderless)
             }
         }
         .task { await push.refresh(account: store.account) }
+    }
+
+    private func selection(_ topic: PushTopic) -> Binding<Bool> {
+        let account = store.account
+        return Binding(
+            get: { account.macroPush.isEnabled(topic) },
+            set: { value in
+                Task { await account.macroPush.set(topic, enabled: value, account: account) }
+            }
+        )
     }
 }

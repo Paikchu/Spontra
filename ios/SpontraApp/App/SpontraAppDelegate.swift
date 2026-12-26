@@ -52,7 +52,7 @@ final class SpontraAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
             if store.account.profile == nil { await store.account.reload() }
             guard generation == store.account.sessionGeneration,
                   store.account.macroPush.accepts(route, account: store.account) else { return }
-            store.openMacroAnalysis(threadItemId: route.threadItemId, briefingId: route.briefingId)
+            store.openBriefingAnalysis(route.topic, threadItemId: route.threadItemId, briefingId: route.briefingId)
         }
     }
 }

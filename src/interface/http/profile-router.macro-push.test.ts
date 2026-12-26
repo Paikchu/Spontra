@@ -9,6 +9,7 @@ test("macro push registration requires profile identity and ignores body-supplie
   const sql = new DatabaseSync(":memory:");
   t.after(() => sql.close());
   sql.exec(readFileSync(new URL("../../../migrations/0094_macro_push_devices.sql", import.meta.url), "utf8"));
+  sql.exec(readFileSync(new URL("../../../migrations/0097_portfolio_news_push.sql", import.meta.url), "utf8"));
   sql.exec(readFileSync(new URL("../../../migrations/0081_user_agent_subscribers.sql", import.meta.url), "utf8"));
   sql.exec("CREATE TABLE app_profiles(id TEXT, display_name TEXT); CREATE TABLE app_profile_watchlist(profile_id TEXT, ticker TEXT, added_at TEXT)");
   const db = {
@@ -57,6 +58,15 @@ test("macro push registration requires profile identity and ignores body-supplie
   assert.deepEqual(await response.json(), { ok: true, configured: false, accountTag: await sha256(payload.sub) });
   assert.equal(sql.prepare("SELECT user_sub FROM macro_push_devices").get()?.user_sub, payload.sub);
   assert.equal(sql.prepare("SELECT user_sub FROM user_agent_subscribers").get()?.user_sub, payload.sub);
+  const news = { ...body, topics: ["portfolio_news"] };
+  assert.equal((await call("PUT", { ...news, hasPortfolioAccess: true })).status, 403);
+  assert.equal(sql.prepare("SELECT portfolio_news_enabled FROM macro_push_devices").get()?.portfolio_news_enabled, 0);
+  Object.assign(env, { PORTFOLIO_OWNER_EMAIL: payload.email });
+  assert.deepEqual(await (await call("PUT", news)).json(), {
+    ok: true, configured: false, accountTag: await sha256(payload.sub), topics: ["portfolio_news"],
+  });
+  assert.equal(sql.prepare("SELECT macro_enabled FROM macro_push_devices").get()?.macro_enabled, 0);
+  assert.equal(sql.prepare("SELECT portfolio_news_enabled FROM macro_push_devices").get()?.portfolio_news_enabled, 1);
   assert.equal((await call("DELETE", body, "")).status, 401);
   assert.equal((await call("DELETE", { installationId: body.installationId })).status, 200);
   assert.equal(sql.prepare("SELECT * FROM macro_push_devices").get(), undefined);

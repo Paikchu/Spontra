@@ -111,7 +111,7 @@ struct HomeBriefingSheetView: View {
                 ForEach(store.agentBriefings) { item in
                     let unavailable = item.id == unavailableBriefingId
                     Button {
-                        if item.isMacroBriefing, item.conversationItemId != nil {
+                        if item.analysisTopic != nil {
                             locateInConversation(item)
                             dismiss()
                             return

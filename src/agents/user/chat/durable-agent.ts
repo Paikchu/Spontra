@@ -131,7 +131,7 @@ import { evaluateAndPersistGuardrails, loadPersonalizedMacroContext } from "./gu
 import { UserAgentStore } from "./store.ts";
 import { ensureInvestmentTheses, handleThesisCommand } from "./investment-thesis.ts";
 import { companyPositions } from "./macro-company.ts";
-import { sendMacroPush } from "./macro-push.ts";
+import { sendMacroPush, sendPortfolioNewsPush } from "./macro-push.ts";
 import {
   claimOwnerBatch, OWNER_TEST_EVENT, pushOwnerTest, recordOwnerTestOpen, resolveMacroOwner,
   replaceOwnerTest, runOwnerTest, saveOwnerCheck, type OwnerTestAction,
@@ -1710,7 +1710,15 @@ ${macroContextBlock}${proactiveBlock}
         return { accepted: false };
       }
       if (!canDeliverNews(event)) return { accepted: false };
-      return this.handlePortfolioNews(caller, event);
+      const delivery = this.handlePortfolioNews(caller, event);
+      // Only the RPC that committed both records may notify. APNs failures never undo the briefing.
+      if (delivery.accepted && delivery.briefingId && delivery.threadItemId) {
+        const result = await sendPortfolioNewsPush(this.analysisEnv, {
+          userId: caller.userId, briefingId: delivery.briefingId, threadItemId: delivery.threadItemId,
+        });
+        console.log(JSON.stringify({ event: "portfolio-news-apple-push", ...result }));
+      }
+      return delivery;
     }
     this.syncMeta(caller);
     await this.userHashFor(caller.userId);

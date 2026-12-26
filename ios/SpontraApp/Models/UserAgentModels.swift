@@ -134,6 +134,15 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
         category == "macro_signal" || (category == "guardrail_breach" && eventKey?.hasPrefix("macro-guardrail:") == true)
     }
 
+    var analysisTopic: PushTopic? {
+        guard let id = conversationItemId else { return nil }
+        if isMacroBriefing { return .macroSignal }
+        guard category == "market", id.hasPrefix("news_"), id != "news_",
+              case .threadItem(let targetId) = target,
+              targetId.trimmingCharacters(in: .whitespacesAndNewlines) == id else { return nil }
+        return .portfolioNews
+    }
+
     // target 是简报详情的入口（如宏观页），对话定位使用独立的消息 ID。旧缓存只有 target。
     var conversationItemId: String? {
         if let id = threadItemId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
@@ -159,8 +168,7 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
         case "guardrail_breach": "红线预警"
         case "portfolio_risk": "仓位简报"
         case "macro_signal": "宏观预警"
-        case "market":
-            if case .threadItem(let id) = target, id.hasPrefix("news_") { "持仓新闻" } else { "市场研报" }
+        case "market": analysisTopic == .portfolioNews ? "持仓新闻" : "市场研报"
         default: "简报"
         }
     }

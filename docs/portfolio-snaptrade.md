@@ -26,7 +26,9 @@ Spontra 通过 [SnapTrade Personal 客户端](../src/foundation/brokerage/snaptr
 
 ## 持仓新闻
 
-用持仓账户登录[持仓新闻](https://account.businessview.info/portfolio-news)，也可以从管理后台的「持仓风控」进入。功能默认关闭。开启监控后，点击「立即检查」可以试跑一次。页面显示最近一次检查时间、成功读取新闻源的标的数、故障原因和近期核查记录。用同一账户打开一次 iOS 个人助手，完成简报订阅。点「查看新闻详情」可读事实、可能影响、报道时间和原文。提醒通过站内简报送达，不包含系统推送。
+用持仓账户登录[持仓新闻](https://account.businessview.info/portfolio-news)，也可以从管理后台的「持仓风控」进入。功能默认关闭。开启监控后，点击「立即检查」可以试跑一次。页面显示最近一次检查时间、成功读取新闻源的标的数、故障原因和近期核查记录。
+
+在 iPhone 上用同一账户登录，打开个人资料中的「持仓新闻推送」，允许系统通知并确认设备已登记。此开关只影响当前设备，与「宏观预警推送」独立。已开启宏观提醒的用户升级后仍需单独选择新闻。锁屏只提示有新核查结果，点开可阅读核实内容、可能影响、接下来关注的指标和来源。不开推送也可在个人助手的离线简报里查看。详见[推送设置与验收](macro-push.md)。
 
 只有通过 Cloudflare Access 验证且邮箱与 `PORTFOLIO_OWNER_EMAIL` 一致的用户能查看或更改新闻设置。账户域名只对持仓新闻接口使用 `PROFILE_ACCESS_AUD`，不开放其他管理接口。若管理后台没有配置 `ACCESS_AUD`，页面会引导用户前往账户域名。需要 `ACCESS_TEAM_DOMAIN`、`REPORT_ADMIN_PASSWORD`、SnapTrade Personal、分析模型与 DeepSeek 网页检索密钥。首次升级需应用 [0091 检查记录](../migrations/0091_portfolio_news.sql) 和 [0092 官方域名](../migrations/0092_portfolio_news_domains.sql) 两项迁移，并成功刷新一次持仓，新快照会关联当前所有者和 SnapTrade 客户端。
 

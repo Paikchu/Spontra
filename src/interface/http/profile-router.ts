@@ -127,10 +127,14 @@ export async function handleProfileRequest(
     try { body = JSON.parse(new TextDecoder().decode(raw)); } catch { return json({ error: "请求格式无效。" }, 400); }
     try {
       const caller = method === "PUT" ? await readAgentCaller(db, env, identity) : null;
+      const topics = (body as { topics?: unknown } | null)?.topics;
+      if (method === "PUT" && Array.isArray(topics) && topics.includes("portfolio_news") && !caller?.hasPortfolioAccess) {
+        return json({ error: "仅持仓账户可以订阅持仓新闻推送。" }, 403);
+      }
       const result = await updateMacroPushDevice(env, db, identity.id, method, body);
       if (!result) return json({ error: "推送设备参数无效。" }, 400);
       if (caller) await registerUserAgentSubscriber(db, caller);
-      if (caller?.hasPortfolioAccess && result.configured && env.USER_AGENTS &&
+      if (caller?.hasPortfolioAccess && (!result.topics || result.topics.includes("macro_signal")) && result.configured && env.USER_AGENTS &&
           (body as { environment?: string }).environment === "production") {
         // Only an already-authorized, completed owner check may be resumed.
         // Registration cannot initiate a review or select a different recipient.
@@ -279,6 +283,9 @@ async function handleAgentRoute(input: {
       const threadItemId = input.url.searchParams.get("threadItemId");
       if (threadItemId !== null && !/^[A-Za-z0-9_-]{4,96}$/.test(threadItemId)) {
         return json({ error: "Invalid thread item ID" }, 400);
+      }
+      if (threadItemId?.startsWith("news_") && !caller.hasPortfolioAccess) {
+        return json({ error: "此账户无法查看持仓新闻。" }, 403);
       }
       const state = await stub.readState(caller, threadItemId ? { threadItemId }
         : beforeSeq === undefined ? { afterSeq, limit } : { beforeSeq, limit });

@@ -260,22 +260,31 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
     func updateMacroPush(
         session: ProfileSession,
         installationId: String,
-        deviceToken: String?
+        deviceToken: String?,
+        topics: [PushTopic]
     ) async throws -> MacroPushReceipt {
-        var body = ["installationId": installationId]
-        if let deviceToken {
-            body["deviceToken"] = deviceToken
-            body["clientBuild"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        struct Registration: Encodable {
+            let installationId: String
+            let deviceToken: String
+            let topics: [PushTopic]
+            let clientBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
             #if DEBUG
-            body["environment"] = "sandbox"
+            let environment = "sandbox"
             #else
-            body["environment"] = "production"
+            let environment = "production"
             #endif
+        }
+        guard (deviceToken == nil) == topics.isEmpty else { throw ProfileLoginError.invalidResponse }
+        let body: any Encodable
+        if let deviceToken {
+            body = Registration(installationId: installationId, deviceToken: deviceToken, topics: topics)
+        } else {
+            body = ["installationId": installationId]
         }
         return try await authenticatedJSON(
             session: session, method: deviceToken == nil ? "DELETE" : "PUT",
             subpath: "agent/macro-push", body: body, timeout: 12,
-            decodeContext: "宏观通知设置"
+            decodeContext: "通知设置"
         )
     }
 

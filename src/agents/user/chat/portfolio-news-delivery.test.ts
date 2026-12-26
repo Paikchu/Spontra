@@ -195,3 +195,48 @@ test("news cannot inject links into Markdown or instructions into agent and guar
     assert.doesNotMatch(prompt, /测试链接|alert|news\.example\.org/);
   }
 });
+
+test("news pushes exactly once after commit, and an APNs failure leaves a readable briefing", async t => {
+  const { agent, db, env } = fixture(t);
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const key = Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64");
+  const requests: Request[] = [];
+  Object.assign(env, {
+    APNS_TEAM_ID: "TESTTEAM01", APNS_KEY_ID: "TESTPROD01", APNS_PRIVATE_KEY: key,
+    DB: {
+      prepare(query: string) {
+        assert.match(query, /portfolio_news_enabled = 1/);
+        return { bind: (user: string) => {
+          assert.equal(user, owner.userId);
+          return { all: async () => ({ results: [{
+            device_token: "ab".repeat(32), environment: "production", binding_id: "one", registered_at: 1,
+          }] }) };
+        } };
+      },
+    },
+  });
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    requests.push(new Request(url, init));
+    return Response.json({ reason: "ServiceUnavailable" }, { status: 503 });
+  });
+  const quiet = { ...event, research: { ...event.research, verdict: "unverified" as const } };
+  assert.equal((await agent.ingestProactiveEvent(owner, quiet)).accepted, false);
+  assert.equal((await agent.ingestProactiveEvent({ ...owner, hasPortfolioAccess: false }, event)).accepted, false);
+  assert.equal(requests.length, 0);
+  db.exec("CREATE TRIGGER reject_news BEFORE INSERT ON user_thread_items BEGIN SELECT RAISE(ABORT, 'interrupted'); END;");
+  await assert.rejects(agent.ingestProactiveEvent(owner, event), /interrupted/);
+  assert.equal(requests.length, 0);
+  db.exec("DROP TRIGGER reject_news");
+  const results = await Promise.all([agent.ingestProactiveEvent(owner, event), agent.ingestProactiveEvent(owner, event)]);
+  const saved = results.find(result => result.accepted)!;
+  assert.equal(requests.length, 1);
+  const payload = await requests[0].json() as { kind: string; threadItemId: string; briefingId: string };
+  assert.equal(payload.kind, "portfolio_news");
+  assert.equal(payload.threadItemId, saved.threadItemId);
+  assert.equal(payload.briefingId, saved.briefingId);
+  const state = await agent.readState(owner, { threadItemId: payload.threadItemId });
+  assert.equal(state.items.length, 1);
+  assert.equal(state.items[0].itemId, saved.threadItemId);
+  assert.equal(state.briefings[0].briefingId, saved.briefingId);
+  assert.equal(requests.length, 1);
+});

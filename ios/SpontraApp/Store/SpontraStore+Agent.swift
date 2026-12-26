@@ -65,12 +65,39 @@ enum HomeUnread {
     }
 }
 
-struct MacroAnalysisRoute: Identifiable {
+struct BriefingAnalysisRoute: Identifiable {
     let id = UUID()
+    let topic: PushTopic
     let threadItemId: String
     let briefingId: String
     let generation: Int
     let owner: String
+
+    var title: String { topic == .portfolioNews ? "持仓新闻分析" : "宏观分析" }
+
+    func isCurrent(activeID: UUID?, sessionGeneration: Int, accountOwner: String?) -> Bool {
+        id == activeID && generation == sessionGeneration && owner == accountOwner
+    }
+
+    func matches(_ item: UserThreadItemDTO) -> Bool {
+        guard item.itemId == threadItemId, item.role == "assistant", item.status == "completed" else { return false }
+        switch topic {
+        case .macroSignal:
+            return !threadItemId.hasPrefix("news_") && !item.macroCards.isEmpty
+        case .portfolioNews:
+            let sections = ["fact", "impact", "sources"].map { "\(threadItemId)_\($0)" }
+            return threadItemId.hasPrefix("news_") && item.cards.isEmpty &&
+                item.bubbles.map(\.bubbleId) == sections &&
+                item.bubbles.allSatisfy { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }
+    }
+
+    func canMarkRead(_ briefing: UserBriefingItemDTO?) -> Bool {
+        // Exact lookup can finish before the recent briefings window loads on cold launch.
+        guard let briefing else { return true }
+        return briefing.id == briefingId && briefing.isUnread && briefing.dismissedAt == nil &&
+            briefing.conversationItemId == threadItemId && briefing.analysisTopic == topic
+    }
 }
 
 extension SpontraStore {
@@ -94,7 +121,7 @@ extension SpontraStore {
         briefingWriter = nil
         briefingChanges = AgentBriefingChanges()
         scrollToThreadItemId = nil
-        macroAnalysis = nil
+        briefingAnalysis = nil
         isHomeBriefingSheetPresented = false
         agentGuardrails = []
         agentLastSeq = 0
@@ -486,29 +513,28 @@ extension SpontraStore {
         submitBriefingChange(dismiss ? .dismiss(item.id) : .read(item.id))
     }
 
-    func openMacroAnalysis(threadItemId: String, briefingId: String) {
-        guard account.isSignedIn, let owner = normalizedAccountOwner else { return }
+    func openBriefingAnalysis(_ topic: PushTopic, threadItemId: String, briefingId: String) {
+        guard account.isSignedIn, let owner = normalizedAccountOwner,
+              (topic == .portfolioNews) == threadItemId.hasPrefix("news_") else { return }
         isHomeBriefingSheetPresented = false
         companyLookupSheet = nil
         activeResearchPublicationId = nil
         isMenuOpen = false
         scrollToThreadItemId = nil
         activeDestination = .home
-        macroAnalysis = MacroAnalysisRoute(threadItemId: threadItemId, briefingId: briefingId,
-                                           generation: account.sessionGeneration, owner: owner)
+        briefingAnalysis = BriefingAnalysisRoute(topic: topic, threadItemId: threadItemId, briefingId: briefingId,
+                                                 generation: account.sessionGeneration, owner: owner)
     }
 
-    func isCurrentAnalysis(_ route: MacroAnalysisRoute) -> Bool {
-        account.isSignedIn && account.sessionGeneration == route.generation &&
-            normalizedAccountOwner == route.owner && macroAnalysis?.id == route.id
+    func isCurrentAnalysis(_ route: BriefingAnalysisRoute) -> Bool {
+        account.isSignedIn && route.isCurrent(activeID: briefingAnalysis?.id,
+                                             sessionGeneration: account.sessionGeneration,
+                                             accountOwner: normalizedAccountOwner)
     }
 
-    func markAnalysisVisible(_ route: MacroAnalysisRoute) {
-        guard isCurrentAnalysis(route) else { return }
-        if let briefing = agentBriefings.first(where: { $0.id == route.briefingId }) {
-            guard briefing.isUnread, briefing.conversationItemId == route.threadItemId else { return }
-        }
-        // On a cold launch the exact item can arrive before the recent briefings window.
+    func markAnalysisVisible(_ route: BriefingAnalysisRoute) {
+        guard isCurrentAnalysis(route),
+              route.canMarkRead(agentBriefings.first { $0.id == route.briefingId }) else { return }
         submitBriefingChange(.read(route.briefingId))
     }
 

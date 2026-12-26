@@ -261,8 +261,8 @@ async function verifyOwnerOpen(
       AND json_extract(status_json,'$.openCheck.state')='armed'
       AND json_extract(status_json,'$.openCheck.build')=?
       AND julianday(json_extract(status_json,'$.startedAt')) >= julianday('now','-24 hours')
-      AND (SELECT count(*) FROM macro_push_devices WHERE user_sub=?)=1
-      AND EXISTS (SELECT 1 FROM macro_push_devices WHERE user_sub=? AND environment='production')`)
+      AND (SELECT count(*) FROM macro_push_devices WHERE user_sub=? AND macro_enabled=1)=1
+      AND EXISTS (SELECT 1 FROM macro_push_devices WHERE user_sub=? AND macro_enabled=1 AND environment='production')`)
     .bind(new Date().toISOString(), build, userId, userId).run();
   if (!claim.meta.changes || !authorized()) return;
   sql.exec("CREATE TABLE IF NOT EXISTS user_macro_open_check (k INTEGER PRIMARY KEY CHECK (k=1))");
@@ -349,7 +349,7 @@ export async function runOwnerTest(
   } else if (action === "push" && record) {
     await pushOwnerTest(env, sql, userId);
   }
-  const devices = await env.DB!.prepare("SELECT count(*) AS n FROM macro_push_devices WHERE user_sub=?")
+  const devices = await env.DB!.prepare("SELECT count(*) AS n FROM macro_push_devices WHERE user_sub=? AND macro_enabled=1")
     .bind(userId).first<{ n: number }>();
   record = trial(sql);
   if (!record) return { phase: "not_started", devices: devices?.n ?? 0 };

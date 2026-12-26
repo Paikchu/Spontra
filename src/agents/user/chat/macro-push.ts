@@ -10,14 +10,18 @@ type Device = {
   registered_at: number;
 };
 
-type PushInput = {
+type PushTopic = "macro_signal" | "portfolio_news";
+type PushTarget = {
   userId: string;
   briefingId: string;
   threadItemId: string;
+};
+type MacroPushInput = PushTarget & {
   category: MacroSignalCategory;
   ownerTest?: boolean;
   verifyOpen?: boolean;
 };
+type PushInput = (MacroPushInput & { kind: "macro_signal" }) | (PushTarget & { kind: "portfolio_news" });
 
 type PushResult = { accepted: number; failed: number; removed: number; skipped: number };
 
@@ -46,9 +50,10 @@ export async function updateMacroPushDevice(
   userId: string,
   method: string,
   data: unknown,
-): Promise<{ ok: true; configured: boolean; accountTag: string } | null> {
+): Promise<{ ok: true; configured: boolean; accountTag: string; topics?: PushTopic[] } | null> {
   if (!userId || !data || typeof data !== "object") return null;
-  const { installationId, deviceToken, environment } = data as Record<string, unknown>;
+  const { installationId, deviceToken, environment, topics } = data as Record<string, unknown>;
+  let selected: PushTopic[] | undefined;
   if (typeof installationId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(installationId)) return null;
   const installation = installationId.toLowerCase();
   if (method === "DELETE") {
@@ -57,19 +62,25 @@ export async function updateMacroPushDevice(
   } else if (method === "PUT") {
     if ((environment !== "sandbox" && environment !== "production")
       || typeof deviceToken !== "string" || !/^(?:[0-9a-f]{2})+$/i.test(deviceToken)) return null;
+    if (topics !== undefined) {
+      if (!Array.isArray(topics) || topics.length < 1 || topics.length > 2 || new Set(topics).size !== topics.length
+        || !topics.every((topic): topic is PushTopic => topic === "macro_signal" || topic === "portfolio_news")) return null;
+      selected = topics;
+    }
     // Both the installation and the APNs token are unique. Replace both previous owners atomically.
     await db.prepare(
       `INSERT OR REPLACE INTO macro_push_devices
-         (installation_id, device_token, environment, user_sub, binding_id, registered_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    ).bind(installation, deviceToken.toLowerCase(), environment, userId, crypto.randomUUID(), Date.now()).run();
+         (installation_id, device_token, environment, user_sub, binding_id, registered_at, macro_enabled, portfolio_news_enabled)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(installation, deviceToken.toLowerCase(), environment, userId, crypto.randomUUID(), Date.now(),
+      Number(!selected || selected.includes("macro_signal")), Number(!!selected?.includes("portfolio_news"))).run();
   } else {
     return null;
   }
   const configured = environment === "sandbox" || environment === "production"
     ? Boolean(credentials(env, environment))
     : Boolean(credentials(env, "sandbox") || credentials(env, "production"));
-  return { ok: true, configured, accountTag: await sha256(userId) };
+  return { ok: true, configured, accountTag: await sha256(userId), ...(selected ? { topics: selected } : {}) };
 }
 
 type Credentials = NonNullable<ReturnType<typeof credentials>>;
@@ -109,7 +120,7 @@ async function providerToken(auth: Credentials) {
 }
 
 async function deliver(
-  db: D1Database, device: Device, input: PushInput, payload: string, auth: Credentials, fetcher: typeof fetch,
+  db: D1Database, device: Device, input: PushTarget, payload: string, auth: Credentials, fetcher: typeof fetch,
 ): Promise<keyof PushResult> {
   const host = auth.environment === "sandbox" ? "api.sandbox.push.apple.com" : "api.push.apple.com";
   const response = await fetcher(`https://${host}/3/device/${device.device_token}`, {
@@ -140,7 +151,15 @@ async function deliver(
   return "failed";
 }
 
-export async function sendMacroPush(
+export function sendMacroPush(env: AnalysisEnv, input: MacroPushInput, fetcher: typeof fetch = fetch) {
+  return sendPush(env, { ...input, kind: "macro_signal" }, fetcher);
+}
+
+export function sendPortfolioNewsPush(env: AnalysisEnv, input: PushTarget, fetcher: typeof fetch = fetch) {
+  return sendPush(env, { ...input, kind: "portfolio_news" }, fetcher);
+}
+
+async function sendPush(
   env: AnalysisEnv,
   input: PushInput,
   fetcher: typeof fetch = fetch,
@@ -149,33 +168,38 @@ export async function sendMacroPush(
   const db = env.DB;
   const production = credentials(env, "production");
   const sandbox = credentials(env, "sandbox");
-  if (!db || (!production && !sandbox) || !input.userId || !Object.hasOwn(titles, input.category)
+  const macro = input.kind === "macro_signal";
+  if (!db || (!production && !sandbox) || !input.userId
+    || (macro ? !Object.hasOwn(titles, input.category) : !input.threadItemId?.startsWith("news_"))
     || !/^[\w-]{4,64}$/.test(input.briefingId) || !/^[\w-]{4,96}$/.test(input.threadItemId)) {
     return { ...result, skipped: 1 };
   }
   try {
     const payload = JSON.stringify({
       aps: {
-        alert: input.ownerTest
+        alert: !macro
+          ? { title: "持仓新闻", body: "有新的核查结果，点开查看分析。" }
+          : input.ownerTest
           ? { title: "【测试】" + titles[input.category], body: input.verifyOpen ? "点开查看已生成的逐公司分析。" : "宏观通知测试已完成，点开查看分析。" }
           : { title: titles[input.category], body: "宏观提醒已更新，点开查看分析。" },
         sound: "default",
-        "thread-id": "macro",
+        "thread-id": macro ? "macro" : "portfolio-news",
       },
-      kind: "macro_signal",
+      kind: input.kind,
       accountTag: await sha256(input.userId),
       briefingId: input.briefingId,
       threadItemId: input.threadItemId,
     });
     const { results } = await db.prepare(
       `SELECT device_token, environment, binding_id, registered_at FROM macro_push_devices
-       WHERE user_sub = ? ORDER BY registered_at DESC`,
+       WHERE user_sub = ? AND ${macro ? "macro_enabled" : "portfolio_news_enabled"} = 1
+       ORDER BY registered_at DESC`,
     ).bind(input.userId).all<Device>();
-    if (input.verifyOpen && (results.length !== 1 || results[0]?.environment !== "production")) {
+    if (macro && input.verifyOpen && (results.length !== 1 || results[0]?.environment !== "production")) {
       return { ...result, skipped: 1 };
     }
-    const devices = input.ownerTest ? results.slice(0, 1) : results;
-    if (input.ownerTest && !devices.length) result.skipped++;
+    const devices = macro && input.ownerTest ? results.slice(0, 1) : results;
+    if (!devices.length && (!macro || input.ownerTest)) result.skipped++;
     for (let i = 0; i < devices.length; i += 4) {
       await Promise.all(devices.slice(i, i + 4).map(async (device) => {
         const auth = device.environment === "sandbox" ? sandbox : production;

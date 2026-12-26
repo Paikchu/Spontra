@@ -89,18 +89,18 @@ struct RootWorkspaceView: View {
                 }
             )
         }
-        .allowsHitTesting(store.macroAnalysis == nil)
-        .accessibilityHidden(store.macroAnalysis != nil)
+        .allowsHitTesting(store.briefingAnalysis == nil)
+        .accessibilityHidden(store.briefingAnalysis != nil)
         .overlay {
-            if let route = store.macroAnalysis, store.isCurrentAnalysis(route) {
-                MacroAnalysisDetailView(route: route)
+            if let route = store.briefingAnalysis, store.isCurrentAnalysis(route) {
+                BriefingAnalysisDetailView(route: route)
                     .id(route.id)
                     .accessibilityAddTraits(.isModal)
             }
         }
         .onChange(of: store.normalizedAccountOwner) { _, owner in
-            if let route = store.macroAnalysis, route.owner != owner {
-                store.macroAnalysis = nil
+            if let route = store.briefingAnalysis, route.owner != owner {
+                store.briefingAnalysis = nil
             }
             if owner != nil, store.account.macroPush.enabled {
                 Task { await store.account.macroPush.refresh(account: store.account) }

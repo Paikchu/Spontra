@@ -3,25 +3,67 @@ import Observation
 import UIKit
 import UserNotifications
 
+enum PushTopic: String, Codable, CaseIterable, Sendable {
+    case macroSignal = "macro_signal"
+    case portfolioNews = "portfolio_news"
+}
+
 struct MacroPushReceipt: Decodable, Sendable {
     let ok: Bool
     let configured: Bool
     let accountTag: String
+    let topics: [PushTopic]?
 }
 
 struct MacroPushRoute: Sendable {
+    let topic: PushTopic
+    var isPortfolioNews: Bool { topic == .portfolioNews }
     let accountTag: String
     let threadItemId: String
     let briefingId: String
 
     init?(_ payload: [AnyHashable: Any]) {
-        guard payload["kind"] as? String == "macro_signal",
-              let tag = payload["accountTag"] as? String, !tag.isEmpty,
-              let thread = payload["threadItemId"] as? String, !thread.isEmpty,
-              let briefing = payload["briefingId"] as? String, !briefing.isEmpty else { return nil }
+        guard let kind = payload["kind"] as? String, let topic = PushTopic(rawValue: kind),
+              let tag = payload["accountTag"] as? String, !tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let thread = payload["threadItemId"] as? String, thread.wholeMatch(of: /[a-zA-Z0-9_-]{1,96}/) != nil,
+              (topic == .portfolioNews) == thread.hasPrefix("news_"), thread != "news_",
+              let briefing = payload["briefingId"] as? String, briefing.wholeMatch(of: /[a-zA-Z0-9_-]{1,64}/) != nil else { return nil }
+        self.topic = topic
         accountTag = tag
         threadItemId = thread
         briefingId = briefing
+    }
+}
+
+@MainActor
+protocol PushAccount: AnyObject {
+    var pushEmail: String? { get }
+    func registerMacroPush(token: String, installationId: String, topics: [PushTopic]) async throws -> MacroPushReceipt
+    func disableMacroPush()
+}
+
+@MainActor
+struct PushDevice {
+    var authorize: @MainActor () async throws -> Bool = {
+        try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+    }
+    var authorization: @MainActor () async -> UNAuthorizationStatus = {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+    var register: () -> Void = { UIApplication.shared.registerForRemoteNotifications() }
+    var unregister: () -> Void = { UIApplication.shared.unregisterForRemoteNotifications() }
+    var clear: (String, Set<PushTopic>) -> Void = { tag, topics in
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let delivered = await center.deliveredNotifications()
+            let ids = delivered.compactMap { notification -> String? in
+                let request = notification.request
+                guard let route = MacroPushRoute(request.content.userInfo),
+                      route.accountTag == tag, topics.contains(route.topic) else { return nil }
+                return request.identifier
+            }
+            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+        }
     }
 }
 
@@ -31,132 +73,205 @@ final class MacroPushSettings {
         let owner: String
         var accountTag: String?
         var configured: Bool?
+        // Legacy subscriptions only registered macro alerts. New topics must be acknowledged separately.
+        var topics: Set<PushTopic>?
+        var confirmed: Set<PushTopic>?
+        var selected: Set<PushTopic> { topics ?? [.macroSignal] }
+        var active: Set<PushTopic> { confirmed ?? [.macroSignal] }
     }
 
     private static let preferenceKey = "spontra.macroPush.subscription"
     private static let installationKey = "spontra.macroPush.installationId"
+    private let defaults: UserDefaults
+    private let device: PushDevice
     private var subscription: Subscription? {
         didSet {
             let value = subscription.flatMap { try? JSONEncoder().encode($0) }
-            UserDefaults.standard.set(value, forKey: Self.preferenceKey)
+            defaults.set(value, forKey: Self.preferenceKey)
         }
     }
     private var installationId: String {
-        if let saved = UserDefaults.standard.string(forKey: Self.installationKey) { return saved }
+        if let saved = defaults.string(forKey: Self.installationKey) { return saved }
         let id = UUID().uuidString.lowercased()
-        UserDefaults.standard.set(id, forKey: Self.installationKey)
+        defaults.set(id, forKey: Self.installationKey)
         return id
     }
     private var revision = 0
     private var update: Task<Void, Never>?
     private var lastRegistration: Date?
+    private var currentToken: Data?
+    private var retryTopic: PushTopic?
     private(set) var isRequesting = false
     private(set) var denied = false
     private(set) var error: String?
 
-    var enabled: Bool { subscription != nil }
+    var enabled: Bool { subscription?.selected.isEmpty == false }
+    func isEnabled(_ topic: PushTopic) -> Bool { subscription?.selected.contains(topic) == true }
+
     var status: String {
         if let error { return error }
         if denied { return "系统通知已关闭。允许通知后，请在这里重新开启。" }
-        guard let subscription else { return "重大宏观变化和个人宏观红线触发时提醒。锁屏不显示持仓详情。" }
+        guard let subscription else { return "宏观指标出现重大变化或触发个人宏观红线时提醒。锁屏不显示持仓详情。" }
         switch subscription.configured {
-        case true: return "已注册此设备。点按通知即可查看对应分析。"
+        case true: return "此设备已登记。点按通知查看详情，锁屏不显示持仓详情。"
         case false: return "设备已登记，服务端推送尚未配置。仍可在首页查看简报。"
-        case nil: return "正在向 Apple 注册此设备…"
+        case nil: return "正在更新此设备的通知设置…"
         }
     }
 
-    init() {
-        if let data = UserDefaults.standard.data(forKey: Self.preferenceKey) {
+    init(defaults: UserDefaults = .standard, device: PushDevice = PushDevice()) {
+        self.defaults = defaults
+        self.device = device
+        if let data = defaults.data(forKey: Self.preferenceKey) {
             subscription = try? JSONDecoder().decode(Subscription.self, from: data)
         }
     }
 
-    private func owner(_ account: SpontraAccount) -> String? {
-        guard account.isSignedIn, let email = account.profile?.email.lowercased(), !email.isEmpty else { return nil }
+    private func owner(_ account: any PushAccount) -> String? {
+        guard let email = account.pushEmail?.lowercased(), !email.isEmpty else { return nil }
         return Data(SHA256.hash(data: Data(email.utf8))).base64EncodedString()
     }
 
-    func accepts(_ route: MacroPushRoute, account: SpontraAccount) -> Bool {
-        guard let subscription, subscription.owner == owner(account) else { return false }
+    func accepts(_ route: MacroPushRoute, account: any PushAccount) -> Bool {
+        guard let subscription, subscription.owner == owner(account), !denied,
+              subscription.selected.contains(route.topic), subscription.active.contains(route.topic) else { return false }
         return subscription.accountTag == route.accountTag
     }
 
-    func enable(account: SpontraAccount) async {
+    func set(_ topic: PushTopic, enabled: Bool, account: any PushAccount) async {
         guard !isRequesting, let identity = owner(account) else { return }
+        if let subscription, identity != subscription.owner { account.disableMacroPush() }
+        guard enabled != isEnabled(topic) else { return }
+        var selected = subscription?.selected ?? []
+        if enabled { selected.insert(topic) } else { selected.remove(topic) }
+        guard !selected.isEmpty else {
+            account.disableMacroPush()
+            return
+        }
+        revision += 1
         let request = revision
-        isRequesting = true
         error = nil
-        defer { isRequesting = false }
-        do {
-            let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-            guard request == revision, identity == owner(account) else { return }
-            denied = !allowed
-            guard allowed else { return }
-            subscription = Subscription(owner: identity)
-            UIApplication.shared.registerForRemoteNotifications()
-        } catch {
-            if request == revision { self.error = error.localizedDescription }
+        if subscription == nil {
+            isRequesting = true
+            defer { isRequesting = false }
+            do {
+                let allowed = try await device.authorize()
+                guard request == revision, identity == owner(account) else { return }
+                denied = !allowed
+                guard allowed else { return }
+            } catch {
+                if request == revision {
+                    retryTopic = topic
+                    self.error = error.localizedDescription
+                }
+                return
+            }
+        }
+        retryTopic = nil
+        lastRegistration = nil
+        if !enabled, let tag = subscription?.accountTag { device.clear(tag, [topic]) }
+        subscription = Subscription(
+            owner: identity, accountTag: subscription?.accountTag, topics: selected,
+            confirmed: subscription?.active.intersection(selected) ?? []
+        )
+        await sync(account: account)
+    }
+
+    func retry(account: any PushAccount) async {
+        if let retryTopic {
+            await set(retryTopic, enabled: true, account: account)
+        } else if enabled {
+            error = nil
+            await sync(account: account)
         }
     }
 
-    func refresh(account: SpontraAccount) async {
+    private func sync(account: any PushAccount) async {
+        if let currentToken {
+            await register(deviceToken: currentToken, account: account)?.value
+        } else {
+            device.register()
+        }
+    }
+
+    func refresh(account: any PushAccount) async {
         guard let identity = owner(account), !isRequesting else { return }
         let request = revision
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        let authorization = await device.authorization()
         guard request == revision, identity == owner(account) else { return }
-        denied = settings.authorizationStatus == .denied
+        denied = authorization == .denied
         guard let subscription else { return }
-        guard !denied, settings.authorizationStatus != .notDetermined, identity == subscription.owner else {
+        guard !denied, authorization != .notDetermined, identity == subscription.owner else {
             account.disableMacroPush()
             return
         }
         if let lastRegistration, Date().timeIntervalSince(lastRegistration) < 3600 { return }
-        UIApplication.shared.registerForRemoteNotifications()
+        device.register()
     }
 
-    func register(deviceToken: Data, account: SpontraAccount) {
-        guard let subscription, subscription.owner == owner(account), !deviceToken.isEmpty else { return }
+    @discardableResult
+    func register(deviceToken: Data, account: any PushAccount) -> Task<Void, Never>? {
+        guard let subscription, subscription.owner == owner(account), !deviceToken.isEmpty, !denied else { return nil }
+        currentToken = deviceToken
         let token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        let topics = PushTopic.allCases.filter(subscription.selected.contains)
         let request = revision
         let prior = update
         update = Task {
             await prior?.value
-            guard request == revision, subscription.owner == owner(account) else { return }
+            guard request == revision, subscription.owner == owner(account), deviceToken == currentToken else { return }
             do {
-                let receipt = try await account.registerMacroPush(token: token, installationId: installationId)
-                guard request == revision, subscription.owner == owner(account) else { return }
+                let receipt = try await account.registerMacroPush(token: token, installationId: installationId, topics: topics)
+                guard request == revision, subscription.owner == owner(account), deviceToken == currentToken else { return }
                 guard receipt.ok, !receipt.accountTag.isEmpty else { throw ProfileLoginError.invalidResponse }
-                self.subscription = Subscription(owner: subscription.owner, accountTag: receipt.accountTag, configured: receipt.configured)
+                let accepted = Set(receipt.topics ?? [.macroSignal])
+                guard accepted == subscription.selected else {
+                    if receipt.topics == nil {
+                        if topics.contains(.macroSignal) {
+                            self.subscription = Subscription(owner: subscription.owner, accountTag: receipt.accountTag,
+                                                             configured: receipt.configured, topics: accepted, confirmed: accepted)
+                        } else {
+                            account.disableMacroPush()
+                        }
+                        retryTopic = .portfolioNews
+                        error = "服务端尚未确认持仓新闻推送，未开启此项。"
+                        return
+                    }
+                    throw ProfileLoginError.invalidResponse
+                }
+                self.subscription = Subscription(owner: subscription.owner, accountTag: receipt.accountTag,
+                                                 configured: receipt.configured, topics: accepted, confirmed: accepted)
                 lastRegistration = Date()
                 error = nil
             } catch {
-                if request == revision { registrationFailed() }
+                if request == revision, deviceToken == currentToken { registrationFailed() }
             }
         }
+        return update
     }
 
     func registrationFailed() {
         guard enabled else { return }
         lastRegistration = nil
-        error = "推送注册失败，请检查网络后重试。首页简报仍可使用。"
+        error = "通知设置尚未同步，请检查网络后重试。首页简报仍可使用。"
     }
 
-    func disable(client: SpontraProfileClient, session: ProfileSession?) {
+    func disable(revoke: @escaping @MainActor (String) async -> Void) {
         revision += 1
         error = nil
+        retryTopic = nil
+        currentToken = nil
         lastRegistration = nil
-        guard enabled else { return }
-        subscription = nil
-        UIApplication.shared.unregisterForRemoteNotifications()
-        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-        guard let session else { return }
+        guard let subscription else { return }
+        self.subscription = nil
+        device.unregister()
+        if let tag = subscription.accountTag { device.clear(tag, Set(PushTopic.allCases)) }
         // Serialize a late registration and revocation even if the login changes mid-request.
         let prior = update
         let installation = installationId
         update = Task {
             await prior?.value
-            _ = try? await client.updateMacroPush(session: session, installationId: installation, deviceToken: nil)
+            await revoke(installation)
         }
     }
 }

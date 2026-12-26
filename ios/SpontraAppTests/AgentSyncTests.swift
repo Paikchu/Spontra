@@ -21,6 +21,58 @@ struct AgentSyncTests {
               ticker: nil, target: .portfolio, threadItemId: "m\(seq)", readAt: nil, dismissedAt: nil, createdAt: "")
     }
 
+    private func newsBriefing(id: String = "news_1", readAt: String? = nil) -> UserBriefingItemDTO {
+        .init(briefingId: "brf_1", category: "market", severity: "watch", title: "已核实", summary: "公告",
+              ticker: "DEMO", target: .threadItem(threadItemId: id), threadItemId: id,
+              readAt: readAt, dismissedAt: nil, createdAt: "")
+    }
+
+    @Test func notificationAndBriefingOpenTheSameNewsAnalysis() throws {
+        let push = try #require(MacroPushRoute(["kind": "portfolio_news", "accountTag": "tag",
+                                                "threadItemId": "news_1", "briefingId": "brf_1"]))
+        let route = BriefingAnalysisRoute(topic: push.topic, threadItemId: push.threadItemId,
+                                          briefingId: push.briefingId, generation: 7, owner: "one")
+        let briefing = newsBriefing()
+        #expect(briefing.analysisTopic == push.topic)
+        #expect(briefing.categoryLabel == "持仓新闻")
+        #expect(route.title == "持仓新闻分析")
+        #expect(route.canMarkRead(nil))
+        #expect(route.canMarkRead(briefing))
+        #expect(!route.canMarkRead(newsBriefing(id: "news_2")))
+        let read = newsBriefing(readAt: "time")
+        #expect(read.analysisTopic == .portfolioNews)
+        #expect(!route.canMarkRead(read))
+        #expect(newsBriefing(id: "report_1").analysisTopic == nil)
+        #expect(notice(1).analysisTopic == nil)
+        #expect(route.isCurrent(activeID: route.id, sessionGeneration: 7, accountOwner: "one"))
+        #expect(!route.isCurrent(activeID: route.id, sessionGeneration: 7, accountOwner: "two"))
+        #expect(!route.isCurrent(activeID: route.id, sessionGeneration: 8, accountOwner: "one"))
+        #expect(!route.isCurrent(activeID: UUID(), sessionGeneration: 7, accountOwner: "one"))
+        #expect(!route.isCurrent(activeID: nil, sessionGeneration: 7, accountOwner: nil))
+    }
+
+    @Test func newsDetailRequiresAnExactCompletedMessageIncludingSources() {
+        let route = BriefingAnalysisRoute(topic: .portfolioNews, threadItemId: "news_1", briefingId: "brf_1",
+                                          generation: 7, owner: "one")
+        func item(_ id: String = "news_1", status: String = "completed", sources: String = "原文") -> UserThreadItemDTO {
+            .init(seq: 2, itemId: id, clientMessageId: nil, role: "assistant", status: status,
+                  bubbles: [.init(bubbleId: id + "_fact", text: "已核实", emphasis: nil),
+                            .init(bubbleId: id + "_impact", text: "可能影响", emphasis: nil),
+                            .init(bubbleId: id + "_sources", text: sources, emphasis: nil)],
+                  cards: [], attachments: [], createdAt: "")
+        }
+        #expect(route.matches(item()))
+        #expect(!route.matches(row(1, id: "news_1")))
+        #expect(!route.matches(item("news_2")))
+        #expect(!route.matches(item(status: "failed")))
+        #expect(!route.matches(item(sources: " ")))
+        let macro = BriefingAnalysisRoute(topic: .macroSignal, threadItemId: "news_1", briefingId: "brf_1",
+                                          generation: 7, owner: "one")
+        #expect(macro.title == "宏观分析")
+        #expect(!macro.matches(item()))
+        #expect(!macro.canMarkRead(newsBriefing()))
+    }
+
     @Test func earlierPushBetweenSyncAndSendReceiptIsNotSkipped() async throws {
         let local = [row(100), row(102), row(103)]
         let window = try await AgentSyncWindow.read(after: 100, refresh: false) { after, _ in

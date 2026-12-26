@@ -112,6 +112,7 @@ function publicFixtures(db) {
   db.exec(source("migrations/0071_macro_telemetry.sql"));
   db.exec(source("migrations/0081_user_agent_subscribers.sql"));
   db.exec(source("migrations/0094_macro_push_devices.sql"));
+  db.exec(source("migrations/0097_portfolio_news_push.sql"));
   db.exec(source("migrations/0095_macro_owner_check.sql"));
   db.exec(`CREATE TABLE sec_filings(ticker, cik, accession_number, form, filing_date, report_date, document_url, accepted_at, items, created_at);
     CREATE TABLE sec_cache(cache_key PRIMARY KEY, payload, fetched_at);

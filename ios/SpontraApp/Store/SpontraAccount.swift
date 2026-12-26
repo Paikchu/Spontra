@@ -4,7 +4,7 @@ import Observation
 
 @Observable
 @MainActor
-final class SpontraAccount {
+final class SpontraAccount: PushAccount {
     private(set) var profile: SpontraProfile?
     private(set) var isMutating = false
     private var isReloading = false
@@ -18,6 +18,7 @@ final class SpontraAccount {
     private var inFlightReload: Task<Void, Never>?
 
     var isSignedIn: Bool { session != nil }
+    var pushEmail: String? { isSignedIn ? profile?.email : nil }
     #if DEBUG
     static let isAgentPreview = ProcessInfo.processInfo.arguments.contains("-agentPreview")
     #endif
@@ -65,6 +66,7 @@ final class SpontraAccount {
     func signIn() async {
         await performMutation { _ in
             let authenticated = try await client.signIn()
+            if isSignedIn { disableMacroPush() }
             try persistSession(authenticated)
             profile = nil
             sessionGeneration += 1
@@ -198,9 +200,16 @@ final class SpontraAccount {
     }
 
     func fetchAgentState(afterSeq: Int = 0, beforeSeq: Int? = nil, limit: Int = 60) async throws -> UserAgentStateResponseDTO {
-        try await withAuthorizedSession { session in
+        let generation = sessionGeneration
+        let state = try await withAuthorizedSession { session in
             try await client.fetchAgentState(session: session, afterSeq: afterSeq, beforeSeq: beforeSeq, limit: limit)
         }
+        try checkSession(generation)
+        if !state.hasPortfolioAccess, macroPush.isEnabled(.portfolioNews) {
+            await macroPush.set(.portfolioNews, enabled: false, account: self)
+            try checkSession(generation)
+        }
+        return state
     }
 
     func fetchThreadItem(id: String) async throws -> UserThreadItemDTO? {
@@ -209,17 +218,21 @@ final class SpontraAccount {
             try await client.fetchAgentState(session: session, limit: 100, threadItemId: id)
         }
         guard generation == sessionGeneration, isSignedIn else { throw CancellationError() }
+        if id.hasPrefix("news_"), !state.hasPortfolioAccess { return nil }
         return state.items.first { $0.itemId == id }
     }
 
-    func registerMacroPush(token: String, installationId: String) async throws -> MacroPushReceipt {
+    func registerMacroPush(token: String, installationId: String, topics: [PushTopic]) async throws -> MacroPushReceipt {
         try await withAuthorizedSession { session in
-            try await client.updateMacroPush(session: session, installationId: installationId, deviceToken: token)
+            try await client.updateMacroPush(session: session, installationId: installationId, deviceToken: token, topics: topics)
         }
     }
 
     func disableMacroPush() {
-        macroPush.disable(client: client, session: session)
+        macroPush.disable { [client, session] installation in
+            guard let session else { return }
+            _ = try? await client.updateMacroPush(session: session, installationId: installation, deviceToken: nil, topics: [])
+        }
     }
 
     func streamAgentMessage(
