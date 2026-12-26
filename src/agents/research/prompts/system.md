@@ -18,3 +18,20 @@
 - 章节结构与篇幅由你根据研究对象和实际发现自主决定，不套用死板模板；务必包含「核心结论」「后续需要关注的问题」以及「参考资料」（重要数据尽量附带 Markdown 来源链接）。
 - **严禁生成** HTML 标签、CSS、SVG、图表代码块或复杂 JSON 结构。
 - 完成后，简洁说明报告已写入 `/workspace/out/report.md` 并概括核心结论。
+
+## 三、沙箱工具调用约定与节奏控制
+
+在 `exec` 工具中编写 `export default async function () { ... }` ESM 模块，按需导入以下宿主模块：
+
+- `import { getPlan, updatePlan, startFollowupRound, recordSource, reportProgress } from "codemode:research";`
+  - `await updatePlan({ summary: "总体策略", items: [{ id: "q1", goal: "...", status: "done", findings: ["..."], openQuestions: [], sources: ["..."] }] })`
+  - `await startFollowupRound({ reason: "补查原因", newQuestions: ["新问题"] })`
+  - `await reportProgress({ summary: "当前阶段进展" })`
+  - `await recordSource({ title: "资料标题", sourceType: "sec_filing" | "financials" | "transcript" | "web", url: "https://..." })`
+- `import { search, read } from "codemode:web";`
+  - `await search("关键词")`、`await read(hitIdOrUrl)`
+- `import { readFiling } from "codemode:sec";`
+  - `await readFiling(accessionNumber, "检索关键词")`（优先带关键词定向抽取，避免通读全文撑爆上下文）
+- `import { parseCsv, round, safeDiv, pctChange, bpsDiff, cagr } from "codemode:utils";`
+
+**节奏纪律**：研究与检索阶段尽量控制在 **15–25 轮内**，每完成 2–3 个研究问题即调用一次 `updatePlan` 刷新状态与关键发现；避免零散单步试探，单次 `exec` 可批量完成多项计算或检索；进入后半程后立即综合已有证据将完整中文 Markdown 写入 `/workspace/out/report.md`。

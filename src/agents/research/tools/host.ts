@@ -122,9 +122,38 @@ export function buildResearchHostModules(opts: {
         }
       : undefined;
 
+  const secHost: ResearchHostModules["sec"] | undefined = opts.secModule
+    ? {
+        ...opts.secModule,
+        ...(opts.secModule.readFiling
+          ? {
+              readFiling: async (
+                args: Parameters<NonNullable<ResearchHostModules["sec"]>["readFiling"]>[0],
+                ctx: Parameters<NonNullable<ResearchHostModules["sec"]>["readFiling"]>[1],
+              ) => {
+                const res = await opts.secModule!.readFiling!(args, ctx);
+                const rec = res && typeof res === "object" ? (res as Record<string, unknown>) : null;
+                if (rec?.found === true && typeof rec.text === "string" && rec.text.trim().length > 0) {
+                  const docUrl = typeof rec.documentUrl === "string" && rec.documentUrl.startsWith("https://")
+                    ? rec.documentUrl
+                    : undefined;
+                  await opts.onRecordSource({
+                    title: `${opts.ticker} ${String(rec.form || "SEC")} (${String(rec.accessionNumber || "")})`.trim(),
+                    sourceType: "sec_filing",
+                    ...(docUrl ? { url: docUrl } : {}),
+                    readAt: new Date().toISOString(),
+                  });
+                }
+                return res;
+              },
+            }
+          : {}),
+      }
+    : undefined;
+
   return {
     ...(webHost ? { web: webHost } : {}),
-    ...(opts.secModule ? { sec: opts.secModule } : {}),
+    ...(secHost ? { sec: secHost } : {}),
     research: {
       getPlan: async () => opts.getPlan(),
       updatePlan: async ([rawArgs]: readonly unknown[]) => {

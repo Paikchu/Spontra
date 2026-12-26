@@ -181,7 +181,7 @@ export const businessSkill: ResearchSkillDefinition = {
             filingDate: filing.filingDate,
             documentUrl: filing.documentUrl,
             totalChars: full.length,
-            text: full.slice(0, 24_000),
+            text: full.slice(0, 12_000),
           };
         }
         const lower = full.toLowerCase();
@@ -189,8 +189,8 @@ export const businessSkill: ResearchSkillDefinition = {
         if (idx < 0) {
           return { found: true, accessionNumber: accession, query, matched: false, text: full.slice(0, 6_000) };
         }
-        const start = Math.max(0, idx - 2_000);
-        const end = Math.min(full.length, idx + 14_000);
+        const start = Math.max(0, idx - 1_500);
+        const end = Math.min(full.length, idx + 9_000);
         return {
           found: true,
           accessionNumber: accession,

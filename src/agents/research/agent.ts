@@ -30,6 +30,8 @@ import { finishReadingRequest, nextReading, restoreReading, type ReadingPass } f
 import {
   initializeRequestMeter,
   installProviderRequestGate,
+  readMeterStatus,
+  researchBudgetNotice,
   reserveRequest,
 } from "../../ai/pi/request-budget.ts";
 import { within } from "../../ai/pi/within.ts";
@@ -102,6 +104,7 @@ export class ResearchAgent extends Agent<Env> {
   private piRegistry: ReturnType<typeof piModels> | null = null;
   private tablesReady = false;
   private finishing = false;
+  private lastModelError: string | null = null;
   private cachedPrepared: PreparedSkillContext | null = null;
   private cachedHostModules: ResearchHostModules | null = null;
   private cachedReading: ReadingPass | undefined;
@@ -308,8 +311,17 @@ export class ResearchAgent extends Agent<Env> {
 
             let steer = progress.steerMessage;
             const remainingTimeMs = Math.max(0, skill.maxWallMs - elapsed);
-            if (!steer && (remainingTimeMs < 120_000 || row.tokens_used > skill.maxTokens * 0.85)) {
-              steer = "研究预算接近上限，请停止继续发散搜索，立即综合已有证据并将完整中文 Markdown 报告写入 /workspace/out/report.md。";
+            if (!steer) {
+              steer = researchBudgetNotice(this.db(), row.run_id, skill.maxTokens);
+            }
+            if (!steer && remainingTimeMs < 120_000) {
+              steer = "【强制收束】剩余研究时间不足 2 分钟，请立即停止检索并基于现有证据将完整中文 Markdown 报告写入 /workspace/out/report.md。";
+            }
+            if (!steer && turn >= 26) {
+              const hasReport = await this.workspace.fs.readFile(REPORT_PATH, "utf8").then((t: string) => t.trim().length > 0).catch(() => false);
+              if (!hasReport) {
+                steer = "已完成较多研究轮次，尚未检测到 /workspace/out/report.md。请在接下来 3–5 轮内更新研究计划状态、汇总已有证据并立即写入完整中文 Markdown 报告。";
+              }
             }
 
             if (this.cachedReading && this.cachedReading.completed < this.cachedReading.pages.length) {
@@ -353,6 +365,11 @@ export class ResearchAgent extends Agent<Env> {
                 executionMs: execMs,
               }).catch(() => undefined);
             }
+            if (message.stopReason === "error" || message.stopReason === "aborted") {
+              this.lastModelError = (message as { errorMessage?: string }).errorMessage || message.stopReason;
+            } else {
+              this.lastModelError = null;
+            }
             await recordAiUsage(
               this.analysisEnv,
               aiUsageFromMetrics(
@@ -361,6 +378,7 @@ export class ResearchAgent extends Agent<Env> {
                   model: skill.modelId,
                   mode: "pi-turn",
                   finishReason: message.stopReason,
+                  ...(this.lastModelError ? { error: this.lastModelError } : {}),
                   usage: {
                     prompt_tokens: inputTokens,
                     completion_tokens: outputTokens,
@@ -381,6 +399,10 @@ export class ResearchAgent extends Agent<Env> {
           onYield: async () => {
             const row = this.readState();
             if (!row || row.stopped === 1) return undefined;
+            if (this.lastModelError) return undefined;
+            const skill = parseJson<ResearchSkillConfig>(row.skill_json, {} as ResearchSkillConfig);
+            const meter = readMeterStatus(this.db(), row.run_id, skill.maxTokens);
+            if (meter.remainingCalls !== null && meter.remainingCalls <= 1) return undefined;
             if (this.cachedReading && this.cachedReading.completed < this.cachedReading.pages.length) {
               return { kind: "continue" as const, continue: "请继续阅读下一部分必读原文并记录简洁中文笔记。" };
             }
@@ -755,7 +777,8 @@ export class ResearchAgent extends Agent<Env> {
 
       const finishedAt = new Date().toISOString();
       if (!published.ok) {
-        const errorMsg = published.reason || (reason ? `执行结束（${reason}），但未产出有效报告。` : "未产出有效报告。");
+        const baseMsg = published.reason || (reason ? `执行结束（${reason}），但未产出有效报告。` : "未产出有效报告。");
+        const errorMsg = this.lastModelError ? `${baseMsg}（模型终止原因：${this.lastModelError}）` : baseMsg;
         this.db().exec("UPDATE research_state SET status = 'failed', progress_summary = ?, updated_at = ? WHERE k = 1", errorMsg, Date.now());
         if (env.DB) {
           await syncResearchRunProjection(env.DB, row.run_id, {

@@ -7,20 +7,53 @@ const OUTPUT_HEADROOM_TOKENS = 512;
 export type ProviderRequestGate = (estimate: number) => Promise<(message: Pick<AssistantMessage, "usage" | "stopReason">) => void>;
 export const DEFAULT_REQUEST_TOKEN_LIMIT = 16_000_000;
 
+export type MeterStatus = {
+  spent: number;
+  last: number;
+  remainingCalls: number | null;
+  ratio: number;
+};
+
+/** Reads cumulative meter consumption (including cached input & unsettled reservations), matching `reserveRequest`. */
+export function readMeterStatus(sql: SqlStorage, operation: string, limit: number): MeterStatus {
+  const usage = sql.exec<{ spent: number; last: number | null }>(
+    `SELECT COALESCE(SUM(COALESCE(input+output,reserved)),0) AS spent,
+       (SELECT reserved FROM pi_request_meter WHERE operation_id=? ORDER BY id DESC LIMIT 1) AS last
+       FROM pi_request_meter WHERE operation_id=?`,
+    operation,
+    operation,
+  ).toArray()[0];
+  const spent = Math.max(0, Number(usage?.spent ?? 0));
+  const last = Math.max(0, Number(usage?.last ?? 0));
+  const ratio = limit > 0 ? spent / limit : 0;
+  const remainingCalls = last > 0 ? Math.floor((limit - spent) / last) : null;
+  return { spent, last, remainingCalls, ratio };
+}
+
+/** Emits Chinese wrap-up guidance well before `reserveRequest` rejects calls at the cumulative meter ceiling. */
+export function researchBudgetNotice(sql: SqlStorage, operation: string, limit: number): string | undefined {
+  const status = readMeterStatus(sql, operation, limit);
+  if (status.spent <= 0) return undefined;
+  const callsLabel = status.remainingCalls !== null ? `约 ${Math.max(0, status.remainingCalls)} 次` : "极少";
+  if ((status.remainingCalls !== null && status.remainingCalls <= 4) || status.ratio >= 0.8) {
+    return `【强制收束】Token 预算仅剩${callsLabel}模型调用，请立即停止一切新检索、读文件和计算，基于现有证据立刻将完整中文 Markdown 报告写入 /workspace/out/report.md。`;
+  }
+  if ((status.remainingCalls !== null && status.remainingCalls <= 10) || status.ratio >= 0.65) {
+    return `Token 预算剩余${callsLabel}调用，请尽快完成剩余关键核实，更新研究计划状态并着手撰写 /workspace/out/report.md。`;
+  }
+  return undefined;
+}
+
 /** Same accounting as reserveRequest, including cached input and unsettled
  * reservations. The latest request size is an estimate, never an authorization. */
 export function filingBudgetNotice(sql: SqlStorage, operation: string, limit: number): string | undefined {
-  const usage = sql.exec<{spent:number; last:number|null}>(
-    `SELECT COALESCE(SUM(COALESCE(input+output,reserved)),0) AS spent,
-       (SELECT reserved FROM pi_request_meter WHERE operation_id=? ORDER BY id DESC LIMIT 1) AS last
-       FROM pi_request_meter WHERE operation_id=?`, operation, operation,
-  ).toArray()[0];
-  if (!usage?.last || usage.last <= 0) return;
-  const remaining = Math.floor((limit - usage.spent) / usage.last);
+  const status = readMeterStatus(sql, operation, limit);
+  if (status.last <= 0 || status.remainingCalls === null) return;
+  const remaining = status.remainingCalls;
   // Long inputs can exhaust the budget well before the turn cap. Keep room
   // for verification, mobile preview and independent revision.
   if (remaining > 12) {
-    if (remaining > 45 || usage.spent < limit * 0.35) return;
+    if (remaining > 45 || status.spent < limit * 0.35) return;
     const step = remaining <= 24 ? "Complete and verify the draft now. Resolve any concrete review objections." :
       "Move from broad research to writing out/metrics.json, blocks and meta now. Use short targeted checks only.";
     return "At the latest request size about " + remaining + " calls remain. " + step;

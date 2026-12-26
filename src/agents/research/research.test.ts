@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { validateRegistry } from "../../pipeline/registry.ts";
 import { routeEvents } from "../../pipeline/router.ts";
 import type { EventMessage } from "../../pipeline/messages.ts";
+import { readMeterStatus, researchBudgetNotice } from "../../ai/pi/request-budget.ts";
 import { validatePlanPatch } from "./planner.ts";
 import {
   extractMarkdownMeta,
@@ -502,5 +503,40 @@ describe("pipeline registry & version fan-out safety", () => {
     );
     assert.equal(res.runs, 0);
     assert.ok(queries.every((q) => !q.includes("pipeline_due") && !q.includes("publication_revisions")));
+  });
+});
+
+describe("research budget meter notices", () => {
+  function makeMeterSql(spent: number, last: number) {
+    return {
+      exec() {
+        return {
+          toArray() {
+            return [{ spent, last }];
+          },
+        };
+      },
+    } as unknown as SqlStorage;
+  }
+
+  it("returns undefined below threshold and emits Chinese wrap-up / forced-stop notices at 65% and 80% / <=4 calls", () => {
+    const okStatus = readMeterStatus(makeMeterSql(2_000_000, 100_000), "op_1", 8_000_000);
+    assert.equal(okStatus.ratio, 0.25);
+    assert.equal(okStatus.remainingCalls, 60);
+    assert.equal(researchBudgetNotice(makeMeterSql(2_000_000, 100_000), "op_1", 8_000_000), undefined);
+
+    const soft = researchBudgetNotice(makeMeterSql(5_400_000, 100_000), "op_1", 8_000_000);
+    assert.ok(soft);
+    assert.match(soft, /report\.md/);
+    assert.doesNotMatch(soft, /强制收束/);
+
+    const hardByRatio = researchBudgetNotice(makeMeterSql(6_600_000, 100_000), "op_1", 8_000_000);
+    assert.ok(hardByRatio);
+    assert.match(hardByRatio, /强制收束/);
+
+    const hardByCalls = researchBudgetNotice(makeMeterSql(4_000_000, 1_100_000), "op_1", 8_000_000);
+    assert.ok(hardByCalls);
+    assert.match(hardByCalls, /强制收束/);
+    assert.match(hardByCalls, /3 次/);
   });
 });
