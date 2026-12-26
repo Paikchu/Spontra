@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { businessTools, evidenceDocuments, type SourceDocument, type EvidenceEntry } from "../skills/business/evidence.ts";
+import { businessGuide, strictBusinessLinesSchema } from "../skills/business/classifier.ts";
 import { emptyWorkspaceWebState, executeWebRead, executeWebSearch, type WorkspaceFile, type WorkspaceWebState } from "../../../ai/computer/index.ts";
 import { writeWorkspaceFile } from "../../../ai/computer/fs-helpers.ts";
 import type { ReadingPass } from "../../../ai/pi/reading.ts";
@@ -11,6 +13,8 @@ import type {
   ResearchSourceRead,
 } from "../contract.ts";
 import type { ResearchHostModules } from "./registry.ts";
+import { skillTools } from "../skills/registry.ts";
+import { permittedMethods, researchWebLimits, type SkillTools } from "./policy.ts";
 
 /** Per-run input snapshot retained across Durable Object restarts. */
 export type ResearchJournal = {
@@ -22,6 +26,8 @@ export type PreparedSkillContext = {
   researchCutoff?: string;
   workspaceFiles: WorkspaceFile[];
   contextSummary: string;
+  productLeads?: string[];
+  documents?: SourceDocument[];
   dataAsOf: string;
   readingPass?: ReadingPass;
   secHostModule?: ResearchHostModules["sec"];
@@ -30,8 +36,10 @@ export type PreparedSkillContext = {
 
 export type ResearchSkillDefinition = {
   id: ResearchSkillId;
+  tools: SkillTools;
   displayName: string;
   subjectKey(params: { ticker: string; accessionNumber?: string | null }): string;
+  reportIssue?(markdown: string, skill: ResearchSkillConfig, web: WorkspaceWebState, canResearch?: boolean): string | null;
   prepareWorkspace(
     env: AnalysisEnv,
     input: {
@@ -40,21 +48,12 @@ export type ResearchSkillDefinition = {
       objective: string;
       referenceInputs: ResearchReferenceInput[];
       runId: string;
+      researchDate?: string;
       journal?: ResearchJournal;
       restoring?: boolean;
     },
   ): Promise<PreparedSkillContext>;
 };
-
-export function renderObjectiveTemplate(
-  template: string,
-  vars: Record<string, string | null | undefined>,
-): string {
-  return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_m, key: string) => {
-    const val = vars[key];
-    return typeof val === "string" && val.trim() ? val.trim() : "";
-  });
-}
 
 const planUpdateSchema = z.object({
   summary: z.string().min(1).max(500).optional(),
@@ -70,6 +69,10 @@ const planUpdateSchema = z.object({
     }),
   ).min(1).max(20),
 });
+
+const businessPlanUpdateSchema = planUpdateSchema.partial({ items: true })
+  .extend({ businessLines: strictBusinessLinesSchema.optional() })
+  .refine(patch => patch.items || patch.businessLines, "请提供研究问题或业务分类。");
 
 const followupSchema = z.object({
   reason: z.string().min(2).max(400),
@@ -88,6 +91,10 @@ type ResearchHostContext = {
   ticker: string;
   runId: string;
   webState: WorkspaceWebState;
+  referenceInputs?: ResearchReferenceInput[];
+  localDocs?: SourceDocument[];
+  onEvidence?: (entries: EvidenceEntry[]) => Promise<void>;
+  onFilingRead?: (document: SourceDocument) => Promise<void>;
   secModule?: ResearchHostModules["sec"];
   researchCutoff?: string;
   getPlan: () => ResearchPlan;
@@ -100,19 +107,18 @@ type ResearchHostContext = {
   workspaceWrite?: (path: string, content: string) => Promise<void>;
 };
 
-function createWebTools(ctx: ResearchHostContext): ResearchHostModules["web"] {
+function createWebTools(ctx: ResearchHostContext, names: SkillTools["web"]): ResearchHostModules["web"] {
   const { env, skill, runId, ticker, webState } = ctx;
-  if (!skill.webSearchEnabled || skill.maxSearches <= 0) return undefined;
+  if (!names.length) return undefined;
 
   const policy = {
     operationId: runId,
     asOf: ctx.researchCutoff,
     ticker,
-    maxSearches: skill.maxSearches,
-    maxWebReads: Math.max(skill.maxSearches, 12),
+    ...researchWebLimits(skill),
   };
 
-  return {
+  return permittedMethods(names, {
     async search([query]) {
       if (typeof query !== "string") throw new Error("codemode:web.search(query) 需要字符串参数");
       const results = await executeWebSearch(env, policy, webState, query);
@@ -131,26 +137,40 @@ function createWebTools(ctx: ResearchHostContext): ResearchHostModules["web"] {
       await ctx.onWebSearchUsed(webState.used.searches);
       return page;
     },
-  };
+  });
 }
 
-function createSecTools({ secModule, ticker, onRecordSource }: ResearchHostContext): ResearchHostModules["sec"] {
-  const readFiling = secModule?.readFiling;
-  if (!readFiling) return secModule;
+function createSecTools(
+  { secModule, ticker, onRecordSource, onFilingRead }: ResearchHostContext,
+  names: SkillTools["sec"],
+): ResearchHostModules["sec"] {
+  if (!secModule || !names.length) return undefined;
+  const methods = permittedMethods(names, secModule);
+  const readFiling = methods.readFiling;
+  if (!readFiling) return methods;
 
   return {
-    ...secModule,
+    ...methods,
     async readFiling(args, context) {
       const result = await readFiling(args, context);
       if (!result || typeof result !== "object") return result;
       const filing = result as Record<string, unknown>;
       if (filing.found !== true || typeof filing.text !== "string" || !filing.text.trim()) return result;
 
-      const url = typeof filing.documentUrl === "string" ? filing.documentUrl : "";
+      const url = typeof filing.documentUrl === "string" && filing.documentUrl.startsWith("https://")
+        ? filing.documentUrl : undefined;
+      const filename = typeof filing.filename === "string" ? ` · ${filing.filename}` : "";
+      const title = `${filing.form || "SEC"} ${filing.accessionNumber || ""}${filename}`.trim();
+      if (typeof filing.sourceId === "string") {
+        await onFilingRead?.({
+          id: filing.sourceId, title, text: filing.text, url,
+          date: typeof filing.filingDate === "string" ? filing.filingDate : null,
+        });
+      }
       await onRecordSource({
-        title: `${ticker} ${filing.form || "SEC"} (${filing.accessionNumber || ""})`.trim(),
+        title: `${ticker} ${title}`.slice(0, 200),
         sourceType: "sec_filing",
-        ...(url.startsWith("https://") ? { url } : {}),
+        ...(url ? { url } : {}),
         readAt: new Date().toISOString(),
       });
       return result;
@@ -167,33 +187,50 @@ export function describeResearchAccess(modules: ResearchHostModules): string {
 }
 
 export function buildResearchHostModules(opts: ResearchHostContext): ResearchHostModules {
-  const webHost = createWebTools(opts);
-  const secHost = createSecTools(opts);
+  const tools = skillTools(opts.skill);
+  const webHost = createWebTools(opts, tools.web);
+  const secHost = createSecTools(opts, tools.sec);
   return {
     ...(webHost ? { web: webHost } : {}),
+    ...(tools.business.length ? {
+      business: permittedMethods(tools.business, businessTools({
+        ticker: opts.ticker,
+        save: opts.onEvidence ?? (async () => { throw new Error("未配置证据存储"); }),
+        documents: () => evidenceDocuments(opts.webState, opts.referenceInputs ?? [], opts.localDocs),
+      })),
+    } : {}),
     ...(secHost ? { sec: secHost } : {}),
-    research: {
+    research: permittedMethods(tools.research, {
       getPlan: async () => opts.getPlan(),
       updatePlan: async ([rawArgs]: readonly unknown[]) => {
-        const parsed = planUpdateSchema.parse(rawArgs);
+        const business = opts.skill.skillId === "business";
+        const change = business ? businessPlanUpdateSchema.safeParse(rawArgs) : undefined;
+        if (change && !change.success) {
+          return { ok: false, message: "计划或业务分类无效，原计划未改变。", issue: change.error.issues[0]?.message };
+        }
+        const parsed = change?.data ?? planUpdateSchema.parse(rawArgs);
+        const revised = change?.data.businessLines;
         const current = opts.getPlan();
         const nextPlan: ResearchPlan = {
+          ...current,
+          ...(revised ? { businessLines: revised } : {}),
           summary: parsed.summary ?? current.summary,
-          items: parsed.items.map((item) => ({
-            id: item.id,
-            goal: item.goal,
-            status: item.status,
-            findings: item.findings ?? [],
-            openQuestions: item.openQuestions ?? [],
-            sources: item.sources ?? [],
-            addedInRound: item.addedInRound ?? 0,
-          })),
+          items: parsed.items?.map((item) => {
+            const previous = business ? current.items.find(p => p.id === item.id) : undefined;
+            return {
+              ...item,
+              findings: item.findings ?? previous?.findings ?? [],
+              openQuestions: item.openQuestions ?? previous?.openQuestions ?? [],
+              sources: item.sources ?? previous?.sources ?? [],
+              addedInRound: item.addedInRound ?? previous?.addedInRound ?? 0,
+            };
+          }) ?? current.items,
         };
         if (opts.workspaceWrite) {
           await opts.workspaceWrite("/workspace/plan.json", JSON.stringify(nextPlan, null, 2));
         }
         await opts.onUpdatePlan(nextPlan, `已更新研究计划（共 ${nextPlan.items.length} 项）`);
-        return { ok: true, plan: nextPlan };
+        return { ok: true, plan: nextPlan, ...(revised ? { method: businessGuide(revised) } : {}) };
       },
       startFollowupRound: async ([rawArgs]: readonly unknown[]) => {
         const parsed = followupSchema.parse(rawArgs);
@@ -230,7 +267,7 @@ export function buildResearchHostModules(opts: ResearchHostContext): ResearchHos
         await opts.onReportProgress(parsed.summary);
         return { ok: true };
       },
-    },
+    }),
   };
 }
 

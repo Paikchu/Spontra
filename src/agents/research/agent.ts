@@ -33,9 +33,11 @@ import {
   researchBudgetNotice,
   reserveRequest,
 } from "../../ai/pi/request-budget.ts";
+import { sha256 } from "../../lib/sha256.ts";
 import { within } from "../../ai/pi/within.ts";
 import { listStoredProviders, resolveModelTarget } from "../../ai/providers/index.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "../../ai/runs/usage.ts";
+import { researchSearchConfigured } from "../../ai/web-search/research-search.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { flushOutbox } from "../../pipeline/outbox.ts";
 import type {
@@ -46,12 +48,19 @@ import type {
   ResearchSourceRead,
 } from "./contract.ts";
 import { generateInitialPlan, validatePlanPatch } from "./planner.ts";
+import { extractValuationDrivers, valuationGuide } from "./skills/business/valuation.ts";
+import { citationIssue } from "./skills/business/citations.ts";
+import { challengeFeedback, reviewHash, pendingReviewIssue, reviewBusiness, nextReviewRound, MAX_REVIEW_ROUNDS, type StoredReview } from "./skills/business/review.ts";
+import { evidenceDocuments, businessPacingGuide, mergeEvidence, type EvidenceEntry, type SourceDocument } from "./skills/business/evidence.ts";
+import { businessGuide } from "./skills/business/classifier.ts";
+import { usesBuiltInBusinessReport } from "./skills/business/report.ts";
 import { SYSTEM_PROMPT_MD } from "./prompts-source.ts";
-import { getResearchSkill } from "./skills/registry.ts";
+import { getResearchSkill, skillTools } from "./skills/registry.ts";
+import { researchToolGuide } from "./tools/guide.ts";
 import { publishMarkdownReport } from "./store/publications.ts";
 import { appendResearchStep, syncResearchRunProjection } from "./store/runs.ts";
 import { getResearchSkillVersion } from "./store/skills.ts";
-import { buildResearchHostModules, describeResearchAccess, emptyWorkspaceWebState, writeWorkspaceFile, type PreparedSkillContext, type ResearchJournal } from "./tools/host.ts";
+import { buildResearchHostModules, emptyWorkspaceWebState, writeWorkspaceFile, type PreparedSkillContext, type ResearchJournal } from "./tools/host.ts";
 import { createResearchPiTools, createResearchWorkspace, type ResearchHostModules } from "./tools/index.ts";
 
 type StateRow = {
@@ -97,6 +106,7 @@ export class ResearchAgent extends Agent<Env> {
   private piRegistry: ReturnType<typeof piModels> | null = null;
   private tablesReady = false;
   private finishing = false;
+  private committing = false;
   private lastModelError: string | null = null;
   private cachedPrepared: PreparedSkillContext | null = null;
   private cachedHostModules: ResearchHostModules | null = null;
@@ -158,7 +168,11 @@ export class ResearchAgent extends Agent<Env> {
   }
 
   private safeName(): string {
-    try { return this.name; } catch { return this.ctx.id.toString(); }
+    try {
+      return this.name;
+    } catch {
+      return this.ctx.id.toString();
+    }
   }
 
   private peekState(): StateRow | undefined {
@@ -268,7 +282,10 @@ export class ResearchAgent extends Agent<Env> {
             const verdict = evaluateAfterTool(guardrails, call, result, DEFAULT_GUARDRAIL_CONFIG);
             this.db().exec("UPDATE research_state SET guardrail_json = ?, updated_at = ? WHERE k = 1", JSON.stringify(guardrails), Date.now());
             if (verdict.tripCircuit && row.session_id && row.operation_id) {
-              await this.harness.sessions.get(row.session_id).abort(row.operation_id).catch(() => undefined);
+              await this.harness.sessions
+                .get(row.session_id)
+                .abort(row.operation_id)
+                .catch(() => undefined);
             }
             if (!verdict.appendWarning) return undefined;
             return { ...result, output: [...(result.output ?? []), { type: "text", text: verdict.appendWarning }] };
@@ -282,7 +299,10 @@ export class ResearchAgent extends Agent<Env> {
             const elapsed = row.execution_started_at ? Date.now() - row.execution_started_at : 0;
             if (row.stopped === 1 || elapsed > skill.maxWallMs) {
               if (row.session_id && row.operation_id) {
-                await this.harness.sessions.get(row.session_id).abort(row.operation_id).catch(() => undefined);
+                await this.harness.sessions
+                  .get(row.session_id)
+                  .abort(row.operation_id)
+                  .catch(() => undefined);
               }
               return undefined;
             }
@@ -298,7 +318,10 @@ export class ResearchAgent extends Agent<Env> {
             this.db().exec("UPDATE research_state SET guardrail_json = ?, model_calls = model_calls + 1, updated_at = ? WHERE k = 1", JSON.stringify(guardrails), Date.now());
 
             if (progress.earlyExit && row.session_id && row.operation_id) {
-              await this.harness.sessions.get(row.session_id).abort(row.operation_id).catch(() => undefined);
+              await this.harness.sessions
+                .get(row.session_id)
+                .abort(row.operation_id)
+                .catch(() => undefined);
               return undefined;
             }
 
@@ -308,7 +331,15 @@ export class ResearchAgent extends Agent<Env> {
               steer = researchBudgetNotice(this.db(), row.run_id, skill.maxTokens);
             }
             if (!steer && remainingTimeMs < 120_000) {
-              steer = "【强制收束】剩余研究时间不足 2 分钟，请立即停止检索并基于现有证据将完整中文 Markdown 报告写入 /workspace/out/report.md。";
+              steer =
+                "【强制收束】剩余研究时间不足 2 分钟，请立即停止检索并基于现有证据将完整中文 Markdown 报告写入 /workspace/out/report.md。";
+            }
+            if (!steer && turn === 11 && usesBuiltInBusinessReport(skill)) {
+              const web = parseJson<WorkspaceWebState>(row.web_state_json, emptyWorkspaceWebState());
+              if (web.used.webReads >= 3 && !(await this.hasDraftReport())) {
+                steer =
+                  "已有多份正文。只补查会改变判断的证据缺口，接下来直接写 report.md。不要重复抄录材料、输出全量计划或用 exec 打印整篇正文。";
+              }
             }
             if (!steer && turn >= 26) {
               if (!(await this.hasDraftReport())) {
@@ -348,7 +379,11 @@ export class ResearchAgent extends Agent<Env> {
             const skill = parseJson<ResearchSkillConfig>(row.skill_json, {} as ResearchSkillConfig);
             const execMs = row.execution_started_at ? Math.max(0, Date.now() - row.execution_started_at) : 0;
 
-            this.db().exec("UPDATE research_state SET tokens_used = ?, updated_at = ? WHERE k = 1", totalTokens, Date.now());
+            this.db().exec(
+              "UPDATE research_state SET tokens_used = ?, updated_at = ? WHERE k = 1",
+              totalTokens,
+              Date.now(),
+            );
             if (this.analysisEnv.DB) {
               await syncResearchRunProjection(this.analysisEnv.DB, row.run_id, {
                 modelCalls: row.model_calls,
@@ -398,10 +433,63 @@ export class ResearchAgent extends Agent<Env> {
             if (this.cachedReading && this.cachedReading.completed < this.cachedReading.pages.length) {
               return { kind: "continue" as const, continue: "请继续阅读下一部分必读原文并记录简洁中文笔记。" };
             }
-            if (!(await this.hasDraftReport())) {
-              const guardrails = parseGuardrailState(row.guardrail_json);
-              if ((guardrails.totalRequests ?? 0) < 60) {
-                return { kind: "continue" as const, continue: "尚未检测到 /workspace/out/report.md，请立即将完整中文 Markdown 报告写入 /workspace/out/report.md。" };
+            const draft = await this.workspace.fs.readFile(REPORT_PATH, "utf8").catch(() => "");
+            if (!draft.trim()) {
+              const gs = parseGuardrailState(row.guardrail_json);
+              if ((gs.totalRequests ?? 0) < 60) {
+                return {
+                  kind: "continue" as const,
+                  continue:
+                    "尚未检测到 /workspace/out/report.md，请立即将完整中文 Markdown 报告写入 /workspace/out/report.md。",
+                };
+              }
+            } else if (row.execution_started_at && Date.now() - row.execution_started_at < skill.maxWallMs - 60_000) {
+              const canResearch =
+                !researchBudgetNotice(this.db(), row.run_id, skill.maxTokens) &&
+                Date.now() - row.execution_started_at < skill.maxWallMs - 120_000 &&
+                researchSearchConfigured(this.analysisEnv);
+              const issue = this.reportIssue(row, draft, canResearch);
+              if (issue && !(await this.ctx.storage.get("report-repair-requested"))) {
+                await this.ctx.storage.put("report-repair-requested", true);
+                return {
+                  kind: "continue" as const,
+                  continue: `请在现有预算内修订 /workspace/out/report.md 一次。${issue}。不要编造缺失证据。`,
+                };
+              }
+              if (skill.skillId === "business") {
+                const spec = JSON.parse(row.spec_json) as ResearchRunLaunchSpec;
+                const materials = await this.businessMaterials(row);
+                const sourceIssue = citationIssue(draft, materials.docs, materials.entries);
+                const drivers = usesBuiltInBusinessReport(skill)
+                  ? await extractValuationDrivers(draft, spec.ticker, row.data_as_of, materials.docs)
+                  : null;
+                if (sourceIssue || (drivers && !drivers.ok)) {
+                  const key = "business-citation-repairs";
+                  const attempts = (await this.ctx.storage.get<number>(key)) ?? 0;
+                  if (attempts >= 2) return undefined;
+                  await this.ctx.storage.put(key, attempts + 1);
+                  return {
+                    kind: "continue" as const,
+                    continue: [
+                      drivers
+                        ? "请一次 edit 修正全部引用与估值字段，只用实际读过的材料。"
+                        : "请一次 edit 修正全部引用，只用实际读过的材料。保留自定义报告结构。",
+                      sourceIssue,
+                      drivers && !drivers.ok ? drivers.issue + "\n" + valuationGuide : null,
+                    ]
+                      .filter(Boolean)
+                      .join("\n"),
+                  };
+                }
+                const feedback = await this.challengeDraft(row, skill, draft, materials);
+                const budget = readMeterStatus(this.db(), row.run_id, skill.maxTokens);
+                if (
+                  this.readState()?.stopped === 1 ||
+                  (budget.remainingCalls ?? 2) <= 1 ||
+                  Date.now() - row.execution_started_at >= skill.maxWallMs - 30_000
+                )
+                  return undefined;
+                if (feedback) return { kind: "continue" as const, continue: feedback };
               }
             }
             return undefined;
@@ -420,10 +508,119 @@ export class ResearchAgent extends Agent<Env> {
     return markdown.trim().length > 0;
   }
 
+  private async businessFilings() {
+    const documents = await this.ctx.storage.list<SourceDocument>({ prefix: "business-filing:" });
+    return [...documents.values()];
+  }
+
+  private async businessMaterials(row: StateRow) {
+    if (!this.cachedPrepared) await this.rehydrateExecution();
+    const spec = JSON.parse(row.spec_json) as ResearchRunLaunchSpec;
+    const [filings, entries] = await Promise.all([
+      this.businessFilings(),
+      this.ctx.storage.get<EvidenceEntry[]>("business-evidence"),
+    ]);
+    const web = parseJson<WorkspaceWebState>(row.web_state_json, emptyWorkspaceWebState());
+    const local = [...(this.cachedPrepared?.documents ?? []), ...filings];
+    return { docs: evidenceDocuments(web, spec.referenceInputs, local), entries: entries ?? [] };
+  }
+
+  private async challengeDraft(
+    row: StateRow,
+    skill: ResearchSkillConfig,
+    body: string,
+    materials: { docs: SourceDocument[]; entries: EvidenceEntry[] },
+  ): Promise<string | null> {
+    const spec = JSON.parse(row.spec_json) as ResearchRunLaunchSpec;
+    const hash = await reviewHash(body, materials.docs, materials.entries);
+    const key = "business-review";
+    const snapshot = await this.ctx.storage.transaction(async (tx) => {
+      const prior = await tx.get<StoredReview>(key);
+      const next = nextReviewRound(prior, hash);
+      if (next) await tx.put(key, { status: "started", draftHash: hash, round: next });
+      return { round: next, prior };
+    });
+    const { round, prior } = snapshot;
+    const current = this.readState();
+    if (!round || !current || current.stopped === 1 || current.status !== "running") return null;
+    const review = await reviewBusiness({
+      env: this.analysisEnv,
+      sql: this.db(),
+      runId: row.run_id,
+      ticker: spec.ticker,
+      skill,
+      body,
+      remainingMs: skill.maxWallMs - (Date.now() - row.execution_started_at!),
+      ...materials,
+      prior,
+      cancelled: () => this.readState()?.stopped === 1,
+    });
+    await this.ctx.storage.put(key, { ...review, draftHash: hash, round });
+    if (this.readState()?.stopped === 1) return null;
+    const summary =
+      review.status === "reviewed"
+        ? `第 ${round} 次独立审查完成，判定 ${review.decisions?.length} 项，${review.challenges.length} 处需核实`
+        : review.status === "budget"
+          ? "预算不足，未完成反方审查"
+          : "反方审查未返回完整判定";
+    console.log(
+      JSON.stringify({
+        event: "business-review",
+        ticker: spec.ticker,
+        status: review.status,
+        round,
+        checks: review.decisions?.length,
+        count: review.challenges.length,
+        requests: review.requests,
+      }),
+    );
+    const calls = current.model_calls + review.requests;
+    const tokens = current.tokens_used + review.tokens;
+    this.db().exec("UPDATE research_state SET model_calls = ?, tokens_used = ? WHERE k = 1", calls, tokens);
+    if (this.analysisEnv.DB) {
+      await syncResearchRunProjection(this.analysisEnv.DB, row.run_id, {
+        progressSummary: summary,
+        modelCalls: calls,
+        tokensUsed: tokens,
+      }).catch(() => undefined);
+      await appendResearchStep(this.analysisEnv.DB, {
+        runId: row.run_id,
+        phase: "write",
+        stepType: "tool_activity",
+        summary,
+        detail: {
+          round,
+          draftHash: hash,
+          status: review.status,
+          requests: review.requests,
+          tokens: review.tokens,
+          decisions: review.decisions?.map((d) => [d.id, d.line, d.verdict, d.sourceIds]),
+          challenges: review.challenges.slice(0, 8),
+        },
+      }).catch(() => undefined);
+    }
+    return round < MAX_REVIEW_ROUNDS ? challengeFeedback(review, body, round) : null;
+  }
+
+  private reportIssue(row: StateRow, markdown: string, canResearch = false): string | null {
+    const skill = JSON.parse(row.skill_json) as ResearchSkillConfig;
+    return (
+      getResearchSkill(skill.skillId).reportIssue?.(
+        markdown,
+        skill,
+        parseJson<WorkspaceWebState>(row.web_state_json, emptyWorkspaceWebState()),
+        canResearch,
+      ) ?? null
+    );
+  }
+
   private persistReading(): void {
     if (!this.cachedReading) return;
     const { digest, completed, pending } = this.cachedReading;
-    this.db().exec("UPDATE research_state SET reading_json = ? WHERE k = 1", JSON.stringify({ digest, completed, pending }));
+    this.db().exec(
+      "UPDATE research_state SET reading_json = ? WHERE k = 1",
+      JSON.stringify({ digest, completed, pending }),
+    );
   }
 
   private skillJournal(): ResearchJournal {
@@ -444,23 +641,44 @@ export class ResearchAgent extends Agent<Env> {
     if (!row) return;
     const spec = parseJson<ResearchRunLaunchSpec>(row.spec_json, {} as ResearchRunLaunchSpec);
     const skill = parseJson<ResearchSkillConfig>(row.skill_json, {} as ResearchSkillConfig);
+    if (skill.skillId !== spec.skillId) throw new Error("研究任务与技能配置不一致。");
+    const collectEvidence = skillTools(skill).business.includes("collectEvidence");
     if (!this.cachedPrepared) {
       const env = this.analysisEnv;
       const skillDef = getResearchSkill(spec.skillId);
       this.cachedPrepared = await skillDef.prepareWorkspace(env, {
         journal: spec.skillId === "expectations" ? this.skillJournal() : undefined, restoring: true,
+        researchDate: row.data_as_of,
         ticker: spec.ticker,
         accessionNumber: spec.accessionNumber,
         objective: spec.objective,
         referenceInputs: spec.referenceInputs,
         runId: spec.runId,
       });
+      // Preserve the reference set seen by the author even if another call arrives while this DO is sleeping.
+      if (collectEvidence && row.execution_started_at) {
+        // The workspace is writable. Only accept original bytes from the host-pinned input manifest.
+        const manifest =
+          await this.ctx.storage.get<{ id: string; title: string; url?: string; path: string; hash: string }[]>(
+            "business-inputs",
+          );
+        const inputs: SourceDocument[] = [];
+        for (const { path, hash, ...meta } of manifest ?? []) {
+          const raw = await this.workspace.fs.readFile(path, "utf8").catch(() => "");
+          const text = meta.id === "financials" ? raw : raw.slice(raw.indexOf("\n\n") + 2);
+          if (text && (await sha256(text)) === hash) inputs.push({ ...meta, text });
+        }
+        this.cachedPrepared.documents = inputs;
+      }
       this.cachedReading = this.cachedPrepared.readingPass;
       if (this.cachedReading && row.reading_json) {
         restoreReading(this.cachedReading, parseJson(row.reading_json, { digest: "", completed: 0 }));
       }
     }
     const webState = parseJson<WorkspaceWebState>(row.web_state_json, emptyWorkspaceWebState());
+    const localDocs = collectEvidence
+      ? [...(this.cachedPrepared.documents ?? []), ...(await this.businessFilings())]
+      : [];
     this.cachedHostModules = buildResearchHostModules({
       env: this.analysisEnv,
       skill,
@@ -469,6 +687,32 @@ export class ResearchAgent extends Agent<Env> {
       webState,
       secModule: this.cachedPrepared.secHostModule,
       researchCutoff: this.cachedPrepared.researchCutoff,
+      referenceInputs: spec.referenceInputs,
+      localDocs,
+      onFilingRead: collectEvidence
+        ? async (document) => {
+            if (localDocs.some((d) => d.id === document.id)) return;
+            localDocs.push(document);
+            // Store each bounded passage separately. Multiple offsets can belong to one filing URL.
+            await this.ctx.storage.put("business-filing:" + document.id, document);
+          }
+        : undefined,
+      onEvidence: async (entries) => {
+        const all = await this.ctx.storage.transaction(async (tx) => {
+          const merged = mergeEvidence((await tx.get<EvidenceEntry[]>("business-evidence")) ?? [], entries);
+          await tx.put("business-evidence", merged);
+          return merged;
+        });
+        await writeWorkspaceFile(this.workspace.fs, "/workspace/evidence.json", JSON.stringify(all));
+        if (this.analysisEnv.DB)
+          await appendResearchStep(this.analysisEnv.DB, {
+            runId: spec.runId,
+            phase: "research",
+            stepType: "tool_activity",
+            summary: `已定位 ${entries.length} 条证据，累计 ${all.length} 条`,
+            detail: entries.map((e) => ({ sourceId: e.sourceId, offset: e.offset, scope: e.scope })),
+          });
+      },
       getPlan: () => parseJson<ResearchPlan>(this.readState()?.plan_json, { summary: "", items: [] }),
       getFollowupRound: () => this.readState()?.followup_round ?? 0,
       workspaceWrite: (path, content) => writeWorkspaceFile(this.workspace.fs, path, content),
@@ -477,11 +721,24 @@ export class ResearchAgent extends Agent<Env> {
         const rev = (current?.plan_revision ?? 0) + 1;
         this.db().exec(
           "UPDATE research_state SET plan_json = ?, plan_revision = ?, progress_summary = ?, updated_at = ? WHERE k = 1",
-          JSON.stringify(plan), rev, summary, Date.now(),
+          JSON.stringify(plan),
+          rev,
+          summary,
+          Date.now(),
         );
         if (this.analysisEnv.DB) {
-          await syncResearchRunProjection(this.analysisEnv.DB, spec.runId, { plan, planRevision: rev, progressSummary: summary });
-          await appendResearchStep(this.analysisEnv.DB, { runId: spec.runId, phase: "research", stepType: "plan_updated", summary, detail: { count: plan.items.length } });
+          await syncResearchRunProjection(this.analysisEnv.DB, spec.runId, {
+            plan,
+            planRevision: rev,
+            progressSummary: summary,
+          });
+          await appendResearchStep(this.analysisEnv.DB, {
+            runId: spec.runId,
+            phase: "research",
+            stepType: "plan_updated",
+            summary,
+            detail: { count: plan.items.length },
+          });
         }
       },
       onStartFollowup: async (round, reason, newQuestions) => {
@@ -501,12 +758,27 @@ export class ResearchAgent extends Agent<Env> {
         const summary = `启动第 ${round} 轮补充研究：${reason}`;
         this.db().exec(
           "UPDATE research_state SET followup_round = ?, plan_json = ?, plan_revision = ?, progress_summary = ?, updated_at = ? WHERE k = 1",
-          round, JSON.stringify(nextPlan), rev, summary, Date.now(),
+          round,
+          JSON.stringify(nextPlan),
+          rev,
+          summary,
+          Date.now(),
         );
         await writeWorkspaceFile(this.workspace.fs, "/workspace/plan.json", JSON.stringify(nextPlan, null, 2));
         if (this.analysisEnv.DB) {
-          await syncResearchRunProjection(this.analysisEnv.DB, spec.runId, { followupRound: round, plan: nextPlan, planRevision: rev, progressSummary: summary });
-          await appendResearchStep(this.analysisEnv.DB, { runId: spec.runId, phase: "followup", stepType: "followup_started", summary, detail: { round, reason, newQuestions } });
+          await syncResearchRunProjection(this.analysisEnv.DB, spec.runId, {
+            followupRound: round,
+            plan: nextPlan,
+            planRevision: rev,
+            progressSummary: summary,
+          });
+          await appendResearchStep(this.analysisEnv.DB, {
+            runId: spec.runId,
+            phase: "followup",
+            stepType: "followup_started",
+            summary,
+            detail: { round, reason, newQuestions },
+          });
         }
       },
       onRecordSource: async (source: ResearchSourceRead) => {
@@ -523,18 +795,38 @@ export class ResearchAgent extends Agent<Env> {
         );
         if (this.analysisEnv.DB) {
           await syncResearchRunProjection(this.analysisEnv.DB, spec.runId, { sourcesRead: next });
-          await appendResearchStep(this.analysisEnv.DB, { runId: spec.runId, phase: "research", stepType: "source_read", summary: `已读取资料：${source.title}`, detail: source });
+          await appendResearchStep(this.analysisEnv.DB, {
+            runId: spec.runId,
+            phase: "research",
+            stepType: "source_read",
+            summary: `已读取资料：${source.title}`,
+            detail: source,
+          });
         }
       },
       onReportProgress: async (summary) => {
-        this.db().exec("UPDATE research_state SET progress_summary = ?, updated_at = ? WHERE k = 1", summary, Date.now());
+        this.db().exec(
+          "UPDATE research_state SET progress_summary = ?, updated_at = ? WHERE k = 1",
+          summary,
+          Date.now(),
+        );
         if (this.analysisEnv.DB) {
           await syncResearchRunProjection(this.analysisEnv.DB, spec.runId, { progressSummary: summary });
-          await appendResearchStep(this.analysisEnv.DB, { runId: spec.runId, phase: "research", stepType: "tool_activity", summary });
+          await appendResearchStep(this.analysisEnv.DB, {
+            runId: spec.runId,
+            phase: "research",
+            stepType: "tool_activity",
+            summary,
+          });
         }
       },
       onWebSearchUsed: async (used) => {
-        this.db().exec("UPDATE research_state SET web_state_json = ?, searches_used = ?, updated_at = ? WHERE k = 1", JSON.stringify(webState), used, Date.now());
+        this.db().exec(
+          "UPDATE research_state SET web_state_json = ?, searches_used = ?, updated_at = ? WHERE k = 1",
+          JSON.stringify(webState),
+          used,
+          Date.now(),
+        );
         if (this.analysisEnv.DB) {
           await syncResearchRunProjection(this.analysisEnv.DB, spec.runId, { searchesUsed: used });
         }
@@ -547,7 +839,21 @@ export class ResearchAgent extends Agent<Env> {
     if (existing) return { ok: true, status: existing.status };
 
     const env = this.analysisEnv;
-    const skillConfig = await getResearchSkillVersion(env.DB, env, spec.skillId, spec.skillVersion);
+    // Planning precedes harness startup. Resolve the same provider settings as the launch and execution steps.
+    if (env.DB) env.AI_PROVIDERS = JSON.stringify(await listStoredProviders(env.DB));
+    const skillConfig = await getResearchSkillVersion(env.DB, env, spec.skillId, spec.skillVersion).catch(
+      async (error: unknown) => {
+        // Falling back on a storage error could re-enable web access or discard a custom budget.
+        if (env.DB) {
+          await syncResearchRunProjection(env.DB, spec.runId, {
+            status: "failed",
+            errorMessage: "读取研究技能配置失败，请重试。",
+            completedAt: new Date().toISOString(),
+          });
+        }
+        throw error;
+      },
+    );
     const skillDef = getResearchSkill(spec.skillId);
 
     const prepared = await skillDef.prepareWorkspace(env, {
@@ -566,6 +872,7 @@ export class ResearchAgent extends Agent<Env> {
       accessionNumber: spec.accessionNumber,
       objective: spec.objective,
       contextSummary: prepared.contextSummary,
+      productLeads: prepared.productLeads,
       referenceInputs: spec.referenceInputs,
       runId: spec.runId,
     });
@@ -628,7 +935,12 @@ export class ResearchAgent extends Agent<Env> {
     const checked = validatePlanPatch(existing, rawPatch);
     if (!checked.ok) return checked;
     const rev = row.plan_revision + 1;
-    this.db().exec("UPDATE research_state SET plan_json = ?, plan_revision = ?, updated_at = ? WHERE k = 1", JSON.stringify(checked.plan), rev, Date.now());
+    this.db().exec(
+      "UPDATE research_state SET plan_json = ?, plan_revision = ?, updated_at = ? WHERE k = 1",
+      JSON.stringify(checked.plan),
+      rev,
+      Date.now(),
+    );
     if (this.analysisEnv.DB) {
       await syncResearchRunProjection(this.analysisEnv.DB, row.run_id, { plan: checked.plan, planRevision: rev });
       await appendResearchStep(this.analysisEnv.DB, {
@@ -653,7 +965,13 @@ export class ResearchAgent extends Agent<Env> {
 
   async beginExecution(): Promise<void> {
     const row = this.readState();
-    if (!row || row.stopped === 1 || row.status === "running" || row.status === "completed" || row.status === "cancelled") {
+    if (
+      !row ||
+      row.stopped === 1 ||
+      row.status === "running" ||
+      row.status === "completed" ||
+      row.status === "cancelled"
+    ) {
       return;
     }
     const env = this.analysisEnv;
@@ -669,10 +987,23 @@ export class ResearchAgent extends Agent<Env> {
       { path: "/workspace/plan.json", content: JSON.stringify(plan, null, 2) },
     ];
     await mountWorkspaceFiles(this.workspace.fs, files);
+    if (skillTools(skill).business.includes("collectEvidence")) {
+      const inputs = await Promise.all(
+        (this.cachedPrepared?.documents ?? []).map(async ({ text, ...meta }, i) => ({
+          ...meta,
+          hash: await sha256(text),
+          path:
+            meta.id === "financials" ? "/workspace/in/financials.csv" : `/workspace/in/transcripts/call-${i + 1}.md`,
+        })),
+      );
+      await this.ctx.storage.put("business-inputs", inputs);
+    }
 
     const target = resolveModelTarget(env, skill.modelId, { providerId: skill.providerId ?? undefined });
     const effort = target.supportedEfforts.length
-      ? (target.supportedEfforts.includes(skill.reasoningEffort as never) ? skill.reasoningEffort : target.defaultEffort ?? target.supportedEfforts[0]!)
+      ? target.supportedEfforts.includes(skill.reasoningEffort as never)
+        ? skill.reasoningEffort
+        : (target.defaultEffort ?? target.supportedEfforts[0]!)
       : "off";
 
     const instructions = `${SYSTEM_PROMPT_MD}\n\n---\n\n${skill.instructionsMd}`;
@@ -694,7 +1025,11 @@ export class ResearchAgent extends Agent<Env> {
        SET status = 'running', session_id = ?, conversation_id = ?, operation_id = ?,
            execution_started_at = ?, progress_summary = '正在开展第一轮深度研究…', updated_at = ?
        WHERE k = 1`,
-      session.id, String(conv.id), operationId, startedMs, startedMs,
+      session.id,
+      String(conv.id),
+      operationId,
+      startedMs,
+      startedMs,
     );
 
     if (env.DB) {
@@ -711,6 +1046,7 @@ export class ResearchAgent extends Agent<Env> {
       });
     }
 
+    const toolGuide = researchToolGuide(skill, researchSearchConfigured(env));
     const opening = [
       `# 研究任务：${skill.displayName}（${spec.ticker}${spec.accessionNumber ? ` · ${spec.accessionNumber}` : ""}）`,
       "",
@@ -719,12 +1055,19 @@ export class ResearchAgent extends Agent<Env> {
       `## 初始研究计划（可在执行中动态补充，最多支持 ${skill.maxFollowupRounds} 轮补查）`,
       ...plan.items.map((item, i) => `${i + 1}. [${item.id}] ${item.goal}`),
       "",
+      toolGuide,
+      ...(usesBuiltInBusinessReport(skill)
+        ? [businessGuide(plan.businessLines ?? []), businessPacingGuide, valuationGuide]
+        : skill.skillId === "business"
+          ? ["沿用自定义结构。关键事实旁须标明已读材料的链接或 ID，正文会接受独立证据审查。"]
+          : []),
       `## 已挂载工作区文件`,
       ...files.map((f) => `- \`${f.path}\``),
       "",
-      describeResearchAccess(this.cachedHostModules ?? {}),
-      "请先检查 /workspace/in/ 中的资料。如有必读分页原文，请逐页做简短笔记。用 exec 调用 codemode:utils 计算，通过 codemode:research 更新研究进度与已读资料。",
-      `将完整中文 Markdown 报告写入 ${REPORT_PATH}。`,
+      spec.skillId === "business"
+        ? "先核对公司和检索线索，围绕客户选购与替代方案调查产品、定价、技术原理和供应链。优先读产品及外部一手资料正文，再用电话会问答、年报和必要的数据核实。"
+        : "请先检查 /workspace/in/ 中的基础资料，如有必读分页原文请先逐页做简短笔记。",
+      "计算使用 codemode:utils。通过 codemode:research 更新研究计划进度与已读资料。最终将完整中文 Markdown 报告写入 /workspace/out/report.md。",
     ].join("\n");
 
     await session.submit(opening, { operationId });
@@ -759,7 +1102,7 @@ export class ResearchAgent extends Agent<Env> {
     const env = this.analysisEnv;
     const spec = parseJson<ResearchRunLaunchSpec>(row.spec_json, {} as ResearchRunLaunchSpec);
     const recoverPublication = spec.skillId === "expectations";
-    const stopped = () => recoverPublication && this.readState()?.stopped !== 0;
+    const stopped = () => this.readState()?.stopped !== 0;
     const execMs = row.execution_started_at ? Math.max(0, Date.now() - row.execution_started_at) : 0;
     type Receipt = { publicationId: string; versionNumber: number; title: string };
     const receipt = async () => {
@@ -778,7 +1121,10 @@ export class ResearchAgent extends Agent<Env> {
         this.db().exec("UPDATE research_state SET status = 'cancelled', updated_at = ? WHERE k = 1", Date.now());
         if (env.DB) {
           await syncResearchRunProjection(env.DB, row.run_id, {
-            status: "cancelled", executionMs: execMs, completedAt: new Date().toISOString(), progressSummary: "任务已取消",
+            status: "cancelled",
+            executionMs: execMs,
+            completedAt: new Date().toISOString(),
+            progressSummary: "任务已取消",
           });
         }
         return;
@@ -802,8 +1148,27 @@ export class ResearchAgent extends Agent<Env> {
 
           const rawMarkdown = await this.readDraftOrLastReply(row.session_id);
           if (stopped()) return;
+          const skill = JSON.parse(row.skill_json) as ResearchSkillConfig;
+          const materials = spec.skillId === "business" ? await this.businessMaterials(row) : null;
+          const pending = materials
+            ? citationIssue(rawMarkdown, materials.docs, materials.entries)
+              ?? await pendingReviewIssue(await this.ctx.storage.get<StoredReview>("business-review"), rawMarkdown, materials)
+            : null;
+          const drivers = materials && !pending && usesBuiltInBusinessReport(skill)
+            ? await extractValuationDrivers(rawMarkdown, spec.ticker, row.data_as_of, materials.docs)
+            : null;
+          if (drivers?.ok) {
+            await writeWorkspaceFile(this.workspace.fs, WORKSPACE_OUT + "/valuation-drivers.json", JSON.stringify(drivers.value, null, 2));
+          }
+          if (stopped()) return;
           const published = await publishMarkdownReport(env, {
-            ...(recoverPublication ? { beforeCommit: () => !stopped() } : {}),
+            valuationDrivers: drivers?.ok ? drivers.value : undefined,
+            reportIssue: (markdown) => pending ?? (drivers && !drivers.ok ? drivers.issue : this.reportIssue(row, markdown)),
+            beforeCommit: () => {
+              if (stopped()) return false;
+              this.committing = true;
+              return true;
+            },
             subjectKey: spec.subjectKey, skillId: spec.skillId, ticker: spec.ticker,
             accessionNumber: spec.accessionNumber, runId: spec.runId, rawMarkdown, dataAsOf: row.data_as_of,
           });
@@ -843,6 +1208,7 @@ export class ResearchAgent extends Agent<Env> {
         committed || row.status === "completed" ? "completed" : "failed",
         "市场预期发布状态待核对：" + String(error).slice(0, 500), Date.now());
     } finally {
+      this.committing = false;
       this.finishing = false;
     }
   }
@@ -873,10 +1239,17 @@ export class ResearchAgent extends Agent<Env> {
 
   async cancel(): Promise<{ ok: boolean }> {
     const row = this.readState();
-    if (!row) return { ok: false };
-    this.db().exec("UPDATE research_state SET stopped = 1, status = 'cancelled', progress_summary = '管理员已取消研究任务', updated_at = ? WHERE k = 1", Date.now());
+    if (!row || this.committing || row.status === "completed" || row.status === "failed") return { ok: false };
+    if (row.stopped === 1) return { ok: true };
+    this.db().exec(
+      "UPDATE research_state SET stopped = 1, status = 'cancelled', progress_summary = '管理员已取消研究任务', updated_at = ? WHERE k = 1",
+      Date.now(),
+    );
     if (row.session_id && row.operation_id) {
-      await this.harness.sessions.get(row.session_id).abort(row.operation_id).catch(() => undefined);
+      await this.harness.sessions
+        .get(row.session_id)
+        .abort(row.operation_id)
+        .catch(() => undefined);
     }
     for (const schedule of this.getSchedules()) {
       await this.cancelSchedule(schedule.id).catch(() => undefined);
@@ -888,7 +1261,12 @@ export class ResearchAgent extends Agent<Env> {
         completedAt: new Date().toISOString(),
         executionMs: row.execution_started_at ? Math.max(0, Date.now() - row.execution_started_at) : 0,
       });
-      await appendResearchStep(this.analysisEnv.DB, { runId: row.run_id, phase: "research", stepType: "status_changed", summary: "任务已取消" });
+      await appendResearchStep(this.analysisEnv.DB, {
+        runId: row.run_id,
+        phase: "research",
+        stepType: "status_changed",
+        summary: "任务已取消",
+      });
     }
     return { ok: true };
   }

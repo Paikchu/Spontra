@@ -1,0 +1,9 @@
+{
+  "version": "business-suite.v1", "cases":["NVDA","MSFT","COST"],"asOf":"2026-12-26",
+  "model":"deepseek/deepseek-v4.1-flash-1214","maxRequests":85,"timeoutMs":1350000,
+  "design":"One independent full ResearchAgent run per company per stage, three concurrent fresh local Workers, fixed public evidence excerpts. No live search or production storage.",
+  "stages":["current baseline","business-line research selection","evidence tools","independent challenge","valuation handoff"],
+  "quality":"8 factual checks at 0/2.5/5 plus 6 dimensions at 0..10. Grade published prose only, blind to stage, by qwen/qwen3.8-flash. Report failures separately. No score for failed runs.",
+  "measurement":"From RPC dispatch to D1 terminal completion including planning, research, repair and local publication, excluding fixture setup and scoring. ai_usage gross input (including cache) + output, with score calls separate. Keep every attempt, no best-of selection.",
+  "inference":"Single round per stage, observational only. Scores and speed differences are not statistical claims."
+}

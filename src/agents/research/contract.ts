@@ -37,6 +37,7 @@ export type ResearchPlanItem = {
 };
 
 export type ResearchPlan = {
+  businessLines?: import("./skills/business/classifier.ts").BusinessLine[];
   summary: string;
   items: ResearchPlanItem[];
 };
@@ -171,6 +172,7 @@ export type ResearchPublicationVersionInfo = {
 };
 
 export type ResearchPublicationDetail = ResearchPublicationSummary & {
+  valuationDrivers?: import("./skills/business/valuation.ts").ValuationDrivers;
   bodyMarkdown: string;
   contentSha256: string;
   availableVersions: ResearchPublicationVersionInfo[];

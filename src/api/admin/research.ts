@@ -176,7 +176,7 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
       if (action === "cancel") {
         const stub = await getResearchAgentStub(env, runId);
         if (!stub) return json({ error: "研究引擎未配置。" }, 503);
-        await stub.cancel();
+        if (!(await stub.cancel()).ok) return json({ error: "任务已结束或正在提交发布，无法取消。" }, 409);
         return json({ ok: true, run: await getResearchRun(db, runId) });
       }
 

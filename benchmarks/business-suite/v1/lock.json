@@ -1,0 +1,12 @@
+{
+  "benchmarks/business-suite/v1/COST-rubric.json": "eb9f85555857cf05176fbdbb52358a576464fac025500cdbf9b4770b2dd42309",
+  "benchmarks/business-suite/v1/COST.json": "2b522cdb3adef08c32e33ddc521961e0b6af6f0e19ca5a09dcebc363f30e3abf",
+  "benchmarks/business-suite/v1/MSFT-rubric.json": "8db19d31f94e637bdd79651e857a8cab6eb94e1891f9bc52e75563fa24b419ba",
+  "benchmarks/business-suite/v1/MSFT.json": "7f36ac7ff0df7674b8dcb4b0d311bdbc7c301c75da60fd32166429cf680ead89",
+  "benchmarks/business-suite/v1/NVDA-rubric.json": "0f16f13bb1655db3a30e0be8ce5396a9113a3973e0e6673120f3115ce05e1124",
+  "benchmarks/business-suite/v1/NVDA.json": "c881549548b757190e9bb9ee0749d687312600887a4f46dc20485429ac3251aa",
+  "benchmarks/business-suite/v1/protocol.json": "fcd4189809ae214050448be7010ac49fab4032c9aa6640ef17754f959aec2945",
+  "scripts/business-benchmark/run.mjs": "a4c7f6159d90e1481ffdd79d4923bcb9c6f1e8e5f8c21b3a7b03e5f0923b3d14",
+  "scripts/business-benchmark/build.mjs": "81e85ee5a80a072b5d327e0ea0c7120d76bb8e90f0b5b06140e0b64474ec3a6b",
+  "scripts/business-benchmark/grade.mjs": "cb02eb0e8d12206a7f377634648d7f8511896c97c4ae9eb798fd0ac641527370"
+}

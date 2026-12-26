@@ -74,7 +74,7 @@ const FEATURE_LABEL: Record<Feature,string> = LAYER_LABEL;
 const LAYER_HINT: Record<Layer,string> = {
   map:'利润、现金流、资产负债表与原始文件（其他功能的数据底座）',
   filings:'财报摘要、中文 Markdown 财报分析报告',
-  tree:'自动运行的公司业务分析（基于 SEC 原文、财务数据与联网研究）',
+  tree:'自动研究主要产品、目标客户、盈利方式、竞争优势与护城河面临的风险',
   valuation:'此开关仅对应旧版估值。请在「市场预期」页手动发起研究。',
 };
 function groupIssues(codes:string[]):Array<{code:string;label:string;filings:string[]}> {

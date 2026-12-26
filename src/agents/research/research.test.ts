@@ -5,6 +5,10 @@ import { validateRegistry } from "../../pipeline/registry.ts";
 import { routeEvents } from "../../pipeline/router.ts";
 import type { EventMessage } from "../../pipeline/messages.ts";
 import { readMeterStatus, researchBudgetNotice } from "../../ai/pi/request-budget.ts";
+import { executeWebRead, executeWebSearch } from "../../ai/computer/index.ts";
+import { BUSINESS_SKILL_MD } from "./prompts-source.ts";
+import { businessReportIssue } from "./skills/business/report.ts";
+import { extractValuationDrivers } from "./skills/business/valuation.ts";
 import { validatePlanPatch } from "./planner.ts";
 import {
   extractMarkdownMeta,
@@ -13,6 +17,7 @@ import {
 } from "./reports/validate.ts";
 import {
   publishMarkdownReport,
+  readPublishedResearch,
   readPublishedResearchSection,
 } from "./store/publications.ts";
 import type { Workspace, WorkspaceModuleCallContext } from "@cloudflare/computer";
@@ -22,15 +27,18 @@ import { createResearchModules, createResearchPiTools } from "./tools/registry.t
 import { buildResearchHostModules, describeResearchAccess, emptyWorkspaceWebState } from "./tools/host.ts";
 import type { ResearchPlan, ResearchSkillConfig, ResearchSkillId } from "./contract.ts";
 
-function makeMemoryR2() {
+function makeMemoryR2(onPut?: (key: string, value: string) => string) {
   const store = new Map<string, string>();
+  const reads: string[] = [];
   return {
-    store,
+    store, reads,
     bucket: {
       async put(key: string, value: string | ArrayBuffer | ArrayBufferView | ReadableStream) {
-        store.set(key, typeof value === "string" ? value : String(value));
+        const text = String(value);
+        store.set(key, onPut ? onPut(key, text) : text);
       },
       async get(key: string) {
+        reads.push(key);
         const text = store.get(key);
         if (text === undefined) return null;
         return {
@@ -94,6 +102,10 @@ function makePublicationsD1() {
           const matching = pubs.filter((p) => p.subject_key === subjectKey);
           const maxVer = matching.reduce((m, p) => Math.max(m, p.version_number), 0);
           return { max_ver: maxVer } as T;
+        }
+        if (norm.includes("WHERE (p.publication_id = ? OR p.subject_key = ?) AND p.version_number = ?")) {
+          const p = pubs.find(r => (r.publication_id === binds[0] || r.subject_key === binds[1]) && r.version_number === binds[2]);
+          return p ? { ...p, current_publication_id: current.get(p.subject_key)?.publication_id ?? null } as T : null;
         }
         if (norm.includes("FROM research_publications p") && norm.includes("WHERE p.publication_id = ?")) {
           const id = binds[0] as string;
@@ -376,6 +388,43 @@ describe("research planner & follow-up budget", () => {
   });
 });
 
+async function valuationFixture() {
+  const rawMarkdown = (makeSampleMarkdown(2) + `
+## 估值假设与验证信号
+
+### 试用转付费推动销量
+- 变量：销量
+- 传导：更多试用客户签约，新增订阅数提高。
+- 依据：[产品文档](https://product.example.test/plan) 允许试用。
+- 反证：未披露实际转化率。
+- 信心：中
+- 指标：试用转付费人数
+- 复核：下次电话会
+- 上调：转化人数连续增加
+- 下调：转化人数回落
+
+### 新增功能带来溢价
+- 变量：定价
+- 传导：客户升级到更贵的方案后平均价格上升。
+- 依据：[产品文档](https://product.example.test/plan) 提供付费升级。
+- 反证：竞争对手可能免费提供相同功能。
+- 信心：中
+- 指标：高级套餐占比
+- 复核：下次发布会
+- 上调：客户主动升级
+- 下调：靠折扣维持续约
+`).replaceAll("\n", "\r\n");
+  const ticker = "INTU", dataAsOf = "2026-12-26";
+  const result = await extractValuationDrivers(rawMarkdown, ticker, dataAsOf, [
+    { id: "w123", title: "产品文档", url: "https://product.example.test/plan", text: "允许试用，提供付费升级。" },
+  ]);
+  assert.ok(result.ok);
+  return {
+    subjectKey: "business:INTU", skillId: "business" as const, ticker, accessionNumber: null,
+    runId: "with_drivers", dataAsOf, rawMarkdown, valuationDrivers: result.value,
+  };
+}
+
 describe("research publication CAS safety & UserAgent section reader", () => {
   it("publishes the agent's market research as one Markdown file and keeps version history", async () => {
     const r2 = makeMemoryR2(), d1 = makePublicationsD1();
@@ -398,6 +447,176 @@ describe("research publication CAS safety & UserAgent section reader", () => {
     assert.equal(second.publication.versionNumber, 2);
     assert.equal(d1.current.get(input.subjectKey)?.publication_id, second.publication.publicationId);
     assert.equal(r2.store.get(d1.pubs[0].body_r2_key), rawMarkdown);
+  });
+
+  it("binds valuation JSON to the published version and loads it only for details or the valuation chapter", async () => {
+    const r2 = makeMemoryR2(), d1 = makePublicationsD1();
+    const env = { DB: d1.db, SEC_FILINGS: r2.bucket };
+    const input = await valuationFixture();
+    const published = await publishMarkdownReport(env, input);
+    assert.ok(published.ok);
+    assert.deepEqual(published.publication.valuationDrivers, input.valuationDrivers);
+    assert.equal(published.publication.contentSha256, input.valuationDrivers.reportSha256);
+    const chapter = published.publication.toc.find(h => h.title === "估值假设与验证信号")!;
+    const key = d1.pubs[0]!.materials_r2_prefix + "/valuation-drivers.json";
+    assert.ok(key.includes(published.publication.publicationId));
+    assert.deepEqual(JSON.parse(r2.store.get(key)!), input.valuationDrivers);
+    r2.reads.length = 0;
+    for (const index of [undefined, 1, chapter.index + 1]) {
+      const section = await readPublishedResearchSection(env, input.subjectKey, index);
+      assert.ok(section && !("valuationDrivers" in section) && !("valuationDrivers" in section.publication));
+    }
+    assert.ok(!r2.reads.includes(key));
+    const section = await readPublishedResearchSection(env, input.subjectKey, chapter.index);
+    assert.ok(section?.mode === "section");
+    assert.deepEqual(section.valuationDrivers, input.valuationDrivers);
+
+    const plain = await publishMarkdownReport(env, { ...input, runId: "plain", valuationDrivers: undefined });
+    assert.ok(plain.ok);
+    const current = await readPublishedResearch(env, input.subjectKey);
+    assert.ok(current && !("valuationDrivers" in current));
+    assert.deepEqual((await readPublishedResearch(env, input.subjectKey, 1))?.valuationDrivers, input.valuationDrivers);
+    d1.pubs[1]!.materials_r2_prefix = d1.pubs[0]!.materials_r2_prefix;
+    assert.equal((await readPublishedResearch(env, input.subjectKey))?.valuationDrivers, undefined);
+  });
+
+  it("omits damaged or missing valuation data while keeping the report readable", async () => {
+    const r2 = makeMemoryR2(), d1 = makePublicationsD1();
+    const env = { DB: d1.db, SEC_FILINGS: r2.bucket };
+    const input = await valuationFixture();
+    const result = await publishMarkdownReport(env, input);
+    assert.ok(result.ok);
+    const row = d1.pubs[0]!, key = row.materials_r2_prefix + "/valuation-drivers.json";
+    const json = r2.store.get(key)!;
+    for (const corrupt of [json.replace("试用转付费推动销量", "新市场推动销量"), "{", null]) {
+      if (corrupt === null) r2.store.delete(key);
+      else r2.store.set(key, corrupt);
+      const detail = await readPublishedResearch(env, row.publication_id);
+      assert.equal(detail?.bodyMarkdown, result.publication.bodyMarkdown);
+      assert.equal(detail?.valuationDrivers, undefined);
+    }
+    r2.store.set(key, json);
+    r2.store.set(row.body_r2_key, "被替换的正文");
+    assert.equal((await readPublishedResearch(env, input.subjectKey))?.valuationDrivers, undefined);
+  });
+
+  it("rejects invalid drivers and failed object writes before changing the live report or outbox", async () => {
+    const d1 = makePublicationsD1();
+    let fault = "";
+    const r2 = makeMemoryR2((key, body) => {
+      if (fault === "exception") throw new Error("R2 unavailable");
+      return fault && key.endsWith(fault) ? "corrupt" : body;
+    });
+    const env = { DB: d1.db, SEC_FILINGS: r2.bucket };
+    const input = await valuationFixture();
+    const initial = await publishMarkdownReport(env, input);
+    assert.ok(initial.ok);
+    const second = { ...input, runId: "rejected" };
+    for (const patch of [
+      { skillId: "earnings" as const }, { ticker: "OTHER" }, { dataAsOf: "2026-12-25" },
+      { rawMarkdown: input.rawMarkdown + "正文变化" }, { valuationDrivers: { ...input.valuationDrivers, drivers: [] } },
+    ]) {
+      assert.equal((await publishMarkdownReport(env, { ...second, ...patch })).ok, false);
+    }
+    assert.equal(r2.store.size, 2);
+    const cancelled = await publishMarkdownReport(env, { ...second, beforeCommit: () => false });
+    assert.equal(cancelled.ok, false);
+    assert.equal(d1.current.get(input.subjectKey)?.publication_id, initial.publication.publicationId);
+    assert.equal(d1.outbox.length, 1);
+    assert.equal(d1.pubs.length, 1);
+    for (fault of ["exception", ".json", ".md"]) {
+      assert.equal((await publishMarkdownReport(env, second)).ok, false);
+      assert.equal(d1.current.get(input.subjectKey)?.publication_id, initial.publication.publicationId);
+      assert.equal(d1.outbox.length, 1);
+      assert.equal(d1.pubs.length, 1);
+    }
+    assert.deepEqual((await readPublishedResearch(env, input.subjectKey))?.valuationDrivers, input.valuationDrivers);
+  });
+
+  it("requires product sections and a real web read or disclosed limitations before replacing a business publication", async () => {
+    const r2 = makeMemoryR2();
+    const d1 = makePublicationsD1();
+    const env = { DB: d1.db, SEC_FILINGS: r2.bucket };
+    const skill = makeSkillConfig({ instructionsMd: BUSINESS_SKILL_MD });
+    const web = emptyWorkspaceWebState();
+    const policy = { operationId: "business_test", maxSearches: 1, maxWebReads: 2, mode: "company" as const };
+    const url = "https://products.example.test/devices";
+    const md = `# 门店为什么愿意继续购买收银服务
+
+商店向服务商购买收银设备，另付月费管理库存。换设备容易，但迁移进销存记录费时。现在公司主推补货服务，独立库存软件可能绕开收银机。
+
+## 产品与客户
+
+### 收银机记录交易
+
+店员扫描商品，后台按条码查价并扣减库存。店主按台买设备。
+
+### 补货服务提醒店主
+
+软件结合历史销售和当前库存提醒补货，店主按月付费，退订后可导出历史记录。
+
+## 供应链与赚钱方式
+
+代工厂供应设备，分销商卖给商家。硬件要扣除采购与售后成本，服务收入要覆盖客服与系统维护。
+
+## 竞争与护城河
+
+若对手能自动导入历史交易，店主换系统更容易，续费优势就会削弱。
+
+## 增长方向与外部冲击
+
+补货功能可减少断货，但普及的免费工具可能压低付费意愿。先验证付费试点再扩大投入。
+
+## 估值假设与验证信号
+
+下次电话会查试用转付费和门店续约，二者同步改善可提高留存假设，持续折扣才能续约则下调定价假设。
+
+## 参考资料
+
+[设备文档](${url}#checkout)`;
+    const reportIssue = (text: string) => businessReportIssue(text, skill, web);
+    const publish = (rawMarkdown: string) => publishMarkdownReport(env, {
+      subjectKey: "business:TEST", skillId: "business", ticker: "TEST", accessionNumber: null,
+      runId: "test", rawMarkdown, dataAsOf: "2026-12-20", reportIssue,
+    });
+    await executeWebSearch({} as never, policy, web, "设备文档", {
+      searchProvider: async () => [{ url, title: "设备文档", snippet: "检索摘要" }],
+    });
+    assert.equal((await publish(md)).ok, false);
+    assert.equal(r2.store.size, 0);
+    assert.match(reportIssue(md + "\n资料局限。")!, /原始网址/);
+    assert.equal(reportIssue(md.replace(/\[设备文档\].*/, "资料局限：本次联网关闭，只能依据电话会，无法核实定价。")), null);
+    assert.equal(businessReportIssue(makeSampleMarkdown(2), makeSkillConfig(), web), null);
+    for (const leaked of [
+      '  await writeFile("/workspace/out/report.md", md);',
+      '  const { updatePlan, reportProgress } = await import("codemode:research");',
+    ]) {
+      assert.match(businessReportIssue(md + "\n" + leaked, makeSkillConfig(), web)!, /工作区脚本/);
+      assert.equal((await publish(md + "\n" + leaked)).ok, false);
+    }
+    assert.equal(r2.store.size, 0);
+    const deps = { fetchPage: async () => ({ text: "产品资料".repeat(20_000) }) };
+    await executeWebRead({} as never, policy, web, "h1", deps);
+    await executeWebRead({} as never, policy, web, url + "/mirror", deps);
+    assert.equal(Object.keys(web.fetched).length, 2);
+    assert.match(businessReportIssue(md, skill, web, true)!, /第三方/);
+    assert.equal(businessReportIssue(md, { ...skill, webSearchEnabled: false }, web, true), null);
+    assert.match(reportIssue(md.replace(md.split("\n\n")[1]!, ""))!, /一级标题下/);
+    assert.ok(Object.values(web.fetched).every(page => page.text.length === 30_000));
+    const valid = await publish(md);
+    assert.ok(valid.ok);
+    assert.equal(valid.publication.summary, md.split("\n\n")[1]);
+    const index = valid.publication.toc.find(h => h.title === "估值假设与验证信号")!.index;
+    const section = await readPublishedResearchSection(env, "business:TEST", index);
+    assert.ok(section?.mode === "section");
+    assert.match(section.sectionMarkdown, /门店续约/);
+    assert.doesNotMatch(section.sectionMarkdown, /设备文档/);
+    assert.match(reportIssue(md.replaceAll("### ", ""))!, /三级标题/);
+    assert.match(reportIssue(md.replace("## 竞争与护城河", "## 业绩回顾"))!, /竞争与护城河/);
+    assert.equal((await publish(makeSampleMarkdown(3))).ok, false);
+    assert.equal(d1.current.get("business:TEST")?.publication_id, valid.publication.publicationId);
+    assert.equal(r2.store.size, 1);
+    assert.equal(d1.outbox.length, 1);
   });
 
   it("writes R2 before flipping D1 pointer, emits research.published outbox, and never overwrites live report on invalid markdown", async () => {

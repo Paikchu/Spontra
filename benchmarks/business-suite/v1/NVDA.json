@@ -1,0 +1,87 @@
+{
+  "ticker": "NVDA",
+  "name": "NVIDIA",
+  "asOf": "2026-12-26",
+  "sources": [
+    {
+      "id": "N1",
+      "role": "filing",
+      "title": "NVIDIA 2026 财年 10-K，业务、供应及客户集中度",
+      "date": "2026-02-25",
+      "url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm",
+      "text": "截至2026年1月25日，年报业务章节列出数据中心、游戏、专业可视化及汽车。GeForce 供应玩家，专业 RTX 面向工作站，DRIVE 面向车企。晶圆由台积电、三星等代工，存储器来自 SK 海力士、美光、三星等，采用 CoWoS 封装。附注16按市场列示数据中心收入1937.37亿美元，含计算1623.61亿、网络313.76亿，未拆单款显卡销量。两名未具名直接客户各占公司收入22%和14%。整机商、分销商和云厂商均可能直接采购，间接客户还可通过集成商购买。"
+    },
+    {
+      "id": "N2",
+      "role": "transcript",
+      "title": "NVIDIA 2027 财年第三季度电话会，分析师对定制芯片和定价权的追问",
+      "date": "2026-11-17",
+      "url": "https://s201.q4cdn.com/141608511/files/content_files/NVDA-3Q27-Earnings-Transcript.pdf",
+      "text": "公司投资者关系网站提供的 Bloomberg 整理稿第9至10页中，分析师提到前沿模型开发商加大定制芯片投入、把计算效率作为考核指标，追问公司能否维持定价能力，是否愿意牺牲部分利润率保住竞争位置。管理层答复涉及供应成本变化、吸收部分成本、履行既有采购订单以及新一年度的价格安排。对于更长期定价，管理层表示仍在评估。相关页记录的是提问和管理层对未来的看法，没有逐家披露客户的实际成交折扣、续购承诺、迁移支出或替代芯片的真实使用量。"
+    },
+    {
+      "id": "N3",
+      "role": "product",
+      "title": "NVIDIA GB200 NVL72 机架产品页及规格表",
+      "date": null,
+      "url": "https://www.nvidia.com/en-us/data-center/gb200-nvl72/",
+      "text": "产品页的架构图和配置表描述了将36颗 Grace CPU、72颗 Blackwell GPU 装入液冷机架的 GB200 NVL72。NVLink 在系统内部把72颗 GPU 连成一个可彼此高速传送数据的计算域，用于多个处理器协作运行大型模型。处理模型时需要在处理器间交换结果，计算与通信均会影响完成任务的时间。页面也列出了由一颗 CPU 和两颗 GPU 组成的较小配置。厂商示例的推理加速数据有具体模型和比较条件，规格表未给出云客户实际利用率、采购合同价格、机房改造支出和每条合格回答的服务成本。"
+    },
+    {
+      "id": "N4",
+      "role": "product",
+      "title": "NVIDIA cuBLAS 开发文档，第一章 API 和数据存储",
+      "date": null,
+      "url": "https://docs.nvidia.com/cuda/cublas/index.html",
+      "text": "cuBLAS 文档第1章介绍了建立于 CUDA 运行环境之上的基础线性代数库。开发者可在程序中调用已有函数处理矩阵和向量。典型调用涉及在 GPU 上分配存储空间、输入数据、调用函数和把运算结果送回主机。文档还解释了列优先数据排列、索引起点、库句柄以及新旧接口的差异，有的旧接口将来可能被移除。应用在接入时要适配这些接口约定。这里描述的是软件功能及使用方式，未披露客户付费率、采用规模或工程师将程序转至另一平台所需的人天。"
+    },
+    {
+      "id": "N5",
+      "role": "product",
+      "title": "NVIDIA AI Enterprise 许可与云市场计费说明",
+      "date": null,
+      "url": "https://docs.nvidia.com/ai-enterprise/planning-resource/licensing-guide/licensing/",
+      "text": "许可指南把有 NVIDIA GPU 的服务器或工作站按 GPU 计算软件许可，一张卡含多个 GPU 时分别计算。企业可在期限内订阅并获得生产支持，也可购买含五年基础支持的永久许可。云市场提供按 GPU 小时付费的方式，承诺期限和用量的交易可另行协商。部分型号随卡附带订阅，某些集成产品由合作伙伴持证后交付最终客户。开发者个人研究测试另有特定条件。本页适用于 AI Enterprise，未列 CUDA 开发者转为企业订阅的比例，也未说明各种许可在收入中的占比。"
+    },
+    {
+      "id": "N6",
+      "role": "customer",
+      "title": "Meta 工程团队披露 AI 集群部署及跨硬件软件层",
+      "date": "2025-09-29",
+      "url": "https://engineering.fb.com/2025/09/29/data-infrastructure/metas-infrastructure-evolution-and-the-advent-of-ai/",
+      "text": "Meta 在回顾自身基础设施时描述了2023年末建设的两个集群，各有约2.4万颗 H100，一个使用 InfiniBand，另一个采用基于以太网的 RoCE。工程团队提到大型训练作业要处理 GPU 故障、内存错误和网络抖动，建设时须统筹供电、冷却、存储及软件。文中也披露 AMD MI300 已承担多种工作负载，团队借助 PyTorch 和 Triton 尽量屏蔽不同硬件给开发者带来的差异。文章没有公开全部芯片采购份额、每项任务的跨平台成本，或由此确定谁是英伟达年报的某位直接买家。"
+    },
+    {
+      "id": "N7",
+      "role": "competitor",
+      "title": "Google Cloud TPU 架构文档，矩阵运算与硬件结构",
+      "date": "2026-12-17",
+      "url": "https://docs.cloud.google.com/tpu/docs/system-architecture-tpu-vm",
+      "text": "Google Cloud 文档中，TPU 是针对机器学习计算设计的加速器。主机经输入队列把数据交给设备，设备从高带宽内存装载参数至矩阵乘法单元。许多乘加单元排成阵列，一步运算的中间结果传递到相邻单元，在阵列内完成矩阵乘法，减少反复访问内存的需要。结果再经输出队列返回主机。文档区分不同代际的芯片与系统结构，举例中的单元配置仅代表相应型号。此页解释实现方式，没有提供与某款 GPU 在相同模型精度、延迟、利用率和迁移条件下的客户成本比较。"
+    },
+    {
+      "id": "N8",
+      "role": "competitor",
+      "title": "AMD ROCm HIPIFY 迁移工具及限制",
+      "date": null,
+      "url": "https://rocm.docs.amd.com/projects/HIPIFY/en/latest/index.html",
+      "text": "AMD 的 HIPIFY 文档介绍两种路径，基于 Clang 的工具解析 CUDA 代码并处理语法、接口调用和内核启动差异，较简单的工具可替换一部分调用。支持范围包括多种运行时接口和已有对应 HIP 库的标准函数，另有面向 PyTorch 的转换工具。对于没有等价实现的 NVIDIA 库或第三方库，开发者仍需另寻实现。为某种 GPU 专门调过性能的程序，移到另一硬件上可能仍要返工。工具说明没有给出指定客户生产任务的迁移周期、改造后吞吐表现和持续维护成本。"
+    },
+    {
+      "id": "N9",
+      "role": "industry",
+      "title": "Google DeepMind 介绍 AlphaChip 在 TPU 布局中的使用",
+      "date": "2024-09-26",
+      "url": "https://deepmind.google/blog/how-alphachip-transformed-computer-chip-design/",
+      "text": "DeepMind 在介绍 AlphaChip 的文章中将芯片布局描述为在连线和物理约束下安排电路模块的位置。它先使用过去设计的片上与片间网络、内存控制器等模块训练，再为新设计产生布局。文中展示在 TPU v5e、v5p 和 Trillium 三代产品上应用的模块及相对线长等变化，并提到团队将方法用于其他处理器。所列案例聚焦特定物理设计任务。文章没有提供一整颗芯片从架构定义到验证、制造、量产和软件部署的全程自动化测量，也没披露客户总采购成本变化。"
+    },
+    {
+      "id": "N10",
+      "role": "industry",
+      "title": "NVIDIA 技术团队的 PrefixRL 算术电路设计研究",
+      "date": "2022-07-08",
+      "url": "https://developer.nvidia.com/blog/designing-arithmetic-circuits-with-deep-reinforcement-learning/",
+      "text": "英伟达技术团队说明了用强化学习搜索算术电路结构的 PrefixRL 方法。系统让算法尝试改变前缀图，将候选电路送去综合，再依据电路面积和延迟等结果反馈训练。图4介绍了在 CPU 和 GPU 间分担工作以减少等待的方案，图5比较64位加法器在面积、延迟方面的权衡。团队报告 Hopper GPU 中采用了近1.3万个此类电路实例。实例数量不等同于不同芯片设计的数量，文章也没有把局部电路的改进折算为整个产品研发成本、出货速度或软件迁移效率。"
+    }
+  ]
+}

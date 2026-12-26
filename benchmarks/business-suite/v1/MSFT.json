@@ -1,0 +1,79 @@
+{
+  "ticker": "MSFT",
+  "name": "Microsoft",
+  "asOf": "2026-12-26",
+  "sources": [
+    {
+      "id": "M1",
+      "role": "filing",
+      "title": "微软 2026 财年 Form 10-K，业务说明、风险因素及产品收入表",
+      "date": "2026-07-29",
+      "url": "https://www.sec.gov/Archives/edgar/data/789019/000119312526323660/msft-20260630.htm",
+      "text": "截至 2026 年 6 月 30 日，年报第 85 页的 Microsoft Cloud 口径为 2,144 亿美元，包含企业版 Microsoft 365 云、Azure 等云服务、LinkedIn 商业部分和 Dynamics 365，已分布在产品收入表的相应项目。年报还列出 Windows、设备、搜索广告等业务。第 1 项介绍 LinkedIn 的招聘、销售、广告与高级订阅，以及 Xbox 硬件、游戏内容与 Game Pass 订阅。第 1A 项称部分芯片、网络、电力与冷却设备供应有限，其他厂商也向同一批供应商采购。"
+    },
+    {
+      "id": "M2",
+      "role": "transcript",
+      "title": "微软 2027 财年第一季度业绩电话会，管理层说明及产能分配问答",
+      "date": "2026-10-28",
+      "url": "https://www.microsoft.com/en-us/investor/events/fy-2027/earnings-fy-2027-q1",
+      "text": "财务负责人称本季资本支出为 452 亿美元，约四分之三用于以处理器及图形处理器为主的短寿命资产，购置固定资产的现金支出为 394 亿美元。部分第三方产能延迟交付，工程团队也找到可供客户使用的闲置处理能力。微软云毛利率同比下降至 66%，管理层称云业务组合变化和单项产品效率改善方向相反。企业版 Microsoft 365 付费席位同比增长 5%，管理层另谈高阶套餐和按量服务对每用户收入的贡献。电话会说明当季已调整分部报告方式。"
+    },
+    {
+      "id": "M3",
+      "role": "product",
+      "title": "Microsoft 365 Copilot 美国企业版方案和价格表",
+      "date": null,
+      "url": "https://www.microsoft.com/en-us/copilot/pricing/enterprise",
+      "text": "美国企业版比较页把 Copilot Chat 和 Microsoft 365 Copilot 分开。持有符合条件的订阅和微软 Entra 账户的用户可使用随附聊天，基础问答以网络信息为主，部分代理按用量计费。企业版 Microsoft 365 Copilot 标示每用户每月 30 美元、按年付费，报价不含 Microsoft 365 应用本身，部分高级功能另按用量计费。产品示例包含在 Word、Excel、Outlook 和 Teams 中结合工作信息使用助手。页面没有提供客户谈判折扣、每个席位的使用次数或续约数据。"
+    },
+    {
+      "id": "M4",
+      "role": "product",
+      "title": "Microsoft Learn，Copilot 的组织数据、语义检索与工作上下文",
+      "date": null,
+      "url": "https://learn.microsoft.com/en-us/copilot/plan/copilot-overview",
+      "text": "产品说明中介绍了工作数据进入回答的路径。Microsoft Graph 从企业邮件、日历、会议、文档和组织关系中提供与用户相关的上下文，语义索引协助查找与问题相关的材料。开启 Work IQ 的高级体验可用这些信息丰富模型的回答，关闭后依然能回答，但缺少自动带入的组织信息。基础聊天可以手动上传文件或使用当前打开的内容，特定代理也能按量访问工作资料。管理员可以配置相关功能。功能表描述了可以使用的能力，未报告企业实际开启比例、信息完整度或回答准确性。"
+    },
+    {
+      "id": "M5",
+      "role": "customer",
+      "title": "英国政府跨部门 Microsoft 365 Copilot 试用报告，第 1.2 节、时间节约与结论",
+      "date": "2025-06-02",
+      "url": "https://www.gov.uk/government/publications/microsoft-365-copilot-experiment-cross-government-findings-report/microsoft-365-copilot-experiment-cross-government-findings-report-html",
+      "text": "英国政府在跨部门试用中收集不同职类参与者的使用反馈。受访者自报平均每天节约 26 分钟，研究者用问卷时间区间中点估算，最高区间按 60 分钟计算。参与者提到查询资料、整理日常事务等用途。处理多种观点相互冲突的政策材料时，一些团队认为工具把握细微差别有困难。报告提出复杂数据与语境相关工作仍要人工检查。研究设计无法确认节约出的时间最终如何分配。这项试验记录的是特定使用者的体验，未衡量企业采购续约率或实际削减的人员开支。"
+    },
+    {
+      "id": "M6",
+      "role": "product",
+      "title": "Azure Linux 虚拟机计价与计费状态常见问题",
+      "date": null,
+      "url": "https://azure.microsoft.com/en-us/pricing/details/virtual-machines/linux/",
+      "text": "虚拟机为客户分配远端服务器的计算资源。计价页的状态表显示，开机和运行期间收取计算费用。从系统内部关机后若处理器仍被分配，也会有相应费用。解除分配后这些计算核心才停止计费。需要保留的数据可以放在另计费的持久磁盘，跨区域传出的数据另计费用。符合条件的现有软件订阅可通过混合权益继续使用。竞价实例利用闲置容量，资源紧张或当前价格超过客户上限时可能被收回。常见问题没有给出某家客户的完整账单或同一负载在其他云上的实付金额。"
+    },
+    {
+      "id": "M7",
+      "role": "product",
+      "title": "微软技术博客，Maia 200 推理加速器、部署及开发工具",
+      "date": "2026-01-26",
+      "url": "https://blogs.microsoft.com/blog/2026/01/26/maia-200-the-ai-accelerator-built-for-inference/",
+      "text": "微软发布面向模型推理的自研加速器 Maia 200，采用台积电 3 纳米工艺，配有 216 GB 高带宽内存。低精度运算单元处理计算，专门的数据搬运设计负责把模型所需数据送入计算单元。微软在发布日表示设备已在美国中部区域部署，美国西部三区为下一站，计划支持 Foundry 和 Microsoft 365 Copilot 等工作负载。配套开发工具提供 PyTorch 集成和 Triton 编译器。文中性能与价格的比较来自微软测试，没有披露全网部署比例、外购芯片占比或所有模型的运行成本。"
+    },
+    {
+      "id": "M8",
+      "role": "competitor",
+      "title": "Google Workspace 商业版与企业版 AI 套餐公告",
+      "date": "2025-01-15",
+      "url": "https://workspace.google.com/blog/product-announcements/empowering-businesses-with-ai",
+      "text": "谷歌宣布将生成式 AI 能力纳入 Workspace 的商业版及企业版套餐，所举用途包括在 Gmail 处理邮件、在 Docs 整理文档及在 Meet 协助会议。公告以当时美国市场的商业标准版举例，原先基础订阅与 Gemini Business 加购合计每用户每月 32 美元，调整后套餐每用户每月 14 美元，比原先未加购时多 2 美元。存量客户适用不同生效时间，公告后来补充小型企业安排。这是特定时间和版本的方案变更，没有说明迁移既有企业文档、权限和自动化流程需要多少投入。"
+    },
+    {
+      "id": "M9",
+      "role": "competitor",
+      "title": "AWS Savings Plans 用户指南，计算承诺与折扣范围",
+      "date": null,
+      "url": "https://docs.aws.amazon.com/savingsplans/latest/userguide/what-is-savings-plans.html",
+      "text": "AWS 通过承诺用量的方案提供低于按需计费的价格。客户承诺一定的每小时计算开支，期限为一年或三年，可以选择全部预付、部分预付或不预付。计算类方案覆盖多种 EC2 实例，允许变更实例家族、规格、操作系统和区域，也可覆盖 Fargate 与 Lambda 的适用用量。AWS 在文档里区分这种方案和限定实例系列及区域的折扣方案，并提供历史使用和承诺建议工具。官方展示的节省幅度与自身按需价格比较，未给出和 Azure 跑同一业务时的迁移、带宽及存储开销。"
+    }
+  ]
+}

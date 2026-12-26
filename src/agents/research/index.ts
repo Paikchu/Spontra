@@ -29,6 +29,7 @@ export {
   extractMarkdownSection,
   validateMarkdownReport,
 } from "./reports/validate.ts";
+export { extractValuationDrivers, type ValuationDrivers } from "./skills/business/valuation.ts";
 export {
   listPublishedResearch,
   publishMarkdownReport,

@@ -10,6 +10,7 @@ import {
   type TocEntry,
 } from "../contract.ts";
 import { extractMarkdownSection, validateMarkdownReport } from "../reports/validate.ts";
+import { valuationDriversSchema, type ValuationDrivers } from "../skills/business/valuation.ts";
 
 type PublicationRow = {
   publication_id: string;
@@ -57,6 +58,35 @@ function rowToSummary(row: PublicationRow): ResearchPublicationSummary {
   };
 }
 
+function checkedDrivers(raw: unknown, ticker: string, dataAsOf: string, reportSha256: string): ValuationDrivers | undefined {
+  const parsed = valuationDriversSchema.safeParse(raw);
+  if (!parsed.success) return undefined;
+  const value = parsed.data;
+  return value.ticker === ticker && value.dataAsOf === dataAsOf && value.reportSha256 === reportSha256 ? value : undefined;
+}
+
+const driversKey = (prefix: string) => `${prefix}/valuation-drivers.json`;
+
+async function readDrivers(bucket: AnalysisEnv["SEC_FILINGS"], row: PublicationRow, body: string): Promise<ValuationDrivers | undefined> {
+  const prefix = row.materials_r2_prefix;
+  if (row.skill_id !== "business" || !prefix || !row.body_r2_key.endsWith(`/${row.publication_id}.md`)) return;
+  const base = row.body_r2_key.slice(0, -3) + "/";
+  if (!prefix.startsWith(base) || !/^[a-f0-9]{64}$/.test(prefix.slice(base.length))) return;
+  try {
+    const json = await (await bucket.get(driversKey(prefix)))?.text();
+    if (!json || await sha256(json) !== prefix.slice(base.length) || await sha256(body) !== row.content_sha256) return;
+    return checkedDrivers(JSON.parse(json), row.ticker, row.data_as_of, row.content_sha256);
+  } catch {
+    // Preserve access to the published prose even if the optional valuation document is unavailable.
+    return undefined;
+  }
+}
+
+/**
+ * Validates Markdown, writes immutable body to R2 FIRST, verifies existence,
+ * then atomically inserts the version row, CAS-switches `research_current_publications`,
+ * and appends `research.published` to `pipeline_outbox`. Failures never overwrite prior live reports.
+ */
 export async function publishMarkdownReport(
   env: Pick<AnalysisEnv, "DB" | "SEC_FILINGS">,
   input: {
@@ -66,19 +96,30 @@ export async function publishMarkdownReport(
     accessionNumber: string | null;
     runId: string;
     rawMarkdown: string;
+    reportIssue?: (markdown: string) => string | null;
     beforeCommit?: () => boolean;
     dataAsOf: string;
+    valuationDrivers?: ValuationDrivers;
     materialsR2Prefix?: string | null;
     publishedAt?: string;
   },
 ): Promise<{ ok: true; publication: ResearchPublicationDetail } | { ok: false; reason: string }> {
   if (!env.DB) return { ok: false, reason: "D1 database unavailable" };
-  const validation = validateMarkdownReport(input.rawMarkdown);
+  const validation = validateMarkdownReport(input.rawMarkdown, input.skillId);
   if (!validation.ok) return validation;
+  const issue = input.reportIssue?.(validation.markdown);
+  if (issue) return { ok: false, reason: `报告未通过技能检查，保留已发布版本。${issue}` };
 
   const db = env.DB;
   const publishedAt = input.publishedAt ?? new Date().toISOString();
   const contentSha256 = await sha256(validation.markdown);
+  let valuationDrivers: ValuationDrivers | undefined;
+  if (input.valuationDrivers !== undefined) {
+    valuationDrivers = checkedDrivers(input.valuationDrivers, input.ticker, input.dataAsOf, contentSha256);
+    if (input.skillId !== "business" || !valuationDrivers) {
+      return { ok: false, reason: "估值假设格式错误或与业务报告版本不符，保留已发布版本。" };
+    }
+  }
 
   const verRow = await db
     .prepare("SELECT COALESCE(MAX(version_number), 0) AS max_ver FROM research_publications WHERE subject_key = ?")
@@ -88,15 +129,29 @@ export async function publishMarkdownReport(
   const publicationId = `pub_${input.skillId}_${input.ticker}_${versionNumber}_${crypto.randomUUID().slice(0, 8)}`;
   const bodyR2Key = `research-v2/publications/${input.subjectKey.replace(/[^a-zA-Z0-9._:-]/g, "_")}/${publicationId}.md`;
 
-  await env.SEC_FILINGS.put(bodyR2Key, validation.markdown, {
-    httpMetadata: { contentType: "text/markdown; charset=utf-8" },
-  });
-
-  const written = await env.SEC_FILINGS.get(bodyR2Key);
-  if (!written) {
-    return { ok: false, reason: "R2 正文写入校验失败，未切换线上发布版本。" };
+  // Step 1: Verify both immutable objects before the D1 visibility switch. Bind the JSON digest to this version.
+  let materialsPrefix = input.materialsR2Prefix ?? null;
+  try {
+    if (valuationDrivers) {
+      const json = JSON.stringify(valuationDrivers);
+      materialsPrefix = `${bodyR2Key.slice(0, -3)}/${await sha256(json)}`;
+      const key = driversKey(materialsPrefix);
+      await env.SEC_FILINGS.put(key, json, { httpMetadata: { contentType: "application/json; charset=utf-8" } });
+      if (await (await env.SEC_FILINGS.get(key))?.text() !== json) {
+        return { ok: false, reason: "R2 估值假设写入校验失败，未切换线上发布版本。" };
+      }
+    }
+    await env.SEC_FILINGS.put(bodyR2Key, validation.markdown, {
+      httpMetadata: { contentType: "text/markdown; charset=utf-8" },
+    });
+    if (await (await env.SEC_FILINGS.get(bodyR2Key))?.text() !== validation.markdown) {
+      return { ok: false, reason: "R2 正文写入校验失败，未切换线上发布版本。" };
+    }
+  } catch {
+    return { ok: false, reason: "R2 报告资料读写失败，未切换线上发布版本。" };
   }
 
+  // Step 2: Atomic D1 commit + CAS current-pointer switch + outbox notification for UserAgent.
   if (input.beforeCommit && !input.beforeCommit()) {
     return { ok: false, reason: "发布前任务已取消，保留上版。" };
   }
@@ -122,7 +177,7 @@ export async function publishMarkdownReport(
         validation.summary,
         JSON.stringify(validation.toc),
         bodyR2Key,
-        input.materialsR2Prefix ?? null,
+        materialsPrefix,
         contentSha256,
         input.dataAsOf,
         publishedAt,
@@ -184,6 +239,7 @@ export async function publishMarkdownReport(
       publishedAt,
       isCurrent: true,
       bodyMarkdown: validation.markdown,
+      ...(valuationDrivers ? { valuationDrivers } : {}),
       contentSha256,
       availableVersions: [
         {
@@ -241,6 +297,19 @@ export async function readPublishedResearch(
   env: Pick<AnalysisEnv, "DB" | "SEC_FILINGS">,
   idOrSubjectKey: string,
   versionNumber?: number,
+): Promise<ResearchPublicationDetail | null> {
+  return loadPublication(env, idOrSubjectKey, versionNumber, "detail");
+}
+
+function valuationSection(entry: Pick<TocEntry, "title" | "level">): boolean {
+  return entry.level === 2 && entry.title.includes("估值假设与验证信号");
+}
+
+async function loadPublication(
+  env: Pick<AnalysisEnv, "DB" | "SEC_FILINGS">,
+  idOrSubjectKey: string,
+  versionNumber: number | undefined,
+  requested: "detail" | number | undefined,
 ): Promise<ResearchPublicationDetail | null> {
   if (!env.DB) return null;
   const db = env.DB;
@@ -336,8 +405,13 @@ export async function readPublishedResearch(
     isCurrent: v.is_current === 1,
   }));
 
+  const summary = rowToSummary(row);
+  const sections = summary.toc.filter(valuationSection);
+  const includeDrivers = sections.length === 1 && (requested === "detail" || sections[0]?.index === requested);
+  const valuationDrivers = includeDrivers ? await readDrivers(env.SEC_FILINGS, row, bodyMarkdown) : undefined;
   return {
-    ...rowToSummary(row),
+    ...summary,
+    ...(valuationDrivers ? { valuationDrivers } : {}),
     bodyMarkdown,
     contentSha256: row.content_sha256,
     availableVersions,
@@ -362,11 +436,12 @@ export async function readPublishedResearchSection(
       sectionIndex: number;
       sectionTitle: string;
       sectionMarkdown: string;
+      valuationDrivers?: ValuationDrivers;
       aiDisclaimer: string;
     }
   | null
 > {
-  const detail = await readPublishedResearch(env, idOrSubjectKey);
+  const detail = await loadPublication(env, idOrSubjectKey, undefined, sectionIndex);
   if (!detail) return null;
   const summary: ResearchPublicationSummary = {
     publicationId: detail.publicationId,
@@ -394,6 +469,7 @@ export async function readPublishedResearchSection(
       sectionIndex,
       sectionTitle: sec.title,
       sectionMarkdown: sec.content.slice(0, 12_000),
+      ...(detail.valuationDrivers && valuationSection(sec) ? { valuationDrivers: detail.valuationDrivers } : {}),
       aiDisclaimer: AI_RESEARCH_DISCLAIMER,
     };
   }

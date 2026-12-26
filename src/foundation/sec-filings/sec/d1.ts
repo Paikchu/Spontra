@@ -137,6 +137,16 @@ export class D1SecRepository {
     return rows.results.map(filingFromRow);
   }
 
+  /** Frequent event filings can push the last full business description off the first page. */
+  async latestAnnualReport(rawTicker: string): Promise<SecFilingWithSummary | null> {
+    const row = await this.database.prepare(`
+      SELECT ${filingColumns} FROM sec_filings f
+      WHERE f.ticker = ? AND f.form IN ('10-K', '20-F', '40-F')
+      ORDER BY f.filing_date DESC, f.accession_number DESC LIMIT 1
+    `).bind(rawTicker.trim().toUpperCase()).first<PublicFilingRow>();
+    return row ? filingFromRow(row) : null;
+  }
+
   async countPublicFilings(rawTicker: string): Promise<number> {
     const row = await this.database.prepare("SELECT COUNT(*) AS count FROM sec_filings WHERE ticker = ?")
       .bind(rawTicker.trim().toUpperCase()).first<{ count: number }>();

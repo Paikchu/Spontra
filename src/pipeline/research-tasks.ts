@@ -11,10 +11,11 @@ import {
 import type { TaskImplementation, TaskOutcome } from "./tasks.ts";
 
 const EARNINGS_FORMS = /^(?:10-[QK]|20-F|40-F|8-K|6-K)(?:\/A)?$/;
+const BUSINESS_VERSION = "research-business.v4";
 
 export const RESEARCH_TASKS = {
   "research-business": {
-    version: "research-business.v1",
+    version: BUSINESS_VERSION,
     async run(env, ticker): Promise<TaskOutcome> {
       const db = env.DB!;
       const policy = await companyPolicyEnvironment(env);
@@ -31,10 +32,11 @@ export const RESEARCH_TASKS = {
       }
       const repo = new D1SecRepository(db);
       const filings = await repo.listPublicFilings(ticker, null, 20).catch(() => ({ filings: [], nextCursor: null }));
-      const latestAnnual = filings.filings.find((f) => /^(?:10-K|20-F|40-F)(?:\/A)?$/.test(f.form));
+      const latestAnnual = filings.filings.find((f) => /^(?:10-K|20-F|40-F)(?:\/A)?$/.test(f.form))
+        ?? await repo.latestAnnualReport(ticker).catch(() => null);
       const latestPeriod = pub.flow.quarters[0]?.periodEnd ?? "";
       const fingerprint = await sha256(JSON.stringify({
-        skill: "business",
+        skill: BUSINESS_VERSION,
         ticker,
         latestPeriod,
         annualAccession: latestAnnual?.accessionNumber ?? null,

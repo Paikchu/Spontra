@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import type { Root } from "hast";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ArrowUpRight, Check, Copy, Download } from "reicon-react";
@@ -11,6 +12,24 @@ function safeExternalUrl(raw: string): string {
   const trimmed = raw.trim();
   if (/^https:\/\//i.test(trimmed)) return trimmed;
   return "";
+}
+
+// Use the published order so identical or formatted product headings keep distinct anchors.
+function businessHeadingAnchors({ toc, bodyMarkdown }: ResearchPublicationDetail) {
+  return () => (tree: Root) => {
+    let index = 0;
+    for (const node of tree.children) {
+      const entry = toc[index];
+      if (!entry) break;
+      // The publisher indexes only ## / ### headings, not Markdown underlined headings.
+      const start = node.position?.start.offset;
+      if (start === undefined || bodyMarkdown[start] !== "#") continue;
+      if (node.type === "element" && node.tagName === `h${entry.level}`) {
+        node.properties.id = entry.anchor;
+        index += 1;
+      }
+    }
+  };
 }
 
 export function ResearchMarkdownReader({
@@ -56,6 +75,7 @@ export function ResearchMarkdownReader({
     URL.revokeObjectURL(url);
   }
 
+  const isBusiness = publication.skillId === "business";
   const skillLabel = skillLabels[publication.skillId].name;
 
   return (
@@ -118,26 +138,45 @@ export function ResearchMarkdownReader({
         </div>
       </header>
 
+      {isBusiness && !compact && publication.toc.length > 0 && (
+        <div className="sticky top-0 z-10 -my-2 bg-card py-2 xl:hidden">
+          <select
+            aria-label="跳转到业务章节"
+            className="h-10 w-full min-w-0 rounded-md border border-input bg-card px-3 text-sm text-foreground"
+            value=""
+            onChange={(event) => document.getElementById(event.currentTarget.value)?.scrollIntoView()}
+          >
+            <option value="" disabled>跳转到章节</option>
+            {publication.toc.map((entry) => (
+              <option key={entry.anchor} value={entry.anchor}>
+                {entry.level === 3 ? "　· " : ""}{entry.title}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       <div className={compact ? "flex min-w-0 flex-col gap-4" : "grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1fr)_15rem]"}>
-        <div className="min-w-0 space-y-4 text-[15px] leading-7 text-foreground">
+        <div className={`min-w-0 space-y-4 text-[15px] leading-7 text-foreground ${isBusiness ? "[&_h2]:scroll-mt-16 [&_h3]:scroll-mt-16" : ""}`}>
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
+            rehypePlugins={isBusiness ? [businessHeadingAnchors(publication)] : undefined}
             skipHtml
             urlTransform={(url) => safeExternalUrl(url)}
             components={{
               h1: () => null,
-              h2: ({ children }) => {
+              h2: ({ children, id: anchor }) => {
                 const text = String(children ?? "").trim();
-                const id = headingSlugByText.get(text);
+                const id = isBusiness ? anchor : headingSlugByText.get(text);
                 return (
                   <h2 id={id} className="mt-7 border-b border-border/60 pb-1.5 text-lg font-semibold tracking-tight text-foreground">
                     {children}
                   </h2>
                 );
               },
-              h3: ({ children }) => {
+              h3: ({ children, id: anchor }) => {
                 const text = String(children ?? "").trim();
-                const id = headingSlugByText.get(text);
+                const id = isBusiness ? anchor : headingSlugByText.get(text);
                 return (
                   <h3 id={id} className="mt-5 text-base font-semibold text-foreground">
                     {children}
@@ -155,7 +194,7 @@ export function ResearchMarkdownReader({
               ),
               table: ({ children }) => (
                 <div className="my-4 w-full overflow-x-auto rounded-md border border-border">
-                  <table className="w-full min-w-[32rem] border-collapse text-sm tabular-nums">{children}</table>
+                  <table className={`w-full border-collapse text-sm tabular-nums ${isBusiness ? "[overflow-wrap:anywhere] max-sm:[&_td]:px-2 max-sm:[&_th]:px-2" : "min-w-[32rem]"}`}>{children}</table>
                 </div>
               ),
               thead: ({ children }) => <thead className="bg-muted/60 text-left text-xs font-medium text-muted-foreground">{children}</thead>,
@@ -195,11 +234,12 @@ export function ResearchMarkdownReader({
           <aside className="hidden xl:block">
             <div className="sticky top-6 flex flex-col gap-2 rounded-md border border-border bg-muted/20 p-3">
               <div className="text-xs font-semibold text-muted-foreground">章节目录</div>
-              <nav aria-label="报告章节目录" className="flex flex-col gap-1">
+              <nav aria-label="报告章节目录" className={`flex flex-col gap-1 ${isBusiness ? "max-h-[calc(100dvh-7rem)] overflow-y-auto [&>a]:shrink-0" : ""}`}>
                 {publication.toc.map((entry) => (
                   <a
                     key={entry.anchor}
                     href={`#${entry.anchor}`}
+                    title={isBusiness ? entry.title : undefined}
                     className={
                       entry.level === 3
                         ? "truncate pl-3 text-xs text-muted-foreground hover:text-foreground"

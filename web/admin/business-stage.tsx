@@ -82,9 +82,12 @@ export function AppBusiness({
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">
-          公司业务分析在开启「公司业务」开关或财报更新后自动运行预设目标，也可在此手动重新生成。
-        </p>
+        <div className="min-w-0 space-y-1">
+          <p className="text-sm">客户为什么买这些产品？公司靠什么赚钱？哪些变化会加深或削弱它的护城河？</p>
+          <p className="text-xs text-muted-foreground">
+            开启「公司业务」或财报更新后，系统会自动分析。也可以手动重新运行。
+          </p>
+        </div>
         <div className="flex items-center gap-2">
           <Button type="button" size="sm" variant="outline" onClick={() => void load()}>
             <Refresh size={14} aria-hidden="true" />
@@ -113,7 +116,7 @@ export function AppBusiness({
           <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
             <h3 className="text-base font-semibold">{ticker} 暂无公司业务分析报告</h3>
             <p className="max-w-md text-sm text-muted-foreground">
-              开启该公司业务开关后将自动运行预设目标，或点击右上角「重新运行业务分析」立即触发。
+              点击「重新运行业务分析」，开始研究 {ticker} 的主要产品、客户和竞争优势。
             </p>
           </div>
         )}

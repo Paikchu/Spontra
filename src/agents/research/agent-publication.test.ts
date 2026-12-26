@@ -27,12 +27,12 @@ function fixture(t: TestContext) {
   sql.exec(`
     CREATE TABLE pipeline_outbox(id TEXT, type TEXT, ticker TEXT, cik TEXT, task TEXT, detail TEXT, cause_id TEXT, created_at TEXT);
     CREATE TABLE research_state(k INTEGER, run_id TEXT, status TEXT, spec_json TEXT, stopped INTEGER, data_as_of TEXT,
-      session_id TEXT, operation_id TEXT, progress_summary TEXT, updated_at INTEGER);
+      session_id TEXT, operation_id TEXT, progress_summary TEXT, updated_at INTEGER, skill_json TEXT);
     INSERT INTO research_runs(run_id, skill_id, skill_version, trigger_mode, subject_key, ticker, objective, status, created_at, updated_at)
     VALUES ('run','expectations',1,'auto','expectations:TEST','TEST','study','running','2026-12-01','2026-12-01');
   `);
   const spec = { runId: "run", skillId: "expectations", subjectKey: "expectations:TEST", ticker: "TEST", accessionNumber: null };
-  sql.prepare("INSERT INTO research_state VALUES(1,'run','running',?,0,'2026-12-01','session','op','',0)").run(JSON.stringify(spec));
+  sql.prepare("INSERT INTO research_state VALUES(1,'run','running',?,0,'2026-12-01','session','op','',0,?)").run(JSON.stringify(spec), JSON.stringify({ skillId: "expectations" }));
   const fault = { r2: false, before: false, after: false, projection: false, interrupted: false, cancel: false, offline: false, invalid: false };
   const db = {
     prepare(query: string) {
@@ -164,14 +164,32 @@ test("recovery ignores an older publication of the same subject", async t => {
   assert.equal(f.count("pipeline_outbox"), 1);
 });
 
-test("ordinary research retains its direct Markdown publication path without a recovery watchdog", async t => {
+test("earnings research retains its direct Markdown publication path without a recovery watchdog", async t => {
   const f = fixture(t);
-  f.sql.prepare("UPDATE research_state SET spec_json=?").run(JSON.stringify({
-    runId: "run", skillId: "business", subjectKey: "business:TEST", ticker: "TEST", accessionNumber: null,
-  }));
+  f.sql.prepare("UPDATE research_state SET spec_json=?, skill_json=?").run(JSON.stringify({
+    runId: "run", skillId: "earnings", subjectKey: "earnings:TEST:original", ticker: "TEST", accessionNumber: "original",
+  }), JSON.stringify({ skillId: "earnings" }));
   Object.assign(f.agent, { cachedPrepared: {}, schedule: async () => { throw new Error("unexpected wake"); } });
   await f.agent.recoverSession();
   assert.equal(f.state().status, "completed");
   assert.equal(f.count("research_publications"), 1);
   assert.equal(f.files.size, 1);
+});
+
+test("business recovery cannot publish a cited but unreviewed draft under an edited prompt", async t => {
+  const f = fixture(t);
+  f.sql.prepare("UPDATE research_state SET spec_json=?, skill_json=?").run(JSON.stringify({
+    runId: "run", skillId: "business", subjectKey: "business:TEST", ticker: "TEST", accessionNumber: null,
+  }), JSON.stringify({ skillId: "business", instructionsMd: "自定义报告" }));
+  Object.assign(f.agent, {
+    ctx: { storage: { get: async () => undefined } },
+    businessMaterials: async () => ({ docs: [{ id: "ref-1", title: "合同", text: "按月收取" }], entries: [] }),
+    workspace: { fs: { readFile: async () => "# 商业模式\n\n按月收取 [ref-1]\n\n" + "交付资料。".repeat(70) } },
+  });
+  await f.agent.recoverSession();
+  assert.equal(f.state().status, "failed");
+  assert.match(String(f.state().error_message), /未完成独立证据审查/);
+  assert.equal(f.count("research_publications"), 0);
+  assert.equal(f.count("pipeline_outbox"), 0);
+  assert.equal(f.files.size, 0);
 });

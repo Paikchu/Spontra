@@ -73,7 +73,9 @@ function deepseekApiKeyOf(env: AnalysisEnv): string {
   );
 }
 
-function trimJsonResult(value: unknown, maxChars = 14_000): string {
+const TOOL_RESULT_CHARS = 14_000;
+
+function trimJsonResult(value: unknown, maxChars = TOOL_RESULT_CHARS): string {
   const raw = JSON.stringify(value);
   if (raw.length <= maxChars) return raw;
   const previewLen = Math.max(0, maxChars - 160);
@@ -118,8 +120,44 @@ const readCompanyArgs = z.object({
 
 const readResearchReportArgs = z.object({
   publicationId: z.string().min(1).max(160).describe("The publicationId (or subjectKey) of the Markdown research report."),
-  sectionIndex: z.number().int().min(1).max(50).optional().describe("Optional 1-based section index from the report TOC to read full markdown for that section."),
+  sectionIndex: z.number().int().min(1).optional().describe("Optional 1-based section index from the report TOC."),
+  driverOffset: z.number().int().nonnegative().optional().describe("For the next valuation page, use nextDriverOffset with the returned publication.publicationId and the same sectionIndex."),
 });
+
+function researchToolResult(
+  result: NonNullable<Awaited<ReturnType<typeof getResearchPublicationSection>>>,
+  args: z.infer<typeof readResearchReportArgs>,
+): string {
+  if (result.mode !== "section" || !result.valuationDrivers) return trimJsonResult(result);
+  const offset = args.driverOffset ?? 0;
+  const { drivers } = result.valuationDrivers;
+  if (offset > 0 && args.publicationId !== result.publication.publicationId) {
+    return JSON.stringify({ error: "请用上一页返回的 publication.publicationId 续读同一版本。" });
+  }
+  if (offset >= drivers.length) return JSON.stringify({ error: "估值假设页码超出范围。" });
+  if (offset === 0) {
+    const full = JSON.stringify(result);
+    if (full.length <= TOOL_RESULT_CHARS) return full;
+  }
+
+  // Prefer whole drivers to a truncated JSON preview. The prose and TOC repeat the same hypotheses.
+  const page = {
+    ...result,
+    publication: { ...result.publication, toc: undefined },
+    sectionMarkdown: undefined,
+    sectionMarkdownOmitted: true,
+    valuationDrivers: { ...result.valuationDrivers, drivers: drivers.slice(offset) },
+    driverOffset: offset,
+    totalDrivers: drivers.length,
+    nextDriverOffset: null as number | null,
+  };
+  const records = page.valuationDrivers.drivers;
+  while (records.length > 1 && JSON.stringify(page).length > TOOL_RESULT_CHARS) {
+    records.pop();
+    page.nextDriverOffset = offset + records.length;
+  }
+  return JSON.stringify(page);
+}
 
 const readMacroMonitorArgs = z.object({
   focus: z
@@ -264,7 +302,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     tool({
       name: "read_research_report",
       label: "正在阅读研究报告指定章节…",
-      description: "Read a published Spontra v2 Markdown research report (earnings, business or expectations) by publicationId or subjectKey such as expectations:TICKER. Omit sectionIndex to get the full report (if compact) or summary+TOC; pass sectionIndex (1-based) to read one specific section.",
+      description: "Read a published Spontra v2 Markdown research report (earnings, business or expectations) by publicationId or subjectKey such as expectations:TICKER. Omit sectionIndex for a compact report or outline. Use a 1-based TOC index for one section. The business chapter 估值假设与验证信号 includes structured valuation drivers when available. Pass nextDriverOffset as driverOffset with the returned publication.publicationId and the same sectionIndex to continue.",
       schema: readResearchReportArgs,
       run: readResearchReport,
       replay: "safe",
@@ -514,7 +552,7 @@ async function readResearchReport(ctx: UserAgentToolContext, args: z.output<type
     args.sectionIndex,
   ).catch(() => null);
   if (!result) return JSON.stringify({ error: "未找到该研究报告或正文暂不可用。" });
-  return trimJsonResult(result);
+  return researchToolResult(result, args);
 }
 
 async function readMacroMonitor(ctx: UserAgentToolContext, args: z.output<typeof readMacroMonitorArgs>) {

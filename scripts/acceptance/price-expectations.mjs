@@ -10,7 +10,7 @@ import { SYSTEM_PROMPT_MD, EXPECTATIONS_SKILL_MD } from "../../src/agents/resear
 import { validateMarkdownReport } from "../../src/agents/research/reports/validate.ts";
 import { expectationsSkill } from "../../src/agents/research/skills/expectations/index.ts";
 import { DEFAULT_EXPECTATIONS_OBJECTIVE } from "../../src/agents/research/store/skills.ts";
-import { renderObjectiveTemplate } from "../../src/agents/research/tools/host.ts";
+import { renderObjectiveTemplate } from "../../src/agents/research/skills/registry.ts";
 import { openMarketWorkspace } from "./market-workspace.mjs";
 
 const dir = "benchmarks/price-expectations/v1";

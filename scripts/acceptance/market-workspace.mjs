@@ -1,3 +1,4 @@
+import { builtinModules } from "node:module";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
@@ -9,7 +10,7 @@ function workerScript() {
     entryPoints: [fileURLToPath(new URL("./market-workspace-worker.ts", import.meta.url))],
     bundle: true, write: false, format: "esm", platform: "neutral", target: "es2022",
     conditions: ["workerd", "worker", "browser"], mainFields: ["module", "main"],
-    external: ["node:*", "cloudflare:*"],
+    external: ["node:*", "cloudflare:*", ...builtinModules],
   }).then(result => result.outputFiles[0].text);
   return bundled;
 }

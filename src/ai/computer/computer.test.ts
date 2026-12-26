@@ -7,6 +7,8 @@ import {
   cagr,
   createWebHostModule,
   emptyWorkspaceWebState,
+  executeWebRead,
+  executeWebSearch,
   parseCsv,
   parseCsvRows,
   pctChange,
@@ -75,6 +77,67 @@ test("web host module blocks SEC domain and enforces quota + prompt injection fi
 
   await assert.rejects(async () => { await mod.read!([`https://www.${SEC_DOMAIN}/filing`], {} as never); }, /forbidden/i);
   await assert.rejects(async () => { await mod.search!(["second search"], {} as never); }, /exhausted/i);
+});
+
+test("parallel web calls reserve per-state slots before I/O without persisting unfinished work", async () => {
+  const state = emptyWorkspaceWebState();
+  const policy = { operationId: "parallel", maxSearches: 2, maxWebReads: 1 };
+  const env = {} as AnalysisEnv;
+  const calls: string[] = [];
+  const gate = Promise.withResolvers<void>();
+  const search = (query: string) => executeWebSearch(env, policy, state, query, {
+    searchProvider: async () => {
+      calls.push(query);
+      if (query === "slow") await gate.promise;
+      return [];
+    },
+  });
+  const read = (path: string) => executeWebRead(env, policy, state, "https://example.test/" + path, {
+    fetchPage: async () => {
+      calls.push(path);
+      await gate.promise;
+      return { text: "Published page" };
+    },
+  });
+  const slow = search("slow"), page = read("product");
+  const [fast] = await Promise.all([
+    search("fast"),
+    assert.rejects(search("blocked search"), /search allowance exhausted/),
+    assert.rejects(read("blocked page"), /read allowance exhausted/),
+  ]);
+  assert.deepEqual(calls, ["slow", "product", "fast"]);
+  assert.equal(fast.remainingSearches, 0);
+  assert.equal(fast.remainingWebReads, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(state)), { used: { searches: 1, webReads: 0 }, hits: [], fetched: {} });
+  gate.resolve();
+  await Promise.all([slow, page]);
+  assert.equal((await read("product")).reused, true);
+  assert.deepEqual(state.used, { searches: 2, webReads: 1 });
+  assert.equal(calls.length, 3);
+});
+
+test("failed and rejected web results release reservations without charging usage", async () => {
+  const state = emptyWorkspaceWebState();
+  const policy = { operationId: "retry", maxSearches: 1, maxWebReads: 1, asOf: "2026-12-01" };
+  const env = {} as AnalysisEnv;
+  const url = "https://example.test/customer";
+  await assert.rejects(executeWebSearch(env, policy, state, "search", {
+    searchProvider: async () => { throw new Error("provider unavailable"); },
+  }), /provider unavailable/);
+  await assert.rejects(executeWebRead(env, policy, state, url, {
+    fetchPage: async () => { throw new Error("page unavailable"); },
+  }), /page unavailable/);
+  await assert.rejects(executeWebRead(env, policy, state, url, {
+    fetchPage: async () => ({ text: " " }),
+  }), /no readable content/);
+  await assert.rejects(executeWebRead(env, policy, state, url, {
+    fetchPage: async () => ({ text: "Future", publishedAt: "2026-12-02" }),
+  }), /exceeds asOf/);
+  assert.deepEqual(state, emptyWorkspaceWebState());
+  await executeWebSearch(env, policy, state, "retry", { searchProvider: async () => [{ title: "Customer", url, snippet: "Hit" }] });
+  await executeWebRead(env, policy, state, "h1", { fetchPage: async () => ({ text: "Published" }) });
+  assert.equal((await executeWebRead(env, policy, state, url)).reused, true);
+  assert.deepEqual(state.used, { searches: 1, webReads: 1 });
 });
 
 test("UTILS_MODULE_SOURCE exports the ESM financial functions for codemode:utils", async () => {

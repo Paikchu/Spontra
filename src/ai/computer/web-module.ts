@@ -12,6 +12,17 @@ import type { WorkspaceWebHit, WorkspaceWebPolicy, WorkspaceWebState } from "./c
 const PAGE_CACHE_MS = 24 * 60 * 60_000;
 const MAX_RETURN_CHARS = 30_000;
 
+// Concurrent host calls share a state. Reservations must not leak into persisted usage snapshots.
+const inFlight = new WeakMap<WorkspaceWebState, WorkspaceWebState["used"]>();
+function pendingFor(state: WorkspaceWebState) {
+  let pending = inFlight.get(state);
+  if (!pending) {
+    pending = { searches: 0, webReads: 0 };
+    inFlight.set(state, pending);
+  }
+  return pending;
+}
+
 export function emptyWorkspaceWebState(): WorkspaceWebState {
   return { used: { searches: 0, webReads: 0 }, hits: [], fetched: {} };
 }
@@ -112,16 +123,23 @@ export async function executeWebSearch(
   remainingWebReads: number;
   hits: WorkspaceWebHit[];
 }> {
-  if (state.used.searches >= policy.maxSearches) {
+  const pending = pendingFor(state);
+  if (state.used.searches + pending.searches >= policy.maxSearches) {
     throw new Error("web search allowance exhausted");
   }
   const query = rawQuery.trim();
   if (!query) throw new Error("missing search query");
 
   const excludeDomains = [SEC_DOMAIN, ...EXCLUDED_HOSTS];
-  const rawHits = await (deps.searchProvider
-    ? deps.searchProvider(query, excludeDomains)
-    : defaultSearch(env, policy, query, excludeDomains));
+  let rawHits;
+  pending.searches++;
+  try {
+    rawHits = await (deps.searchProvider
+      ? deps.searchProvider(query, excludeDomains)
+      : defaultSearch(env, policy, query, excludeDomains));
+  } finally {
+    pending.searches--;
+  }
   state.used.searches += 1;
 
   const accepted: WorkspaceWebHit[] = [];
@@ -147,8 +165,8 @@ export async function executeWebSearch(
 
   return {
     query,
-    remainingSearches: Math.max(0, policy.maxSearches - state.used.searches),
-    remainingWebReads: Math.max(0, policy.maxWebReads - state.used.webReads),
+    remainingSearches: Math.max(0, policy.maxSearches - state.used.searches - pending.searches),
+    remainingWebReads: Math.max(0, policy.maxWebReads - state.used.webReads - pending.webReads),
     hits: accepted,
   };
 }
@@ -209,52 +227,54 @@ export async function executeWebRead(
     };
   }
 
-  if (state.used.webReads >= policy.maxWebReads) {
+  const pending = pendingFor(state);
+  if (state.used.webReads + pending.webReads >= policy.maxWebReads) {
     throw new Error("web read allowance exhausted");
   }
 
-  const fetched = await (deps.fetchPage
-    ? deps.fetchPage(targetUrl)
-    : defaultFetchPage(env, policy, targetUrl));
-  const resolvedPublishedAt = validPublishedDate(fetched.publishedAt) ?? hitPublishedAt;
-  if (isAfterCutoff(resolvedPublishedAt, policy.asOf)) {
-    throw new Error(`source publishedAt ${resolvedPublishedAt} exceeds asOf ${policy.asOf}`);
+  let record;
+  pending.webReads++;
+  try {
+    const fetched = await (deps.fetchPage
+      ? deps.fetchPage(targetUrl)
+      : defaultFetchPage(env, policy, targetUrl));
+    const resolvedPublishedAt = validPublishedDate(fetched.publishedAt) ?? hitPublishedAt;
+    if (isAfterCutoff(resolvedPublishedAt, policy.asOf)) {
+      throw new Error(`source publishedAt ${resolvedPublishedAt} exceeds asOf ${policy.asOf}`);
+    }
+    const cleanText = stripInstructions(fetched.text ?? "").trim();
+    if (!cleanText) {
+      throw new Error(`${hostOf(targetUrl)} returned no readable content`);
+    }
+    const digest = await sha256(cleanText);
+    // Distinct URLs can serve identical content. Keep both citations while sharing the R2 object.
+    const id = `w${(await sha256(targetUrl)).slice(0, 16)}`;
+    const r2Key = `public-research/evidence/${digest}.txt`;
+    if (env.SEC_FILINGS) {
+      await env.SEC_FILINGS.put(r2Key, cleanText, {
+        httpMetadata: { contentType: "text/plain; charset=utf-8" },
+        onlyIf: { etagDoesNotMatch: "*" },
+      }).catch(() => undefined);
+    }
+    record = {
+      id,
+      url: targetUrl,
+      title: hitTitle || hostOf(targetUrl),
+      publishedAt: resolvedPublishedAt,
+      text: cleanText.slice(0, MAX_RETURN_CHARS),
+      sha256: digest,
+      r2Key,
+    };
+    state.fetched[id] = record;
+    state.used.webReads++;
+  } finally {
+    pending.webReads--;
   }
-  const cleanText = stripInstructions(fetched.text ?? "").trim();
-  if (!cleanText) {
-    throw new Error(`${hostOf(targetUrl)} returned no readable content`);
-  }
-  state.used.webReads += 1;
-  const digest = await sha256(cleanText);
-  const id = `w${digest.slice(0, 12)}`;
-  const r2Key = `public-research/evidence/${digest}.txt`;
-  if (env.SEC_FILINGS) {
-    await env.SEC_FILINGS.put(r2Key, cleanText, {
-      httpMetadata: { contentType: "text/plain; charset=utf-8" },
-      onlyIf: { etagDoesNotMatch: "*" },
-    }).catch(() => undefined);
-  }
-
-  const record = {
-    id,
-    url: targetUrl,
-    title: hitTitle || hostOf(targetUrl),
-    publishedAt: resolvedPublishedAt,
-    text: cleanText,
-    sha256: digest,
-    r2Key,
-  };
-  state.fetched[id] = record;
 
   return {
-    id: record.id,
-    url: record.url,
-    title: record.title,
-    publishedAt: record.publishedAt,
-    sha256: record.sha256,
-    r2Key: record.r2Key,
-    remainingWebReads: Math.max(0, policy.maxWebReads - state.used.webReads),
-    text: wrapUntrusted(hostOf(targetUrl), cleanText.slice(0, MAX_RETURN_CHARS)),
+    ...record,
+    remainingWebReads: Math.max(0, policy.maxWebReads - state.used.webReads - pending.webReads),
+    text: wrapUntrusted(hostOf(targetUrl), record.text),
   };
 }
 

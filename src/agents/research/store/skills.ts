@@ -9,7 +9,9 @@ import {
 import { BUSINESS_SKILL_MD, EARNINGS_SKILL_MD, EXPECTATIONS_SKILL_MD } from "../prompts-source.ts";
 
 export const DEFAULT_BUSINESS_OBJECTIVE =
-  "系统研究 {{companyName}}（{{ticker}}）的核心商业模式、主要业务线与收入利润驱动、护城河与竞争格局、行业及技术/监管变化带来的长期影响，并总结后续需要持续跟踪的关键问题。";
+  "给初次了解 {{companyName}}（{{ticker}}）的投资者讲清各主要产品如何解决客户问题、如何运作和赚钱、谁供货与谁付费。用产品资料、客户和对手证据交叉检验护城河与替代风险，结合年报和电话会判断重点投入是否值得、外部变化的利弊，以及哪些可跟踪的业务信号会改变估值假设。";
+
+const BUSINESS_DEFAULT_VERSION = 3;
 
 export const DEFAULT_EARNINGS_OBJECTIVE =
   "深度分析 {{companyName}}（{{ticker}}）本次披露的 {{form}}（报告期 {{periodEnd}}）财报与电话会，拆解核心财务表现、经营趋势、管理层指引与口径变化、潜在风险，并与历史季度进行对比。";
@@ -129,7 +131,7 @@ export function buildDefaultSkillConfig(env: AnalysisEnv, skillId: ResearchSkill
   const { providerId, modelId } = defaultModelAndProvider(env);
   return {
     skillId: def.skillId,
-    version: 1,
+    version: skillId === "business" ? BUSINESS_DEFAULT_VERSION : 1,
     isActive: true,
     displayName: def.displayName,
     providerId,
@@ -157,8 +159,7 @@ export async function getActiveResearchSkill(
   const row = await db
     .prepare("SELECT * FROM research_skills WHERE skill_id = ? AND is_active = 1 LIMIT 1")
     .bind(skillId)
-    .first<SkillRow>()
-    .catch(() => null);
+    .first<SkillRow>();
   return row ? rowToConfig(row) : buildDefaultSkillConfig(env, skillId);
 }
 
@@ -172,9 +173,17 @@ export async function getResearchSkillVersion(
   const row = await db
     .prepare("SELECT * FROM research_skills WHERE skill_id = ? AND version = ? LIMIT 1")
     .bind(skillId, version)
-    .first<SkillRow>()
-    .catch(() => null);
-  return row ? rowToConfig(row) : await getActiveResearchSkill(db, env, skillId);
+    .first<SkillRow>();
+  // Migration 0096 archived implicit v1/v2 prompts for runs that selected
+  // them before deployment. Their provider and model were resolved at launch.
+  if (row?.skill_id === "business" && row.updated_by === `system:default-v${row.version}` && !row.model_id) {
+    return { ...rowToConfig(row), ...defaultModelAndProvider(env), isDefault: true };
+  }
+  if (row) return rowToConfig(row);
+  if (skillId === "business" && version === BUSINESS_DEFAULT_VERSION) {
+    return buildDefaultSkillConfig(env, skillId);
+  }
+  return getActiveResearchSkill(db, env, skillId);
 }
 
 export async function listResearchSkills(
@@ -198,7 +207,9 @@ export async function saveResearchSkill(
     .prepare("SELECT COALESCE(MAX(version), 0) AS max_ver FROM research_skills WHERE skill_id = ?")
     .bind(skillId)
     .first<{ max_ver: number }>();
-  const nextVersion = Number(maxRow?.max_ver ?? 0) + 1;
+  // Reserve the in-memory business default so an admin save cannot shadow a run
+  // that was just launched with that version but has not yet loaded its skill.
+  const nextVersion = Math.max(Number(maxRow?.max_ver ?? 0), skillId === "business" ? BUSINESS_DEFAULT_VERSION : 0) + 1;
   const defaults = buildDefaultSkillConfig(env, skillId);
 
   const next: ResearchSkillConfig = patch.resetToDefault

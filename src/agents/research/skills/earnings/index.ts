@@ -1,3 +1,4 @@
+import { PLAN_TOOLS, WEB_TOOLS } from "../../tools/policy.ts";
 import { readFilingMaterialState, readMaterialSnapshot } from "../../../../foundation/filing-material/store.ts";
 import { exportMaterialWorkspaceFiles } from "../../../../foundation/filing-material/export.ts";
 import { filingFullText } from "../../../../foundation/filing-material/fulltext.ts";
@@ -40,6 +41,12 @@ async function loadLatestTranscript(
 
 export const earningsSkill: ResearchSkillDefinition = {
   id: "earnings",
+  tools: {
+    research: PLAN_TOOLS,
+    web: WEB_TOOLS,
+    sec: ["readOriginal", "readTranscript", "readPriorFiling"],
+    business: [],
+  },
   displayName: "财报分析",
   subjectKey: ({ ticker, accessionNumber }) =>
     `earnings:${ticker.trim().toUpperCase()}:${(accessionNumber || "latest").trim()}`,

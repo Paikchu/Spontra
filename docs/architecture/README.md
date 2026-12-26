@@ -13,7 +13,7 @@
 | 资源 | 主要内容 | 实现 |
 | --- | --- | --- |
 | D1 · `DB` | 申报索引、报表、宏观序列、研究进度与版本、订阅、持仓缓存和模型用量 | [数据库迁移](../../migrations) · [用量记录](../../src/ai/runs/usage.ts) |
-| R2 · `SEC_FILINGS` | 申报原件与材料快照、网页证据、已发布 Markdown | [材料存储](../../src/foundation/filing-material/store.ts) · [报告存储](../../src/agents/research/store/publications.ts) |
+| R2 · `SEC_FILINGS` | 申报原件与材料快照、网页证据、已发布 Markdown 与随附的估值假设文件 | [材料存储](../../src/foundation/filing-material/store.ts) · [报告存储](../../src/agents/research/store/publications.ts) |
 | 实例内的 SQLite | 研究的运行状态、工作区和用量预留，或用户的消息、简报、规则和提醒冷却时间 | [研究实例](../../src/agents/research/agent.ts) · [用户实例](../../src/agents/user/chat/durable-agent.ts) |
 | `LOADER`、`BROWSER`、`AI` | 分别运行隔离代码、渲染申报 PDF、转换网页。模型经单独的服务商配置调用 | [工作区](../../src/agents/research/tools/index.ts) · [PDF](../../src/foundation/filing-material/pdf-render.ts) · [网页](../../src/ai/web-search/research-search.ts) · [模型](../../src/ai/providers/index.ts) |
 
@@ -29,7 +29,7 @@
 
 | 技能 | 自动检查时机 | 工作区资料 | 可调用的 `codemode:sec` 方法 |
 | --- | --- | --- | --- |
-| [公司业务 business](../../src/agents/research/skills/business/index.ts) | 财务数据发布、年报材料就绪或 `tree` 设置变化。需要已有可用财务报表 | 公司信息、财务 CSV、申报索引与补充资料 | `readFiling` 按申报编号取已准备的正文和关键词附近的片段 |
+| [公司业务 business](../../src/agents/research/skills/business/index.ts) | 财务数据发布、年报材料就绪或 `tree` 设置变化。需要已有可用财务报表 | 公司信息、财务 CSV、申报索引、近一年内最多两篇电话会与补充资料 | `readFiling` 按申报编号查询正文和附件，按关键词定位片段 |
 | [市场预期 expectations](../../src/agents/research/skills/expectations/index.ts) | 管理员手动按股票发起，无自动推送 | 行情、财务和资本结构线索、申报索引、上期研究信息 | `readFiling` 按申报编号查询 |
 | [财报 earnings](../../src/agents/research/skills/earnings/index.ts) | 符合表单条件的材料就绪、电话会入库或 `filings` 设置变化。自动任务重新选取最近符合条件的申报 | 申报信息、最多 12 期财务 CSV 和补充资料。材料就绪时加入原文和表格，电话会有记录时加入 | `readOriginal` 核对原始出处，`readTranscript` 分段读电话会，`readPriorFiling` 查往期材料 |
 
@@ -41,12 +41,15 @@
 
 [工作区工具](../../src/agents/research/tools/registry.ts) 中，`read`、`ls`、`find`、`grep` 允许并行读取。`write`、`edit`、`delete` 和 `exec` 串行执行。前三者只改工作区文件，发布由宿主执行。`exec` 依赖 `LOADER`，沙箱配置 `globalOutbound: null`，外部访问由[宿主模块](../../src/agents/research/tools/host.ts) 处理。
 
+`exec` 可以导入以下五个模块。[技能代码](../../src/agents/research/skills/registry.ts)声明可用方法。[权限检查](../../src/agents/research/tools/policy.ts)还会按任务保存的联网开关和搜索额度限制访问。后台修改写作指令不会扩大权限。
+
 | 模块 | 方法 | 资源和条件 |
 | --- | --- | --- |
 | `codemode:research` | `getPlan`、`updatePlan`、`startFollowupRound`、`recordSource`、`reportProgress` | 计划、补查、来源、进度。实例状态同步到 D1 的 `research_runs` 与 `research_steps` |
 | `codemode:utils` | `parseCsvRows`、`parseCsv`、`round`、`safeDiv`、`pctChange`、`bpsDiff`、`cagr`、`reverseMultiple` | [本地 CSV 解析和财务计算](../../src/ai/computer/utils.ts)，不访问网络 |
 | `codemode:web` | `search`、`read` | 技能启用联网且搜索上限大于零时开放。DeepSeek 提供搜索。[网页读取](../../src/ai/web-search/page.ts) 优先直读，必要时回退到提供商。结果可缓存在 D1 和 R2。SEC 原文走归档层 |
 | `codemode:sec` | 见上表中的两套方法 | 仅转发到当前技能提供的方法。缺少授权的方法会拒绝执行，缺材料则按各方法返回状态 |
+| `codemode:business` | [`collectEvidence`](../../src/agents/research/skills/business/evidence.ts) | 仅公司业务研究可用。从已读网页、申报、电话会或补充材料定位引文。关闭联网后仍可核对本地材料 |
 
 [默认配置](../../src/agents/research/store/skills.ts) 允许业务研究执行 20 分钟、800 万 Token、20 次搜索，财报研究执行 25 分钟、1,000 万 Token、12 次搜索。市场预期研究默认执行 20 分钟、800 万 Token、16 次搜索。三者默认都允许补查 2 轮。实际任务采用 D1 中的技能版本和模型选择，可由后台调整。这些数值不代表线上实时设置或费用上限。
 
@@ -56,7 +59,9 @@
 
 [执行器](../../src/agents/research/agent.ts) 首先取 `/workspace/out/report.md`。文件为空或读取失败时尝试最后一条模型回复。两种来源都经过[同一校验](../../src/agents/research/reports/validate.ts)，包括最少 300 个字符、一级标题、代码围栏和危险标签或链接检查。这一步检查文档结构，不核实财务事实。
 
-[发布器](../../src/agents/research/store/publications.ts) 先写入 R2 并确认对象可读，再用一个 D1 批次登记版本、更新当前版本指针并写入 `research.published`。校验失败或 R2 回读为空时，旧的当前版本保持可读。取消与失败分别记作 `cancelled` 和 `failed`。
+公司业务报告还要通过[行内引文核对](../../src/agents/research/skills/business/citations.ts)和[独立反方审查](../../src/agents/research/skills/business/review.ts)。`collectEvidence` 只能证明找到了原句。ResearchAgent 会另发审查请求，核对上下文是否支持文中的判断。自定义指令也要经过这两项检查。只有[内置业务模板](../business-research.md)要求六个章节，并从最终稿提取 `valuation-drivers.json`。
+
+[发布器](../../src/agents/research/store/publications.ts) 先把正文和随附的估值假设文件写入 R2，回读并核对内容，再用一个 D1 批次登记版本、更新当前版本指针并写入 `research.published`。审查或写入校验失败时，上一版报告保持可读。取消与失败分别记作 `cancelled` 和 `failed`。
 
 ## UserAgent
 
@@ -68,8 +73,8 @@
 
 | [工具](../../src/agents/user/chat/tools.ts) | 它能做什么 | 读取或修改什么 |
 | --- | --- | --- |
-| `read_company_research` | 查公司有哪些已发布研究和最新动态 | D1 中的财报与业务报告摘要、目录和 SEC 事件 |
-| `read_research_report` | 按编号读短报告、长报告目录或某个章节 | 通过[报告服务](../../src/interface/services/research.ts) 读 D1 和 R2，不能改稿或发起新研究 |
+| `read_company_research` | 查公司有哪些已发布研究和最新动态 | D1 中的财报、公司业务、市场预期报告摘要与目录，以及 SEC 事件 |
+| `read_research_report` | 按编号读短报告、长报告目录或某个章节。读取业务报告的「估值假设与验证信号」章节时可按页获取结构化假设 | 通过[报告服务](../../src/interface/services/research.ts) 读 D1 和 R2，不能改稿或发起新研究 |
 | `attach_report_card` | 在对话中附带跳转入口 | 报告、申报、公司动态、宏观或持仓的卡片 |
 | `read_macro_monitor` | 读收益率曲线、风险信号、估值参数及历史序列 | [宏观数据快照](../../src/foundation/macro/reader.ts)，可附提醒卡片 |
 | `get_portfolio_snapshot` | 查看持仓、敞口、压力测试和风险诊断 | 限持仓账户所有者，默认读取快照，可要求只读刷新 |

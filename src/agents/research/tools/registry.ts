@@ -2,8 +2,11 @@ import type { Workspace, WorkspaceModuleFunctions } from "@cloudflare/computer";
 import { createPiTools } from "@cloudflare/computer/tools/pi-ai";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { UTILS_MODULE_SOURCE } from "../../../ai/computer/utils-source.ts";
+import { BUSINESS_TOOLS } from "../skills/business/evidence.ts";
+import { PLAN_TOOLS, SEC_SIGNATURES, WEB_TOOLS } from "./policy.ts";
 
 export type ResearchHostModules = {
+  business?: WorkspaceModuleFunctions;
   web?: WorkspaceModuleFunctions;
   research?: WorkspaceModuleFunctions;
   sec?: WorkspaceModuleFunctions;
@@ -23,29 +26,20 @@ export function createResearchModules(dispatch: ResearchModuleResolver) {
       return handler(args, ctx);
     };
 
+  // A workspace can be created before its Skill is known. Resolve permissions on every call.
+  const bind = (namespace: keyof ResearchHostModules, names: readonly string[]) =>
+    Object.fromEntries(names.map(name => [name, callHost(namespace, name)]));
+
   return {
     "codemode:utils": {
       source: UTILS_MODULE_SOURCE,
       description:
         "CSV 与财务精度计算工具：parseCsvRows(text), parseCsv(text), round(n, d=2), safeDiv(a, b, d?), pctChange(cur, prior, d=2), bpsDiff(curPct, priorPct, d=1), cagr(start, end, periods, d=2), reverseMultiple(input)。",
     },
-    "codemode:web": {
-      search: callHost("web", "search"),
-      read: callHost("web", "read"),
-    },
-    "codemode:research": {
-      getPlan: callHost("research", "getPlan"),
-      updatePlan: callHost("research", "updatePlan"),
-      startFollowupRound: callHost("research", "startFollowupRound"),
-      recordSource: callHost("research", "recordSource"),
-      reportProgress: callHost("research", "reportProgress"),
-    },
-    "codemode:sec": {
-      readFiling: callHost("sec", "readFiling"),
-      readOriginal: callHost("sec", "readOriginal"),
-      readTranscript: callHost("sec", "readTranscript"),
-      readPriorFiling: callHost("sec", "readPriorFiling"),
-    },
+    "codemode:web": bind("web", WEB_TOOLS),
+    "codemode:research": bind("research", PLAN_TOOLS),
+    "codemode:sec": bind("sec", Object.keys(SEC_SIGNATURES)),
+    "codemode:business": bind("business", BUSINESS_TOOLS),
   };
 }
 

@@ -707,7 +707,8 @@ export class UserAgent extends Agent<Env> {
 - 涉及用户持仓、保证金、期权风险或调仓建议时，先调用 \`get_portfolio_snapshot\` 核对最新实盘快照。
 - 涉及减/加仓、平仓或目标权重调整时，主动调用 \`simulate_position_change\` 生成调仓前后对比交互卡片。
 - 当用户同意或你建议新增/修改仓位或宏观风控红线（含 10Y-2Y / 10Y-3M 倒挂、HY OAS、10Y 实际利率）时，调用 \`manage_risk_guardrails\`（建议用 \`propose\` 生成确认卡，明确指令用 \`apply\` 直接生效）。
-- 涉及个股基本面、商业模式或财报时，优先用 \`read_company_research\` 获取已发布的报告摘要和目录，用 \`read_research_report\` 读取全文或指定章节，再用 \`attach_report_card(kind="research_publication")\` 挂载直达报告的卡片。
+- 用户初次了解公司、询问产品、商业模式、护城河或估值驱动时，先用 \`read_company_research\` 的 \`sections=["business"]\` 获取目录，再用 \`read_research_report\` 按 publicationId 和 sectionIndex 读取对应产品、竞争或验证信号。先讲客户为何付钱，再谈优势、反证和未知项。业绩问题用 \`sections=["filings"]\`，需要对照时可同时读取两类。
+- 用 \`attach_report_card(kind="research_publication")\` 挂载已读取的报告，沿用报告返回的 ticker、publicationId 和 skillId。
 - 查询某只股票的市场预期、股价隐含条件或预期差时，优先在 \`read_company_research\` 中指定 \`sections=["expectations"]\`。说明数据日期和关键假设，区分已披露数据、股价反推结果与独立判断。若未找到市场预期报告，说明缺口，不要把公司业务或财报分析当作市场预期报告。
 - 需要最新市场动态、新闻或外部信息时，使用 DeepSeek 官方 \`web_search\` / \`web_fetch\`。估值模块当前暂未开放。
 - 用户可发送「记录投资逻辑 股票代码 持有理由」「查看投资逻辑 股票代码」或「删除投资逻辑 股票代码」管理个人判断。只有系统明确确认后才可称已保存，不能从持仓反推个人理由。
@@ -1283,7 +1284,7 @@ ${macroContextBlock}${proactiveBlock}
         case "portfolio_snapshot":
           return "[用户附加动作：请先读取最新持仓快照并结合仓位分析]";
         case "ticker":
-          return `[用户附加标的：${a.ticker ?? a.label}，请查阅该标的已发布的公司业务报告和财报分析]`;
+          return `[用户附加标的：${a.ticker ?? a.label}，请按问题查阅该标的已发布的公司业务、财报或市场预期报告]`;
         case "rebalance_request":
           return `[用户附加动作：请调用 simulate_position_change 进行调仓前后风控推演${a.ticker ? `（涉及 ${a.ticker}）` : ""}]`;
         case "guardrail_review":

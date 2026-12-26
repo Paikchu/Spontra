@@ -1,3 +1,4 @@
+import { PLAN_TOOLS, WEB_TOOLS } from "../../tools/policy.ts";
 import type { ResearchSourceRead } from "../../contract.ts";
 import type { ResearchSkillDefinition } from "../../tools/host.ts";
 import { companySecModule } from "../company-sec.ts";
@@ -14,6 +15,12 @@ function priceContext(snapshot: FrozenSnapshot): string {
 
 export const expectationsSkill: ResearchSkillDefinition = {
   id: "expectations",
+  tools: {
+    research: PLAN_TOOLS,
+    web: WEB_TOOLS,
+    sec: ["readFiling"],
+    business: [],
+  },
   displayName: "市场预期",
   subjectKey: ({ ticker }) => `expectations:${ticker.trim().toUpperCase()}`,
   async prepareWorkspace(env, input) {
@@ -61,7 +68,7 @@ export const expectationsSkill: ResearchSkillDefinition = {
         { path: "/workspace/in/filings-index.json", content: JSON.stringify(filings, null, 2) },
         { path: "/workspace/in/references.json", content: JSON.stringify(input.referenceInputs) },
       ],
-      secHostModule: companySecModule(env, ticker),
+      secHostModule: companySecModule(env, ticker, asOf),
     };
   },
 };

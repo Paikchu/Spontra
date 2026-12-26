@@ -62,13 +62,15 @@ function groupTotal<Group extends string>(lines: CapitalLine<Group>[] | null, gr
   return formatDecimal(group === "capex" ? -sum : sum, places);
 }
 
-function quarterValues(quarter: BusinessFlowQuarter, capital?: CapitalQuarter) {
+function quarterValues(quarter: BusinessFlowQuarter, capital?: CapitalQuarter, asOf?: string) {
   const { periodStart, periodEnd, currency, scale, figures } = quarter;
   const flow = capital?.cashFlow;
   const cashFlow = flow?.periodEnd === periodEnd && flow.currency === currency
-    && (!periodStart || periodStart === flow.periodStart) ? flow : null;
+    && (!periodStart || periodStart === flow.periodStart)
+    && (!asOf || !flow.sources?.some(source => source.filedAt.slice(0, 10) > asOf)) ? flow : null;
   const sheet = capital?.balanceSheet;
-  const balance = sheet?.asOf === periodEnd && sheet.currency === currency ? sheet : null;
+  const balance = sheet?.asOf === periodEnd && sheet.currency === currency
+    && (!asOf || !sheet.source?.filedAt || sheet.source.filedAt.slice(0, 10) <= asOf) ? sheet : null;
   return {
     revenue: inCurrencyUnits(figures.revenue, scale),
     grossProfit: inCurrencyUnits(figures.gross, scale),
@@ -83,21 +85,32 @@ function quarterValues(quarter: BusinessFlowQuarter, capital?: CapitalQuarter) {
 
 const commonColumns = ["revenue", "grossProfit", "operatingIncome", "netIncome", "operatingCashFlow", "capex"] as const;
 
-export function buildResearchFinancials(skill: ResearchSkillId, flow: PublicBusinessFlow | null, derived: MapDerived | null) {
+export function buildResearchFinancials(
+  skill: ResearchSkillId,
+  flow: PublicBusinessFlow | null,
+  derived: MapDerived | null,
+  asOf?: string,
+) {
   const business = skill === "business";
   const header = business
-    ? ["periodEnd", "fiscal", ...commonColumns, "cash", "debt", "segments", "currency"]
+    ? ["periodEnd", "fiscal", ...commonColumns, "research", "cash", "debt", "segments", "currency"]
     : ["periodEnd", ...commonColumns, "currency"];
 
   const byPeriod = new Map<string, BusinessFlowQuarter>();
   for (const quarter of derived?.reports?.quarters ?? []) byPeriod.set(quarter.periodEnd, quarter);
   for (const quarter of flow?.quarters ?? []) byPeriod.set(quarter.periodEnd, quarter);
-  const latestFirst = [...byPeriod.values()].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
+  const latestFirst = [...byPeriod.values()]
+    .filter(q => !asOf || (q.periodEnd <= asOf && (!q.reportedAt || q.reportedAt.slice(0, 10) <= asOf)
+      && !q.sources?.some(source => source.publishedAt && source.publishedAt.slice(0, 10) > asOf)))
+    .sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
   const quarters = business ? latestFirst : latestFirst.slice(0, MAX_EARNINGS_QUARTERS);
+  const productLeads = business ? [...new Set(quarters[0]?.segments.flatMap(segment =>
+    segment.id === "reported-company-total" ? [] : [segment.name, ...segment.products],
+  ))] : [];
   const capitalByPeriod = new Map(derived?.capital?.quarters.map(quarter => [quarter.periodEnd, quarter]));
 
   const rows = quarters.map(quarter => {
-    const values = quarterValues(quarter, capitalByPeriod.get(quarter.periodEnd));
+    const values = quarterValues(quarter, capitalByPeriod.get(quarter.periodEnd), asOf);
     const common = commonColumns.map(key => values[key]);
     if (!business) return csvRow([quarter.periodEnd, ...common, quarter.currency]);
     const fiscal = quarter.fiscalYear && quarter.fiscalQuarter ? `FY${quarter.fiscalYear}Q${quarter.fiscalQuarter}` : "";
@@ -105,19 +118,21 @@ export function buildResearchFinancials(skill: ResearchSkillId, flow: PublicBusi
       .slice(0, MAX_BUSINESS_SEGMENTS)
       .map(segment => `${segment.name}:${inCurrencyUnits(segment.revenue, quarter.scale)}`)
       .join(" | ");
-    return csvRow([quarter.periodEnd, fiscal, ...common, values.cash, values.debt, segments, quarter.currency]);
+    const research = inCurrencyUnits(quarter.figures.research, quarter.scale);
+    return csvRow([quarter.periodEnd, fiscal, ...common, research, values.cash, values.debt, segments, quarter.currency]);
   });
   return {
     csv: [csvRow(header), ...rows].join("\n"),
     quarterCount: quarters.length,
+    productLeads,
     latestPeriod: quarters[0]?.periodEnd,
     currency: quarters[0]?.currency,
   };
 }
 
-export async function readResearchFinancials(db: D1Database | undefined, ticker: string, skill: ResearchSkillId) {
+export async function readResearchFinancials(db: D1Database | undefined, ticker: string, skill: ResearchSkillId, asOf?: string) {
   const publication = db ? await readCompletePublicationForTicker(db, ticker).catch(() => null) : null;
   const flow = publication?.status === "ready" ? publication.flow : null;
   const derived = db && flow ? await readMapDerived(db, flow).catch(() => null) : null;
-  return buildResearchFinancials(skill, flow, derived);
+  return buildResearchFinancials(skill, flow, derived, asOf);
 }

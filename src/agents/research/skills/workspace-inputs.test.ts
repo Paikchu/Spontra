@@ -98,6 +98,10 @@ test("all research skills mount published income figures and matching capital da
     const filename = skill.id === "earnings" ? "financials-history.csv" : "financials.csv";
     const csv = workspace.workspaceFiles.find(file => file.path === "/workspace/in/" + filename)?.content;
     assert.ok(typeof csv === "string");
+    if (skill.id === "business") {
+      assert.deepEqual(workspace.productLeads, ['Cloud, "Core"']);
+      assert.equal(workspace.documents?.find(doc => doc.id === "financials")?.text, csv);
+    }
     const [row, previous] = parseCsv(csv);
     if (skill.id === "expectations") {
       assert.deepEqual([row.periodEnd, row.revenue, row.grossProfit, row.operatingIncome, row.netIncome, row.currency],
@@ -112,7 +116,7 @@ test("all research skills mount published income figures and matching capital da
     assert.deepEqual(row, {
       periodEnd, revenue: "120000", grossProfit: "60000", operatingIncome: "40000", netIncome: "30000",
       operatingCashFlow: "32000", capex: "26", currency,
-      ...(skill.id === "business" ? { fiscal: "", cash: "100", debt: "40", segments: 'Cloud, "Core":120000' } : {}),
+      ...(skill.id === "business" ? { fiscal: "", research: "", cash: "100", debt: "40", segments: 'Cloud, "Core":120000' } : {}),
     });
     assert.equal(previous?.operatingCashFlow, "");
     assert.equal(previous?.capex, "");

@@ -1,4 +1,4 @@
-import type { TocEntry } from "../contract.ts";
+import type { ResearchSkillId, TocEntry } from "../contract.ts";
 
 export type ReportValidationResult =
   | { ok: true; markdown: string; title: string; summary: string; toc: TocEntry[] }
@@ -36,7 +36,7 @@ export function slugifyHeading(title: string, index: number): string {
   return cleaned ? `sec-${index}-${cleaned}` : `sec-${index}`;
 }
 
-export function extractMarkdownMeta(markdown: string): {
+export function extractMarkdownMeta(markdown: string, skillId?: ResearchSkillId): {
   title: string;
   summary: string;
   toc: TocEntry[];
@@ -47,6 +47,7 @@ export function extractMarkdownMeta(markdown: string): {
   const summaryParts: string[] = [];
   let inFence = false;
   let seenH1 = false;
+  let summaryComplete = false;
   let sectionIndex = 0;
 
   for (const rawLine of lines) {
@@ -77,11 +78,13 @@ export function extractMarkdownMeta(markdown: string): {
           anchor: slugifyHeading(heading, sectionIndex),
         });
       }
+      // A business report's lead stands on its own in report cards and UserAgent.
+      if (skillId === "business" && summaryParts.length) summaryComplete = true;
       continue;
     }
 
     if (
-      summaryParts.join("").length < 240
+      !summaryComplete && summaryParts.join("").length < 240
       && trimmed.length > 0
       && !/^\|/.test(trimmed)
       && !/^[-*]{3,}$/.test(trimmed)
@@ -149,7 +152,7 @@ export function extractMarkdownSection(
   };
 }
 
-export function validateMarkdownReport(rawMarkdown: string): ReportValidationResult {
+export function validateMarkdownReport(rawMarkdown: string, skillId?: ResearchSkillId): ReportValidationResult {
   const normalized = rawMarkdown.replace(/\r\n/g, "\n").trim();
   if (!normalized) {
     return { ok: false, reason: "报告正文为空，未执行发布。" };
@@ -178,7 +181,7 @@ export function validateMarkdownReport(rawMarkdown: string): ReportValidationRes
     return { ok: false, reason: "报告存在未闭合的代码块围栏，未执行发布。" };
   }
 
-  const meta = extractMarkdownMeta(normalized);
+  const meta = extractMarkdownMeta(normalized, skillId);
   if (!meta.title) {
     return { ok: false, reason: "报告缺少一级标题（# 标题），未执行发布。" };
   }

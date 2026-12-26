@@ -269,6 +269,10 @@ export function ResearchSkillsAdmin({
               value={draft.instructionsMd}
               onChange={(e) => setDraft({ ...draft, instructionsMd: e.target.value })}
             />
+            <span className="text-muted-foreground">
+              修改指令不会改变工具权限。联网工具受联网开关和搜索额度控制。
+              {draft.skillId === "business" && "自定义业务指令仍会核对引文并进行独立反方审查。只有内置报告模板会生成估值假设文件。"}
+            </span>
           </label>
         </section>
       )}

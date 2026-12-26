@@ -62,6 +62,7 @@ sameNames("research tools in the diagram", methodLabels, [
   ...Object.keys(modules["codemode:research"]),
   ...Object.keys(modules["codemode:web"]),
   ...Object.keys(modules["codemode:sec"]),
+  ...Object.keys(modules["codemode:business"]),
   ...Object.keys(calculations),
 ]);
 for (const key of Object.keys(modules)) assert.ok(research.some(line => line.startsWith(key)), `Missing ${key}`);
@@ -85,6 +86,7 @@ sameNames("shared prompt (SEC methods belong to individual skills)", promptImpor
 assert.equal(read(system).trim(), SYSTEM_PROMPT_MD, "Run npm run prepare:assets to refresh system instructions");
 
 const secMethods = [];
+const businessMethods = [];
 for (const skill of Object.values(RESEARCH_SKILLS)) {
   const prepared = await skill.prepareWorkspace({} as AnalysisEnv, {
     runId: "architecture", ticker: "TEST", objective: "", referenceInputs: [],
@@ -100,8 +102,12 @@ for (const skill of Object.values(RESEARCH_SKILLS)) {
   const names = Object.keys(prepared.secHostModule ?? {});
   const instructions = `src/agents/research/skills/${skill.id}/SKILL.md`;
   sameNames(instructions, promptImports(instructions, "codemode:sec"), names);
+  sameNames(skill.id + " SEC access", [...skill.tools.sec], names);
+  sameNames(instructions, promptImports(instructions, "codemode:business"), [...skill.tools.business]);
+  businessMethods.push(...skill.tools.business);
   assert.equal(read(instructions).trim(), SKILL_DEFAULTS[skill.id].instructionsMd, "Run npm run prepare:assets to refresh skill instructions");
   secMethods.push(...names);
 }
+sameNames("codemode:business", Object.keys(modules["codemode:business"]), [...new Set(businessMethods)]);
 sameNames("codemode:sec", Object.keys(modules["codemode:sec"]), [...new Set(secMethods)]);
 console.log(`Architecture matches ${agents.length} Agents, ${workspaceTools.length} workspace tools, ${Object.keys(modules).length} modules and ${userTools.length} UserAgent tools.`);
