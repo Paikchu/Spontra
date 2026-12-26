@@ -1,0 +1,12 @@
+{
+  "ticker": "CRWV",
+  "name": "CoreWeave, Inc.",
+  "asOf": "2026-11-13T23:00:00.000Z",
+  "currency": "USD",
+  "financials": "period,currency,unit,revenue,operatingIncome,netInterestExpense,netLoss,adjustedEBITDA,adjustedOperatingIncome\n2026Q3,USD,million,3661,207,846,709,2256,379\n2025Q3,USD,million,1365,52,310,110,838,217\n2026YTD9M,USD,million,8314,14,2022,NA,NA,NA",
+  "filings": [
+    {"form":"10-Q","accessionNumber":"0001769628-26-000465","filingDate":"2026-11-12","documentUrl":"https://www.sec.gov/Archives/edgar/data/1769628/000176962826000465/crwv-20260930.htm"}
+  ],
+  "prior": null,
+  "context": "公司资料截至 2026 年三季度报告。季度财务表金额均为百万美元，净利息支出和净亏损以正数表示。附加公司事实与指引在 issuer.md。无真实历史价格、同业估值或分析师一致预测。"
+}

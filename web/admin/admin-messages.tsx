@@ -5,7 +5,7 @@ import { adminApi } from "./admin-api";
 import { fmtDateTime, usePolling } from "./admin-utils";
 import { Button } from "@/web/shared/ui/button";
 
-const FEATURE_LABEL: Record<Feature, string> = { filings: "财报分析", tree: "公司业务", valuation: "估值评估" };
+const FEATURE_LABEL: Record<Feature, string> = { filings: "财报分析", tree: "公司业务", valuation: "市场预期" };
 const OUTCOME: Record<AdminMessage["outcome"], string> = { succeeded: "生成成功", failed: "研究未完成" };
 
 export function useInbox() {

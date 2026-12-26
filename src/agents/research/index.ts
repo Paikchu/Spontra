@@ -39,6 +39,7 @@ export {
   buildDefaultSkillConfig,
   DEFAULT_BUSINESS_OBJECTIVE,
   DEFAULT_EARNINGS_OBJECTIVE,
+  DEFAULT_EXPECTATIONS_OBJECTIVE,
   getActiveResearchSkill,
   getResearchSkillVersion,
   listResearchSkills,

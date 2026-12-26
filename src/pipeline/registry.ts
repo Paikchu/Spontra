@@ -37,7 +37,7 @@ export type EventDetail = {
   fiscalQuarter?: number;
   provider?: string;
   publicationId?: string;
-  skillId?: "earnings" | "business";
+  skillId?: "earnings" | "business" | "expectations";
   subjectKey?: string;
   versionNumber?: number;
 };

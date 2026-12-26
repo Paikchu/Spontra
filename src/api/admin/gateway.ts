@@ -1,4 +1,5 @@
 import { accessConfig, verifyAccess } from "../../foundation/auth/cloudflare-access.ts";
+import { isResearchSkillId } from "../../agents/research/contract.ts";
 import { markInternalAdminRequest } from "./auth.ts";
 import { json } from "./http.ts";
 import { FEATURES } from "../../foundation/policy/features-contract.ts";
@@ -69,7 +70,7 @@ async function dispatchAdminApi(
   if (path[0] === "research") {
     const route = path.slice(1).join("/");
     const read = request.method === "GET" && /^(?:skills|runs|runs\/[A-Za-z0-9._:-]{1,128}|publications|publications\/[A-Za-z0-9._:-]{1,128})$/.test(route);
-    const put = request.method === "PUT" && /^skills\/(?:earnings|business)$/.test(route);
+    const put = request.method === "PUT" && path.length === 3 && path[1] === "skills" && isResearchSkillId(path[2]);
     const patch = request.method === "PATCH" && /^runs\/[A-Za-z0-9._:-]{1,128}\/plan$/.test(route);
     const post = request.method === "POST" && (route === "runs" || /^runs\/[A-Za-z0-9._:-]{1,128}\/(?:start|cancel|retry)$/.test(route));
     if (!read && !put && !patch && !post) return json({ error: "Not found" }, 404);

@@ -27,7 +27,7 @@ export function createResearchModules(dispatch: ResearchModuleResolver) {
     "codemode:utils": {
       source: UTILS_MODULE_SOURCE,
       description:
-        "CSV 与财务精度计算工具：parseCsvRows(text), parseCsv(text), round(n, d=2), safeDiv(a, b, d?), pctChange(cur, prior, d=2), bpsDiff(curPct, priorPct, d=1), cagr(start, end, periods, d=2)。",
+        "CSV 与财务精度计算工具：parseCsvRows(text), parseCsv(text), round(n, d=2), safeDiv(a, b, d?), pctChange(cur, prior, d=2), bpsDiff(curPct, priorPct, d=1), cagr(start, end, periods, d=2), reverseMultiple(input)。",
     },
     "codemode:web": {
       search: callHost("web", "search"),

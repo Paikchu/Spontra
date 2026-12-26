@@ -6,13 +6,16 @@ import {
   type ResearchSkillId,
   type ResearchSkillPatch,
 } from "../contract.ts";
-import { BUSINESS_SKILL_MD, EARNINGS_SKILL_MD } from "../prompts-source.ts";
+import { BUSINESS_SKILL_MD, EARNINGS_SKILL_MD, EXPECTATIONS_SKILL_MD } from "../prompts-source.ts";
 
 export const DEFAULT_BUSINESS_OBJECTIVE =
   "系统研究 {{companyName}}（{{ticker}}）的核心商业模式、主要业务线与收入利润驱动、护城河与竞争格局、行业及技术/监管变化带来的长期影响，并总结后续需要持续跟踪的关键问题。";
 
 export const DEFAULT_EARNINGS_OBJECTIVE =
   "深度分析 {{companyName}}（{{ticker}}）本次披露的 {{form}}（报告期 {{periodEnd}}）财报与电话会，拆解核心财务表现、经营趋势、管理层指引与口径变化、潜在风险，并与历史季度进行对比。";
+
+export const DEFAULT_EXPECTATIONS_OBJECTIVE =
+  "从 {{companyName}}（{{ticker}}）的当前股价倒推未来必须兑现的经营结果。选取合适的估值方法和独立参照，比较多种假设，解释现价能容纳哪些落差、还需要哪些增长，以及下一项披露怎样才会形成预期差。";
 
 export type SkillDefaults = {
   skillId: ResearchSkillId;
@@ -28,6 +31,18 @@ export type SkillDefaults = {
 };
 
 export const SKILL_DEFAULTS: Record<ResearchSkillId, SkillDefaults> = {
+  expectations: {
+    skillId: "expectations",
+    displayName: "市场预期",
+    reasoningEffort: "high",
+    webSearchEnabled: true,
+    maxWallMs: 20 * 60_000,
+    maxTokens: 8_000_000,
+    maxSearches: 16,
+    maxFollowupRounds: 2,
+    defaultObjective: DEFAULT_EXPECTATIONS_OBJECTIVE,
+    instructionsMd: EXPECTATIONS_SKILL_MD,
+  },
   business: {
     skillId: "business",
     displayName: "公司业务分析",

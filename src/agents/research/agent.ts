@@ -51,7 +51,7 @@ import { getResearchSkill } from "./skills/registry.ts";
 import { publishMarkdownReport } from "./store/publications.ts";
 import { appendResearchStep, syncResearchRunProjection } from "./store/runs.ts";
 import { getResearchSkillVersion } from "./store/skills.ts";
-import { buildResearchHostModules, describeResearchAccess, emptyWorkspaceWebState, writeWorkspaceFile, type PreparedSkillContext } from "./tools/host.ts";
+import { buildResearchHostModules, describeResearchAccess, emptyWorkspaceWebState, writeWorkspaceFile, type PreparedSkillContext, type ResearchJournal } from "./tools/host.ts";
 import { createResearchPiTools, createResearchWorkspace, type ResearchHostModules } from "./tools/index.ts";
 
 type StateRow = {
@@ -426,6 +426,19 @@ export class ResearchAgent extends Agent<Env> {
     this.db().exec("UPDATE research_state SET reading_json = ? WHERE k = 1", JSON.stringify({ digest, completed, pending }));
   }
 
+  private skillJournal(): ResearchJournal {
+    const db = this.db();
+    db.exec("CREATE TABLE IF NOT EXISTS research_journal (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    const get = (key: string) => db.exec<{ value: string }>("SELECT value FROM research_journal WHERE key = ?", key).toArray()[0]?.value ?? null;
+    return {
+      get,
+      putOnce(key, value) {
+        db.exec("INSERT INTO research_journal (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING", key, value);
+        return get(key)!;
+      },
+    };
+  }
+
   private async rehydrateExecution(): Promise<void> {
     const row = this.readState();
     if (!row) return;
@@ -435,6 +448,7 @@ export class ResearchAgent extends Agent<Env> {
       const env = this.analysisEnv;
       const skillDef = getResearchSkill(spec.skillId);
       this.cachedPrepared = await skillDef.prepareWorkspace(env, {
+        journal: spec.skillId === "expectations" ? this.skillJournal() : undefined, restoring: true,
         ticker: spec.ticker,
         accessionNumber: spec.accessionNumber,
         objective: spec.objective,
@@ -454,6 +468,7 @@ export class ResearchAgent extends Agent<Env> {
       runId: spec.runId,
       webState,
       secModule: this.cachedPrepared.secHostModule,
+      researchCutoff: this.cachedPrepared.researchCutoff,
       getPlan: () => parseJson<ResearchPlan>(this.readState()?.plan_json, { summary: "", items: [] }),
       getFollowupRound: () => this.readState()?.followup_round ?? 0,
       workspaceWrite: (path, content) => writeWorkspaceFile(this.workspace.fs, path, content),
@@ -536,6 +551,7 @@ export class ResearchAgent extends Agent<Env> {
     const skillDef = getResearchSkill(spec.skillId);
 
     const prepared = await skillDef.prepareWorkspace(env, {
+      journal: spec.skillId === "expectations" ? this.skillJournal() : undefined,
       ticker: spec.ticker,
       accessionNumber: spec.accessionNumber,
       objective: spec.objective,
@@ -736,16 +752,28 @@ export class ResearchAgent extends Agent<Env> {
     return (message?.content ?? []).flatMap((part) => part.type === "text" ? [part.text] : []).join("\n").trim();
   }
 
-  private async finalizeExecution(reason?: string): Promise<void> {
+  private async finalizeExecution(reason?: string, reconcileOnly = false): Promise<void> {
     if (this.finishing) return;
     const row = this.readState();
-    if (!row || row.status === "completed" || row.status === "cancelled" || row.status === "failed") return;
+    if (!row || row.status === "cancelled" || (!reconcileOnly && (row.status === "completed" || row.status === "failed"))) return;
+    const env = this.analysisEnv;
+    const spec = parseJson<ResearchRunLaunchSpec>(row.spec_json, {} as ResearchRunLaunchSpec);
+    const recoverPublication = spec.skillId === "expectations";
+    const stopped = () => recoverPublication && this.readState()?.stopped !== 0;
+    const execMs = row.execution_started_at ? Math.max(0, Date.now() - row.execution_started_at) : 0;
+    type Receipt = { publicationId: string; versionNumber: number; title: string };
+    const receipt = async () => {
+      if (!env.DB) throw new Error("D1 unavailable");
+      return env.DB.prepare(
+        `SELECT publication_id AS publicationId, version_number AS versionNumber, title
+         FROM research_publications WHERE run_id = ? AND skill_id = ? AND subject_key = ? AND ticker = ?
+         ORDER BY version_number DESC LIMIT 1`,
+      ).bind(row.run_id, spec.skillId, spec.subjectKey, spec.ticker).first<Receipt>();
+    };
+    let committed: Receipt | null = null;
+    let wake: string | undefined;
     this.finishing = true;
     try {
-      const env = this.analysisEnv;
-      const spec = parseJson<ResearchRunLaunchSpec>(row.spec_json, {} as ResearchRunLaunchSpec);
-      const execMs = row.execution_started_at ? Math.max(0, Date.now() - row.execution_started_at) : 0;
-
       if (row.stopped === 1) {
         this.db().exec("UPDATE research_state SET status = 'cancelled', updated_at = ? WHERE k = 1", Date.now());
         if (env.DB) {
@@ -756,71 +784,91 @@ export class ResearchAgent extends Agent<Env> {
         return;
       }
 
-      this.db().exec("UPDATE research_state SET status = 'writing', progress_summary = '正在校验并发布中文 Markdown 报告…', updated_at = ? WHERE k = 1", Date.now());
-      if (env.DB) {
-        await syncResearchRunProjection(env.DB, row.run_id, {
-          status: "writing", progressSummary: "正在校验并发布中文 Markdown 报告…", executionMs: execMs,
-        });
+      // Persist a recovery wake before writing. A cold wake or ambiguous commit
+      // only checks this run's receipt, never creates a second publication.
+      if (recoverPublication) {
+        wake = (await this.schedule(60, "recoverSession", row.run_id)).id;
+        committed = await receipt();
       }
+      if (stopped()) return;
+      let failure = reason || "发布中断，未找到本次研究的发布记录。";
+      if (!committed && !reconcileOnly && (!recoverPublication || row.status === "running")) {
+        try {
+          const writing = "正在校验并发布中文 Markdown 报告…";
+          this.db().exec("UPDATE research_state SET status = 'writing', progress_summary = ?, updated_at = ? WHERE k = 1", writing, Date.now());
+          if (env.DB) {
+            await syncResearchRunProjection(env.DB, row.run_id, { status: "writing", progressSummary: writing, executionMs: execMs });
+          }
 
-      const rawMarkdown = await this.readDraftOrLastReply(row.session_id);
-      const published = await publishMarkdownReport(env, {
-        subjectKey: spec.subjectKey,
-        skillId: spec.skillId,
-        ticker: spec.ticker,
-        accessionNumber: spec.accessionNumber,
-        runId: spec.runId,
-        rawMarkdown,
-        dataAsOf: row.data_as_of,
-      });
-
-      const finishedAt = new Date().toISOString();
-      if (!published.ok) {
-        const baseMsg = published.reason || (reason ? `执行结束（${reason}），但未产出有效报告。` : "未产出有效报告。");
-        const errorMsg = this.lastModelError ? `${baseMsg}（模型终止原因：${this.lastModelError}）` : baseMsg;
-        this.db().exec("UPDATE research_state SET status = 'failed', progress_summary = ?, updated_at = ? WHERE k = 1", errorMsg, Date.now());
-        if (env.DB) {
-          await syncResearchRunProjection(env.DB, row.run_id, {
-            status: "failed", errorMessage: errorMsg, progressSummary: errorMsg, executionMs: execMs, completedAt: finishedAt,
+          const rawMarkdown = await this.readDraftOrLastReply(row.session_id);
+          if (stopped()) return;
+          const published = await publishMarkdownReport(env, {
+            ...(recoverPublication ? { beforeCommit: () => !stopped() } : {}),
+            subjectKey: spec.subjectKey, skillId: spec.skillId, ticker: spec.ticker,
+            accessionNumber: spec.accessionNumber, runId: spec.runId, rawMarkdown, dataAsOf: row.data_as_of,
           });
-          await appendResearchStep(env.DB, { runId: row.run_id, phase: "publish", stepType: "status_changed", summary: `发布失败：${errorMsg}` });
+          if (published.ok) committed = published.publication;
+          else failure = published.reason;
+        } catch (error) {
+          if (!recoverPublication) throw error;
+          if (stopped()) return;
+          failure = String(error).slice(0, 800);
+          committed = await receipt();
         }
-        return;
       }
 
-      const okSummary = `研究完成并已发布：《${published.publication.title}》（v${published.publication.versionNumber}）`;
-      this.db().exec("UPDATE research_state SET status = 'completed', progress_summary = ?, updated_at = ? WHERE k = 1", okSummary, Date.now());
+      if (stopped()) return;
+      const status = committed ? "completed" : "failed";
+      const summary = committed
+        ? `研究完成并已发布：《${committed.title}》（v${committed.versionNumber}）`
+        : this.lastModelError ? `${failure}（模型终止原因：${this.lastModelError}）` : failure;
+      this.db().exec("UPDATE research_state SET status = ?, progress_summary = ?, updated_at = ? WHERE k = 1", status, summary, Date.now());
       if (env.DB) {
         await syncResearchRunProjection(env.DB, row.run_id, {
-          status: "completed",
-          publicationId: published.publication.publicationId,
-          progressSummary: okSummary,
-          executionMs: execMs,
-          completedAt: finishedAt,
+          status, progressSummary: summary, executionMs: execMs, completedAt: new Date().toISOString(),
+          ...(committed ? { publicationId: committed.publicationId, errorMessage: null } : { errorMessage: summary }),
         });
         await appendResearchStep(env.DB, {
-          runId: row.run_id,
-          phase: "publish",
-          stepType: "status_changed",
-          summary: okSummary,
-          detail: { publicationId: published.publication.publicationId, versionNumber: published.publication.versionNumber },
-        });
+          runId: row.run_id, phase: "publish", stepType: "status_changed",
+          summary: committed ? summary : `发布失败：${summary}`,
+          detail: committed && { publicationId: committed.publicationId, versionNumber: committed.versionNumber },
+        }).catch(error => { if (!recoverPublication) throw error; });
       }
-      await flushOutbox(env).catch(() => undefined);
+      if (wake) await this.cancelSchedule(wake).catch(() => undefined);
+      if (committed) await flushOutbox(env).catch(() => undefined);
+    } catch (error) {
+      if (!wake) throw error;
+      // The wake remains armed if D1 cannot confirm or mirror the final result.
+      this.db().exec("UPDATE research_state SET status = ?, progress_summary = ?, updated_at = ? WHERE k = 1 AND stopped = 0",
+        committed || row.status === "completed" ? "completed" : "failed",
+        "市场预期发布状态待核对：" + String(error).slice(0, 500), Date.now());
     } finally {
       this.finishing = false;
     }
   }
 
-  async recoverSession(): Promise<void> {
+  async recoverSession(repairRunId?: string): Promise<void> {
     const row = this.readState();
-    if (!row || row.stopped === 1 || row.status !== "running" || !row.session_id || !row.operation_id) return;
+    if (!row || row.stopped === 1 || row.status === "cancelled") return;
+    const expectations = parseJson<Partial<ResearchRunLaunchSpec>>(row.spec_json, {}).skillId === "expectations";
+    if (expectations && (row.status === "writing" || repairRunId === row.run_id)) {
+      if (this.finishing) {
+        if (repairRunId === row.run_id) await this.schedule(60, "recoverSession", row.run_id);
+        return;
+      }
+      return this.finalizeExecution(undefined, true);
+    }
+    if (row.status !== "running" || !row.session_id || !row.operation_id) return;
     const pending = await this.harness.pending({ session: row.session_id }).catch(() => null);
     if (!pending || pending.some((p) => p.operationId === row.operation_id)) return;
     const session = this.harness.sessions.get(row.session_id);
     const operationId = row.operation_id;
     const result = await within(POLL_WAIT_MS, signal => session.wait(operationId, signal)).catch(() => null);
-    if (result) await this.finalizeExecution(result.reason);
+    if (!result) return;
+    if (expectations && result.status === "unanswered") {
+      return this.finalizeExecution(`研究执行中断（${result.reason ?? "unanswered"}），未发布本次报告。`, true);
+    }
+    await this.finalizeExecution(result.reason);
   }
 
   async cancel(): Promise<{ ok: boolean }> {

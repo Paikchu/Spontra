@@ -10,6 +10,7 @@ import {
   parseCsv,
   parseCsvRows,
   pctChange,
+  reverseMultiple,
   round,
   safeDiv,
 } from "./index.ts";
@@ -76,14 +77,15 @@ test("web host module blocks SEC domain and enforces quota + prompt injection fi
   await assert.rejects(async () => { await mod.search!(["second search"], {} as never); }, /exhausted/i);
 });
 
-test("UTILS_MODULE_SOURCE exports all 7 ESM functions for codemode:utils", async () => {
+test("UTILS_MODULE_SOURCE exports the ESM financial functions for codemode:utils", async () => {
   const { UTILS_MODULE_SOURCE } = await import("./utils-source.ts");
-  const expected = ["parseCsvRows", "parseCsv", "round", "safeDiv", "pctChange", "bpsDiff", "cagr"] as const;
+  const expected = ["parseCsvRows", "parseCsv", "round", "safeDiv", "pctChange", "bpsDiff", "cagr", "reverseMultiple"] as const;
   for (const name of expected) {
     assert.match(UTILS_MODULE_SOURCE, new RegExp(`export\\s+function\\s+${name}\\b`), `missing ESM export ${name}`);
   }
   const executableBody = `${UTILS_MODULE_SOURCE.replace(/\bexport\s+function\b/g, "function")}\nreturn { ${expected.join(", ")} };`;
   const mod = new Function(executableBody)() as {
+    reverseMultiple: typeof reverseMultiple;
     parseCsvRows: (text: string) => string[][];
     parseCsv: (text: string) => Array<Record<string, string>>;
     round: (value: number, decimals?: number) => number;
@@ -102,4 +104,47 @@ test("UTILS_MODULE_SOURCE exports all 7 ESM functions for codemode:utils", async
   assert.equal(mod.pctChange(120, 100, 1), 20);
   assert.equal(mod.bpsDiff(75.5, 74.0, 1), 150);
   assert.equal(mod.cagr(100, 121, 2, 1), 10);
+});
+
+test("enterprise inversion keeps share and currency scales, reprices every row and crosses the reference", () => {
+  const inputs = {
+    basis: "enterprise" as const, shares: [464,90], debt: [9183,1389,32417,3884,296,353], cash: [4122,62], reference: 20500,
+    priorPeriod: {label: "上年收入指引中点", value:13150},
+    multiples: [4,5,6], unit: "百万美元", metric: "下一年营收", referenceName: "期末运行率",
+  };
+  const cases = [50,100,150,200].map(price => reverseMultiple({ ...inputs, price }));
+  assert.deepEqual(cases.map(r => r.numerator), [71038,98738,126438,154138]);
+  assert.deepEqual(cases.map(r => r.rows[1].required), [14207.6,19747.6,25287.6,30827.6]);
+  assert.deepEqual(cases.map(r => round(r.rows[1].percent,1)), [-30.7,-3.7,23.4,50.4]);
+  assert.ok(cases[0].rows.every(r => r.delta < 0));
+  assert.ok(cases[1].rows.some(r => r.delta < 0) && cases[1].rows.some(r => r.delta > 0));
+  assert.ok(cases[2].rows.every(r => r.delta > 0));
+  assert.equal(cases[0].rows[1].vsPrior,8.04);
+  assert.match(cases[0].markdown, /20,500 百万美元（期末运行率），当前价格对应 \*\*3\.47/);
+  assert.match(cases[0].summary, /都低于参照/);
+  assert.match(cases[1].summary, /区间内/);
+  assert.match(cases[2].summary, /都要求超过参照/);
+  assert.match(cases[1].markdown, /19,747.6/);
+  for (const [i,c] of cases.entries()) {
+    assert.ok(Math.abs(c.breakEven * inputs.reference - c.numerator) < 1e-8);
+    for (const row of c.rows) {
+      assert.ok(Math.abs((row.required * row.multiple - 43338) / 554 - (i+1)*50) < 1e-8);
+    }
+  }
+  const proceeds = 35 * 50;
+  const secondary = reverseMultiple({ ...inputs, price: 50, shares: [...inputs.shares,35], cash: [...inputs.cash,proceeds] });
+  assert.equal(secondary.numerator, cases[0].numerator);
+  assert.throws(() => reverseMultiple({ ...inputs, price: 100, debt: [9183, "1389" as unknown as number] }), /non-negative numbers/);
+  assert.throws(() => reverseMultiple({ ...inputs, price: 100, cash: [-4122, 62] }), /non-negative numbers/);
+});
+
+test("earnings per share, equity and net-cash cases do not inherit enterprise debt", () => {
+  const inputs = { price: 54, multiples: [18,20], metric: "每股收益", unit: "美元", referenceName: "盈利预测", reference: 2.8 };
+  const eps = reverseMultiple({ ...inputs, basis:"perShare" });
+  assert.deepEqual(eps.rows.map(x=>x.required),[3,2.7]);
+  assert.equal(reverseMultiple({ ...inputs, basis:"equity", shares:10 }).numerator,540);
+  assert.equal(reverseMultiple({ ...inputs, basis:"enterprise", shares:10, debt:[40], cash:[100] }).numerator,480);
+  for (const invalid of [{ multiples: [0] }, { price: NaN }, { reference: 0 }, { multiples: [] }]) {
+    assert.throws(() => reverseMultiple({ ...inputs, ...invalid, basis:"perShare" }));
+  }
 });

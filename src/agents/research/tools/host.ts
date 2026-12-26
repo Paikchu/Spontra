@@ -12,7 +12,14 @@ import type {
 } from "../contract.ts";
 import type { ResearchHostModules } from "./registry.ts";
 
+/** Per-run input snapshot retained across Durable Object restarts. */
+export type ResearchJournal = {
+  get(key: string): string | null;
+  putOnce(key: string, json: string): string;
+};
+
 export type PreparedSkillContext = {
+  researchCutoff?: string;
   workspaceFiles: WorkspaceFile[];
   contextSummary: string;
   dataAsOf: string;
@@ -33,6 +40,8 @@ export type ResearchSkillDefinition = {
       objective: string;
       referenceInputs: ResearchReferenceInput[];
       runId: string;
+      journal?: ResearchJournal;
+      restoring?: boolean;
     },
   ): Promise<PreparedSkillContext>;
 };
@@ -80,6 +89,7 @@ type ResearchHostContext = {
   runId: string;
   webState: WorkspaceWebState;
   secModule?: ResearchHostModules["sec"];
+  researchCutoff?: string;
   getPlan: () => ResearchPlan;
   getFollowupRound: () => number;
   onUpdatePlan: (plan: ResearchPlan, summary: string) => Promise<void>;
@@ -96,6 +106,7 @@ function createWebTools(ctx: ResearchHostContext): ResearchHostModules["web"] {
 
   const policy = {
     operationId: runId,
+    asOf: ctx.researchCutoff,
     ticker,
     maxSearches: skill.maxSearches,
     maxWebReads: Math.max(skill.maxSearches, 12),

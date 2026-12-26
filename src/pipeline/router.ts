@@ -147,7 +147,7 @@ export async function routeEvents(
   statements.push(...revisionStatements(db, events));
   for (const event of events) {
     if (event.type === "research.published" && event.ticker !== "*") {
-      const feature: Feature = event.detail?.skillId === "business" ? "tree" : "filings";
+      const feature: Feature = event.detail?.skillId === "business" ? "tree" : event.detail?.skillId === "expectations" ? "valuation" : "filings";
       const detail = ["research.published", event.detail?.skillId, event.detail?.accession].filter(Boolean).join(" · ");
       statements.push(...noteAdminMessageStatements(db, event.ticker, feature, "succeeded", detail, at));
     }

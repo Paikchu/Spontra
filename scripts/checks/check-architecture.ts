@@ -88,6 +88,14 @@ const secMethods = [];
 for (const skill of Object.values(RESEARCH_SKILLS)) {
   const prepared = await skill.prepareWorkspace({} as AnalysisEnv, {
     runId: "architecture", ticker: "TEST", objective: "", referenceInputs: [],
+    // Exercise the actual skill registration without contacting a live price feed.
+    journal: {
+      get: key => key === "snapshot" ? JSON.stringify({
+        ticker: "TEST", name: "Test", asOf: "2026-01-01T00:00:00Z", currency: null,
+        quote: null, closes: [], financials: "", filings: [], prior: null, context: "",
+      }) : null,
+      putOnce: () => assert.fail("Architecture checks must not overwrite inputs"),
+    },
   });
   const names = Object.keys(prepared.secHostModule ?? {});
   const instructions = `src/agents/research/skills/${skill.id}/SKILL.md`;

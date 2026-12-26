@@ -51,7 +51,7 @@ const PAGES: Record<Section, Page> = {
   stream: { path: "/admin/stream", title: "财报与动态" },
   business: { path: "/admin/business", title: "公司业务" },
   financials: { path: "/admin/financials", title: "财务数据" },
-  valuation: { path: "/admin/valuation", title: "公司估值（暂未开放）" },
+  valuation: { path: "/admin/valuation", title: "市场预期" },
   company: { path: "/admin/company", title: "公司设置" },
   directory: { path: "/admin/directory", title: "公司与数据管理", global: true },
   models: { path: "/admin/models", title: "模型配置", global: true },
@@ -201,7 +201,11 @@ export function BusinessViewAdmin() {
     ) : section === "portfolio" ? (
       <PortfolioAdmin {...auth} onOpenCompany={(symbol) => go("stream", symbol)} />
     ) : section === "valuation" ? (
-      <AppValuation ticker={ticker} />
+      <AppValuation
+        ticker={ticker}
+        onOpenRun={(runId) => go("research-runs", ticker, new URLSearchParams({ runId }))}
+        onUnauthorized={onUnauthorized}
+      />
     ) : section === "stream" ? (
       <AppStream
         ticker={ticker}

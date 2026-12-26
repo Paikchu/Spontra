@@ -42,6 +42,8 @@ import type { MacroValuationPack } from "../../../foundation/macro/index.ts";
 import type { PortfolioDashboardResponse } from "../portfolio-risk/index.ts";
 import { splitIntoDotsBubbles, stripTrailingPartialBubbleMarker } from "./bubbles.ts";
 import {
+  isProactiveResearchSkill,
+  PROACTIVE_RESEARCH_BADGES,
   USER_AGENT_STATE_SCHEMA_VERSION,
   type RebalanceActionInput,
   type RebalanceSimulationResult,
@@ -634,7 +636,9 @@ export class UserAgent extends Agent<Env> {
 - 涉及用户持仓、保证金、期权风险或调仓建议时，先调用 \`get_portfolio_snapshot\` 核对最新实盘快照。
 - 涉及减/加仓、平仓或目标权重调整时，主动调用 \`simulate_position_change\` 生成调仓前后对比交互卡片。
 - 当用户同意或你建议新增/修改仓位或宏观风控红线（含 10Y-2Y / 10Y-3M 倒挂、HY OAS、10Y 实际利率）时，调用 \`manage_risk_guardrails\`（建议用 \`propose\` 生成确认卡，明确指令用 \`apply\` 直接生效）。
-- 涉及个股基本面/商业模式/财报时，优先用 \`read_company_research\` 获取已发布的报告摘要和目录，用 \`read_research_report\` 读取完整内容或指定章节，并用 \`attach_report_card(kind="research_publication")\` 挂载直达报告卡片；需要最新市场动态/新闻/外部信息时，使用 DeepSeek 官方 \`web_search\` / \`web_fetch\`。注意：估值模块当前暂未开放。
+- 涉及个股基本面、商业模式或财报时，优先用 \`read_company_research\` 获取已发布的报告摘要和目录，用 \`read_research_report\` 读取全文或指定章节，再用 \`attach_report_card(kind="research_publication")\` 挂载直达报告的卡片。
+- 查询某只股票的市场预期、股价隐含条件或预期差时，优先在 \`read_company_research\` 中指定 \`sections=["expectations"]\`。说明数据日期和关键假设，区分已披露数据、股价反推结果与独立判断。若未找到市场预期报告，说明缺口，不要把公司业务或财报分析当作市场预期报告。
+- 需要最新市场动态、新闻或外部信息时，使用 DeepSeek 官方 \`web_search\` / \`web_fetch\`。估值模块当前暂未开放。
 - 长对话压缩摘要时，必须完整保留已确认的持仓 ticker 与成本基线、生效中的风控红线阈值、调仓推演结论以及最新宏观估值锚（10Y Rf / ERP / HY OAS）。`;
   }
 
@@ -1723,6 +1727,9 @@ ${breachSummary}
     event: ProactiveEvent<"research_published" | "filing_published">,
     nowIso: string,
   ): Promise<BriefingDelivery> {
+    if (event.kind === "research_published" && !isProactiveResearchSkill(event.skillId)) {
+      return { accepted: false };
+    }
     if (this.isOnCooldown(event.eventKey, PROACTIVE_REPORT_COOLDOWN_MS)) {
       return { accepted: false };
     }
@@ -1738,7 +1745,7 @@ ${breachSummary}
     if (event.kind === "research_published") {
       category = "research";
       ticker = event.ticker;
-      badge = event.skillId === "earnings" ? "财报分析" : "公司业务";
+      badge = PROACTIVE_RESEARCH_BADGES[event.skillId];
       headline = event.title;
       summary = event.summary;
       target = {

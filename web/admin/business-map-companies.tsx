@@ -37,7 +37,7 @@ import './business-map-companies.css';
 
 const stages: Record<string,string> = {identify:'识别公司',waiting_issuer:'等待同公司任务',collect:'采集及核验最新财报',history:'补充季度历史',audit:'检查披露完整性',complete:'任务结束'};
 const TASK_PHASES = ['identify','collect','history','audit'] as const;
-const RUN_LABEL: Record<string,string> = {report:'文件摘要',valuation:'估值评估'};
+const RUN_LABEL: Record<string,string> = {report:'文件摘要',valuation:'旧版估值','research-expectations':'市场预期'};
 const errors: Record<string,string> = {
   SEC_ISSUER_NOT_FOUND:'SEC 目录无此代码',
   SEC_ACCESS_PAUSED:'SEC 访问受限 · 退避重试',
@@ -69,13 +69,13 @@ const errors: Record<string,string> = {
   DOCUMENT_TOO_LARGE:'文件过大',
 };
 const active = new Set(['queued','running','cancel_requested']);
-const LAYER_LABEL: Record<Layer,string> = {map:'财务报表',filings:'财报解读',tree:'公司业务',valuation:'估值评估'};
+const LAYER_LABEL: Record<Layer,string> = {map:'财务报表',filings:'财报解读',tree:'公司业务',valuation:'旧版估值'};
 const FEATURE_LABEL: Record<Feature,string> = LAYER_LABEL;
 const LAYER_HINT: Record<Layer,string> = {
   map:'利润、现金流、资产负债表与原始文件（其他功能的数据底座）',
   filings:'财报摘要、中文 Markdown 财报分析报告',
   tree:'自动运行的公司业务分析（基于 SEC 原文、财务数据与联网研究）',
-  valuation:'公司估值模块暂未开放',
+  valuation:'此开关仅对应旧版估值。请在「市场预期」页手动发起研究。',
 };
 function groupIssues(codes:string[]):Array<{code:string;label:string;filings:string[]}> {
   const groups=new Map<string,{code:string;label:string;filings:string[]}>();
@@ -121,7 +121,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
   usePolling(()=>{if(!lock.current&&!pending.current.size&&!pendingMap.current.size)setRefresh(n=>n+1);},working?5000:30000);
   async function mutate(symbol:string,enabled?:boolean) {
     if(lock.current||pendingMap.current.has(symbol)||[...pending.current].some(k=>k.startsWith(`${symbol}:`)))return;
-    if(enabled===false&&!window.confirm(`关闭 ${symbol} 的财务报表？财报、公司业务与估值评估也将关闭。`))return;
+    if(enabled===false&&!window.confirm(`关闭 ${symbol} 的财务报表？财报、公司业务与旧版估值也将关闭。`))return;
     lock.current=true;pendingMap.current.add(symbol);setBusy(symbol);setError('');setNotice('');
     const key=`business-map:${symbol}:${enabled??'prepare'}`,requestId=pendingRequestId(key,getSessionStorage());
     try {
@@ -231,7 +231,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     {createPortal(<div className="bm-toasts" aria-live="polite">{notice&&<p className="bm-toast" role="status">{notice}</p>}{(error||loadError)&&<p className="bm-toast" data-tone="error" role="alert">{error||loadError}</p>}</div>,document.body)}
     {!companyTicker&&data&&!data.automaticCollection&&<p className="bm-admin-warning">自动采集已暂停</p>}
     {!companyTicker&&data&&FEATURES.some(f=>!data.generation[f])&&<p className="bm-admin-warning">{FEATURES.filter(f=>!data.generation[f]).map(f=>FEATURE_LABEL[f]).join('、')}生成已全局暂停</p>}
-    <p className="sr-only" id="bm-switch-guide">财务报表为各公司的数据底座；开启财务报表后，财报、公司业务、估值评估可按公司分别独立开关；关闭财务报表会同时关闭该公司的其余功能。全局生成权限与定时分析开关位于顶部全局控制菜单。</p>
+    <p className="sr-only" id="bm-switch-guide">开启财务报表后，可以分别设置财报、公司业务和旧版估值。关闭财务报表会同时关闭这三项。市场预期研究请在「市场预期」页手动发起。全局生成权限与定时分析开关位于顶部全局控制菜单。</p>
     {!directory&&!loadError&&<div className="bm-admin-loading" role="status"><span>加载公司</span>{Array.from({length:6},(_,i)=><div key={i} aria-hidden="true"/>)}</div>}
     {companyTicker&&scopedRow&&scopedLayers&&<div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-center gap-4">
@@ -483,7 +483,7 @@ function CompanyDetails({company:c,busy,onJudge,onUnauthorized}:{company:Busines
       <CompanyUsage ticker={c.ticker} onUnauthorized={onUnauthorized} rows={LAYERS.map(layer => ({ layer, label: LAYER_LABEL[layer], state: c.layerStatuses?.[layer] }))}/>
       {(running&&c.task||runs.length>0)&&<div className="bm-progress" role="list" aria-label="进行中">
         {running&&c.task&&<TaskProgress task={c.task}/>}
-        {runs.map(({feature,run,count})=><RunProgress key={`${run.kind}:${run.startedAt}`} run={run} name={count>1||RUN_LABEL[run.kind]!==FEATURE_LABEL[feature]?`${FEATURE_LABEL[feature]} · ${RUN_LABEL[run.kind]}`:FEATURE_LABEL[feature]}/>)}
+        {runs.map(({feature,run,count})=><RunProgress key={`${run.kind}:${run.startedAt}`} run={run} name={run.kind==='research-expectations'?RUN_LABEL[run.kind]:count>1||RUN_LABEL[run.kind]!==FEATURE_LABEL[feature]?`${FEATURE_LABEL[feature]} · ${RUN_LABEL[run.kind]}`:FEATURE_LABEL[feature]}/>)}
       </div>}
       <header className="bm-detail-head">
         <div><span>可展示期间</span>{ready&&c.publication.periods.length?<ul className="bm-periods">{c.publication.periods.map(p=><li key={p}>{p}</li>)}</ul>:<em>—</em>}</div>

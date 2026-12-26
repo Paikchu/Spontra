@@ -5,6 +5,7 @@ import { ArrowUpRight, Check, Copy, Download } from "reicon-react";
 import type { ResearchPublicationDetail } from "@/src/agents/research/contract";
 import { Button } from "@/web/shared/ui/button";
 import { fmtDateTime } from "./admin-utils";
+import { skillLabels } from "./research-skill-options";
 
 function safeExternalUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -55,7 +56,7 @@ export function ResearchMarkdownReader({
     URL.revokeObjectURL(url);
   }
 
-  const skillLabel = publication.skillId === "earnings" ? "财报分析" : "公司业务分析";
+  const skillLabel = skillLabels[publication.skillId].name;
 
   return (
     <article className="flex min-w-0 flex-col gap-5">
@@ -65,7 +66,7 @@ export function ResearchMarkdownReader({
           <code className="rounded bg-muted px-2 py-0.5 font-mono text-xs font-semibold text-foreground">
             {publication.ticker}
           </code>
-          {publication.accessionNumber && (
+          {publication.skillId === "earnings" && publication.accessionNumber && (
             <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
               {publication.accessionNumber}
             </code>

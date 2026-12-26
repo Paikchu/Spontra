@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { validateRegistry } from "../../pipeline/registry.ts";
 import { routeEvents } from "../../pipeline/router.ts";
@@ -376,6 +377,29 @@ describe("research planner & follow-up budget", () => {
 });
 
 describe("research publication CAS safety & UserAgent section reader", () => {
+  it("publishes the agent's market research as one Markdown file and keeps version history", async () => {
+    const r2 = makeMemoryR2(), d1 = makePublicationsD1();
+    const env = { DB: d1.db, SEC_FILINGS: r2.bucket };
+    const rawMarkdown = readFileSync(new URL("../../../docs/market-expectations-baseline.md", import.meta.url), "utf8").trim();
+    const input = {
+      subjectKey: "expectations:DEMO", skillId: "expectations" as const,
+      ticker: "DEMO", accessionNumber: null, runId: "expectations-run", rawMarkdown,
+      dataAsOf: "2026-11-06T23:00:00.000Z",
+    };
+    const first = await publishMarkdownReport(env, input);
+    assert.ok(first.ok);
+    assert.equal(first.publication.bodyMarkdown, rawMarkdown);
+    assert.equal(r2.store.size, 1);
+    assert.equal(d1.pubs[0].materials_r2_prefix, null);
+    const second = await publishMarkdownReport(env, {
+      ...input, runId: "next", rawMarkdown: rawMarkdown + "\n\n## 新披露后的市场变化\n\n公司更新了下一期的交付计划。",
+    });
+    assert.ok(second.ok);
+    assert.equal(second.publication.versionNumber, 2);
+    assert.equal(d1.current.get(input.subjectKey)?.publication_id, second.publication.publicationId);
+    assert.equal(r2.store.get(d1.pubs[0].body_r2_key), rawMarkdown);
+  });
+
   it("writes R2 before flipping D1 pointer, emits research.published outbox, and never overwrites live report on invalid markdown", async () => {
     const r2 = makeMemoryR2();
     const d1 = makePublicationsD1();

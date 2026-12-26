@@ -21,9 +21,9 @@ Spontra 把上市公司的公开资料整理成中文研究报告。登录后，
 
 ## 研究助手
 
-**ResearchAgent 每次负责一项研究。** 公司业务分析和财报分析是它的两种技能。公司业务分析按公司组织，财报分析还要区分每一份申报的编号。研究工作区接收公司材料，不接入个人会话或持仓工具。
+**ResearchAgent 每次负责一项研究。** 公司业务分析和[市场预期研究](docs/market-expectations.md)按公司组织，财报分析还要区分每一份申报的编号。研究工作区接收公司材料，不接入个人会话或持仓工具。
 
-[![ResearchAgent 的研究步骤、八个工作区工具、四组模块、两种技能各自的 SEC 读取方法和报告发布顺序。](docs/architecture/research-agent.excalidraw.svg)](docs/architecture/research-agent.excalidraw.svg)
+[![ResearchAgent 的研究步骤、八个工作区工具、四组模块、三种技能各自的 SEC 读取方法和报告发布顺序。](docs/architecture/research-agent.excalidraw.svg)](docs/architecture/research-agent.excalidraw.svg)
 
 [启动任务](src/agents/research/binding.ts) → [准备资料与执行研究](src/agents/research/agent.ts) → [校验报告](src/agents/research/reports/validate.ts) → [发布新版本](src/agents/research/store/publications.ts)
 

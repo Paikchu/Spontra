@@ -18,7 +18,7 @@ export {
   resetWorkspacePaths,
   writeWorkspaceFile,
 } from "./fs-helpers.ts";
-export { UTILS_MODULE_SOURCE, bpsDiff, cagr, parseCsv, parseCsvRows, pctChange, round, safeDiv } from "./utils-source.ts";
+export { UTILS_MODULE_SOURCE, bpsDiff, cagr, parseCsv, parseCsvRows, pctChange, reverseMultiple, round, safeDiv } from "./utils-source.ts";
 export {
   createWebHostModule,
   emptyWorkspaceWebState,

@@ -1,3 +1,4 @@
+import type { ResearchSkillId } from "../../research/contract.ts";
 import type { MarginBufferStatus } from "../portfolio-risk/contract.ts";
 import type {
   MacroSignal,
@@ -8,6 +9,16 @@ import type {
   MacroValuationPack,
   MacroYieldCurveAnalysis,
 } from "../../../foundation/macro/index.ts";
+
+// On-demand reports do not implicitly subscribe users to publication briefings.
+export const PROACTIVE_RESEARCH_BADGES = {
+  earnings: "财报分析",
+  business: "公司业务",
+} as const satisfies Partial<Record<ResearchSkillId, string>>;
+
+export function isProactiveResearchSkill(skillId: unknown): skillId is keyof typeof PROACTIVE_RESEARCH_BADGES {
+  return typeof skillId === "string" && Object.hasOwn(PROACTIVE_RESEARCH_BADGES, skillId);
+}
 
 export const USER_AGENT_STATE_SCHEMA_VERSION = "user-agent-state.v1" as const;
 
@@ -34,7 +45,7 @@ export type UserBriefingTarget =
   | {
       kind: "research_publication";
       publicationId: string;
-      skillId: "earnings" | "business";
+      skillId: ResearchSkillId;
       ticker: string;
       accessionNumber?: string | null;
       title?: string | null;
@@ -381,7 +392,7 @@ export type UserProactiveEventInput =
       kind: "research_published";
       eventKey: string;
       publicationId: string;
-      skillId: "earnings" | "business";
+      skillId: keyof typeof PROACTIVE_RESEARCH_BADGES;
       ticker: string;
       accessionNumber?: string | null;
       title: string;

@@ -66,6 +66,7 @@ export async function publishMarkdownReport(
     accessionNumber: string | null;
     runId: string;
     rawMarkdown: string;
+    beforeCommit?: () => boolean;
     dataAsOf: string;
     materialsR2Prefix?: string | null;
     publishedAt?: string;
@@ -94,6 +95,10 @@ export async function publishMarkdownReport(
   const written = await env.SEC_FILINGS.get(bodyR2Key);
   if (!written) {
     return { ok: false, reason: "R2 正文写入校验失败，未切换线上发布版本。" };
+  }
+
+  if (input.beforeCommit && !input.beforeCommit()) {
+    return { ok: false, reason: "发布前任务已取消，保留上版。" };
   }
 
   await db.batch([

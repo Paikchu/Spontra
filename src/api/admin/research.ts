@@ -11,7 +11,6 @@ import {
   saveResearchSkill,
   type ResearchReferenceInput,
   type ResearchRunStatus,
-  type ResearchSkillId,
   type ResearchSkillPatch,
 } from "../../agents/research/index.ts";
 import { aiToolEnvironment } from "../../ai/config.ts";
@@ -64,7 +63,8 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
   const db = env.DB;
   const aiEnv = await aiToolEnvironment(env);
   const url = new URL(request.url);
-  const path = url.pathname.replace(/\/$/, "");
+  // The gateway encodes the colon in ticker-scoped subject keys as a path segment.
+  const path = url.pathname.replace(/%3A/gi, ":").replace(/\/$/, "");
 
   try {
     if (path === "/admin/research/skills" && request.method === "GET") {
@@ -72,9 +72,9 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
       return json({ skills });
     }
 
-    const skillMatch = /^\/admin\/research\/skills\/(earnings|business)$/.exec(path);
-    if (skillMatch && request.method === "PUT") {
-      const skillId = skillMatch[1] as ResearchSkillId;
+    const skillMatch = /^\/admin\/research\/skills\/([^/]+)$/.exec(path);
+    if (skillMatch && request.method === "PUT" && isResearchSkillId(skillMatch[1])) {
+      const skillId = skillMatch[1];
       const body = await readJsonBody(request);
       const patch: ResearchSkillPatch = {
         ...(body.resetToDefault === true ? { resetToDefault: true } : {}),
@@ -93,24 +93,30 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
       return json({ ok: true, skill });
     }
 
-    if (path === "/admin/research/runs" && request.method === "GET") {
-      const skillRaw = url.searchParams.get("skill");
-      const skillId = skillRaw && isResearchSkillId(skillRaw) ? skillRaw : undefined;
+    if (request.method === "GET" && (path === "/admin/research/runs" || path === "/admin/research/publications")) {
+      const skillId = url.searchParams.get("skill") || undefined;
+      if (skillId !== undefined && !isResearchSkillId(skillId)) return json({ error: "无效的研究类型。" }, 400);
       const tickerRaw = url.searchParams.get("ticker");
       const ticker = tickerRaw ? normalizeTicker(tickerRaw) || undefined : undefined;
+      if (tickerRaw && !ticker) return json({ error: "请提供有效的公司代码。" }, 400);
+      const limit = Number(url.searchParams.get("limit")) || 50;
+      if (path === "/admin/research/publications") {
+        const includeVersions = url.searchParams.get("includeVersions") === "1" || url.searchParams.get("includeVersions") === "true";
+        const publications = await listPublishedResearch(db, { skillId, ticker, includeVersions, limit });
+        return json({ publications });
+      }
       const statusRaw = url.searchParams.get("status");
       const status = statusRaw && VALID_RUN_STATUSES.has(statusRaw as ResearchRunStatus) ? (statusRaw as ResearchRunStatus) : undefined;
-      const limit = Number(url.searchParams.get("limit")) || 50;
       const runs = await listResearchRuns(db, { skillId, ticker, status, limit });
       return json({ runs });
     }
 
     if (path === "/admin/research/runs" && request.method === "POST") {
       const body = await readJsonBody(request);
-      if (!isResearchSkillId(body.skillId)) return json({ error: "无效的 Skill 类型（仅支持 earnings 或 business）。" }, 400);
+      if (!isResearchSkillId(body.skillId)) return json({ error: "无效的研究类型。" }, 400);
       const ticker = typeof body.ticker === "string" ? normalizeTicker(body.ticker) : "";
       if (!ticker) return json({ error: "请提供有效的公司代码。" }, 400);
-      const accessionNumber = typeof body.accessionNumber === "string" && body.accessionNumber.trim()
+      const accessionNumber = body.skillId === "earnings" && typeof body.accessionNumber === "string" && body.accessionNumber.trim()
         ? body.accessionNumber.trim()
         : null;
       const objective = typeof body.objective === "string" ? body.objective.trim().slice(0, 4000) : undefined;
@@ -178,7 +184,7 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
         const launched = await launchResearchRun(aiEnv, {
           skillId: run.skillId,
           ticker: run.ticker,
-          accessionNumber: run.accessionNumber,
+          accessionNumber: run.skillId === "earnings" ? run.accessionNumber : null,
           triggerMode: "admin",
           pauseForPlanApproval: false,
           objective: run.objective,
@@ -188,17 +194,6 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
         });
         return json({ ok: true, run: launched.run, reused: Boolean(launched.reused) }, 202);
       }
-    }
-
-    if (path === "/admin/research/publications" && request.method === "GET") {
-      const skillRaw = url.searchParams.get("skill");
-      const skillId = skillRaw && isResearchSkillId(skillRaw) ? skillRaw : undefined;
-      const tickerRaw = url.searchParams.get("ticker");
-      const ticker = tickerRaw ? normalizeTicker(tickerRaw) || undefined : undefined;
-      const includeVersions = url.searchParams.get("includeVersions") === "1" || url.searchParams.get("includeVersions") === "true";
-      const limit = Number(url.searchParams.get("limit")) || 50;
-      const publications = await listPublishedResearch(db, { skillId, ticker, includeVersions, limit });
-      return json({ publications });
     }
 
     const pubMatch = /^\/admin\/research\/publications\/([A-Za-z0-9._:-]{1,128})$/.exec(path);

@@ -5,6 +5,7 @@ import type {
   ResearchPlanItem,
   ResearchReferenceInput,
   ResearchSkillConfig,
+  ResearchSkillId,
 } from "./contract.ts";
 
 const planItemInputSchema = z.object({
@@ -27,10 +28,12 @@ export const planPatchSchema = z.object({
   items: z.array(planItemInputSchema).min(1).max(15),
 });
 
-const PLANNER_SYSTEM = `你是 Spontra 的资深金融研究总监，负责在深度研究开始前制定清晰、可执行、聚焦核心矛盾的中文研究计划。
+const plannerSystem = (skill: ResearchSkillId) => `你是 Spontra 的资深金融研究总监，负责在深度研究开始前制定清晰、可执行、聚焦核心矛盾的中文研究计划。
 要求：
 1. 仅输出一个合法 JSON 对象：{ "summary": "总体研究策略（1-2 句）", "items": [{ "id": "q1", "goal": "具体研究问题" }] }。
-2. 生成 4 至 8 条具体的中文研究问题，覆盖核心数据验证、经营/竞争驱动、风险与不确定性，避免空泛套话。
+2. 生成 4 至 8 条具体的中文研究问题，${skill === "expectations"
+  ? "第一项从每股价格推到适合公司的估值口径，随后选一个可反推的经营变量和独立参照，安排假设变化、经营可行性、相反解释与披露分界点的研究问题。不要先拟公司概况，也不要在计划中预设结论"
+  : "覆盖核心数据验证、经营/竞争驱动、风险与不确定性"}，避免空泛套话。
 3. 每条 goal 控制在 40 字以内，便于研究员逐项执行并在管理后台展示进度。`;
 
 export async function generateInitialPlan(
@@ -63,7 +66,7 @@ export async function generateInitialPlan(
       env,
       fetch,
       `research-plan-${skill.skillId}`,
-      `${PLANNER_SYSTEM}\n\n研究方法概要：\n${skill.instructionsMd.slice(0, 2000)}`,
+      `${plannerSystem(skill.skillId)}\n\n研究方法概要：\n${skill.instructionsMd.slice(0, 2000)}`,
       payload,
       skill.modelId,
       90_000,
@@ -95,10 +98,26 @@ export async function generateInitialPlan(
 }
 
 export function buildFallbackPlan(
-  skillId: "earnings" | "business",
+  skillId: ResearchSkillId,
   ticker: string,
   objective: string,
 ): ResearchPlan {
+  if (skillId === "expectations") {
+    const goals = [
+      "从最近收盘价出发，当前价格对应多少股权价值或企业价值？",
+      "选择适合本公司的经营变量和独立于现价的参照",
+      "在不同假设下，现价要求哪个期间兑现多少经营成果？",
+      "与公开基准差多少，什么假设会让结论翻转？",
+      "哪些业务进展能满足门槛，还有哪些其他解释？",
+      "哪项新披露及什么具体结果会带来预期差？",
+    ];
+    return {
+      summary: `从 ${ticker} 股价反推未来经营门槛。研究重点为${objective.slice(0, 100)}`,
+      items: goals.map((goal, i) => ({
+        id: `q${i + 1}`, goal, status: "pending", findings: [], openQuestions: [], sources: [], addedInRound: 0,
+      })),
+    };
+  }
   if (skillId === "earnings") {
     return {
       summary: `围绕 ${ticker} 本期财报开展核心业绩拆解、盈利质量核查与指引评估。`,

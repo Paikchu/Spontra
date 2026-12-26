@@ -3,7 +3,8 @@ import { getResearchPublication } from "../../../interface/services/research.ts"
 import { assertPortfolioOwnerAccess, readPortfolioDashboard } from "../portfolio-risk/index.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { getUserAgentStub, type UserAgentNamespace, type UserAgentRpcStub } from "./binding.ts";
-import type { UserProactiveEventInput } from "./contract.ts";
+import type { ResearchSkillId } from "../../research/contract.ts";
+import { isProactiveResearchSkill, type UserProactiveEventInput } from "./contract.ts";
 import type { UserAgentCallerContext } from "./durable-agent.ts";
 import { buildMacroSignalDedupKeys } from "./macro-impact.ts";
 
@@ -207,7 +208,7 @@ export async function dispatchPipelineEventsToUserAgents(
     ticker: string;
     detail?: {
       publicationId?: string;
-      skillId?: "earnings" | "business";
+      skillId?: ResearchSkillId;
       accession?: string;
       versionNumber?: number;
     } | null;
@@ -215,7 +216,8 @@ export async function dispatchPipelineEventsToUserAgents(
 ): Promise<{ dispatched: number; triggered: number }> {
   if (!env.DB || !env.USER_AGENTS || !events.length) return { dispatched: 0, triggered: 0 };
 
-  const relevant = events.filter((e) => e.type === "research.published" && e.detail?.publicationId);
+  const relevant = events.filter((e) => e.type === "research.published" && e.detail?.publicationId
+    && (e.detail.skillId == null || isProactiveResearchSkill(e.detail.skillId)));
   if (!relevant.length) return { dispatched: 0, triggered: 0 };
 
   const subscribers = await listSubscribers(env.DB, { limit: 50 });
@@ -247,7 +249,8 @@ export async function dispatchPipelineEventsToUserAgents(
     const publicationId = ev.detail?.publicationId;
     if (!ticker || !publicationId) continue;
     const pub = await getResearchPublication({ DB: env.DB, SEC_FILINGS: env.SEC_FILINGS }, publicationId).catch(() => null);
-    if (!pub) continue;
+    // Older events can omit skillId. Authorize the actual publication before fan-out.
+    if (!pub || !isProactiveResearchSkill(pub.skillId) || pub.ticker !== ticker) continue;
 
     const proactive: UserProactiveEventInput = {
       kind: "research_published",

@@ -44,7 +44,7 @@ export async function featureRuns(db: D1Database, now = Date.now()): Promise<Map
     .catch(() => ({ results: [] }));
 
   for (const row of rows.results) {
-    const feature: Feature | null = row.skill_id === 'earnings' ? 'filings' : row.skill_id === 'business' ? 'tree' : null;
+    const feature: Feature | null = row.skill_id === 'earnings' ? 'filings' : row.skill_id === 'business' ? 'tree' : row.skill_id === 'expectations' ? 'valuation' : null;
     if (!feature) continue;
     const key = `${feature}:${row.ticker}`;
     const state: 'running' | 'queued' = row.status === 'running' || row.status === 'writing' ? 'running' : 'queued';
@@ -67,10 +67,10 @@ export async function featureRuns(db: D1Database, now = Date.now()): Promise<Map
 const PUBLISHED: Record<Feature, string | null> = {
   filings: "SELECT ticker, max(published_at) at FROM research_current_publications WHERE skill_id = 'earnings' GROUP BY ticker",
   tree: "SELECT ticker, max(published_at) at FROM research_current_publications WHERE skill_id = 'business' GROUP BY ticker",
-  valuation: null,
+  valuation: "SELECT ticker, max(published_at) at FROM research_current_publications WHERE skill_id = 'expectations' GROUP BY ticker",
 };
 
-const LAYER_LABEL: Record<Layer, string> = { map: '财务报表', filings: '财报', tree: '公司业务', valuation: '估值评估' };
+const LAYER_LABEL: Record<Layer, string> = { map: '财务报表', filings: '财报', tree: '公司业务', valuation: '市场预期' };
 const DIRECTORY_PAGE = 50;
 
 function directoryPage(

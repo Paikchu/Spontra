@@ -1,3 +1,4 @@
+import { canonicalTicker } from "../../../foundation/financials/runtime/policy.ts";
 import { readYahooChart, YAHOO_HEADERS, yahooChartUrl, yahooSymbol } from "../../../foundation/financials/market/yahoo.ts";
 import { readEventsResponse } from "../../../foundation/sec-filings/index.ts";
 import {
@@ -291,8 +292,8 @@ export async function loadPortfolioTickerEnrichments(
 
   const placeholders = tickers.map(() => "?").join(", ");
   const coveredStmt = db
-    .prepare(`SELECT DISTINCT ticker FROM research_current_publications WHERE ticker IN (${placeholders}) AND skill_id IN ('earnings', 'business')`)
-    .bind(...tickers);
+    .prepare(`SELECT DISTINCT ticker FROM research_current_publications WHERE ticker IN (${placeholders}) AND skill_id IN ('earnings', 'business', 'expectations')`)
+    .bind(...tickers.map(canonicalTicker));
   const sectorStmt = db
     .prepare(`SELECT cache_key, payload FROM sec_cache WHERE cache_key IN (${tickers.map(() => "'portfolio:sector:v1:' || ?").join(", ")})`)
     .bind(...tickers);
@@ -355,7 +356,7 @@ export async function loadPortfolioTickerEnrichments(
   const out: Record<string, TickerEnrichment> = {};
   await Promise.all(
     tickers.map(async (ticker) => {
-      const isCovered = coveredSet.has(ticker);
+      const isCovered = coveredSet.has(canonicalTicker(ticker));
       const filing = latestFilingMap.get(ticker) ?? null;
       let researchLink: PortfolioResearchLink | null = null;
       if (isCovered || filing) {

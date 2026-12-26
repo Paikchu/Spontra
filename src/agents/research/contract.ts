@@ -1,4 +1,4 @@
-export const RESEARCH_SKILL_IDS = ["earnings", "business"] as const;
+export const RESEARCH_SKILL_IDS = ["earnings", "business", "expectations"] as const;
 export type ResearchSkillId = (typeof RESEARCH_SKILL_IDS)[number];
 
 export function isResearchSkillId(value: unknown): value is ResearchSkillId {

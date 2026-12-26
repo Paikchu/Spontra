@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeTicker } from "../../../foundation/financials/runtime/policy.ts";
 import { readEventsResponse } from "../../../foundation/sec-filings/index.ts";
 import {
   hydrateMacroSignalsFromSnapshot,
@@ -6,7 +7,9 @@ import {
   readLatestMacroSnapshotRecord,
   readMacroSeriesChartDetail,
 } from "../../../foundation/macro/index.ts";
+import { RESEARCH_SKILL_IDS, type ResearchPublicationSummary } from "../../research/contract.ts";
 import {
+  getResearchPublication,
   getResearchPublicationSection,
   listResearchPublications,
 } from "../../../interface/services/research.ts";
@@ -98,12 +101,19 @@ const getPortfolioArgs = z.object({
   includeOrdersAndTransactions: z.boolean().optional().describe("Include recent orders and transactions."),
 });
 
+const companySections = ["filings", "business", "expectations", "events"] as const;
+
+function reportOutline(publication: ResearchPublicationSummary) {
+  const { publicationId, subjectKey, skillId, title, summary, toc, dataAsOf, publishedAt, versionNumber } = publication;
+  return { publicationId, subjectKey, skillId, title, summary, toc, dataAsOf, publishedAt, versionNumber };
+}
+
 const readCompanyArgs = z.object({
   ticker: z.string().min(1).max(16).describe("Stock ticker symbol (e.g., uppercase US ticker)."),
   sections: z
-    .array(z.enum(["filings", "business", "events"]))
+    .array(z.enum(companySections))
     .optional()
-    .describe("Which sections to load (defaults to all)."),
+    .describe("Which sections to load (defaults to all). Use expectations for market expectations and implied operating conditions."),
 });
 
 const readResearchReportArgs = z.object({
@@ -174,7 +184,7 @@ const simulateArgs = z.object({
 const attachReportArgs = z.object({
   kind: z.enum(["research_publication", "filing", "company_stream", "macro_stage", "portfolio"]),
   publicationId: z.string().max(160).optional(),
-  skillId: z.enum(["earnings", "business"]).optional(),
+  skillId: z.enum(RESEARCH_SKILL_IDS).optional(),
   ticker: z.string().max(16).nullable().optional(),
   filingKey: z.string().max(160).optional(),
   accessionNumber: z.string().max(40).nullable().optional(),
@@ -245,7 +255,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     tool({
       name: "read_company_research",
       label: "正在查阅站内个股研报与动态…",
-      description: "Read published business and earnings report summaries, tables of contents and recent SEC events for a ticker. Company valuation reports are unavailable.",
+      description: "Read published market expectations, business and earnings report summaries, tables of contents and recent SEC events for a ticker. Company valuation reports are unavailable.",
       schema: readCompanyArgs,
       run: readCompanyResearch,
       replay: "safe",
@@ -254,7 +264,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     tool({
       name: "read_research_report",
       label: "正在阅读研究报告指定章节…",
-      description: "Read a published Spontra v2 Markdown research report (earnings or business) by publicationId. Omit sectionIndex to get the full report (if compact) or summary+TOC; pass sectionIndex (1-based) to read one specific section.",
+      description: "Read a published Spontra v2 Markdown research report (earnings, business or expectations) by publicationId or subjectKey such as expectations:TICKER. Omit sectionIndex to get the full report (if compact) or summary+TOC; pass sectionIndex (1-based) to read one specific section.",
       schema: readResearchReportArgs,
       run: readResearchReport,
       replay: "safe",
@@ -291,7 +301,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     tool({
       name: "attach_report_card",
       label: "正在挂载站内分析报告卡片…",
-      description: "Attach a link to a published research report, SEC filing, company activity, macro monitor or portfolio. Use a publicationId and ticker for research_publication.",
+      description: "Attach a link to a published research report, SEC filing, company activity, macro monitor or portfolio. For research_publication use the ticker and publicationId returned by read_company_research.",
       schema: attachReportArgs,
       run: attachReportCard,
       replay: "unsafe",
@@ -456,47 +466,32 @@ async function getPortfolioSnapshot(ctx: UserAgentToolContext, args: z.output<ty
 
 async function readCompanyResearch(ctx: UserAgentToolContext, args: z.output<typeof readCompanyArgs>) {
   if (!ctx.env.DB) return JSON.stringify({ error: "D1 database unavailable" });
-  const ticker = normalizeSymbolTicker(args.ticker);
+  const ticker = normalizeTicker(args.ticker);
   if (!ticker) return JSON.stringify({ error: "Invalid ticker" });
-  const sections = new Set(args.sections ?? ["filings", "business", "events"]);
+  const sections = new Set(args.sections ?? companySections);
   const db = ctx.env.DB;
 
-  const [earningsPubs, businessPubs, events] = await Promise.all([
+  const latest = async (skillId: "business" | "expectations") => {
+    if (!sections.has(skillId)) return null;
+    const [publication] = await listResearchPublications(db, { skillId, ticker, limit: 1 }).catch(() => []);
+    return publication ? reportOutline(publication) : null;
+  };
+  const [earningsPubs, business, expectations, events] = await Promise.all([
     sections.has("filings")
       ? listResearchPublications(db, { skillId: "earnings", ticker, limit: 8 }).catch(() => [])
       : [],
-    sections.has("business")
-      ? listResearchPublications(db, { skillId: "business", ticker, limit: 1 }).catch(() => [])
-      : [],
+    latest("business"),
+    latest("expectations"),
     sections.has("events") ? readEventsResponse(db, ticker).catch(() => null) : null,
   ]);
 
-  const business = businessPubs[0] ?? null;
   return trimJsonResult({
     ticker,
     valuation: null,
     valuationStatus: "paused",
-    business: business
-      ? {
-          publicationId: business.publicationId,
-          title: business.title,
-          summary: business.summary,
-          toc: business.toc,
-          dataAsOf: business.dataAsOf,
-          publishedAt: business.publishedAt,
-          versionNumber: business.versionNumber,
-        }
-      : null,
-    filings: earningsPubs.map((p) => ({
-      publicationId: p.publicationId,
-      accessionNumber: p.accessionNumber,
-      title: p.title,
-      summary: p.summary,
-      toc: p.toc,
-      dataAsOf: p.dataAsOf,
-      publishedAt: p.publishedAt,
-      versionNumber: p.versionNumber,
-    })),
+    expectations,
+    business,
+    filings: earningsPubs.map((p) => ({ ...reportOutline(p), accessionNumber: p.accessionNumber })),
     events: events?.events
       ? {
           checkedAt: events.events.checkedAt ?? null,
@@ -743,16 +738,23 @@ async function simulatePositionChange(ctx: UserAgentToolContext, args: z.output<
 }
 
 async function attachReportCard(ctx: UserAgentToolContext, args: z.output<typeof attachReportArgs>) {
-  const ticker = args.ticker ? normalizeSymbolTicker(args.ticker) : null;
+  const ticker = args.kind === "research_publication"
+    ? normalizeTicker(args.ticker)
+    : args.ticker ? normalizeSymbolTicker(args.ticker) : null;
   let target: UserBriefingTarget;
-  if (args.kind === "research_publication" && args.publicationId && ticker) {
+  if (args.kind === "research_publication") {
+    if (!ticker || !args.publicationId) return JSON.stringify({ error: "请提供股票代码和报告编号。" });
+    const publication = await getResearchPublication(ctx.env, args.publicationId).catch(() => null);
+    if (!publication || publication.ticker !== ticker || (args.skillId && args.skillId !== publication.skillId)) {
+      return JSON.stringify({ error: "无法匹配已发布的研究报告。" });
+    }
     target = {
       kind: "research_publication",
-      publicationId: args.publicationId,
-      skillId: args.skillId ?? "earnings",
+      publicationId: publication.publicationId,
+      skillId: publication.skillId,
       ticker,
-      accessionNumber: args.accessionNumber ?? null,
-      title: args.title,
+      accessionNumber: publication.accessionNumber,
+      title: publication.title,
     };
   } else if (args.kind === "filing" && ticker && (args.filingKey || args.accessionNumber)) {
     target = {
@@ -778,7 +780,7 @@ async function attachReportCard(ctx: UserAgentToolContext, args: z.output<typeof
   const card: ReportLinkCard = {
     kind: "report_link",
     cardId: `rep_${crypto.randomUUID().slice(0, 8)}`,
-    badge: args.badge,
+    badge: target.kind === "research_publication" && target.skillId === "expectations" ? "市场预期" : args.badge,
     title: args.title,
     summary: args.summary,
     ticker,

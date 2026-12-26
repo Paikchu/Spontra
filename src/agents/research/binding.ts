@@ -1,4 +1,4 @@
-import type { ResearchPlan, ResearchRunLaunchSpec, ResearchRunRecord } from "./contract.ts";
+import type { ResearchPlan, ResearchRunLaunchSpec, ResearchRunRecord, ResearchSkillId } from "./contract.ts";
 import { createResearchRunRow, findActiveRunBySubject, getResearchRun } from "./store/runs.ts";
 import { getActiveResearchSkill } from "./store/skills.ts";
 import { getResearchSkill, renderObjectiveTemplate } from "./skills/registry.ts";
@@ -31,7 +31,7 @@ export async function getResearchAgentStub(
 export async function launchResearchRun(
   env: AnalysisEnv,
   input: {
-    skillId: "earnings" | "business";
+    skillId: ResearchSkillId;
     ticker: string;
     accessionNumber?: string | null;
     form?: string | null;
@@ -76,7 +76,7 @@ export async function launchResearchRun(
     pauseForPlanApproval: input.triggerMode === "admin" && Boolean(input.pauseForPlanApproval),
     subjectKey,
     ticker,
-    accessionNumber: input.accessionNumber ?? null,
+    accessionNumber: input.skillId === "expectations" ? null : input.accessionNumber ?? null,
     sourceFingerprint: input.sourceFingerprint ?? null,
     objective,
     referenceInputs: input.referenceInputs ?? [],

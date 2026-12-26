@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { publishedResearchFixture } from "../../../interface/services/research.test-fixture.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { UserAgentCard, UserRiskGuardrail } from "./contract.ts";
 import { buildUserAgentTools } from "./tools.ts";
 
-function chatWithoutPortfolio() {
+function chatWithoutPortfolio(env = {} as AnalysisEnv) {
   const rules = new Map<string, UserRiskGuardrail>();
   const cards: UserAgentCard[] = [];
   const progress: string[] = [];
   let portfolioReads = 0;
   const tools = buildUserAgentTools({
-    env: {} as AnalysisEnv,
+    env,
     userHash: "local-user",
     hasPortfolioAccess: false,
     watchlist: ["TEST"],
@@ -67,20 +68,21 @@ test("a macro rule proposal is inert, apply and delete change only the personal 
   assert.equal(chat.portfolioReads(), 0);
 });
 
-test("only supported destinations can create new report cards", async () => {
-  const chat = chatWithoutPortfolio();
-  const report = { ticker: "TEST", badge: "报告", title: "业务分析", summary: "收入来源" };
+test("only supported destinations can create new report cards", async t => {
+  const { env, business } = publishedResearchFixture(t);
+  const chat = chatWithoutPortfolio(env);
+  const report = { ticker: "ALPHA", badge: "报告", title: "业务分析", summary: "收入来源" };
   const rejected = await chat.run("attach_report_card", { ...report, kind: "valuation" });
   assert.ok(rejected.error);
   assert.equal(chat.cards.length, 0);
   assert.deepEqual(chat.progress, ["running", "error"]);
   const added = await chat.run("attach_report_card", {
-    ...report, kind: "research_publication", publicationId: "pub_1", skillId: "business",
+    ...report, kind: "research_publication", publicationId: business, skillId: "business",
   });
   assert.equal(added.attached, true);
   const card = chat.cards[0];
   assert.ok(card?.kind === "report_link" && card.target.kind === "research_publication");
-  assert.equal(card.target.publicationId, "pub_1");
+  assert.equal(card.target.publicationId, business);
   assert.equal(card.target.skillId, "business");
   assert.deepEqual(chat.progress.slice(-2), ["running", "done"]);
 });

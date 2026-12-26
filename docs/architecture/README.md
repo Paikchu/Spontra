@@ -30,11 +30,12 @@
 | 技能 | 自动检查时机 | 工作区资料 | 可调用的 `codemode:sec` 方法 |
 | --- | --- | --- | --- |
 | [公司业务 business](../../src/agents/research/skills/business/index.ts) | 财务数据发布、年报材料就绪或 `tree` 设置变化。需要已有可用财务报表 | 公司信息、财务 CSV、申报索引与补充资料 | `readFiling` 按申报编号取已准备的正文和关键词附近的片段 |
+| [市场预期 expectations](../../src/agents/research/skills/expectations/index.ts) | 管理员手动按股票发起，无自动推送 | 行情、财务和资本结构线索、申报索引、上期研究信息 | `readFiling` 按申报编号查询 |
 | [财报 earnings](../../src/agents/research/skills/earnings/index.ts) | 符合表单条件的材料就绪、电话会入库或 `filings` 设置变化。自动任务重新选取最近符合条件的申报 | 申报信息、最多 12 期财务 CSV 和补充资料。材料就绪时加入原文和表格，电话会有记录时加入 | `readOriginal` 核对原始出处，`readTranscript` 分段读电话会，`readPriorFiling` 查往期材料 |
 
-业务主题键为 `business:{ticker}`。财报主题键为 `earnings:{ticker}:{accessionNumber}`，没有指定编号时使用 `latest`。存在申报索引不代表已经取得正文。财报的自动分页最多取原文开头 320,000 个 UTF-16 代码单元，完整材料可从挂载文件另行读取。[分页进度](../../src/ai/pi/reading.ts) 只表示已送入模型的部分。
+市场预期主题键为 `expectations:{ticker}`。业务主题键为 `business:{ticker}`。财报主题键为 `earnings:{ticker}:{accessionNumber}`，没有指定编号时使用 `latest`。存在申报索引不代表已经取得正文。财报的自动分页最多取原文开头 320,000 个 UTF-16 代码单元，完整材料可从挂载文件另行读取。[分页进度](../../src/ai/pi/reading.ts) 只表示已送入模型的部分。
 
-两种技能共用[财务 CSV 转换](../../src/agents/research/skills/workspace-inputs.ts)。利润表取 `figures` 的营收、毛利、营业利润和净利润，按季度的 `scale` 还原为原币金额。现金流取同季度同币种的 `cashFlow`，不代入年初至今累计值。资本开支取投资现金流的 `capex` 分组并反转现金流符号，让支出为正。业务表中的 `cash` 和 `debt` 分别汇总资产与负债的对应分组，现金组可能包含短期投资。没有可用金额时留空，币种记录在 `currency` 列。
+公司业务和财报两种技能共用[财务 CSV 转换](../../src/agents/research/skills/workspace-inputs.ts)。利润表取 `figures` 的营收、毛利、营业利润和净利润，按季度的 `scale` 还原为原币金额。现金流取同季度同币种的 `cashFlow`，不代入年初至今累计值。资本开支取投资现金流的 `capex` 分组并反转现金流符号，让支出为正。业务表中的 `cash` 和 `debt` 分别汇总资产与负债的对应分组，现金组可能包含短期投资。没有可用金额时留空，币种记录在 `currency` 列。
 
 ### 工具怎样拿到数据
 
@@ -43,11 +44,11 @@
 | 模块 | 方法 | 资源和条件 |
 | --- | --- | --- |
 | `codemode:research` | `getPlan`、`updatePlan`、`startFollowupRound`、`recordSource`、`reportProgress` | 计划、补查、来源、进度。实例状态同步到 D1 的 `research_runs` 与 `research_steps` |
-| `codemode:utils` | `parseCsvRows`、`parseCsv`、`round`、`safeDiv`、`pctChange`、`bpsDiff`、`cagr` | [本地 CSV 解析和财务计算](../../src/ai/computer/utils.ts)，不访问网络 |
+| `codemode:utils` | `parseCsvRows`、`parseCsv`、`round`、`safeDiv`、`pctChange`、`bpsDiff`、`cagr`、`reverseMultiple` | [本地 CSV 解析和财务计算](../../src/ai/computer/utils.ts)，不访问网络 |
 | `codemode:web` | `search`、`read` | 技能启用联网且搜索上限大于零时开放。DeepSeek 提供搜索。[网页读取](../../src/ai/web-search/page.ts) 优先直读，必要时回退到提供商。结果可缓存在 D1 和 R2。SEC 原文走归档层 |
 | `codemode:sec` | 见上表中的两套方法 | 仅转发到当前技能提供的方法。缺少授权的方法会拒绝执行，缺材料则按各方法返回状态 |
 
-[默认配置](../../src/agents/research/store/skills.ts) 允许业务研究执行 20 分钟、800 万 Token、20 次搜索，财报研究执行 25 分钟、1,000 万 Token、12 次搜索。两者默认都允许补查 2 轮。实际任务采用 D1 中的技能版本和模型选择，可由后台调整。这些数值不代表线上实时设置或费用上限。
+[默认配置](../../src/agents/research/store/skills.ts) 允许业务研究执行 20 分钟、800 万 Token、20 次搜索，财报研究执行 25 分钟、1,000 万 Token、12 次搜索。市场预期研究默认执行 20 分钟、800 万 Token、16 次搜索。三者默认都允许补查 2 轮。实际任务采用 D1 中的技能版本和模型选择，可由后台调整。这些数值不代表线上实时设置或费用上限。
 
 [用量控制](../../src/ai/pi/request-budget.ts) 在模型 HTTP 请求发出前预留额度。执行预算包含缓存读取、缓存写入、普通输入和输出，未取得用量时保留预留额。运行列表里的 `tokensUsed` 不计缓存读取，不能直接用它判断还剩多少预算。
 
@@ -84,6 +85,6 @@
 三张 `.excalidraw.svg` 可以直接浏览，也可以用 Excalidraw 作为场景打开。编辑后导出 SVG 时保留场景数据，覆盖同名文件。
 
 - 修改工具、技能或 Worker 绑定后，运行 `npm run check:architecture`，再检查图中的箭头、权限说明和数据来源。检查会比对绑定、工具名、技能中的导入示例与打包后的提示词。图中的箭头和说明仍需人工核对。
-- 修改[系统提示](../../src/agents/research/prompts/system.md)、两份技能说明或计算函数后，运行 `npm run prepare:assets`。它会生成 `prompts-source.ts` 和 `utils-source.ts`。已有的 D1 自定义技能版本仍由后台管理。
+- 修改[系统提示](../../src/agents/research/prompts/system.md)、技能说明或计算函数后，运行 `npm run prepare:assets`。它会生成 `prompts-source.ts` 和 `utils-source.ts`。已有的 D1 自定义技能版本仍由后台管理。
 - 修改 [Worker 配置](../../wrangler.jsonc) 后，运行 `npx wrangler types --config=wrangler.jsonc` 更新 [Worker 类型](../../worker-configuration.d.ts)。D1 和 Durable Object 的历史迁移只能追加。
 - 运行 `npm run check` 和 `npm run lint` 验证代码。项目将研究、个人助手和数据层的依赖方向写入了[边界检查](../../scripts/checks/check-analysis-boundary.ts)。

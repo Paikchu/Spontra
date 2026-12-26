@@ -6,6 +6,7 @@ import type { CapitalLine, CapitalQuarter, CashFlowStatement } from "../../../fo
 import type { MapDerived } from "../../../foundation/financials/data/derived.ts";
 import { checkCompleteFlow } from "../../../foundation/financials/runtime/completeness.ts";
 import { secArchiveDocumentUrl, secArchiveRoot } from "../../../foundation/sec-archive/sec-sources.ts";
+import { captureSnapshot } from "./expectations/snapshot.ts";
 import { RESEARCH_SKILLS } from "./registry.ts";
 import { buildResearchFinancials } from "./workspace-inputs.ts";
 
@@ -68,7 +69,7 @@ function derivedWith(quarter: CapitalQuarter): MapDerived {
   };
 }
 
-test("both skills mount published income figures and matching capital data in currency units", async () => {
+test("all research skills mount published income figures and matching capital data in currency units", async () => {
   assert.deepEqual(checkCompleteFlow(flow), { complete: true, reasons: [] });
   const db = {
     prepare(sql: string) {
@@ -87,14 +88,27 @@ test("both skills mount published income figures and matching capital data in cu
       };
     },
   } as unknown as D1Database;
+  const env = { DB: db, SEC_USER_AGENT: "test", SEC_FILINGS: {} as R2Bucket };
+  const snapshot = await captureSnapshot(env, flow.ticker, new Date("2026-11-12"), async () => new Response(null, { status: 503 }));
   for (const skill of Object.values(RESEARCH_SKILLS)) {
-    const workspace = await skill.prepareWorkspace({ DB: db, SEC_USER_AGENT: "test", SEC_FILINGS: {} as R2Bucket }, {
+    const workspace = await skill.prepareWorkspace(env, {
+      journal: { get: key => key === "snapshot" ? JSON.stringify(snapshot) : null, putOnce: () => assert.fail("unexpected write") },
       runId: "test", ticker: flow.ticker, objective: "check inputs", referenceInputs: [],
     });
-    const filename = skill.id === "business" ? "financials.csv" : "financials-history.csv";
+    const filename = skill.id === "earnings" ? "financials-history.csv" : "financials.csv";
     const csv = workspace.workspaceFiles.find(file => file.path === "/workspace/in/" + filename)?.content;
     assert.ok(typeof csv === "string");
     const [row, previous] = parseCsv(csv);
+    if (skill.id === "expectations") {
+      assert.deepEqual([row.periodEnd, row.revenue, row.grossProfit, row.operatingIncome, row.netIncome, row.currency],
+        [periodEnd, "120000", "60000", "40000", "30000", currency]);
+      assert.equal(row.operatingCashFlow, "32000");
+      assert.equal(row.capexOutflow, "26");
+      assert.equal(previous.operatingCashFlow, "NA");
+      assert.equal(previous.capexOutflow, "NA");
+      assert.ok(workspace.initialSources.some(source => source.sourceType === "financials"));
+      continue;
+    }
     assert.deepEqual(row, {
       periodEnd, revenue: "120000", grossProfit: "60000", operatingIncome: "40000", netIncome: "30000",
       operatingCashFlow: "32000", capex: "26", currency,

@@ -128,7 +128,7 @@ export function ResearchSkillsAdmin({
           </button>
         ))}
         <p className="mt-2 text-xs leading-5 text-muted-foreground">
-          保存后生成新版本。已在运行的任务继续使用创建时的版本配置；工具权限上限由代码严格限定。
+          保存后生成新版本。已在运行的任务继续使用创建时的版本配置。工具权限上限由代码限定。
         </p>
       </aside>
 
@@ -251,8 +251,9 @@ export function ResearchSkillsAdmin({
 
           <label className="flex flex-col gap-1.5 text-xs">
             <span className="font-medium text-muted-foreground">
-              默认自动任务研究目标模板（支持占位符 {"{{ticker}} {{companyName}} {{form}} {{periodEnd}}"}）
+              默认研究目标模板（支持占位符 {"{{ticker}} {{companyName}}"}{draft.skillId === "earnings" && " {{form}} {{periodEnd}}"}）
             </span>
+            {draft.skillId === "expectations" && <span className="text-muted-foreground">市场预期仅由管理员按股票代码手动发起。</span>}
             <Textarea
               rows={3}
               value={draft.defaultObjective}

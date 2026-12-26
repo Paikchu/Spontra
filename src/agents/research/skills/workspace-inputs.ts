@@ -38,7 +38,7 @@ function formatDecimal(digits: bigint, places: number): string {
   return (digits < 0 ? "-" : "") + integer + (fraction ? "." + fraction : "");
 }
 
-function inCurrencyUnits(amount: FlowAmount | null | undefined, scale: number): string {
+export function inCurrencyUnits(amount: FlowAmount | null | undefined, scale: number): string {
   if (amount?.value == null) return "";
   const value = decimalParts(amount.value);
   const multiplier = decimalParts(String(scale));

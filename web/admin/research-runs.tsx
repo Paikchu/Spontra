@@ -7,13 +7,14 @@ import type {
   ResearchStepRecord,
 } from "@/src/agents/research/contract";
 import { Button } from "@/web/shared/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/web/shared/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/web/shared/ui/dialog";
 import { Input } from "@/web/shared/ui/input";
 import { Switch } from "@/web/shared/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { Textarea } from "@/web/shared/ui/textarea";
 import { adminApi } from "./admin-api";
 import { fmtDateTime, isAdminUnauthorized } from "./admin-utils";
+import { ResearchSkillOptions, skillLabels } from "./research-skill-options";
 
 const STATUS_META: Record<ResearchRunRecord["status"], { label: string; badge: string }> = {
   planning: { label: "制定计划中", badge: "queued" },
@@ -44,10 +45,14 @@ export function ResearchRunsAdmin({
   onAuthenticated?: () => void;
 }) {
   const [runs, setRuns] = useState<ResearchRunRecord[]>([]);
+  const [skillFilter, setSkillFilter] = useState<ResearchSkillId | "">("");
   const [selectedId, setSelectedId] = useState<string | null>(initialRunId ?? null);
-  const [detail, setDetail] = useState<ResearchRunRecord | null>(null);
+  const [loadedDetail, setDetail] = useState<ResearchRunRecord | null>(null);
+  const detail = loadedDetail?.runId === selectedId ? loadedDetail : null;
   const [steps, setSteps] = useState<ResearchStepRecord[]>([]);
   const lastSeqRef = useRef(0);
+  const listRequest = useRef(0);
+  const detailRequest = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -62,43 +67,69 @@ export function ResearchRunsAdmin({
   const [submitting, setSubmitting] = useState(false);
 
   const [planDraft, setPlanDraft] = useState<ResearchPlanItem[]>([]);
+  const draftOwner = useRef<string | null>(null);
   const [newGoalText, setNewGoalText] = useState("");
 
   const loadRuns = useCallback(async () => {
+    const request = ++listRequest.current;
     try {
-      const res = await adminApi<{ runs: ResearchRunRecord[] }>("research/runs?limit=60");
+      const qs = new URLSearchParams({ limit: "60" });
+      if (skillFilter) qs.set("skill", skillFilter);
+      const res = await adminApi<{ runs: ResearchRunRecord[] }>(`research/runs?${qs}`);
+      if (request !== listRequest.current) return;
       onAuthenticated?.();
       setRuns(res.runs);
-      setSelectedId((prev) => prev ?? initialRunId ?? res.runs[0]?.runId ?? null);
+      setSelectedId((prev) => prev ?? res.runs[0]?.runId ?? null);
     } catch (err) {
+      if (request !== listRequest.current) return;
       if (isAdminUnauthorized(err)) onUnauthorized?.();
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (request === listRequest.current) setLoading(false);
     }
-  }, [initialRunId, onAuthenticated, onUnauthorized]);
+  }, [skillFilter, onAuthenticated, onUnauthorized]);
 
   const loadDetail = useCallback(async (runId: string, reset = false) => {
+    const request = ++detailRequest.current;
     const afterSeq = reset ? 0 : lastSeqRef.current;
     try {
       const res = await adminApi<{ run: ResearchRunRecord; steps: ResearchStepRecord[]; lastSeq: number }>(
         `research/runs/${encodeURIComponent(runId)}?afterSeq=${afterSeq}`,
       );
+      if (request !== detailRequest.current) return;
       setDetail(res.run);
+      // A newly submitted run can first return a plan on a later poll.
+      // Seed the editor once and keep manual edits on subsequent polls.
+      if (reset || (res.run.status === "awaiting_plan_approval" && draftOwner.current !== runId)) {
+        draftOwner.current = res.run.status === "awaiting_plan_approval" ? runId : null;
+        setPlanDraft(res.run.plan?.items ?? []);
+        setNewGoalText("");
+      }
       if (reset) {
         setSteps(res.steps);
-        setPlanDraft(res.run.plan?.items ?? []);
       } else if (res.steps.length > 0) {
         setSteps((prev) => [...prev, ...res.steps]);
       }
-      if (res.run.status === "awaiting_plan_approval" && reset) {
-        setPlanDraft(res.run.plan?.items ?? []);
-      }
       lastSeqRef.current = res.lastSeq;
     } catch (err) {
+      if (request !== detailRequest.current) return;
       if (isAdminUnauthorized(err)) onUnauthorized?.();
+      setError(err instanceof Error ? err.message : String(err));
     }
   }, [onUnauthorized]);
+
+  function changeFilter(skillId: ResearchSkillId | "", runId: string | null = null) {
+    // Invalidate in-flight polls before switching to another skill's list.
+    listRequest.current++;
+    detailRequest.current++;
+    setSkillFilter(skillId);
+    setLoading(true);
+    setRuns([]);
+    setDetail(null);
+    setSelectedId(runId);
+    setError("");
+    setNotice("");
+  }
 
   useEffect(() => {
     let active = true;
@@ -145,10 +176,12 @@ export function ResearchRunsAdmin({
       setNewObjective("");
       setNewAccession("");
       setNewRefUrl("");
-      setSelectedId(res.run.runId);
+      if (skillFilter && skillFilter !== newSkill) changeFilter(newSkill, res.run.runId);
+      else {
+        setSelectedId(res.run.runId);
+        await loadRuns();
+      }
       setNotice(res.reused ? `已复用进行中的任务：${res.run.runId}` : `已创建研究任务：${res.run.runId}`);
-      await loadRuns();
-      await loadDetail(res.run.runId, true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -203,21 +236,34 @@ export function ResearchRunsAdmin({
     <div className="flex min-w-0 flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">
-          公司业务与财报分析默认由系统自动触发运行；此处支持查看实时进度，或发起调试覆盖任务（可选人工确认计划）。
+          市场预期由管理员手动发起。公司业务和财报分析也可由系统自动触发。
         </p>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="按研究类型筛选任务"
+            className="h-8 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+            value={skillFilter}
+            onChange={(e) => changeFilter(e.target.value as ResearchSkillId | "")}
+          >
+            <option value="">全部类型</option>
+            <ResearchSkillOptions />
+          </select>
           <Button type="button" variant="outline" size="sm" onClick={() => void loadRuns()}>
             <Refresh size={14} aria-hidden="true" />
             刷新
           </Button>
-          <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
+          <Button type="button" size="sm" onClick={() => {
+            setError("");
+            if (skillFilter) setNewSkill(skillFilter);
+            setCreateOpen(true);
+          }}>
             <Plus size={14} aria-hidden="true" />
-            发起调试任务
+            发起研究任务
           </Button>
         </div>
       </div>
 
-      {error && <p className="ra-error ra-error-banner" role="alert">{error}</p>}
+      {error && !createOpen && <p className="ra-error ra-error-banner" role="alert">{error}</p>}
       {notice && <p className="ra-notice" role="status">{notice}</p>}
 
       <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
@@ -245,7 +291,7 @@ export function ResearchRunsAdmin({
                   >
                     <TableCell>
                       <div className="flex flex-col">
-                        <span className="font-mono text-xs font-semibold">{run.ticker} · {run.skillId === "earnings" ? "财报" : "业务"}</span>
+                        <span className="font-mono text-xs font-semibold">{run.ticker} · {skillLabels[run.skillId].short}</span>
                         <span className="text-[11px] text-muted-foreground">{fmtDateTime(run.createdAt)}</span>
                       </div>
                     </TableCell>
@@ -264,7 +310,7 @@ export function ResearchRunsAdmin({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-base font-semibold">
-                    {detail.ticker} · {detail.skillId === "earnings" ? "财报分析" : "公司业务分析"}
+                    {detail.ticker} · {skillLabels[detail.skillId].name}
                   </h2>
                   <span className="ra-badge" data-status={STATUS_META[detail.status].badge}>
                     {STATUS_META[detail.status].label}
@@ -272,7 +318,7 @@ export function ResearchRunsAdmin({
                 </div>
                 <p className="mt-1 font-mono text-[11px] text-muted-foreground">
                   {detail.runId} · Skill v{detail.skillVersion}
-                  {detail.accessionNumber ? ` · ${detail.accessionNumber}` : ""}
+                  {detail.skillId === "earnings" && detail.accessionNumber ? ` · ${detail.accessionNumber}` : ""}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -438,9 +484,11 @@ export function ResearchRunsAdmin({
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>发起调试研究任务</DialogTitle>
+            <DialogTitle>发起研究任务</DialogTitle>
+            <DialogDescription>选择研究类型和公司。未填写研究目标时使用该类型的默认模板。</DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-3">
+            {error && <p className="ra-error" role="alert">{error}</p>}
             <label className="flex flex-col gap-1 text-xs">
               <span className="font-medium text-muted-foreground">研究类型</span>
               <select
@@ -448,8 +496,7 @@ export function ResearchRunsAdmin({
                 value={newSkill}
                 onChange={(e) => setNewSkill(e.target.value as ResearchSkillId)}
               >
-                <option value="business">公司业务分析（business）</option>
-                <option value="earnings">财报分析（earnings）</option>
+                <ResearchSkillOptions showId />
               </select>
             </label>
             <label className="flex flex-col gap-1 text-xs">
@@ -463,8 +510,9 @@ export function ResearchRunsAdmin({
               </label>
             )}
             <label className="flex flex-col gap-1 text-xs">
-              <span className="font-medium text-muted-foreground">自定义研究目标（留空则使用 Skill 默认预设模板）</span>
-              <Textarea rows={3} value={newObjective} onChange={(e) => setNewObjective(e.target.value)} />
+              <span className="font-medium text-muted-foreground">自定义研究目标（可选）</span>
+              <Textarea rows={3} value={newObjective} onChange={(e) => setNewObjective(e.target.value)}
+                placeholder={newSkill === "expectations" ? "当前股价已反映哪些经营预期和风险？接下来哪些事件可能改变预期？" : undefined} />
             </label>
             <label className="flex flex-col gap-1 text-xs">
               <span className="font-medium text-muted-foreground">补充参考链接（可选，仅支持 HTTPS）</span>

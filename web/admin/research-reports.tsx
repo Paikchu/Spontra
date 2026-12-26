@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Refresh } from "reicon-react";
 import type {
   ResearchPublicationDetail,
@@ -10,6 +10,7 @@ import { Input } from "@/web/shared/ui/input";
 import { adminApi } from "./admin-api";
 import { fmtDateTime, isAdminUnauthorized } from "./admin-utils";
 import { ResearchMarkdownReader } from "./research-markdown-reader";
+import { ResearchSkillOptions, skillLabels } from "./research-skill-options";
 
 export function ResearchReportsAdmin({
   initialPublicationId,
@@ -29,8 +30,20 @@ export function ResearchReportsAdmin({
   const [detail, setDetail] = useState<ResearchPublicationDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const listRequest = useRef(0);
+  const detailRequest = useRef(0);
+
+  function clearSelection() {
+    listRequest.current++;
+    detailRequest.current++;
+    setList([]);
+    setSelectedId(null);
+    setDetail(null);
+    setLoading(true);
+  }
 
   const loadList = useCallback(async () => {
+    const request = ++listRequest.current;
     setLoading(true);
     setError("");
     try {
@@ -39,23 +52,27 @@ export function ResearchReportsAdmin({
       if (tickerFilter.trim()) qs.set("ticker", tickerFilter.trim().toUpperCase());
       qs.set("limit", "60");
       const res = await adminApi<{ publications: ResearchPublicationSummary[] }>(`research/publications?${qs}`);
+      if (request !== listRequest.current) return;
       onAuthenticated?.();
       setList(res.publications);
-      setSelectedId((prev) => prev ?? initialPublicationId ?? res.publications[0]?.publicationId ?? null);
+      setSelectedId((prev) => prev ?? res.publications[0]?.publicationId ?? null);
     } catch (err) {
+      if (request !== listRequest.current) return;
       if (isAdminUnauthorized(err)) onUnauthorized?.();
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (request === listRequest.current) setLoading(false);
     }
-  }, [initialPublicationId, onAuthenticated, onUnauthorized, skillFilter, tickerFilter]);
+  }, [onAuthenticated, onUnauthorized, skillFilter, tickerFilter]);
 
   const loadDetail = useCallback(async (publicationId: string, version?: number) => {
+    const request = ++detailRequest.current;
     try {
       const qs = version ? `?version=${version}` : "";
       const res = await adminApi<ResearchPublicationDetail>(`research/publications/${encodeURIComponent(publicationId)}${qs}`);
-      setDetail(res);
+      if (request === detailRequest.current) setDetail(res);
     } catch (err) {
+      if (request !== detailRequest.current) return;
       if (isAdminUnauthorized(err)) onUnauthorized?.();
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -80,17 +97,23 @@ export function ResearchReportsAdmin({
           aria-label="按类型筛选"
           className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
           value={skillFilter}
-          onChange={(e) => setSkillFilter(e.target.value as "" | ResearchSkillId)}
+          onChange={(e) => {
+            clearSelection();
+            setSkillFilter(e.target.value as "" | ResearchSkillId);
+          }}
         >
           <option value="">全部类型</option>
-          <option value="earnings">财报分析</option>
-          <option value="business">公司业务分析</option>
+          <ResearchSkillOptions />
         </select>
         <Input
           className="w-40"
           placeholder="筛选 Ticker…"
           value={tickerFilter}
-          onChange={(e) => setTickerFilter(e.target.value.toUpperCase())}
+          onChange={(e) => {
+            const ticker = e.target.value.toUpperCase();
+            if (ticker !== tickerFilter) clearSelection();
+            setTickerFilter(ticker);
+          }}
         />
         <Button type="button" variant="outline" size="sm" onClick={() => void loadList()}>
           <Refresh size={14} aria-hidden="true" />
@@ -115,12 +138,17 @@ export function ResearchReportsAdmin({
                   ? "border-primary bg-primary/5"
                   : "border-border bg-card hover:bg-muted/40"
               }`}
-              onClick={() => setSelectedId(item.publicationId)}
+              onClick={() => {
+                if (selectedId === item.publicationId) return;
+                detailRequest.current++;
+                setDetail(null);
+                setSelectedId(item.publicationId);
+              }}
             >
               <div className="flex w-full items-center justify-between gap-2">
                 <span className="font-mono text-xs font-semibold text-foreground">{item.ticker}</span>
                 <span className="text-[11px] text-muted-foreground">
-                  {item.skillId === "earnings" ? "财报" : "业务"} · v{item.versionNumber}
+                  {skillLabels[item.skillId].short} · v{item.versionNumber}
                 </span>
               </div>
               <div className="line-clamp-2 text-xs font-medium text-foreground">{item.title}</div>
